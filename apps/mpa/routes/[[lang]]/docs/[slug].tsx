@@ -11,9 +11,9 @@ import { OnThisPage } from "@spy4x/preact-ui/on-this-page"
 import { PREV_NEXT_LABELS, PrevNext } from "@spy4x/preact-ui/prev-next"
 import { Prose, PROSE_LABELS } from "@spy4x/preact-ui/prose"
 import CodeCopy from "../../../islands/code-copy.tsx"
-import { REPOSITORY_URL } from "../../../brand.ts"
 import { CHANGELOG_FORMAT } from "../../../changelog.ts"
 import {
+  docEditUrl,
   docNeighbours,
   DOCS_PATH,
   docsNavGroups,
@@ -99,7 +99,7 @@ const LINK = `font-medium text-primary underline`
 
 /**
  * The guide: its trail, heading and dates, the guides beside it and its sections, then its body,
- * where it lives on GitHub and the guides before and after it. From 1280 px the guides stand on
+ * where it lives on GitHub while the source is public, and the guides before and after it. From 1280 px the guides stand on
  * the left and the sections on the right; from 1024 px the sections fold above the body; on a
  * phone both fold at the top.
  */
@@ -118,7 +118,7 @@ function DocPage({ doc }: { doc: SiteDoc }): JSX.Element {
       Last updated <time dateTime={doc.updated}>{CHANGELOG_FORMAT.date(doc.updated)}</time>
     </>
   )
-  const edit = `${REPOSITORY_URL}/edit/main/${doc.source}`
+  const edit = docEditUrl(doc.source)
   return (
     <div class="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
       {language !== DEFAULT_LANGUAGE && (
@@ -170,13 +170,15 @@ function DocPage({ doc }: { doc: SiteDoc }): JSX.Element {
         />
         <CodeCopy />
         <footer class="flex min-w-0 flex-col gap-6 border-t border-subtle pt-6 lg:col-start-2 lg:row-start-4 xl:row-start-3">
-          <p class="text-sm text-muted" data-e2e="doc-edit">
-            {updated}
-            {updated && ` · `}
-            <a href={edit} rel="noopener noreferrer" class={LINK}>
-              Edit this page on GitHub<span aria-hidden="true">{` ↗`}</span>
-            </a>
-          </p>
+          {edit !== undefined && (
+            <p class="text-sm text-muted" data-e2e="doc-edit">
+              {updated}
+              {updated && ` · `}
+              <a href={edit} rel="noopener noreferrer" class={LINK}>
+                Edit this page on GitHub<span aria-hidden="true">{` ↗`}</span>
+              </a>
+            </p>
+          )}
           <PrevNext
             previous={neighbour(previous)}
             next={neighbour(next)}

@@ -20,7 +20,9 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { type ApiAnswer, errorMessage } from "./api.ts"
 import { readFormBody } from "@spy4x/server/http/bounded-body"
 import { API_BODIES, FORM_LIMITS } from "./forms.ts"
-import { REPOSITORY_URL, SITE_ICON, SITE_NAME, SiteFrame, type SitePageHead } from "./site.tsx"
+import { SITE_ICON, SITE_NAME, SiteFrame, type SitePageHead } from "./site.tsx"
+import { stageActions } from "./config.ts"
+import { CONTACT_PATH } from "./contact-path.ts"
 import { localePath, siteTranslator } from "./languages.ts"
 import { SiteLanguage } from "./use-site.tsx"
 import { define, type State } from "./utils.ts"
@@ -297,6 +299,27 @@ function renderSubscribe(
   )
 }
 
+/**
+ * The one way the newsletter-off page offers to follow the project: the releases of the public
+ * `source`, or the contact page while the source is private. `href` of the contact page is in the
+ * default language; the page puts it in its own.
+ */
+export function newsletterOffAction(source: string | undefined = stageActions().source) {
+  return source === undefined
+    ? {
+      href: CONTACT_PATH,
+      github: false,
+      lead: `NewsletterOff.leadClosed`,
+      label: `SiteNav.contact`,
+    } as const
+    : {
+      href: `${source}/releases`,
+      github: true,
+      lead: `NewsletterOff.lead`,
+      label: `NewsletterOff.releases`,
+    } as const
+}
+
 /** What the newsletter promises, by catalog key. */
 const NEWSLETTER_PROMISES = [
   `NewsletterPage.promiseConfirm`,
@@ -314,7 +337,8 @@ function renderOff(
   path: string,
   head: (t: Translator<string>) => SitePageHead,
 ): Response | Promise<Response> {
-  const { t } = speech(ctx)
+  const { t, href } = speech(ctx)
+  const action = newsletterOffAction()
   return ctx.render(
     <SiteLanguage language={ctx.state.language}>
       <SiteFrame state={ctx.state} path={path} head={{ ...head(t), noindex: true }}>
@@ -325,11 +349,16 @@ function renderOff(
             </h1>
             <Notice title={t.t(`NewsletterOff.noticeTitle`)}>{t.t(`NewsletterOff.notice`)}</Notice>
             <p class="text-muted text-pretty">
-              {t.t(`NewsletterOff.lead`, { site: SITE_NAME })}
+              {t.t(action.lead, { site: SITE_NAME })}
             </p>
             <div class="flex flex-col gap-4 sm:flex-row">
-              <Button href={`${REPOSITORY_URL}/releases`} data-e2e="newsletter-off-releases">
-                <IconGitHub class="size-5" /> {t.t(`NewsletterOff.releases`)}
+              <Button
+                href={action.github ? action.href : href(action.href)}
+                class="min-h-11"
+                data-e2e={action.github ? `newsletter-off-releases` : `newsletter-off-contact`}
+              >
+                {action.github && <IconGitHub class="size-5" />}
+                {t.t(action.label)}
               </Button>
             </div>
           </div>

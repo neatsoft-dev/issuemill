@@ -23,7 +23,7 @@ const siteGerman = (path: string) => localePath(`de`, path)
 
 describe(`rewriteDocLinks`, () => {
   const rewrite = (href: string, localize = english, self?: string) =>
-    rewriteDocLinks(`<p><a href="${href}">x</a></p>`, localize, self)
+    rewriteDocLinks(`<p><a href="${href}">x</a></p>`, localize, self, undefined, REPOSITORY_URL)
 
   it(`points a published guide at its page, in the page's language, with its anchor`, () => {
     expect(rewrite(`deploy.md`)).toBe(`<p><a href="/docs/deploy">x</a></p>`)
@@ -81,8 +81,11 @@ describe(`rewriteDocLinks`, () => {
     ]
       .map((href) => `<a href="${href}">x</a>`).join(``)
 
-    const links = [...rewriteDocLinks(html, german, `install`, groups).matchAll(/href="([^"]*)"/g)]
-      .map((match) => match[1])
+    const links = [
+      ...rewriteDocLinks(html, german, `install`, groups, REPOSITORY_URL).matchAll(
+        /href="([^"]*)"/g,
+      ),
+    ].map((match) => match[1])
 
     expect(links).toEqual([
       `/de/docs/backups#daily-runs`,

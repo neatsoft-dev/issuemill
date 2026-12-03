@@ -1,7 +1,7 @@
 import type { ChangeMonth } from "@spy4x/preact-ui/change-list"
 import { createFormatters } from "@spy4x/time/format"
-import { REPOSITORY_URL } from "./brand.ts"
 import { CHANGELOG_OVERRIDES } from "./changelog-overrides.ts"
+import { stageActions } from "./config.ts"
 
 /** The changelog's address. */
 export const CHANGELOG_PATH = `/changelog`
@@ -9,10 +9,30 @@ export const CHANGELOG_PATH = `/changelog`
 /** The changelog's feed. */
 export const CHANGELOG_FEED_PATH = `/changelog.xml`
 
-/** Where the changes older than the page's months are read. */
-export const CHANGELOG_HISTORY_URL = `${REPOSITORY_URL}/commits/main`
+/**
+ * Where the changes older than the page's months are read: the commits of the public `source`, or
+ * `undefined` while the source is private.
+ */
+export function changelogHistoryUrl(
+  source: string | undefined = stageActions().source,
+): string | undefined {
+  return source === undefined ? undefined : `${source}/commits/main`
+}
 
-/** How many months the page lists in full; older ones are linked to GitHub. */
+/**
+ * A change's pull request in the public `source`, or `undefined` when the change has no number or
+ * the source is private.
+ */
+export function pullRequestUrl(
+  entry: ChangelogEntry,
+  source: string | undefined = stageActions().source,
+): string | undefined {
+  return source === undefined || entry.number === undefined
+    ? undefined
+    : `${source}/pull/${entry.number}`
+}
+
+/** How many months the page lists in full; older ones are linked to GitHub while it is public. */
 export const CHANGELOG_MONTHS = 6
 
 /** What kind of change an entry is: a commit typed `feat` is new, `fix` is fixed. */
@@ -115,12 +135,18 @@ export function groupByMonth(entries: readonly ChangelogEntry[]): ChangelogMonth
   return [...months.values()]
 }
 
-/** A month as `ChangeList` draws it, each number linked to its pull request on GitHub. */
-export function changeMonth(month: ChangelogMonth): Omit<ChangeMonth, "note"> {
+/**
+ * A month as `ChangeList` draws it, each number linked to its pull request in the public `source`.
+ * While the source is private no change has a link, and `ChangeList` draws no number without one.
+ */
+export function changeMonth(
+  month: ChangelogMonth,
+  source: string | undefined = stageActions().source,
+): Omit<ChangeMonth, "note"> {
   const change = (entry: ChangelogEntry) => ({
     text: entry.text,
     number: entry.number,
-    href: entry.number === undefined ? undefined : `${REPOSITORY_URL}/pull/${entry.number}`,
+    href: pullRequestUrl(entry, source),
   })
   return {
     id: month.id,

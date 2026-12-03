@@ -58,6 +58,7 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "اشترك",
   "NewsletterOff.lead": "لتعرف متى يتغيّر {site}، تابع إصداراته على GitHub.",
+  "NewsletterOff.leadClosed": "لتعرف متى يتغيّر {site}، راسلني.",
   "NewsletterOff.notice":
     "لا يقبل هذا الموقع اشتراكات جديدة حاليًا، ولا يرسل النشرة البريدية. ستعمل روابط التأكيد وإلغاء الاشتراك من جديد عند استئنافها.",
   "NewsletterOff.noticeTitle": "النشرة البريدية متوقفة",

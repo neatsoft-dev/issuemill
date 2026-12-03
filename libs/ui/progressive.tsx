@@ -27,9 +27,6 @@ export const FORM_ACTIONS = {
   contact: "/contact",
 } as const
 
-/** The API reference, a page of the product's website (`apps/mpa/routes/[[lang]]/docs/api.tsx`). */
-export const API_DOCS_PATH = "/docs/api"
-
 /** Where the notes pages live. */
 export const NOTE_PATHS = {
   /** The list. */

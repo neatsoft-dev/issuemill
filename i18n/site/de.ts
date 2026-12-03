@@ -55,6 +55,7 @@ export default {
   "NewsletterForm.submit": "Abonnieren",
   "NewsletterOff.lead":
     "Wenn du wissen willst, was sich bei {site} tut, folge den Releases auf GitHub.",
+  "NewsletterOff.leadClosed": "Wenn du wissen willst, was sich bei {site} tut, schreib mir.",
   "NewsletterOff.notice":
     "Diese Website nimmt gerade keine Anmeldungen an und verschickt keinen Newsletter. Links zum Bestätigen und Abbestellen funktionieren wieder, sobald er zurück ist.",
   "NewsletterOff.noticeTitle": "Der Newsletter ist pausiert",

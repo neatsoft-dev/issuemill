@@ -364,6 +364,7 @@ NewsletterForm.placeholder	53e6cdc30765aade
 NewsletterForm.submit	cc0e38da9c41790b
 NewsletterForm.submitClosed	f90e9fc041a43be5
 NewsletterOff.lead	745e406c3822e1f7
+NewsletterOff.leadClosed	753bf1e904311bec
 NewsletterOff.notice	f292853c72f26c3a
 NewsletterOff.noticeTitle	5e7d9510bea7263d
 NewsletterOff.releases	ff84d5159927d356

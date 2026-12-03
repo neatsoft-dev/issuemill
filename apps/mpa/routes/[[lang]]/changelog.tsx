@@ -12,14 +12,15 @@ import {
   CHANGELOG,
   CHANGELOG_FEED_PATH,
   CHANGELOG_FORMAT,
-  CHANGELOG_HISTORY_URL,
   CHANGELOG_MONTHS,
   CHANGELOG_PATH,
   type ChangelogEntry,
+  changelogHistoryUrl,
   changelogPulse,
   changeMonth,
   groupByMonth,
 } from "../../changelog.ts"
+import { stageActions } from "../../config.ts"
 import { DEFAULT_LANGUAGE, localePath } from "../../languages.ts"
 import { SITE_NAME, siteBreadcrumbsJsonLd, SiteFrame } from "../../site.tsx"
 import { SiteLanguage, useSite } from "../../use-site.tsx"
@@ -59,7 +60,7 @@ async function monthPosts(api: Api, blog: boolean): Promise<Map<string, string>>
  * `/changelog`: every `feat` and `fix` merged into the product, month by month, newest first, from the
  * history `deno task changelog` read before the build. The last {@link CHANGELOG_MONTHS} months
  * are listed in full and older ones are left to GitHub. With no history, it says so and links to
- * the commits.
+ * the commits. While the source is private, it links nothing on GitHub (`Changelog`).
  */
 export const handler = define.handlers({
   async GET(ctx) {
@@ -111,30 +112,36 @@ export const handler = define.handlers({
 
 const LINK = `font-medium text-primary underline`
 
-/** The page's content, apart from its frame. */
+/**
+ * The page's content, apart from its frame. Pull requests and the older history link to the
+ * public `source`; while it is private (`undefined`), the page links neither.
+ */
 export function Changelog(
-  { entries, posts, newsletter, now }: {
+  { entries, posts, newsletter, now, source = stageActions().source }: {
     entries: readonly ChangelogEntry[]
     /** The live month posts' addresses, by title. */
     posts: ReadonlyMap<string, string>
     newsletter: boolean
     now: Date
+    /** The public source. Default: the site's stage (`stageActions`). */
+    source?: string
   },
 ): JSX.Element {
   const { t, language, href } = useSite()
   const all = groupByMonth(entries)
   const months = all.slice(0, CHANGELOG_MONTHS)
   const pulse = changelogPulse(entries, now)
+  const history = changelogHistoryUrl(source)
   const sections = [
     ...months.map((month) => ({ label: month.title, href: `#${month.id}` })),
-    ...(months.length > 0
+    ...(months.length > 0 && history !== undefined
       ? [{
         label: (
           <>
             Earlier changes on GitHub<span aria-hidden="true">{` ↗`}</span>
           </>
         ),
-        href: CHANGELOG_HISTORY_URL,
+        href: history,
       }]
       : []),
   ]
@@ -156,9 +163,10 @@ export function Changelog(
           </h1>
           <p class="text-lg text-muted text-pretty">
             Every feature and fix merged into{" "}
-            {SITE_NAME}, newest first, each linked to its pull request. {SITE_NAME}{" "}
-            has no version numbers: what is on <code dir="ltr">main</code> is the current{" "}
-            {SITE_NAME}.
+            {SITE_NAME}, newest first{history !== undefined && `, each linked to its pull request`}.
+            {" "}
+            {SITE_NAME} has no version numbers: what is on <code dir="ltr">main</code>{" "}
+            is the current {SITE_NAME}.
           </p>
           {pulse && (
             <p class="text-sm text-muted" data-e2e="changelog-pulse">
@@ -187,7 +195,7 @@ export function Changelog(
             )}
           </p>
         </header>
-        {months.length === 0 ? <EmptyChangelog /> : (
+        {months.length === 0 ? <EmptyChangelog history={history} /> : (
           <>
             <aside class="mt-8 xl:col-start-3 xl:row-span-3 xl:row-start-1 xl:mt-0">
               <OnThisPage links={sections} label="On this page" openFrom="xl" />
@@ -201,21 +209,23 @@ export function Changelog(
                 months={months.map((month) => {
                   const post = posts.get(monthPostTitle(month.title))
                   return {
-                    ...changeMonth(month),
+                    ...changeMonth(month, source),
                     note: post && (
                       <a href={post} class={LINK}>Read "{monthPostTitle(month.title)}"</a>
                     ),
                   }
                 })}
               />
-              <a
-                href={CHANGELOG_HISTORY_URL}
-                rel="noopener noreferrer"
-                class={`self-start ${LINK}`}
-                data-e2e="changelog-history"
-              >
-                Earlier changes on GitHub<span aria-hidden="true">{` ↗`}</span>
-              </a>
+              {history !== undefined && (
+                <a
+                  href={history}
+                  rel="noopener noreferrer"
+                  class={`self-start ${LINK}`}
+                  data-e2e="changelog-history"
+                >
+                  Earlier changes on GitHub<span aria-hidden="true">{` ↗`}</span>
+                </a>
+              )}
             </div>
           </>
         )}
@@ -224,8 +234,8 @@ export function Changelog(
   )
 }
 
-/** What the page shows with no history: why, and the way to the commits. */
-function EmptyChangelog(): JSX.Element {
+/** What the page shows with no history: why, and the way to the commits while they are public. */
+function EmptyChangelog({ history }: { history?: string }): JSX.Element {
   return (
     <section
       aria-labelledby="changelog-empty"
@@ -236,12 +246,14 @@ function EmptyChangelog(): JSX.Element {
         No changes listed yet
       </h2>
       <p class="text-muted text-pretty">
-        This page lists every change once it is merged. Until then, the commits on GitHub show what
-        changed.
+        This page lists every change once it is merged.
+        {history !== undefined && ` Until then, the commits on GitHub show what changed.`}
       </p>
-      <a href={CHANGELOG_HISTORY_URL} rel="noopener noreferrer" class={LINK}>
-        See the commits on GitHub<span aria-hidden="true">{` ↗`}</span>
-      </a>
+      {history !== undefined && (
+        <a href={history} rel="noopener noreferrer" class={LINK}>
+          See the commits on GitHub<span aria-hidden="true">{` ↗`}</span>
+        </a>
+      )}
     </section>
   )
 }

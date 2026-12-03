@@ -1,8 +1,9 @@
 import type { DocsNavGroup } from "@spy4x/preact-ui/docs-nav"
 import { type MarkdownHeading, renderMarkdown } from "@spy4x/platform/universal/markdown"
 import { readingMinutes } from "@spy4x/platform/universal/text"
-import { REPOSITORY_URL, SITE_NAME } from "./brand.ts"
+import { SITE_NAME } from "./brand.ts"
 import { CHANGELOG } from "./changelog.ts"
+import { stageActions } from "./config.ts"
 import { DOCS_SITE_ORIGIN, PUBLISHED_DOCS } from "./docs-list.ts"
 
 export { DOCS_SITE_ORIGIN, PUBLISHED_DOCS }
@@ -89,14 +90,16 @@ const EXTERNAL_MARK =
  * relative link resolves against the folder of `self`'s file (`docs/` without `self`); a link to
  * a file of `groups` goes to `localize("/docs/<slug>")`, an anchor in the page stays, a
  * root-absolute address such as `/blog` goes to that page of the website in the page's language,
- * and any other file of the repository goes to that file on GitHub at `main`, marked as leaving
- * the site. Links to other sites are left alone.
+ * and any other file of the repository goes to that file in the public `source` at `main`, marked
+ * as leaving the site. While the source is private (`source` is `undefined`), such a link becomes
+ * its text alone. Links to other sites are left alone.
  */
 export function rewriteDocLinks(
   html: string,
   localize: (path: string) => string,
   self?: string,
   groups: readonly PublishedDocGroup[] = PUBLISHED_DOCS,
+  source: string | undefined = stageActions().source,
 ): string {
   const guides = groups.flatMap(({ docs }) => docs)
   const own = guides.find(({ slug }) => slug === self)
@@ -120,11 +123,23 @@ export function rewriteDocLinks(
           localize(`${target.pathname}${target.search}`)
         }${target.hash}"${rest}>${text}</a>`
       }
+      if (source === undefined) return text
       const kind = path.endsWith(`/`) ? `tree` : `blob`
-      const url = `${REPOSITORY_URL}/${kind}/main${target.pathname}${target.hash}`
+      const url = `${source}/${kind}/main${target.pathname}${target.hash}`
       return `<a href="${url}" rel="noopener noreferrer"${rest}>${text}${EXTERNAL_MARK}</a>`
     },
   )
+}
+
+/**
+ * Where a guide's file is edited in the public `source`, or `undefined` while the source is
+ * private. `file` is its path from the repository's root, such as `docs/deploy.md`.
+ */
+export function docEditUrl(
+  file: string,
+  source: string | undefined = stageActions().source,
+): string | undefined {
+  return source === undefined ? undefined : `${source}/edit/main/${file}`
 }
 
 /** A heading's anchor as GitHub writes it: lower case, punctuation dropped, spaces as hyphens. */

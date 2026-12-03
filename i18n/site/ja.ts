@@ -54,6 +54,7 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "購読する",
   "NewsletterOff.lead": "{site}の変更を知りたい場合は、GitHubでリリースをウォッチしてください。",
+  "NewsletterOff.leadClosed": "{site}の変更を知りたい場合は、お気軽にご連絡ください。",
   "NewsletterOff.notice":
     "このサイトでは現在、購読の受け付けとニュースレターの配信を停止しています。再開すれば、確認リンクと購読解除リンクも再び使えるようになります。",
   "NewsletterOff.noticeTitle": "ニュースレターは停止中です",

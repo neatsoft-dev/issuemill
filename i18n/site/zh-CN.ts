@@ -50,6 +50,7 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "订阅",
   "NewsletterOff.lead": "想了解 {site} 的更新，可以在 GitHub 上关注它的版本发布。",
+  "NewsletterOff.leadClosed": "想了解 {site} 的更新，可以给我留言。",
   "NewsletterOff.notice":
     "本站目前不接受订阅，也不发送邮件简报。重新开启后，确认链接和退订链接会恢复可用。",
   "NewsletterOff.noticeTitle": "邮件简报已关闭",

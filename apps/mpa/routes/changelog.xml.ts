@@ -1,6 +1,13 @@
 import { rssXml } from "@spy4x/platform/universal/seo"
-import { REPOSITORY_URL, SITE_NAME } from "../brand.ts"
-import { CHANGELOG, CHANGELOG_FEED_PATH, CHANGELOG_PATH } from "../changelog.ts"
+import { SITE_NAME } from "../brand.ts"
+import {
+  CHANGELOG,
+  CHANGELOG_FEED_PATH,
+  CHANGELOG_PATH,
+  type ChangelogEntry,
+  pullRequestUrl,
+} from "../changelog.ts"
+import { stageActions } from "../config.ts"
 import { define } from "../utils.ts"
 import { CHANGELOG_HEAD } from "./[[lang]]/changelog.tsx"
 
@@ -8,9 +15,20 @@ import { CHANGELOG_HEAD } from "./[[lang]]/changelog.tsx"
 export const FEED_ITEMS = 50
 
 /**
- * The changelog's RSS 2.0 feed: its newest {@link FEED_ITEMS} changes, each linked to its pull
- * request on GitHub, or to its month on the changelog when it has none. With no history it is a
- * valid feed with no items.
+ * A feed item's link: the change's pull request in the public `source`, or its month on the
+ * changelog `page` when it has no number or the source is private.
+ */
+export function feedItemLink(
+  entry: ChangelogEntry,
+  page: string,
+  source: string | undefined = stageActions().source,
+): string {
+  return pullRequestUrl(entry, source) ?? `${page}#${entry.date.slice(0, 7)}`
+}
+
+/**
+ * The changelog's RSS 2.0 feed: its newest {@link FEED_ITEMS} changes, each linked as
+ * {@link feedItemLink} says. With no history it is a valid feed with no items.
  */
 export const handler = define.handlers({
   GET(ctx) {
@@ -26,9 +44,7 @@ export const handler = define.handlers({
       },
       CHANGELOG.entries.slice(0, FEED_ITEMS).map((entry) => ({
         title: `${entry.kind === `new` ? `New` : `Fixed`}: ${entry.text}`,
-        link: entry.number === undefined
-          ? `${page}#${entry.date.slice(0, 7)}`
-          : `${REPOSITORY_URL}/pull/${entry.number}`,
+        link: feedItemLink(entry, page),
         description: entry.text,
         pubDate: new Date(entry.date),
       })),

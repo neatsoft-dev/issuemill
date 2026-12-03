@@ -57,6 +57,7 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "Подписаться",
   "NewsletterOff.lead": "Чтобы узнавать об изменениях в {site}, следите за релизами на GitHub.",
+  "NewsletterOff.leadClosed": "Чтобы узнавать об изменениях в {site}, напишите мне.",
   "NewsletterOff.notice":
     "Сейчас сайт не принимает подписки и не отправляет рассылку. Ссылки для подтверждения и отписки снова заработают, когда её включат.",
   "NewsletterOff.noticeTitle": "Рассылка выключена",

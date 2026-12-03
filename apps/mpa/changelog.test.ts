@@ -5,7 +5,6 @@ import { renderToString } from "preact-render-to-string"
 import {
   applyOverrides,
   CHANGELOG,
-  CHANGELOG_HISTORY_URL,
   type ChangelogEntry,
   changelogPulse,
   changeMonth,
@@ -114,7 +113,7 @@ describe(`groupByMonth`, () => {
   it(`links each number to its pull request on GitHub`, () => {
     const [month] = groupByMonth([entry(`new`, `Thing.`, AT, 612), entry(`new`, `Other.`, AT)])
 
-    expect(changeMonth(month).added).toEqual([
+    expect(changeMonth(month, REPOSITORY_URL).added).toEqual([
       { text: `Thing.`, number: 612, href: `${REPOSITORY_URL}/pull/612` },
       { text: `Other.`, number: undefined, href: undefined },
     ])
@@ -142,7 +141,14 @@ describe(`the changelog page`, () => {
     renderToString(
       h(SiteLanguage, {
         language: `en`,
-        children: h(Changelog, { entries, posts, newsletter: true, now: new Date(AT) }),
+        // At the stage whose source is public: `stage-links.test.ts` covers the private one.
+        children: h(Changelog, {
+          entries,
+          posts,
+          newsletter: true,
+          now: new Date(AT),
+          source: REPOSITORY_URL,
+        }),
       }),
     )
 
@@ -180,7 +186,7 @@ describe(`the changelog page`, () => {
       .toHaveLength(1)
     // Every link to the history, the section list's included, is marked as leaving the site.
     const history = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g)]
-      .filter(([, href]) => href === CHANGELOG_HISTORY_URL)
+      .filter(([, href]) => href === `${REPOSITORY_URL}/commits/main`)
       .map(([, , text]) => text)
     expect(history.length).toBeGreaterThanOrEqual(2)
     expect(history.filter((text) => !text.includes(`↗`))).toEqual([])

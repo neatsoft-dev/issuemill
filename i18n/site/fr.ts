@@ -56,6 +56,7 @@ export default {
   "NewsletterForm.placeholder": "vous@exemple.fr",
   "NewsletterForm.submit": "S’abonner",
   "NewsletterOff.lead": "Pour savoir quand {site} évolue, suivez ses versions sur GitHub.",
+  "NewsletterOff.leadClosed": "Pour savoir quand {site} évolue, écrivez-moi.",
   "NewsletterOff.notice":
     "Ce site ne prend pas d’abonnements pour le moment et n’envoie pas la newsletter. Les liens de confirmation et de désabonnement fonctionneront à nouveau dès sa réactivation.",
   "NewsletterOff.noticeTitle": "La newsletter est désactivée",
