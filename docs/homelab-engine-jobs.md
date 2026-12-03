@@ -1,10 +1,11 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's six jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro, the weekly numbers issue, the chat starter and the engine update. The report
-pushes the daily digest; the retro starts one read-only run a day; the numbers issue asks each
-week for the website's numbers to be refreshed; the chat starter starts a read-only run for each
-question the owner asks; the dispatcher starts runs only for a project off shadow mode.
+Install the new engine's seven jobs on the owner's workstation: the dispatcher, the daily report,
+the daily retro, the daily product review, the weekly numbers issue, the chat starter and the
+engine update. The report pushes the daily digest; the retro starts one read-only run a day; the
+review starts one read-only run a day for each product whose review is on; the numbers issue asks
+each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
+each question the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
 
@@ -14,8 +15,8 @@ question the owner asks; the dispatcher starts runs only for a project off shado
 - `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and
   its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
-- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading and the
-  retro run.
+- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading, the
+  retro run and the review runs.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
 linked units and restarts the dispatcher and the chat starter when each runs, so a changed unit or new engine code needs no
@@ -179,6 +180,43 @@ systemctl --user status ringmaster-next-engine-retro.service --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
 retro is untouched either way.
+
+## The daily product review
+
+A systemd user timer runs the daily product review at 07:00 every day
+([engine-review.md](engine-review.md)). For each project whose review is on, unless a stop holds,
+it runs the project checkout's `deno task signals` and starts one read-only run in that checkout on
+the checkout's own brief, in a unit of its own with a 30-minute deadline. Each signals task may
+take 5 minutes, so the job's unit allows 30. What a product's signals read is set in that
+product's checkout, in `infra/envs/.env.signals`, not in the engine's env file.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-review.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-review.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-review.timer
+```
+
+Run one review now and read what it did (one line per project: a stop, or the started run's id
+and unit):
+
+```sh
+systemctl --user start ringmaster-next-engine-review.service
+journalctl --user -u ringmaster-next-engine-review.service -n 120 --no-pager
+```
+
+Check that the timer is scheduled and the last review succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-review.timer
+systemctl --user status ringmaster-next-engine-review.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-review.timer`. To stop one
+project's review, delete its row from `project_reviews`.
 
 ## The weekly numbers issue
 

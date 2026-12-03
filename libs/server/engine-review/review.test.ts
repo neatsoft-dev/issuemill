@@ -1,0 +1,292 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { RunMode } from "@domain/engine"
+import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import { OLD_ENGINE_UNIT } from "@server/engine-queue/starter.ts"
+import {
+  type CommandAnswer,
+  dryArgs,
+  main,
+  pushCommand,
+  REVIEW_BUDGET_MICROS,
+  REVIEW_DAY_BUDGET_MICROS,
+  reviewAllow,
+  type ReviewDeps,
+  SIGNALS_BRIEF,
+} from "./review.ts"
+
+const HOME = `/home/owner`
+const NOW = new Date(`2026-12-02T00:00:00.000Z`)
+const HOUR = 3_600_000
+const BRIEF = `# Improve this product\n\nRead the bundle.\n`
+const SUMMARY = `# Signals\n\n640 visitors.`
+const PROJECTS = [`financy`, `seed`]
+const STARTED: Outcome = { code: 0, body: { success: true, output: { id: `r1`, unit: `u1` } } }
+
+const cwdOf = (project: string) => `${HOME}/sync/code/${project}`
+
+/** What a test sets; every other read answers a day that lets each review start. */
+interface Facts {
+  oldState?: string
+  deploy?: string | null
+  pause?: string | null
+  groupHold?: Record<string, string>
+  lastReview?: Record<string, Date>
+  dayCost?: number
+  reviews?: string[]
+  /** Checkouts with no brief. */
+  briefless?: string[]
+  /** Paths that do not exist. */
+  missing?: string[]
+  signals?: CommandAnswer
+  start?: Outcome
+  answer?: CommandAnswer
+}
+
+interface Calls {
+  starts: StartInput[]
+  signals: { cwd: string; out: string }[]
+  asks: { args: string[]; brief: string; cwd: string }[]
+}
+
+/** The review over fakes. */
+function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
+  const calls: Calls = { starts: [], signals: [], asks: [] }
+  const text = (path: string): string | null => {
+    const project = PROJECTS.find((name) => path.startsWith(`${cwdOf(name)}/`))
+    if (!project || (facts.briefless ?? []).includes(project)) return null
+    if (path === `${cwdOf(project)}/${SIGNALS_BRIEF}`) return BRIEF
+    if (path === `${cwdOf(project)}/.signals/2026-12-02/signals.md`) return SUMMARY
+    return null
+  }
+  return {
+    calls,
+    deps: {
+      oldEngineState: () => Promise.resolve(facts.oldState ?? `inactive\n`),
+      deployRefusal: () => Promise.resolve(facts.deploy ?? null),
+      ownPause: () => Promise.resolve(facts.pause ?? null),
+      groupHold: (cwd) => Promise.resolve(facts.groupHold?.[cwd] ?? null),
+      lastReview: (cwd) => Promise.resolve(facts.lastReview?.[cwd] ?? null),
+      dayCost: () => Promise.resolve(facts.dayCost ?? 0),
+      reviews: () => Promise.resolve(facts.reviews ?? PROJECTS),
+      readText: (path) => Promise.resolve(text(path)),
+      exists: (path) => Promise.resolve(!(facts.missing ?? []).includes(path)),
+      signals: (cwd, out) => {
+        calls.signals.push({ cwd, out })
+        return Promise.resolve(facts.signals ?? { code: 0, text: `written` })
+      },
+      start: (input) => {
+        calls.starts.push(input)
+        return Promise.resolve(facts.start ?? STARTED)
+      },
+      ask: (args, brief, cwd) => {
+        calls.asks.push({ args, brief, cwd })
+        return Promise.resolve(facts.answer ?? { code: 0, text: `Would file: one issue.` })
+      },
+      now: () => NOW,
+      home: HOME,
+    },
+  }
+}
+
+Deno.test(`starts one read-only opus review run per project whose review is on, in its checkout, at $2 and 30 minutes`, async () => {
+  const { deps: d, calls } = deps()
+  const outcome = await main([], d)
+  expect(outcome).toEqual({
+    code: 0,
+    text: `review financy: started {"id":"r1","unit":"u1"}\n` +
+      `review seed: started {"id":"r1","unit":"u1"}`,
+  })
+  expect(calls.starts.map((input) => input.cwd)).toEqual([cwdOf(`financy`), cwdOf(`seed`)])
+  const [input] = calls.starts
+  expect(input).toMatchObject({
+    name: `review`,
+    mode: RunMode.Read,
+    model: `opus`,
+    effort: `medium`,
+    deadlineSec: 1800,
+    budgetMicros: REVIEW_BUDGET_MICROS,
+    maxTurns: 60,
+  })
+  expect(input.allow).toEqual(reviewAllow(HOME))
+})
+
+Deno.test(`writes the day's bundle in each checkout first, and the brief is the checkout's own with the runner's notes after it`, async () => {
+  const { deps: d, calls } = deps()
+  await main([], d)
+  expect(calls.signals).toEqual([
+    { cwd: cwdOf(`financy`), out: `.signals/2026-12-02` },
+    { cwd: cwdOf(`seed`), out: `.signals/2026-12-02` },
+  ])
+  const brief = calls.starts[1].brief
+  expect(brief.startsWith(BRIEF.trim())).toBe(true)
+  expect(brief).toContain(`## From the runner`)
+  expect(brief).toContain(`Project \`seed\`, 2026-12-02.`)
+  expect(brief).toContain(`\`.signals/2026-12-02/signals.md\``)
+  expect(brief).toContain(`Do not run \`deno task signals\` again.`)
+  expect(brief).toContain(`\`${pushCommand(HOME)} "Decided: <issue title>"`)
+  expect(brief).not.toContain(`dry run`)
+})
+
+Deno.test(`a review run may read, file, comment, scan and push, and nothing else`, () => {
+  expect(reviewAllow(HOME)).toEqual([
+    `Read(./**)`,
+    `Grep(./**)`,
+    `Glob(./**)`,
+    `Bash(gh issue list:*)`,
+    `Bash(gh issue view:*)`,
+    `Bash(gh pr list:*)`,
+    `Bash(gh pr view:*)`,
+    `Bash(gh search:*)`,
+    `Bash(gh issue create:*)`,
+    `Bash(gh issue comment:*)`,
+    `Bash(gitleaks stdin --redact)`,
+    `Bash(deno task --config ${HOME}/apps/ringmaster-next/deno.jsonc engine:agent-run push:*)`,
+  ])
+})
+
+Deno.test(`the old engine, a deploy or the engine's pause stops every review, with exit 0`, async () => {
+  for (
+    const [facts, line] of [
+      [{ oldState: `active\n` }, OLD_ENGINE_UNIT],
+      [{ deploy: `a deploy runs` }, `a deploy runs`],
+      [{ pause: `the owner paused it` }, `paused: the owner paused it`],
+    ] as const
+  ) {
+    const { deps: d, calls } = deps(facts)
+    const outcome = await main([], d)
+    expect(outcome.code).toBe(0)
+    expect(outcome.text).toContain(line)
+    expect(outcome.text.startsWith(`review: `)).toBe(true)
+    expect(calls.starts).toEqual([])
+    expect(calls.signals).toEqual([])
+  }
+})
+
+Deno.test(`a project's group hold, or a review there in the last 20 hours, skips that project only, before its signals run`, async () => {
+  const { deps: d, calls } = deps({
+    groupHold: { [cwdOf(`financy`)]: `group neatsoft reached its daily limit` },
+    lastReview: { [cwdOf(`seed`)]: new Date(NOW.getTime() - 19 * HOUR) },
+  })
+  expect(await main([], d)).toEqual({
+    code: 0,
+    text: `review financy: group neatsoft reached its daily limit\n` +
+      `review seed: one already ran at ${new Date(NOW.getTime() - 19 * HOUR).toISOString()}`,
+  })
+  expect(calls.starts).toEqual([])
+  expect(calls.signals).toEqual([])
+})
+
+Deno.test(`a review that started 21 hours ago lets the next one start`, async () => {
+  const { deps: d, calls } = deps({
+    reviews: [`seed`],
+    lastReview: { [cwdOf(`seed`)]: new Date(NOW.getTime() - 21 * HOUR) },
+  })
+  expect((await main([], d)).code).toBe(0)
+  expect(calls.starts.length).toBe(1)
+})
+
+Deno.test(`the day's review spend stops a review whose budget would pass the cap`, async () => {
+  const under = deps({ dayCost: REVIEW_DAY_BUDGET_MICROS - REVIEW_BUDGET_MICROS })
+  await main([], under.deps)
+  expect(under.calls.starts.length).toBe(2)
+  const over = deps({ dayCost: REVIEW_DAY_BUDGET_MICROS - REVIEW_BUDGET_MICROS + 1 })
+  const outcome = await main([], over.deps)
+  expect(outcome.code).toBe(0)
+  expect(outcome.text).toContain(`review seed: the reviews of the last 24 hours cost $4.00 of $6`)
+  expect(over.calls.starts).toEqual([])
+})
+
+Deno.test(`a missing checkout, a checkout without the brief, a failed signals task or a refused start is exit 1, after the other projects had their turn`, async () => {
+  const missing = deps({ missing: [cwdOf(`financy`)] })
+  expect(await main([], missing.deps)).toEqual({
+    code: 1,
+    text: `review financy: could not start: no checkout at ${cwdOf(`financy`)}\n` +
+      `review seed: started {"id":"r1","unit":"u1"}`,
+  })
+  const briefless = deps({ briefless: [`financy`] })
+  const unsynced = await main([], briefless.deps)
+  expect(unsynced.code).toBe(1)
+  expect(unsynced.text).toContain(
+    `review financy: could not start: no ${SIGNALS_BRIEF} in ${cwdOf(`financy`)}`,
+  )
+  expect(briefless.calls.signals.map((call) => call.cwd)).toEqual([cwdOf(`seed`)])
+  expect(briefless.calls.starts.length).toBe(1)
+  const failed = deps({ signals: { code: 1, text: `no collector\n  is configured` } })
+  const signals = await main([], failed.deps)
+  expect(signals.code).toBe(1)
+  expect(signals.text).toContain(
+    `review seed: could not start: deno task signals exited 1: no collector is configured`,
+  )
+  expect(failed.calls.starts).toEqual([])
+  const refused = deps({ start: { code: 1, body: { success: false, error: `no account` } } })
+  const outcome = await main([], refused.deps)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`review seed: could not start: no account`)
+  expect(refused.calls.starts.length).toBe(2)
+})
+
+Deno.test(`no project with its review on starts nothing, with exit 0`, async () => {
+  const { deps: d, calls } = deps({ reviews: [] })
+  expect(await main([], d)).toEqual({ code: 0, text: `review: no project has its review on` })
+  expect(calls.starts).toEqual([])
+})
+
+Deno.test(`a dry run writes the bundle, asks claude with read tools only, in the project's checkout, and starts no run`, async () => {
+  const { deps: d, calls } = deps({ reviews: [] })
+  const outcome = await main([`--dry-run`, `seed`], d)
+  expect(outcome.code).toBe(0)
+  expect(calls.starts).toEqual([])
+  expect(calls.signals).toEqual([{ cwd: cwdOf(`seed`), out: `.signals/2026-12-02` }])
+  expect(calls.asks.length).toBe(1)
+  const [ask] = calls.asks
+  expect(ask.cwd).toBe(cwdOf(`seed`))
+  expect(ask.args).toEqual(dryArgs())
+  const allowed = ask.args.slice(
+    ask.args.indexOf(`--allowedTools`) + 1,
+    ask.args.indexOf(`--disallowedTools`),
+  )
+  expect(allowed.some((tool) => /create|comment|push|gitleaks/.test(tool))).toBe(false)
+  expect(ask.args.slice(ask.args.indexOf(`--disallowedTools`) + 1)).toEqual([
+    `Edit`,
+    `Write`,
+    `NotebookEdit`,
+    `Read(**/.env)`,
+    `Read(**/.env.*)`,
+    `Read(//**/.env)`,
+    `Read(//**/.env.*)`,
+    `Bash(* --body-file*)`,
+    `Bash(* -F*)`,
+    `Bash(* --recover*)`,
+  ])
+  expect(ask.brief).toContain(`This is a dry run`)
+  expect(outcome.text).toBe(
+    `# Dry run of the daily review: seed, 2026-12-02\n\n## The signals\n\n${SUMMARY}\n\n` +
+      `## What the review would file\n\nWould file: one issue.`,
+  )
+})
+
+Deno.test(`a dry run whose checkout lacks the brief, or whose claude fails, is exit 1`, async () => {
+  const briefless = deps({ briefless: [`seed`] })
+  const unsynced = await main([`--dry-run`, `seed`], briefless.deps)
+  expect(unsynced.code).toBe(1)
+  expect(unsynced.text).toContain(`take Seed's self-improving feature first`)
+  expect(briefless.calls.asks).toEqual([])
+  const { deps: d } = deps({ answer: { code: 1, text: `usage limit` } })
+  const outcome = await main([`--dry-run`, `seed`], d)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`usage limit`)
+})
+
+Deno.test(`refuses unknown arguments or a bad project, with exit 2, and runs nothing`, async () => {
+  for (
+    const args of [[`--now`], [`--dry-run`], [`--dry-run`, `../etc`], [`--dry-run`, `seed`, `x`]]
+  ) {
+    const { deps: d, calls } = deps()
+    const outcome = await main(args, d)
+    expect(outcome).toEqual({ code: 2, text: `usage: engine:review [--dry-run <project>]` })
+    expect(calls.starts).toEqual([])
+    expect(calls.signals).toEqual([])
+    expect(calls.asks).toEqual([])
+  }
+})

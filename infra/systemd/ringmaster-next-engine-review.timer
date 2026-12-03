@@ -1,0 +1,11 @@
+# Runs the daily product review at 07:00 local time, so its issues are filed before the 09:00
+# digest. Persistent=true runs a review missed while the machine was off as soon as it is back.
+[Unit]
+Description=Ringmaster (next): the daily product review at 07:00
+
+[Timer]
+OnCalendar=*-*-* 07:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

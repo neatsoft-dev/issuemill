@@ -25,8 +25,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Fill the engine's data on the homelab](homelab-engine-data.md): install and check the engine
   mirror and transcript import timers.
 - [Run the engine's jobs on the homelab](homelab-engine-jobs.md): install and check the
-  dispatcher, the daily report, the daily retro, the weekly numbers issue, the chat starter and the
-  engine update.
+  dispatcher, the daily report, the daily retro, the daily product review, the weekly numbers issue,
+  the chat starter and the engine update.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
   file, running it once and checking parity.
 - [Compare the mirror's views with the old engine](engine-mirror-views.md): how types map, the
@@ -54,6 +54,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   `engine:ask`, and the push a new decision sends.
 - [Engine lessons](engine-lessons.md): lessons from `engine:lesson` and a run's denied commands,
   the briefs that show them, and the daily retro run.
+- [The daily product review](engine-review.md): the per-project switch and the morning job that
+  runs each product's own self-improving review (Seed's signals and brief).
 - [Engine waiting](engine-waiting.md): what waits on the owner on GitHub, read by the tick every
   10 minutes and mirrored into the asks.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.

@@ -2832,6 +2832,13 @@ CREATE TABLE project_stops (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The projects whose daily review is on (docs/engine-review.md).
+CREATE TABLE project_reviews (
+    project TEXT PRIMARY KEY,
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The group each Claude account belongs to (docs/engine-projects.md, "Groups"); an account with no
 -- row belongs to no group and is offered to no project.
 CREATE TABLE account_groups (

@@ -6,7 +6,7 @@ import {
   handoffText,
   hookSettings,
   messageHookCommand,
-  WRITE_TOOLS,
+  READ_RUN_REFUSED,
 } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { RunMode } from "@domain/engine"
@@ -16,14 +16,30 @@ const FLAG = `/state/runs/id/stop`
 const MESSAGES = `/state/runs/id/messages`
 const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
-Deno.test(`a read run cannot write: dontAsk, no prompts, the write tools refused`, () => {
+Deno.test(`a read run cannot write or read env files: dontAsk, no prompts, those refused`, () => {
   const args = claudeArgs(RUN, FLAG, MESSAGES)
   expect(after(args, `--permission-mode`)).toBe(`dontAsk`)
   expect(after(args, `--permission-prompts`)).toBe(`none`)
-  expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...WRITE_TOOLS])
+  expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
   expect(args.slice(args.indexOf(`--allowedTools`) + 1, args.indexOf(`--disallowedTools`)))
     .toEqual(RUN.allow)
   expect(args).not.toContain(`bypassPermissions`)
+})
+
+Deno.test(`a read run is refused the write tools, every .env file and sending a file as a body`, () => {
+  const refused = claudeArgs(RUN, FLAG, MESSAGES).slice(-READ_RUN_REFUSED.length)
+  expect(refused).toEqual([
+    `Edit`,
+    `Write`,
+    `NotebookEdit`,
+    `Read(**/.env)`,
+    `Read(**/.env.*)`,
+    `Read(//**/.env)`,
+    `Read(//**/.env.*)`,
+    `Bash(* --body-file*)`,
+    `Bash(* -F*)`,
+    `Bash(* --recover*)`,
+  ])
 })
 
 Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {

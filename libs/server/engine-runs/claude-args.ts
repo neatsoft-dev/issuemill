@@ -11,6 +11,25 @@ import { GRACEFUL_STOP_SEC, HANDOFF_AT_SEC, type Run } from "./run.ts"
 /** Tools a read-only run is refused, whatever `--allow` says. */
 export const WRITE_TOOLS = [`Edit`, `Write`, `NotebookEdit`] as const
 
+/**
+ * Ways a read-only run could get a secret into the public text it files. `.env` files hold
+ * secrets, so the run may not read one, inside its folder (`**`) or anywhere else on the machine
+ * (`//**`); Claude Code applies these rules to `Grep` and `Glob` too. And `gh` reads any file on
+ * disk with `--body-file`, `-F` or `--recover`, so no command may carry one of those flags.
+ */
+export const SECRET_READS = [
+  `Read(**/.env)`,
+  `Read(**/.env.*)`,
+  `Read(//**/.env)`,
+  `Read(//**/.env.*)`,
+  `Bash(* --body-file*)`,
+  `Bash(* -F*)`,
+  `Bash(* --recover*)`,
+] as const
+
+/** Everything a read-only run is refused: {@link WRITE_TOOLS} and {@link SECRET_READS}. */
+export const READ_RUN_REFUSED = [...WRITE_TOOLS, ...SECRET_READS] as const
+
 /** `path` quoted for `sh`, so no character in it is read as shell syntax. */
 const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
 
@@ -74,7 +93,7 @@ export function claudeArgs(run: Run, stopFlag: string, messagesDir: string): str
   if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
-    args.push(`--disallowedTools`, ...WRITE_TOOLS)
+    args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
   } else {
     args.push(`--permission-mode`, `bypassPermissions`)
   }

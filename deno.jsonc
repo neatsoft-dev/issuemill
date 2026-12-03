@@ -44,6 +44,7 @@
     "./libs/server/engine-asks",
     "./libs/server/engine-settings",
     "./libs/server/engine-lessons",
+    "./libs/server/engine-review",
     "./libs/server/engine-waiting",
     "./libs/server/notes",
     "./libs/server/tags",
@@ -220,6 +221,10 @@
     "engine:facts": {
       "command": "deno run --no-prompt -E -R -W --allow-run ./infra/scripts/engine-facts.ts",
       "description": "Runs a PR's Facts commands from the lead's local facts file in its worktree at its head and rewrites the Facts block of its body: <pr-number> <facts-file> [--worktree <dir>] (docs/engine-runs.md)"
+    },
+    "engine:review": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/ringmaster-next/runs --allow-run=systemctl,systemd-run,deno,claude ./infra/scripts/engine-review.ts",
+      "description": "Runs the daily product review: for each project whose review is on, runs its checkout's deno task signals and starts one read run on its checkout's self-improve brief, unless a stop holds; --dry-run <project> prints what it would file instead (docs/engine-review.md)"
     },
     "engine:retro": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/ringmaster-next/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-retro.ts",
@@ -507,6 +512,7 @@
     "@server/engine-asks/": "./libs/server/engine-asks/",
     "@server/engine-settings/": "./libs/server/engine-settings/",
     "@server/engine-lessons/": "./libs/server/engine-lessons/",
+    "@server/engine-review/": "./libs/server/engine-review/",
     "@server/engine-waiting/": "./libs/server/engine-waiting/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",

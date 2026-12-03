@@ -1,0 +1,359 @@
+/**
+ * `deno task engine:review`, the daily product review (docs/engine-review.md). The feature itself
+ * comes from Seed: a product's `deno task signals` writes a scrubbed bundle of its signals, and its
+ * `infra/agents/self-improve.md` tells an agent what to file. This is only its trigger: for each
+ * project whose review is on, it runs that checkout's signals task itself, so no setting or token
+ * reaches a run, then starts one read run in the checkout on the checkout's brief, unless a stop
+ * holds. `--dry-run <project>` does the same with `claude` in the foreground and read-only tools,
+ * starting no run. Every machine access is a port, so the tests start nothing.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { projectOf, RunMode } from "@domain/engine"
+import { type } from "arktype"
+import { guard } from "@server/engine-queue/starter.ts"
+import { readOwnPause } from "@server/engine-queue/own-settings.ts"
+import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { retroStop } from "@server/engine-lessons/retro.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
+
+/** The brief a Seed product ships for its agent, relative to its checkout. */
+export const SIGNALS_BRIEF = `infra/agents/self-improve.md`
+
+/** Every review run's name, which {@link ReviewDeps.lastReview} looks for. */
+export const REVIEW_NAME = `review`
+
+/** A project's review started this recently, unless it failed or hit the usage limit, stops the next. */
+export const REVIEW_REPEAT_MS = 20 * 3_600_000
+
+/** One review run's limits. */
+export const REVIEW_DEADLINE_SEC = 1_800
+export const REVIEW_BUDGET_MICROS = 2_000_000
+export const REVIEW_MAX_TURNS = 60
+
+/** How long one product's `deno task signals` may take. */
+export const SIGNALS_TIMEOUT_MS = 5 * 60_000
+
+/**
+ * All review runs of the last 24 hours together may cost this much; a running one counts at its
+ * budget. Past it, no review starts.
+ */
+export const REVIEW_DAY_BUDGET_MICROS = 6_000_000
+
+/**
+ * The read tools both a review run and a dry run may use. A read run in `dontAsk` mode is refused
+ * every tool not named here, so `Read`, `Grep` and `Glob` reach only the product's checkout
+ * (`./**`), never a secret elsewhere on the machine; env files stay refused (`READ_RUN_REFUSED`).
+ * No command here can write a file: `git log` is left out, because its `--output` writes one.
+ */
+export const REVIEW_READ_ALLOW = [
+  `Read(./**)`,
+  `Grep(./**)`,
+  `Glob(./**)`,
+  `Bash(gh issue list:*)`,
+  `Bash(gh issue view:*)`,
+  `Bash(gh pr list:*)`,
+  `Bash(gh pr view:*)`,
+  `Bash(gh search:*)`,
+] as const
+
+/** The deployed engine's config, whose tasks a run calls from the project's checkout. */
+export const engineConfig = (home: string): string => `${home}/apps/ringmaster-next/deno.jsonc`
+
+/** The command a run asks for a push with, before its title and body. */
+export const pushCommand = (home: string): string =>
+  `deno task --config ${engineConfig(home)} engine:agent-run push`
+
+/** What a review run may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing and the push. */
+export function reviewAllow(home: string): string[] {
+  return [
+    ...REVIEW_READ_ALLOW,
+    `Bash(gh issue create:*)`,
+    `Bash(gh issue comment:*)`,
+    `Bash(gitleaks stdin --redact)`,
+    `Bash(${pushCommand(home)}:*)`,
+  ]
+}
+
+/** The checkout a project's review reads: its main checkout, `~/sync/code/<project>`. */
+export const projectCheckout = (home: string, project: string): string =>
+  `${home}/sync/code/${project}`
+
+/** Where a day's bundle goes, relative to the checkout (Seed's own default). */
+export const signalsOut = (date: string): string => `.signals/${date}`
+
+/** A command's exit code and what it printed. */
+export interface CommandAnswer {
+  code: number
+  text: string
+}
+
+/** What the command needs from the machine. */
+export interface ReviewDeps {
+  /** What `systemctl --user is-active` printed for the old engine; throws if it never ran. */
+  oldEngineState(): Promise<string>
+  /** Why a running deploy refuses starts, or null. */
+  deployRefusal(): Promise<string | null>
+  /** Why the new engine is paused (`engine_pause`), or null. */
+  ownPause(): Promise<string | null>
+  /** Why the group of the account a run in `cwd` signs in as reached its daily limit, or null. */
+  groupHold(cwd: string): Promise<string | null>
+  /** When the newest review in `cwd` that did not fail or hit the usage limit started, or null. */
+  lastReview(cwd: string): Promise<Date | null>
+  /** What the review runs of the last 24 hours cost, a running one at its budget, in micros. */
+  dayCost(): Promise<number>
+  /** Every project whose review is on. */
+  reviews(): Promise<string[]>
+  /** A file's text, or null when it is missing. */
+  readText(path: string): Promise<string | null>
+  /** Whether a path exists. */
+  exists(path: string): Promise<boolean>
+  /** Runs `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
+  signals(cwd: string, out: string): Promise<CommandAnswer>
+  /** Starts one run through the lifecycle. */
+  start(input: StartInput): Promise<Outcome>
+  /** Runs `claude -p` in `cwd` with `args` and `brief` as its prompt, for a dry run. */
+  ask(args: string[], brief: string, cwd: string): Promise<CommandAnswer>
+  now(): Date
+  home: string
+}
+
+/** The review's database reads. */
+export function reviewReads(
+  sql: postgres.Sql,
+  now: () => Date,
+): Pick<ReviewDeps, `ownPause` | `groupHold` | `lastReview` | `dayCost`> {
+  return {
+    ownPause: () => readOwnPause(sql, now()),
+    groupHold: async (cwd) => {
+      const { account } = await readRunAccount(sql, projectOf(null, cwd))
+      return account === null ? null : await readAccountGroupHold(sql, account, now())
+    },
+    lastReview: async (cwd) => {
+      const [row] = await sql<{ at: Date | null }[]>`
+        SELECT MAX(started_at) AS at FROM runs
+        WHERE name = ${REVIEW_NAME} AND cwd = ${cwd}
+          AND status NOT IN (${RunStatus.Failed}, ${RunStatus.Limited})`
+      return row?.at ?? null
+    },
+    dayCost: async () => {
+      const [row] = await sql<{ micros: string | null }[]>`
+        SELECT SUM(CASE WHEN status = ${RunStatus.Running} THEN budget_micros
+                        ELSE COALESCE(cost_micros, 0) END) AS micros
+        FROM runs
+        WHERE name = ${REVIEW_NAME} AND started_at > ${new Date(now().getTime() - 86_400_000)}`
+      return Number(row?.micros ?? 0)
+    },
+  }
+}
+
+/** Why no review starts today at all, or null: the old engine may run, a deploy runs, or a pause. */
+export async function engineStop(deps: ReviewDeps): Promise<string | null> {
+  return await guard(deps) ?? retroStop(await deps.ownPause())
+}
+
+/**
+ * Why `cwd`'s review does not start, or null, in this order: its group reached its daily limit; a
+ * review there started within {@link REVIEW_REPEAT_MS}; the reviews of the day reached
+ * {@link REVIEW_DAY_BUDGET_MICROS}, counting this one's budget.
+ */
+export async function projectStop(deps: ReviewDeps, cwd: string): Promise<string | null> {
+  const group = await deps.groupHold(cwd)
+  if (group) return group
+  const last = await deps.lastReview(cwd)
+  if (last && deps.now().getTime() - last.getTime() < REVIEW_REPEAT_MS) {
+    return `one already ran at ${last.toISOString()}`
+  }
+  const spent = await deps.dayCost()
+  if (spent + REVIEW_BUDGET_MICROS > REVIEW_DAY_BUDGET_MICROS) {
+    return `the reviews of the last 24 hours cost $${(spent / 1_000_000).toFixed(2)} of ` +
+      `$${REVIEW_DAY_BUDGET_MICROS / 1_000_000}`
+  }
+  return null
+}
+
+/** What the runner adds to the checkout's brief. */
+export interface RunnerNotes {
+  project: string
+  date: string
+  out: string
+  push: string
+  dry: boolean
+}
+
+/**
+ * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
+ * written already, the push that replaces the product's own notifier, and, for a dry run, to file
+ * nothing.
+ */
+export function reviewBrief(brief: string, notes: RunnerNotes): string {
+  return [
+    brief.trim(),
+    ``,
+    `## From the runner`,
+    ``,
+    `- Project \`${notes.project}\`, ${notes.date}.`,
+    `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
+    `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
+    `- Notify the owner with \`${notes.push} "Decided: <issue title>" "<one sentence and the ` +
+    `link>"\` instead of \`deno task signals:notify\`.`,
+    ...(notes.dry
+      ? [
+        `- This is a dry run: follow the brief's dry-run section. File, comment and notify nothing.`,
+      ]
+      : []),
+    ``,
+  ].join(`\n`)
+}
+
+/** A review run of `cwd`'s project on `brief`. */
+export const reviewInput = (brief: string, cwd: string, home: string): StartInput => ({
+  name: REVIEW_NAME,
+  mode: RunMode.Read,
+  model: `opus`,
+  effort: `medium`,
+  cwd,
+  deadlineSec: REVIEW_DEADLINE_SEC,
+  budgetMicros: REVIEW_BUDGET_MICROS,
+  maxTurns: REVIEW_MAX_TURNS,
+  allow: reviewAllow(home),
+  brief,
+})
+
+/** The `claude` arguments of a dry run: read tools only, no env file, the same model and limits. */
+export const dryArgs = (): string[] => [
+  `--model`,
+  `opus`,
+  `--effort`,
+  `medium`,
+  `--max-turns`,
+  String(REVIEW_MAX_TURNS),
+  `--max-budget-usd`,
+  String(REVIEW_BUDGET_MICROS / 1_000_000),
+  `--output-format`,
+  `text`,
+  `--permission-mode`,
+  `dontAsk`,
+  `--permission-prompts`,
+  `none`,
+  `--allowedTools`,
+  ...REVIEW_READ_ALLOW,
+  `--disallowedTools`,
+  ...READ_RUN_REFUSED,
+]
+
+/** `YYYY-MM-DD` of `at` in UTC. */
+const day = (at: Date): string => at.toISOString().slice(0, 10)
+
+/** A project's name as the engine knows it: a short slug. */
+const ProjectName = type(/^[a-z0-9][a-z0-9._-]{0,99}$/)
+
+/** What the arguments ask for: the daily job, a dry run of one project, or a refusal. */
+export type ReviewArgs = { live: true } | { dry: string } | { refused: string }
+
+const USAGE = `usage: engine:review [--dry-run <project>]`
+
+/** Splits the arguments: none for the daily job, or `--dry-run <project>`. */
+export function reviewArgs(args: readonly string[]): ReviewArgs {
+  if (args.length === 0) return { live: true }
+  if (args.length !== 2 || args[0] !== `--dry-run`) return { refused: USAGE }
+  return ProjectName(args[1]) instanceof type.errors ? { refused: USAGE } : { dry: args[1] }
+}
+
+/** The last 300 characters of a failed command's output, on one line. */
+const tail = (text: string): string => text.replace(/\s+/g, ` `).trim().slice(-300)
+
+/**
+ * Gets `project`'s brief and today's bundle ready: the checkout and its brief must exist, and its
+ * signals task must succeed. Answers the brief with the runner's notes, or why it cannot.
+ */
+async function prepare(
+  deps: ReviewDeps,
+  project: string,
+  dry: boolean,
+): Promise<{ cwd: string; brief: string } | { refused: string }> {
+  const cwd = projectCheckout(deps.home, project)
+  if (!await deps.exists(cwd)) return { refused: `no checkout at ${cwd}` }
+  const brief = await deps.readText(`${cwd}/${SIGNALS_BRIEF}`)
+  if (brief === null) {
+    return { refused: `no ${SIGNALS_BRIEF} in ${cwd}: take Seed's self-improving feature first` }
+  }
+  const date = day(deps.now())
+  const out = signalsOut(date)
+  const signals = await deps.signals(cwd, out)
+  if (signals.code !== 0) {
+    return { refused: `deno task signals exited ${signals.code}: ${tail(signals.text)}` }
+  }
+  const push = pushCommand(deps.home)
+  return { cwd, brief: reviewBrief(brief, { project, date, out, push, dry }) }
+}
+
+/**
+ * The daily job: stops on {@link engineStop} with exit 0; else, for each project whose review is
+ * on, skips it on {@link projectStop}, or gets its brief and bundle ready and starts its run. One
+ * line per project. A checkout without the feature, a failed signals task or a failed start is
+ * exit 1, after the other projects had their turn.
+ */
+async function live(deps: ReviewDeps): Promise<CommandAnswer> {
+  const stop = await engineStop(deps)
+  if (stop) return { code: 0, text: `review: ${stop}` }
+  const projects = await deps.reviews()
+  if (projects.length === 0) return { code: 0, text: `review: no project has its review on` }
+  const lines: string[] = []
+  let code = 0
+  for (const project of projects) {
+    try {
+      const cwd = projectCheckout(deps.home, project)
+      const why = await deps.exists(cwd) ? await projectStop(deps, cwd) : null
+      if (why) {
+        lines.push(`review ${project}: ${why}`)
+        continue
+      }
+      const ready = await prepare(deps, project, false)
+      if (`refused` in ready) throw new Error(ready.refused)
+      const { body } = await deps.start(reviewInput(ready.brief, ready.cwd, deps.home))
+      if (!body.success) throw new Error(body.error)
+      lines.push(`review ${project}: started ${JSON.stringify(body.output)}`)
+    } catch (error) {
+      lines.push(`review ${project}: could not start: ${(error as Error).message}`)
+      code = 1
+    }
+  }
+  return { code, text: lines.join(`\n`) }
+}
+
+/** A dry run: the bundle, then what `claude` would file. Starts and files nothing. */
+async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
+  const ready = await prepare(deps, project, true)
+  if (`refused` in ready) return { code: 1, text: `review ${project}: ${ready.refused}` }
+  const summary = await deps.readText(`${ready.cwd}/${signalsOut(day(deps.now()))}/signals.md`)
+  const answer = await deps.ask(dryArgs(), ready.brief, ready.cwd)
+  return {
+    code: answer.code === 0 ? 0 : 1,
+    text: [
+      `# Dry run of the daily review: ${project}, ${day(deps.now())}`,
+      ``,
+      `## The signals`,
+      ``,
+      (summary ?? `(no signals.md was written)`).trim(),
+      ``,
+      `## What the review would file`,
+      ``,
+      answer.text.trim(),
+    ].join(`\n`),
+  }
+}
+
+/** Runs the job or the dry run the arguments ask for; usage errors are exit 2. */
+export async function main(args: readonly string[], deps: ReviewDeps): Promise<CommandAnswer> {
+  const parsed = reviewArgs(args)
+  if (`refused` in parsed) return { code: 2, text: parsed.refused }
+  try {
+    return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
+  } catch (error) {
+    return { code: 1, text: `the review could not run: ${(error as Error).message}` }
+  }
+}
