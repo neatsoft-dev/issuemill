@@ -565,7 +565,7 @@ export default {
     "Cada semana recibes un resumen sencillo de lo que cambió. Todo lo que necesita una decisión humana se detiene y la espera.",
   "Home.shotCaption": "El panel donde se sigue cada tarea, en vivo.",
   "Home.shotAlt":
-    "El panel de {site}: el gasto de hoy frente al límite diario, las cifras clave de los últimos 7 y 30 días y las últimas tareas, cada una con su proyecto, estado y coste.",
+    "La página «Now» del panel de {site}: dos tareas en marcha, cada una con lo que está haciendo, dos preguntas que esperan tu respuesta y el gasto de hoy frente al límite diario.",
   "Home.safeTitle": "Qué lo mantiene seguro",
   "Home.safe1Title": "Se detiene y pregunta.",
   "Home.safe1Text":

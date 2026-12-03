@@ -569,7 +569,7 @@ export default {
     "Chaque semaine, vous recevez un résumé simple de ce qui a changé. Tout ce qui demande une décision humaine s’arrête et l’attend.",
   "Home.shotCaption": "Le tableau de bord où chaque tâche se suit en direct.",
   "Home.shotAlt":
-    "Le tableau de bord de {site} : les dépenses du jour face à la limite quotidienne, les chiffres clés des 7 et 30 derniers jours et les dernières tâches, chacune avec son projet, son statut et son coût.",
+    "La page « Now » du tableau de bord {site} : deux tâches en cours, chacune avec ce qu'elle fait, deux questions qui attendent votre réponse, et les dépenses du jour face à la limite quotidienne.",
   "Home.safeTitle": "Ce qui le rend sûr",
   "Home.safe1Title": "Il s’arrête et demande.",
   "Home.safe1Text":

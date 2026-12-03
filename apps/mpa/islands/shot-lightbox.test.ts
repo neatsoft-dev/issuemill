@@ -1,13 +1,13 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { shotSrcset } from "../components/shot.tsx"
+import { type ShotScreen, shotSrcset } from "../shots.ts"
 import { widestSrc } from "./shot-lightbox.tsx"
 
 /** A `<picture>`'s image as the browser has it: the dark `<source>` beside the light `<img>`. */
-function pictureImage(name: string): HTMLImageElement {
-  const source = { srcset: shotSrcset(name, `dark`) }
+function pictureImage(screen: ShotScreen): HTMLImageElement {
+  const source = { srcset: shotSrcset(screen, `desktop`, `dark`) }
   const image = {
-    srcset: shotSrcset(name, `light`),
+    srcset: shotSrcset(screen, `desktop`, `light`),
     parentElement: { querySelector: () => source },
   }
   return image as unknown as HTMLImageElement
@@ -15,8 +15,8 @@ function pictureImage(name: string): HTMLImageElement {
 
 describe(`widestSrc`, () => {
   it(`opens the widest file of the theme the page shows`, () => {
-    expect(widestSrc(pictureImage(`dashboard`), false)).toBe(`/shots/dashboard-light-1280.webp`)
-    expect(widestSrc(pictureImage(`dashboard`), true)).toBe(`/shots/dashboard-dark-1280.webp`)
+    expect(widestSrc(pictureImage(`now`), false)).toBe(`/shots/now-desktop-light-1440.webp`)
+    expect(widestSrc(pictureImage(`now`), true)).toBe(`/shots/now-desktop-dark-1440.webp`)
   })
 
   it(`falls back to the image's own files when the picture has no dark source`, () => {

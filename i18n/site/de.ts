@@ -564,7 +564,7 @@ export default {
     "Jede Woche bekommst du eine einfache Zusammenfassung der Änderungen. Alles, was eine menschliche Entscheidung braucht, hält an und wartet darauf.",
   "Home.shotCaption": "Das Panel, in dem du jede Aufgabe live verfolgst.",
   "Home.shotAlt":
-    "Das {site}-Panel: die heutigen Ausgaben gegenüber dem Tageslimit, die wichtigsten Zahlen der letzten 7 und 30 Tage und die neuesten Aufgaben, jeweils mit Projekt, Status und Kosten.",
+    "Die Seite „Now“ im {site}-Panel: zwei laufende Aufgaben, jede mit dem, was sie gerade tut, zwei Fragen, die auf deine Antwort warten, und die heutigen Ausgaben im Vergleich zum Tageslimit.",
   "Home.safeTitle": "Was es sicher macht",
   "Home.safe1Title": "Er hält an und fragt.",
   "Home.safe1Text":

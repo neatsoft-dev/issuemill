@@ -1,4 +1,5 @@
 import type { JSX } from "preact"
+import { type ShotScreen, shotSize, shotSrc, shotSrcset } from "../shots.ts"
 
 /**
  * When a picture shows its dark theme: on a device that asks for dark, and only with JavaScript on,
@@ -7,22 +8,9 @@ import type { JSX } from "preact"
  */
 export const DARK_MEDIA = `(prefers-color-scheme: dark) and (scripting: enabled)`
 
-/**
- * The widths every screenshot is saved at, widest first, from the 1280×800 viewport
- * (`screenshots/capture.ts`). The 800 px file is the one a phone at device scale 2 fetches for a
- * picture as wide as the page.
- */
-export const SHOT_WIDTHS = [1280, 800, 640] as const
-const HEIGHT = 800
-
-/** The `srcset` of one theme of a screenshot, from the naming scheme of `static/shots/`. */
-export function shotSrcset(name: string, theme: `light` | `dark`): string {
-  return SHOT_WIDTHS.map((width) => `/shots/${name}-${theme}-${width}.webp ${width}w`).join(`, `)
-}
-
 export interface ShotProps {
-  /** The screenshot's name in `static/shots/`, such as `dashboard`. */
-  name: string
+  /** The screen in `static/shots/`, such as `now` (`shots.ts`). */
+  screen: ShotScreen
   /** What the screen shows, for a reader who cannot see it. */
   alt: string
   /** How wide the image is drawn, for the browser's choice of file. */
@@ -31,20 +19,21 @@ export interface ShotProps {
 }
 
 /**
- * A screenshot of the product, light or dark as the page is (`DARK_MEDIA`), at the width the
- * layout needs. Sized by `width` and `height`, so nothing moves when it loads, and loaded lazily:
- * no screenshot sits in the first screen.
+ * A desktop screenshot of the product, light or dark as the page is (`DARK_MEDIA`), at the width
+ * the layout needs. Sized by `width` and `height`, so nothing moves when it loads, and loaded
+ * lazily: no screenshot sits in the first screen.
  */
-export function Shot({ name, alt, sizes, class: className = `` }: ShotProps): JSX.Element {
+export function Shot({ screen, alt, sizes, class: className = `` }: ShotProps): JSX.Element {
+  const { width, height } = shotSize(`desktop`)
   return (
     <picture>
-      <source media={DARK_MEDIA} srcset={shotSrcset(name, `dark`)} sizes={sizes} />
+      <source media={DARK_MEDIA} srcset={shotSrcset(screen, `desktop`, `dark`)} sizes={sizes} />
       <img
-        src={`/shots/${name}-light-${SHOT_WIDTHS[0]}.webp`}
-        srcset={shotSrcset(name, `light`)}
+        src={shotSrc(screen, `desktop`, `light`, width)}
+        srcset={shotSrcset(screen, `desktop`, `light`)}
         sizes={sizes}
-        width={SHOT_WIDTHS[0]}
-        height={HEIGHT}
+        width={width}
+        height={height}
         alt={alt}
         loading="lazy"
         decoding="async"

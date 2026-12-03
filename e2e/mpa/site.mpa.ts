@@ -118,7 +118,7 @@ test("on a 1440 × 900 screen the hero's words and the video beside them stay in
   await expect(page.locator("[data-e2e=home-video]")).toBeInViewport()
 })
 
-test("a phone visitor without JavaScript sees the dashboard under How it works, within the screen", async ({ page }) => {
+test("a phone visitor without JavaScript sees the Now screen under How it works, within the screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
 
@@ -127,12 +127,12 @@ test("a phone visitor without JavaScript sees the dashboard under How it works, 
   for (const shot of await shots.all()) {
     await shot.scrollIntoViewIfNeeded()
     await expect(shot).toHaveAttribute("alt", /Ringmaster/)
-    // Loaded, and the smallest file: a phone at scale 1 never fetches the 1280 px one.
+    // Loaded, and the smallest file: a phone at scale 1 never fetches a wider one.
     await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(
       true,
     )
     expect(await shot.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(
-      /-light-640\.webp/,
+      /now-desktop-light-720\.webp/,
     )
     const box = await shot.boundingBox()
     expect(box!.x).toBeGreaterThanOrEqual(0)

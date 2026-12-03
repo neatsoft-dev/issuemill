@@ -4,7 +4,8 @@ import { App } from "@spy4x/preact-server"
 import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
 import Home, { HOME_HEAD, HOME_OFFERS, homePage } from "./routes/index.tsx"
-import { DARK_MEDIA, SHOT_WIDTHS, shotSrcset } from "./components/shot.tsx"
+import { DARK_MEDIA } from "./components/shot.tsx"
+import { SHOT_DEVICES, shotSrc, shotSrcset } from "./shots.ts"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
 import Features from "./routes/[[lang]]/features.tsx"
 import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
@@ -220,7 +221,7 @@ describe("the public website", () => {
     )
   })
 
-  it("draws no Watch link, no player and no VideoObject while there is no video, and shows the dashboard in the hero instead", async () => {
+  it("draws no Watch link, no player and no VideoObject while there is no video, and shows the Now screen in the hero instead", async () => {
     const { html } = await page("/", withoutVideo)
     const hero = html.slice(html.indexOf(`id="hero"`), html.indexOf(`id="how"`))
 
@@ -228,7 +229,7 @@ describe("the public website", () => {
     expect(html).not.toContain(`href="#watch"`)
     expect(html).not.toMatch(/<video\b/)
     expect(jsonLdGraph(html).map((entity) => entity["@type"])).not.toContain("VideoObject")
-    expect(hero).toContain(`/shots/dashboard-light-1280.webp`)
+    expect(hero).toContain(shotSrc(`now`, `desktop`, `light`, 1440))
     expect(hrefOf(linkNamed(hero, "Write to me"))).toBe(`/contact`)
   })
 
@@ -280,7 +281,7 @@ describe("the public website", () => {
     }
   })
 
-  it("follows the four steps of How it works with the dashboard, described, captioned and in the page's theme", async () => {
+  it("follows the four steps of How it works with the Now screen, described, captioned and in the page's theme", async () => {
     for (const language of [`en`, `ru`] as const) {
       const { html } = await page(localePath(language, "/"))
       const t = siteTranslator(language)
@@ -295,11 +296,11 @@ describe("the public website", () => {
       const img = pictures[0].match(/<img\b[^>]*>/)![0]
       expect(img).toContain(`alt="${alt.replaceAll(`"`, `&quot;`)}"`)
       expect(alt.length).toBeGreaterThan(60)
-      expect(img).toContain(`srcset="${shotSrcset(`dashboard`, `light`)}"`)
-      expect(img).toContain(`width="1280" height="800"`)
+      expect(img).toContain(`srcset="${shotSrcset(`now`, `desktop`, `light`)}"`)
+      expect(img).toContain(`width="1440" height="900"`)
       expect(img).toContain(`loading="lazy"`)
       expect(pictures[0]).toContain(
-        `<source media="${DARK_MEDIA}" srcset="${shotSrcset(`dashboard`, `dark`)}"`,
+        `<source media="${DARK_MEDIA}" srcset="${shotSrcset(`now`, `desktop`, `dark`)}"`,
       )
       expect(band).toContain(t.t(`Home.shotCaption`))
     }
@@ -324,8 +325,8 @@ describe("the public website", () => {
       for (const match of html.matchAll(/\/shots\/[\w.-]+/g)) files.add(match[0])
     }
 
-    // The dashboard, in both themes at every width.
-    expect(files.size).toBe(2 * SHOT_WIDTHS.length)
+    // The Now screen on a desktop, in both themes at every width.
+    expect(files.size).toBe(2 * SHOT_DEVICES.desktop.widths.length)
     for (const file of files) {
       const stat = await Deno.stat(new URL(`./static${file}`, import.meta.url)).catch(() => null)
       expect(stat?.isFile, file).toBe(true)

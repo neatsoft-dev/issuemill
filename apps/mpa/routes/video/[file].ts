@@ -2,6 +2,7 @@ import { HttpError } from "@spy4x/preact-server"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { serveFile } from "@spy4x/server/static"
 import { fromFileUrl } from "@std/path"
+import { FEATURE_LOOPS } from "../../feature-loops.ts"
 import { define } from "../../utils.ts"
 
 /**
@@ -23,9 +24,15 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
  */
 const DEMO = await folder([`../../../../media/demo/`, `../../../../../media/demo/`], `media/demo/`)
 
+/** `media/video/` in this app: the feature loops and their posters (`feature-loops.ts`). */
+const LOOPS = await folder([`../../media/video/`, `../../../media/video/`], `media/video/`)
+
 /** The files this route serves, by name, and their folder; any other name is a 404. */
 export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries([
   ...[`demo.webm`, `demo.mp4`, `poster.webp`].map((name) => [name, DEMO]),
+  ...FEATURE_LOOPS.flatMap((loop) =>
+    [loop.webm, loop.mp4, loop.poster].map((path) => [path.slice(`/video/`.length), LOOPS])
+  ),
 ])
 
 /**

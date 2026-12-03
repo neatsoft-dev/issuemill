@@ -1,6 +1,7 @@
 /**
  * Draws the website's Open Graph cards: `og.html` once per key of `OG_IMAGES`, at 1200×630, into
- * `static/og/<key>.png`. The page is served from a made-up origin that maps to this app's files,
+ * `static/og/<key>.png`, each page's headline over the dark Now screenshot, so `deno task
+ * screenshots` runs first. The page is served from a made-up origin that maps to this app's files,
  * so it needs no server, no account and nothing from outside. ImageMagick (`magick`) shrinks each
  * file. Run it with `deno task og` from `apps/mpa`.
  */
@@ -13,10 +14,10 @@ const ORIGIN = `http://og.invalid`
 /** A card past this size is too heavy for a link preview. */
 const MAX_BYTES = 150 * 1024
 
-/** The file a request to the made-up origin asks for: fonts from `static/`, the rest as is. */
+/** The file a request to the made-up origin asks for: fonts, shots in `static/`; the rest as is. */
 function fileFor(url: string): URL {
   const path = new URL(url).pathname.slice(1)
-  return new URL(path.startsWith(`fonts/`) ? `static/${path}` : path, MPA)
+  return new URL(/^(fonts|shots)\//.test(path) ? `static/${path}` : path, MPA)
 }
 
 async function magick(...args: string[]): Promise<void> {
@@ -48,7 +49,11 @@ try {
     await page.screenshot({ path: master })
     await page.close()
     const target = new URL(`${key}.png`, OUT).pathname
+    // A screenshot keeps its gradients only in full colour; 256 colours when that is too heavy.
     await magick(master, `-strip`, `-define`, `png:compression-level=9`, target)
+    if ((await Deno.stat(target)).size > MAX_BYTES) {
+      await magick(master, `-strip`, `-colors`, `256`, `-define`, `png:compression-level=9`, target)
+    }
     const { size } = await Deno.stat(target)
     if (size > MAX_BYTES) throw new Error(`${target} is ${size} bytes, over ${MAX_BYTES}`)
     console.log(`${target} ${size} bytes`)

@@ -413,7 +413,7 @@ function Hero(
             {video ? <HeroVideo video={video} /> : (
               <WindowFrame variant="plain">
                 <Shot
-                  name="dashboard"
+                  screen="now"
                   alt={t.t(`Home.shotAlt`, { site: SITE_NAME })}
                   sizes="(min-width: 1152px) 620px, calc(100vw - 2rem)"
                 />
@@ -441,7 +441,7 @@ function HowItWorks(): JSX.Element {
         />
         <WindowFrame variant="plain" caption={t.t(`Home.shotCaption`)}>
           <Shot
-            name="dashboard"
+            screen="now"
             alt={t.t(`Home.shotAlt`, { site: SITE_NAME })}
             sizes="(min-width: 1152px) 1088px, calc(100vw - 2rem)"
           />

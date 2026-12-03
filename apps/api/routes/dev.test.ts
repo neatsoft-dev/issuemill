@@ -325,6 +325,17 @@ Deno.test("the engine notes route refuses a body without a run id or usable note
   }
 })
 
+Deno.test("the engine notes route spreads a finished run's notes over its run", async () => {
+  const { queries } = await postEngineRun(
+    { id: "01a1cd00-0000-7000-8000-000000000001", notes: ["First.", "Second."] },
+    `/engine-run/notes`,
+  )
+  const insert = queries.find((query) => query.text.startsWith(`INSERT INTO engine_events`))!
+  expect(insert.text).toContain(
+    `ELSE r.started_at + (r.ended_at - r.started_at) * (n::float8 / count(*) OVER ())`,
+  )
+})
+
 Deno.test("the engine notes route adds the notes to the run's timeline in order and hints", async () => {
   const id = "01a1cd00-0000-7000-8000-000000000001"
   const { status, queries } = await postEngineRun(
@@ -333,8 +344,90 @@ Deno.test("the engine notes route adds the notes to the run's timeline in order 
   )
   expect(status).toBe(200)
   const insert = queries.find((query) => query.text.startsWith(`INSERT INTO engine_events`))!
-  expect(insert.values).toEqual([id, ["First.", "Second."]])
+  expect(insert.values).toEqual([["First.", "Second."], id])
   expect(insert.text).toContain(`WITH ORDINALITY`)
+  expect(insert.text).toContain(`WHEN r.ended_at IS NULL THEN NOW() + n * interval`)
+  expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
+})
+
+Deno.test("the engine finish route refuses outside development and writes nothing", async () => {
+  const response = await devRoute(true, false).request("/engine-run/finish", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001", status: "done" }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the engine finish route refuses a run id that is no UUID, running as an end, or a bad report", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  for (
+    const body of [
+      { status: "done" },
+      { id: "run-1", status: "done" },
+      { id, status: "running" },
+      { id, status: "merged" },
+      { id, status: "done", summary: "" },
+      { id, status: "done", prs: Array(6).fill("https://github.com/spy4x/seed/pull/1") },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-run/finish`)
+    expect(status, JSON.stringify(body)).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the engine finish route ends only a running run, with its status and report", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  const prs = ["https://github.com/spy4x/seed/pull/9"]
+  const { status, queries } = await postEngineRun(
+    { id, status: "done", summary: "Merged.", prs },
+    `/engine-run/finish`,
+  )
+  const [update] = queries
+  expect(update.text).toMatch(/^UPDATE engine_runs SET status = \$1, ended_at = NOW\(\)/)
+  expect(update.text).toContain(`WHERE id = $3 AND status = 'running'`)
+  expect(update.values).toEqual(["done", { json: { summary: "Merged.", prs } }, id])
+  // The recording database returns no row, as for a run that is not running: nothing else moves.
+  expect(status).toBe(404)
+  expect(queries.some((query) => query.text.includes(`engine_queue`))).toBe(false)
+})
+
+Deno.test("the engine usage route refuses outside development, a bad account or a percent out of bounds", async () => {
+  const response = await devRoute(true, false).request("/engine-usage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ account: "main", session: 10, weekly: 40, weeklyResetsInHours: 50 }),
+  })
+  expect(response.status).toBe(403)
+  const good = { account: "main", session: 10, weekly: 40, weeklyResetsInHours: 50 }
+  for (
+    const body of [
+      { ...good, account: "Main" },
+      { ...good, session: 101 },
+      { ...good, weekly: -1 },
+      { ...good, weekly: 4.5 },
+      { ...good, weeklyResetsInHours: 0 },
+      { ...good, weeklyResetsInHours: 169 },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-usage`)
+    expect(status, JSON.stringify(body)).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the engine usage route stores the account's reading, read now, and hints", async () => {
+  const { status, queries } = await postEngineRun(
+    { account: "main", session: 12, weekly: 46, weeklyResetsInHours: 70 },
+    `/engine-usage`,
+  )
+  expect(status).toBe(200)
+  const [insert] = queries
+  expect(insert.text).toMatch(/^INSERT INTO engine_usage /)
+  expect(insert.text).toContain(`make_interval(hours => $4)`)
+  expect(insert.text).toContain(`ON CONFLICT (account) DO UPDATE`)
+  expect(insert.values).toEqual(["main", 12, 46, 70])
   expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
 })
 

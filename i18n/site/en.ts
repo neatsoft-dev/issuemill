@@ -542,7 +542,7 @@ export default {
     "Each week you get a plain summary of what changed. Anything that needs a human decision stops and waits for one.",
   "Home.shotCaption": "The panel where every task is followed, live.",
   "Home.shotAlt":
-    "The {site} panel: today's spend against the daily limit, key figures for the last 7 and 30 days, and the latest tasks, each with its project, status and cost.",
+    "The {site} panel's Now page: two tasks at work, each showing what it is doing, two questions waiting for you, and today's spend against the daily limit.",
   "Home.safeTitle": "What keeps it safe",
   "Home.safe1Title": "It stops and asks.",
   "Home.safe1Text":

@@ -559,7 +559,7 @@ export default {
     "Toda semana você recebe um resumo simples do que mudou. Tudo o que precisa de uma decisão humana para e espera por ela.",
   "Home.shotCaption": "O painel onde cada tarefa é acompanhada ao vivo.",
   "Home.shotAlt":
-    "O painel do {site}: o gasto de hoje diante do limite diário, os números principais dos últimos 7 e 30 dias e as tarefas mais recentes, cada uma com projeto, status e custo.",
+    "A página Now do painel do {site}: duas tarefas em andamento, cada uma mostrando o que está fazendo, duas perguntas esperando sua resposta e o gasto de hoje em relação ao limite diário.",
   "Home.safeTitle": "O que garante a segurança",
   "Home.safe1Title": "Ele para e pergunta.",
   "Home.safe1Text":

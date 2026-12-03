@@ -91,8 +91,13 @@ export interface DevRouteDeps {
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
  * blocked, a "Needs you" row on Now; with `blockedBy` (`{ issue, title? }`, at most 5, and an
  * `issue`) its issue is blocked by those open issues. `POST /engine-run/notes` with `{ id, notes }` adds those
- * progress notes to the run's timeline, oldest first, and announces the change, so a run's page
- * shows them arrive live. `POST /engine-new-run` with `{ name }` adds a run of the new engine
+ * progress notes to the run's timeline, oldest first (a finished run's spread over its run), and
+ * announces the change, so a run's page
+ * shows them arrive live. `POST /engine-run/finish` with `{ id, status }` ends a running run with
+ * that status, its report's `summary` and `prs` when given, marks its queue item done and announces
+ * the change, so Now shows a run leave "Running" live (the website's loops,
+ * `apps/mpa/screenshots/loops.ts`); it answers 404 for a run that is not running.
+ * `POST /engine-new-run` with `{ name }` adds a run of the new engine
  * (the `runs` table) that is still going, so a run's page offers Stop; it answers `{ id }`.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
@@ -118,6 +123,9 @@ export interface DevRouteDeps {
  * account's token file, and announces the change. With `login` too, an account in no group yet
  * goes to that user's oldest group they own, as an administrator assigns it on Limits. It answers
  * `{ success }`.
+ * `POST /engine-usage` with `{ account, session, weekly, weeklyResetsInHours }` stores that
+ * account's usage reading, in percent, taken now, as a run's rate-limit reading does, and announces
+ * the change, so Limits shows the account's weekly pace. It answers `{ success }`.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -315,14 +323,39 @@ export function createDevRoute(deps: DevRouteDeps) {
       const { id, notes } = validation.data
       await deps.sql.begin(async (tx) => {
         // A mirrored row keeps the old engine's rowid; a random one far above them never clashes.
-        // A millisecond apart, the notes keep the order they were given in.
+        // A running run's notes arrive now, a millisecond apart, in the order given. A finished
+        // run's notes are spread evenly over its run, the last one at its end, as it wrote them.
         await tx`
           INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
-          SELECT 1000000000000 + floor(random() * 1000000000000)::int8 + n, ${id},
-            NOW() + n * interval '1 millisecond', 'note', detail
-          FROM unnest(${notes}::text[]) WITH ORDINALITY AS t(detail, n)`
+          SELECT 1000000000000 + floor(random() * 1000000000000)::int8 + n, r.id,
+            CASE WHEN r.ended_at IS NULL THEN NOW() + n * interval '1 millisecond'
+            ELSE r.started_at + (r.ended_at - r.started_at) * (n::float8 / count(*) OVER ())
+            END, 'note', detail
+          FROM unnest(${notes}::text[]) WITH ORDINALITY AS t(detail, n)
+          JOIN engine_runs r ON r.id = ${id}`
         await announceEngineChange(tx, notes.length)
       })
+      return c.json({ success: true })
+    })
+    // What a mirror pass does when a run ends: its status, end and report, its queue item, a hint.
+    .post("/engine-run/finish", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineFinishSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { id, status, summary, prs } = validation.data
+      const result = summary || prs ? { summary: summary ?? null, prs: prs ?? [] } : null
+      const changed = await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE engine_runs SET status = ${status}, ended_at = NOW(), activity = NULL,
+            result = ${result === null ? null : tx.json(result)}
+          WHERE id = ${id} AND status = 'running' RETURNING id`
+        if (rows.length > 0) {
+          await tx`UPDATE engine_queue SET status = 'done', updated_at = NOW() WHERE run_id = ${id}`
+        }
+        await announceEngineChange(tx, rows.length)
+        return rows.length
+      })
+      if (changed === 0) return errorResponse(c, `not_found`, { message: "No such running run" })
       return c.json({ success: true })
     })
     // What a mirror pass records when the engine asks the owner something (docs/engine-asks.md).
@@ -438,6 +471,25 @@ export function createDevRoute(deps: DevRouteDeps) {
           await announceEngineChange(tx, 1)
         })
       }
+      return c.json({ success: true })
+    })
+    // What a run's rate-limit reading stores (`saveUsage`): one account's usage, read now.
+    .post("/engine-usage", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineUsageSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { account, session, weekly, weeklyResetsInHours } = validation.data
+      await deps.sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO engine_usage
+            (account, session, weekly, session_resets_at, weekly_resets_at, read_at)
+          VALUES (${account}, ${session}, ${weekly}, NOW() + interval '2 hours',
+            NOW() + make_interval(hours => ${weeklyResetsInHours}), NOW())
+          ON CONFLICT (account) DO UPDATE SET session = EXCLUDED.session,
+            weekly = EXCLUDED.weekly, session_resets_at = EXCLUDED.session_resets_at,
+            weekly_resets_at = EXCLUDED.weekly_resets_at, read_at = EXCLUDED.read_at`
+        await announceEngineChange(tx, 1)
+      })
       return c.json({ success: true })
     })
     .post("/engine-digest", async (c) => {
@@ -608,6 +660,22 @@ const engineChatAnswerSchema = type({
 const engineUnblockSchema = type({
   issues: type(/^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/).array().moreThanLength(0)
     .atMostLength(100),
+})
+
+/** The body of `POST /engine-run/finish`: an ending status and the report, as `/engine-run` takes it. */
+const engineFinishSchema = type({
+  id: "string.uuid",
+  status: type.enumerated(...RUN_STATUSES.filter((status) => status !== `running`)),
+  "summary?": "0 < string <= 2000",
+  "prs?": type("0 < string <= 200").array().atMostLength(5),
+})
+
+/** The body of `POST /engine-usage`: percents of the session and weekly windows, the week's reset. */
+const engineUsageSchema = type({
+  account: AccountName,
+  session: "0 <= number.integer <= 100",
+  weekly: "0 <= number.integer <= 100",
+  weeklyResetsInHours: "1 <= number.integer <= 168",
 })
 
 /** The body of `POST /engine-checkout`. */

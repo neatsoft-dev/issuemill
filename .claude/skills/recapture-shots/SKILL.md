@@ -17,12 +17,18 @@ The admin panel video on the website's `/admin` page is a third piece, made by
 `apps/mpa/media/video/` and `apps/mpa/static/video/`. Re-record it in the same PR when the change
 altered a screen the video shows significantly; its header names the shots.
 
-The website's three feature loops (realtime sync, offline editing, keyboard shortcuts) are a
-fourth, made by `apps/mpa/screenshots/loops.ts` (`deno task loops` in `apps/mpa`) and committed
-under `apps/mpa/media/video/` and `apps/mpa/static/video/`. They are recorded once, in the dark
-theme, and the site shows that one copy in both of its themes. Re-record them in the same PR when
-the change altered the notes list, the note editor, the conflict chooser, the search palette or the
-shell significantly.
+The website's three feature loops are a fourth, made by `apps/mpa/screenshots/loops.ts`
+(`deno task loops` in `apps/mpa`, on a stack of its own) and committed under
+`apps/mpa/media/video/`, with their metadata in `apps/mpa/feature-loops.ts`:
+
+- `now-live`: Now, as a running lead moves from the reviewer's verdict to merged, with no reload.
+- `needs-you`: Now's "Needs you", answering a parked run's question in the answer panel.
+- `limits`: Limits, setting the group's daily limit and seeing each account's line beside its
+  weekly pace.
+
+They are recorded once, in the dark theme, and the site shows that one copy in both of its themes.
+Re-record them in the same PR when the change altered Now, its answer panel or Limits
+significantly, then update `feature-loops.ts` with the lengths and sizes the run prints.
 
 `AGENTS.seed.md`, "Product screenshots", says when to run this. This skill says how.
 
@@ -91,7 +97,7 @@ shows; the header says how):
 APP_URL=http://app.localhost ADMIN_URL=http://admin.localhost SEED_PASSWORD=… APP_VERSION=… systemd-run --user --scope --quiet -p TasksMax=4000 -p MemoryMax=8G timeout 900 deno task video:admin
 ```
 
-When the loops need it, record them from `apps/mpa` (`deno task loops realtime` remakes one):
+When the loops need it, record them from `apps/mpa` (`deno task loops needs-you` remakes one):
 
 ```bash
 systemd-run --user --scope --quiet -p TasksMax=4000 -p MemoryMax=8G timeout 900 deno task loops
@@ -117,11 +123,13 @@ its timezone) and with one transcript line per shot of the new cut, then the e2e
    of key moments (`ffmpeg -i admin-panel.mp4 -vf fps=2 still-%03d.png` in your scratch folder),
    look at each, and check that the transcript matches what the video shows.
 3. For the loops, extract a contact sheet of each clip
-   (`ffmpeg -i realtime-loop-dark.webm -vf "fps=2,scale=720:-1,tile=3x4" -frames:v 1 sheet.png`
+   (`ffmpeg -i needs-you.webm -vf "fps=2,scale=720:-1,tile=3x4" -frames:v 1 sheet.png`
    in your scratch folder) and check that the pointer moves to each target and the story reads
    from start to end.
-4. Check the budgets the website's README names: 90 KB for the notes hero at 1280, 70 KB for the
-   rest, under 2.5 MB for the folder (`du -sb apps/mpa/static/shots`).
+4. Check the budgets the website's README (`apps/mpa/screenshots/README.md`) names: each shot
+   under 110 KB at 1440, 70 KB at 960, 50 KB at 720, 90 KB at 780 and 40 KB at 390, and the new
+   shots together under 6 MB (`du -sb apps/mpa/static/shots`). Each loop file stays under
+   600 KB and each share card under 150 KB.
 5. Stop what you started: `deno task compose down` and `deno task proxy:stop`, unless the stack was
    already running before you began. Then run the orphan sweep.
 6. Open a PR with the before and after of the main pictures. A design reviewer checks it, as for
