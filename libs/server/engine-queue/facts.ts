@@ -71,7 +71,7 @@ export interface Fact {
 
 /** A fact after its command ran. */
 export interface FactResult extends Fact {
-  /** `exit <n>`, `timed out after <s> s` or `did not start: <why>`. */
+  /** `exit <n>`, `timed out after <s> s`, `killed by <signal>` or `did not start: <why>`. */
   status: string
   output: string
 }
@@ -167,12 +167,51 @@ function defuse(text: string): string {
   return text.replaceAll(`<!--`, `<!-${ZERO_WIDTH}-`)
 }
 
-/** `text` cut to {@link MAX_LINES} lines and {@link MAX_CHARS} characters, saying so when cut. */
-export function trimOutput(text: string): string {
-  const whole = text.replace(/\s+$/, ``)
-  const out = whole.split(`\n`).slice(0, MAX_LINES).join(`\n`).slice(0, MAX_CHARS)
-  return out.length < whole.length
-    ? `${out}\n… cut at ${MAX_LINES} lines or ${MAX_CHARS} characters`
+/** A private key block's first or last line, as `scrubCommand` finds the block. */
+const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY-----/g
+
+/** `scrubCommand` masks at most this many characters and drops the rest of a longer text. */
+const SCRUB_CHARS = 4_000
+
+/** Non-blank lines before the cut that are masked with the kept ones. */
+export const CONTEXT_LINES = 4
+
+/**
+ * The text that is masked for a cut before line `cut`: the kept lines, the {@link CONTEXT_LINES}
+ * non-blank lines before them with any blank ones between, and, when those start inside a private
+ * key, the key's `BEGIN` line in front.
+ */
+function maskWindow(lines: string[], cut: number): string {
+  let from = cut
+  for (let seen = 0; from > 0 && seen < CONTEXT_LINES;) if (lines[--from].trim()) seen++
+  const lastKey = [...lines.slice(0, from).join(`\n`).matchAll(PEM_LINE)].at(-1)
+  const open = lastKey?.[1] === `BEGIN` ? `${lastKey[0]}\n` : ``
+  return open + lines.slice(from).join(`\n`)
+}
+
+/**
+ * The end of `text`, masked: its last {@link MAX_LINES} lines, of those the last whole lines within
+ * {@link MAX_CHARS} characters, saying so when cut. The end holds a test run's summary.
+ *
+ * Masking the whole text would lose the end, because `scrubCommand` keeps only its first
+ * {@link SCRUB_CHARS} characters. Masking only the kept lines would leak a secret split by the cut:
+ * several masks match a name on one line and its value on a later one (`password:`, `Bearer`,
+ * `--token`, `-u`, `-p`, `aws configure set`), and a private key spans many lines. So the masked
+ * window also holds the lines just before the cut (see {@link maskWindow}), and only lines of the
+ * masked result are kept. Cutting masked text is always safe.
+ */
+export function tailOutput(text: string): string {
+  const lines = text.replace(/\s+$/, ``).split(`\n`)
+  const tooLong = (cut: number) =>
+    lines.slice(cut).join(`\n`).length > MAX_CHARS || maskWindow(lines, cut).length > SCRUB_CHARS
+  let cut = Math.max(0, lines.length - MAX_LINES)
+  while (cut < lines.length - 1 && tooLong(cut)) cut++
+  const masked = scrubCommand(maskWindow(lines, cut)).split(`\n`).slice(cut - lines.length)
+  while (masked.length > 1 && masked.join(`\n`).length > MAX_CHARS) masked.shift()
+  const whole = masked.join(`\n`)
+  const out = whole.slice(-MAX_CHARS)
+  return cut > 0 || out.length < whole.length
+    ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}`
     : out
 }
 
@@ -228,16 +267,18 @@ export function replaceBlock(body: string, block: string): string {
 /** Runs `fact` in `cwd` and records its status and combined output. */
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
   const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
-  const out = await deps.exec(fact.argv, { cwd, signal: AbortSignal.timeout(ms) })
-  const status = out.signal
+  const timeout = AbortSignal.timeout(ms)
+  const out = await deps.exec(fact.argv, { cwd, signal: timeout })
+  const status = out.signal && timeout.aborted
     ? `timed out after ${ms / 1000} s`
+    : out.signal
+    ? `killed by ${out.signal}`
     : out.error
     ? `did not start: ${out.error}`
     : `exit ${out.code}`
   const stderr = out.error ? `` : out.stderr.trimEnd()
   const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
-  // Masked before the cut, so a cut never leaves half a secret that no pattern matches.
-  return { ...fact, status, output: trimOutput(scrubCommand(stripEscapes(output))) }
+  return { ...fact, status, output: tailOutput(stripEscapes(output)) }
 }
 
 /** The command's outcome: what it prints and its exit code. */

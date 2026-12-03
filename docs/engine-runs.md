@@ -239,9 +239,13 @@ first lines: bash -c 'grep -n BEGIN libs/server/engine-queue/facts.ts | head -3'
 ```
 
 The command runs each fact in the worktree (`--worktree`, else the folder it was called from), one
-at a time, each killed after 60 seconds, and writes its name, command, exit code and output, cut to
-40 lines or 3,000 characters and stripped of terminal colours, between `<!-- facts -->` and
-`<!-- /facts -->` in the PR body with `gh pr edit --body-file`. A marker counts only on a line of
+at a time, each killed after 60 seconds with its whole process group (a pipe inside `bash -c`
+included), and writes its name, command, status and output between `<!-- facts -->` and
+`<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
+out after 60 s`, `killed by <signal>` or `did not start: <why>`. The output is stripped of terminal
+colours and keeps its end, where a test run's summary is: the last 40 lines, of those the last whole
+lines within 3,000 characters. They are masked together with the four non-blank lines before the
+cut, so a secret whose name is cut away from its value is still hidden. A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints one line and exits 0 when it
 wrote, 1 with `facts not written: <reason>` when it refused:

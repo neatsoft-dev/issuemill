@@ -3,14 +3,16 @@ import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   BEGIN,
+  CONTEXT_LINES,
   END,
   type FactsDeps,
   main,
+  MAX_CHARS,
   MAX_LINES,
   parseFacts,
   replaceBlock,
   splitCommand,
-  trimOutput,
+  tailOutput,
 } from "./facts.ts"
 
 /** `engine:facts` (`facts.ts`) with `gh`, `git`, the fact commands and the scan all faked. */
@@ -39,9 +41,15 @@ function world(options: {
   worktreeHead?: string
   body?: string
   bodyLater?: string
+  /** The head the second `gh pr view` reports, as after a push while the facts ran. */
+  headLater?: string
   dirty?: string
   tracked?: boolean
-  facts_out?: Record<string, RunCommandResult>
+  /** A fact's answer, or a function given its abort signal that answers later. */
+  facts_out?: Record<
+    string,
+    RunCommandResult | ((signal: AbortSignal) => Promise<RunCommandResult>)
+  >
   flagged?: string[]
 } = {}): World {
   const calls: World[`calls`] = []
@@ -51,7 +59,7 @@ function world(options: {
   const pull = (body: string) =>
     ran(JSON.stringify({
       author: { login: options.author ?? `spy4x` },
-      headRefOid: options.head ?? HEAD,
+      headRefOid: views > 1 && options.headLater ? options.headLater : options.head ?? HEAD,
       body,
     }))
   const deps: FactsDeps = {
@@ -71,7 +79,8 @@ function world(options: {
     },
     scan: (text) =>
       Promise.resolve(!(options.flagged ?? []).some((name) => text.includes(`**${name}**`))),
-    exec: (argv, { cwd }) => {
+    factTimeoutMs: 20,
+    exec: (argv, { cwd, signal }) => {
       calls.push({ argv, cwd })
       const line = argv.join(` `)
       if (line.startsWith(`git -C ${TREE} ls-files`)) {
@@ -92,6 +101,7 @@ function world(options: {
         return Promise.resolve(ran(``))
       }
       const out = options.facts_out?.[line]
+      if (typeof out === `function`) return out(signal)
       if (out) return Promise.resolve(out)
       return Promise.resolve(ran(`3\n`))
     },
@@ -163,31 +173,88 @@ Deno.test(`broken markers are refused instead of guessed`, () => {
   expect(() => replaceBlock(twice, `x`)).toThrow(`markers are broken`)
 })
 
-Deno.test(`long output is cut and says so`, () => {
+Deno.test(`long output keeps its last lines and says it was cut`, () => {
   const long = Array.from({ length: MAX_LINES + 5 }, (_, i) => `line ${i}`).join(`\n`)
-  const cut = trimOutput(long)
-  expect(cut.split(`\n`).length).toBe(MAX_LINES + 1)
-  expect(cut).toContain(`… cut at ${MAX_LINES} lines`)
-  expect(trimOutput(`short\n\n`)).toBe(`short`)
+  const cut = tailOutput(long)
+  expect(cut.split(`\n`)).toEqual([
+    `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters`,
+    ...Array.from({ length: MAX_LINES }, (_, i) => `line ${i + 5}`),
+  ])
+  expect(tailOutput(`short\n\n`)).toBe(`short`)
+})
+
+Deno.test(`a fact printing 10,000 characters keeps its last line in the written block`, async () => {
+  const noisy = `${`x`.repeat(99)}\n`.repeat(100) + `ok | 120 passed | 0 failed\n`
+  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(noisy) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`ok | 120 passed | 0 failed\n\`\`\``)
+  expect(w.written[0]).toContain(`… cut to the last`)
+})
+
+Deno.test(`a private key cut through its middle is still masked`, () => {
+  const body = Array.from({ length: MAX_LINES * 2 }, () => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASC`)
+  const key = [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
+  const cut = tailOutput([...key, `done`].join(`\n`))
+  expect(cut).not.toContain(`MIIEvQ`)
+  expect(cut).toContain(`<REDACTED`)
+  expect(cut.endsWith(`done`)).toBe(true)
+})
+
+Deno.test(`a secret whose name is cut away from its value on the next line is still masked`, () => {
+  const filler = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`)
+  const split = (...pair: string[]) =>
+    tailOutput([...filler(5), ...pair, ...filler(MAX_LINES - 1)].join(`\n`))
+  expect(split(`password:`, `hunter2supersecret`)).not.toContain(`hunter2`)
+  expect(split(`Authorization Bearer`, `abcdefghij0123456789`)).not.toContain(`abcdefghij`)
+  const aws = split(
+    `aws`,
+    `configure`,
+    `set`,
+    `aws_secret_access_key`,
+    `wJalrXUtnFEMIK7MDENGbPxRfiCY`,
+  )
+  expect(aws).not.toContain(`wJalrXUtn`)
+  // Blank lines between the name and the value move the cut no nearer to the name.
+  const gap = Array(CONTEXT_LINES + 1).fill(``)
+  const blanks = tailOutput([`password:`, ...gap, `hunter2supersecret`, ...filler(39)].join(`\n`))
+  expect(blanks).not.toContain(`hunter2`)
+})
+
+Deno.test(`one line longer than the limit is masked before it is cut`, () => {
+  const token = `ghp_${`A1b2C3d4`.repeat(4)}A1b2`
+  // Cut first, the line would end in the token's first 19 characters, too short for its pattern.
+  const cut = tailOutput(`${`y`.repeat(MAX_CHARS - 20)} ${token}`)
+  expect(cut).not.toContain(token.slice(0, 8))
+  expect(cut).toContain(`<REDACTED`)
 })
 
 Deno.test(`it runs each fact in the worktree and writes its command, exit code and output`, async () => {
   const w = world({
-    facts: `count: grep -c x a.ts\nmissing: grep -q nope a.ts\nslow: sleep 99\n`,
+    facts: `count: grep -c x a.ts\nmissing: grep -q nope a.ts\nslow: sleep 99\n` +
+      `killed: oom-victim\n`,
     facts_out: {
       [`grep -q nope a.ts`]: ran(``, 1, `grep: no match`),
-      [`sleep 99`]: { success: false, code: 143, stdout: ``, stderr: ``, signal: `SIGTERM` },
+      // Answers once the timeout aborts, as a killed process does.
+      [`sleep 99`]: (signal) =>
+        new Promise((done) =>
+          signal.addEventListener(
+            `abort`,
+            () => done({ success: false, code: 143, stdout: ``, stderr: ``, signal: `SIGTERM` }),
+          )
+        ),
+      [`oom-victim`]: { success: false, code: 137, stdout: ``, stderr: ``, signal: `SIGKILL` },
     },
   })
   const outcome = await main([`7`, FILE], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `facts written: 3 at ${HEAD} to spy4x/ringmaster#7` })
+  expect(outcome).toEqual({ code: 0, text: `facts written: 4 at ${HEAD} to spy4x/ringmaster#7` })
   const fact = w.calls.find((c) => c.argv[0] === `grep`)!
   expect(fact).toEqual({ argv: [`grep`, `-c`, `x`, `a.ts`], cwd: TREE })
   const [body] = w.written
   expect(body.startsWith(`<!-- agent -->\n\nIntro.\n\n${BEGIN}\n`)).toBe(true)
   expect(body).toContain(`**count** · \` grep -c x a.ts \` · exit 0\n\n\`\`\`text\n3\n\`\`\``)
   expect(body).toContain(`· exit 1\n\n\`\`\`text\nstderr:\ngrep: no match\n\`\`\``)
-  expect(body).toContain(`**slow** · \` sleep 99 \` · timed out after 60 s`)
+  expect(body).toContain(`**slow** · \` sleep 99 \` · timed out after 0.02 s`)
+  expect(body).toContain(`**killed** · \` oom-victim \` · killed by SIGKILL\n`)
   expect(body).toContain(`at \`${HEAD}\``)
   expect(body.endsWith(`${END}\n`)).toBe(true)
 })
@@ -265,6 +332,26 @@ Deno.test(`a PR whose body changed while the facts ran is not overwritten`, asyn
     `facts not written: spy4x/ringmaster#7 changed while the facts ran; run it again`,
   )
   expect(w.written).toEqual([])
+})
+
+Deno.test(`a PR whose head moved while the facts ran is not overwritten`, async () => {
+  const w = world({ headLater: `c`.repeat(40) })
+  expect((await main([`7`, FILE], w.deps)).text).toBe(
+    `facts not written: spy4x/ringmaster#7 changed while the facts ran; run it again`,
+  )
+  expect(w.written).toEqual([])
+})
+
+Deno.test(`a secret in a fact's command is masked in the written block`, async () => {
+  const w = world({ facts: `api: curl -H 'Authorization: Bearer s3cr3tvalue42' x\n` })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`**api**`)
+  expect(w.written[0]).not.toContain(`s3cr3tvalue42`)
+})
+
+Deno.test(`a body with Windows line endings keeps them around the replaced block`, () => {
+  const body = `a\r\n${BEGIN}\r\nold\r\n${END}\r\nb\r\n`
+  expect(replaceBlock(body, `X`)).toBe(`a\r\nX\r\nb\r\n`)
 })
 
 Deno.test(`bad arguments print the usage`, async () => {

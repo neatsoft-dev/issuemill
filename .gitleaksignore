@@ -39,3 +39,6 @@ bed73ab989a58e7935ec92501e68c9602d026633:infra/envs/.env.example:generic-api-key
 # PR #564: a fake `curl -u admin:s1cret` command in the lesson-masking test, which checks it is masked.
 ca61387fffa6cdc55bc2d905243607feee8debdc:libs/server/engine-lessons/lessons.test.ts:curl-auth-user:84
 4295bab4d020fe238188f9243ec8d25b0e384d4c:libs/server/engine-lessons/lessons.test.ts:curl-auth-user:72
+
+# PR #634: a fake `curl -H 'Authorization: Bearer …'` command in the facts test, which checks it is masked.
+cc9f17cdb04a1c95021526dc7dd4c856194c85b9:libs/server/engine-queue/facts.test.ts:curl-auth-header:325

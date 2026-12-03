@@ -4,7 +4,8 @@
  * to `git`, `gh`, `gitleaks` and the files of this host. The worktree defaults to the folder the
  * task was called from (`INIT_CWD`), and a relative facts file is read from there too. Temporary
  * files go in a private folder in `TMPDIR` or `/tmp`, removed at the end. Prints one line and exits
- * with the command's code.
+ * with the command's code. A command that times out loses its whole process group
+ * (`process-group.ts`), so a pipe inside `bash -c` leaves nothing running.
  *
  * It runs whatever the lead's facts file names, so `--allow-run` is whole.
  *
@@ -17,6 +18,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { main as factsCli } from "../../libs/server/engine-queue/facts.ts"
 import { tmpParent } from "./engine-experiment.ts"
+import { groupSpawner } from "./process-group.ts"
 
 /** The `engine:facts` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`] as const
@@ -33,7 +35,7 @@ export async function main(args: string[]): Promise<number> {
   const scanDir = await fs.makeTempDir!(tmpParent(processEnv))
   try {
     const outcome = await factsCli(args, {
-      exec: (argv, { signal, cwd }) => runCommand(argv, { signal, cwd }),
+      exec: (argv, { signal, cwd }) => runCommand(argv, { signal, cwd, spawn: groupSpawner }),
       async readText(path) {
         const text = await fs.readText(path)
         if (text === null) throw new Error(`cannot read ${path}`)

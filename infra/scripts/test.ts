@@ -208,7 +208,14 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-mirror.test.ts`,
       `infra/scripts/engine-import.test.ts`,
       `infra/scripts/engine-update-failed.test.ts`,
+      `infra/scripts/process-group.test.ts`,
     ],
+  },
+  // The process-group spawner starts real detached children and signals their groups, which Deno
+  // allows only with the whole `--allow-run`.
+  {
+    flags: [`--allow-run`],
+    paths: [`infra/scripts/process-group.test.ts`],
   },
   // The update's failed handler runs under sh with a fake deno, in a temporary home.
   {
