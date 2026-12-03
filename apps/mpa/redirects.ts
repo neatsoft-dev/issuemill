@@ -8,6 +8,13 @@ import { localePath, pathLanguage } from "./languages.ts"
 export const REDIRECTS: Readonly<Record<string, string>> = {
   // The notes API reference came with Seed; this product has no notes.
   "/docs/api": `/docs`,
+  // Seed's features pages became How it works and its topics.
+  "/features": `/how-it-works`,
+  "/features/issue-queue": `/how-it-works/queue`,
+  "/features/reviewer-gate": `/how-it-works/reviewer`,
+  "/features/cost-tracking": `/how-it-works/limits`,
+  // The services have a page each; their overview is the pricing page.
+  "/services": `/pricing`,
 }
 
 /**

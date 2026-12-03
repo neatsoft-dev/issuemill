@@ -1,0 +1,138 @@
+import { expect } from "@std/expect"
+import { createFormatters } from "@spy4x/time/format"
+import { describe, it } from "@std/testing/bdd"
+import HowItWorks, { DEVELOPERS_PATH } from "./routes/[[lang]]/how-it-works.tsx"
+import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
+import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_STEPS, topicPath, TOPICS } from "./how-it-works-data.ts"
+import { glossaryPath } from "./glossary.ts"
+import { SITE_PAGES } from "./pages.ts"
+import { SITE_NAME } from "./brand.ts"
+import { websiteNumbers } from "./numbers.ts"
+import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
+import { headingOne, hrefs, jsonLdGraph, main, pageApp, unescape } from "./page-test-kit.ts"
+
+const get = pageApp([
+  { path: HOW_IT_WORKS_PATH, component: HowItWorks },
+  { path: `${HOW_IT_WORKS_PATH}/:slug`, get: topic.GET },
+])
+
+/** The `@type` of every node in the page's JSON-LD graph. */
+async function types(path: string): Promise<unknown[]> {
+  return jsonLdGraph((await get(path)).html).map((node) => node[`@type`])
+}
+
+describe(`How it works`, () => {
+  for (const language of SITE_LANGUAGES) {
+    it(`answers with its heading in ${language}`, async () => {
+      const t = siteTranslator(language)
+      const { status, html } = await get(localePath(language, HOW_IT_WORKS_PATH))
+      expect(status).toBe(200)
+      expect(headingOne(html)).toBe(unescape(t.t(`Hiw.h1`, { site: SITE_NAME })))
+    })
+  }
+
+  it(`gives every step its own heading and links each topic, in the page's language`, async () => {
+    const { html } = await get(localePath(`de`, HOW_IT_WORKS_PATH))
+    const body = main(html)
+    for (const { id } of HOW_IT_WORKS_STEPS) expect(body).toContain(`id="${id}"`)
+    const links = hrefs(body)
+    for (const { slug } of TOPICS) expect(links).toContain(topicPath(slug, `de`))
+  })
+
+  it(`ends with the technical details for a developer`, async () => {
+    const { html } = await get(HOW_IT_WORKS_PATH)
+    expect(hrefs(main(html))).toContain(DEVELOPERS_PATH)
+  })
+
+  it(`links its terms to the glossary, in the page's language`, async () => {
+    const links = hrefs(main((await get(localePath(`fr`, HOW_IT_WORKS_PATH))).html))
+    for (
+      const id of [`github-issue`, `agent`, `server`, `reviewer-agent`, `daily-limit`] as const
+    ) {
+      expect(links).toContain(localePath(`fr`, glossaryPath(id)))
+    }
+  })
+
+  it(`is marked up as a WebPage with its breadcrumbs and no FAQ`, async () => {
+    const found = await types(HOW_IT_WORKS_PATH)
+    expect(found).toContain(`WebPage`)
+    expect(found).toContain(`BreadcrumbList`)
+    expect(found).not.toContain(`FAQPage`)
+  })
+
+  it(`is listed among the site's pages with each of its topics`, () => {
+    const paths = SITE_PAGES.map(({ path }) => path)
+    expect(paths).toContain(HOW_IT_WORKS_PATH)
+    for (const { slug } of TOPICS) expect(paths).toContain(topicPath(slug))
+  })
+})
+
+describe(`a topic page of How it works`, () => {
+  for (const { slug, h1 } of TOPICS) {
+    for (const language of SITE_LANGUAGES) {
+      it(`answers /how-it-works/${slug} with its heading in ${language}`, async () => {
+        const t = siteTranslator(language)
+        const { status, html } = await get(topicPath(slug, language))
+        expect(status).toBe(200)
+        expect(headingOne(html)).toBe(unescape(t.t(h1, { site: SITE_NAME })))
+      })
+    }
+  }
+
+  it(`links back to How it works and on to the developer details, in the page's language`, async () => {
+    for (const { slug } of TOPICS) {
+      const links = hrefs(main((await get(topicPath(slug, `ja`))).html))
+      expect(links, slug).toContain(localePath(`ja`, HOW_IT_WORKS_PATH))
+      expect(links, slug).toContain(localePath(`ja`, DEVELOPERS_PATH))
+    }
+  })
+
+  it(`is marked up as a TechArticle under How it works in its breadcrumbs, with no FAQ`, async () => {
+    for (const { slug } of TOPICS) {
+      const graph = jsonLdGraph((await get(topicPath(slug))).html)
+      const found = graph.map((node) => node[`@type`])
+      expect(found, slug).toContain(`TechArticle`)
+      expect(found, slug).not.toContain(`FAQPage`)
+      const trail = graph.find((node) => node[`@type`] === `BreadcrumbList`)
+        ?.itemListElement as { item?: string }[]
+      expect(trail.some(({ item }) => item?.endsWith(HOW_IT_WORKS_PATH)), slug).toBe(true)
+    }
+  })
+
+  it(`quotes its example's numbers from numbers.json, with dates in the page's language`, async () => {
+    const { html } = await get(topicPath(`queue`, `ru`))
+    const body = main(html)
+    const runs = new Intl.NumberFormat(`ru`).format(websiteNumbers.runs?.total ?? -1)
+    expect(body).toContain(runs)
+    expect(body).toMatch(/2026/)
+    expect(body).not.toMatch(/\{\w+\}/)
+    expect(body).not.toMatch(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) 20\d\d\b/)
+    const russian = createFormatters({ locale: `ru`, timeZone: `UTC` }).utc()
+    expect(body).toContain(russian.date(websiteNumbers.period?.from ?? ``))
+  })
+
+  it(`counts the runs that ended blocked as the ones that asked the owner`, async () => {
+    const { html } = await get(topicPath(`needs-you`))
+    const english = new Intl.NumberFormat(`en`)
+    const asked = english.format(websiteNumbers.runs?.blocked ?? -1)
+    const runs = english.format(websiteNumbers.runs?.total ?? -1)
+    expect(main(html)).toContain(`${asked} of ${runs} runs stopped to ask me`)
+  })
+
+  it(`fills every example's numbers in every language`, async () => {
+    for (const language of SITE_LANGUAGES) {
+      for (const { slug } of TOPICS) {
+        expect(main((await get(topicPath(slug, language))).html)).not.toMatch(/\{\w+\}/)
+      }
+    }
+  })
+
+  it(`answers 404 with the way back for a slug that has no page, one inherited from Object too`, async () => {
+    for (const slug of [`no-such-topic`, `constructor`, `issue-queue`]) {
+      const { status, html } = await get(localePath(`de`, `${HOW_IT_WORKS_PATH}/${slug}`))
+      expect(status, slug).toBe(404)
+      expect(html).toContain(`data-e2e="topic-missing"`)
+      expect(hrefs(html)).toContain(localePath(`de`, HOW_IT_WORKS_PATH))
+    }
+  })
+})

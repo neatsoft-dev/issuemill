@@ -61,6 +61,8 @@ export interface InnerPageProps {
   updated: string
   /** A line under the date, such as "Not open yet". */
   note?: ComponentChildren
+  /** Content between the answer and the hero's contact button, such as a service's total cost. */
+  hero?: ComponentChildren
   /** At most five points that answer the page's question first. */
   inShort?: readonly ComponentChildren[]
   /** The page's video, once one is recorded; until then the page draws no slot. */
@@ -129,6 +131,7 @@ export function InnerPage(props: InnerPageProps): JSX.Element {
             </time>
           </p>
           {props.note && <p class="text-sm text-muted">{props.note}</p>}
+          {props.hero && <div class="max-w-2xl">{props.hero}</div>}
           {props.heroContact && (
             <div>
               <Button

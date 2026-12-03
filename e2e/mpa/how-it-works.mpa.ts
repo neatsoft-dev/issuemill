@@ -12,8 +12,13 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
   )
 }
 
-// /ar/features is the right-to-left layout of the cards and the flow.
-const PAGES = ["/features", "/features/issue-queue", "/ar/features", "/ar/features/cost-tracking"]
+// /ar is the right-to-left layout of the steps and the topic page.
+const PAGES = [
+  "/how-it-works",
+  "/how-it-works/queue",
+  "/ar/how-it-works",
+  "/ar/how-it-works/limits",
+]
 
 for (const path of PAGES) {
   test(`${path} fits a 390 px phone without sideways scrolling`, async ({ page }) => {
@@ -42,29 +47,28 @@ for (const path of PAGES) {
 test.describe("with JavaScript off", () => {
   test.use({ javaScriptEnabled: false })
 
-  test("a visitor opens Features, then a feature's page, then goes back to every feature", async ({ page }) => {
+  test("a visitor opens How it works from the header, then a step's topic, then goes back to every step", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto("/features")
+    await page.goto("/")
+    const nav = page.getByRole("navigation", { name: "Main navigation" }).filter({ visible: true })
+    await nav.getByRole("link", { name: "How it works", exact: true }).click()
 
-    await expect(page).toHaveURL(/\/features$/)
-    await expect(page.getByRole("heading", { level: 1 })).toContainText(
-      "while you are not watching",
-    )
-    await expect(page.locator("[data-e2e=features-list] h2")).toHaveCount(7)
-    await page.locator("[data-e2e=features-list]").getByRole("link", { name: /How it works/ })
-      .first().click()
+    await expect(page).toHaveURL(/\/how-it-works$/)
+    await expect(page.locator("main h2")).not.toHaveCount(0)
+    await page.locator("[data-e2e=how-it-works-topic]").first().click()
 
-    await expect(page).toHaveURL(/\/features\/issue-queue$/)
-    await expect(page.locator("[data-e2e=feature-page-answer]")).toBeVisible()
-    await page.locator("[data-e2e=feature-page-all]").click()
-    await expect(page).toHaveURL(/\/features$/)
+    await expect(page).toHaveURL(/\/how-it-works\/queue$/)
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("picks the next task")
+    await page.locator("[data-e2e=inner-read-next]").getByRole("link", { name: /Every step/ })
+      .click()
+    await expect(page).toHaveURL(/\/how-it-works$/)
   })
 
-  test("an unknown feature answers 404 with the way to every feature", async ({ page }) => {
-    const response = await page.goto("/features/no-such-feature")
+  test("an unknown topic answers 404 with the way to every step", async ({ page }) => {
+    const response = await page.goto("/how-it-works/no-such-topic")
 
     expect(response?.status()).toBe(404)
-    await page.getByRole("link", { name: "See every feature" }).click()
-    await expect(page).toHaveURL(/\/features$/)
+    await page.getByRole("link", { name: "See every step" }).click()
+    await expect(page).toHaveURL(/\/how-it-works$/)
   })
 })

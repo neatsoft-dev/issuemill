@@ -30,13 +30,17 @@ export interface TestRoute {
 }
 
 /**
- * The given routes behind the website's middleware (newsletter off, no API), in its layout, and
- * a function that fetches one address from them.
+ * The given routes behind the website's middleware (no API; the newsletter off unless
+ * `newsletter` is true), in its layout, and a function that fetches one address from them.
  */
-export function pageApp(routes: readonly TestRoute[]) {
+export function pageApp(routes: readonly TestRoute[], { newsletter = false } = {}) {
   let app = new App<State>()
     .use(
-      pageMiddleware(TEST_CONFIG, () => Promise.reject(new Error(`called the API`)), () => false),
+      pageMiddleware(
+        TEST_CONFIG,
+        () => Promise.reject(new Error(`called the API`)),
+        () => newsletter,
+      ),
     )
     .appWrapper(view(AppWrapper))
     .layout(`*`, view(Layout))

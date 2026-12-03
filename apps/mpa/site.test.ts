@@ -7,12 +7,16 @@ import Home, { HOME_HEAD, HOME_OFFERS, homePage } from "./routes/index.tsx"
 import { DARK_MEDIA } from "./components/shot.tsx"
 import { SHOT_DEVICES, shotSrc, shotSrcset } from "./shots.ts"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
-import Features from "./routes/[[lang]]/features.tsx"
-import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
+import HowItWorks from "./routes/[[lang]]/how-it-works.tsx"
+import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
 import Compare from "./routes/[[lang]]/compare.tsx"
+import { handler as comparison } from "./routes/[[lang]]/compare/[slug].tsx"
+import { COMPARE_FACTS, COMPARE_PATH, COMPARE_SLUGS } from "./compare-data.ts"
 import Glossary from "./routes/[[lang]]/glossary.tsx"
+import { handler as service } from "./routes/[[lang]]/services/[slug].tsx"
+import Developers from "./routes/[[lang]]/developers.tsx"
+import Security, { ANTHROPIC_TERMS, SECURITY_PATH } from "./routes/[[lang]]/security.tsx"
 import About from "./routes/[[lang]]/about.tsx"
-import { ALTERNATIVES, COMPARE_PATH } from "./compare-data.ts"
 import Privacy, { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import Terms, { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import DocsIndex from "./routes/[[lang]]/docs/index.tsx"
@@ -79,14 +83,22 @@ function siteWith(
     .route("/", { component: view(home) })
     .route("/pricing", { component: view(Pricing) })
     .route("/:lang/pricing", { component: view(Pricing) })
-    .route("/features", { component: view(Features) })
-    .route("/:lang/features", { component: view(Features) })
-    .get("/features/:slug", feature.GET!)
-    .get("/:lang/features/:slug", feature.GET!)
+    .route("/how-it-works", { component: view(HowItWorks) })
+    .route("/:lang/how-it-works", { component: view(HowItWorks) })
+    .get("/how-it-works/:slug", topic.GET!)
+    .get("/:lang/how-it-works/:slug", topic.GET!)
     .route("/compare", { component: view(Compare) })
     .route("/:lang/compare", { component: view(Compare) })
+    .get("/services/:slug", service.GET!)
+    .get("/:lang/services/:slug", service.GET!)
+    .get("/compare/:slug", comparison.GET!)
+    .get("/:lang/compare/:slug", comparison.GET!)
     .route("/glossary", { component: view(Glossary) })
     .route("/:lang/glossary", { component: view(Glossary) })
+    .route("/developers", { component: view(Developers) })
+    .route("/:lang/developers", { component: view(Developers) })
+    .route("/security", { component: view(Security) })
+    .route("/:lang/security", { component: view(Security) })
     .route("/about", { component: view(About) })
     .route("/:lang/about", { component: view(About) })
     .route("/privacy", { component: view(Privacy) })
@@ -457,9 +469,10 @@ describe("the public website", () => {
     const cards: [string, OgImageKey, ReturnType<typeof siteWith>?][] = [
       ["/", "home"],
       ["/de", "home"],
-      ["/features", "features"],
-      ["/features/issue-queue", "features"],
+      ["/how-it-works", "features"],
+      ["/how-it-works/queue", "features"],
       ["/compare", "compare"],
+      ["/compare/claude-code", "compare"],
       ["/pricing", "pricing"],
       ["/docs", "docs"],
       [`/docs/${DOC_SLUGS[0]}`, "docs"],
@@ -598,7 +611,7 @@ describe("the public website", () => {
     expect(text).toContain(`Sitemap: ${site}/sitemap.xml\nSitemap: ${site}/video-sitemap.xml\n`)
   })
 
-  it("lists the home page, the features and their pages in the sitemap once per language, and the newsletter page only while subscriptions are on", async () => {
+  it("lists the home page, How it works and its topics in the sitemap once per language, and the newsletter page only while subscriptions are on", async () => {
     const locsOf = async (app: typeof handler) => {
       const response = await app(new Request(`${site}/sitemap.xml`), info)
       expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8")
@@ -613,25 +626,31 @@ describe("the public website", () => {
     const english = (paths: string[]) => paths.map((path) => `${site}${path}`)
     const translated = [
       "/",
-      "/features",
-      "/features/issue-queue",
-      "/features/reviewer-gate",
-      "/features/cost-tracking",
+      "/how-it-works",
+      "/how-it-works/queue",
+      "/how-it-works/reviewer",
+      "/how-it-works/limits",
+      "/how-it-works/needs-you",
+      "/how-it-works/digest",
       "/compare",
+      ...COMPARE_SLUGS.map((slug) => `/compare/${slug}`),
       "/pricing",
+      "/services/setup",
+      "/services/managed",
+      "/services/team-workflow",
     ]
     const docs = [`/docs`, ...DOC_SLUGS.map((slug) => `/docs/${slug}`), `/changelog`]
 
     expect(await locsOf(handler)).toEqual([
       ...addresses(translated),
       ...english(docs),
-      ...addresses(["/glossary", "/about", "/contact"]),
+      ...addresses(["/glossary", "/developers", "/security", "/about", "/contact"]),
       ...english(["/privacy", "/terms"]),
     ])
     expect(await locsOf(withNewsletter)).toEqual([
       ...addresses(translated),
       ...english(docs),
-      ...addresses(["/subscribe", "/glossary", "/about", "/contact"]),
+      ...addresses(["/subscribe", "/glossary", "/developers", "/security", "/about", "/contact"]),
       ...english(["/privacy", "/terms"]),
     ])
   })
@@ -786,6 +805,31 @@ describe("the public website", () => {
     }
   })
 
+  it("sends Seed's features pages to How it works and its matching topics, in the page's language", async () => {
+    for (
+      const [from, to] of [
+        ["/features", "/how-it-works"],
+        ["/features/issue-queue", "/how-it-works/queue"],
+        ["/de/features/reviewer-gate", "/de/how-it-works/reviewer"],
+        ["/features/cost-tracking", "/how-it-works/limits"],
+      ]
+    ) {
+      const response = await handler(new Request(`${site}${from}`), info)
+
+      expect(response.status, from).toBe(301)
+      expect(response.headers.get("location"), from).toBe(to)
+    }
+  })
+
+  it("sends the services overview to the pricing page, in the page's language", async () => {
+    for (const [from, to] of [["/services", "/pricing"], ["/de/services", "/de/pricing"]]) {
+      const response = await handler(new Request(`${site}${from}`), info)
+
+      expect(response.status, from).toBe(301)
+      expect(response.headers.get("location"), from).toBe(to)
+    }
+  })
+
   it("redirects no post to a moved page, so a form's body is never dropped on the way", async () => {
     const response = await handler(
       new Request(`${site}/docs/api`, {
@@ -902,29 +946,38 @@ describe("the public website", () => {
     for (const { path } of SITE_PAGES) {
       const { html } = await page(path, withNewsletter)
 
-      expect(html, path).not.toMatch(/\bSeed\b|seedsaas|\bMIT\b|\/sign-up|\/try\b|\/admin\b/)
+      expect(html, path).not.toMatch(/seedsaas|\bMIT\b|\/sign-up|\/try\b|\/admin\b/)
+      // The developers page names its stack, Seed included; no other page names it.
+      if (path !== `/developers`) expect(html, path).not.toMatch(/\bSeed\b/)
     }
   })
 
-  it("names and links the alternatives on the comparison alone, which only the features page and the footer link", async () => {
-    // Each alternative's name, and the host of every page its facts were read on.
-    const names = ALTERNATIVES.map(({ name }) => name)
-    const hosts = [
-      ...new Set(
-        ALTERNATIVES.flatMap(({ sources }) => sources.map(({ href }) => new URL(href).host)),
-      ),
-    ].filter((host) => host !== `github.com`)
-    for (const { path } of SITE_PAGES.filter(({ path }) => path !== COMPARE_PATH)) {
+  it("names the other products on the comparison pages alone, which only How it works and the footer link", async () => {
+    // Each other product's name, and the host of every page its facts were read on. Anthropic's
+    // and GitHub's own names and hosts appear across the site, so they are left out.
+    const own = (text: string) => /anthropic|claude|github/i.test(text)
+    const facts = COMPARE_FACTS.filter(({ product }) => !own(product))
+    const names = [...new Set(facts.map(({ product }) => product))]
+    const hosts = [...new Set(facts.map(({ source }) => new URL(source).host))]
+      .filter((host) => !own(host))
+    const comparisons = SITE_PAGES.filter(({ path }) => path.startsWith(COMPARE_PATH))
+    for (const { path } of SITE_PAGES.filter((sitePage) => !comparisons.includes(sitePage))) {
       const { html } = await page(path, withNewsletter)
 
-      for (const other of [...names, ...hosts]) {
+      // The security page cites Anthropic's own terms, which share a host with an alternative's docs.
+      const cited = path === SECURITY_PATH
+        ? Object.values(ANTHROPIC_TERMS).map((href) => new URL(href).host)
+        : []
+      for (const other of [...names, ...hosts.filter((host) => !cited.includes(host))]) {
         expect(html, `${path}: ${other}`).not.toContain(other)
       }
       const main = element(html, "main") ?? ``
-      if (path !== `/features`) expect(main, path).not.toContain(`/compare`)
+      if (path !== `/how-it-works`) expect(main, path).not.toContain(`/compare`)
     }
-    const compare = (await page(COMPARE_PATH, withNewsletter)).html
-    for (const name of names) expect(compare).toContain(name)
-    expect((await page(`/features`, withNewsletter)).html).toContain(`href="/compare"`)
+    const compared = (await Promise.all(
+      comparisons.map(async ({ path }) => (await page(path, withNewsletter)).html),
+    )).join(``)
+    for (const name of names) expect(compared).toContain(name)
+    expect((await page(`/how-it-works`, withNewsletter)).html).toContain(`href="/compare"`)
   })
 })

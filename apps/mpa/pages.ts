@@ -1,11 +1,12 @@
 import { HOME_HEAD, HOME_UPDATED } from "./routes/index.tsx"
 import { PRICING_HEAD, PRICING_UPDATED } from "./routes/[[lang]]/pricing.tsx"
-import { FEATURES_HEAD } from "./routes/[[lang]]/features.tsx"
-import { featurePageHead } from "./routes/[[lang]]/features/[slug].tsx"
-import { FEATURE_PAGES, featurePath, FEATURES_PATH, FEATURES_UPDATED } from "./features-data.ts"
+import { HOW_IT_WORKS_HEAD } from "./routes/[[lang]]/how-it-works.tsx"
+import { topicHead } from "./routes/[[lang]]/how-it-works/[slug].tsx"
+import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_UPDATED, topicPath, TOPICS } from "./how-it-works-data.ts"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { COMPARE_HEAD } from "./routes/[[lang]]/compare.tsx"
-import { CHECKED_ON, COMPARE_PATH } from "./compare-data.ts"
+import { comparePageHead } from "./routes/[[lang]]/compare/[slug].tsx"
+import { CHECKED_ON, COMPARE_PAGES, COMPARE_PATH, comparePath } from "./compare-data.ts"
 import { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import { SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED } from "./subscribers.tsx"
@@ -18,6 +19,15 @@ import { DOCS_HEAD } from "./routes/[[lang]]/docs/index.tsx"
 import { docTitle } from "./routes/[[lang]]/docs/[slug].tsx"
 import { GLOSSARY_HEAD } from "./routes/[[lang]]/glossary.tsx"
 import { GLOSSARY_PATH, GLOSSARY_UPDATED } from "./glossary.ts"
+import { serviceHead } from "./routes/[[lang]]/services/[slug].tsx"
+import { SERVICE_PAGES, SERVICE_SLUGS, servicePath, SERVICES_UPDATED } from "./services.ts"
+import { siteFormat } from "./site.tsx"
+import {
+  DEVELOPERS_HEAD,
+  DEVELOPERS_PATH,
+  DEVELOPERS_UPDATED,
+} from "./routes/[[lang]]/developers.tsx"
+import { SECURITY_HEAD, SECURITY_PATH, SECURITY_UPDATED } from "./routes/[[lang]]/security.tsx"
 import { ABOUT_HEAD, ABOUT_UPDATED } from "./routes/[[lang]]/about.tsx"
 import { ABOUT_PATH } from "./components/inner-page.tsx"
 
@@ -79,17 +89,29 @@ const DOC_PAGES: readonly SitePage[] = DOC_SLUGS.map((slug) => {
  */
 export const SITE_PAGES: readonly SitePage[] = [
   sitePage(`/`, HOME_HEAD, HOME_UPDATED),
-  sitePage(FEATURES_PATH, FEATURES_HEAD, FEATURES_UPDATED),
-  ...FEATURE_PAGES.map(({ page }) =>
-    sitePage(featurePath(page.slug), featurePageHead(siteEnglishText(), page), FEATURES_UPDATED)
+  sitePage(HOW_IT_WORKS_PATH, HOW_IT_WORKS_HEAD, HOW_IT_WORKS_UPDATED),
+  ...TOPICS.map((topic) =>
+    sitePage(topicPath(topic.slug), topicHead(siteEnglishText(), topic), HOW_IT_WORKS_UPDATED)
   ),
   sitePage(COMPARE_PATH, COMPARE_HEAD, CHECKED_ON),
+  ...COMPARE_PAGES.map((page) =>
+    sitePage(comparePath(page.slug), comparePageHead(siteEnglishText(), page), CHECKED_ON)
+  ),
   sitePage(`/pricing`, PRICING_HEAD, PRICING_UPDATED),
+  ...SERVICE_SLUGS.map((slug) =>
+    sitePage(
+      servicePath(slug),
+      serviceHead(siteEnglishText(), SERVICE_PAGES[slug], siteFormat(`en`)),
+      SERVICES_UPDATED,
+    )
+  ),
   sitePage(DOCS_PATH, DOCS_HEAD, day(DOC_PAGES.map(({ updated }) => updated).sort().at(-1)), true),
   ...DOC_PAGES,
   sitePage(CHANGELOG_PATH, CHANGELOG_HEAD, day(CHANGELOG.entries[0]?.date), true),
   sitePage(`/subscribe`, SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED),
   sitePage(GLOSSARY_PATH, GLOSSARY_HEAD, GLOSSARY_UPDATED),
+  sitePage(DEVELOPERS_PATH, DEVELOPERS_HEAD, DEVELOPERS_UPDATED),
+  sitePage(SECURITY_PATH, SECURITY_HEAD, SECURITY_UPDATED),
   sitePage(ABOUT_PATH, ABOUT_HEAD, ABOUT_UPDATED),
   sitePage(CONTACT_PATH, CONTACT_HEAD, CONTACT_UPDATED),
   sitePage(`/privacy`, PRIVACY_HEAD, PRIVACY_HEAD.updated, true),

@@ -10,6 +10,7 @@
  * @module
  */
 import { type } from "arktype"
+import type { Formatters } from "@spy4x/time/format"
 import data from "./numbers.json" with { type: "json" }
 
 /** An engine day, `YYYY-MM-DD`. */
@@ -68,4 +69,40 @@ export function websiteNumber(
   const period = numbers.period
   if (value === undefined || !period) return undefined
   return { value, from: period.from, to: period.to }
+}
+
+/**
+ * Every number a page quotes in its text, written by `format` in the page's language, with `from`
+ * and `to` for the days they cover. Empty when any number is missing, so a page leaves out the
+ * lines that quote them instead of showing a number without its period.
+ */
+export function websiteValues(
+  format: Formatters,
+  numbers: WebsiteNumbers = websiteNumbers,
+): Record<string, string> {
+  const { runs, mergedPrs, costPerMergedPr: cost } = numbers
+  const counts = {
+    runs: runs?.total,
+    done: runs?.done,
+    parked: runs?.parked,
+    waiting: runs?.waiting,
+    blocked: runs?.blocked,
+    failed: runs?.failed,
+    projects: numbers.projects,
+    merged: mergedPrs?.total,
+  }
+  const cents = { median: cost?.medianCents, p90: cost?.p90Cents }
+  const period = numbers.period
+  const all = [...Object.values(counts), ...Object.values(cents)]
+  if (!period || all.some((value) => value === undefined)) return {}
+  const usd = (value = 0) => format.number(value / 100, { style: `currency`, currency: `USD` })
+  return {
+    ...Object.fromEntries(
+      Object.entries(counts).map(([key, value]) => [key, format.number(value ?? 0)]),
+    ),
+    median: usd(cents.median),
+    p90: usd(cents.p90),
+    from: format.utc().date(period.from),
+    to: format.utc().date(period.to),
+  }
 }

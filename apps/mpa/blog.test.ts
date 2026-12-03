@@ -563,7 +563,7 @@ describe("a blog post", () => {
         "/blog/cron-jobs",
       )
       expect(body).not.toContain(`data-e2e="blog-post-feature"`)
-      // The header and the footer link the features overview; no feature's own page is linked.
+      // No page of Seed's old feature pages is linked.
       expect(body).not.toContain(`/features/`)
     }
   })

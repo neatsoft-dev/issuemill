@@ -1,7 +1,8 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { type } from "arktype"
-import { websiteNumber, WebsiteNumbers, websiteNumbers } from "./numbers.ts"
+import { websiteNumber, WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
+import { createFormatters } from "@spy4x/time/format"
 
 /** Every string in `value`, however deep. */
 function strings(value: unknown): string[] {
@@ -41,4 +42,19 @@ Deno.test(`a number the file lacks, or one without dates, is not shown`, () => {
   const period = { from: `2026-11-06`, to: `2026-12-01`, days: 26 }
   expect(websiteNumber((n) => n.mergedPrs?.total, { period })).toBeUndefined()
   expect(websiteNumber((n) => n.projects, { projects: 12 })).toBeUndefined()
+})
+
+const german = createFormatters({ locale: `de`, timeZone: `America/Los_Angeles` })
+
+Deno.test(`a page's values write every number in its language, with the days in UTC`, () => {
+  const values = websiteValues(german)
+  expect(values.runs).toBe(new Intl.NumberFormat(`de`).format(websiteNumbers.runs?.total ?? -1))
+  expect(values.from).toBe(german.utc().date(websiteNumbers.period?.from ?? ``))
+  expect(values.from).not.toBe(german.date(websiteNumbers.period?.from ?? ``))
+  expect(values.median).toMatch(/\$/)
+})
+
+Deno.test(`a page's values are empty when any number is missing`, () => {
+  const { projects: _, ...rest } = websiteNumbers
+  expect(websiteValues(german, rest)).toEqual({})
 })

@@ -8,9 +8,14 @@ import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
 import Home from "./routes/index.tsx"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
-import Features from "./routes/[[lang]]/features.tsx"
-import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
+import HowItWorks from "./routes/[[lang]]/how-it-works.tsx"
+import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
 import Compare from "./routes/[[lang]]/compare.tsx"
+import { handler as comparison } from "./routes/[[lang]]/compare/[slug].tsx"
+import { handler as service } from "./routes/[[lang]]/services/[slug].tsx"
+import Developers from "./routes/[[lang]]/developers.tsx"
+import Security from "./routes/[[lang]]/security.tsx"
+import About from "./routes/[[lang]]/about.tsx"
 import Privacy from "./routes/[[lang]]/privacy.tsx"
 import Terms from "./routes/[[lang]]/terms.tsx"
 import DocsIndex from "./routes/[[lang]]/docs/index.tsx"
@@ -20,7 +25,6 @@ import { feedItemLink, handler as changelogFeed } from "./routes/changelog.xml.t
 import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
 import { handler as contact } from "./routes/[[lang]]/contact.tsx"
 import Glossary from "./routes/[[lang]]/glossary.tsx"
-import About from "./routes/[[lang]]/about.tsx"
 import { REPOSITORY_URL } from "./brand.ts"
 import { type ChangelogEntry, changelogHistoryUrl, changeMonth, groupByMonth } from "./changelog.ts"
 import { SITE_STAGE, stageActions } from "./config.ts"
@@ -55,10 +59,14 @@ function siteWith(newsletter: boolean) {
     .layout(`*`, view(Layout))
     .route(`/`, { component: view(Home) })
     .route(`/pricing`, { component: view(Pricing) })
-    .route(`/features`, { component: view(Features) })
-    .get(`/features/:slug`, feature.GET!)
+    .route(`/how-it-works`, { component: view(HowItWorks) })
+    .get(`/how-it-works/:slug`, topic.GET!)
     .route(`/compare`, { component: view(Compare) })
     .route(`/glossary`, { component: view(Glossary) })
+    .get(`/compare/:slug`, comparison.GET!)
+    .get(`/services/:slug`, service.GET!)
+    .route(`/developers`, { component: view(Developers) })
+    .route(`/security`, { component: view(Security) })
     .route(`/about`, { component: view(About) })
     .route(`/privacy`, { component: view(Privacy) })
     .route(`/terms`, { component: view(Terms) })

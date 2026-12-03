@@ -13,10 +13,11 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
 }
 
 /** The English table's caption, which also names the region it scrolls in. */
-const CAPTION = /^Ringmaster and five coding agents for GitHub, checked on /
+const CAPTION = /^Ringmaster and three other options, checked on /
 
-// /ar/compare is the right-to-left layout of the table and the cards.
-const PAGES = ["/compare", "/ar/compare"]
+// /ar/compare is the right-to-left layout of the table and the cards; the hiring page has the
+// most kinds of parts: lists, sourced facts and the hero's contact button.
+const PAGES = ["/compare", "/ar/compare", "/compare/hire-a-developer"]
 
 for (const path of PAGES) {
   test(`${path} fits a 390 px phone without sideways scrolling`, async ({ page }) => {
@@ -58,18 +59,23 @@ test("on a 390 px phone only the table scrolls sideways, inside a region named b
 test.describe("with JavaScript off", () => {
   test.use({ javaScriptEnabled: false })
 
-  test("a visitor opens Features, then the comparison, and reads its table", async ({ page }) => {
+  test("a visitor opens How it works from the header, then the comparison, and reads its table", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto("/features")
-    await expect(page).toHaveURL(/\/features$/)
-    await page.locator("[data-e2e=features-compare]")
-      .getByRole("link", { name: "See how Ringmaster compares" }).click()
+    await page.goto("/")
+    const nav = page.getByRole("navigation", { name: "Main navigation" }).filter({ visible: true })
+    await nav.getByRole("link", { name: "How it works", exact: true }).click()
+    await expect(page).toHaveURL(/\/how-it-works$/)
+    await page.locator("[data-e2e=inner-read-next]")
+      .getByRole("link", { name: /Compare it with other ways/ }).click()
 
     await expect(page).toHaveURL(/\/compare$/)
     const table = page.getByRole("table", { name: CAPTION })
-    for (const product of ["Ringmaster", "Copilot cloud agent", "OpenHands"]) {
+    for (const product of ["Ringmaster", "Claude Code on its own", "A developer you hire"]) {
       await expect(table.getByRole("columnheader", { name: product })).toBeVisible()
     }
-    await expect(page.locator("[data-e2e=compare-alternative]")).toHaveCount(5)
+    await expect(page.locator("[data-e2e=compare-card]")).toHaveCount(3)
+    await page.locator("[data-e2e=compare-card]").filter({ hasText: "Hosted coding agents" })
+      .getByRole("link", { name: "Read the comparison" }).click()
+    await expect(page).toHaveURL(/\/compare\/hosted-agents$/)
   })
 })

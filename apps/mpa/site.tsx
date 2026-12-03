@@ -375,7 +375,7 @@ export function SiteFrame(
  * How the website writes a date and a number in `language`, in UTC, so the server's own locale and
  * zone never change what a page says. English is British English, like its prose: `16 Oct 2026`.
  */
-function siteFormat(language: Language): Formatters {
+export function siteFormat(language: Language): Formatters {
   let format = SITE_FORMATS.get(language)
   if (!format) {
     format = createFormatters({ locale: language === `en` ? `en-GB` : language, timeZone: `UTC` })
@@ -569,31 +569,40 @@ function FooterNewsletter(): JSX.Element {
  * page's language, so it works without JavaScript and answers in that language. `id` names its
  * field (`<id>-email`) and its `data-e2e` hooks, so two forms never share an id; a page shows at
  * most one besides the footer's, and hides the footer's then (`SiteFrameProps.footerNewsletter`).
+ * The field and button sit side by side where the form has room, and stack where it does not.
  */
 export function NewsletterForm({ id }: { id: string }): JSX.Element {
   const { t, href, language } = useSite()
   return (
-    <form
-      method="post"
-      action={href(FORM_ACTIONS.subscribe)}
-      class="flex gap-2"
-      data-analytics-submit="newsletter-subscribe"
-    >
-      <input type="hidden" name="list" value={DEFAULT_SUBSCRIBER_LIST} />
-      <input type="hidden" name="language" value={language} />
-      <label for={`${id}-email`} class="sr-only">{t.t(`NewsletterForm.email`)}</label>
-      <Input
-        id={`${id}-email`}
-        name="email"
-        type="email"
-        autocomplete="email"
-        placeholder={t.t(`NewsletterForm.placeholder`)}
-        required
-        data-e2e={`${id}-subscribe-email`}
-      />
-      <Button type="submit" variant="secondary" data-e2e={`${id}-subscribe-submit`}>
-        {t.t(stageActions().subscribe)}
-      </Button>
-    </form>
+    <div class="@container">
+      <form
+        method="post"
+        action={href(FORM_ACTIONS.subscribe)}
+        class="flex flex-col gap-2 @lg:flex-row"
+        data-analytics-submit="newsletter-subscribe"
+      >
+        <input type="hidden" name="list" value={DEFAULT_SUBSCRIBER_LIST} />
+        <input type="hidden" name="language" value={language} />
+        <label for={`${id}-email`} class="sr-only">{t.t(`NewsletterForm.email`)}</label>
+        <Input
+          id={`${id}-email`}
+          name="email"
+          type="email"
+          autocomplete="email"
+          placeholder={t.t(`NewsletterForm.placeholder`)}
+          required
+          class="min-w-0 @lg:flex-1"
+          data-e2e={`${id}-subscribe-email`}
+        />
+        <Button
+          type="submit"
+          variant="secondary"
+          class="@lg:shrink-0 @lg:whitespace-nowrap"
+          data-e2e={`${id}-subscribe-submit`}
+        >
+          {t.t(stageActions().subscribe)}
+        </Button>
+      </form>
+    </div>
   )
 }

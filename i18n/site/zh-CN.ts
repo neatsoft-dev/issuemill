@@ -172,252 +172,6 @@ export default {
   "PricingWays.status": "尚未开放",
   "PricingNext.newsletter": "订阅，开放时通知你",
   "PricingNext.blog": "在博客上关注开发进展",
-  "SiteNav.features": "功能",
-  "Features.title": "{site} 的功能：让 Claude Code 处理你的 GitHub Issue",
-  "Features.description":
-    "{site} 用代码挑选 GitHub Issue，每个 Issue 运行一个无头模式的 Claude Code 主管，合并前经过评审，某个群组达到每日限额后不再为它启动新的运行。",
-  "FeaturesHero.title": "你没在看的时候，{site} 在做什么",
-  "FeaturesHero.lead":
-    "{site} 用无头模式的 Claude Code 处理你的 GitHub Issue，每次运行一个 Issue。下一个 Issue 由代码挑选，评审代理在合并前检查每一处改动，每个群组的每日限额给它的开销封顶。只有需要你做决定时，它才会找你。",
-  "FeaturesHero.note":
-    "它今天就是这样运行的：在我自己的机器上，用我自己的 Claude Code 订阅。源代码尚未公开，注册也未开放。",
-  "FeaturesFlow.title": "一个 Issue 的流程",
-  "FeaturesFlow.issue": "你在 GitHub 上创建 Issue",
-  "FeaturesFlow.queue": "代码把它排进队列",
-  "FeaturesFlow.lead": "一次主管运行来实现它",
-  "FeaturesFlow.review": "评审代理检查它",
-  "FeaturesFlow.merge": "合并，或者来问你",
-  "FeaturesList.more": "了解原理",
-  "Feature.queue.title": "由代码决定的 Issue 队列",
-  "Feature.queue.lead":
-    "下一个 Issue 由代码挑选，而不是模型。优先级标签、里程碑和 GitHub 的“blocked by”关联决定顺序，所以不会有运行去做还做不了的工作。",
-  "Feature.queue.fact1": "紧急 Issue 和工具障碍优先，然后是最近到期的里程碑，最后是待办列表。",
-  "Feature.queue.fact2": "被未关闭 Issue 阻塞的 Issue 会等待，阻塞项关闭后自动回到队列。",
-  "Feature.queue.fact3":
-    "只读的规划运行可以调整队列顺序、建议“blocked by”关联，但绝不会新增 Issue。",
-  "Feature.leads.title": "每个 Issue 一个主管，合并前必经评审",
-  "Feature.leads.lead":
-    "每个 Issue 都有自己的无头 Claude Code 会话，也就是主管。它评估工作量，给实现者下达任务，只有在另一个独立的评审代理批准改动后才合并。",
-  "Feature.leads.fact1": "每次运行都是一个 systemd 单元，期限 3 小时，内存和进程数都有上限。",
-  "Feature.leads.fact2": "一个拉取请求装不下的 Issue 会被缩减到第一步，其余部分另开新 Issue。",
-  "Feature.leads.fact3": "每轮修改都由一个拿着完整任务说明的新实现者完成，之后再做一次新的评审。",
-  "Feature.limits.title": "每个项目的主管数量上限，在面板中设置",
-  "Feature.limits.lead":
-    "你在面板中设定每个项目能同时运行几个主管，范围 0 到 10。新项目从 0 开始：在你开口之前，那里什么都不会运行。",
-  "Feature.limits.fact1": "调低上限不会停掉正在运行的主管，只有新的启动需要等待。",
-  "Feature.limits.fact2": "可选的总上限限制所有项目合计的主管数量。",
-  "Feature.limits.fact3": "带有 exclusive 标签的 Issue 在其项目中单独运行。",
-  "Feature.budget.title": "每个群组的每日限额，以及每个会话的花费",
-  "Feature.budget.lead":
-    "每个项目群组都有一个由你设定的每日美元限额。达到限额的群组在第二天之前不会再启动新的运行，其他群组照常运行。这台机器上的每个 Claude Code 会话都记录在一个 SQLite 数据库里，附带每次 API 调用的花费。",
-  "Feature.budget.fact1": "限额是软上限：已开始的运行总会跑完。",
-  "Feature.budget.fact2": "花费超过 100 美元的运行会发送紧急推送，并继续运行。",
-  "Feature.budget.fact3": "状态行显示过去 7 天每 100 美元合并的 Issue 数。",
-  "Feature.handoffs.title": "暂停的运行从中断处继续",
-  "Feature.handoffs.lead":
-    "一次只剩等待 CI 的运行，会留下交接说明后暂停：完成了什么、还差什么、在哪里。这个 Issue 的下一次运行正好从那里开始。",
-  "Feature.handoffs.fact1": "暂停的 Issue 会回到队列最前面。",
-  "Feature.handoffs.fact2": "只要它的拉取请求还有检查在进行，这个 Issue 就会被跳过并留在队列中。",
-  "Feature.handoffs.fact3": "失败两次的 Issue 会被阻塞，免得它反复回来。",
-  "Feature.waiting.title": "等你处理：只有该由你做的决定",
-  "Feature.waiting.lead":
-    "面板上的一张卡片列出只有你能做的事：运行请求的决定、带有 manual 或 needs-decision 标签的 Issue、评审未通过的拉取请求，以及别人创建的一切。",
-  "Feature.waiting.fact1": "出现新的决定时，会通过 ntfy 推送，附带卡片链接。",
-  "Feature.waiting.fact2": "你的回答会让这个 Issue 回到队列最前面，你的原话写进它的交接说明。",
-  "Feature.waiting.fact3": "你的回答还会作为评论发到拉取请求或 Issue 上。",
-  "Feature.retro.title": "经验记录、每日复盘和晨间摘要",
-  "Feature.retro.lead":
-    "当一次运行浪费了时间，比如等待 CI、评审被拒或任务说明有误，它会记下一条经验。每天早上，一次只读的复盘评估浪费，并为改进流程创建 Issue。",
-  "Feature.retro.fact1": "新的运行会在任务说明中读到最新的 20 条未关闭经验。",
-  "Feature.retro.fact2": "复盘每天最多创建两项流程改进，并根据数据保留或撤销上周的改进。",
-  "Feature.retro.fact3": "晨间摘要列出合并了什么、花了多少、哪些失败了，以及哪些在等你。",
-  "FeaturesNotYet.title": "尚未完成",
-  "FeaturesNotYet.machine":
-    "它只在一台机器上运行，就是我的机器。目前还没有安装程序、镜像或公开的源代码。",
-  "FeaturesNotYet.claude": "它只驱动无头模式的 Claude Code。",
-  "FeaturesNotYet.github": "它只支持 GitHub 仓库。",
-  "FeaturesFaq.title": "关于它能做什么的问题",
-  "FeaturesFaq.sourceQuestion": "我可以自己部署吗？",
-  "FeaturesFaq.sourceAnswer":
-    "暂时不行。代码将以 AGPL-3.0 开源，之后会推出托管云服务。目前仓库是私有的，也没有公开镜像，所以没有可安装的东西。",
-  "FeaturesFaq.agentQuestion": "它运行哪个编程代理？",
-  "FeaturesFaq.agentAnswer":
-    "无头模式的 Claude Code，使用我自己的订阅。每次运行都会得到任务说明、模型、推理强度和期限。",
-  "FeaturesFaq.mergeQuestion": "它会在没人参与时合并吗？",
-  "FeaturesFaq.mergeAnswer":
-    "会，前提是另一个独立的评审代理已经批准改动。只有规则把决定留给人时才会问人：在真正不同的选项之间做选择、任何 revert 都撤销不了的操作，或来自外部人员的内容。",
-  "FeaturePage.updated": "更新于 <time>{date}</time>",
-  "FeaturePage.what": "你会得到什么",
-  "FeaturePage.how": "工作原理",
-  "FeaturePage.limits": "它不做什么",
-  "FeaturePage.questions": "常见问题",
-  "FeaturePage.others": "其他功能",
-  "FeaturePage.all": "查看全部功能",
-  "FeaturePageMissing.title": "这里没有功能页面",
-  "FeaturePageMissing.description": "这个地址可能已经过时。所有功能都在功能页面上。",
-  "FeaturePageMissing.action": "查看全部功能",
-  "FeaturePage.queue.title": "{site} 如何为 Claude Code 挑选下一个 GitHub Issue",
-  "FeaturePage.queue.description":
-    "队列是代码，而不是提示词：优先级标签、最近到期的里程碑和 GitHub 的 blocked-by 关联，决定无头 Claude Code 的工作顺序。",
-  "FeaturePage.queue.h1": "由代码而不是模型决定的 Issue 队列",
-  "FeaturePage.queue.answer":
-    "{site} 读取你的 GitHub Issue，并用代码排序：紧急 Issue 和障碍优先，然后是最近到期的里程碑，最后是待办列表。被另一个未关闭 Issue 阻塞的 Issue 会等它关闭。模型可以建议更好的顺序，但不能增加工作。",
-  "FeaturePage.queue.how1":
-    "每一轮都会读取你登记的所有项目中未关闭的 Issue，并排除不该交给运行的内容：其他作者的 Issue、带有 manual 或 needs-decision 标签的 Issue，以及已被其他运行认领的 Issue。",
-  "FeaturePage.queue.how2":
-    "认领 Issue 之前，它会从 GitHub 实时重新读取阻塞项。只要有未关闭的阻塞项，这个 Issue 就进入等待状态，并与该阻塞项关联。一旦 GitHub 显示阻塞项已关闭，或 Issue 有了变化，它就回到队列。",
-  "FeaturePage.queue.how3":
-    "队列变化时，一次规划运行会读取候选项。它可以调整顺序，并建议候选项之间的 blocked-by 关联。它以只读方式运行，期限 20 分钟，最多花 5 美元，代码会检查它的回答：它能移动 Issue，但永远不能新增。",
-  "FeaturePage.queue.limits":
-    "它只处理由所有者自己的 GitHub 账号创建的 Issue。较晚里程碑中的 Issue 要排队等待，带有 p1-critical 或 p1-tooling 标签的除外。",
-  "FeaturePage.queue.q1": "模型能决定接下来运行什么吗？",
-  "FeaturePage.queue.a1":
-    "只能在限定范围内。规划运行可以调整代码已经选出的 Issue 的顺序，并建议 blocked-by 关联。如果给出的顺序中有代码没选的 Issue，就会被忽略。",
-  "FeaturePage.queue.q2": "被阻塞的 Issue 会怎样？",
-  "FeaturePage.queue.a2":
-    "它会等待，不启动运行，也不计入尝试次数。每一轮都会重新检查它的阻塞项，阻塞项一关闭，它就回到队列。",
-  "FeaturePage.leads.title": "每个 Issue 一个 Claude Code 主管，合并前必经评审",
-  "FeaturePage.leads.description":
-    "每个 GitHub Issue 都有自己的无头 Claude Code 主管。它给实现者下达任务，只有另一个独立的评审代理批准后，改动才会合并。",
-  "FeaturePage.leads.h1": "每个 Issue 一个主管，每次合并前都有评审",
-  "FeaturePage.leads.answer":
-    "{site} 为每个 Issue 启动一个无头 Claude Code 会话，也就是主管。主管评估工作量，给实现者子代理下达任务，再把完成的改动交给另一个独立的评审子代理。只有评审通过的内容才会合并。",
-  "FeaturePage.leads.how1":
-    "一次运行就是以 systemd 用户单元启动的 Claude Code，带有任务说明、模型和 3 小时期限。单元从外部限制内存和进程，所以即使运行卡住，也会按时结束。",
-  "FeaturePage.leads.how2":
-    "主管先检查 Issue。如果它需要不止一个拉取请求，就缩减到第一步，后续步骤各自另开 Issue，并按顺序关联。",
-  "FeaturePage.leads.how3":
-    "评审要求修改时，主管会启动一个拿着完整任务说明和评审意见的新实现者，然后再做一次新的评审。一个主管只处理自己的那个 Issue，从不批量处理。",
-  "FeaturePage.leads.limits":
-    "评审者也是代理：它依照成文的规则检查改动，规则没覆盖到的地方它会漏掉。这些规则是我的，为我的仓库而写。",
-  "FeaturePage.leads.q1": "谁来合并拉取请求？",
-  "FeaturePage.leads.a1":
-    "评审者批准改动后，由主管合并。代码合入前没人手动阅读：评审者就是那道关卡。",
-  "FeaturePage.leads.q2": "运行出问题时，什么能让它停下？",
-  "FeaturePage.leads.a2":
-    "它的期限，以及 systemd 从外部设定的内存和进程上限。另外，连续两次运行失败会暂停整个循环，并发送紧急推送。",
-  "FeaturePage.budget.title": "无头 Claude Code 的群组每日限额与花费追踪",
-  "FeaturePage.budget.description":
-    "在 {site} 中为每个项目群组设置每日美元限额。每个会话的花费按 API 调用记录在 SQLite 数据库中。",
-  "FeaturePage.budget.h1": "每个群组的每日限额，以及每个会话的花费",
-  "FeaturePage.budget.answer":
-    "每个项目群组都有自己的每日限额，以整数美元计，在 {site} 的“限额”页面设置。某个群组今天花完限额后，在第二天之前不会再启动新的运行，其他群组照常运行。这台机器上的每个 Claude Code 会话，无论是否无头，都会连同每次 API 调用的花费记录在 SQLite 数据库中，你的开销一条查询就能看到。",
-  "FeaturePage.budget.how1":
-    "每次启动前，{site} 会把该群组今天各次运行的花费加起来，与该群组的限额比较；限额每次都会重新读取，所以修改立刻生效。限额为 0 时什么都不会启动。一个群组的花费绝不会叫停另一个群组，任何用量百分比也不会叫停运行。",
-  "FeaturePage.budget.how2":
-    "导入器读取每份 Claude Code 记录（包括子代理），把每次 API 调用连同花费一起保存。它还会按会话统计评审轮数、返工和等待 CI 的时间，让你看清钱花在了哪里。",
-  "FeaturePage.budget.how3":
-    "花费超过 100 美元的运行会发送紧急推送。每天早上，摘要会列出当天的开销和每 100 美元合并的 Issue 数。",
-  "FeaturePage.budget.limits":
-    "限额是软上限：已开始的运行总会跑完，所以一个群组某一天的花费可能会超出。调用价格未知的模型不计入总额，而是计为未定价。",
-  "FeaturePage.budget.q1": "限额会在运行中途叫停吗？",
-  "FeaturePage.budget.a1":
-    "不会。它只阻止新的运行启动。正在进行的运行会跑完，如果有运行超过 100 美元，会推送通知你。",
-  "FeaturePage.budget.q2": "数据存放在哪里？",
-  "FeaturePage.budget.a2":
-    "存放在运行 {site} 的机器上的 SQLite 数据库中，位于只有其用户能读取的文件夹里，每晚做一次加密备份。不会向任何地方发送数据。",
-  "FeaturesNotYet.compare":
-    "今天就需要能用的工具？<compare>看看 {site} 的对比</compare>，和五款已经开放的编程代理放在一起比。",
-  "Compare.crumb": "对比",
-  "Compare.title": "{site} 对比 Copilot agent、Codex、Jules、OpenHands",
-  "Compare.description":
-    "把 {site} 和 Copilot cloud agent、Claude Code GitHub Actions、Codex、Jules、OpenHands 放在一起：谁挑选任务，谁评审和合并，花费多少。",
-  "Compare.heroTitle": "{site} 与另外五种在 GitHub Issue 上运行编程代理的方式",
-  "Compare.heroLead":
-    "Copilot cloud agent、Claude Code GitHub Actions、Codex cloud、Jules 和 OpenHands 都能把任务变成 Pull Request，今天就能用其中任何一个开始。{site} 补上的是代理外面的那一圈循环：它自己挑选下一个 Issue，由另一个独立的评审代理批准每个改动，然后合并，某个群组到达每日限额后不再为它启动新的运行。它目前还没有向任何人开放。",
-  "Compare.heroNote":
-    "{site} 是我做的，所以我并不中立。关于其他产品的每条信息都来自该产品自己的页面，链接放在它的卡片下方。",
-  "Compare.checked": "核对于",
-  "Compare.tableTitle": "各自本身能做什么",
-  "Compare.caption": "{site} 与五款 GitHub 编程代理，核对于 {date}",
-  "Compare.checkedOn": "核对于 {date}。",
-  "Compare.partialMeaning": "有限制，或需要你自己设置：备注里有说明",
-  "Compare.noMeaning": "其页面没有写明",
-  "Compare.method":
-    "我在核对当天读了每个产品自己的页面，链接放在它的卡片下方。“是”表示这些页面写明了，“否”表示没有写。{site} 这一列是如今在我机器上运行的内容。",
-  "Compare.fit":
-    "如果你今天就要用，{site} 不适合你：目前还没有其他人能用，它只驱动 Claude Code，只支持 GitHub，并且只在一台机器上运行。",
-  "Compare.more": "{site} 的每个功能都在<features>功能页面</features>上有说明。",
-  "Compare.fitTitle": "什么时候另一个更合适",
-  "Compare.fitLead":
-    "这五个今天都已开放。下面是我会在什么情况下选它们而不是 {site}，以及我读过的页面。",
-  "CompareAlt.price": "价格",
-  "CompareAlt.runsOn": "运行在",
-  "CompareAlt.startsFrom": "工作如何开始",
-  "CompareAlt.pagesRead": "页面阅读日期 {date}：",
-  "CompareAlt.copilotPick":
-    "如果你今天就想要一个内置在 GitHub 里的代理，不用自己准备机器，而且每个 Pull Request 都由你自己评审，就选它。",
-  "CompareAlt.copilotPrice":
-    "包含在所有 Copilot 付费套餐中：Pro 每用户每月 $10，Pro+ $39，Max $100。它的工作会消耗 GitHub AI 额度。",
-  "CompareAlt.copilotRunsOn": "GitHub 的云端：沙盒、Actions 运行器或自定义环境。",
-  "CompareAlt.copilotStarts":
-    "你把 Issue 分配给 Copilot，或在聊天里提出请求。它会开一个 Pull Request，并请你评审。",
-  "CompareAlt.actionPick":
-    "如果你已经在用 Claude Code，想今天就让它处理你的 Issue，并且用你自己掌控的 workflow 文件，就选它。",
-  "CompareAlt.actionPrice":
-    "这个 action 本身免费。你要支付 GitHub Actions 分钟数，外加 Claude API 的 token 费用或你的 Claude 订阅。",
-  "CompareAlt.actionRunsOn": "GitHub 托管的运行器，在你仓库的 workflow 中运行。",
-  "CompareAlt.actionStarts":
-    "在 Issue 或 Pull Request 评论中 @claude、新建的 Issue，或任何 workflow 事件，包括定时计划。",
-  "CompareAlt.codexPick":
-    "如果你在 ChatGPT 里工作，想随时随地交出任务，再自己去开 Pull Request，就选它。",
-  "CompareAlt.codexPrice":
-    "包含在 ChatGPT 套餐中，从 Free 到每月 $100–$500 的 Pro。额度取决于套餐，可以用点数扩展。",
-  "CompareAlt.codexRunsOn": "OpenAI 的云端，每个任务一个隔离的工作区。",
-  "CompareAlt.codexStarts":
-    "你在 ChatGPT、终端或手机应用里写下的任务。在 GitHub 上，@codex review 会让它评审一个 Pull Request。",
-  "CompareAlt.julesPick": "如果你想在 GitHub Issue 上用 Gemini 模型，并同时跑很多任务，就选它。",
-  "CompareAlt.julesPrice":
-    "每天 15 个任务，同时 3 个；Pro 和 Ultra 档位每天分别为 100 和 300 个。其页面没有列出价格。",
-  "CompareAlt.julesRunsOn": "每个任务一台云端虚拟机。",
-  "CompareAlt.julesStarts":
-    "在它的网页应用里写提示，或给 GitHub Issue 加上 jules 标签。它的 Pull Request 由你批准并合并。",
-  "CompareAlt.openhandsPick":
-    "如果你今天就想要能自己运行的开源方案，支持 GitHub 或 GitLab，并且用你自己选的模型，就选它。",
-  "CompareAlt.openhandsPrice":
-    "Agent Canvas 免费且开源。Teams 每月 $500，最多 10 个用户；Enterprise 价格需咨询。模型的密钥由你自己提供。",
-  "CompareAlt.openhandsRunsOn":
-    "你的笔记本或服务器，或 OpenHands Cloud。Teams 和 Enterprise 为自托管。",
-  "CompareAlt.openhandsStarts":
-    "给 GitHub 或 GitLab 的 Issue 加上 openhands 标签，或发一条 @openhands 评论。它认为 Issue 已解决时会开一个 Pull Request。",
-  "CompareSource.plans": "套餐与价格",
-  "CompareSource.docs": "文档",
-  "CompareSource.issues": "分配 Issue",
-  "CompareSource.merge": "Agent Merge",
-  "CompareSource.repository": "代码仓库",
-  "CompareSource.github": "GitHub 集成",
-  "CompareSource.gitlab": "GitLab 集成",
-  "CompareSource.home": "首页",
-  "CompareSource.limits": "使用限制",
-  "CompareRow.issue": "从 GitHub Issue 开始工作",
-  "CompareRow.queue": "自己挑选下一个 Issue",
-  "CompareRow.queueNote":
-    "Copilot 的自动化可以按计划或在仓库事件时运行任务，Claude 的 action 可以按计划运行任何提示，但挑选什么要由你来写。",
-  "CompareRow.review": "另一个代理评审每个改动",
-  "CompareRow.reviewNote":
-    "Copilot、Claude 的 action 和 Codex 在你开启后会用 AI 评审 Pull Request；但它们的页面没有把这项评审设为合并前的关卡。",
-  "CompareRow.merge": "自己合并改动",
-  "CompareRow.mergeNote":
-    "Copilot 的 Agent Merge 会修复失败的检查和冲突，之后 GitHub 的自动合并会在所有要求满足时完成合并。",
-  "CompareRow.budget": "在你设定的支出上限处停下",
-  "CompareRow.budgetNote":
-    "Copilot 会在每月美元预算处停止付费的额外用量，Claude 的 action 限制每次运行的轮数和时间，OpenHands Teams 提供预算控制。",
-  "CompareRow.open": "今天向新用户开放",
-  "CompareRow.source": "可以自己运行的源代码",
-  "CompareRow.sourceNote": "Claude 的 action 代码是开源的，但它背后的模型不是。",
-  "CompareRow.hosts": "不止支持 GitHub",
-  "CompareRow.hostsNote":
-    "Claude Code 另有一个 GitLab CI/CD 集成。OpenHands 也能处理 GitLab 上的 Issue。",
-  "CompareFaq.title": "关于这份对比的问题",
-  "CompareFaq.neutralQuestion": "这份对比中立吗？",
-  "CompareFaq.neutralAnswer":
-    "不中立。{site} 是我做的，阅读时请记住这一点。关于其他产品的每条信息都来自其自己的页面，链接在卡片下方；只有这些页面写明了，才会标为“是”。",
-  "CompareFaq.todayQuestion": "我今天能用 {site} 代替它们吗？",
-  "CompareFaq.todayAnswer":
-    "还不能。它只在一台机器上运行，就是我的机器，用的是我自己的 Claude Code 订阅。注册尚未开放，源代码也没有公开，所以今天能上手的是上面五个之一。",
-  "CompareFaq.addsQuestion": "{site} 能做什么是它们做不到的？",
-  "CompareFaq.addsAnswer":
-    "它负责代理外面的那一圈循环。代码根据你的标签、里程碑和“blocked by”关联挑选下一个 Issue，另一个独立的评审代理在合并前批准每个改动，到达每日限额的群组不再启动新的运行。其他工具要等你分配、加标签或提及才开始，而且大多数把评审和合并留给你。",
   // Site spine: header, footer and the stage's actions
   "SiteNav.howItWorks": "工作原理",
   "SiteNav.developers": "开发者",
@@ -527,6 +281,750 @@ export default {
   "About.reach2": "我的个人网站 <home>antonshubin.com</home> 展示了我的其他工作。",
   "About.readHow": "{site} 如何工作，一步一步",
   "About.readSecurity": "代理运行能接触什么，不能接触什么",
+  "Security.title": "{site} 的安全：代理运行能碰到什么",
+  "Security.description":
+    "运行留在你的服务器上，使用你自己的 Claude 登录。时限、内存和进程上限、每日预算、评审和全绿的 CI 共同限制每一次运行。",
+  "Security.crumb": "安全",
+  "Security.heading": "代理运行能碰什么，不能碰什么",
+  "Security.lead":
+    "每次<run>运行</run>都在你自己的<server>服务器</server>上进行，使用你自己的 Claude 登录。运行可以做这台服务器上该用户能做的任何事，所以 {site} 从外部限制它：时限、内存和进程上限、每日预算，以及任何改动进入之前的独立评审。",
+  "Security.short1": "运行发生在你的服务器上。我的服务器上什么都不运行。",
+  "Security.short2":
+    "运行没有沙箱隔离：它可以读取和修改你在这台服务器上的文件、访问互联网，并使用这台服务器的 GitHub 登录。",
+  "Security.short3": "每次运行到时限就停止。",
+  "Security.short4": "以美元计的每日预算会阻止新的运行，你也可以在面板中暂停新的运行。",
+  "Security.short5": "请私下向我报告安全漏洞，切勿公开。",
+  "Security.whereTitle": "什么在哪里运行",
+  "Security.whereText1":
+    "{site} 和它启动的每个<agent>代理</agent>都运行在你的服务器上，而不是我的。",
+  "Security.whereText2":
+    "代理就是 Claude Code，Anthropic 自己的工具，也就是你安装在那台服务器上的那一份。它在工作时会把你的代码发送给 Anthropic，Claude Code 一向如此。",
+  "Security.touchTitle": "运行能碰什么，不能碰什么",
+  "Security.touchText":
+    "每个 <issue>GitHub Issue</issue> 都在<repository>代码仓库</repository>的一份独立副本中处理，同一个 Issue 同一时间只有一次运行在处理。这份副本是一个工作文件夹，不是一堵墙。",
+  "Security.canTitle": "运行可以",
+  "Security.can1":
+    "读取和修改服务器用户能访问的任何文件，包括它自己文件夹以外的文件。Claude Code 运行时关闭了权限确认，因为没有人在场回答。",
+  "Security.can2": "执行任何命令，并访问互联网。",
+  "Security.can3": "使用服务器的 GitHub 登录：推送代码、发起拉取请求并发表评论，以及合并。",
+  "Security.can4": "读取它自己的 Claude 登录，以及保存在它能读取的文件里的任何密钥。",
+  "Security.can5":
+    "在结束后留下仍在运行的后台服务或容器。它启动的大多数容器会在运行结束时被删除，但有些可能继续运行。",
+  "Security.cannotTitle": "运行不能",
+  "Security.cannot1": "超过时限继续运行。主管运行有 3 小时。",
+  "Security.cannot2": "使用超过 8 GB 内存或 4,000 个进程。",
+  "Security.cannot3":
+    "通过设置拿到密钥，它自己的 Claude 登录除外。运行启动时的设置是空的，只加上一个简短的列表。",
+  "Security.touchAdvice":
+    "所以，请把 {site} 放在这样的服务器和用户下：上面只有你愿意让代理接触到的东西。",
+  "Security.loginsTitle": "它用的是谁的订阅和登录",
+  "Security.loginsText1":
+    "你的。每次运行都用你为该项目选择的 <subscription>Claude 订阅</subscription>登录，费用计入该订阅。{site} 不接受 API 密钥，运行也绝不会退而改用其他账号。",
+  "Security.loginsText2":
+    "Claude 登录是你服务器上的一个文件，只在运行启动时交给 Claude Code。{site} 的命令行、日志、页面和数据库行中都不包含它。GitHub 上的工作使用你提供给这台服务器的 GitHub 登录。",
+  "Security.termsTitle": "Anthropic 的条款怎么说",
+  "Security.termsText1":
+    "Anthropic 的 Claude Code 法律页面说，其规则并不禁止以下做法：<quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>。{site} 做的正是这件事：用你自己的登录，启动你安装的 Claude Code。",
+  "Security.termsText2":
+    "同一页面还说，Pro、Max 和 Ultra 套餐的用量上限是按普通的个人使用来设定的。Anthropic 的消费者条款禁止通过机器人或脚本访问，除非你使用 API 密钥或得到 Anthropic 允许。Team、Enterprise 和 API 的使用适用商业条款。",
+  "Security.termsText3":
+    "在个人套餐上无人值守地运行代理，这些条文并没有明确涵盖。对公司来说，Team 或 Enterprise 套餐是更稳妥的选择。请自己阅读条款，如有疑问请询问 Anthropic。",
+  "Security.termsSource":
+    "阅读于 {date}：<legal>Claude Code 法律与合规</legal>、<consumer>消费者条款</consumer>、<commercial>商业条款</commercial>。",
+  "Security.stopTitle": "运行如何被停止",
+  "Security.stopDeadline":
+    "<b>时限。</b>时间一到，服务器自己的进程管理器就会停止运行，运行启动的所有进程也随之停止。",
+  "Security.stopSpend":
+    "<b>每次运行的花费上限。</b>一次主管运行花费达到 $100 时，Claude Code 会停止它。",
+  "Security.stopLimit":
+    "<b>每日预算。</b>每个 Claude 账号都有以美元计的<limit>每日预算</limit>。达到后，这个账号在第二天之前不会启动新的运行；已经在进行的运行会做完。新账号从 $0 开始，所以在你设置预算之前什么都不会运行。",
+  "Security.stopPause":
+    "<b>暂停。</b>“限额”页面可以暂停新的运行，直到你选定的时间，或直到你恢复。连续两次主管运行失败时，{site} 也会自行暂停并通知你。",
+  "Security.stopNow": "<b>停止。</b>在运行的页面上，可以立即停止它，或要求它在 10 分钟内收尾。",
+  "Security.reviewTitle": "评审、CI，以及它们可能漏掉的东西",
+  "Security.reviewText1":
+    "改动进入之前，一个独立的<reviewer>评审代理</reviewer>会阅读它，并且必须让它通过。之后，只有你的 <ci>CI</ci> 为绿色时，{site} 才会<merge>合并</merge>这个<pr>拉取请求</pr>。",
+  "Security.reviewText2":
+    "两者都可能有遗漏。评审代理是一个 AI 模型，细心的人也许能发现的问题，它会漏掉。CI 只能发现你的测试检查到的问题。写出改动的运行也拥有你的 GitHub 登录，所以这些只是要求它遵守的规则，加上 {site} 自身代码中的一项检查，而不是一把锁。",
+  "Security.reviewText3":
+    "锁在 GitHub 上：开启分支保护，这样没有通过你要求的检查，什么都合并不进去。",
+  "Security.reportTitle": "如何报告安全漏洞",
+  "Security.reportText1":
+    "请私下报告，切勿发在公开的 Issue 或帖子里。说明攻击者能做什么、事先需要什么，以及如何复现。",
+  "Security.reportText2":
+    "源代码尚未公开，所以目前请<contact>写信给我</contact>。开放之后，请按仓库安全政策的说明，使用 GitHub 的私密报告功能。你会在 7 天内收到回复。",
+  "Security.reportText3":
+    "Claude Code、GitHub 或你的 CI 中的漏洞归各自的开发方处理。请向他们报告。",
+  "Security.readHow": "一步步看 {site} 如何工作",
+  "Security.readDevelopers": "给你的开发者看的技术细节",
+  "Dev.title": "让 Claude Code 无人值守地处理 GitHub Issue：{site}",
+  "Dev.description":
+    "由代码挑选的队列、每个 Issue 一个 git worktree、带时限和上限的 systemd 单元、评审代理，CI 全绿即合并。AGPL-3.0。",
+  "Dev.crumb": "开发者",
+  "Dev.heading": "让 Claude Code 无人值守地处理你的 GitHub Issue",
+  "Dev.lead":
+    "{site} 在你自己的 Linux 机器上以无头模式启动 Claude Code，每个 GitHub Issue 一次运行。每次运行都有 systemd 限制，评审代理会检查每一处改动，CI 变绿后改动即被合并。它是采用 AGPL-3.0 许可的自由软件。",
+  "Dev.note": "源代码尚未公开。<install>开放时发邮件通知我</install>。",
+  "Dev.short1":
+    "一次规划运行为每个待办列表排好顺序。代码根据标签、里程碑和 blocked-by 关联构建队列，并挑选下一个 Issue。",
+  "Dev.short2": "每个 Issue 一次主管运行，各自在独立的 git worktree 中。",
+  "Dev.short3": "每次运行都是一个 systemd 单元，有时限、内存上限和进程数上限。",
+  "Dev.short4": "每处改动都必须通过评审代理，并且只有在所有 GitHub 检查都为绿色时才会合并。",
+  "Dev.short5":
+    "每个 Claude 账号都有以美元计的每日预算。每周用量节奏只用来给工作排序，不会叫停任何东西。",
+  "Dev.queueTitle": "队列如何挑选下一个 Issue",
+  "Dev.queueOrder":
+    "队列只读取你自己创建的、未关闭的 GitHub Issue，从不读取别人写的 Issue。带 <code>p1-critical</code> 标签的 Issue 最先。然后是最早到期的里程碑，带 <code>p1-tooling</code> 标签的工具修复要等它的工作完成。没有里程碑时，就从待办列表中取。",
+  "Dev.queuePlan":
+    "规划运行同样是 Claude Code，它为每个仓库的待办列表排好顺序。代码再按这个顺序挑选。在下一次规划运行之前，新 Issue 的位置由代码自己决定。",
+  "Dev.queueBlocked":
+    "GitHub 显示被某个未关闭 Issue 阻塞的 Issue 会等待。阻塞它的 Issue 一关闭，它就回到队列中。",
+  "Dev.queueProjects":
+    "在多个项目之间，由代码根据你在“优先级”页面的设置决定下一个处理谁的 Issue。超过你设定的最长等待时间仍未运行的项目排在最前。然后是你今天聚焦的项目。之后，共享模式按各项目在过去 24 小时的权重分配运行，严格模式则按你设定的顺序。",
+  "Dev.runsTitle": "每个 Issue 一次主管运行，各有独立的 worktree",
+  "Dev.runsLead":
+    "每个 Issue 有一次主管运行：带着书面任务说明、以无头模式运行的 Claude Code，在独立的 git worktree 和独立的分支上工作。主管运行负责发起拉取请求，并修复失败的地方。",
+  "Dev.runsOne":
+    "Postgres 中的唯一索引保证一个 Issue 只能由一个正在进行的主管运行持有。在同一个 Issue 上再次启动，会在创建单元之前就失败。",
+  "Dev.runsPark":
+    "无法完成的运行会留下交接说明后暂停，最常见的原因是 CI 还在跑。下一次运行从这份说明开始。",
+  "Dev.runsSweep":
+    "每天一次，已合并或已关闭工作的 worktree 会用 <code>git worktree remove</code> 删除，从不使用 <code>--force</code>，因此 git 会拒绝删除未提交的改动。",
+  "Dev.unitTitle": "每次运行都是一个带时限和上限的 systemd 单元",
+  "Dev.unitLead":
+    "每次运行通过 <code>systemd-run --user</code>，以临时的 systemd 用户单元启动。启动它的进程结束后，单元仍会继续存在，并由 systemd 强制执行它的限制：",
+  "Dev.unitDeadline": "时限。主管运行有 3 小时，到时 systemd 会停止它。",
+  "Dev.unitKill": "单元停止时，这次运行启动的所有进程都会随之停止。",
+  "Dev.unitMemory": "内存最多 8 GB。",
+  "Dev.unitTasks": "进程和线程最多 4,000 个。",
+  "Dev.unitEnv": "运行的主进程从空环境启动，只加上分配给这次运行的变量。",
+  "Dev.reviewTitle": "评审代理把关，CI 全绿后合并",
+  "Dev.reviewAgent":
+    "写出改动的代理从不批准自己的改动。由另一个独立的评审代理检查改动。通过后，它会留下一条评论，注明拉取请求的 head 提交。",
+  "Dev.reviewHead": "{site} 只合并这个提交。评审之后再有推送会暂缓合并，草稿状态的拉取请求也一样。",
+  "Dev.reviewCi":
+    "它读取 GitHub 在拉取请求上显示的检查，所以任何向 GitHub 报告结果的 CI 都能用。所有检查都以绿色结束后，它会执行 squash 合并。只要有检查还在进行或为红色，或者根本没有检查，它就暂缓。",
+  "Dev.reviewMain": "主分支为红色时，除了修复它的改动，它什么都不合并。",
+  "Dev.limitsTitle": "每日预算和每周用量节奏",
+  "Dev.limitsDaily":
+    "每个 Claude 账号都有以美元计的每日预算，在“限额”页面设置。当天花费达到预算后，这个账号在第二天之前不会启动新的运行。已经在进行的运行会做完。",
+  "Dev.limitsSpend":
+    "花费按 API 价格计算每次运行的成本，运行进行中时按估算值计算。新账号的预算从 0 开始，所以在你设置之前，它上面不会运行任何东西。",
+  "Dev.limitsPace":
+    "每周用量节奏表示一个账号需要以多快的速度使用每周额度，才能在重置前用完。当各项目的占比相近时，落后于节奏的账号上的项目优先。节奏本身从不叫停运行。在金额和配额的限制中，只有两项会停下新的运行：账号的每日上限，以及 Anthropic 在用量上限时拒绝运行。",
+  "Dev.numbersTitle": "实际使用情况",
+  "Dev.numbersText":
+    "从 {from} 到 {to}，{site} 在我自己的机器上，为我的 {projects} 个项目启动了 {runs} 次运行。在此期间合并了 {merged} 个拉取请求。",
+  "Dev.mcpTitle": "用你自己的工具来问：MCP 服务器",
+  "Dev.mcpLead":
+    "API 运行着一个只读的 MCP 服务器，所以像 Claude Desktop 这样的 MCP 客户端可以查询你的运行、队列、等你处理的事项和花费。它需要一个个人 API 令牌，令牌所属账号的角色须为操作员或更高。它的工具：",
+  "Dev.mcpListRuns": "运行列表，最新的在前，每项附带成本。",
+  "Dev.mcpGetRun": "单次运行，附带时间线和结果。",
+  "Dev.mcpQueue": "队列中的条目，以及按状态统计的数量。",
+  "Dev.mcpNeedsMe": "等你处理的事项，最早的在前。",
+  "Dev.mcpSpend": "按天和按项目的成本，以及今天的总额。",
+  "Dev.stackTitle": "技术栈和许可证",
+  "Dev.stackText":
+    "{site} 构建在 Seed 之上，Seed 是我的免费 SaaS 起步模板：API 用 Hono，面板用 Preact，数据用 Postgres。运行进行时，面板会实时更新。",
+  "Dev.stackLicence":
+    "它是采用 AGPL-3.0 许可的自由软件。你自己托管它，用你自己的机器和你自己的 Claude 订阅。",
+  "Dev.stackNeeds":
+    "它需要带 systemd 的 Linux、Postgres、Claude Code、已登录的 GitHub CLI <code>gh</code>，以及 <code>gitleaks</code>，用来扫描它在 GitHub 上发布的每一条回复。",
+  "Dev.installTitle": "安装",
+  "Dev.installText":
+    "源代码即将开放。留下你的邮箱，开放时以及 {site} 有变化时，你会收到一封简短的通知。",
+  "Dev.installNoForm": "源代码即将开放。",
+  "Dev.readHow": "一步步看它如何工作",
+  "Dev.readSecurity": "代理运行能碰什么，不能碰什么",
+  "CmpFacts.source": "来源：<link>{host}</link>，核对于<time>{date}</time>",
+  "CmpHub.title": "{site} 对比：Claude Code、托管代理与招聘开发者",
+  "CmpHub.description":
+    "Claude Code 自带的自动化、托管编程代理，还是招一位开发者：各自的费用、运行位置，以及何时该选哪个。",
+  "CmpHub.crumb": "对比",
+  "CmpHub.heading": "AI 代理、单用 Claude Code，还是招开发者：哪个适合你",
+  "CmpHub.lead":
+    "要完成你的 GitHub Issue，还有另外三种方式：Claude Code 自带的自动化、由厂商托管的编程代理，或者你招的人。{site} 在你自己的服务器上运行 Claude Code，按顺序处理你的 <issue>GitHub Issue</issue>，配有评审代理和每日预算。每种方式都有自己的优势，本页说明各自赢在哪里。",
+  "CmpHub.short1":
+    "如果每项任务都由你自己启动，或者几个定时任务就能覆盖工作，单用 Claude Code 就够了。",
+  "CmpHub.short2": "如果你什么都不想安装，也不介意工作在厂商的云上运行，托管代理适合你。",
+  "CmpHub.short3": "如果工作需要做产品决策，或者你这边没人能评审代码，招开发者更合适。",
+  "CmpHub.short4":
+    "如果你写好的 Issue 多到做不完，希望它们在你的服务器上完成，并配有评审代理和<limit>每日预算</limit>，{site} 适合你。",
+  "CmpHub.short5":
+    "{site} 是我做的，所以我并不中立。关于其他产品的每条事实都链接到它们自己的页面，并注明我核对的日期。",
+  "CmpHub.tableTitle": "四种方式并排对比",
+  "CmpHub.caption": "{site} 与另外三种方式，核对于 {date}",
+  "CmpHub.colClaude": "单用 Claude Code",
+  "CmpHub.colHosted": "托管编程代理",
+  "CmpHub.colHire": "招一位开发者",
+  "CmpHub.yes": "是",
+  "CmpHub.partial": "部分",
+  "CmpHub.no": "否",
+  "CmpHub.yesMeaning": "具备此功能",
+  "CmpHub.partialMeaning": "有限制：见备注",
+  "CmpHub.noMeaning": "不提供",
+  "CmpHub.legend": "标记含义",
+  "CmpHub.capability": "你需要的功能",
+  "CmpHub.ours": "我的",
+  "CmpHub.methodLabel": "我如何核对",
+  "CmpHub.fitLabel": "不适合谁",
+  "CmpHub.checkedOn": "核对于 {date}。",
+  "CmpHub.method":
+    "每个值都概括了下方各对比页中的事实，那些页面附有厂商自己页面的链接和我阅读的日期。",
+  "CmpHub.fit":
+    "如果你还没有写好的 GitHub Issue，没有能分辨改动好坏的 CI，或者没有服务器来运行它，{site} 就不适合你。",
+  "CmpHub.rowQueue": "自己挑选下一个 Issue",
+  "CmpHub.rowQueueNote": "Claude Code 运行你保存的提示词，由提示词挑选 Issue。",
+  "CmpHub.rowReview": "合并前的第二道检查",
+  "CmpHub.rowReviewNote": "Code Review 会发评论，但不会阻止合并；其他方式需要你或另一个人来把关。",
+  "CmpHub.rowLimit": "在你设定的上限处停下",
+  "CmpHub.rowLimitNote": "其他方式在你套餐的用量上限处停下，而不是在你选定的金额处。",
+  "CmpHub.rowInstall": "无需安装或运维",
+  "CmpHub.rowDecide": "决定做什么",
+  "CmpHub.pagesTitle": "每项对比的详情",
+  "CmpHub.cardLink": "阅读对比",
+  "CmpHub.readDevelopers": "给你的开发者看的技术细节",
+  "CmpHub.readPricing": "价格",
+  "CmpClaude.title": "选 {site}，还是 Claude Code 自带的自动化？",
+  "CmpClaude.description":
+    "Claude Code 自带的定时任务和 GitHub Action 能做什么，以及 {site} 在哪些地方增加了队列、评审代理、每日预算和你自己的 CI。",
+  "CmpClaude.crumb": "单用 Claude Code",
+  "CmpClaude.heading": "单用 Claude Code 还不够吗？",
+  "CmpClaude.lead":
+    "很多时候是够的。Claude Code 已经能通过自己的 Action 在 GitHub 上工作，按计划运行保存的任务，并在 Team 和 Enterprise 套餐中评审<pr>拉取请求</pr>。{site} 补上了这些工具留给你做的部分：它挑选下一个 Issue，让另一个独立的评审代理检查每处改动，守住每日预算，并且只在你的 <ci>CI</ci> 全绿时才合并。",
+  "CmpClaude.card":
+    "Claude Code 的 GitHub Action、定时任务和 Code Review，以及 {site} 在此之上增加了什么。",
+  "CmpClaude.short1":
+    "如果每项任务都由你自己启动，Claude Code 自带的工具就够了，而且什么都不用安装。",
+  "CmpClaude.short2":
+    "如果你希望一批写好的 GitHub Issue 自动推进，不用你挑选下一个，{site} 适合你。",
+  "CmpClaude.short3":
+    "两者都使用你的 <sub>Claude 订阅</sub>。{site} 在你自己的<server>服务器</server>上运行 Claude Code。",
+  "CmpClaude.factsTitle": "Claude Code 自己能做什么",
+  "CmpClaude.factsText":
+    "Anthropic 提供三种无需守在旁边就能运行 Claude Code 的方式。下面每一条都链接到我阅读的 Anthropic 页面。",
+  "CmpClaude.factAction":
+    "它的 GitHub Action 会响应 Issue 或拉取请求中的 @claude 提及，也可以在任何 GitHub 事件发生时运行保存的提示词。",
+  "CmpClaude.factActionRunner":
+    "Action 在 GitHub 自己的运行器上运行，消耗你的 GitHub Actions 分钟数。",
+  "CmpClaude.factActionLogin": "Action 使用 API 密钥或你 Claude 订阅的令牌登录。",
+  "CmpClaude.factTasks":
+    "定时任务可以按计划、通过 API 调用或在 GitHub 事件发生时运行保存的提示词，运行在 Anthropic 的云上或你组织自己的环境中。",
+  "CmpClaude.factTasksPlans":
+    "定时任务包含在 Pro、Max、Ultra、Team 和 Enterprise 套餐中，目前是研究预览版。",
+  "CmpClaude.factTasksLimit":
+    "当任务达到你订阅的用量上限后，之后的运行会被拒绝，直到额度重置，除非开启了用量积分。",
+  "CmpClaude.factReview":
+    "Code Review 在 Team 和 Enterprise 套餐中提供，会在每个拉取请求上发表评论；它本身不会批准或阻止合并。",
+  "CmpClaude.factReviewRead": "Code Review 阅读改动及其周围的代码，但不会构建或运行你的代码。",
+  "CmpClaude.addsTitle": "{site} 增加了什么",
+  "CmpClaude.addsText": "{site} 自己在你的服务器上启动 Claude Code。它在每次运行之外增加四样东西：",
+  "CmpClaude.adds1":
+    "由代码根据你的标签、里程碑和 blocked-by 关联挑选下一个 Issue，每个 Issue 都有自己的<run>运行</run>，在自己的<repo>代码仓库</repo>副本中进行。",
+  "CmpClaude.adds2":
+    "每处改动都必须经另一个独立的<reviewer>评审代理</reviewer>通过；只要你的 CI 是红的，就不会合并。",
+  "CmpClaude.adds3":
+    "每个 Claude 账号都有以美元计的每日预算，花完后不再启动新的运行；已经开始的运行会跑完。",
+  "CmpClaude.adds4": "需要只有你能做的决定时，运行会停下来等你回答，下一次运行接着做。",
+  "CmpClaude.pickTitle": "什么时候单用 Claude Code 更合适",
+  "CmpClaude.pick1":
+    "如果每项任务都由你自己启动，几个定时任务就能覆盖你的工作，或者你不想维护一台服务器，就选 Anthropic 自己的工具。它们包含在你的订阅里，不需要安装任何东西。",
+  "CmpClaude.pick2":
+    "如果你的公司用的是 Team 或 Enterprise 套餐，想在每个拉取请求上得到一条评审意见，Code Review 不需要 {site} 就能做到。等你写好的 Issue 多到做不完，又希望按顺序逐个处理时，{site} 才值得用。",
+  "CmpHosted.title": "自托管 {site}，还是托管编程代理？",
+  "CmpHosted.description":
+    "托管代理运行在厂商的云上，{site} 则用你的订阅运行在你的服务器上。事实注明日期，附来源链接。",
+  "CmpHosted.crumb": "托管编程代理",
+  "CmpHosted.heading": "托管编程代理，还是运行在你自己服务器上的代理？",
+  "CmpHosted.lead":
+    "托管<agent>编程代理</agent>在厂商的云上执行每项任务，所以什么都不用安装。{site} 在你自己的服务器上运行 Claude Code，使用你已经付费的 Claude 订阅。图省事就选托管代理；如果你希望代码和登录凭据留在自己手里，并让积压的任务自动推进，就选 {site}。",
+  "CmpHosted.card":
+    "OpenAI Codex、GitHub Copilot、Google Jules 和 Devin，与运行在你自己服务器上的 Claude Code 对比。",
+  "CmpHosted.short1":
+    "OpenAI Codex、GitHub Copilot、Google Jules 和 Devin 在各自厂商的云上执行你的任务。",
+  "CmpHosted.short2": "从我读过的页面看，它们每一个都要从人交给它的任务开始。",
+  "CmpHosted.short3":
+    "{site} 只运行 Claude Code。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的代理更合适。",
+  "CmpHosted.factsTitle": "逐一看托管代理",
+  "CmpHosted.factsText": "每一条都链接到我阅读的厂商页面，并注明日期。价格以美元计，不含税。",
+  "CmpHosted.codexWhere": "在云上为每项任务分配独立的工作空间，等你准备好了再开拉取请求。",
+  "CmpHosted.codexPrice":
+    "包含在每月 $20 的 ChatGPT Plus 中，也包含在按月付费、每用户每月 $25 的 Business 中。",
+  "CmpHosted.codexReview": "当你在评论中写 @codex review 时，它会评审拉取请求。",
+  "CmpHosted.copilotStart": "你把 Issue 分配给 Copilot，它会开一个拉取请求，并请你评审。",
+  "CmpHosted.copilotCi":
+    "在有人批准工作流之前，你的 CI 不会对它的推送运行，除非管理员改了这项设置。",
+  "CmpHosted.copilotWhere": "在云端沙箱或 GitHub Actions 环境中运行，后者可以使用你自己的运行器。",
+  "CmpHosted.copilotPrice": "包含在每月 $10 的 Copilot Pro 及更高的套餐中；Copilot Free 不包含。",
+  "CmpHosted.julesWhere": "在虚拟机中执行每项任务，在那里克隆你的代码并安装所需的东西。",
+  "CmpHosted.julesPublish": "任务结束后，由你把它的分支或拉取请求发布到 GitHub。",
+  "CmpHosted.julesLimit": "免费套餐每天允许 15 项任务；Google AI Pro 附带的套餐允许 100 项。",
+  "CmpHosted.devinStart":
+    "从 Linear 或 Jira 工单、Slack 或 Teams 讨论串以及它的网页应用接收工作，并留下待评审的草稿拉取请求。",
+  "CmpHosted.devinPrice":
+    "它的云端代理包含在每月 $20 的 Pro 套餐中；Teams 套餐每月固定 $80，最多 100 名用户。",
+  "CmpHosted.devinVpc": "企业客户可以在自己的私有云中运行它。",
+  "CmpHosted.ownTitle": "运行在你的服务器上，有什么不同",
+  "CmpHosted.own1":
+    "{site} 运行在你的服务器上，登录你自己的 Claude 账号，登录凭据从不离开这台服务器。每次运行都有期限以及内存和进程上限，由评审代理检查，并且只在你的 CI 全绿时才合并。",
+  "CmpHosted.own2":
+    "软件以 <agpl>AGPL-3.0</agpl> 免费提供，可以<selfhosted>自托管</selfhosted>。你直接向 Anthropic 支付订阅费，向服务器提供商支付服务器费用。",
+  "CmpHosted.pickTitle": "什么时候托管代理更合适",
+  "CmpHosted.pick1":
+    "如果你不想维护服务器，你的团队已经在为 ChatGPT、Copilot 或 Google AI 付费，或者你想在聊天或 Issue 里一次交出一项任务，就选托管代理。",
+  "CmpHosted.pick2":
+    "如果你希望积压的任务按顺序推进，有评审代理和你设定的每日预算，而且工作留在你掌控的服务器上，就选 {site}。",
+  "CmpHire.title": "AI 编程代理还是招开发者：哪个适合你",
+  "CmpHire.description":
+    "AI 代理擅长什么，哪里仍然需要开发者，以及两者各让一家小公司花多少钱，并附上我自己项目中的真实运行数字。",
+  "CmpHire.crumb": "招一位开发者",
+  "CmpHire.heading": "AI 编程代理，还是招一位开发者",
+  "CmpHire.lead":
+    "如今 AI 代理能完成大量常规代码，但它们不决定要做什么。在我自己的项目上，{site} 的大多数运行完成了任务，或把任务干净地交给了下一次运行；其余的向我提问、被阻塞或失败了。当工作需要对产品做判断时，请雇用开发者；当写好的任务比人手还多时，再加入代理。",
+  "CmpHire.card": "代理在我的项目上做了什么，什么仍需要人来做，以及每条路的花费。",
+  "CmpHire.short1": "代理处理写清楚、范围明确的任务。任务是什么，由人来决定。",
+  "CmpHire.short2":
+    "从 {from} 到 {to}，{site} 在我的 {projects} 个项目上完成了 {runs} 次运行，其中 {done} 次完成了任务。",
+  "CmpHire.short3": "美国软件开发者的年薪中位数是 $135,980；Claude Max 订阅每月 $100。",
+  "CmpHire.short4": "大多数小公司两者都需要：代理处理积压的任务，人负责决策和评审。",
+  "CmpHire.numbersTitle": "代理在我的项目上做了什么",
+  "CmpHire.numbersText":
+    "这是 {site} 在我项目上的自有记录，从 {from} 到 {to}：{projects} 个项目，共 {runs} 次<run>运行</run>。",
+  "CmpHire.numbersDone": "{done} 次完成了任务。",
+  "CmpHire.numbersParked":
+    "{parked} 次被<parked>搁置</parked>：它们附上说明，把任务交给了下一次运行，最常见的是一个等待检查的拉取请求。",
+  "CmpHire.numbersBlocked":
+    "{blocked} 次停下来向我提问，{waiting} 次被运行之外的原因阻塞，{failed} 次失败。",
+  "CmpHire.numbersCost":
+    "共合并了 {merged} 个拉取请求。按 API 价格计算，其中一半每个花费不到 {median}，十个中有一个超过 {p90}。我实际按订阅付费。",
+  "CmpHire.personTitle": "哪些仍需要人",
+  "CmpHire.personText":
+    "敲代码的是代理。下面这些仍由我负责，换到你那里，也会由你或你的开发者负责：",
+  "CmpHire.person1": "决定做什么，以及按什么顺序做。",
+  "CmpHire.person2": "把每项任务写得足够清楚，让代理能完成。",
+  "CmpHire.person3": "回答代理停下来提出的问题。",
+  "CmpHire.person4": "亲自评审最要紧的部分：支付、安全和客户数据。",
+  "CmpHire.costsTitle": "每条路的成本",
+  "CmpHire.costsText":
+    "这里只列有公开来源的数字，每个都附链接和我阅读的日期。我没找到能注明来源的外包公司公开报价，所以没有列出。",
+  "CmpHire.costsMine":
+    "{site} 本身免费。如果你想让我来部署，一次性 $1,500；如果你想让我替你运行，每月 $2,000 起。",
+  "CmpHire.costDeveloper": "2025 年 5 月，美国软件开发者的年薪中位数为 $135,980。",
+  "CmpHire.costMax": "Claude Max 每月 $100。",
+  "CmpHire.costTeam": "Team Premium 席位每月 $125，按年付费则每月 $100。",
+  "CmpHire.pickTitle": "什么时候应该先招开发者",
+  "CmpHire.pick1":
+    "如果你还没有写好的任务，产品还在摸索阶段，或者你这边没人能看懂代码，就先招一位开发者。代理能放大一个知道该做什么的人的产出，但不能取代这个人。",
+  "CmpHire.pick2":
+    "如果你已经有这样的人，而积压的任务多到他跟不上，加上代理是增加人手更便宜的方式。告诉我你的团队情况，我会告诉你哪种适合。",
+  "CmpHire.contactTitle": "不确定需要代理、开发者，还是两者都要？",
+  "CmpHire.contactText": "告诉我你在做什么产品、有谁在做。每条消息都由我亲自阅读和回复。",
+  "CmpHire.contactAction": "给我写信",
+  "Hiw.title": "{site} 的工作原理：从 GitHub Issue 到合并的代码",
+  "Hiw.description":
+    "代码挑选下一个 Issue，Claude Code 在你的服务器上完成工作，另一个独立的评审代理检查它，测试通过后才合并。每一步都用通俗的话讲清楚。",
+  "Hiw.crumb": "工作原理",
+  "Hiw.h1": "{site} 如何把你的任务清单变成完成的代码",
+  "Hiw.lead":
+    "你把任务写成 <issue>GitHub Issue</issue>。{site} 挑选下一个，一个 <agent>AI 代理</agent>在你的<server>服务器</server>上完成工作，另一个代理检查它，只有所有测试都通过，改动才会合入。下面用通俗的话讲清每一步。",
+  "Hiw.short1": "你在 GitHub 上写任务。由代码而不是 AI 决定下一个做哪个。",
+  "Hiw.short2": "每项任务都作为单独的作业在你的服务器上运行，使用你的 Claude 订阅。",
+  "Hiw.short3": "另一个独立的评审代理检查每处改动，只要有测试失败，就不会合入。",
+  "Hiw.short4": "以美元计的每日预算给代理的花费封顶。",
+  "Hiw.short5": "需要你做选择的任务会等你；每天早上，一份简短的报告告诉你发生了什么。",
+  "Hiw.queueTitle": "队列：接下来做什么",
+  "Hiw.queueText":
+    "你项目中未关闭的 <issue>GitHub Issue</issue> 会成为任务，但里程碑之外的低优先级 Issue 和标记为等你处理的 Issue 除外。由代码而不是 AI 模型给它们排序：关键工作优先，然后是最近到期的里程碑，最后是其余的待办事项。被另一项未关闭任务阻塞的任务，会等那项任务关闭。",
+  "Hiw.queueLink": "队列如何工作",
+  "Hiw.runTitle": "运行：代理完成工作",
+  "Hiw.runText":
+    "{site} 为每项任务启动一次<run>运行</run>：Claude Code 在你<server>服务器</server>上的一份独立<repo>代码仓库</repo>副本中工作，登录你的 <subscription>Claude 订阅</subscription>。每次运行都有时间上限和内存上限，卡住的运行会被停掉。它做出的改动会成为一个<pr>拉取请求</pr>。",
+  "Hiw.reviewerTitle": "评审与合并",
+  "Hiw.reviewerText":
+    "另一个独立的<reviewer>评审代理</reviewer>阅读改动，必须由它通过。之后，只有当每项<ci>自动检查</ci>都是绿色时，{site} 才会<merge>合并</merge>它。如果检查因为真正的问题失败，会有一次新的运行来修复。",
+  "Hiw.reviewerLink": "改动如何接受检查",
+  "Hiw.limitsTitle": "预算与节奏：代理可以花多少",
+  "Hiw.limitsText":
+    "你为每个 Claude 账号设定以美元计的<limit>每日预算</limit>。达到之后，当天不再启动新的运行，已经在进行的运行会跑完。<pace>每周用量节奏</pace>会给工作排序，让账号的每周额度撑到重置。",
+  "Hiw.limitsLink": "预算如何工作",
+  "Hiw.needsYouTitle": "等你处理：只有你能决定的时候",
+  "Hiw.needsYouText":
+    "当一项任务需要只有你能做的选择时，它的运行会停下来问你。问题会出现在“等你处理”里，附带选项，推荐的选项排在最前，你的手机也会收到通知。你回答之后，下一次运行会从上一次停下的地方继续。",
+  "Hiw.needsYouLink": "需要你的时候会发生什么",
+  "Hiw.digestTitle": "复盘与摘要：发生了什么",
+  "Hiw.digestText":
+    "每天夜里，一次复盘运行会读取当天的运行，记下哪里出了问题，让之后的运行从中吸取教训。每天早上，一份摘要用通俗的话告诉你合并了什么、什么在等你，以及花了多少。",
+  "Hiw.digestLink": "如何了解发生了什么",
+  "Hiw.developers": "给你的开发者看的技术细节",
+  "Hiw.compare": "与其他写代码的方式比一比",
+  "Hiw.allSteps": "{site} 工作原理的每一步",
+  "HiwMissing.title": "没有这个步骤",
+  "HiwMissing.description": "这个地址下没有介绍该步骤的页面。",
+  "HiwMissing.action": "查看所有步骤",
+  "HiwQueue.title": "{site} 如何挑选下一个 GitHub Issue",
+  "HiwQueue.description":
+    "由代码而不是模型，按标签、里程碑和 blocked-by 关联给你的 Issue 排序。每个 Issue 一次运行，各自在独立的代码仓库副本中进行。",
+  "HiwQueue.crumb": "队列",
+  "HiwQueue.h1": "{site} 如何挑选下一项任务",
+  "HiwQueue.lead":
+    "由代码而不是 AI 模型决定下一个处理哪个 <issue>GitHub Issue</issue>：依据它的标签、它所属的里程碑，以及阻塞它的 Issue。同一时间只有一次<run>运行</run>处理同一个 Issue。",
+  "HiwQueue.seeTitle": "你会看到什么",
+  "HiwQueue.see1":
+    "面板的“优先级”页面设定各个项目如何分配工作。每个项目有一个 0 到 10 的权重，你还可以把某个项目标为“今天重点”，让它排在最前。你也可以设定任何项目最多等多久就轮到它：默认六小时，可以修改。",
+  "HiwQueue.decidesTitle": "它如何决定",
+  "HiwQueue.decides1":
+    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复代理所用工具的任务，会在里程碑还有工作时等待，除非里程碑需要它们。",
+  "HiwQueue.decides2":
+    "在项目之间，等待时间超过你设定上限的项目优先，然后是标为“今天重点”的项目。接着，在分配模式下，按权重计算运行时长最少的项目排在前面；两个项目接近时，由它们各自 Claude 账号的<pace>每周用量节奏</pace>决定。在严格模式下，由你设定的顺序决定。",
+  "HiwQueue.decides3":
+    "GitHub 显示被另一个未关闭 Issue 阻塞的 Issue 会等待。所有阻塞项关闭后，它会自动重新进入队列。",
+  "HiwQueue.notTitle": "它不做什么",
+  "HiwQueue.not1":
+    "如果一个 Issue 已经有运行在处理，它绝不会再启动第二次。当你的<server>服务器</server>很忙时，它不会启动任何新的运行：CPU 压力超过 40%，或者有四条以上的测试流水线在排队。",
+  "HiwQueue.not2": "它不接陌生人的工作。别人写的 Issue 不会进入队列，而是在“等你处理”里等你。",
+  "HiwQueue.exampleTitle": "来自实际使用",
+  "HiwQueue.example1":
+    "从 {from} 到 {to}，队列在我的 {projects} 个项目中启动了 {runs} 次运行，合并了 {merged} 个拉取请求。",
+  "HiwReviewer.title": "合并前的 AI 代码评审：{site} 如何把关",
+  "HiwReviewer.description":
+    "每处改动都必须由另一个独立的评审代理通过，只要你的 CI 是红的，就不会合并。它检查什么，又可能漏掉什么。",
+  "HiwReviewer.crumb": "评审代理",
+  "HiwReviewer.h1": "改动在合入前如何接受检查",
+  "HiwReviewer.lead":
+    "每处改动都必须由另一个独立的<reviewer>评审代理</reviewer>通过；只要你的<ci>自动检查</ci>是红的，{site} 就不会<merge>合并</merge>任何东西。",
+  "HiwReviewer.seeTitle": "你会看到什么",
+  "HiwReviewer.see1":
+    "每处改动都是 GitHub 上的一个<pr>拉取请求</pr>，评审代理的结论就附在上面。改动合入后，任务对应的 Issue 会收到一条结束评论，注明是哪个拉取请求。",
+  "HiwReviewer.decidesTitle": "它如何决定",
+  "HiwReviewer.decides1":
+    "评审代理只阅读改动本身，不看产生它的对话，并且会核实运行对自己工作所说的事实。",
+  "HiwReviewer.decides2":
+    "只有当评审代理通过的正是这个版本的改动、每项检查都是绿色、代码主版本没有失败、也没有冲突时，{site} 才会合并。评审之后再做的改动需要重新评审。",
+  "HiwReviewer.decides3":
+    "因为偶发原因（比如连接中断）失败的检查，会重跑一次。真正的失败会启动一次运行来修复，同一版本最多两次。卡住超过两小时的改动，会有一次运行来推动它继续。",
+  "HiwReviewer.notTitle": "它不做什么",
+  "HiwReviewer.not1":
+    "评审代理也是 AI，所以它可能漏掉人能发现的问题。你的测试是第二道防线：测试越好，漏过去的就越少。",
+  "HiwReviewer.not2":
+    "目前只有 Woodpecker CI 能区分偶发故障和真正的失败。合并规则本身适用于任何向 GitHub 报告检查结果的 CI。",
+  "HiwLimits.title": "{site} 中的每日花费预算与每周用量节奏",
+  "HiwLimits.description":
+    "每个账号每天以美元计的预算会阻止新的运行启动；已经开始的运行会跑完。每周用量节奏给工作排序，让额度撑满一周。",
+  "HiwLimits.crumb": "预算与节奏",
+  "HiwLimits.h1": "如何给代理的花费封顶",
+  "HiwLimits.lead":
+    "你为每个 Claude 账号设定以美元计的<limit>每日预算</limit>。达到之后，当天不再启动新的<run>运行</run>；已经开始的运行会跑完。",
+  "HiwLimits.seeTitle": "你会看到什么",
+  "HiwLimits.see1":
+    "“限额”页面显示每个账号今天的花费与每日预算的对比，以及一行显示它的<pace>每周用量节奏</pace>，例如“落后于节奏：本周还剩 62% · 30 小时后重置”。",
+  "HiwLimits.see2":
+    "每个账号负责用它登录的那些项目。一次运行总是使用自己项目的账号，从不借用别的账号。",
+  "HiwLimits.decidesTitle": "它如何决定",
+  "HiwLimits.decides1":
+    "这里的“一天”按你所在的时区计算。预算可以设为 $0 到 $1,000 之间的任意金额，设为 $0 的账号不会启动任何运行。",
+  "HiwLimits.decides2":
+    "当一个账号达到预算时，只有它的项目停止启动运行，其他账号照常工作。任何一次运行花费超过 $100，都会给你发一条紧急通知。",
+  "HiwLimits.decides3":
+    "当 Anthropic 因为某个账号达到 <subscription>Claude 订阅</subscription>的用量上限而拒绝它时，这个账号的项目会等到额度重置。",
+  "HiwLimits.notTitle": "它不做什么",
+  "HiwLimits.not1":
+    "每周用量节奏只给工作排序，从不叫停运行。没有覆盖所有账号的统一预算：每个账号各有自己的预算。",
+  "HiwLimits.exampleTitle": "来自实际使用",
+  "HiwLimits.example1":
+    "从 {from} 到 {to}，按 API 价格计算，一半已合并的拉取请求每个花费不到 {median}，十个中有一个超过 {p90}。我按订阅付费，而不是按这些价格。",
+  "HiwNeedsYou.title": "代理需要你的时候：{site} 中的决定与交接",
+  "HiwNeedsYou.description":
+    "需要只有你能做的选择时，运行会停下，进入“等你处理”。你回答后，下一次运行接着做。",
+  "HiwNeedsYou.crumb": "等你处理",
+  "HiwNeedsYou.h1": "代理需要你做决定时会发生什么",
+  "HiwNeedsYou.lead":
+    "需要只有你能做的选择时，<run>运行</run>会停下，进入“等你处理”。你回答后，下一次运行接着做。",
+  "HiwNeedsYou.seeTitle": "你会看到什么",
+  "HiwNeedsYou.see1":
+    "“等你处理”卡片在“现在”页面上；在其他页面和运行自己的页面上，也会有一条决定栏跟着你。每个问题附带一到十个选项，推荐的排在最前。",
+  "HiwNeedsYou.see2": "每个问题还会给你的手机发通知，所以你不用一直开着面板。",
+  "HiwNeedsYou.decidesTitle": "它如何决定",
+  "HiwNeedsYou.decides1":
+    "你的回答会发到 GitHub Issue 上，任务重新回到队列。下一次运行读取停下的那次运行留下的交接说明，从那里继续。",
+  "HiwNeedsYou.decides2":
+    "有些事不提问也会等你：别人提交的 Issue 或拉取请求，以及你标为需要手动处理或需要决定的 Issue。",
+  "HiwNeedsYou.notTitle": "它不做什么",
+  "HiwNeedsYou.not1": "它从不替你回答。在你回答之前，这项任务不会进入队列，其他任务照常进行。",
+  "HiwNeedsYou.exampleTitle": "来自实际使用",
+  "HiwNeedsYou.example1": "从 {from} 到 {to}，{runs} 次运行中有 {blocked} 次停下来向我提问。",
+  "HiwDigest.title": "{site} 的夜间复盘与晨间摘要",
+  "HiwDigest.description":
+    "每天夜里，复盘会回顾当天的运行；每天早上，摘要用通俗的话告诉你合并了什么、什么在等你、花了多少。",
+  "HiwDigest.crumb": "复盘与摘要",
+  "HiwDigest.h1": "如何了解代理做了什么",
+  "HiwDigest.lead":
+    "每天夜里，复盘会回顾当天的<run>运行</run>；每天早上，摘要用通俗的话告诉你合并了什么、什么在等你、花了多少。",
+  "HiwDigest.seeTitle": "你会看到什么",
+  "HiwDigest.see1": "摘要页面列出至今所有的摘要，“现在”页面上的“今天”栏会链接到这个列表。",
+  "HiwDigest.retroTitle": "夜间复盘",
+  "HiwDigest.retro1":
+    "每天零点过五分，一次复盘运行会读取当天的运行，把出过的问题作为 GitHub Issue 记录下来。它可以写 Issue 和评论，但不能修改任何文件。之后的运行会在任务说明中读到它未关闭的经验教训。和其他运行一样，它的花费也计入你的<limit>每日预算</limit>。",
+  "HiwDigest.digestTitle": "晨间摘要",
+  "HiwDigest.digest1":
+    "每天 9:00，摘要列出合并了什么、每项预算的花费情况、哪些失败了、哪些在等待，以及是什么拖慢了工作。",
+  "HiwDigest.digest2":
+    "它开头是一个小型 AI 模型写的三到五句简单的话；如果没有事情在等你，它就直接这么说。如果这段总结提到了事实里没有的 Issue，或者明明有事情在等却说没有，它就会被删掉，你只会看到事实。",
+  "HiwDigest.notTitle": "它不做什么",
+  "HiwDigest.not1": "它不会转述代理写的内容：代理自己的话会原样引用，并标明是哪次运行写的。",
+  "Service.feeMeLabel": "付给我",
+  "Service.feeClaudeLabel": "付给 Anthropic",
+  "Service.feeHostLabel": "付给服务器提供商",
+  "Service.feeClaude": "Claude 订阅，每月 {claudeMax} 起",
+  "Service.feeHost": "一台服务器，例如 {serverName}，每月 {server}",
+  "Service.costsTitle": "费用",
+  "Service.costsCaption": "你要付什么、付给谁、付多少",
+  "Service.costsWhat": "费用项目",
+  "Service.costsWho": "付给谁",
+  "Service.costsAmount": "金额",
+  "Service.costMe": "我，通过 NeatSoft PTE LTD",
+  "Service.costAnthropic": "Anthropic",
+  "Service.costHost": "你的服务器提供商",
+  "Service.costNobody": "无",
+  "Service.costFree": "免费",
+  "Service.costClaude": "Claude 订阅",
+  "Service.costClaudeAmount":
+    "公司：Team 套餐的 Premium 席位，每月 {claudeTeam}，按年付费则每月 {claudeTeamYearly}。个人创业者：Max 套餐，每月 {claudeMax} 起。",
+  "Service.costServer": "一台服务器",
+  "Service.costServerAmount":
+    "例如一台内存 {serverMemory} 的 {serverName}：每月 {server}，外加一次性 {serverSetup} 开通费，均为税前价格。",
+  "Service.costSite": "{site} 本身",
+  "Service.costSiteAmount": "免费。它是以 <agpl>AGPL-3.0</agpl> 许可证发布的开源软件。",
+  "Service.costsWhyTeam":
+    "为什么公司要用 Team 套餐：Anthropic 把 Free、Pro 和 Max 套餐归为个人使用，把 Team 套餐归为商业使用（<claude-terms>Anthropic 的法律页面</claude-terms>）。",
+  "Service.costsWhyServer":
+    "为什么是这个配置：每次代理运行最多可能占用 {runMemory} 内存，所以 {serverMemory} 能同时容纳好几次运行。任何配置相近的 Linux 服务器都可以，租用的或放在家里的都行。",
+  "Service.costsSources":
+    "Anthropic 和服务器提供商的价格由他们决定，不由我决定。我于 {checked} 在 <claude-pricing>claude.com/pricing</claude-pricing> 和 <server-pricing>hetzner.com</server-pricing> 上查到这些价格，之后可能已有变化。",
+  "Service.costsNothingOnTop": "我不在这些费用之上加价。我从不代付、转售或中转你的 Claude 用量。",
+  "Service.quoteAfterCall": "了解你的项目后，我会给出确切报价。",
+  "Service.trustTitle": "为什么可以信任一个人",
+  "Service.trust1":
+    "目前还没有别人在用它，你会是最早的用户之一。我能给你看的，是它在我自己的工作中如何运行。",
+  "Service.trust2":
+    "从 {from} 到 {to}，{site} 在我的 {projects} 个项目上完成了 {runs} 次<run>运行</run>。其中 {done} 次完成了任务，{parked} 次把任务<parked-run>交给了下一次运行</parked-run>，{blocked} 次停下来向我提问，{waiting} 次被运行之外的原因阻塞，{failed} 次失败。按 API 价格计算，一半已合并的拉取请求每个花费不到 {median}；我实际按订阅付费。",
+  "Service.trust3":
+    "在 {site} 之前和之外，我还有其他工作经历：我是 Upwork 上的 Expert-Vetted 专家，位列前 1%，完成过 80 多个项目。其中之一是 SmartLite，新加坡滨海湾花园约 200 根灯杆的照明控制系统。",
+  "Service.yoursTitle": "如果我不干了，或者你不用了",
+  "Service.yours1": "你的代码一直留在你自己的 GitHub 上。",
+  "Service.yours2": "软件以免费许可证运行在你的服务器上。",
+  "Service.yours3": "你的 Claude 登录凭据永远不会到我手里。",
+  "Service.yours4": "你可以随时停止，所有东西都归你保留。",
+  "Service.provideTitle": "你需要提供什么",
+  "Service.stepsTitle": "具体流程",
+  "Service.resultEnd": "最终你会得到什么",
+  "Service.resultMonth": "你每月得到什么",
+  "Service.limitsTitle": "我不承诺的事",
+  "Service.limitRuns":
+    "每次运行都产出完成的代码。从 {from} 到 {to}，在我的项目上，{runs} 次运行中有 {done} 次完成了任务，{parked} 次把任务交给了下一次运行；其余的向我提问、被阻塞或失败了。",
+  "Service.limitTerms":
+    "Anthropic 会保持现在的条款和用量上限不变。如果它们变了，你的订阅能做的事也可能随之改变。",
+  "Service.limitAgents": "支持 Claude Code 以外的代理。目前 {site} 只运行 Claude Code。",
+  "Service.questionsTitle": "常见问题",
+  "Service.otherTitle": "不太合适？",
+  "Service.cardSetup": "部署，固定价格 {setup}",
+  "Service.cardSetupText": "适合希望代理运行在自己服务器上、第一个月之后自己管理的公司。",
+  "Service.cardManaged": "托管运维，每月 {managed} 起",
+  "Service.cardManagedText": "适合希望代理持续运转、又不想自己操心的公司。",
+  "Service.cardTeam": "团队工作流，{team} 起",
+  "Service.cardTeamText": "适合想让自家开发者安全地使用 AI 代理的公司。",
+  "Service.cardLink": "查看这项服务",
+  "Service.cardSelf": "自己运行，免费",
+  "Service.cardSelfText": "适合独自安装和运行 {site} 的开发者，使用 AGPL-3.0 许可证。",
+  "Service.cardSelfLink": "技术细节",
+  "Service.pricingLink": "所有服务和价格，一页看完",
+  "Service.readDevelopers": "给你的开发者看的技术细节",
+  "Service.readManaged": "托管运维：我替你运行",
+  "Service.readManagedFrom": "托管运维：每月 {managed} 起",
+  "Service.readSetup": "部署：固定价格 {setup}",
+  "Service.readHowItWorks": "工作原理",
+  "Service.setupTitle": "为你的公司部署 Claude Code 代理：{setup}",
+  "Service.setupDescription":
+    "我把 {site} 安装到你的服务器上，接入你的 Claude 订阅，连接最多五个代码仓库，并和你一起查看第一周的工作。固定价格。",
+  "Service.setupCrumb": "部署",
+  "Service.setupHeading": "我在你的服务器上部署 AI 编程代理，固定价格 {setup}",
+  "Service.setupLead":
+    "我把 {site} 安装到你自己的<server>服务器</server>上，接入你的 <claude-subscription>Claude 订阅</claude-subscription>和你最多五个代码<repository>仓库</repository>。之后，AI <agent>代理</agent>会自己按你的任务清单逐项工作，每处改动在合入前都会经过检查。价格固定为 {setup}。此后你只需向 Anthropic 支付 Claude 费用，向服务器提供商支付服务器费用，软件归你免费运行。",
+  "Service.setupProof":
+    "我自己的工作就在用 {site}：从 {from} 到 {to}，它在我的 {projects} 个项目上完成了 {runs} 次运行。",
+  "Service.setupFeeMe": "一次性 {setup}",
+  "Service.setupAction": "申请部署",
+  "Service.setupBandTitle": "想在你的服务器上部署 {site} 吗？",
+  "Service.setupBandText":
+    "告诉我你在做什么产品，打算接入哪些仓库。我会回复你需要准备什么，以及开始日期。",
+  "Service.setupShort1": "{setup}，一次性付清。",
+  "Service.setupShort2": "我负责安装，连接最多五个仓库，并设定代理遵循的规则。",
+  "Service.setupShort3": "我们一起查看代理第一周的工作。之后 30 天内，我回复你的邮件。",
+  "Service.setupShort4": "你的 Claude 登录凭据留在你的服务器上，我从来看不到。",
+  "Service.setupCost": "部署",
+  "Service.setupCostAmount": "一次性 {setup}",
+  "Service.setupFirstMonth":
+    "<strong>第一个月</strong>（按公司计）：付给我 {setup}，付给 Anthropic {claudeTeam}，付给服务器提供商 {server}，外加 {serverSetup} 开通费。",
+  "Service.setupEachMonth":
+    "<strong>之后每月</strong>：付给 Anthropic {claudeTeam}，付给服务器提供商 {server}。不用付给我。",
+  "Service.setupProvide1": "一台服务器：一直开机联网的电脑，放在家里或租用都行。配置见上表。",
+  "Service.setupProvide2": "一个 Anthropic 的 Claude 订阅，由你自己登录。",
+  "Service.setupProvide3":
+    "一个 GitHub 账号，里面有最多五个仓库，任务都写成 <github-issue>GitHub Issue</github-issue>。",
+  "Service.setupProvide4":
+    "如果你希望改动自动合入，还需要向 GitHub 报告结果的自动检查（<ci>CI</ci>）。",
+  "Service.setupProvide5": "安装期间，给我服务器的访问权限。",
+  "Service.setupStep1Title": "第一次通话",
+  "Service.setupStep1Text": "你告诉我你在做什么产品，希望代理处理哪些仓库。我告诉你需要准备什么。",
+  "Service.setupStep2Title": "安装",
+  "Service.setupStep2Text":
+    "我把 {site} 安装到你的服务器上。Claude 由你自己登录，所以你的登录凭据从不经过我。我连接最多五个仓库。",
+  "Service.setupStep3Title": "规则与上限",
+  "Service.setupStep3Text":
+    "我设置标签，告诉代理该做什么、按什么顺序做。我还会设定以美元计的<daily-limit>每日预算</daily-limit>，以及<reviewer-agent>评审代理</reviewer-agent>用来检查每处改动的规则。",
+  "Service.setupStep4Title": "第一周",
+  "Service.setupStep4Text":
+    "代理先从一小批任务开始。我们一起查看它们做了什么，哪里做错了，我就调整那里的规则。",
+  "Service.setupStep5Title": "接下来的 30 天",
+  "Service.setupStep5Text": "关于 {site} 的任何问题，你都可以发邮件问我，我来解答。",
+  "Service.setupResult1": "{site} 在你的服务器上运行，连接了最多五个仓库。",
+  "Service.setupResult2": "为你的代码量身写好的标签、每日预算和评审规则。",
+  "Service.setupResult3": "第一周真实的工作成果，我们一起看过。",
+  "Service.setupResult4": "30 天的邮件答疑。",
+  "Service.setupResult5": "一个面板，你能在上面看到每次运行、它的花费，以及等你决定的事项。",
+  "Service.setupLimit1":
+    "固定数量的完成任务。这取决于你的代码、任务写得是否清楚，以及你的 Claude 订阅。",
+  "Service.setupLimit2": "工作不出错。评审代理能发现很多问题，但不是全部，代理仍然可能出错。",
+  "Service.setupLimit3": "30 天之后有保证的回复时间。我只是一个人。",
+  "Service.setupQ1": "你能看到或保存我的 Claude 登录凭据吗？",
+  "Service.setupA1":
+    "不能。代理在你的服务器上用你自己的 Claude 登录运行，登录由你自己输入。我从不查看、保存或中转它。",
+  "Service.setupQ2": "它会不问我就改我的代码吗？",
+  "Service.setupA2":
+    "只有你为某个仓库开启了这项功能才会。开启后，改动必须先通过另一个独立的评审代理和你的自动检查，才会合入。当代理需要只有你能做的决定时，它会停下这项任务，在“等你处理”里问你。",
+  "Service.setupQ3": "代理会不会花掉一大笔钱？",
+  "Service.setupA3":
+    "你可以设定以美元计的每日预算。达到之后，当天不再启动新的运行。已经开始的运行会跑完，而且任何一次运行都不会超过 3 小时。",
+  "Service.setupQ4": "30 天之后会怎样？",
+  "Service.setupA4":
+    "{site} 继续在你的服务器上运行。它归你所有，一直免费。如果你希望由我继续替你运行，那就是<managed>托管运维服务</managed>。",
+  "Service.setupOffer": "在你的服务器上部署",
+  "Service.pilotOffer": "试点部署，限前五位客户",
+  "Service.pilotLead": "前五位客户只需支付 {pilot}。",
+  "Service.pilotHint": "前五位客户 {pilot}",
+  "Service.pilotBadge": "试点价",
+  "Service.pilotText":
+    "前五位客户 {pilot}，而不是 {setup}。为什么更便宜：你在它打磨完善之前就用上，并告诉我哪里出了问题。五位之后，价格为 {setup}。",
+  "Service.pilotQuestion": "为什么前五位更便宜？",
+  "Service.pilotAnswer":
+    "因为这些客户帮我找出它在别人的服务器上会出什么问题。作为交换，他们要接受一些不够完善的地方。五位客户之后，价格为 {setup}。",
+  "Service.managedTitle": "替你运行 AI 编程代理：每月 {managed} 起",
+  "Service.managedDescription":
+    "我让它持续运转，回答代理提出的问题，每周用通俗的话汇报合并了什么。Claude 和服务器费用由你直接支付。",
+  "Service.managedCrumb": "托管运维",
+  "Service.managedHeading": "我替你运行 AI 编程代理，每月 {managed} 起",
+  "Service.managedLead":
+    "我让 {site} 在你的<server>服务器</server>上持续运转，并回答你的 AI <agent>代理</agent>提出的问题。每周我会查看你的代码有哪些变化，用通俗的话告诉你完成了什么、哪些需要你决定。费用每月 {managed} 起，可以按月取消。你还需要向 Anthropic 支付 <claude-subscription>Claude 订阅</claude-subscription>费用，向服务器提供商支付服务器费用。",
+  "Service.managedFeeMe": "每月 {managed} 起",
+  "Service.managedAction": "咨询托管运维",
+  "Service.managedBandTitle": "想让我替你运行吗？",
+  "Service.managedBandText": "告诉我你的项目，以及你希望每周完成什么。我会回复报价和开始日期。",
+  "Service.managedShort1": "每月 {managed} 起，可按月取消。",
+  "Service.managedShort2":
+    "你还需要向 Anthropic 支付 Claude 订阅费，向服务器提供商支付服务器费用。",
+  "Service.managedShort3": "我让它持续运转，并回答代理提出的问题。",
+  "Service.managedShort4": "每周你会收到一份通俗易懂的报告：改了什么，哪些需要你处理。",
+  "Service.managedShort5": "一切都在你的服务器上运行，使用你自己的 Claude 登录。",
+  "Service.managedCost": "替你运行",
+  "Service.managedCostAmount": "每月 {managed} 起",
+  "Service.managedEachMonth":
+    "<strong>每月</strong>（按公司计）：付给我 {managed} 起，付给 Anthropic {claudeTeam}，付给服务器提供商 {server}。服务器提供商的一次性 {serverSetup} 开通费在第一个月支付。",
+  "Service.managedYours": "可以按月取消，一切照常运行。",
+  "Service.managedProvide1": "以你的名义开通的服务器和 Claude 订阅，由你自己登录。",
+  "Service.managedProvide2": "你的 GitHub <repository>仓库</repository>，以及给我的访问权限。",
+  "Service.managedProvide3": "一位负责回答该由你做的决定的人。",
+  "Service.managedStep1Title": "每天",
+  "Service.managedStep1Text":
+    "我检查运行是否正常，修复让它们停下的问题。当代理因为需要决定而停下某项任务时，该由我决定的我来回答，该由你决定的我转给你。",
+  "Service.managedStep2Title": "每天早上",
+  "Service.managedStep2Text": "{site} 会为夜里的工作写一份简短摘要，由我来阅读。",
+  "Service.managedStep3Title": "每周",
+  "Service.managedStep3Text":
+    "我查看有哪些改动合入了你的代码，然后给你发一份通俗易懂的报告：完成了什么、花了多少、哪些需要你决定。",
+  "Service.managedStep4Title": "当你想要新功能时",
+  "Service.managedStep4Text":
+    "你把它写成任务，或者告诉我，由我来写。代理会按照你的标签设定的顺序接手。",
+  "Service.managedResult1": "{site} 在你的服务器上持续运转。",
+  "Service.managedResult2": "代理的问题都有人回答，工作得以持续推进。",
+  "Service.managedResult3": "一份没有技术背景也能看懂的每周报告。",
+  "Service.managedResult4": "改动本身，都在你自己的仓库里。",
+  "Service.managedLimit1": "每月完成固定的工作量。这取决于你的任务、你的代码和你的 Claude 订阅。",
+  "Service.managedLimit2":
+    "工作不出错。<reviewer-agent>评审代理</reviewer-agent>会检查每处改动，但不能发现所有问题。",
+  "Service.managedQ1": "怎么取消？",
+  "Service.managedA1": "发邮件告诉我即可。{site} 会继续在你的服务器上运行，你可以免费自己运行它。",
+  "Service.managedQ2": "我需要先购买部署服务吗？",
+  "Service.managedA2": "我们在第一次通话时商定；部署费用会和月费一起报价。",
+  "Service.managedQ3": "工作成果放在哪里？",
+  "Service.managedA3": "在你自己的 GitHub 仓库里。每处改动都合入那里，我这边什么都不保留。",
+  "Service.managedQ4": "你能看到我的 Claude 登录凭据吗？",
+  "Service.managedA4": "不能。代理在你的服务器上用你自己的登录运行。我从不查看、保存或中转它。",
+  "Service.managedQ5": "“{managed} 起”取决于什么？",
+  "Service.managedOffer": "托管运维，按月",
+  "Service.teamTitle": "为你的开发团队搭建 AI 编程工作流，{team} 起",
+  "Service.teamDescription":
+    "规则、代码评审、CI 和培训，让你的开发者安全地借助 AI 代理交付。从一次免费通话开始。",
+  "Service.teamCrumb": "团队工作流",
+  "Service.teamHeading": "为你的开发者搭建 AI 编程工作流，{team} 起",
+  "Service.teamLead":
+    "如果你有自己的开发者，我会为你的团队搭建与 AI <agent>代理</agent>协作的方式：代理遵循的成文规则、每处改动都要经过的<code-review>评审</code-review>、自动检查，以及对你团队的培训。从一次免费通话开始。价格 {team} 起，在通话后、我了解你的团队和代码之后确定。",
+  "Service.teamFeeMe": "{team} 起，免费通话后报价",
+  "Service.teamFeeClaude": "Claude 订阅，Team 套餐每个席位每月 {claudeTeam}",
+  "Service.teamFeeHost": "一台服务器，仅当你的代理通过 {site} 无人值守运行时才需要",
+  "Service.teamAction": "预约免费通话",
+  "Service.teamBandTitle": "想让你的团队也这样工作吗？",
+  "Service.teamBandText": "告诉我你有多少开发者、他们在做什么。我会回复几个可选的免费通话时间。",
+  "Service.teamShort1": "{team} 起，免费通话后报价。",
+  "Service.teamShort2": "适合有自己开发者的团队。",
+  "Service.teamShort3": "代理规则、每处改动的评审、自动检查和培训。",
+  "Service.teamCost": "搭建工作流",
+  "Service.teamCostAmount": "{team} 起",
+  "Service.teamCostCall": "第一次通话",
+  "Service.teamCostClaude": "Claude 订阅",
+  "Service.teamCostClaudeAmount":
+    "Team 套餐的 Premium 席位：每个席位每月 {claudeTeam}，按年付费则为 {claudeTeamYearly}。",
+  "Service.teamCostServer": "一台服务器，仅当你的代理通过 {site} 无人值守运行时才需要",
+  "Service.teamProvide1": "你的开发者参加培训的时间。",
+  "Service.teamProvide2": "你的仓库和自动检查（<ci>CI</ci>）的访问权限。",
+  "Service.teamProvide3": "为使用代理的人购买的 Anthropic Claude 订阅。",
+  "Service.teamStep1Title": "一次免费通话",
+  "Service.teamStep1Text": "你告诉我你的团队现在如何开发软件。我告诉你这是否适合，以及费用是多少。",
+  "Service.teamStep2Title": "书面报价",
+  "Service.teamStep2Text": "报价写明交付成果、价格包含的内容、日期，以及出现额外工作时怎么办。",
+  "Service.teamStep3Title": "搭建",
+  "Service.teamStep3Text":
+    "我编写代理遵循的规则，并在你的<repository>仓库</repository>上设置评审和自动检查。",
+  "Service.teamStep4Title": "培训",
+  "Service.teamStep4Text": "我培训你的开发者如何写任务、查看代理的工作成果和修改规则。",
+  "Service.teamStep5Title": "交接",
+  "Service.teamStep5Text": "你的团队不需要我也能运行这套工作流。",
+  "Service.teamResult1": "代理遵循的成文规则，保存在你自己的仓库里。",
+  "Service.teamResult2": "每处改动合入前都要通过的评审。",
+  "Service.teamResult3": "向 GitHub 报告结果的自动检查。",
+  "Service.teamResult4": "一个知道如何运行这套工作流的团队。",
+  "Service.teamLimit1": "固定的提速幅度或人力节省。书面报价写明的是交付成果。",
+  "Service.teamLimit2": "代理的工作不出错。每处改动在合入前都要通过评审和自动检查。",
+  "Service.teamQ1": "免费通话会聊什么？",
+  "Service.teamA1":
+    "你介绍你的团队和代码，我告诉你这是否适合，以及大致费用。通话之后你没有任何义务。",
+  "Service.teamQ2": "“{team} 起”取决于什么？",
+  "Service.teamQ3": "我们必须使用 {site} 吗？",
+  "Service.teamA3":
+    "不必。规则、评审和检查单独配合 Claude Code 就能用；当你希望代理无人值守运行时，我用的引擎是 {site}。",
+  "Service.teamQ4": "它支持哪些 AI 代理？",
+  "Service.teamA4": "目前是 Claude Code。",
+  "Service.teamQ5": "你离开后，规则归谁？",
+  "Service.teamA5": "规则写在你的仓库里，由你的团队保管和修改。",
+  "Service.teamOffer": "团队 AI 工作流",
   // Home page for business readers
   "Home.title": "AI 智能体为你开发软件，由我来运营 | {site}",
   "Home.description":
