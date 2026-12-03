@@ -1168,7 +1168,7 @@ export default {
   "Home.numbersCost": "median cost of a merged pull request, at API prices",
   "Home.numbersCostNote": "I paid subscriptions instead.",
   "Home.numbersOutcomes":
-    "Stopped to ask me: {waiting}. Blocked by something outside the run: {blocked}. Failed: {failed}.",
+    "Stopped to ask me: {waiting}. Blocked by something outside the run: {blocked}. Failed: {failed}. Not a benchmark.",
   "Home.whoTitle": "Who runs it",
   "Home.whoLead":
     "I'm Anton Shubin, a senior full-stack engineer and tech lead. However the code was written, I answer for the result.",
@@ -1177,6 +1177,7 @@ export default {
   "Home.smartlite":
     "Built alone. Real-time control of about 200 lamp poles at Gardens by the Bay, Singapore.",
   "Home.review": "Upwork review, {client}",
+  "Home.reviewQuote": "“<quote>{quote}</quote>”",
   "Home.offersTitle": "Ways to work with me",
   "Home.setupName": "Setup on your server",
   "Home.setupPrice": "{price} once",
@@ -1209,7 +1210,7 @@ export default {
   "Home.faq3Answer": "You do. It is written into your own GitHub account and stays there.",
   "Home.faq4Question": "What happens if I stop?",
   "Home.faq4Answer":
-    "Everything keeps running and stays yours: the code, the server and the software, which is free to run.",
+    "Everything keeps running and stays yours: the code, the server and the software, which will be free to run once the source opens.",
   "Home.faq5Question": "You are one person. What if you are unavailable?",
   "Home.faq5Answer":
     "The agents stop and wait instead of guessing, and nothing runs past your daily limit. Your code and server stay yours, so another engineer can take over.",
@@ -1236,7 +1237,7 @@ export default {
   "ContactPage.submit": "Send message",
   "ContactPage.honeypot": "Leave this field empty",
   "ContactPage.privacy":
-    "I keep your message for 12 months to answer it, then delete it. Only I read it.",
+    "I keep your message for 12 months to answer it, then delete it. It reaches me through my email provider and goes to no one else.",
   "ContactPage.privacyLink": "Privacy policy",
   "ContactPage.company": "NeatSoft PTE LTD, Singapore",
   "ContactPage.errorName": "Enter your name.",

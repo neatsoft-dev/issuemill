@@ -1081,7 +1081,7 @@ export default {
   "Home.numbersCost": "已合并拉取请求的成本中位数，按 API 价格计",
   "Home.numbersCostNote": "实际上我付的是订阅费。",
   "Home.numbersOutcomes":
-    "停下来向我提问的运行：{waiting} 次。被运行之外的原因阻塞：{blocked} 次。失败：{failed} 次。",
+    "停下来向我提问的运行：{waiting} 次。被运行之外的原因阻塞：{blocked} 次。失败：{failed} 次。这不是基准测试。",
   "Home.whoTitle": "谁在运营",
   "Home.whoLead":
     "我是 Anton Shubin，资深全栈工程师和技术负责人。无论代码是怎么写出来的，结果都由我负责。",
@@ -1089,6 +1089,7 @@ export default {
   "Home.corecircle": "技术负责人。健身社交网络，用户超过 20 万；2025 年被收购。",
   "Home.smartlite": "独立完成。实时控制新加坡滨海湾花园（Gardens by the Bay）约 200 根灯杆。",
   "Home.review": "Upwork 评价，{client}",
+  "Home.reviewQuote": "“<quote>{quote}</quote>”",
   "Home.offersTitle": "合作方式",
   "Home.setupName": "部署到你的服务器",
   "Home.setupPrice": "一次性 {price}",
@@ -1116,7 +1117,7 @@ export default {
   "Home.faq3Question": "代码归谁所有？",
   "Home.faq3Answer": "归你。代码写在你自己的 GitHub 账号里，并一直留在那里。",
   "Home.faq4Question": "如果我停止合作会怎样？",
-  "Home.faq4Answer": "一切照常运行，并且都归你：代码、服务器，以及可免费运行的软件。",
+  "Home.faq4Answer": "一切照常运行，并且都归你：代码、服务器，以及源代码开放后可免费运行的软件。",
   "Home.faq5Question": "你只有一个人。如果你联系不上怎么办？",
   "Home.faq5Answer":
     "智能体会停下来等待，而不是瞎猜，任何操作都不会超出你的每日上限。代码和服务器都归你，其他工程师可以接手。",
@@ -1142,7 +1143,8 @@ export default {
     "介绍一下你的公司、哪里拖慢了进度，以及有没有截止日期。不需要任何技术用语。",
   "ContactPage.submit": "发送消息",
   "ContactPage.honeypot": "此栏请留空",
-  "ContactPage.privacy": "你的消息我会保留 12 个月，用于回复，之后删除。只有我本人会看。",
+  "ContactPage.privacy":
+    "你的消息我会保留 12 个月，用于回复，之后删除。它通过我的邮件服务商发给我，不会交给其他任何人。",
   "ContactPage.privacyLink": "隐私政策",
   "ContactPage.company": "NeatSoft PTE LTD，新加坡",
   "ContactPage.errorName": "请输入你的姓名。",

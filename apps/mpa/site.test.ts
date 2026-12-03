@@ -217,7 +217,9 @@ describe("the public website", () => {
 
     expect(watch.map(hrefOf)).toEqual([`#watch`])
     expect(watch[0]).toContain(`data-umami-event="demo-play"`)
-    expect(open).toContain(`id="watch"`)
+    // The link's target wraps the frame, which clips: a margin on the video itself would be lost.
+    expect(hero).toMatch(/<div id="watch" class="-mt-4 scroll-mt-16 pt-4"><figure\b/)
+    expect(html).toMatch(/<section id="hero"[^>]*class="[^"]*\boverflow-clip\b/)
     expect(html.match(/<video\b/g)).toHaveLength(1)
     expect(open).toContain(`preload="none"`)
     expect(open).not.toContain(`autoplay`)
@@ -415,9 +417,37 @@ describe("the public website", () => {
       `median cost of a merged pull request, at API prices I paid subscriptions instead. $7.89`,
     )
     expect(text).toContain(
-      `Stopped to ask me: 33. Blocked by something outside the run: 44. Failed: 55.`,
+      `Stopped to ask me: 33. Blocked by something outside the run: 44. Failed: 55. Not a benchmark.`,
     )
     expect(html).not.toMatch(/1,?111|1,?222/)
+  })
+
+  it("packs each number tile to its top, so the four values share one line however long a label runs", async () => {
+    const { html } = await page("/", withOtherNumbers)
+    const tiles = [...html.matchAll(/<div\b[^>]*data-e2e="home-tile"[^>]*>/g)].map(([tag]) => tag)
+
+    expect(tiles).toHaveLength(4)
+    // In a reversed column `justify-end` is the top; without it a longer label pushes the value up.
+    for (const tile of tiles) expect(tile).toMatch(/class="[^"]*\bflex-col-reverse justify-end\b/)
+  })
+
+  it("puts each Upwork quote, in English, inside the page language's own quotation marks", async () => {
+    const marks = { "": [`“`, `”`], "/de": [`„`, `“`], "/ar": [`«`, `»`], "/ja": [`「`, `」`] }
+    for (const [prefix, [open, close]] of Object.entries(marks)) {
+      const { html } = await page(prefix || `/`)
+      const quotes = [...html.matchAll(/<blockquote\b[^>]*>\s*<p>([\s\S]*?)<\/p>/g)].map(([, p]) =>
+        p
+      )
+
+      expect(quotes, `${prefix || `/`} shows both reviews`).toHaveLength(2)
+      for (const quote of quotes) {
+        // On a right-to-left page the English sits in an isolate, so the marks keep their places.
+        const text = prefix === `/ar` ? `⁨[^<⁨]+⁩` : `[^<⁨]+`
+        expect(quote, `${prefix || `/`} marks the quote`).toMatch(
+          new RegExp(`^${open}<span lang="en">${text}</span>${close}$`),
+        )
+      }
+    }
   })
 
   it("puts the run count, the projects and the period in the hero, linking to the numbers block", async () => {
@@ -428,6 +458,9 @@ describe("the public website", () => {
       `2,345 runs on 7 projects, 2 Mar 2026 – 29 Mar 2026`,
     )
     expect(hrefOf(linkNamed(proof!, "How I counted"))).toBe(`#numbers`)
+    expect(linkNamed(proof!, "How I counted"), `the link never breaks across two lines`).toMatch(
+      /class="[^"]*\bwhitespace-nowrap\b/,
+    )
     expect(html).toContain(`id="numbers"`)
   })
 

@@ -1212,7 +1212,7 @@ export default {
   "Home.numbersCost": "custo mediano de um pull request com merge, a preços da API",
   "Home.numbersCostNote": "Eu paguei assinaturas no lugar disso.",
   "Home.numbersOutcomes":
-    "Pararam para me perguntar: {waiting}. Bloqueadas por algo fora da execução: {blocked}. Falharam: {failed}.",
+    "Pararam para me perguntar: {waiting}. Bloqueadas por algo fora da execução: {blocked}. Falharam: {failed}. Não é um benchmark.",
   "Home.whoTitle": "Quem está por trás",
   "Home.whoLead":
     "Sou Anton Shubin, engenheiro full-stack sênior e tech lead. Não importa como o código foi escrito: eu respondo pelo resultado.",
@@ -1223,6 +1223,7 @@ export default {
   "Home.smartlite":
     "Feito sozinho. Controle em tempo real de cerca de 200 postes de luz nos Gardens by the Bay, em Singapura.",
   "Home.review": "Avaliação no Upwork, {client}",
+  "Home.reviewQuote": "“<quote>{quote}</quote>”",
   "Home.offersTitle": "Formas de trabalhar comigo",
   "Home.setupName": "Instalação no seu servidor",
   "Home.setupPrice": "{price}, pagamento único",
@@ -1255,7 +1256,7 @@ export default {
   "Home.faq3Answer": "Seu. Ele é escrito na sua própria conta do GitHub e fica lá.",
   "Home.faq4Question": "O que acontece se eu parar?",
   "Home.faq4Answer":
-    "Tudo continua funcionando e continua seu: o código, o servidor e o software, que você pode usar de graça.",
+    "Tudo continua funcionando e continua seu: o código, o servidor e o software, que você vai poder usar de graça quando o código-fonte abrir.",
   "Home.faq5Question": "Você é uma pessoa só. E se você ficar indisponível?",
   "Home.faq5Answer":
     "Os agentes param e esperam em vez de adivinhar, e nada passa do seu limite diário. Seu código e seu servidor continuam seus, então outro engenheiro pode assumir.",
@@ -1283,7 +1284,7 @@ export default {
   "ContactPage.submit": "Enviar mensagem",
   "ContactPage.honeypot": "Deixe este campo vazio",
   "ContactPage.privacy":
-    "Guardo a sua mensagem por 12 meses para respondê-la e depois a apago. Só eu leio.",
+    "Guardo a sua mensagem por 12 meses para respondê-la e depois a apago. Ela chega até mim pelo meu provedor de e-mail e não vai para mais ninguém.",
   "ContactPage.privacyLink": "Política de privacidade",
   "ContactPage.company": "NeatSoft PTE LTD, Singapura",
   "ContactPage.errorName": "Digite seu nome.",

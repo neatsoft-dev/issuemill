@@ -14,6 +14,7 @@ import { faqPageJsonLd } from "@spy4x/platform/universal/seo"
 import type { Language } from "@domain/identity"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../components/band.tsx"
+import WatchButton, { WATCH_ID } from "../islands/watch-button.tsx"
 import { Shot } from "../components/shot.tsx"
 import { CONTACT_PATH, contactPath, type ContactService } from "../contact-path.ts"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
@@ -312,31 +313,37 @@ function DevelopersLink({ from }: { from: string }): JSX.Element {
 }
 
 /**
- * The demo video in a plain frame: the native player only, so the page loads no script for it. It
- * loads nothing but the poster before a press and never starts by itself. Its size is fixed, so
- * nothing moves when the poster arrives.
+ * The demo video in a plain frame: the native player, started only by a press on it or on "Watch
+ * how it works" (`WatchButton`). It loads nothing but the poster before a press. Its size is fixed,
+ * so nothing moves when the poster arrives.
+ *
+ * The link's target is a wrapper outside the frame: the frame clips its content, which would clip
+ * the scroll margin too. The sticky header is 69 px tall from `lg`, more than the largest scroll
+ * step (64 px), so the wrapper starts 16 px above the frame (`pt-4`, undone by `-mt-4`) and the
+ * frame lands 80 px from the top.
  */
 function HeroVideo({ video }: { video: HomeVideo }): JSX.Element {
   const { t } = useSite()
   return (
-    <WindowFrame variant="plain">
-      <video
-        id="watch"
-        controls
-        preload="none"
-        playsInline
-        poster={video.poster}
-        width={video.width}
-        height={video.height}
-        class="block h-auto w-full scroll-mt-16 bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"
-        aria-label={t.t(`Home.videoLabel`, { site: SITE_NAME, seconds: video.seconds })}
-        data-e2e="home-video"
-      >
-        <source src={video.webm} type={`video/webm; codecs="vp9, opus"`} />
-        <source src={video.mp4} type="video/mp4" />
-        <a href={video.mp4}>{t.t(`Home.videoDownload`, { size: video.mp4Size })}</a>
-      </video>
-    </WindowFrame>
+    <div id={WATCH_ID} class="-mt-4 scroll-mt-16 pt-4">
+      <WindowFrame variant="plain">
+        <video
+          controls
+          preload="none"
+          playsInline
+          poster={video.poster}
+          width={video.width}
+          height={video.height}
+          class="block h-auto w-full bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"
+          aria-label={t.t(`Home.videoLabel`, { site: SITE_NAME, seconds: video.seconds })}
+          data-e2e="home-video"
+        >
+          <source src={video.webm} type={`video/webm; codecs="vp9, opus"`} />
+          <source src={video.mp4} type="video/mp4" />
+          <a href={video.mp4}>{t.t(`Home.videoDownload`, { size: video.mp4Size })}</a>
+        </video>
+      </WindowFrame>
+    </div>
   )
 }
 
@@ -351,8 +358,10 @@ function Hero(
   const { t, href, rich } = useSite()
   const format = useFormat()
   const { runs, period: days } = numbers
+  // `overflow-clip`, unlike `overflow-hidden`, makes no scroll container, so the jump to the video
+  // keeps its scroll margin.
   return (
-    <section id="hero" aria-labelledby="hero-title" class="relative overflow-hidden">
+    <section id="hero" aria-labelledby="hero-title" class="relative overflow-clip">
       <div aria-hidden="true" class="site-grid pointer-events-none absolute inset-0" />
       <div class="site-glow relative">
         <div class="mx-auto grid w-full max-w-6xl items-start gap-12 px-4 pb-12 pt-12 sm:px-6 lg:grid-cols-12 lg:px-8 lg:pt-16">
@@ -374,17 +383,7 @@ function Hero(
               >
                 {t.t(`SiteNav.contact`)}
               </Button>
-              {video && (
-                <Button
-                  href="#watch"
-                  variant="secondary"
-                  size="lg"
-                  data-e2e="home-watch"
-                  data-umami-event="demo-play"
-                >
-                  {t.t(`Home.watch`)}
-                </Button>
-              )}
+              {video && <WatchButton label={t.t(`Home.watch`)} />}
             </div>
             <div class="flex flex-col gap-1">
               <p class="text-sm text-muted text-pretty" data-e2e="home-person">
@@ -403,7 +402,7 @@ function Hero(
                   projects: runs.projects,
                   period: period(format, days.from, days.to, `medium`),
                 })} ·{" "}
-                <a href="#numbers" class="font-medium text-primary underline">
+                <a href="#numbers" class="whitespace-nowrap font-medium text-primary underline">
                   {t.t(`Home.proofLink`)}
                 </a>
               </p>
@@ -474,10 +473,14 @@ function Safety(): JSX.Element {
 
 type HomeNumbers = ReturnType<typeof homeNumbers>
 
-/** One figure: its value large, its label under it; the label comes first for a screen reader. */
+/**
+ * One figure: its value large, its label under it; the label comes first for a screen reader. The
+ * reversed column packs to its top (`justify-end`), so every value in a row sits on one line even
+ * when one label runs longer.
+ */
 function Tile({ value, label, note }: { value: string; label: string; note?: string }) {
   return (
-    <div class="flex flex-col-reverse gap-1">
+    <div class="flex flex-col-reverse justify-end gap-1" data-e2e="home-tile">
       <dt class="text-muted text-pretty">
         {label}
         {note && <span class="mt-1 block text-sm">{note}</span>}
@@ -541,7 +544,7 @@ function Numbers({ numbers }: { numbers: HomeNumbers }): JSX.Element | null {
 
 /** The person who answers for the result: two sentences, three past products, two reviews. */
 function WhoRunsIt(): JSX.Element {
-  const { t, language } = useSite()
+  const { t, rich } = useSite()
   return (
     <Band id="who" labelledBy="who-title" tone="alt">
       <div class="grid gap-8 lg:grid-cols-2">
@@ -563,9 +566,11 @@ function WhoRunsIt(): JSX.Element {
           <div class="flex flex-col gap-6" data-e2e="home-reviews">
             {HOME_REVIEWS.map((review) => (
               <figure key={review.client} class="flex flex-col gap-2 border-s-2 border-strong ps-4">
-                <blockquote lang="en" class="text-pretty">
+                <blockquote class="text-pretty">
                   <p>
-                    {language === `en` ? `“${review.quote}”` : review.quote}
+                    {rich(`Home.reviewQuote`, {
+                      quote: (text) => <span lang="en">{text}</span>,
+                    }, { quote: review.quote })}
                   </p>
                 </blockquote>
                 <figcaption class="text-sm text-muted">

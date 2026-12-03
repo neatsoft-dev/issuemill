@@ -220,7 +220,13 @@ function renderContact(
             data-analytics-submit="contact"
           >
             {refusal.notice && (
-              <Notice tone="danger" urgent data-e2e={`contact-${refusal.notice}`}>
+              <Notice
+                tone="danger"
+                urgent
+                tabIndex={-1}
+                autofocus
+                data-e2e={`contact-${refusal.notice}`}
+              >
                 {refusal.notice === `rateLimited`
                   ? t.t(`ContactPage.rateLimited`)
                   : t.t(`ContactPage.failed`)}

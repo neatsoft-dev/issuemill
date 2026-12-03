@@ -1212,7 +1212,7 @@ export default {
   "Home.numbersCost": "Median-Kosten eines gemergten Pull Requests, zu API-Preisen",
   "Home.numbersCostNote": "Ich selbst habe stattdessen Abos bezahlt.",
   "Home.numbersOutcomes":
-    "Angehalten, um mich zu fragen: {waiting}. Von etwas außerhalb des Laufs blockiert: {blocked}. Fehlgeschlagen: {failed}.",
+    "Angehalten, um mich zu fragen: {waiting}. Von etwas außerhalb des Laufs blockiert: {blocked}. Fehlgeschlagen: {failed}. Kein Benchmark.",
   "Home.whoTitle": "Wer es betreibt",
   "Home.whoLead":
     "Ich bin Anton Shubin, Senior Full-Stack Engineer und Tech Lead. Egal, wie der Code entstanden ist: Für das Ergebnis stehe ich ein.",
@@ -1223,6 +1223,7 @@ export default {
   "Home.smartlite":
     "Allein gebaut. Echtzeitsteuerung von rund 200 Lichtmasten in den Gardens by the Bay, Singapur.",
   "Home.review": "Upwork-Bewertung, {client}",
+  "Home.reviewQuote": "„<quote>{quote}</quote>“",
   "Home.offersTitle": "So kannst du mit mir arbeiten",
   "Home.setupName": "Einrichtung auf deinem Server",
   "Home.setupPrice": "{price} einmalig",
@@ -1255,7 +1256,7 @@ export default {
   "Home.faq3Answer": "Dir. Er entsteht in deinem eigenen GitHub-Konto und bleibt dort.",
   "Home.faq4Question": "Was passiert, wenn ich aufhöre?",
   "Home.faq4Answer":
-    "Alles läuft weiter und bleibt deins: der Code, der Server und die Software, die du kostenlos betreiben kannst.",
+    "Alles läuft weiter und bleibt deins: der Code, der Server und die Software, die du kostenlos betreiben kannst, sobald der Quellcode offen ist.",
   "Home.faq5Question": "Du arbeitest allein. Was, wenn du nicht erreichbar bist?",
   "Home.faq5Answer":
     "Die Agenten halten an und warten, statt zu raten, und nichts läuft über dein Tageslimit hinaus. Code und Server bleiben deins, also kann ein anderer Entwickler übernehmen.",
@@ -1283,7 +1284,7 @@ export default {
   "ContactPage.submit": "Nachricht senden",
   "ContactPage.honeypot": "Dieses Feld leer lassen",
   "ContactPage.privacy":
-    "Ich bewahre deine Nachricht 12 Monate auf, um sie zu beantworten, und lösche sie dann. Nur ich lese sie.",
+    "Ich bewahre deine Nachricht 12 Monate auf, um sie zu beantworten, und lösche sie dann. Sie erreicht mich über meinen E-Mail-Anbieter und geht an niemanden sonst.",
   "ContactPage.privacyLink": "Datenschutzerklärung",
   "ContactPage.company": "NeatSoft PTE LTD, Singapur",
   "ContactPage.errorName": "Gib deinen Namen ein.",

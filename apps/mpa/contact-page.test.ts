@@ -141,6 +141,7 @@ describe(`the contact page`, () => {
     expect(email).toContain(`aria-invalid="true"`)
     expect(email).toMatch(/autofocus/)
     expect(control(html, `message`)).not.toMatch(/autofocus/)
+    expect(html).not.toMatch(/data-e2e="contact-(failed|rateLimited)"/)
     const described = email.match(/aria-describedby="([^"]+)"/)?.[1] ?? ``
     const errorId = described.split(` `).find((id) =>
       new RegExp(`id="${id}"[^>]*>[^<]*Enter an email address`).test(html)
@@ -178,6 +179,23 @@ describe(`the contact page`, () => {
     expect(html).toContain(`data-e2e="contact-failed"`)
     expect(html).toContain(FILLED.message)
     expect(control(html, `email`)).toContain(`value="${FILLED.email}"`)
+  })
+
+  it(`moves focus to the notice after a failed send or the rate limit, and to no field then`, async () => {
+    const answers = {
+      failed: unreachable,
+      rateLimited: () => Promise.resolve(Response.json({}, { status: 429 })),
+    }
+    for (const [notice, answer] of Object.entries(answers)) {
+      const html = await (await contactSite(answer).app(post(`/contact`))).text()
+      const tag = html.match(new RegExp(`<[^>]*data-e2e="contact-${notice}"[^>]*>`))?.[0] ?? ``
+      expect(tag, `the ${notice} notice takes focus on load`).toMatch(/autofocus/)
+      expect(tag, `the ${notice} notice can take focus`).toContain(`tabindex="-1"`)
+      expect(html.indexOf(tag), `the ${notice} notice sits above the form's fields`).toBeLessThan(
+        html.indexOf(control(html, `name`)),
+      )
+      expect(html.match(/autofocus/g), `only the ${notice} notice asks for focus`).toHaveLength(1)
+    }
   })
 })
 

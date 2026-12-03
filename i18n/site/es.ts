@@ -1214,7 +1214,7 @@ export default {
   "Home.numbersCost": "coste mediano de un pull request fusionado, a precios de la API",
   "Home.numbersCostNote": "En realidad, pagué suscripciones.",
   "Home.numbersOutcomes":
-    "Se detuvieron para preguntarme: {waiting}. Bloqueadas por algo ajeno a la ejecución: {blocked}. Fallaron: {failed}.",
+    "Se detuvieron para preguntarme: {waiting}. Bloqueadas por algo ajeno a la ejecución: {blocked}. Fallaron: {failed}. No es un benchmark.",
   "Home.whoTitle": "Quién lo dirige",
   "Home.whoLead":
     "Soy Anton Shubin, ingeniero full-stack sénior y líder técnico. Sea cual sea la forma en que se escribió el código, respondo del resultado.",
@@ -1225,6 +1225,7 @@ export default {
   "Home.smartlite":
     "Hecho en solitario. Control en tiempo real de unas 200 farolas en Gardens by the Bay, Singapur.",
   "Home.review": "Reseña en Upwork, {client}",
+  "Home.reviewQuote": "«<quote>{quote}</quote>»",
   "Home.offersTitle": "Formas de trabajar conmigo",
   "Home.setupName": "Instalación en tu servidor",
   "Home.setupPrice": "{price}, pago único",
@@ -1257,7 +1258,7 @@ export default {
   "Home.faq3Answer": "Tuyo. Se escribe en tu propia cuenta de GitHub y se queda allí.",
   "Home.faq4Question": "¿Qué pasa si lo dejo?",
   "Home.faq4Answer":
-    "Todo sigue funcionando y sigue siendo tuyo: el código, el servidor y el software, que se puede usar gratis.",
+    "Todo sigue funcionando y sigue siendo tuyo: el código, el servidor y el software, que podrás usar gratis cuando se abra el código.",
   "Home.faq5Question": "Eres una sola persona. ¿Y si no estás disponible?",
   "Home.faq5Answer":
     "Los agentes se detienen y esperan en lugar de adivinar, y nada pasa de tu límite diario. Tu código y tu servidor siguen siendo tuyos, así que otro ingeniero puede tomar el relevo.",
@@ -1284,7 +1285,7 @@ export default {
   "ContactPage.submit": "Enviar mensaje",
   "ContactPage.honeypot": "Deja este campo vacío",
   "ContactPage.privacy":
-    "Guardo tu mensaje 12 meses para responderte y luego lo borro. Solo lo leo yo.",
+    "Guardo tu mensaje 12 meses para responderte y luego lo borro. Me llega a través de mi proveedor de correo y no va a nadie más.",
   "ContactPage.privacyLink": "Política de privacidad",
   "ContactPage.company": "NeatSoft PTE LTD, Singapur",
   "ContactPage.errorName": "Escribe tu nombre.",

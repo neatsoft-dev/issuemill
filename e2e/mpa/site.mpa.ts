@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, type Locator, type Page, test } from "@playwright/test"
 
 // The public website is plain links: a visitor needs no script to get through it.
 test.use({ javaScriptEnabled: false })
@@ -23,13 +23,23 @@ test("a visitor without JavaScript goes from the home page to pricing and reads 
   await expect(page.locator("main a[href*='sign-up'], main a[href*='/docs/deploy']")).toHaveCount(0)
 })
 
-test("a visitor without JavaScript follows Watch how it works to the video's poster, a player with both files and its name", async ({ page }) => {
+/** Waits until the top edge of `target` sits at or below the bottom of the page's header. */
+async function expectBelowHeader(page: Page, target: Locator): Promise<void> {
+  const header = (await page.getByRole("banner").boundingBox())!
+  await expect.poll(async () => (await target.boundingBox())!.y).toBeGreaterThanOrEqual(
+    header.y + header.height,
+  )
+}
+
+test("a visitor without JavaScript follows Watch how it works to the video's poster, a player with both files and its name, clear of the sticky header", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
   const video = page.locator("[data-e2e=home-video]")
 
   await page.locator("[data-e2e=home-watch]").click()
   await expect(page).toHaveURL(/#watch$/)
   await expect(video).toBeInViewport()
+  await expectBelowHeader(page, video)
   await expect(video).toHaveAttribute("aria-label", /^Ringmaster at work, a video of \d+ seconds/)
   await expect(video).toHaveAttribute("preload", "none")
   await expect(video.locator("source")).toHaveCount(2)
@@ -45,6 +55,36 @@ test("a visitor without JavaScript follows Watch how it works to the video's pos
   }
   // Nothing played or loaded the clip before a press.
   expect(await video.evaluate((v: HTMLVideoElement) => v.paused && v.readyState === 0)).toBe(true)
+})
+
+test.describe("with JavaScript", () => {
+  test.use({ javaScriptEnabled: true, viewport: { width: 1440, height: 900 } })
+
+  test("at 1440 px a press on Watch how it works plays the video, its top edge below the sticky header", async ({ page }) => {
+    await page.goto("/")
+    // The header's language menu is an island too: its button says whether it is open once awake.
+    await expect(page.locator("[data-e2e=language-menu]").first()).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    )
+    const video = page.locator("[data-e2e=home-video]")
+
+    await page.locator("[data-e2e=home-watch]").click()
+
+    await expect(page).toHaveURL(/#watch$/)
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused)).toBe(true)
+    await expect(video).toBeFocused()
+    await expectBelowHeader(page, video)
+  })
+
+  test("at 1440 px the four number tiles show their values on one line", async ({ page }) => {
+    await page.goto("/")
+    const values = page.locator("[data-e2e=home-numbers] dd")
+    await expect(values).toHaveCount(4)
+
+    const tops = await values.evaluateAll((all) => all.map((dd) => dd.getBoundingClientRect().top))
+    expect(new Set(tops).size, `the values' tops: ${tops.join(", ")}`).toBe(1)
+  })
 })
 
 test("robots.txt points crawlers at the sitemaps, and the video sitemap lists the home page's video", async ({ request, baseURL }) => {

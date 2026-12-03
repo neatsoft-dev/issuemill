@@ -1189,7 +1189,7 @@ export default {
   "Home.numbersCost": "マージされたプルリクエスト 1 件あたりの費用の中央値（API 料金換算）",
   "Home.numbersCostNote": "実際の支払いはサブスクリプションです。",
   "Home.numbersOutcomes":
-    "止まって私に質問した実行：{waiting} 回。実行の外にある原因でブロックされた実行：{blocked} 回。失敗した実行：{failed} 回。",
+    "止まって私に質問した実行：{waiting} 回。実行の外にある原因でブロックされた実行：{blocked} 回。失敗した実行：{failed} 回。ベンチマークではありません。",
   "Home.whoTitle": "運用する人",
   "Home.whoLead":
     "Anton Shubin です。シニアのフルスタックエンジニアで、テックリードを務めています。コードがどう書かれたものでも、結果には私が責任を持ちます。",
@@ -1198,6 +1198,7 @@ export default {
   "Home.smartlite":
     "単独で開発。シンガポールの Gardens by the Bay にある約 200 本の街灯をリアルタイムで制御。",
   "Home.review": "Upwork のレビュー、{client}",
+  "Home.reviewQuote": "「<quote>{quote}</quote>」",
   "Home.offersTitle": "ご依頼の方法",
   "Home.setupName": "お客様のサーバーへの導入",
   "Home.setupPrice": "{price}（1 回のみ）",
@@ -1231,7 +1232,7 @@ export default {
     "お客様のものです。コードはお客様自身の GitHub アカウントに書き込まれ、そこに残ります。",
   "Home.faq4Question": "やめたらどうなりますか？",
   "Home.faq4Answer":
-    "すべてそのまま動き続け、お客様のものとして残ります。コードも、サーバーも、無料で動かせるソフトウェアもです。",
+    "すべてそのまま動き続け、お客様のものとして残ります。コードも、サーバーも、ソースコードの公開後は無料で動かせるソフトウェアもです。",
   "Home.faq5Question": "お一人で対応されていますよね。連絡が取れなくなったら？",
   "Home.faq5Answer":
     "エージェントは推測せずに止まって待ち、1 日の上限を超えて動くことはありません。コードとサーバーはお客様のものなので、別のエンジニアが引き継げます。",
@@ -1259,7 +1260,7 @@ export default {
   "ContactPage.submit": "送信する",
   "ContactPage.honeypot": "この欄は空欄のままにしてください",
   "ContactPage.privacy":
-    "メッセージはお返事のために12か月間保管し、その後削除します。読むのは私だけです。",
+    "メッセージはお返事のために12か月間保管し、その後削除します。メールサービス経由で私に届き、ほかの誰にも渡りません。",
   "ContactPage.privacyLink": "プライバシーポリシー",
   "ContactPage.company": "NeatSoft PTE LTD（シンガポール）",
   "ContactPage.errorName": "お名前を入力してください。",

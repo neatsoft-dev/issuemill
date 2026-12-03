@@ -1227,7 +1227,7 @@ export default {
   "Home.numbersCost": "coût médian d’une pull request fusionnée, au tarif de l’API",
   "Home.numbersCostNote": "J’ai payé des abonnements à la place.",
   "Home.numbersOutcomes":
-    "Arrêtées pour me poser une question : {waiting}. Bloquées par un élément extérieur : {blocked}. Échouées : {failed}.",
+    "Arrêtées pour me poser une question : {waiting}. Bloquées par un élément extérieur : {blocked}. Échouées : {failed}. Ce n’est pas un benchmark.",
   "Home.whoTitle": "Qui le pilote",
   "Home.whoLead":
     "Je suis Anton Shubin, ingénieur full-stack senior et tech lead. Quelle que soit la façon dont le code a été écrit, je réponds du résultat.",
@@ -1238,6 +1238,7 @@ export default {
   "Home.smartlite":
     "Réalisé seul. Pilotage en temps réel d’environ 200 lampadaires à Gardens by the Bay, Singapour.",
   "Home.review": "Avis Upwork, {client}",
+  "Home.reviewQuote": "« <quote>{quote}</quote> »",
   "Home.offersTitle": "Travailler avec moi",
   "Home.setupName": "Installation sur votre serveur",
   "Home.setupPrice": "{price}, paiement unique",
@@ -1270,7 +1271,7 @@ export default {
   "Home.faq3Answer": "À vous. Il est écrit dans votre propre compte GitHub et y reste.",
   "Home.faq4Question": "Que se passe-t-il si j’arrête ?",
   "Home.faq4Answer":
-    "Tout continue de tourner et reste à vous : le code, le serveur et le logiciel, que vous pouvez utiliser gratuitement.",
+    "Tout continue de tourner et reste à vous : le code, le serveur et le logiciel, que vous pourrez utiliser gratuitement dès l’ouverture du code source.",
   "Home.faq5Question": "Vous travaillez seul. Et si vous n’êtes pas disponible ?",
   "Home.faq5Answer":
     "Les agents s’arrêtent et attendent au lieu de deviner, et rien ne dépasse votre limite quotidienne. Votre code et votre serveur restent à vous : un autre ingénieur peut prendre le relais.",
@@ -1298,7 +1299,7 @@ export default {
   "ContactPage.submit": "Envoyer le message",
   "ContactPage.honeypot": "Laissez ce champ vide",
   "ContactPage.privacy":
-    "Je conserve votre message 12 mois pour y répondre, puis je le supprime. Je suis le seul à le lire.",
+    "Je conserve votre message 12 mois pour y répondre, puis je le supprime. Il me parvient par mon fournisseur d’e-mail et ne va à personne d’autre.",
   "ContactPage.privacyLink": "Politique de confidentialité",
   "ContactPage.company": "NeatSoft PTE LTD, Singapour",
   "ContactPage.errorName": "Saisissez votre nom.",
