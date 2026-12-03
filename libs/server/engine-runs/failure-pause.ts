@@ -29,6 +29,22 @@ export function failurePauseReason(lastId: string): string {
 }
 
 /**
+ * Whether `reason` is a pause the engine set itself ({@link failurePauseReason}), told apart from
+ * the owner's by its text. Such a pause still lets merge on green merge (docs/engine-pause.md).
+ */
+export function isFailurePause(reason: string | null): boolean {
+  return reason?.startsWith(failurePauseReason(``)) ?? false
+}
+
+/**
+ * Whether a pass paused for `reason` merges nothing: any pause but the engine's own failure pause.
+ * The gate sweep and merge on green both ask this, so the two never disagree.
+ */
+export function pauseStopsMerges(reason: string | null): boolean {
+  return reason !== null && !isFailurePause(reason)
+}
+
+/**
  * The urgent push that says the engine paused itself: the reason, both runs and how to resume.
  * `runs` is newest first.
  */

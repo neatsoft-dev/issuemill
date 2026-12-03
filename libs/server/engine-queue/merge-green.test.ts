@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { DELIVERY_PULL_JQ, ghCli, type MainCommit, WOODPECKER_HOOKS_JQ } from "./github.ts"
 import { gatePassedHead } from "./gate-sweep.ts"
@@ -44,6 +45,7 @@ const PR = `spy4x/rostok#5`
 const REPO = `spy4x/rostok`
 const NEXT = `spy4x/ringmaster#7`
 const GREEN_MAIN: MainCommit[] = [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }]
+const FAILURE_PAUSE = failurePauseReason(`0195f0a0-0000-7000-8000-000000000002`)
 
 /** A merge of main that answers `answer` and records every PR it was asked to merge. */
 function fakeMergeMain(answer: MainMerge = { kind: MainMerged.Pushed, head: OTHER, lock: false }) {
@@ -89,6 +91,7 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   redFix: null,
   live: true,
   builtFor: null,
+  failurePause: null,
   ...over,
 })
 
@@ -241,13 +244,20 @@ const LIVE = new Set([`rostok`])
 
 Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, () => {
   expect(mergeCandidates([found], inputs(), new Set([`pursekin`]), [])).toEqual([
-    { ...found, fixesRedMain: false, redFix: null, live: false, builtFor: null },
+    {
+      ...found,
+      fixesRedMain: false,
+      redFix: null,
+      live: false,
+      builtFor: null,
+      failurePause: null,
+    },
   ])
 })
 
 Deno.test(`a PR of a live project is handed over`, () => {
   expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([
-    { ...found, fixesRedMain: false, redFix: null, live: true, builtFor: null },
+    { ...found, fixesRedMain: false, redFix: null, live: true, builtFor: null, failurePause: null },
   ])
 })
 
@@ -280,8 +290,22 @@ Deno.test(`a PR is built for the queue item whose stored merge entries name it`,
   expect(mergeCandidates([found], inputs(), LIVE, [], items.slice(0, 2))[0].builtFor).toBeNull()
 })
 
-Deno.test(`a paused pass hands over no PR`, () => {
+Deno.test(`a pass the owner paused hands over no PR`, () => {
   expect(mergeCandidates([found], inputs({ paused: `owner away` }), LIVE, [])).toEqual([])
+})
+
+Deno.test(`a pass the engine paused after failed lead runs hands over its PRs, marked`, () => {
+  const paused = inputs({ paused: FAILURE_PAUSE })
+  expect(mergeCandidates([found], paused, LIVE, [])).toEqual([
+    {
+      ...found,
+      fixesRedMain: false,
+      redFix: null,
+      live: true,
+      builtFor: null,
+      failurePause: FAILURE_PAUSE,
+    },
+  ])
 })
 
 Deno.test(`a shadow PR says whether its item is the fix issue of the mirrored red main`, () => {
@@ -1140,6 +1164,53 @@ Deno.test(`a red PR waits, unrecorded, while the engine is paused`, async () => 
   expect(heads.rows.size).toBe(0)
   expect(log).toEqual([
     `merge-green: ${PR} held: no room for a lead run: paused: owner`,
+  ])
+})
+
+// The engine's own failure pause (docs/engine-pause.md, "The engine pauses itself").
+
+/** The fakes of a pass the engine paused itself, its room stopped as the tick stops it. */
+const failurePaused = (over: Partial<Fakes> = {}): Fakes => ({
+  gh: fakeGh(),
+  ci: fakeCi(),
+  heads: fakeRedHeads(),
+  leads: fakeLeads(),
+  room: roomOf(9, { stop: stopReason(inputs({ paused: FAILURE_PAUSE })) }),
+  ...over,
+})
+
+Deno.test(`a green PR merges while the engine is paused after failed lead runs`, async () => {
+  const pr = candidate({ failurePause: FAILURE_PAUSE })
+  const { leads, log, writes } = await run([pr], undefined, undefined, failurePaused())
+  expect(writes).toEqual([mergeOf()])
+  expect(leads.started).toEqual([])
+  expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
+})
+
+Deno.test(`a red PR is neither restarted nor given a lead run during a failure pause`, async () => {
+  const pr = candidate({ failurePause: FAILURE_PAUSE })
+  const { ci, heads, leads, log } = await run(
+    [pr],
+    redOn([`error: ECONNRESET`]),
+    undefined,
+    failurePaused(),
+  )
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
+  ])
+})
+
+Deno.test(`a conflicting PR gets no merge of main during a failure pause`, async () => {
+  const pr = candidate({ failurePause: FAILURE_PAUSE })
+  const fakes = failurePaused({ merges: fakeMergeMain() })
+  const { leads, log, merges } = await run([pr], conflicting(), undefined, fakes)
+  expect(merges.calls).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
   ])
 })
 

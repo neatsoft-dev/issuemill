@@ -13,6 +13,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { OWNER, saysGateFailed } from "@server/engine-waiting/classify.ts"
 import type { GateView, GitHub } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
@@ -118,7 +119,8 @@ export async function findGatePassed(github: GitHub): Promise<SweepFound> {
 
 /**
  * The GitHub half, as of `now`, outside any transaction: skipped while the pass is paused (the own
- * pause with a live project, else the old engine's) or when the last sweep started under
+ * pause with a live project, else the old engine's), unless the engine paused itself after failed
+ * lead runs ({@link pauseStopsMerges}), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
  * Never throws: a database failure is a line too.
@@ -128,7 +130,7 @@ export async function sweepGates(
   now: Date,
 ): Promise<SweepFound> {
   try {
-    if (await readPassPause(deps.sql)) return { found: [], lines: [] }
+    if (pauseStopsMerges(await readPassPause(deps.sql))) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
     const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
       ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at

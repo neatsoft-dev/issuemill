@@ -98,7 +98,10 @@ pass; what it did is the output's `waiting`.
 
 Then, also outside the transaction, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
-pause with a live project, else by the old engine's). It
+pause with a live project, else by the old engine's). The one exception is the pause the engine
+sets itself after two failed lead runs
+([engine-pause.md](engine-pause.md#the-engine-pauses-itself)): the sweep still runs then, so merge
+on green can merge. It
 stores the sweep's time first, so an overlapping tick reads nothing, then lists every open PR the
 owner opened in an owner repository (`gh search prs`, at most 100) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
@@ -558,7 +561,12 @@ failure there is one log line and the pass goes on.
 After its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
 (`merge-green.ts`). Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
 happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
-no running run holds its item, and the pass did not just decide to start a run on that item. A PR
+no running run holds its item, and the pass did not just decide to start a run on that item. The
+engine's own failure pause is the exception to "not paused": a merge costs no budget, so a
+gate-passed PR still drops `[WIP]` and merges then. Anything that starts work stays held: a red PR
+gets no restart and no lead run, and a conflicting PR gets no merge of main. Its line says
+`held: the engine paused itself, so it starts no work: <reason>`. A stuck PR finds no room for a
+lead run, since the pause stops the pass. A pause the owner sets still stops every merge. A PR
 of a project in shadow mode is read and judged like any other, but writes nothing: its line says
 what would happen (`would merge`, `would restart`, `would start a lead run`, `would merge main`).
 

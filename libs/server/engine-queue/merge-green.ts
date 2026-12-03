@@ -13,6 +13,7 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
+import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { OWNER } from "@server/engine-waiting/classify.ts"
 import { type CiPipelines, judgeRed, quote, RedKind } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
@@ -112,10 +113,17 @@ export interface MergeCandidate extends GatePassed {
    * for, or `null` when no item names it. Only this issue may be closed as narrowed (`narrowed.ts`).
    */
   builtFor: string | null
+  /**
+   * The engine's own failure pause in force (`failure-pause.ts`), or `null`. While it holds, the PR
+   * may still drop `[WIP]` and merge, but nothing that starts work runs: no pipeline restart, no
+   * merge of its base branch and no lead run.
+   */
+  failurePause: string | null
 }
 
 /**
- * The PRs of `found` this pass may judge: none while paused, and only those whose item no running
+ * The PRs of `found` this pass may judge: none while paused by any pause but the engine's own
+ * failure pause ({@link pauseStopsMerges}), and only those whose item no running
  * run holds and no run is about to hold, which a `start` or `continue` decision of this pass says.
  * Only those of a project off shadow mode are `live`. `items` are the queue's rows, read for
  * {@link MergeCandidate.builtFor}. The red main of a live PR's repository is the engine's own
@@ -129,7 +137,7 @@ export function mergeCandidates(
   items: Iterable<Pick<QueueItem, `issue` | `merges`>> = [],
   own: readonly RedMain[] = [],
 ): MergeCandidate[] {
-  if (inputs.paused) return []
+  if (pauseStopsMerges(inputs.paused)) return []
   const starting = new Set(
     decisions.filter(({ kind }) => kind === DecisionKind.Start || kind === DecisionKind.Continue)
       .map(({ issue }) => issue),
@@ -150,6 +158,7 @@ export function mergeCandidates(
         redFix,
         live: isLive,
         builtFor: builtFor(pr.pr),
+        failurePause: inputs.paused,
       }
     })
 }
@@ -616,7 +625,9 @@ async function holdChecks(pr: MergeCandidate, why: string, line: string, deps: M
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
  * ({@link issuesHold}), and merged at its head even when that lacks main's newest commits. A live head its checks hold past {@link MAX_PENDING_MS}, counted from the
  * first sweep that saw them hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times
- * ({@link mergeRefused}), goes to {@link settleStuck}; any other failed merge only holds it. A shadow PR only says what it would do. A failure throws, for
+ * ({@link mergeRefused}), goes to {@link settleStuck}; any other failed merge only holds it. During
+ * the engine's failure pause ({@link MergeCandidate.failurePause}) a red or conflicting PR is only
+ * held, and a stuck one finds no room for a lead run. A shadow PR only says what it would do. A failure throws, for
  * {@link mergeGreen} to log.
  */
 async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
@@ -632,6 +643,11 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
     return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps)}`]
+  }
+  // A restart or a merge of main is new work, which the failure pause holds; a merge is not.
+  const starts = decided.act === MergeAct.Red || decided.act === MergeAct.MergeMain
+  if (starts && pr.failurePause) {
+    return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
   }
   if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
   if (decided.act === MergeAct.MergeMain) {

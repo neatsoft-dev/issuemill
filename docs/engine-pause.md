@@ -78,6 +78,14 @@ so this one replaces it. `finish` checks this after every run it closes, and so 
 whose unit died; a check that fails leaves the run closed and records an error event (or a log
 line). A pass with a live project then stops with `paused: <reason>` as its decision.
 
+What this pause still does: merge on green keeps merging gate-passed PRs whose checks are green,
+and drops `[WIP]` from their titles first, because a merge spends no budget. Everything that starts
+work waits until you resume: lead runs, pipeline restarts, merges of main into a branch and the
+red-main step
+([engine-queue.md](engine-queue.md#merge-on-green)). The engine tells its own pause from yours by
+the reason text (`isFailurePause` in `libs/server/engine-runs/failure-pause.ts`). Any pause you set
+stops merges too.
+
 ## Who reads it
 
 A pass with a live project obeys this pause and ignores the mirrored one
