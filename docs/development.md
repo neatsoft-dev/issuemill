@@ -115,9 +115,13 @@ a file.
 
 `deno task hooks:install` sets `core.hooksPath`, which git keeps in the config every worktree
 shares, so run it once. Before each push the hook runs `deno install --frozen`, as CI does, and
-then `deno task check` in CI's locale (`en_US.UTF-8`) on the working tree, not on the pushed
-commit, in a `heavy.sh` slot when the machine has one (above). It refuses the push when either
-fails, so a stale `deno.lock` stops here instead of in CI. A push that changes only internal Markdown runs `deno task fmt:check` instead: root `*.md`, any
+then each task `check:all` depends on, one after another, in CI's locale (`en_US.UTF-8`) on the
+working tree, not on the pushed commit, all in one `heavy.sh` slot when the machine has one
+(above). It refuses the push when any fails, so a stale `deno.lock` stops here instead of in CI,
+and ends its output with the red tasks and their failure lines, such as a failed test's name.
+`deno task check:all` runs those tasks in parallel and stops the rest when one fails, so its
+output may name no failure. A push that changes only internal Markdown runs `deno task fmt:check`
+instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in
 `.woodpecker/ci.yml`. Other Markdown, such as a blog post, counts as code because tests or the
 engine read it. `deno fmt` leaves out `docs/`, `infra/` and `media/demo/`, so the format check does

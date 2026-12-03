@@ -3,26 +3,55 @@
  * `.githooks/pre-push` in a git repository of its own, pushing to a bare remote in a temp folder.
  * A fake `deno` first on PATH records each call and exits with the status the push asks for; its
  * `install` exits with the status of `FAKE_DENO_INSTALL_STATUS`, 0 unless the lockfile is stale.
+ * With `FAKE_DENO_RED` set, only that task fails instead, printing `FAKE_DENO_RED_OUTPUT`, on
+ * stderr for `lint:check` and on stdout for the others. The repository holds the real
+ * `infra/scripts/heavy.sh`, pointed at a fake limiter that counts its slots.
  */
 import { expect } from "@std/expect"
+import { parse } from "@std/jsonc"
 
 const HOOK = new URL(`../.githooks/pre-push`, import.meta.url)
+const HEAVY = new URL(`../infra/scripts/heavy.sh`, import.meta.url)
 
-// Never calls the real deno; the depth variable stops it from running itself.
+// Never calls the real deno; the depth variable stops it from running itself. SLOT says whether
+// the call ran inside the fake limiter's slot.
 const FAKE_DENO = `#!/bin/sh
 [ -n "$FAKE_DENO_DEPTH" ] && exit 99
 export FAKE_DENO_DEPTH=1
-printf '%s LANG=%s LC_ALL=%s GIT_DIR=%s\\n' "$*" "$LANG" "$LC_ALL" "$GIT_DIR" >> "$FAKE_DENO_LOG"
+printf '%s LANG=%s LC_ALL=%s GIT_DIR=%s SLOT=%s\\n' "$*" "$LANG" "$LC_ALL" "$GIT_DIR" \\
+  "$FAKE_HEAVY_SLOT" >> "$FAKE_DENO_LOG"
 [ "$1" = install ] && exit "$FAKE_DENO_INSTALL_STATUS"
 [ -n "$FAKE_DENO_EDIT" ] && echo edited >> "$FAKE_DENO_EDIT"
 # As a test making a scratch repository does: with the hook's GIT_DIR it hits the pushing one.
 git init -q "$FAKE_DENO_SCRATCH" || exit 98
+if [ -n "$FAKE_DENO_RED" ]; then
+  [ "$2" = "$FAKE_DENO_RED" ] || exit 0
+  # deno lint reports on stderr.
+  if [ "$2" = lint:check ]; then printf '%s\\n' "$FAKE_DENO_RED_OUTPUT" >&2
+  else printf '%s\\n' "$FAKE_DENO_RED_OUTPUT"; fi
+  exit 1
+fi
 exit "$FAKE_DENO_STATUS"
 `
 
-const FULL_CHECK = `task check LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR=`
-const FORMAT_CHECK = `task fmt:check LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR=`
-const FROZEN_INSTALL = `install --frozen LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR=`
+// The limiter heavy.sh runs when HEAVY_SH names it: logs one line per slot.
+const FAKE_HEAVY = `#!/bin/sh
+echo slot >> "$FAKE_HEAVY_LOG"
+export FAKE_HEAVY_SLOT=1
+exec "$@"
+`
+
+const call = (task: string, slot = ``) =>
+  `task ${task} LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR= SLOT=${slot}`
+const config = parse(await Deno.readTextFile(new URL(`../deno.jsonc`, import.meta.url))) as {
+  tasks: { [`check:all`]: { dependencies: string[] } }
+}
+/** Every task `check:all` depends on in deno.jsonc, in its order. */
+const PARTS = config.tasks[`check:all`].dependencies
+/** The full check's calls: each part, in one heavy.sh slot. */
+const FULL_CHECK = PARTS.map((task) => call(task, `1`))
+const FORMAT_CHECK = call(`fmt:check`)
+const FROZEN_INSTALL = `install --frozen LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR= SLOT=`
 
 interface Repo {
   /** The work tree's path. */
@@ -43,6 +72,10 @@ interface Repo {
   installs(): Promise<string[]>
   /** Makes the fake `deno install --frozen` fail from now on, as a stale `deno.lock` does. */
   staleLock(): void
+  /** From now on only `deno task <task>` fails, printing `output`; the other tasks pass. */
+  red(task: string, output: string): void
+  /** How many heavy.sh slots the pushes took. */
+  slots(): Promise<number>
   /** The sha the bare remote holds for a branch, or `` when it has none. */
   remoteSha(branch: string): Promise<string>
 }
@@ -53,10 +86,14 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
   try {
     for (const sub of [`bin`, `hooks`, `work`]) await Deno.mkdir(`${dir}/${sub}`)
     await Deno.writeTextFile(`${dir}/bin/deno`, FAKE_DENO, { mode: 0o755 })
+    await Deno.writeTextFile(`${dir}/bin/heavy`, FAKE_HEAVY, { mode: 0o755 })
     await Deno.copyFile(HOOK, `${dir}/hooks/pre-push`)
     const log = `${dir}/deno.log`
     await Deno.writeTextFile(log, ``)
+    const heavyLog = `${dir}/heavy.log`
+    await Deno.writeTextFile(heavyLog, ``)
     let installStatus = 0
+    let red = { task: ``, output: `` }
 
     const run = async (cwd: string, args: string[], checkStatus = 0, editDuringCheck = ``) => {
       const { code, stdout, stderr } = await new Deno.Command(`git`, {
@@ -77,6 +114,10 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           FAKE_DENO_EDIT: editDuringCheck,
           FAKE_DENO_SCRATCH: `${dir}/scratch`,
           FAKE_DENO_INSTALL_STATUS: String(installStatus),
+          FAKE_DENO_RED: red.task,
+          FAKE_DENO_RED_OUTPUT: red.output,
+          HEAVY_SH: `${dir}/bin/heavy`,
+          FAKE_HEAVY_LOG: heavyLog,
         },
       }).output()
       const decoder = new TextDecoder()
@@ -93,7 +134,9 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     await must(dir, [`init`, `-q`, `--bare`, `remote.git`])
     await must(work, [`init`, `-q`, `-b`, `main`])
     await Deno.writeTextFile(`${work}/a.txt`, `one\n`)
-    await must(work, [`add`, `a.txt`])
+    await Deno.mkdir(`${work}/infra/scripts`, { recursive: true })
+    await Deno.copyFile(HEAVY, `${work}/infra/scripts/heavy.sh`)
+    await must(work, [`add`, `a.txt`, `infra`])
     await must(work, [`commit`, `-qm`, `one`])
     await must(work, [`remote`, `add`, `origin`, `${dir}/remote.git`])
     await must(work, [`push`, `-q`, `origin`, `main`])
@@ -108,6 +151,10 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
       staleLock: () => {
         installStatus = 1
       },
+      red: (task, output) => {
+        red = { task, output }
+      },
+      slots: async () => (await Deno.readTextFile(heavyLog)).split(`\n`).filter(Boolean).length,
       remoteSha: async (branch) =>
         (await must(`${dir}/remote.git`, [
           `for-each-ref`,
@@ -157,10 +204,76 @@ Deno.test(`a red check refuses the push and the branch never reaches the remote`
     await change(repo)
     const push = await repo.git([`push`, `origin`, `feature`], 1)
     expect(push.code).not.toBe(0)
-    expect(push.output).toContain(`Push refused: check is red. Run \`deno task check\``)
-    expect(await repo.calls()).toEqual([`task check LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR=`])
+    expect(push.output).toContain(
+      `Push refused: check is red in: ${FULL_CHECK.map((line) => line.split(` `)[1]).join(` `)}.`,
+    )
+    expect(await repo.calls()).toEqual(FULL_CHECK)
     expect(await repo.remoteSha(`feature`)).toBe(``)
   }))
+
+// `deno task check` runs its parts in parallel and kills the rest when one fails, so a refused
+// push could end in passing tests with no failure named (#747).
+Deno.test(`a failed unit test is named in the refusal, past passing tests that log errors`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    // Deno's CI=true output, coloured; every 10th passing test logs an `Error:` trace. One
+    // environment variable carries it, and Linux caps one at 128 KiB.
+    const name = `i18n: every English key is named somewhere in the code`
+    const at = `./tests/i18n.test.ts:10:6`
+    const passing = Array.from({ length: 1000 }, (_, i) => [
+      `./tests/a.test.ts => test ${i} ... \x1b[32mok\x1b[0m \x1b[90m(1ms)\x1b[0m`,
+      ...(i % 10 ? [] : [`Error: boom ${i}`, `    at file:///w/tests/a.test.ts:${i}:1`]),
+    ]).flat()
+    const failure = [
+      `./tests/i18n.test.ts => ${name} ... \x1b[31mFAILED\x1b[0m \x1b[90m(5ms)\x1b[0m`,
+      ` \x1b[1m\x1b[41mERRORS\x1b[0m `,
+      `${name} => ${at}`,
+      `\x1b[31merror\x1b[0m: AssertionError: a key is never named`,
+      ...Array.from({ length: 30 }, (_, i) => `    at file:///w/tests/i18n.test.ts:${i}:3`),
+      ` \x1b[1m\x1b[41mFAILURES\x1b[0m `,
+      `${name} => ${at}`,
+      `\x1b[31mFAILED\x1b[0m | 1000 passed | 1 failed (9s)`,
+      `\x1b[31merror\x1b[0m: Test failed`,
+      `Failed: deno test --parallel tests/i18n.test.ts`,
+      `test: FAILED | 1000 passed (0 steps) | 1 failed | 1 of 38 groups failed | 183s`,
+    ]
+    repo.red(`test`, [...passing, ...failure].join(`\n`))
+    const push = await repo.git([`push`, `origin`, `feature`], 0)
+    expect(push.code).not.toBe(0)
+    const refusal = push.output.slice(push.output.indexOf(`Push refused`))
+    expect(refusal).toContain(`Push refused: check is red in: test.`)
+    expect(refusal).toContain(`${name} ... FAILED`)
+    expect(refusal).toContain(`${name} => ${at}`)
+    expect(refusal).toContain(`Failed: deno test --parallel tests/i18n.test.ts`)
+    expect(refusal).not.toMatch(/=> test \d/)
+    expect(refusal).not.toContain(`Error: boom`)
+    expect(refusal).not.toContain(`\x1b`)
+    expect(await repo.calls()).toEqual(FULL_CHECK)
+    expect(await repo.remoteSha(`feature`)).toBe(``)
+  }))
+
+for (
+  const [task, output, shown] of [
+    // On stderr, as deno lint prints it.
+    [`lint:check`, `error[no-unused-vars]: \`x\` is never used\n  --> /w/a.ts:1:7`, `/w/a.ts:1:7`],
+    [`fmt:check`, `from /w/a.ts:\n1 | -a\nerror: Found 1 not formatted file`, `not formatted`],
+    [`ts:check`, `TS2322 [ERROR]: Type mismatch\n    at /w/a.ts:2:3`, `/w/a.ts:2:3`],
+    // Prints no error line, so the refusal shows its last lines.
+    [`only:check`, `a focused test (.only) in a.test.ts`, `(.only) in a.test.ts`],
+  ]
+) {
+  Deno.test(`a red ${task} alone is named after the refusal with what it printed`, () =>
+    withRepo(async (repo) => {
+      await change(repo)
+      repo.red(task, output)
+      const push = await repo.git([`push`, `origin`, `feature`], 0)
+      expect(push.code).not.toBe(0)
+      const refusal = push.output.slice(push.output.indexOf(`Push refused`))
+      expect(refusal).toContain(`Push refused: check is red in: ${task}.`)
+      expect(refusal).toContain(shown)
+      expect(await repo.remoteSha(`feature`)).toBe(``)
+    }))
+}
 
 Deno.test(`a stale deno.lock refuses the push before the check runs`, () =>
   withRepo(async (repo) => {
@@ -197,17 +310,25 @@ Deno.test(`a green check lets the push through`, () =>
     const push = await repo.git([`push`, `origin`, `feature`], 0)
     expect(push.code).toBe(0)
     expect(push.output).not.toContain(`Push refused`)
-    expect(await repo.calls()).toHaveLength(1)
+    expect(await repo.calls()).toEqual(FULL_CHECK)
     expect(await repo.remoteSha(`feature`)).toBe(
       (await repo.git([`rev-parse`, `HEAD`])).output.trim(),
     )
+  }))
+
+Deno.test(`the full check's parts all run in one heavy.sh slot`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    await repo.git([`push`, `origin`, `feature`], 0)
+    expect(await repo.slots()).toBe(1)
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`the check runs in CI's locale, en_US.UTF-8`, () =>
   withRepo(async (repo) => {
     await change(repo)
     await repo.git([`push`, `origin`, `feature`], 0)
-    expect(await repo.calls()).toEqual([`task check LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR=`])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 // Git sets GIT_DIR for a hook run from a linked worktree, the way agents push. Left set, a test
@@ -220,7 +341,7 @@ Deno.test(`a push from a linked worktree runs the check without git's GIT_DIR`, 
     await repo.git([`commit`, `-qam`, `two`], 0, linked)
     const push = await repo.git([`push`, `origin`, `feature`], 0, linked)
     expect(push.code).toBe(0)
-    expect(await repo.calls()).toEqual([`task check LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR=`])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 /** Asserts the check's `git init` left the pushing repository a work tree with a clean index. */
@@ -247,7 +368,7 @@ Deno.test(`deleting a branch skips the check`, () =>
     await repo.git([`push`, `origin`, `feature`], 0)
     const push = await repo.git([`push`, `origin`, `--delete`, `feature`], 1)
     expect(push.code).toBe(0)
-    expect(await repo.calls()).toHaveLength(1)
+    expect(await repo.calls()).toEqual(FULL_CHECK)
     expect(await repo.remoteSha(`feature`)).toBe(``)
   }))
 
@@ -267,7 +388,7 @@ Deno.test(`without origin/main the check runs, even for a branch with no change`
     await repo.git([`commit`, `-q`, `--allow-empty`, `-m`, `claim`])
     const push = await repo.git([`push`, `origin`, `claim`], 1)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toHaveLength(1)
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`root Markdown alone runs the format check and lets the push through`, () =>
@@ -303,31 +424,31 @@ Deno.test(`a red format check refuses the push and the branch never reaches the 
 Deno.test(`a blog post runs the full check, because tests parse it`, () =>
   withRepo(async (repo) => {
     await pushFiles(repo, [`libs/server/blog/seed-posts/x.md`])
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`a Lighthouse fixture post runs the full check, because tests parse it`, () =>
   withRepo(async (repo) => {
     await pushFiles(repo, [`apps/mpa/lighthouse/posts/a.md`])
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`the lead brief runs the full check, because the engine loads it at run time`, () =>
   withRepo(async (repo) => {
     await pushFiles(repo, [`libs/server/engine-queue/lead-brief.md`])
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`Markdown deeper inside i18n runs the full check`, () =>
   withRepo(async (repo) => {
     await pushFiles(repo, [`i18n/deep/x.md`])
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`Markdown together with a code file runs the full check`, () =>
   withRepo(async (repo) => {
     await pushFiles(repo, [`NOTES.md`, `code.ts`])
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`renaming a code file to Markdown runs the full check`, () =>
@@ -336,7 +457,7 @@ Deno.test(`renaming a code file to Markdown runs the full check`, () =>
     await repo.git([`mv`, `a.txt`, `a.md`])
     await repo.git([`commit`, `-qm`, `rename`])
     await repo.git([`push`, `origin`, `feature`], 0)
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`a branch with no history shared with origin/main runs the full check`, () =>
@@ -344,7 +465,9 @@ Deno.test(`a branch with no history shared with origin/main runs the full check`
     await repo.git([`switch`, `-q`, `--orphan`, `lonely`])
     await commitFiles(repo, [`NOTES.md`])
     await repo.git([`push`, `origin`, `lonely`], 0)
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    // Its tree has no infra/scripts/heavy.sh, so the parts run without a slot.
+    expect(await repo.calls()).toEqual(PARTS.map((task) => call(task)))
+    expect(await repo.slots()).toBe(0)
   }))
 
 // Three refs, so the code ref is neither the first nor the last the hook reads.
@@ -357,7 +480,7 @@ Deno.test(`a push of docs and code refs runs the full check once`, () =>
     await commitFiles(repo, [`code.ts`])
     const push = await repo.git([`push`, `origin`, `a-docs`, `b-code`, `c-docs`], 0)
     expect(push.code).toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`a tree that passed the full check runs nothing when pushed on another branch`, () =>
@@ -365,7 +488,7 @@ Deno.test(`a tree that passed the full check runs nothing when pushed on another
     await pushFiles(repo, [`code.ts`])
     const push = await pushSameTree(repo)
     expect(push.code).toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`a tree that passed in a linked worktree runs nothing from the main checkout`, () =>
@@ -378,7 +501,7 @@ Deno.test(`a tree that passed in a linked worktree runs nothing from the main ch
     await repo.git([`branch`, `again`, `feature`])
     const push = await repo.git([`push`, `origin`, `again`], 1)
     expect(push.code).toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`a red full check records nothing, so the next push of that tree checks again`, () =>
@@ -387,7 +510,7 @@ Deno.test(`a red full check records nothing, so the next push of that tree check
     await repo.git([`push`, `origin`, `feature`], 1)
     const push = await repo.git([`push`, `origin`, `feature`], 1)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`a modified tracked file records nothing`, () =>
@@ -397,7 +520,7 @@ Deno.test(`a modified tracked file records nothing`, () =>
     await repo.git([`push`, `origin`, `feature`], 0)
     const push = await pushSameTree(repo)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`an untracked file records nothing`, () =>
@@ -407,7 +530,7 @@ Deno.test(`an untracked file records nothing`, () =>
     await repo.git([`push`, `origin`, `feature`], 0)
     const push = await pushSameTree(repo)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`an untracked file hidden by status.showUntrackedFiles records nothing`, () =>
@@ -418,7 +541,7 @@ Deno.test(`an untracked file hidden by status.showUntrackedFiles records nothing
     await repo.git([`push`, `origin`, `feature`], 0)
     const push = await pushSameTree(repo)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`a file edited while the check runs records nothing`, () =>
@@ -428,7 +551,7 @@ Deno.test(`a file edited while the check runs records nothing`, () =>
     await repo.git([`checkout`, `-q`, `--`, `a.txt`])
     const push = await pushSameTree(repo)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`a green format check records nothing, so the same tree is format-checked again`, () =>
@@ -448,7 +571,7 @@ Deno.test(`pushing a branch that is not checked out records only the checked-out
     await repo.git([`branch`, `again`, `feature`])
     const push = await repo.git([`push`, `origin`, `again`], 1)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`a pushed blob, which has no tree, still runs the full check`, () =>
@@ -457,7 +580,7 @@ Deno.test(`a pushed blob, which has no tree, still runs the full check`, () =>
     const blob = (await repo.git([`rev-parse`, `HEAD:a.txt`])).output.trim()
     const push = await repo.git([`push`, `origin`, `${blob}:refs/tags/blob`], 1)
     expect(push.code).not.toBe(0)
-    expect(await repo.calls()).toEqual([FULL_CHECK, FULL_CHECK])
+    expect(await repo.calls()).toEqual([...FULL_CHECK, ...FULL_CHECK])
   }))
 
 Deno.test(`a green full check deletes markers older than 14 days and keeps newer ones`, () =>
