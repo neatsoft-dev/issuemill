@@ -29,7 +29,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 
 | Video | Page | Kind | Source | Screens it shows | Issue |
 | --- | --- | --- | --- | --- | --- |
-| One issue from queue to merge | `/` | Screen demo | `media/demo/recipe/` | Now, Priorities, a run, its reviewer verdict, a digest, Limits | [#653](https://github.com/spy4x/ringmaster/issues/653) |
+| One issue from queue to merge | `/` | Screen demo | `media/demo/recipe/` (`deno task demo-video`) | Now, Priorities, one run's page as it works, is reviewed and merges, the morning digest, Limits | [#653](https://github.com/spy4x/ringmaster/issues/653) |
 | The loop in four steps | `/how-it-works` | Screen demo | its recipe, once made | Priorities, Now, Needs you, a run, a digest | [#654](https://github.com/spy4x/ringmaster/issues/654) |
 | Code picks the next issue | `/how-it-works/queue` | Screen demo | its recipe, once made | Priorities, Now | [#656](https://github.com/spy4x/ringmaster/issues/656) |
 | The reviewer, and merge on green | `/how-it-works/reviewer` | Screen demo | its recipe, once made | A run's report, reviewer verdicts, merge | [#657](https://github.com/spy4x/ringmaster/issues/657) |

@@ -1,19 +1,37 @@
 WEBVTT
 
-00:02.025 --> 00:05.725
-Today's budget, and how many issues merged per $100
+00:02.013 --> 00:06.448
+Now: one run is working on an issue, on its own
 
-00:05.725 --> 00:09.827
-The last 20 lead runs, newest first, with status and cost
+00:06.448 --> 00:10.958
+Today's spend so far, well under the daily limit
 
-00:09.827 --> 00:14.850
-Open a project: its runs, merged issues and spend
+00:10.958 --> 00:15.525
+Why this issue? Its project is first on your list
 
-00:14.850 --> 00:18.950
-A finished run's report: what it did and its pull request
+00:15.525 --> 00:20.030
+It is also today's focus, so its issues go first
 
-00:18.950 --> 00:23.879
-Back on the dashboard, one run is still going
+00:20.030 --> 00:25.028
+The run says what it is doing as it works
 
-00:23.879 --> 00:29.957
-Its page follows the lead live, with no reload
+00:25.028 --> 00:28.829
+Then it opens the change for review
+
+00:28.829 --> 00:33.196
+A separate reviewer checks it. Verdict: passed
+
+00:33.196 --> 00:37.003
+The change merges by itself
+
+00:37.003 --> 00:41.437
+Next morning, the digest: what merged overnight
+
+00:41.437 --> 00:45.877
+And what waits for you: two questions to answer
+
+00:45.877 --> 00:50.310
+The day's spend stayed inside the limit you set
+
+00:50.310 --> 00:54.090
+Nobody had to watch any of it
