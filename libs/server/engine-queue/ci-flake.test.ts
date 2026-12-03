@@ -124,16 +124,12 @@ const CANCELED = pipelineOf(
   `killed`,
 )
 
-Deno.test(`a canceled pipeline with no failed step is restarted without a log read`, async () => {
+Deno.test(`a canceled pipeline with no failed step is never restarted and reads no log`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, CANCELED)
-  expect(await judgeRed(ci, [URL])).toEqual({
-    kind: RedKind.Restart,
-    pipelines: [REF],
-    faults: [`canceled`],
-  })
+  expect(await judgeRed(ci, [URL])).toEqual({ kind: RedKind.Canceled })
   ci.pipelines.set(`3/41`, pipelineOf([[`lint`, `killed`, 7]], `canceled`))
-  expect((await judgeRed(ci, [URL])).kind).toBe(RedKind.Restart)
+  expect(await judgeRed(ci, [URL])).toEqual({ kind: RedKind.Canceled })
   expect(ci.logReads).toEqual([])
 })
 
@@ -148,7 +144,7 @@ Deno.test(`a killed pipeline with a failed step is judged as a failure`, async (
   expect((await judgeRed(ci, [URL])).kind).toBe(RedKind.Lead)
 })
 
-Deno.test(`a canceled pipeline next to a passing fault restarts both; next to a real failure, neither`, async () => {
+Deno.test(`a canceled pipeline next to a passing fault restarts only the failed one; next to a real failure, neither`, async () => {
   const ci = fakeCi()
   const other = pipelineUrl(42)
   ci.pipelines.set(`3/41`, CANCELED)
@@ -156,8 +152,8 @@ Deno.test(`a canceled pipeline next to a passing fault restarts both; next to a 
   ci.logs.set(`3/42/9`, [`error sending request for url`])
   expect(await judgeRed(ci, [URL, other])).toEqual({
     kind: RedKind.Restart,
-    pipelines: [{ id: `3`, number: `42` }, REF],
-    faults: [`network`, `canceled`],
+    pipelines: [{ id: `3`, number: `42` }],
+    faults: [`network`],
   })
   ci.logs.set(`3/42/9`, [`FAILURES`, `x => ./a.test.ts:1:1`])
   expect((await judgeRed(ci, [URL, other])).kind).toBe(RedKind.Lead)

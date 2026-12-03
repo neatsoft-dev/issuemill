@@ -16,7 +16,7 @@ import { type } from "arktype"
 import { type ConditionHost, PIPELINE_URL, pipelineAddress, tokenOf, woodpecker } from "./wakes.ts"
 
 /** The passing faults a restart can cure. */
-export type CiFault = `network` | `timeout` | `registry` | `lighthouse` | `canceled`
+export type CiFault = `network` | `timeout` | `registry` | `lighthouse`
 
 /** What one step's log shows. */
 export interface LogReading {
@@ -250,12 +250,18 @@ export enum RedKind {
   Restart = 1,
   /** Anything else: a lead run, for `reason`. */
   Lead,
+  /**
+   * Every red pipeline was canceled, by a person, an agent, a newer push or the server: nothing
+   * to restart, so the PR waits like one whose checks did not finish.
+   */
+  Canceled,
 }
 
 /** The call on one PR's red checks. */
 export type RedCall =
   | { kind: RedKind.Restart; pipelines: PipelineRef[]; faults: CiFault[] }
   | { kind: RedKind.Lead; reason: string }
+  | { kind: RedKind.Canceled }
 
 const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })
 
@@ -265,27 +271,25 @@ const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })
  * unreadable log all go to a lead run. So does a pipeline whose failed steps are all
  * {@link DETERMINISTIC}, without a log read, and any log that shows no passing fault, whose failing
  * tests the reason quotes. Only when every log ends on a passing fault is it a restart. A pipeline
- * that was canceled with no failed step ({@link canceledRun}) counts as a passing fault without a
- * log read.
+ * that was canceled with no failed step ({@link canceledRun}) is never restarted and needs no log
+ * read: someone stopped it on purpose, often a lead folding the PR into a merge train, and a
+ * restart would take a CI slot from work that ships. When every red pipeline was canceled, the
+ * call is {@link RedKind.Canceled}; beside failed ones, only the failed ones are judged.
  */
 export async function judgeRed(ci: CiPipelines, urls: readonly string[]): Promise<RedCall> {
   const reads: { ref: PipelineRef; steps: Step[] }[] = []
-  const stopped: PipelineRef[] = []
   for (const url of urls) {
     const ref = pipelineRef(url)
     if (!ref) return lead(`a red check is not a Woodpecker pipeline`)
     const pipeline = await ci.pipeline(ref)
     const where = pipelineAddress(url)
     if (!pipeline) return lead(`Woodpecker could not read ${where}`)
-    if (canceledRun(pipeline)) {
-      stopped.push(ref)
-      continue
-    }
+    if (canceledRun(pipeline)) continue
     const steps = redSteps(pipeline)
     if (steps.length === 0) return lead(`${where} lists no failed step`)
     reads.push({ ref, steps })
   }
-  if (reads.length === 0) return { kind: RedKind.Restart, pipelines: stopped, faults: [`canceled`] }
+  if (reads.length === 0) return { kind: RedKind.Canceled }
   const steps = reads.flatMap((read) => read.steps)
   const names = steps.map((step) => quote(step.name, MAX_STEP_NAME)).join(`, `)
   if (steps.every((step) => DETERMINISTIC.test(step.name))) {
@@ -306,8 +310,8 @@ export async function judgeRed(ci: CiPipelines, urls: readonly string[]): Promis
   if (passing) {
     return {
       kind: RedKind.Restart,
-      pipelines: [...reads.map(({ ref }) => ref), ...stopped],
-      faults: [...new Set([...faults, ...(stopped.length > 0 ? [`canceled` as const] : [])])],
+      pipelines: reads.map(({ ref }) => ref),
+      faults: [...new Set(faults)],
     }
   }
   const named = [...tests].slice(0, MAX_TESTS)

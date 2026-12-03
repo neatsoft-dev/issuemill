@@ -462,12 +462,17 @@ async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDep
  * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
  * failed one ({@link RedHeads}), when the room allows it ({@link LeadRoom}); else the head waits
- * for a later sweep, unrecorded. A shadow PR only says what would happen and records nothing, so
- * it cannot tell a restarted head from a new one.
+ * for a later sweep, unrecorded. A head whose every red pipeline was canceled is never restarted:
+ * it waits as one whose checks did not finish ({@link holdChecks}). A shadow PR only says what
+ * would happen and records nothing, so it cannot tell a restarted head from a new one.
  */
 async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): Promise<string> {
   const call = await judgeRed(deps.ci, urls)
   const head = pr.head.slice(0, 7)
+  if (call.kind === RedKind.Canceled) {
+    const why = `its red pipelines were canceled, so they are not restarted`
+    return await holdChecks(pr, why, `held: ${why}`, deps)
+  }
   let reason = call.kind === RedKind.Lead ? call.reason : ``
   if (call.kind === RedKind.Restart) {
     const what = `${call.pipelines.length} pipeline(s) on ${call.faults.join(`, `)}`
@@ -592,6 +597,20 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
 }
 
 /**
+ * What to do about `pr`, whose head's checks hold it for `why`: `line` until they have held it
+ * for over {@link MAX_PENDING_MS}, counted from the first sweep that saw them hold it, then
+ * {@link settleStuck}. A shadow PR keeps no clock and only answers `line`.
+ */
+async function holdChecks(pr: MergeCandidate, why: string, line: string, deps: MergeDeps) {
+  if (!pr.live) return line
+  const { since } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
+  if (deps.now().getTime() - since.getTime() <= MAX_PENDING_MS) return line
+  const hours = MAX_PENDING_MS / 3_600_000
+  const held = `its checks held it for over ${hours} hours at ${pr.head.slice(0, 7)}: ${why}`
+  return await settleStuck(pr, held, deps)
+}
+
+/**
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
@@ -610,13 +629,9 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   const head = pr.head.slice(0, 7)
   if (decided.act === MergeAct.Hold) {
     const lost = decided.why === NO_CHECKS ? await redeliverLost(pr, view, deps) : null
-    const line = `${pr.pr} held: ${decided.why}${lost ? `; ${lost}` : ``}`
-    if (!decided.checks || !pr.live) return [line]
-    const { since } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
-    if (deps.now().getTime() - since.getTime() <= MAX_PENDING_MS) return [line]
-    const hours = MAX_PENDING_MS / 3_600_000
-    const why = `its checks held it for over ${hours} hours at ${head}: ${decided.why}`
-    return [`${pr.pr} ${await settleStuck(pr, why, deps)}`]
+    const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
+    if (!decided.checks) return [`${pr.pr} ${line}`]
+    return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps)}`]
   }
   if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
   if (decided.act === MergeAct.MergeMain) {

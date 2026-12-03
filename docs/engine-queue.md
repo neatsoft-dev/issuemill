@@ -673,7 +673,8 @@ pipeline on `ci.antonshubin.com`; its failed steps are read, service containers 
 | What the pipelines show                                                              | Result                                 |
 | ------------------------------------------------------------------------------------ | -------------------------------------- |
 | A check that is no Woodpecker pipeline, or a pipeline unread                         | A lead run                             |
-| A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Counts as a passing fault, no log read |
+| A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Never restarted, no log read           |
+| Every red pipeline was canceled                                                      | Held, as checks that did not finish    |
 | Any other pipeline with no failed step listed                                        | A lead run                             |
 | Every failed step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`  | A lead run, no log read                |
 | A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
@@ -681,9 +682,12 @@ pipeline on `ci.antonshubin.com`; its failed steps are read, service containers 
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
 A passing fault is a dropped connection, a timeout, a registry error or a Lighthouse performance
-score, in the last 50 lines of the log, or a pipeline canceled before it finished (a newer push, a
-person or the server stopped it); a failed test, a type error, a refused connection or a wrong
-package checksum anywhere in the log is a real failure and wins. `ci_red_heads` holds one row per
+score, in the last 50 lines of the log; a failed test, a type error, a refused connection or a wrong
+package checksum anywhere in the log is a real failure and wins. A canceled pipeline is never a
+passing fault: a person, an agent, a newer push or the server stopped it on purpose, often a lead
+folding the PR into a merge train, and a restart would take a CI slot from work that ships. A PR
+whose red pipelines were all canceled waits like one whose checks are still running, and after 2
+hours a stuck lead run takes it. `ci_red_heads` holds one row per
 PR, head and act, so a head is restarted once and gets one lead run, two after a failed one: the
 row is written before the restart, and a restart Woodpecker refuses is not tried again; its own
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start

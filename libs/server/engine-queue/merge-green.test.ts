@@ -1064,6 +1064,39 @@ Deno.test(`a restart starts the head's pending clock again`, async () => {
   expect(heads.tallies.size).toBe(0)
 })
 
+/** {@link PR} red on pipeline 41, which someone canceled: its steps `killed`, none failed. */
+const canceledOn = (gh: FakeGh, { ci }: Fakes) => {
+  gh.mergeViews.set(PR, redView())
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `killed`, 7]], `killed`))
+}
+
+Deno.test(`a canceled pipeline of a gate-passed PR is never restarted and starts its pending clock`, async () => {
+  const { ci, heads, leads, log } = await run([candidate()], canceledOn)
+  expect(ci.restarts).toEqual([])
+  expect(ci.logReads).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.tallies.size).toBe(1)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: its red pipelines were canceled, so they are not restarted`,
+  ])
+})
+
+Deno.test(`a canceled pipeline held for over 2 hours starts one stuck lead run, never a restart`, async () => {
+  const { ci, leads } = await run(
+    [candidate()],
+    canceledOn,
+    undefined,
+    sweepWith(fakeRedHeads(pendingSince(1))),
+  )
+  expect(ci.restarts).toEqual([])
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} passed the reviewer gate but merge on green cannot merge it: its checks held it for ` +
+    `over 2 hours at aaaaaaa: its red pipelines were canceled, so they are not restarted. Find ` +
+    `what holds it and fix that; a new head needs the reviewer gate again.`,
+  ])
+})
+
 Deno.test(`a restart Woodpecker refuses is not tried again`, async () => {
   const { ci, heads, log } = await run([candidate()], (gh, fakes) => {
     redOn([`ECONNRESET`])(gh, fakes)
