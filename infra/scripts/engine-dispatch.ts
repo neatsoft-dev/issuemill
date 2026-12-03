@@ -70,6 +70,7 @@ import {
 } from "../../libs/server/engine-queue/usage-reader.ts"
 import { offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
+import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import {
@@ -116,9 +117,9 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
     deployRefusal: () =>
       deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
     leadBrief: async () =>
-      new TextDecoder().decode(
+      fillInstall(new TextDecoder().decode(
         await hostFiles.readText(fromFileUrl(LEAD_BRIEF_FILE), BRIEF_MAX_BYTES),
-      ),
+      )),
     readItem: (issue) => readBriefItem(sql, issue),
     claim: (issue, runId, leaseUntil, now) => claimItem(sql, issue, runId, leaseUntil, now),
     giveBack: (runId) => giveBackItem(sql, runId, new Date()),

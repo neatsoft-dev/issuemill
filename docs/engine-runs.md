@@ -121,6 +121,7 @@ deno task engine:run wait <id>
 | `DB_*`            | `infra/envs/.env`                      | This instance's Postgres                  |
 | `ENGINE_RUNS_DIR` | `~/.local/state/ringmaster-next/runs`  | Where run folders go; absolute            |
 | `ENGINE_ENV_FILE` | `infra/envs/.env` of this checkout     | The file the units read the DB login from |
+| `ENGINE_HARNESS`  | `shipped`                              | The agents and rules a run gets ("The harness") |
 
 The push settings (`ENGINE_NTFY_TOPIC`, `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_FILE`) are in
 [engine pushes](engine-pushes.md).
@@ -155,6 +156,41 @@ An account signed in to Codex runs `codex exec` instead, and one signed in to An
 `agy -p`. A read or planning run always runs
 Claude Code: [engine-providers.md](engine-providers.md) says how, and what differs. The rest of
 this page describes Claude Code's runs.
+
+## The harness
+
+A lead brief names skills (`git-flow`, `issues`, `wave`) and agents (`reviewer`, `implementer`).
+So that a lead on a machine with an empty `~/.claude` still has them, Ringmaster ships a default
+harness in `harness/` at the repository root:
+
+- `agents/reviewer.md` and `agents/implementer.md`: Claude Code agent files, front matter (`name`,
+  `description`, and optionally `model`, `tools`, `disallowedTools`) then the prompt.
+- `rules.md`: what a lead needs, one section per skill the brief names (`## git-flow`,
+  `## issues`, `## tests`, `## wave`, `## shared-libs`), plus the global rules it cites. The lead
+  brief says to use an installed skill or agent first and these sections when none is installed.
+
+`ENGINE_HARNESS` picks the harness for the whole installation (`harness.ts`):
+
+| Value           | What a lead, planning or write run gets                                        |
+| --------------- | ------------------------------------------------------------------------------ |
+| `shipped`       | `harness/` of this checkout. Unset or empty means this                          |
+| `/an/abs/path`  | that folder, with the same layout                                              |
+| `machine`       | nothing: Claude Code uses the machine's own `~/.claude` alone (the owner's host) |
+
+The supervisor reads the folder when `claude` starts and passes every `agents/*.md` as
+`--agents '<json>'` and `rules.md` as `--append-system-prompt-file`. Agents and rules passed this
+way come on top of whatever the machine's `~/.claude` holds. Any other value, or a relative path, stops every engine command at its start; a
+folder without `rules.md` or `agents/`, or with a broken agent file, fails the run with an error
+event before `claude` starts. A read run (a chat question, the retro) gets no harness: it starts
+no agent and follows its brief alone. A Codex or Antigravity run gets no harness yet.
+
+To change one piece for an installation, copy `harness/` to a folder of your own, edit it (replace
+the reviewer, add an agent, rewrite a rules section) and set `ENGINE_HARNESS` to that folder's
+absolute path in `infra/envs/.env`. To keep your machine's own agents and skills only, set
+`ENGINE_HARNESS=machine`; the owner's instance does, in `infra/envs/.env.prod.age`.
+
+The briefs name the installation's folder as `{{install}}`, filled when the brief is built with the
+checkout the engine runs from.
 
 ## A refusal at the usage limit
 

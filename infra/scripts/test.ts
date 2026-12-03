@@ -63,6 +63,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-runs/chat-starter.test.ts`,
+      `libs/server/engine-runs/harness.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
@@ -82,6 +83,13 @@ export const GROUPS: TestGroup[] = [
       `--allow-read=libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md`,
     ],
     paths: [`libs/server/engine-runs/chat-starter.test.ts`],
+  },
+  // The harness's test reads the shipped harness and every brief a run gets.
+  {
+    flags: [
+      `--allow-read=harness,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md`,
+    ],
+    paths: [`libs/server/engine-runs/harness.test.ts`],
   },
   // Fresh reads its build id from DENO_DEPLOYMENT_ID, GITHUB_SHA or CI_COMMIT_SHA when it loads.
   {

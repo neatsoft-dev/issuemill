@@ -15,6 +15,7 @@ import { oldEngineState } from "../../libs/server/engine-queue/starter.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { expireLessons, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { main as retroCli, retroReads } from "../../libs/server/engine-lessons/retro.ts"
+import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, runsDir } from "./engine-run.ts"
@@ -62,7 +63,7 @@ export async function main(args: string[]): Promise<number> {
       start: (input) => start(engine, input),
       now,
       state: runsDir(processEnv),
-      cwd: `${home}/apps/ringmaster-next`,
+      cwd: INSTALL_DIR,
     })
     console.log(outcome.text)
     return outcome.code

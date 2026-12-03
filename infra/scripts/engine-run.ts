@@ -30,6 +30,7 @@ import {
   processStdin,
 } from "@spy4x/platform/server/process"
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
 import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
@@ -40,6 +41,7 @@ import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.
 import type { AccountFilesPort } from "../../libs/server/engine-runs/account-token.ts"
 import { agentFor } from "../../libs/server/engine-runs/agent.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
+import { harnessDir, readHarness } from "../../libs/server/engine-runs/harness.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
 import { DOCKER_TIMEOUT_MS, runFiles } from "../../libs/server/engine-runs/run.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
@@ -255,10 +257,14 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const now = () => new Date()
   const rescue = { sql, exec, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
   const push = hostPusher(sql, env)
+  // Read now, so a wrong ENGINE_HARNESS stops every engine command at its start.
+  const harness = harnessDir(env)
   return {
     sql,
     runner: systemdRunner(),
     files: hostFiles,
+    harness: () =>
+      harness === null ? Promise.resolve(null) : readHarness(harness, runtimeFileSystem),
     accountFiles: hostAccountFiles,
     exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
     // Without a home there is no sign-in, so no run starts.

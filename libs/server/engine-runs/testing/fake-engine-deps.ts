@@ -27,6 +27,7 @@ export function fakeEngineDeps(sql: postgres.Sql, over: Partial<EngineDeps> = {}
     env: { get: () => undefined },
     exec: () => Promise.reject(new Error(`no claude in these tests`)),
     files: fakeFiles(),
+    harness: () => Promise.resolve(null),
     log: () => {},
     now: () => new Date(`2026-11-12T10:00:00.000Z`),
     push: () => Promise.reject(new Error(`no push in these tests`)),

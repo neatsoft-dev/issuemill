@@ -6,6 +6,7 @@
  */
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { RunMode } from "@domain/engine"
+import { type Harness, harnessArgs } from "./harness.ts"
 import { GRACEFUL_STOP_SEC, HANDOFF_AT_SEC, type Run } from "./run.ts"
 
 /** Tools a read-only run is refused, whatever `--allow` says. */
@@ -65,8 +66,14 @@ export function hookSettings(stopFlag: string, messagesDir: string) {
  * The `claude` command line of a run; the brief comes on standard input. The run id is the
  * session id, so the transcript is found by the run's id. A run that resumes another
  * (`resumeId`) continues that run's session forked under its own id, so the rule holds for it too.
+ * `harness` adds the installation's agents and rules ({@link harnessArgs}); `null` adds nothing.
  */
-export function claudeArgs(run: Run, stopFlag: string, messagesDir: string): string[] {
+export function claudeArgs(
+  run: Run,
+  stopFlag: string,
+  messagesDir: string,
+  harness: Harness | null,
+): string[] {
   const args = [
     `claude`,
     `-p`,
@@ -98,6 +105,7 @@ export function claudeArgs(run: Run, stopFlag: string, messagesDir: string): str
   } else {
     args.push(`--permission-mode`, `bypassPermissions`)
   }
+  args.push(...harnessArgs(run.mode, harness))
   return args
 }
 

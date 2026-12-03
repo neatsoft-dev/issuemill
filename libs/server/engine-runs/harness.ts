@@ -1,0 +1,137 @@
+/**
+ * The harness a write run gets (docs/engine-runs.md, "The harness"): the agents its lead may start
+ * and the rules appended to its system prompt. `ENGINE_HARNESS` picks it per installation: the
+ * repository's `harness/` folder (`shipped`, the default), a folder of the installation's own with
+ * the same layout (an absolute path), or nothing (`machine`), so Claude Code uses the machine's own
+ * `~/.claude` alone.
+ *
+ * @module
+ */
+import { type } from "arktype"
+import { extract } from "@std/front-matter/yaml"
+import { fromFileUrl, join } from "@std/path"
+import type { FileSystemPort } from "@spy4x/platform/server"
+import type { EnvReader } from "@spy4x/platform/server/process"
+import { RunMode } from "@domain/engine"
+
+/** The installation's own folder: the checkout this code runs from. */
+export const INSTALL_DIR = fromFileUrl(new URL(`../../..`, import.meta.url)).replace(/\/+$/, ``)
+
+/** The harness the repository ships, in {@link INSTALL_DIR}. */
+export const SHIPPED_HARNESS_DIR = `${INSTALL_DIR}/harness`
+
+/** The place in a brief that names {@link INSTALL_DIR}. */
+export const INSTALL_PLACE = `{{install}}`
+
+/** `ENGINE_HARNESS`: `shipped`, `machine`, or an absolute path on one line. */
+export const HarnessSetting = type(`'shipped' | 'machine'`).or(/^\/[^\n\r\0]*$/)
+
+/** One agent as `claude --agents` takes it. */
+export interface AgentDefinition {
+  description: string
+  prompt: string
+  model?: string
+  tools?: string[]
+  disallowedTools?: string[]
+}
+
+/** The harness of an installation, read once per run. */
+export interface Harness {
+  /** Each agent by its name, as `--agents` takes them. */
+  agents: Record<string, AgentDefinition>
+  /** The rules file, appended to the system prompt with `--append-system-prompt-file`. */
+  rulesFile: string
+}
+
+/** A tool list in an agent file: a comma-separated line or a YAML list. */
+const ToolList = type(`string | string[]`).pipe((value) =>
+  (typeof value === `string` ? value.split(`,`) : value).map((tool) => tool.trim()).filter(Boolean)
+)
+
+/** The front matter of an agent file; other keys (`color`, `effort`) are Claude Code's own. */
+const AgentFront = type({
+  name: /^[a-z][a-z0-9-]{0,63}$/,
+  description: `string > 0`,
+  "model?": `string > 0`,
+  "tools?": ToolList,
+  "disallowedTools?": ToolList,
+})
+
+/**
+ * The harness folder `ENGINE_HARNESS` names, or `null` for `machine`. Unset or empty is
+ * `shipped`. Throws on any other value, so a wrong setting stops the engine at its start.
+ */
+export function harnessDir(env: EnvReader, shipped = SHIPPED_HARNESS_DIR): string | null {
+  const setting = HarnessSetting(env.get(`ENGINE_HARNESS`)?.trim() || `shipped`)
+  if (setting instanceof type.errors) {
+    throw new Error(`ENGINE_HARNESS must be shipped, machine or an absolute path`)
+  }
+  if (setting === `machine`) return null
+  return setting === `shipped` ? shipped : setting.replace(/(.)\/+$/, `$1`)
+}
+
+/** The name and the definition of one agent file's text; throws when its front matter is wrong. */
+export function agentOf(file: string, text: string): [string, AgentDefinition] {
+  let parsed
+  try {
+    parsed = extract<Record<string, unknown>>(text)
+  } catch {
+    throw new Error(`the agent file ${file} has no front matter`)
+  }
+  const front = AgentFront(parsed.attrs)
+  if (front instanceof type.errors) throw new Error(`the agent file ${file}: ${front.summary}`)
+  const prompt = parsed.body.trim()
+  if (!prompt) throw new Error(`the agent file ${file} has no prompt`)
+  const { name, ...rest } = front
+  return [name, { ...rest, prompt }]
+}
+
+/**
+ * Reads the harness in `dir`: every `agents/*.md` and `rules.md`. Throws when the folder, its
+ * `agents` folder or a non-empty `rules.md` is missing, an agent file is wrong, or two files name
+ * one agent, so a run never starts on half a harness.
+ */
+export async function readHarness(
+  dir: string,
+  fs: Pick<FileSystemPort, `readDir` | `readText`>,
+): Promise<Harness> {
+  const rulesFile = join(dir, `rules.md`)
+  const rules = await fs.readText(rulesFile).catch(() => null)
+  if (!rules?.trim()) throw new Error(`the harness in ${dir} has no rules.md`)
+  const agentsDir = join(dir, `agents`)
+  const entries = await fs.readDir(agentsDir).catch(() => {
+    throw new Error(`the harness in ${dir} has no agents folder`)
+  })
+  const names = entries
+    .filter((entry) => entry.isFile && entry.name.endsWith(`.md`))
+    .map((entry) => entry.name)
+    .sort()
+  const agents: Record<string, AgentDefinition> = {}
+  for (const file of names) {
+    const text = await fs.readText(join(agentsDir, file))
+    if (text === null) throw new Error(`the agent file ${file} disappeared while reading`)
+    const [name, agent] = agentOf(file, text)
+    if (agents[name]) throw new Error(`two agent files in ${agentsDir} name ${name}`)
+    agents[name] = agent
+  }
+  return { agents, rulesFile }
+}
+
+/**
+ * The `claude` arguments that hand `harness` to a run of `mode`: none for `machine` (`null`) and
+ * for a read run, which starts no agent and follows its brief alone.
+ */
+export function harnessArgs(mode: RunMode, harness: Harness | null): string[] {
+  if (harness === null || mode === RunMode.Read) return []
+  return [
+    `--agents`,
+    JSON.stringify(harness.agents),
+    `--append-system-prompt-file`,
+    harness.rulesFile,
+  ]
+}
+
+/** `brief` with every {@link INSTALL_PLACE} filled with the installation's folder `dir`. */
+export function fillInstall(brief: string, dir = INSTALL_DIR): string {
+  return brief.replaceAll(INSTALL_PLACE, dir)
+}

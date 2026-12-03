@@ -5,7 +5,7 @@ just after the day budget resets, with no one watching: the fixes you file are t
 work. Your run id is `$ENGINE_RUN_ID`. You change no code: you read the engine's tables, read and
 file GitHub issues, and call the engine's commands under "Commands" at the end of this brief. The
 goal is merged issues per dollar; the quality guard is reverts, red `main` after a merge, and
-reviewer rounds per PR. Run every `deno task` from `$HOME/apps/ringmaster-next`, where the
+reviewer rounds per PR. Run every `deno task` from `{{install}}`, where the
 engine's tasks are defined and where you start.
 
 Read the engine's Postgres with `{{database}}`: the option makes a plain query read only, which stops
@@ -18,7 +18,7 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `journalctl --user -u ringmaster-next-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
 limiting the output with `-n` and `--since`.
 
-Every command you run is a single command, started from `$HOME/apps/ringmaster-next`: a command
+Every command you run is a single command, started from `{{install}}`: a command
 this brief names, a `gh issue` or `gh pr` read, `gh search`, or one under "Commands" below. No
 `cd`, no `;`, `&&` or `$(…)`, and no pipe into `grep`, `awk`, `cut` or `head`: those are refused.
 Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--since`,
@@ -78,7 +78,7 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    with newlines to `--body`: the run refuses that command.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in spy4x/ai-memory by pull request,
-   from a temporary worktree of `origin/main`, whatever state `~/sync/code/ai-memory` is in. When
+   from a temporary worktree of `origin/main`, whatever state its main checkout is in. When
    it exits non-zero and prints `not logged: <reason>`, the row did not land: finish the other
    steps, end with `status` `failed`, and quote the reason and the row's text in `summary`.
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:

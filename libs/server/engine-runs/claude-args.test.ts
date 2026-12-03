@@ -17,7 +17,7 @@ const MESSAGES = `/state/runs/id/messages`
 const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
 Deno.test(`a read run cannot write or read env files: dontAsk, no prompts, those refused`, () => {
-  const args = claudeArgs(RUN, FLAG, MESSAGES)
+  const args = claudeArgs(RUN, FLAG, MESSAGES, null)
   expect(after(args, `--permission-mode`)).toBe(`dontAsk`)
   expect(after(args, `--permission-prompts`)).toBe(`none`)
   expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
@@ -27,7 +27,7 @@ Deno.test(`a read run cannot write or read env files: dontAsk, no prompts, those
 })
 
 Deno.test(`a read run is refused the write tools, every .env file and sending a file as a body`, () => {
-  const refused = claudeArgs(RUN, FLAG, MESSAGES).slice(-READ_RUN_REFUSED.length)
+  const refused = claudeArgs(RUN, FLAG, MESSAGES, null).slice(-READ_RUN_REFUSED.length)
   expect(refused).toEqual([
     `Edit`,
     `Write`,
@@ -43,18 +43,18 @@ Deno.test(`a read run is refused the write tools, every .env file and sending a 
 })
 
 Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {
-  expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES)).not.toContain(`--allowedTools`)
+  expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES, null)).not.toContain(`--allowedTools`)
 })
 
 Deno.test(`a write run bypasses permissions and refuses no tool`, () => {
-  const args = claudeArgs({ ...RUN, mode: RunMode.Write }, FLAG, MESSAGES)
+  const args = claudeArgs({ ...RUN, mode: RunMode.Write }, FLAG, MESSAGES, null)
   expect(after(args, `--permission-mode`)).toBe(`bypassPermissions`)
   expect(args).not.toContain(`--disallowedTools`)
   expect(args).not.toContain(`dontAsk`)
 })
 
 Deno.test(`the run's limits, model and id reach claude`, () => {
-  const args = claudeArgs(RUN, FLAG, MESSAGES)
+  const args = claudeArgs(RUN, FLAG, MESSAGES, null)
   expect(args.slice(0, 5)).toEqual([`claude`, `-p`, `--output-format`, `stream-json`, `--verbose`])
   expect(after(args, `--model`)).toBe(`haiku`)
   expect(after(args, `--effort`)).toBe(`low`)
@@ -66,20 +66,20 @@ Deno.test(`the run's limits, model and id reach claude`, () => {
 
 Deno.test(`a run that resumes another forks that session under its own id`, () => {
   const resumed = `0197a1b2-c3d4-7e5f-8a9b-000000000001`
-  const args = claudeArgs({ ...RUN, resumeId: resumed }, FLAG, MESSAGES)
+  const args = claudeArgs({ ...RUN, resumeId: resumed }, FLAG, MESSAGES, null)
   expect(after(args, `--resume`)).toBe(resumed)
   expect(args).toContain(`--fork-session`)
   expect(after(args, `--session-id`)).toBe(RUN.id)
 })
 
 Deno.test(`a fresh run resumes no session`, () => {
-  const args = claudeArgs(RUN, FLAG, MESSAGES)
+  const args = claudeArgs(RUN, FLAG, MESSAGES, null)
   expect(args).not.toContain(`--resume`)
   expect(args).not.toContain(`--fork-session`)
 })
 
 Deno.test(`every run gets a PostToolUse hook that reads its own stop flag, unchanged`, () => {
-  const args = claudeArgs(RUN, `/state/it's/stop`, `/state/it's/messages`)
+  const args = claudeArgs(RUN, `/state/it's/stop`, `/state/it's/messages`, null)
   const settings = JSON.parse(after(args, `--settings`))
   expect(settings).toEqual(hookSettings(`/state/it's/stop`, `/state/it's/messages`))
   const [entry] = settings.hooks.PostToolUse
@@ -91,7 +91,7 @@ Deno.test(`every run gets a PostToolUse hook that reads its own stop flag, uncha
 })
 
 Deno.test(`every run gets a second PostToolUse hook that shows its own messages folder`, () => {
-  const args = claudeArgs(RUN, FLAG, `/state/it's/messages`)
+  const args = claudeArgs(RUN, FLAG, `/state/it's/messages`, null)
   const [entry] = JSON.parse(after(args, `--settings`)).hooks.PostToolUse
   expect(entry.hooks).toHaveLength(2)
   expect(entry.hooks[1]).toEqual({

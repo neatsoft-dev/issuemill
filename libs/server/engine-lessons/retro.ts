@@ -12,6 +12,7 @@ import type { EnvReader } from "@spy4x/platform/server/process"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { fillInstall } from "@server/engine-runs/harness.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { retroBrief } from "./brief.ts"
@@ -105,7 +106,10 @@ export interface RetroDeps {
   now(): Date
   /** The engine's state folder, which `{{state}}` names. */
   state: string
-  /** The deployed checkout the run starts in, where the brief's `deno task`s are defined. */
+  /**
+   * The deployed checkout the run starts in, where the brief's `deno task`s are defined; the
+   * brief's `{{install}}` names it.
+   */
   cwd: string
 }
 
@@ -197,7 +201,7 @@ export async function main(args: readonly string[], deps: RetroDeps): Promise<Re
     if (stop) return { code: 0, text: `${expired}\nretro: ${stop}` }
     const template = await deps.readText(path)
     if (template === null) throw new Error(`no retro template at ${path}`)
-    const brief = retroBrief(template, {
+    const brief = retroBrief(fillInstall(template, deps.cwd), {
       database: RETRO_DATABASE,
       state: deps.state,
       commands: RETRO_COMMANDS,

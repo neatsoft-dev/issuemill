@@ -8,6 +8,7 @@ import {
   RETRO_TEMPLATE,
 } from "../../libs/server/engine-lessons/retro.ts"
 import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
+import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
 import { KINDS } from "../../libs/server/engine-lessons/testing/facts.ts"
 
@@ -53,7 +54,7 @@ Deno.test(`the retro unit reads this repository's brief, which names only tasks 
 Deno.test(`the retro's brief names the new engine's tables as today's source, every lesson kind and both repositories`, async () => {
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(
-    template,
+    fillInstall(template, `/opt/ringmaster`),
     { database: RETRO_DATABASE, state: `/state/runs`, commands: RETRO_COMMANDS },
     KINDS,
   )

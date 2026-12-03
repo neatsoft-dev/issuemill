@@ -476,6 +476,33 @@ Deno.test(`a token removed after the start fails the run in the supervisor, with
   })
 })
 
+Deno.test(`the supervisor hands the installation's harness to claude`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const harness = { agents: {}, rulesFile: `/install/harness/rules.md` }
+    w.deps.harness = () => Promise.resolve(harness)
+    const id = await started(w, { ...INPUT, mode: RunMode.Lead })
+    await supervise(w.deps, id)
+    const argv = w.execs.at(-1)!
+    expect(argv[argv.indexOf(`--append-system-prompt-file`) + 1]).toBe(harness.rulesFile)
+  })
+})
+
+Deno.test(`a harness that cannot be read fails the run in the supervisor before claude starts`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.deps.harness = () => Promise.reject(new Error(`the harness in /h has no rules.md`))
+    const id = await started(w)
+    const outcome = await supervise(w.deps, id)
+    expect(outcome.code).toBe(1)
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `the harness could not be read: the harness in /h has no rules.md`,
+    })
+  })
+})
+
 Deno.test(`a planted token reaches only claude's environment: no row, file, log, unit or argument holds it`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

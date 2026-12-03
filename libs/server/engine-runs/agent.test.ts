@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { Provider } from "@domain/engine"
+import { Provider, RunMode } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
 import { agentFor, agentOf, claudeAgent, codexAgent, offeredAccounts } from "./agent.ts"
 import { claudeArgs } from "./claude-args.ts"
@@ -21,8 +21,18 @@ Deno.test(`a run starts its own provider's agent, Claude Code when it names none
   expect(agentFor(Provider.Codex)).toBe(codexAgent)
 })
 
+Deno.test(`the Claude agent starts the same claude command line, harness included`, () => {
+  const run = { ...RUN, mode: RunMode.Write }
+  const harness = { agents: {}, rulesFile: `/h/rules.md` }
+  const args = claudeAgent.args(run, PATHS, harness)
+  expect(args).toEqual(claudeArgs(run, PATHS.stopFlag, PATHS.messages, harness))
+  expect(args).toContain(`/h/rules.md`)
+})
+
 Deno.test(`the Claude agent starts the same claude command line and writes no file`, () => {
-  expect(claudeAgent.args(RUN, PATHS)).toEqual(claudeArgs(RUN, PATHS.stopFlag, PATHS.messages))
+  expect(claudeAgent.args(RUN, PATHS, null)).toEqual(
+    claudeArgs(RUN, PATHS.stopFlag, PATHS.messages, null),
+  )
   expect(claudeAgent.runFiles(PATHS)).toEqual([])
   expect(claudeAgent.reportsCost).toBe(true)
   expect(claudeAgent.enforcesBudget).toBe(true)

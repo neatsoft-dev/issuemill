@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { PERMISSIONS } from "./engine-agent-run.ts"
 
 Deno.test(`the engine:agent-run task reaches only Postgres, runs only gh and touches no file`, async () => {
@@ -15,11 +16,14 @@ Deno.test(`the engine:agent-run task reaches only Postgres, runs only gh and tou
 })
 
 Deno.test(`the lead's brief calls the new command, complete, from any directory`, async () => {
-  const brief = await Deno.readTextFile(`libs/server/engine-queue/lead-brief.md`)
+  const brief = fillInstall(
+    await Deno.readTextFile(`libs/server/engine-queue/lead-brief.md`),
+    `/opt/ringmaster`,
+  )
   expect(brief).not.toContain(`ringmaster/src/agent-run.ts`)
   expect(brief).toContain(
     `\`DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt ` +
-      `--env-file=$HOME/apps/ringmaster-next/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh ` +
-      `$HOME/apps/ringmaster-next/infra/scripts/engine-agent-run.ts\`.`,
+      `--env-file=/opt/ringmaster/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh ` +
+      `/opt/ringmaster/infra/scripts/engine-agent-run.ts\`.`,
   )
 })

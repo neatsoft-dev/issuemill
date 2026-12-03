@@ -25,6 +25,7 @@ import { pauseOnTwoFailures } from "./failure-pause.ts"
 import { finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
+import type { Harness } from "./harness.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import {
@@ -95,6 +96,11 @@ export interface EngineDeps {
    */
   exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
   files: RunFilesPort
+  /**
+   * The installation's harness (`harness.ts`), read when a run's `claude` starts; `null` for
+   * `machine`. Throws when it cannot be read, and the run fails without starting `claude`.
+   */
+  harness(): Promise<Harness | null>
   /** Writes one line to the engine's log (the unit's journal); never throws. */
   log(line: string): void
   now(): Date
@@ -341,6 +347,14 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
+  let harness: Harness | null
+  try {
+    harness = await deps.harness()
+  } catch (error) {
+    const reason = `the harness could not be read: ${(error as Error).message}`
+    await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
+    return fail(reason)
+  }
   const env = childEnv(deps.env, run, agent, signIn, paths)
   for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
   const child = deps.exec([
@@ -351,7 +365,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     paths.prompt,
     paths.events,
     paths.stderr,
-    ...agent.args(run, paths),
+    ...agent.args(run, paths, harness),
   ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.

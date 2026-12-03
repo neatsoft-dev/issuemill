@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { PERMISSIONS } from "./engine-facts.ts"
 
 Deno.test(`the engine:facts task holds exactly the permissions its script names`, async () => {
@@ -12,9 +13,12 @@ Deno.test(`the engine:facts task holds exactly the permissions its script names`
 })
 
 Deno.test(`the lead brief calls engine-facts with the task's permissions on the live checkout`, async () => {
-  const brief = await Deno.readTextFile(`libs/server/engine-queue/lead-brief.md`)
+  const brief = fillInstall(
+    await Deno.readTextFile(`libs/server/engine-queue/lead-brief.md`),
+    `/opt/ringmaster`,
+  )
   expect(brief).toContain(
     `\`engine-facts\` below is\n\`deno run ${PERMISSIONS.join(` `)} ` +
-      `$HOME/apps/ringmaster-next/infra/scripts/engine-facts.ts\`.`,
+      `/opt/ringmaster/infra/scripts/engine-facts.ts\`.`,
   )
 })

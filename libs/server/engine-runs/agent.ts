@@ -19,6 +19,7 @@ import {
   readAgySignIn,
 } from "./agy.ts"
 import { claudeArgs } from "./claude-args.ts"
+import type { Harness } from "./harness.ts"
 import {
   codexArgs,
   codexRunFiles,
@@ -49,8 +50,11 @@ export interface LimitFiles {
 /** One coding agent the engine can run. */
 export interface Agent {
   provider: Provider
-  /** The command line of `run`; the brief comes on standard input. */
-  args(run: Run, paths: AgentPaths): string[]
+  /**
+   * The command line of `run`; the brief comes on standard input. `harness` adds the
+   * installation's agents and rules; `null` adds nothing.
+   */
+  args(run: Run, paths: AgentPaths, harness: Harness | null): string[]
   /** Files the command line names, which the supervisor writes into the run's folder first. */
   runFiles(paths: AgentPaths): { path: string; text: string }[]
   /**
@@ -91,7 +95,7 @@ export interface Agent {
 /** Claude Code: `claude -p` with a `stream-json` stream, signed in by a setup token. */
 export const claudeAgent: Agent = {
   provider: Provider.Claude,
-  args: (run, paths) => claudeArgs(run, paths.stopFlag, paths.messages),
+  args: (run, paths, harness) => claudeArgs(run, paths.stopFlag, paths.messages, harness),
   runFiles: () => [],
   readSignIn: readAccountToken,
   signedInAccounts,
