@@ -35,6 +35,12 @@ import OfflineSyncDemo, {
   START,
   writeNote,
 } from "./islands/post/OfflineSyncDemo.tsx"
+import QueueOrder, {
+  fallback as queueFallback,
+  queueOrder,
+  START as QUEUE_START,
+  type ToyIssue,
+} from "./islands/post/QueueOrder.tsx"
 
 describe(`the figure folder`, () => {
   it(`finds a new file by its name, with no list to edit, and skips files that are no tag`, async () => {
@@ -304,5 +310,78 @@ describe(`OfflineSyncDemo`, () => {
     expect(html.match(/Waiting to sync</g)?.length).toBe(1)
     expect(html).toContain(`Changes waiting to sync: 1`)
     expect(html).toMatch(/aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Offline/)
+  })
+})
+
+describe(`QueueOrder`, () => {
+  const set = (number: number, patch: Partial<ToyIssue>) =>
+    QUEUE_START.map((issue) => issue.number === number ? { ...issue, ...patch } : issue)
+  const rows = (issues: readonly ToyIssue[]) =>
+    queueOrder(issues).map(({ number, state }) => `${number} ${state}`)
+
+  it(`starts p1-critical first, holds tooling and the backlog behind the milestone, as the post says`, () => {
+    expect(rows(QUEUE_START)).toEqual([
+      `105 next`,
+      `102 held`,
+      `103 waits`,
+      `104 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`plans the backlog, oldest first, once no milestone issue could start`, () => {
+    expect(rows(set(104, { blockedBy: 101 }))).toEqual([
+      `105 next`,
+      `102 held`,
+      `103 waits`,
+      `104 waits`,
+      `101 queued`,
+    ])
+    const noMilestone = set(103, { milestone: false }).map((issue) => ({
+      ...issue,
+      milestone: false,
+    }))
+    expect(rows(noMilestone)).toEqual([
+      `105 next`,
+      `102 queued`,
+      `101 queued`,
+      `103 waits`,
+      `104 queued`,
+    ])
+  })
+
+  it(`never holds a tooling fix the milestone needs first, through a chain of blockers`, () => {
+    expect(rows(set(104, { blockedBy: 102 }))).toContain(`102 queued`)
+  })
+
+  it(`keeps p4-low out unless it is in the milestone`, () => {
+    expect(rows(set(105, { label: `p4-low` }))).toContain(`105 out`)
+    expect(rows(set(105, { label: `p4-low`, milestone: true }))).toEqual([
+      `102 held`,
+      `103 waits`,
+      `104 next`,
+      `105 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`keeps p4-low out of the backlog even when the milestone has nothing to start`, () => {
+    const stuck = set(104, { blockedBy: 101 }).map((issue) =>
+      issue.number === 101 ? { ...issue, label: `p4-low` as const } : issue
+    )
+    expect(rows(stuck).filter((row) => row.startsWith(`101 `))).toEqual([`101 out`])
+  })
+
+  it(`draws the post's order without JavaScript, and its feed sentence names it`, () => {
+    const html = renderToString(
+      <QueueOrder figure={{ id: `queue-order`, language: `en`, messages: figureCatalog(`en`) }} />,
+    )
+
+    expect(html).not.toMatch(/\sstyle=/)
+    expect(html.match(/Starts next</g)?.length).toBe(1)
+    expect(html).toContain(`Waits on #104`)
+    expect(html).toContain(`Next to start: #105.`)
+    expect(html.indexOf(`#105 Checkout`)).toBeLessThan(html.indexOf(`#101 Export`))
+    expect(queueFallback({}, siteTranslator(`en`))).toContain(`#105 (p1-critical) starts next`)
   })
 })

@@ -55,8 +55,8 @@ typical one. Here is the whole spread.
 | $20 to $50         | 40         |
 | $50 or more        | 1          |
 
-So "most PRs cost under $10" holds: 646 of 859, or 75%. "Most cost under $5" does not: 392, or
-46%. Test your own favourite claim below. The chart counts the same CSV the tables come from.
+So "most PRs cost under $10" holds: 646 of 859, or 75%. "Most cost under $5" does not: 392, or 46%.
+Test your own favourite claim below. The chart counts the same CSV the tables come from.
 
 <MergedPrCost rounds="all" under={10} />
 
@@ -66,10 +66,10 @@ it, which was the whole idea.
 ## How did I count?
 
 **The setup.** {product} runs Claude Code headless on my own machine. Plain code picks the next
-GitHub issue from 11 of my projects and starts one _lead run_ on it: a top-level Claude Code
-session that reads the issue, spawns subagents (an implementer, a reviewer, a design reviewer) and
-opens a PR. Code merges the PR when CI is green and the reviewer agent passed it. The longer story
-of that loop is in
+GitHub issue from 11 of my projects and starts one _lead run_ on it: a top-level Claude Code session
+that reads the issue, spawns subagents (an implementer, a reviewer, a design reviewer) and opens a
+PR. Code merges the PR when CI is green and the reviewer agent passed it. The longer story of that
+loop is in
 [Running Claude Code unattended on GitHub issues](/blog/running-claude-code-unattended-on-github-issues).
 
 **The cost of a run** is the `total_cost_usd` that Claude Code itself reports at the end of a
@@ -96,8 +96,8 @@ engine in the middle of it (the new one took over on 19 November), and both engi
 the cent, so a PR sitting right on a bucket edge can land one bucket over from my unrounded query;
 every table in this post is counted from the CSV, so you get the numbers I print.
 
-I will measure this again once the data has grown. If you want that next measurement, the email
-list on this page sends it.
+I will measure this again once the data has grown. If you want that next measurement, the email list
+on this page sends it.
 
 ## Do review rounds change the cost?
 
@@ -114,8 +114,8 @@ same number.
 
 One "needs-fix" almost doubles the median. A second one barely moves it, which surprised me: I
 expected every round to cost about as much as the first. My guess is that the first verdict catches
-the big misunderstanding, and the later ones are small fixes on top. What the reviewer checks is
-on [the reviewer page](/how-it-works/reviewer).
+the big misunderstanding, and the later ones are small fixes on top. What the reviewer checks is on
+[the reviewer page](/how-it-works/reviewer).
 
 ### Does the size of the change matter?
 
@@ -136,9 +136,9 @@ gives the reviewer more to send back.
 $385.55. That is what lead runs cost on issues that had merged no PR by 1 December. It is 5.7% of
 the $6,769 all lead runs cost.
 
-Those dollars are not spread over the 859 PRs above. For the fully loaded number, divide $6,769
-by 859: $7.88 per merged PR. Failed and parked runs on issues that _did_ merge are already inside
-the per-PR cost.
+Those dollars are not spread over the 859 PRs above. For the fully loaded number, divide $6,769 by
+859: $7.88 per merged PR. Failed and parked runs on issues that _did_ merge are already inside the
+per-PR cost.
 
 Planning runs and read-only runs are in neither figure, because they do no lead work on an issue.
 
@@ -160,8 +160,8 @@ so an issue that needs five runs pays for some of that reading five times.
 
 The most expensive public one is [spy4x/seed#1047](https://github.com/spy4x/seed/pull/1047): an
 import screen with its admin module and website pages, +5,410 lines, 4 runs, 110 minutes, no
-needs-fix verdict, $34.45. One feature across three apps, tests included, while I slept. I would
-pay that again before my morning coffee is even cold.
+needs-fix verdict, $34.45. One feature across three apps, tests included, while I slept. I would pay
+that again before my morning coffee is even cold.
 
 The lesson I took: an issue that will touch thousands of lines gets split before a run starts.
 Splitting is cheap. The fifth run on a giant issue is not.
