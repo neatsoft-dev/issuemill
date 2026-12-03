@@ -20,6 +20,7 @@ import { feedItemLink, handler as changelogFeed } from "./routes/changelog.xml.t
 import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
 import { handler as contact } from "./routes/[[lang]]/contact.tsx"
 import Glossary from "./routes/[[lang]]/glossary.tsx"
+import About from "./routes/[[lang]]/about.tsx"
 import { REPOSITORY_URL } from "./brand.ts"
 import { type ChangelogEntry, changelogHistoryUrl, changeMonth, groupByMonth } from "./changelog.ts"
 import { SITE_STAGE, stageActions } from "./config.ts"
@@ -58,6 +59,7 @@ function siteWith(newsletter: boolean) {
     .get(`/features/:slug`, feature.GET!)
     .route(`/compare`, { component: view(Compare) })
     .route(`/glossary`, { component: view(Glossary) })
+    .route(`/about`, { component: view(About) })
     .route(`/privacy`, { component: view(Privacy) })
     .route(`/terms`, { component: view(Terms) })
     .route(`/docs`, { component: view(DocsIndex) })
