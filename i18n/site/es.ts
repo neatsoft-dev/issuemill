@@ -470,6 +470,73 @@ export default {
   "SiteFooter.about": "Sobre mí",
   "SiteFooter.install": "Instalación",
   "NewsletterForm.submitClosed": "Avísame cuando se abra",
+  "InnerPage.byline": "Por <author>{name}</author>",
+  "InnerPage.updated": "Actualizado el {date}",
+  "InnerPage.inShort": "En resumen",
+  "InnerPage.onThisPage": "En esta página",
+  "InnerPage.transcript": "Leer la transcripción",
+  "InnerPage.readNext": "Sigue leyendo",
+  "InnerPage.contactTitle": "¿Quieres esto funcionando en tus proyectos?",
+  "InnerPage.contactText":
+    "Cuéntame qué construyes y qué quieres que se haga. Leo y respondo cada mensaje yo mismo.",
+  "InnerPage.contactAction": "Escríbeme",
+  "Glossary.title":
+    "Términos de agentes de código con IA en palabras sencillas: glosario de {site}",
+  "Glossary.description":
+    "Pull request, CI, agente revisor, ejecución en pausa, ritmo semanal: cada término en una frase, para quien no escribe código.",
+  "Glossary.crumb": "Glosario",
+  "Glossary.heading": "Términos de agentes de código con IA en palabras sencillas",
+  "Glossary.lead":
+    "Las palabras que este sitio usa sobre agentes de IA y código, cada una en una frase sencilla, para quien no escribe código. Una página enlaza aquí un término la primera vez que lo usa.",
+  "Glossary.agentsTitle": "Cómo trabajan los agentes",
+  "Glossary.agentName": "Agente (agente de IA)",
+  "Glossary.agentText":
+    "Un programa guiado por un modelo de IA que lee tu tarea, cambia el código y comprueba su propio trabajo, sin que una persona escriba cada paso.",
+  "Glossary.runName": "Ejecución",
+  "Glossary.runText":
+    "Una sesión en la que un agente trabaja en una tarea, de principio a fin o hasta que te necesita.",
+  "Glossary.parkedName": "Ejecución en pausa",
+  "Glossary.parkedText":
+    "Una ejecución que se detuvo antes de terminar su tarea y dejó una nota para la siguiente ejecución. Casi siempre, su pull request está esperando a que pasen las comprobaciones automáticas. La siguiente ejecución retoma la tarea desde esa nota.",
+  "Glossary.reviewerName": "Agente revisor",
+  "Glossary.reviewerText":
+    "Un segundo agente de IA, independiente, que revisa cada cambio y debe aprobarlo antes de que pueda entrar.",
+  "Glossary.codeTitle": "Código y GitHub",
+  "Glossary.repositoryName": "Repositorio",
+  "Glossary.repositoryText":
+    "La carpeta en GitHub que guarda el código de un proyecto y todo su historial.",
+  "Glossary.issueName": "Issue de GitHub",
+  "Glossary.issueText":
+    "Una tarea escrita en GitHub, como un error que corregir o una función que añadir. Los agentes trabajan a partir de ellas.",
+  "Glossary.pullRequestName": "Pull request",
+  "Glossary.pullRequestText":
+    "Un cambio propuesto al código, mostrado junto al código anterior, que espera una revisión antes de entrar.",
+  "Glossary.reviewName": "Revisión de código",
+  "Glossary.reviewText": "Leer un cambio propuesto para encontrar errores antes de que entre.",
+  "Glossary.ciName": "CI (comprobaciones automáticas)",
+  "Glossary.ciText":
+    "Pruebas que se ejecutan en cada cambio propuesto e informan de si lo ha superado. «En verde» significa que pasó todas las comprobaciones.",
+  "Glossary.mergeName": "Merge",
+  "Glossary.mergeText": "Incorporar un cambio aprobado a la versión principal del código.",
+  "Glossary.costsTitle": "Costes y límites",
+  "Glossary.subscriptionName": "Suscripción a Claude",
+  "Glossary.subscriptionText":
+    "El plan mensual que compras a Anthropic para usar Claude. Los agentes funcionan con tu suscripción y dentro de sus límites.",
+  "Glossary.dailyLimitName": "Límite diario",
+  "Glossary.dailyLimitText":
+    "El máximo de dinero, en dólares, que los agentes pueden gastar en un día. Cuando se alcanza, ese día no empieza ninguna ejecución nueva; la que ya está en marcha termina.",
+  "Glossary.paceName": "Ritmo semanal",
+  "Glossary.paceText":
+    "Lo rápido que una cuenta de Claude gasta su cupo semanal. El trabajo se ordena para que el cupo dure hasta que la semana se reinicie; el ritmo no detiene nada.",
+  "Glossary.hostingTitle": "Dónde funciona",
+  "Glossary.serverName": "Servidor",
+  "Glossary.serverText":
+    "Un servidor que sigue encendido y conectado, en casa o alquilado, donde funcionan {site} y los agentes.",
+  "Glossary.selfHostedName": "Autoalojado",
+  "Glossary.selfHostedText": "Ejecutar el software en tu propio servidor, no en el de otro.",
+  "Glossary.agplName": "Código abierto, AGPL-3.0",
+  "Glossary.agplText":
+    "El código se puede usar y modificar libremente. Si lo modificas y lo ofreces a otros por internet, debes compartir tus cambios con la misma licencia. El código fuente aún no es público.",
   // Home page for business readers
   "Home.title": "Agentes de IA crean tu software; yo los dirijo | {site}",
   "Home.description":

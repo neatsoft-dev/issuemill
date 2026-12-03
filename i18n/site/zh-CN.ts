@@ -428,6 +428,66 @@ export default {
   "SiteFooter.about": "关于我",
   "SiteFooter.install": "安装",
   "NewsletterForm.submitClosed": "开放时发邮件通知我",
+  "InnerPage.byline": "作者：<author>{name}</author>",
+  "InnerPage.updated": "更新于{date}",
+  "InnerPage.inShort": "简而言之",
+  "InnerPage.onThisPage": "本页内容",
+  "InnerPage.transcript": "阅读文字稿",
+  "InnerPage.readNext": "接着读",
+  "InnerPage.contactTitle": "想让它在你的项目上工作吗？",
+  "InnerPage.contactText": "告诉我你在做什么产品，想完成哪些工作。每条消息都由我亲自阅读和回复。",
+  "InnerPage.contactAction": "给我写信",
+  "Glossary.title": "AI 编程代理术语通俗解释：{site} 术语表",
+  "Glossary.description":
+    "拉取请求、CI、评审代理、暂停的运行、每周用量节奏：每个术语一句话讲清楚，写给不写代码的人。",
+  "Glossary.crumb": "术语表",
+  "Glossary.heading": "用大白话解释 AI 编程代理术语",
+  "Glossary.lead":
+    "本站谈到 AI 代理和代码时用到的词，每个都用一句简单的话解释，写给不写代码的人。页面第一次用到某个术语时，会链接到这里。",
+  "Glossary.agentsTitle": "代理如何工作",
+  "Glossary.agentName": "代理（AI 代理）",
+  "Glossary.agentText":
+    "由 AI 模型驱动的程序：它读懂你的任务，修改代码，再检查自己的工作，不需要人一步步输入指令。",
+  "Glossary.runName": "运行",
+  "Glossary.runText": "代理处理一项任务的一次会话，从开始一直到完成，或者到需要你出面为止。",
+  "Glossary.parkedName": "暂停的运行",
+  "Glossary.parkedText":
+    "在任务完成前停下、并给下一次运行留下说明的运行。最常见的情况是它的拉取请求在等自动检查通过。下一次运行会从这份说明接着做这项任务。",
+  "Glossary.reviewerName": "评审代理",
+  "Glossary.reviewerText": "另一个独立的 AI 代理，负责评审每一处改动。改动必须经它通过，才能合入。",
+  "Glossary.codeTitle": "代码与 GitHub",
+  "Glossary.repositoryName": "代码仓库",
+  "Glossary.repositoryText": "GitHub 上的一个文件夹，存放一个项目的代码及其完整历史。",
+  "Glossary.issueName": "GitHub Issue",
+  "Glossary.issueText":
+    "写在 GitHub 上的一项任务，比如要修复的 bug 或要添加的功能。代理就是根据这些来工作的。",
+  "Glossary.pullRequestName": "拉取请求（pull request）",
+  "Glossary.pullRequestText": "对代码提出的一项改动，与旧代码并排显示，要先通过检查才能合入。",
+  "Glossary.reviewName": "代码评审",
+  "Glossary.reviewText": "在改动合入之前通读它，找出其中的错误。",
+  "Glossary.ciName": "CI（自动检查）",
+  "Glossary.ciText": "对每项改动自动运行的测试，并报告它是否通过。“绿色”表示所有检查都通过了。",
+  "Glossary.mergeName": "合并",
+  "Glossary.mergeText": "把已批准的改动放进代码的主版本。",
+  "Glossary.costsTitle": "费用与上限",
+  "Glossary.subscriptionName": "Claude 订阅",
+  "Glossary.subscriptionText":
+    "你向 Anthropic 购买的 Claude 月度套餐。代理使用你的订阅运行，并受它的用量上限约束。",
+  "Glossary.dailyLimitName": "每日预算",
+  "Glossary.dailyLimitText":
+    "代理一天内最多可以花的钱，以美元计。达到之后，当天不再启动新的运行；已经在进行的运行会跑完。",
+  "Glossary.paceName": "每周用量节奏",
+  "Glossary.paceText":
+    "一个 Claude 账号消耗每周额度的快慢。工作会据此排序，让额度撑到每周重置；节奏本身不会叫停任何运行。",
+  "Glossary.hostingTitle": "在哪里运行",
+  "Glossary.serverName": "服务器",
+  "Glossary.serverText":
+    "一台一直开机联网的电脑，可以放在家里，也可以租用，{site} 和代理就在上面运行。",
+  "Glossary.selfHostedName": "自托管",
+  "Glossary.selfHostedText": "在你自己的服务器上运行软件，而不是在别人的服务器上。",
+  "Glossary.agplName": "开源，AGPL-3.0",
+  "Glossary.agplText":
+    "代码可以免费使用和修改。如果你修改了它，并通过互联网提供给他人使用，就必须以同一许可证公开你的修改。源代码尚未公开。",
   // Home page for business readers
   "Home.title": "AI 智能体为你开发软件，由我来运营 | {site}",
   "Home.description":

@@ -468,6 +468,73 @@ export default {
   "SiteFooter.about": "自己紹介",
   "SiteFooter.install": "インストール",
   "NewsletterForm.submitClosed": "公開されたらメールを受け取る",
+  "InnerPage.byline": "文：<author>{name}</author>",
+  "InnerPage.updated": "更新日：{date}",
+  "InnerPage.inShort": "要点",
+  "InnerPage.onThisPage": "このページの内容",
+  "InnerPage.transcript": "文字起こしを読む",
+  "InnerPage.readNext": "次に読む",
+  "InnerPage.contactTitle": "あなたのプロジェクトでも動かしませんか？",
+  "InnerPage.contactText":
+    "何を作っていて、何を任せたいかを教えてください。メッセージはすべて私自身が読み、返信します。",
+  "InnerPage.contactAction": "メッセージを送る",
+  "Glossary.title": "AI コーディングエージェントの用語をやさしく解説：{site} 用語集",
+  "Glossary.description":
+    "プルリクエスト、CI、レビュー担当のエージェント、中断した実行、週のペース。コードを書かない人のために、各用語を1文で説明します。",
+  "Glossary.crumb": "用語集",
+  "Glossary.heading": "AI コーディングエージェントの用語をやさしく",
+  "Glossary.lead":
+    "このサイトで使う AI エージェントとコードの用語を、コードを書かない人のために、それぞれやさしい1文で説明します。各ページでは、用語が初めて出てくる箇所からここへリンクしています。",
+  "Glossary.agentsTitle": "エージェントの仕組み",
+  "Glossary.agentName": "エージェント（AI エージェント）",
+  "Glossary.agentText":
+    "AI モデルで動くプログラムです。タスクを読み、コードを変更し、自分の作業を確認します。人が手順を一つずつ入力する必要はありません。",
+  "Glossary.runName": "実行",
+  "Glossary.runText":
+    "エージェントが1つのタスクに取り組む1回のセッションです。最後まで終わるか、あなたの判断が必要になるまで続きます。",
+  "Glossary.parkedName": "中断した実行",
+  "Glossary.parkedText":
+    "タスクが終わる前に止まり、次の実行のためにメモを残した実行です。多くの場合、そのプルリクエストが自動チェックの通過を待っています。次の実行はそのメモからタスクを引き継ぎます。",
+  "Glossary.reviewerName": "レビュー担当のエージェント",
+  "Glossary.reviewerText":
+    "変更を一つずつ確認する、別の2つ目の AI エージェントです。変更を取り込むには、このエージェントの承認が必要です。",
+  "Glossary.codeTitle": "コードと GitHub",
+  "Glossary.repositoryName": "リポジトリ",
+  "Glossary.repositoryText":
+    "1つのプロジェクトのコードと、その変更履歴のすべてを保管する GitHub 上のフォルダーです。",
+  "Glossary.issueName": "GitHub の Issue",
+  "Glossary.issueText":
+    "GitHub に書き留めたタスクです。直すべきバグや、追加したい機能などです。エージェントはこれをもとに作業します。",
+  "Glossary.pullRequestName": "プルリクエスト",
+  "Glossary.pullRequestText":
+    "コードへの変更の提案です。古いコードと並べて表示され、取り込まれる前に確認を待ちます。",
+  "Glossary.reviewName": "コードレビュー",
+  "Glossary.reviewText": "提案された変更を読み、取り込まれる前に間違いを見つけることです。",
+  "Glossary.ciName": "CI（自動チェック）",
+  "Glossary.ciText":
+    "提案された変更ごとに走り、合格したかどうかを報告するテストです。「グリーン」は、すべてのチェックに合格したという意味です。",
+  "Glossary.mergeName": "マージ",
+  "Glossary.mergeText": "承認された変更を、コードのメインのバージョンに取り込むことです。",
+  "Glossary.costsTitle": "費用と上限",
+  "Glossary.subscriptionName": "Claude のサブスクリプション",
+  "Glossary.subscriptionText":
+    "Claude を使うために Anthropic から購入する月額プランです。エージェントはあなたのサブスクリプションで、その利用上限の範囲内で動きます。",
+  "Glossary.dailyLimitName": "1日の上限額",
+  "Glossary.dailyLimitText":
+    "エージェントが1日に使ってよい金額の上限（ドル）です。上限に達すると、その日は新しい実行が始まりません。すでに動いている実行は最後まで走ります。",
+  "Glossary.paceName": "週のペース",
+  "Glossary.paceText":
+    "Claude のアカウントが週の利用枠をどれくらいの速さで使っているかです。週がリセットされるまで利用枠が持つように、作業の順番を決めます。ペースが何かを止めることはありません。",
+  "Glossary.hostingTitle": "動かす場所",
+  "Glossary.serverName": "サーバー",
+  "Glossary.serverText":
+    "電源が入ったまま、ずっとオンラインのコンピューターです。自宅のものでもレンタルでもかまいません。{site} とエージェントはここで動きます。",
+  "Glossary.selfHostedName": "セルフホスト",
+  "Glossary.selfHostedText":
+    "ほかの誰かのサーバーではなく、自分のサーバーでソフトウェアを動かすことです。",
+  "Glossary.agplName": "オープンソース、AGPL-3.0",
+  "Glossary.agplText":
+    "コードは自由に使い、変更できます。変更したものをインターネット経由でほかの人に提供する場合は、同じライセンスで変更内容を公開する必要があります。ソースはまだ公開していません。",
   // Home page for business readers
   "Home.title": "AI エージェントが開発し、運用は私が担当 | {site}",
   "Home.description":

@@ -449,6 +449,72 @@ export default {
   "SiteFooter.about": "About me",
   "SiteFooter.install": "Install",
   "NewsletterForm.submitClosed": "Email me when it opens",
+  "InnerPage.byline": "By <author>{name}</author>",
+  "InnerPage.updated": "Updated {date}",
+  "InnerPage.inShort": "In short",
+  "InnerPage.onThisPage": "On this page",
+  "InnerPage.transcript": "Read the transcript",
+  "InnerPage.readNext": "Read next",
+  "InnerPage.contactTitle": "Want this working on your projects?",
+  "InnerPage.contactText":
+    "Tell me what you build and what you want done. I read and answer every message myself.",
+  "InnerPage.contactAction": "Write to me",
+  "Glossary.title": "AI coding agent terms in plain words: {site} glossary",
+  "Glossary.description":
+    "Pull request, CI, reviewer agent, parked run, weekly pace: each term in one sentence for people who don't write code.",
+  "Glossary.crumb": "Glossary",
+  "Glossary.heading": "AI coding agent terms in plain words",
+  "Glossary.lead":
+    "The words this site uses about AI agents and code, each in one plain sentence, for people who don't write code. A page links a term here the first time it uses it.",
+  "Glossary.agentsTitle": "How the agents work",
+  "Glossary.agentName": "Agent (AI agent)",
+  "Glossary.agentText":
+    "A program driven by an AI model that reads your task, changes the code and checks its own work, without a person typing each step.",
+  "Glossary.runName": "Run",
+  "Glossary.runText":
+    "One session in which an agent works on one task, from start to finish or until it needs you.",
+  "Glossary.parkedName": "Parked run",
+  "Glossary.parkedText":
+    "A run that stopped before its task was done and left a note for the next run. Most often its pull request is waiting for the automatic checks to pass. The next run picks the task up from that note.",
+  "Glossary.reviewerName": "Reviewer agent",
+  "Glossary.reviewerText":
+    "A second, separate AI agent that reviews each change and must pass it before the change can go in.",
+  "Glossary.codeTitle": "Code and GitHub",
+  "Glossary.repositoryName": "Repository",
+  "Glossary.repositoryText":
+    "The folder on GitHub that holds one project's code and its full history.",
+  "Glossary.issueName": "GitHub issue",
+  "Glossary.issueText":
+    "A task written down on GitHub, such as a bug to fix or a feature to add. The agents work from these.",
+  "Glossary.pullRequestName": "Pull request",
+  "Glossary.pullRequestText":
+    "A proposed change to the code, shown side by side with the old code, that waits for a check before it goes in.",
+  "Glossary.reviewName": "Code review",
+  "Glossary.reviewText": "Reading a proposed change to find mistakes before it goes in.",
+  "Glossary.ciName": "CI (automatic checks)",
+  "Glossary.ciText":
+    'Tests that run on every proposed change and report whether it passed. "Green" means every check passed.',
+  "Glossary.mergeName": "Merge",
+  "Glossary.mergeText": "Putting an approved change into the main version of the code.",
+  "Glossary.costsTitle": "Costs and limits",
+  "Glossary.subscriptionName": "Claude subscription",
+  "Glossary.subscriptionText":
+    "The monthly plan you buy from Anthropic to use Claude. The agents run on your subscription and within its limits.",
+  "Glossary.dailyLimitName": "Daily limit",
+  "Glossary.dailyLimitText":
+    "The most money, in dollars, the agents may use in one day. Once it is reached, no new run starts that day; a run already going finishes.",
+  "Glossary.paceName": "Weekly pace",
+  "Glossary.paceText":
+    "How fast a Claude account uses its weekly allowance. Work is ranked so the allowance lasts until the week resets; pace stops nothing.",
+  "Glossary.hostingTitle": "Where it runs",
+  "Glossary.serverName": "Server",
+  "Glossary.serverText":
+    "A computer that stays switched on and online, at home or rented, where {site} and the agents run.",
+  "Glossary.selfHostedName": "Self-hosted",
+  "Glossary.selfHostedText": "Running the software on your own server, not on anyone else's.",
+  "Glossary.agplName": "Open source, AGPL-3.0",
+  "Glossary.agplText":
+    "The code is free to use and change. If you change it and offer it to others over the internet, you must share your changes under the same licence. The source is not public yet.",
   // Home page for business readers
   "Home.title": "AI agents build your software, run for you | {site}",
   "Home.description":

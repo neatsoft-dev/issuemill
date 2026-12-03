@@ -467,6 +467,74 @@ export default {
   "SiteFooter.about": "Über mich",
   "SiteFooter.install": "Installation",
   "NewsletterForm.submitClosed": "Benachrichtige mich, wenn es öffnet",
+  "InnerPage.byline": "Von <author>{name}</author>",
+  "InnerPage.updated": "Aktualisiert am {date}",
+  "InnerPage.inShort": "Kurz gesagt",
+  "InnerPage.onThisPage": "Auf dieser Seite",
+  "InnerPage.transcript": "Transkript lesen",
+  "InnerPage.readNext": "Weiterlesen",
+  "InnerPage.contactTitle": "Soll das auch in deinen Projekten laufen?",
+  "InnerPage.contactText":
+    "Erzähl mir, was du baust und was erledigt werden soll. Ich lese und beantworte jede Nachricht selbst.",
+  "InnerPage.contactAction": "Schreib mir",
+  "Glossary.title": "Begriffe rund um KI-Coding-Agenten, einfach erklärt: Glossar von {site}",
+  "Glossary.description":
+    "Pull Request, CI, Reviewer-Agent, geparkter Lauf, Wochentempo: jeder Begriff in einem Satz, für alle, die keinen Code schreiben.",
+  "Glossary.crumb": "Glossar",
+  "Glossary.heading": "Begriffe rund um KI-Coding-Agenten, einfach erklärt",
+  "Glossary.lead":
+    "Die Wörter, die diese Website für KI-Agenten und Code verwendet, jedes in einem einfachen Satz, für alle, die keinen Code schreiben. Verwendet eine Seite einen Begriff zum ersten Mal, verlinkt sie ihn hierher.",
+  "Glossary.agentsTitle": "Wie die Agenten arbeiten",
+  "Glossary.agentName": "Agent (KI-Agent)",
+  "Glossary.agentText":
+    "Ein Programm, gesteuert von einem KI-Modell, das deine Aufgabe liest, den Code ändert und seine eigene Arbeit prüft, ohne dass ein Mensch jeden Schritt eintippt.",
+  "Glossary.runName": "Lauf",
+  "Glossary.runText":
+    "Eine Sitzung, in der ein Agent an einer Aufgabe arbeitet, von Anfang bis Ende oder bis er dich braucht.",
+  "Glossary.parkedName": "Geparkter Lauf",
+  "Glossary.parkedText":
+    "Ein Lauf, der anhält, bevor seine Aufgabe fertig ist, und dem nächsten Lauf eine Notiz hinterlässt. Meist wartet sein Pull Request darauf, dass die automatischen Prüfungen durchlaufen. Der nächste Lauf macht mit dieser Notiz weiter.",
+  "Glossary.reviewerName": "Reviewer-Agent",
+  "Glossary.reviewerText":
+    "Ein zweiter, eigenständiger KI-Agent, der jede Änderung prüft und freigeben muss, bevor sie übernommen wird.",
+  "Glossary.codeTitle": "Code und GitHub",
+  "Glossary.repositoryName": "Repository",
+  "Glossary.repositoryText":
+    "Der Ordner auf GitHub, der den Code eines Projekts und seine ganze Geschichte enthält.",
+  "Glossary.issueName": "GitHub-Issue",
+  "Glossary.issueText":
+    "Eine auf GitHub notierte Aufgabe, etwa ein Fehler, der behoben, oder eine Funktion, die ergänzt werden soll. Damit arbeiten die Agenten.",
+  "Glossary.pullRequestName": "Pull Request",
+  "Glossary.pullRequestText":
+    "Eine vorgeschlagene Änderung am Code, neben dem alten Code angezeigt, die auf eine Prüfung wartet, bevor sie übernommen wird.",
+  "Glossary.reviewName": "Code-Review",
+  "Glossary.reviewText":
+    "Eine vorgeschlagene Änderung lesen, um Fehler zu finden, bevor sie übernommen wird.",
+  "Glossary.ciName": "CI (automatische Prüfungen)",
+  "Glossary.ciText":
+    "Tests, die bei jeder vorgeschlagenen Änderung laufen und melden, ob sie bestanden hat. „Grün“ heißt: Jede Prüfung ist bestanden.",
+  "Glossary.mergeName": "Merge",
+  "Glossary.mergeText": "Eine freigegebene Änderung in die Hauptversion des Codes übernehmen.",
+  "Glossary.costsTitle": "Kosten und Limits",
+  "Glossary.subscriptionName": "Claude-Abo",
+  "Glossary.subscriptionText":
+    "Der Monatstarif, den du bei Anthropic kaufst, um Claude zu nutzen. Die Agenten laufen über dein Abo und innerhalb seiner Limits.",
+  "Glossary.dailyLimitName": "Tageslimit",
+  "Glossary.dailyLimitText":
+    "Der Höchstbetrag in Dollar, den die Agenten an einem Tag verbrauchen dürfen. Ist er erreicht, startet an diesem Tag kein neuer Lauf; ein laufender Lauf wird noch fertig.",
+  "Glossary.paceName": "Wochentempo",
+  "Glossary.paceText":
+    "Wie schnell ein Claude-Konto sein Wochenkontingent verbraucht. Die Arbeit wird so priorisiert, dass das Kontingent bis zum Wochenreset reicht; das Tempo stoppt nichts.",
+  "Glossary.hostingTitle": "Wo es läuft",
+  "Glossary.serverName": "Server",
+  "Glossary.serverText":
+    "Ein Computer, der ständig eingeschaltet und online ist, zu Hause oder gemietet, auf dem {site} und die Agenten laufen.",
+  "Glossary.selfHostedName": "Selbst gehostet",
+  "Glossary.selfHostedText":
+    "Die Software läuft auf deinem eigenen Server, nicht auf dem eines anderen.",
+  "Glossary.agplName": "Open Source, AGPL-3.0",
+  "Glossary.agplText":
+    "Der Code ist frei nutzbar und änderbar. Wenn du ihn änderst und anderen über das Internet anbietest, musst du deine Änderungen unter derselben Lizenz teilen. Der Quellcode ist noch nicht öffentlich.",
   // Home page for business readers
   "Home.title": "KI-Agenten bauen deine Software, ich führe sie | {site}",
   "Home.description":

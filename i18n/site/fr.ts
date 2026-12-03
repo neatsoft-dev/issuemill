@@ -472,6 +472,75 @@ export default {
   "SiteFooter.about": "À propos de moi",
   "SiteFooter.install": "Installation",
   "NewsletterForm.submitClosed": "Me prévenir à l’ouverture",
+  "InnerPage.byline": "Par <author>{name}</author>",
+  "InnerPage.updated": "Mis à jour le {date}",
+  "InnerPage.inShort": "En bref",
+  "InnerPage.onThisPage": "Sur cette page",
+  "InnerPage.transcript": "Lire la transcription",
+  "InnerPage.readNext": "À lire ensuite",
+  "InnerPage.contactTitle": "Vous voulez ça sur vos projets ?",
+  "InnerPage.contactText":
+    "Dites-moi ce que vous construisez et ce que vous voulez faire faire. Je lis chaque message et j'y réponds moi-même.",
+  "InnerPage.contactAction": "M'écrire",
+  "Glossary.title": "Les termes des agents de code IA en mots simples : le glossaire de {site}",
+  "Glossary.description":
+    "Pull request, CI, agent relecteur, exécution en pause, rythme hebdomadaire : chaque terme en une phrase, pour ceux qui n'écrivent pas de code.",
+  "Glossary.crumb": "Glossaire",
+  "Glossary.heading": "Les termes des agents de code IA en mots simples",
+  "Glossary.lead":
+    "Les mots que ce site emploie au sujet des agents IA et du code, chacun en une phrase simple, pour ceux qui n'écrivent pas de code. Une page renvoie ici la première fois qu'elle emploie un terme.",
+  "Glossary.agentsTitle": "Comment travaillent les agents",
+  "Glossary.agentName": "Agent (agent IA)",
+  "Glossary.agentText":
+    "Un programme piloté par un modèle d'IA qui lit votre tâche, modifie le code et vérifie son propre travail, sans qu'une personne tape chaque étape.",
+  "Glossary.runName": "Exécution",
+  "Glossary.runText":
+    "Une session pendant laquelle un agent travaille sur une tâche, du début à la fin ou jusqu'à ce qu'il ait besoin de vous.",
+  "Glossary.parkedName": "Exécution en pause",
+  "Glossary.parkedText":
+    "Une exécution qui s'est arrêtée avant la fin de sa tâche et a laissé une note pour l'exécution suivante. Le plus souvent, sa pull request attend que les vérifications automatiques passent. L'exécution suivante reprend la tâche à partir de cette note.",
+  "Glossary.reviewerName": "Agent relecteur",
+  "Glossary.reviewerText":
+    "Un second agent IA, distinct, qui relit chaque changement et doit le valider avant qu'il puisse entrer.",
+  "Glossary.codeTitle": "Le code et GitHub",
+  "Glossary.repositoryName": "Dépôt",
+  "Glossary.repositoryText":
+    "Le dossier sur GitHub qui contient le code d'un projet et tout son historique.",
+  "Glossary.issueName": "Issue GitHub",
+  "Glossary.issueText":
+    "Une tâche notée sur GitHub, comme un bug à corriger ou une fonctionnalité à ajouter. Les agents travaillent à partir de ces issues.",
+  "Glossary.pullRequestName": "Pull request",
+  "Glossary.pullRequestText":
+    "Une proposition de changement du code, affichée à côté de l'ancien code, qui attend une vérification avant d'entrer.",
+  "Glossary.reviewName": "Revue de code",
+  "Glossary.reviewText":
+    "La lecture d'un changement proposé pour y trouver les erreurs avant qu'il entre.",
+  "Glossary.ciName": "CI (vérifications automatiques)",
+  "Glossary.ciText":
+    "Des tests qui tournent sur chaque changement proposé et indiquent s'il est passé. « Vert » veut dire que toutes les vérifications sont passées.",
+  "Glossary.mergeName": "Merge",
+  "Glossary.mergeText":
+    "L'intégration d'un changement approuvé dans la version principale du code.",
+  "Glossary.costsTitle": "Coûts et plafonds",
+  "Glossary.subscriptionName": "Abonnement Claude",
+  "Glossary.subscriptionText":
+    "La formule mensuelle que vous achetez à Anthropic pour utiliser Claude. Les agents tournent sur votre abonnement et dans ses limites.",
+  "Glossary.dailyLimitName": "Plafond quotidien",
+  "Glossary.dailyLimitText":
+    "La somme maximale, en dollars, que les agents peuvent dépenser en un jour. Une fois atteinte, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu'au bout.",
+  "Glossary.paceName": "Rythme hebdomadaire",
+  "Glossary.paceText":
+    "La vitesse à laquelle un compte Claude consomme son quota de la semaine. Le travail est classé pour que le quota tienne jusqu'à sa remise à zéro ; le rythme n'arrête rien.",
+  "Glossary.hostingTitle": "Où ça tourne",
+  "Glossary.serverName": "Serveur",
+  "Glossary.serverText":
+    "Un ordinateur qui reste allumé et connecté, chez vous ou loué, où tournent {site} et les agents.",
+  "Glossary.selfHostedName": "Auto-hébergé",
+  "Glossary.selfHostedText":
+    "Faire tourner le logiciel sur votre propre serveur, pas sur celui de quelqu'un d'autre.",
+  "Glossary.agplName": "Open source, AGPL-3.0",
+  "Glossary.agplText":
+    "Le code est libre d'utilisation et de modification. Si vous le modifiez et le proposez à d'autres sur internet, vous devez partager vos changements sous la même licence. Le code source n'est pas encore public.",
   // Home page for business readers
   "Home.title": "Des agents IA codent pour vous, je les pilote | {site}",
   "Home.description":

@@ -447,6 +447,70 @@ export default {
   "SiteFooter.about": "من أنا",
   "SiteFooter.install": "التثبيت",
   "NewsletterForm.submitClosed": "أبلغني بالبريد حين تُفتح الشيفرة",
+  "InnerPage.byline": "بقلم <author>{name}</author>",
+  "InnerPage.updated": "حُدّثت في {date}",
+  "InnerPage.inShort": "باختصار",
+  "InnerPage.onThisPage": "في هذه الصفحة",
+  "InnerPage.transcript": "اقرأ النص المكتوب",
+  "InnerPage.readNext": "اقرأ أيضًا",
+  "InnerPage.contactTitle": "هل تريد أن يعمل هذا على مشاريعك؟",
+  "InnerPage.contactText": "أخبرني بما تبنيه وما تريد إنجازه. أقرأ كل رسالة وأردّ عليها بنفسي.",
+  "InnerPage.contactAction": "راسلني",
+  "Glossary.title": "مصطلحات وكلاء البرمجة بالذكاء الاصطناعي بلغة بسيطة: مسرد {site}",
+  "Glossary.description":
+    "طلب السحب، وCI، ووكيل المراجعة، والتشغيل الموقوف، والوتيرة الأسبوعية: كل مصطلح في جملة واحدة لمن لا يكتب الكود.",
+  "Glossary.crumb": "المسرد",
+  "Glossary.heading": "مصطلحات وكلاء البرمجة بالذكاء الاصطناعي بلغة بسيطة",
+  "Glossary.lead":
+    "الكلمات التي يستخدمها هذا الموقع عن وكلاء الذكاء الاصطناعي والكود، كل منها في جملة واحدة بسيطة، لمن لا يكتب الكود. حين تذكر أي صفحة مصطلحًا للمرة الأولى، تضع له رابطًا إلى هنا.",
+  "Glossary.agentsTitle": "كيف يعمل الوكلاء",
+  "Glossary.agentName": "الوكيل (وكيل الذكاء الاصطناعي)",
+  "Glossary.agentText":
+    "برنامج يقوده نموذج ذكاء اصطناعي، يقرأ مهمتك ويغيّر الكود ويفحص عمله بنفسه، دون أن يكتب أحد كل خطوة.",
+  "Glossary.runName": "التشغيل",
+  "Glossary.runText":
+    "جلسة واحدة يعمل فيها وكيل على مهمة واحدة، من بدايتها إلى نهايتها أو حتى يحتاج إليك.",
+  "Glossary.parkedName": "التشغيل الموقوف",
+  "Glossary.parkedText":
+    "تشغيل توقف قبل أن تكتمل مهمته وترك ملاحظة للتشغيل التالي. في أغلب الأحيان يكون طلب الدمج الخاص به بانتظار أن تنجح الفحوص التلقائية. يكمل التشغيل التالي المهمة انطلاقًا من تلك الملاحظة.",
+  "Glossary.reviewerName": "وكيل المراجعة",
+  "Glossary.reviewerText":
+    "وكيل ذكاء اصطناعي ثانٍ ومنفصل يراجع كل تغيير، ولا يدخل التغيير إلا بعد أن يجيزه.",
+  "Glossary.codeTitle": "الكود وGitHub",
+  "Glossary.repositoryName": "المستودع",
+  "Glossary.repositoryText": "المجلد على GitHub الذي يضم كود مشروع واحد وتاريخه كاملًا.",
+  "Glossary.issueName": "مسألة GitHub",
+  "Glossary.issueText":
+    "مهمة مكتوبة على GitHub، مثل خلل يجب إصلاحه أو ميزة يجب إضافتها. منها يأخذ الوكلاء عملهم.",
+  "Glossary.pullRequestName": "طلب السحب (Pull request)",
+  "Glossary.pullRequestText":
+    "تغيير مقترح على الكود، يُعرض بجانب الكود القديم، وينتظر فحصًا قبل أن يدخل.",
+  "Glossary.reviewName": "مراجعة الكود",
+  "Glossary.reviewText": "قراءة تغيير مقترح للعثور على أخطائه قبل أن يدخل.",
+  "Glossary.ciName": "CI (الفحوص التلقائية)",
+  "Glossary.ciText":
+    "اختبارات تعمل على كل تغيير مقترح وتبيّن هل نجح. «أخضر» يعني أن كل الفحوص نجحت.",
+  "Glossary.mergeName": "الدمج",
+  "Glossary.mergeText": "إدخال تغيير مُعتمد في النسخة الرئيسية من الكود.",
+  "Glossary.costsTitle": "التكاليف والحدود",
+  "Glossary.subscriptionName": "اشتراك Claude",
+  "Glossary.subscriptionText":
+    "الخطة الشهرية التي تشتريها من Anthropic لتستخدم Claude. يعمل الوكلاء على اشتراكك وضمن حدوده.",
+  "Glossary.dailyLimitName": "الحد اليومي",
+  "Glossary.dailyLimitText":
+    "أقصى مبلغ بالدولار يمكن للوكلاء إنفاقه في يوم واحد. حين يُبلَغ، لا يبدأ أي تشغيل جديد في ذلك اليوم، ويكتمل التشغيل الجاري.",
+  "Glossary.paceName": "الوتيرة الأسبوعية",
+  "Glossary.paceText":
+    "سرعة استهلاك حساب Claude لحصته الأسبوعية. يُرتَّب العمل كي تكفي الحصة حتى يبدأ الأسبوع من جديد، والوتيرة لا توقف شيئًا.",
+  "Glossary.hostingTitle": "أين يعمل",
+  "Glossary.serverName": "الخادم",
+  "Glossary.serverText":
+    "حاسوب يبقى مشغّلًا ومتصلًا بالإنترنت، في البيت أو مستأجرًا، يعمل عليه {site} والوكلاء.",
+  "Glossary.selfHostedName": "الاستضافة الذاتية",
+  "Glossary.selfHostedText": "تشغيل البرنامج على خادمك أنت، لا على خادم أحد غيرك.",
+  "Glossary.agplName": "مفتوح المصدر، AGPL-3.0",
+  "Glossary.agplText":
+    "الكود مجاني للاستخدام والتعديل. إن عدّلته وقدّمته لآخرين عبر الإنترنت، فعليك أن تشارك تعديلاتك بالترخيص نفسه. الكود المصدري ليس عامًا بعد.",
   // Home page for business readers
   "Home.title": "وكلاء ذكاء اصطناعي يبنون برمجياتك وأنا أديرهم | {site}",
   "Home.description":

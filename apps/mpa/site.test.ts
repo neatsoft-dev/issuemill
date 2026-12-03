@@ -9,6 +9,7 @@ import Pricing from "./routes/[[lang]]/pricing.tsx"
 import Features from "./routes/[[lang]]/features.tsx"
 import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
 import Compare from "./routes/[[lang]]/compare.tsx"
+import Glossary from "./routes/[[lang]]/glossary.tsx"
 import { ALTERNATIVES, COMPARE_PATH } from "./compare-data.ts"
 import Privacy, { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import Terms, { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
@@ -82,6 +83,8 @@ function siteWith(
     .get("/:lang/features/:slug", feature.GET!)
     .route("/compare", { component: view(Compare) })
     .route("/:lang/compare", { component: view(Compare) })
+    .route("/glossary", { component: view(Glossary) })
+    .route("/:lang/glossary", { component: view(Glossary) })
     .route("/privacy", { component: view(Privacy) })
     .route("/terms", { component: view(Terms) })
     .route("/docs", { component: view(DocsIndex) })
@@ -618,13 +621,13 @@ describe("the public website", () => {
     expect(await locsOf(handler)).toEqual([
       ...addresses(translated),
       ...english(docs),
-      ...addresses(["/contact"]),
+      ...addresses(["/glossary", "/contact"]),
       ...english(["/privacy", "/terms"]),
     ])
     expect(await locsOf(withNewsletter)).toEqual([
       ...addresses(translated),
       ...english(docs),
-      ...addresses(["/subscribe", "/contact"]),
+      ...addresses(["/subscribe", "/glossary", "/contact"]),
       ...english(["/privacy", "/terms"]),
     ])
   })
