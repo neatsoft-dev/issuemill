@@ -88,7 +88,9 @@ export const spendTone = (heldGroups: number): `primary` | `danger` =>
  * "Spent today, $42 of $300" as Now and Spend draw it, against the sum of the groups' daily
  * limits, in Limits' money format ({@link usdMicros}), with "Group limits $300" under it to name
  * that sum. Nothing stops at the sum, so the bar is neutral past it and red only while a group is
- * held ({@link spendTone}); the text says neither "over" nor "left".
+ * held ({@link spendTone}); the text says neither "over" nor "left". With no group limit the sum
+ * is 0, so it shows only "Spent today $20": "of $0", a bar and "Group limits $0" would read as a
+ * blown budget.
  */
 export function SpentToday(
   { usedMicros, limitsUsd, heldGroups, dataE2E }: {
@@ -102,6 +104,14 @@ export function SpentToday(
 ): JSX.Element {
   const used = usdMicros(usedMicros)
   const limits = usd(limitsUsd)
+  if (limitsUsd <= 0) {
+    return (
+      <p class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 text-sm">
+        <span class="font-medium">{SPENT_TODAY.label}</span>
+        <span class="tabular-nums">{isolate(used)}</span>
+      </p>
+    )
+  }
   return (
     <div class="flex min-w-0 flex-col gap-1">
       <p class="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">

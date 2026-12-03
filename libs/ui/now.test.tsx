@@ -559,6 +559,34 @@ describe(`Now's rows`, () => {
     expect(one(`now-first-line`)?.textContent).toBe(`Nothing needs you. 1 run working.`)
   })
 
+  it(`writes only "Spent today $20" with no group limit: no "of $0", no bar, no sum line`, async () => {
+    await mount({
+      overview: overview({
+        banner: { ...overview().banner, todayMicros: 20_000_000, limitsUsd: 0 },
+      }),
+    })
+    const today = one(`now-today`)!
+    expect(today.textContent).toContain(`Spent today⁨$20⁩`)
+    expect(today.textContent).not.toContain(` of `)
+    expect(today.querySelector(`[role="progressbar"]`)).toBeNull()
+    expect(one(`now-group-limits`)).toBeNull()
+  })
+
+  it(`gives the digests link a column of its own, not the ratio's, with or without a ratio`, async () => {
+    await mount()
+    const link = () => one(`now-today`)!.querySelector(`[data-e2e="now-digests"]`)!
+    expect(one(`now-merged`)?.contains(link())).toBe(false)
+    expect(link().parentElement?.parentElement).toBe(one(`now-today`))
+    expect(link().parentElement?.className.split(` `)).toEqual(
+      expect.arrayContaining([`sm:col-start-3`, `sm:row-start-1`]),
+    )
+    await mount({ overview: overview({ kpis: { ...overview().kpis, merged7: 0 } }) })
+    expect(one(`now-merged`)).toBeNull()
+    expect(link().parentElement?.className.split(` `)).toEqual(
+      expect.arrayContaining([`sm:col-start-3`, `sm:row-start-1`]),
+    )
+  })
+
   it(`turns the bar red while a group is held, below the limits' sum too`, async () => {
     await mount({ overview: overview({ banner: { ...overview().banner, held: [NEATSOFT] } }) })
     expect(barFill()).toContain(`bg-danger`)

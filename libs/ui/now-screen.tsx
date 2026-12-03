@@ -617,39 +617,42 @@ function Today(
     ? perHundred(merged7, cost7Micros, centsMicros)
     : null
   return (
-    <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
+    <div
+      class="grid gap-4 text-muted sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:gap-x-8"
+      data-e2e="now-today"
+    >
       <SpentToday
         usedMicros={overview.banner.todayMicros}
         limitsUsd={overview.banner.limitsUsd}
         heldGroups={heldGroups(overview.banner).length}
         dataE2E="now-group-limits"
       />
+      {merged
+        ? (
+          <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
+            <span class="font-medium">{T.merged7}</span>
+            <span>
+              <span class="font-semibold">{merged.value}</span> · {merged.sub}
+            </span>
+          </p>
+        )
+        : null}
       {
-        /* The digests link sits under the ratio, not on a row of its own, so 36 things that need
-          the owner still fit one 1440 × 900 screen (e2e/dashboard.e2e.ts). */
+        /* The digests link is the strip's own last column, at its top right, so it reads as the
+          strip's link rather than part of the ratio, and adds no row: 36 things that need the
+          owner still fit one 1440 × 900 screen (e2e/dashboard.e2e.ts). */
       }
-      <div class="flex flex-col gap-4">
-        {merged
-          ? (
-            <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
-              <span class="font-medium">{T.merged7}</span>
-              <span>
-                <span class="font-semibold">{merged.value}</span> · {merged.sub}
-              </span>
-            </p>
-          )
-          : null}
-        <p class="text-sm">
-          <Link
-            href={RINGMASTER_PATHS.digests}
-            navigate={navigate}
-            class={`${LINK} ${TAP} inline-flex items-center`}
-            data-e2e="now-digests"
-          >
-            {T.digests}
-          </Link>
-        </p>
-      </div>
+      {/* Pulled up by half its target's extra height, so its words line up with "Spent today". */}
+      <p class="text-sm sm:col-start-3 sm:row-start-1 sm:-mt-2">
+        <Link
+          href={RINGMASTER_PATHS.digests}
+          navigate={navigate}
+          class={`${LINK} ${TAP} inline-flex items-center`}
+          data-e2e="now-digests"
+        >
+          {T.digests}
+        </Link>
+      </p>
     </div>
   )
 }

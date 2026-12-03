@@ -156,6 +156,14 @@ describe(`Spend's figures`, () => {
     expect(fill()).toContain(`bg-primary`)
   })
 
+  it(`writes only "Spent today $20" with no group limit: no "of $0", no bar, no sum line`, async () => {
+    await mount({ spend: { ...SPEND, todayMicros: 20_000_000, limitsUsd: 0 } })
+    expect(text(`spend-figures`)).toContain(`Spent today⁨$20⁩`)
+    expect(text(`spend-figures`)).not.toContain(` of `)
+    expect(one(`spend-figures`)?.querySelector(`[role="progressbar"]`)).toBeNull()
+    expect(one(`spend-group-limits`)).toBeNull()
+  })
+
   it(`turns the bar red while a group is held`, async () => {
     const held = { id: `01900000-0000-7000-8000-0000000000b1`, name: `NeatSoft` }
     await mount({ spend: { ...SPEND, held: [{ ...held, limitUsd: 100, todayMicros: 1e8 }] } })
