@@ -57,6 +57,7 @@ import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-gr
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
+import { ownerHold } from "./owner-held.ts"
 import { mergedReferenceNote } from "./referenced.ts"
 import { fileNotes, sqlNoteStore } from "./owner-notes.ts"
 import { continueParked } from "./parked.ts"
@@ -785,10 +786,17 @@ async function pass(
       skipped++
       continue
     }
-    const stale = state.stale.has(item.issue) || found.stale
-    const why = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
     // New work on a live project only: a run that continues a handoff or a merge is past this.
     const fresh = live.has(item.project) && handoff === undefined && !direct
+    const ownerHeld = fresh ? await ownerHold(github, item.issue) : null
+    if (ownerHeld?.line) state.lines.push(ownerHeld.line)
+    if (ownerHeld?.reason) {
+      decide({ kind: DecisionKind.Skipped, reason: ownerHeld.reason, ...of(item) })
+      skipped++
+      continue
+    }
+    const stale = state.stale.has(item.issue) || found.stale
+    const why = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
     const referenced = fresh ? await mergedReferenceNote(github, item.issue) : null
     if (referenced?.line) state.lines.push(referenced.line)
     const reason = referenced?.note ? `${why}; ${referenced.note}` : why

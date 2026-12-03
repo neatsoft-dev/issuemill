@@ -110,6 +110,12 @@ export interface FakeGh {
    */
   references: Map<string, unknown[]>
   /**
+   * The label-history nodes by issue `owner/repo#n`, as the label history query reads them, such
+   * as `{ __typename: "UnlabeledEvent", createdAt: "…", label: { name: "manual" } }`; none when
+   * missing, and a ref in `failing` makes the read fail.
+   */
+  history: Map<string, unknown[]>
+  /**
    * Pull requests by `owner/repo#n`, each with the `closingIssuesReferences` `gh pr view` answers;
    * `gh issue view --json url` answers one with its pull request URL, as `gh` does.
    */
@@ -223,6 +229,7 @@ export function fakeGh(): FakeGh {
     mergeViews: new Map(),
     prStates: new Map(),
     references: new Map(),
+    history: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
     mainFiles: new Map(),
@@ -501,7 +508,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const number = args.find((arg) => arg.startsWith(`number=`))?.slice(`number=`.length)
       const ref = `${owner}/${name}#${number}`
       if (fake.failing.has(ref)) return failed(`HTTP 502`)
-      const nodes = (fake.references.get(ref) ?? []).map((source) => ({ source }))
+      const nodes = args[3].includes(`UNLABELED_EVENT`)
+        ? fake.history.get(ref) ?? []
+        : (fake.references.get(ref) ?? []).map((source) => ({ source }))
       return json({ data: { repository: { issue: { timelineItems: { nodes } } } } })
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)

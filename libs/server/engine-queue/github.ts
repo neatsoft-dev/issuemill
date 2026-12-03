@@ -288,6 +288,48 @@ const References = type({
   },
 })
 
+/**
+ * The newest 100 label removals and comments of an issue, oldest first, as the check for a hold
+ * an agent dropped reads them (`owner-held.ts`).
+ */
+const LABEL_HISTORY_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(itemTypes: [UNLABELED_EVENT, ISSUE_COMMENT], last: 100) {
+        nodes {
+          __typename
+          ... on UnlabeledEvent { createdAt label { name } }
+          ... on IssueComment { createdAt body author { login } }
+        }
+      }
+    }
+  }
+}`
+
+/** What {@link LABEL_HISTORY_QUERY} answers. */
+const LabelHistory = type({
+  data: {
+    repository: {
+      issue: {
+        timelineItems: {
+          nodes: type({
+            __typename: `string`,
+            "createdAt?": `string`,
+            "label?": type({ name: `string` }).or(`null`),
+            "body?": `string`,
+            "author?": type({ login: `string` }).or(`null`),
+          }).array(),
+        },
+      },
+    },
+  },
+})
+
+/** One entry of an issue's label history: a label removed, or a comment. */
+export type HistoryEntry =
+  | { kind: `unlabeled`; at: string; label: string }
+  | { kind: `comment`; at: string; author: string | null; body: string }
+
 /** What {@link MAIN_QUERY} answers. */
 const MainHistory = type({
   data: {
@@ -503,6 +545,12 @@ export interface GitHub {
    * shape, so a caller never takes a failure for "none".
    */
   mergedReferences(ref: string): Promise<string[]>
+  /**
+   * The label removals and comments of the issue `ref` (the newest 100 of both together), oldest
+   * first. Throws when `gh` fails or answers another shape, so a caller never takes a failure for
+   * "none".
+   */
+  labelHistory(ref: string): Promise<HistoryEntry[]>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
   /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
@@ -855,6 +903,36 @@ export function ghCli(exec: Exec): GitHub {
           : []
       )
       return [...new Set(merged)].sort()
+    },
+    async labelHistory(ref) {
+      const [repo, n] = parts(ref)
+      const [owner, name] = repo.split(`/`)
+      const { data } = await gh(
+        [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${LABEL_HISTORY_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+          `-F`,
+          `number=${n}`,
+        ],
+        LabelHistory,
+      )
+      return data.repository.issue.timelineItems.nodes.flatMap((node): HistoryEntry[] => {
+        if (!node.createdAt) return []
+        if (node.__typename === `UnlabeledEvent` && node.label) {
+          return [{ kind: `unlabeled`, at: node.createdAt, label: node.label.name }]
+        }
+        if (node.__typename === `IssueComment` && node.body !== undefined) {
+          const author = node.author?.login ?? null
+          return [{ kind: `comment`, at: node.createdAt, author, body: node.body }]
+        }
+        return []
+      })
     },
     mergeView(ref) {
       const [repo, n] = parts(ref)

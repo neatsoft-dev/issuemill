@@ -338,6 +338,18 @@ The rest runs in one transaction; another tick running at the same time makes th
      same reference in any letter case, or one of the two is a pull request that closes the other,
      or both close one issue (`overlap.ts`). GitHub is read only while another run has an issue; a
      failed read skips the item (`gh could not read what <ref> closes`) until the next pass;
+   - `skipped`, for new work on a live project (no handoff, no merge to finish): an agent removed
+     `manual` or `needs-decision` and the owner has not commented since (reason ``an agent removed
+     `manual` on <time>; held until the owner comments``, `owner-held.ts`). The owner and agents
+     share the account `spy4x`, so the newest removal of either label counts as an agent's when a
+     `spy4x` comment starting `<!-- agent -->` came within 10 minutes of it; the owner's click
+     leaves no such comment and frees the issue at once. A later `spy4x` comment without the
+     marker frees it too, and so does the owner's answer from the panel, which the engine posts
+     behind `<!-- agent -->` with `<!-- owner-answer <id> -->` before it removes
+     `needs-decision`: it counts as his comment when it comes after the removal or within 10
+     minutes of it. One GraphQL call reads the newest 100 label removals and comments; a
+     failed read holds nothing and is a line of the output's `queue`
+     ([spy4x/ringmaster#606](https://github.com/spy4x/ringmaster/issues/606));
    - `start` when its project is off shadow mode, else `would_start`: either takes a slot in its
      project and under the ceiling, as a started run would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and
