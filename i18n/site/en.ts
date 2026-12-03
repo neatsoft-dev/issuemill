@@ -516,6 +516,47 @@ export default {
   "Glossary.agplName": "Open source, AGPL-3.0",
   "Glossary.agplText":
     "The code is free to use and change. If you change it and offer it to others over the internet, you must share your changes under the same licence. The source is not public yet.",
+  "About.title": "About {site} and Anton Shubin, who builds it",
+  "About.description":
+    "Anton Shubin built {site} for his own projects and runs it on them every day. It is free under AGPL-3.0; his setup and managed services pay for it.",
+  "About.crumb": "About",
+  "About.heading": "Who builds {site}, and why",
+  "About.lead":
+    "I'm Anton Shubin, a developer who builds software with AI agents that follow written rules. I built {site} for my own projects, and it works on them every day. The software is free, and my setup and managed services pay for it.",
+  "About.short1": "I have built software for clients since 2013.",
+  "About.short2": "I built {site} to run my own projects, and it still does.",
+  "About.short3": "The software is free. My setup and managed services pay for it.",
+  "About.short4": "If I stop, your copy keeps running on your server.",
+  "About.whoTitle": "Who I am",
+  "About.who1":
+    "I have worked as a freelance developer since 2013. I plan, build and run software for founders, and I lead the team when a project needs one.",
+  "About.who2":
+    "On Upwork I am Expert-Vetted, a badge for the top 1% of its freelancers. One project I am proud of is SmartLite: the lighting control for about 200 lamp poles at Gardens by the Bay in Singapore. I built it alone, and it still runs there.",
+  "About.who3":
+    "My company, NeatSoft, is registered in Singapore. It signs the contracts and sends the invoices.",
+  "About.whyTitle": "Why I built it",
+  "About.why1":
+    "I used to run Claude Code by hand on my own projects. Soon, checking and restarting the runs took more of my day than the code did.",
+  "About.why2":
+    "So I built {site} to do that part. It picks the next issue, starts a run, has a second agent check the change, and merges it when the tests pass. Most mornings I only answer the questions it saved for me.",
+  "About.whyNumbers":
+    "From {from} to {to}, {site} worked on {projects} of my projects, on my own machine.",
+  "About.why3": "It is still rough in places, and I fix what breaks as I find it.",
+  "About.paidTitle": "How it is paid for",
+  "About.paid1":
+    "{site} is free under the <agpl>AGPL-3.0 licence</agpl>. You run it on your own <server>server</server>, with your own <subscription>Claude subscription</subscription>. I don't sell a hosted version.",
+  "About.paid2":
+    "I earn by setting it up for teams and by running it for them. Each has its own page with the price: <setup>setup</setup> and the <managed>managed service</managed>.",
+  "About.stopTitle": "What happens if I stop",
+  "About.stop1":
+    "Your copy keeps working. It runs on your server, and nothing it needs runs on mine.",
+  "About.stop2":
+    "The licence lets you keep it, change it and pass it on, so any developer can take it over.",
+  "About.reachTitle": "How to reach me",
+  "About.reach1": "Write to me through the <contact>contact page</contact>.",
+  "About.reach2": "My own site, <home>antonshubin.com</home>, shows the rest of my work.",
+  "About.readHow": "How {site} works, step by step",
+  "About.readSecurity": "What an agent run can and cannot touch",
   // Home page for business readers
   "Home.title": "AI agents build your software, run for you | {site}",
   "Home.description":

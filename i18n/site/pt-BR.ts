@@ -532,6 +532,47 @@ export default {
   "Glossary.agplName": "Código aberto, AGPL-3.0",
   "Glossary.agplText":
     "O código é livre para usar e alterar. Se você o alterar e oferecer a outras pessoas pela internet, precisa compartilhar suas mudanças sob a mesma licença. O código-fonte ainda não é público.",
+  "About.title": "Sobre o {site} e Anton Shubin, quem o constrói",
+  "About.description":
+    "Anton Shubin criou o {site} para os próprios projetos e o usa neles todos os dias. É livre sob AGPL-3.0; os serviços de instalação e gestão dele pagam o projeto.",
+  "About.crumb": "Sobre",
+  "About.heading": "Quem constrói o {site}, e por quê",
+  "About.lead":
+    "Sou Anton Shubin, um desenvolvedor que constrói software com agentes de IA que seguem regras escritas. Criei o {site} para os meus próprios projetos, e ele trabalha neles todos os dias. O software é livre; meus serviços de instalação e gestão pagam por ele.",
+  "About.short1": "Construo software para clientes desde 2013.",
+  "About.short2": "Criei o {site} para tocar meus próprios projetos, e ele continua fazendo isso.",
+  "About.short3": "O software é livre. Meus serviços de instalação e gestão pagam por ele.",
+  "About.short4": "Se eu parar, sua cópia continua rodando no seu servidor.",
+  "About.whoTitle": "Quem sou eu",
+  "About.who1":
+    "Trabalho como desenvolvedor freelancer desde 2013. Planejo, construo e mantenho software para fundadores, e lidero a equipe quando um projeto precisa de uma.",
+  "About.who2":
+    "No Upwork, sou Expert-Vetted, um selo para o 1% melhor dos freelancers de lá. Um projeto de que me orgulho é o SmartLite: o controle de iluminação de cerca de 200 postes no Gardens by the Bay, em Singapura. Construí sozinho, e ele ainda roda lá.",
+  "About.who3":
+    "Minha empresa, a NeatSoft, é registrada em Singapura. Ela assina os contratos e emite as faturas.",
+  "About.whyTitle": "Por que eu o criei",
+  "About.why1":
+    "Eu rodava o Claude Code à mão nos meus projetos. Logo, conferir e reiniciar as execuções tomava mais do meu dia do que o próprio código.",
+  "About.why2":
+    "Então criei o {site} para fazer essa parte. Ele escolhe a próxima issue, inicia uma execução, pede a um segundo agente que revise a mudança e faz o merge quando os testes passam. Na maioria das manhãs, só respondo às perguntas que ele guardou para mim.",
+  "About.whyNumbers":
+    "De {from} a {to}, o {site} trabalhou em {projects} dos meus projetos, na minha própria máquina.",
+  "About.why3": "Ainda tem partes brutas, e conserto o que quebra assim que encontro.",
+  "About.paidTitle": "Como ele é pago",
+  "About.paid1":
+    "O {site} é livre sob a <agpl>licença AGPL-3.0</agpl>. Você o roda no seu próprio <server>servidor</server>, com a sua própria <subscription>assinatura do Claude</subscription>. Não vendo uma versão hospedada.",
+  "About.paid2":
+    "Ganho dinheiro instalando-o para equipes e operando-o para elas. Cada serviço tem sua página com o preço: a <setup>instalação</setup> e a <managed>operação</managed>.",
+  "About.stopTitle": "O que acontece se eu parar",
+  "About.stop1":
+    "Sua cópia continua funcionando. Ela roda no seu servidor, e nada de que ela precisa roda no meu.",
+  "About.stop2":
+    "A licença deixa você mantê-la, mudá-la e repassá-la, então qualquer desenvolvedor pode assumi-la.",
+  "About.reachTitle": "Como falar comigo",
+  "About.reach1": "Escreva para mim pela <contact>página de contato</contact>.",
+  "About.reach2": "Meu próprio site, <home>antonshubin.com</home>, mostra o resto do meu trabalho.",
+  "About.readHow": "Como o {site} funciona, passo a passo",
+  "About.readSecurity": "O que uma execução de agente pode e não pode tocar",
   // Home page for business readers
   "Home.title": "Agentes de IA criam seu software; eu os guio | {site}",
   "Home.description":

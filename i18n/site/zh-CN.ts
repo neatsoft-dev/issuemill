@@ -489,6 +489,44 @@ export default {
   "Glossary.agplName": "开源，AGPL-3.0",
   "Glossary.agplText":
     "代码可以免费使用和修改。如果你修改了它，并通过互联网提供给他人使用，就必须以同一许可证公开你的修改。源代码尚未公开。",
+  "About.title": "关于 {site} 和打造它的 Anton Shubin",
+  "About.description":
+    "Anton Shubin 为自己的项目打造了 {site}，每天都在这些项目上运行它。它以 AGPL-3.0 免费开源，由他的安装和托管运维服务支撑。",
+  "About.crumb": "关于",
+  "About.heading": "谁在打造 {site}，为什么",
+  "About.lead":
+    "我是 Anton Shubin，一名开发者，用遵循书面规则的 AI 代理来构建软件。我为自己的项目打造了 {site}，它每天都在这些项目上工作。软件是免费的，由我的安装和托管运维服务来支撑。",
+  "About.short1": "我从 2013 年起为客户开发软件。",
+  "About.short2": "我打造 {site} 来推进自己的项目，现在仍然如此。",
+  "About.short3": "软件是免费的。由我的安装和托管运维服务来支撑。",
+  "About.short4": "如果我停下，你的副本会继续在你的服务器上运行。",
+  "About.whoTitle": "我是谁",
+  "About.who1":
+    "我从 2013 年起做自由职业开发者。我为创业者规划、开发和运行软件，项目需要时也负责带团队。",
+  "About.who2":
+    "我在 Upwork 上是 Expert-Vetted，这个徽章只给那里排名前 1% 的自由职业者。我引以为豪的一个项目是 SmartLite：新加坡滨海湾花园约 200 根灯杆的照明控制。它由我一个人完成，至今仍在那里运行。",
+  "About.who3": "我的公司 NeatSoft 注册在新加坡，由它签合同、开发票。",
+  "About.whyTitle": "我为什么打造它",
+  "About.why1":
+    "以前我在自己的项目上手动运行 Claude Code。很快，检查和重启运行占用的时间就比写代码本身还多。",
+  "About.why2":
+    "于是我打造了 {site} 来接手这部分工作。它挑选下一个 issue，启动一次运行，让第二个代理检查改动，测试通过后就合并。大多数早上，我只需要回答它留给我的问题。",
+  "About.whyNumbers": "从 {from} 到 {to}，{site} 在我自己的机器上处理了我的 {projects} 个项目。",
+  "About.why3": "它在一些地方还比较粗糙，我发现哪里出问题就修哪里。",
+  "About.paidTitle": "费用从哪里来",
+  "About.paid1":
+    "{site} 以 <agpl>AGPL-3.0 许可证</agpl>免费提供。你在自己的<server>服务器</server>上运行它，用你自己的 <subscription>Claude 订阅</subscription>。我不卖托管版本。",
+  "About.paid2":
+    "我的收入来自为团队安装它、替他们运行它。每项服务都有自己的页面和价格：<setup>安装</setup>和<managed>代运行</managed>。",
+  "About.stopTitle": "如果我停下会怎样",
+  "About.stop1":
+    "你的副本会继续工作。它运行在你的服务器上，它需要的东西没有一样运行在我的服务器上。",
+  "About.stop2": "许可证允许你保留它、修改它、转交给别人，所以任何开发者都能接手。",
+  "About.reachTitle": "如何联系我",
+  "About.reach1": "请通过<contact>联系页面</contact>给我写信。",
+  "About.reach2": "我的个人网站 <home>antonshubin.com</home> 展示了我的其他工作。",
+  "About.readHow": "{site} 如何工作，一步一步",
+  "About.readSecurity": "代理运行能接触什么，不能接触什么",
   // Home page for business readers
   "Home.title": "AI 智能体为你开发软件，由我来运营 | {site}",
   "Home.description":

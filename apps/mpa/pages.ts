@@ -18,6 +18,8 @@ import { DOCS_HEAD } from "./routes/[[lang]]/docs/index.tsx"
 import { docTitle } from "./routes/[[lang]]/docs/[slug].tsx"
 import { GLOSSARY_HEAD } from "./routes/[[lang]]/glossary.tsx"
 import { GLOSSARY_PATH, GLOSSARY_UPDATED } from "./glossary.ts"
+import { ABOUT_HEAD, ABOUT_UPDATED } from "./routes/[[lang]]/about.tsx"
+import { ABOUT_PATH } from "./components/inner-page.tsx"
 
 /** One public page, as `sitemap.xml` and `llms.txt` describe it. */
 export interface SitePage {
@@ -88,6 +90,7 @@ export const SITE_PAGES: readonly SitePage[] = [
   sitePage(CHANGELOG_PATH, CHANGELOG_HEAD, day(CHANGELOG.entries[0]?.date), true),
   sitePage(`/subscribe`, SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED),
   sitePage(GLOSSARY_PATH, GLOSSARY_HEAD, GLOSSARY_UPDATED),
+  sitePage(ABOUT_PATH, ABOUT_HEAD, ABOUT_UPDATED),
   sitePage(CONTACT_PATH, CONTACT_HEAD, CONTACT_UPDATED),
   sitePage(`/privacy`, PRIVACY_HEAD, PRIVACY_HEAD.updated, true),
   sitePage(`/terms`, TERMS_HEAD, TERMS_HEAD.updated, true),

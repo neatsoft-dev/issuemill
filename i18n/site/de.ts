@@ -536,6 +536,50 @@ export default {
   "Glossary.agplName": "Open Source, AGPL-3.0",
   "Glossary.agplText":
     "Der Code ist frei nutzbar und änderbar. Wenn du ihn änderst und anderen über das Internet anbietest, musst du deine Änderungen unter derselben Lizenz teilen. Der Quellcode ist noch nicht öffentlich.",
+  "About.title": "Über {site} und Anton Shubin, der es baut",
+  "About.description":
+    "Anton Shubin hat {site} für seine eigenen Projekte gebaut und lässt es jeden Tag darauf laufen. Es ist frei unter AGPL-3.0; seine Einrichtung und sein Betrieb als Dienstleistung bezahlen es.",
+  "About.crumb": "Über mich",
+  "About.heading": "Wer {site} baut und warum",
+  "About.lead":
+    "Ich bin Anton Shubin, ein Entwickler, der Software mit KI-Agenten baut, die festen, aufgeschriebenen Regeln folgen. Ich habe {site} für meine eigenen Projekte gebaut, und es arbeitet jeden Tag daran. Die Software ist frei; meine Einrichtung und mein Betrieb für Kunden bezahlen sie.",
+  "About.short1": "Ich baue seit 2013 Software für Kunden.",
+  "About.short2": "Ich habe {site} für meine eigenen Projekte gebaut, und es läuft dort bis heute.",
+  "About.short3":
+    "Die Software ist frei. Meine Einrichtung und mein Betrieb für Kunden bezahlen sie.",
+  "About.short4": "Wenn ich aufhöre, läuft deine Kopie auf deinem Server weiter.",
+  "About.whoTitle": "Wer ich bin",
+  "About.who1":
+    "Ich arbeite seit 2013 als freiberuflicher Entwickler. Ich plane, baue und betreibe Software für Gründer und führe das Team, wenn ein Projekt eines braucht.",
+  "About.who2":
+    "Auf Upwork bin ich Expert-Vetted, eine Auszeichnung für die besten 1 % der Freelancer dort. Ein Projekt, auf das ich stolz bin, ist SmartLite: die Lichtsteuerung für rund 200 Laternenmasten in Gardens by the Bay in Singapur. Ich habe sie allein gebaut, und sie läuft dort bis heute.",
+  "About.who3":
+    "Meine Firma NeatSoft ist in Singapur eingetragen. Sie schließt die Verträge und schreibt die Rechnungen.",
+  "About.whyTitle": "Warum ich es gebaut habe",
+  "About.why1":
+    "Früher habe ich Claude Code für meine Projekte von Hand gestartet. Bald kostete mich das Prüfen und Neustarten der Läufe mehr Zeit am Tag als der Code selbst.",
+  "About.why2":
+    "Also habe ich {site} gebaut, damit es diesen Teil übernimmt. Es wählt das nächste Issue, startet einen Lauf, lässt einen zweiten Agenten die Änderung prüfen und führt sie zusammen, wenn die Tests bestehen. An den meisten Morgen beantworte ich nur noch die Fragen, die es für mich gesammelt hat.",
+  "About.whyNumbers":
+    "Vom {from} bis zum {to} hat {site} an {projects} meiner Projekte gearbeitet, auf meinem eigenen Rechner.",
+  "About.why3":
+    "An manchen Stellen ist es noch rau, und ich repariere, was kaputtgeht, sobald ich es finde.",
+  "About.paidTitle": "Wie es bezahlt wird",
+  "About.paid1":
+    "{site} ist frei unter der <agpl>Lizenz AGPL-3.0</agpl>. Du betreibst es auf deinem eigenen <server>Server</server>, mit deinem eigenen <subscription>Claude-Abo</subscription>. Eine gehostete Version verkaufe ich nicht.",
+  "About.paid2":
+    "Ich verdiene, indem ich es für Teams einrichte und für sie betreibe. Beides hat eine eigene Seite mit Preis: die <setup>Einrichtung</setup> und der <managed>Betrieb</managed>.",
+  "About.stopTitle": "Was passiert, wenn ich aufhöre",
+  "About.stop1":
+    "Deine Kopie läuft weiter. Sie läuft auf deinem Server, und nichts, was sie braucht, läuft auf meinem.",
+  "About.stop2":
+    "Die Lizenz erlaubt dir, sie zu behalten, zu ändern und weiterzugeben. So kann jeder Entwickler sie übernehmen.",
+  "About.reachTitle": "So erreichst du mich",
+  "About.reach1": "Schreib mir über die <contact>Kontaktseite</contact>.",
+  "About.reach2":
+    "Meine eigene Website, <home>antonshubin.com</home>, zeigt den Rest meiner Arbeit.",
+  "About.readHow": "Wie {site} arbeitet, Schritt für Schritt",
+  "About.readSecurity": "Was ein Agentenlauf erreichen kann und was nicht",
   // Home page for business readers
   "Home.title": "KI-Agenten bauen deine Software, ich führe sie | {site}",
   "Home.description":

@@ -542,6 +542,49 @@ export default {
   "Glossary.agplName": "Open source, AGPL-3.0",
   "Glossary.agplText":
     "Le code est libre d'utilisation et de modification. Si vous le modifiez et le proposez à d'autres sur internet, vous devez partager vos changements sous la même licence. Le code source n'est pas encore public.",
+  "About.title": "À propos de {site} et d'Anton Shubin, qui le construit",
+  "About.description":
+    "Anton Shubin a créé {site} pour ses propres projets et le fait tourner dessus chaque jour. Il est libre sous AGPL-3.0 ; ses services d'installation et de gestion le financent.",
+  "About.crumb": "À propos",
+  "About.heading": "Qui construit {site}, et pourquoi",
+  "About.lead":
+    "Je suis Anton Shubin, un développeur qui construit des logiciels avec des agents IA qui suivent des règles écrites. J'ai créé {site} pour mes propres projets, et il y travaille chaque jour. Le logiciel est libre ; mes services d'installation et de gestion le financent.",
+  "About.short1": "Je construis des logiciels pour des clients depuis 2013.",
+  "About.short2":
+    "J'ai créé {site} pour faire tourner mes propres projets, et il le fait toujours.",
+  "About.short3": "Le logiciel est libre. Mes services d'installation et de gestion le financent.",
+  "About.short4": "Si j'arrête, votre copie continue de tourner sur votre serveur.",
+  "About.whoTitle": "Qui je suis",
+  "About.who1":
+    "Je suis développeur indépendant depuis 2013. Je conçois, construis et fais tourner des logiciels pour des fondateurs, et je dirige l'équipe quand un projet en a besoin.",
+  "About.who2":
+    "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants. Un projet dont je suis fier : SmartLite, la commande de l'éclairage d'environ 200 lampadaires à Gardens by the Bay, à Singapour. Je l'ai construit seul, et il y tourne toujours.",
+  "About.who3":
+    "Mon entreprise, NeatSoft, est immatriculée à Singapour. Elle signe les contrats et envoie les factures.",
+  "About.whyTitle": "Pourquoi je l'ai créé",
+  "About.why1":
+    "Avant, je lançais Claude Code à la main sur mes projets. Très vite, vérifier et relancer les exécutions me prenait plus de temps dans la journée que le code lui-même.",
+  "About.why2":
+    "Alors j'ai créé {site} pour faire cette partie. Il choisit la prochaine issue, lance une exécution, fait vérifier la modification par un second agent, et la fusionne quand les tests passent. La plupart des matins, je réponds seulement aux questions qu'il m'a gardées.",
+  "About.whyNumbers":
+    "Du {from} au {to}, {site} a travaillé sur {projects} de mes projets, sur ma propre machine.",
+  "About.why3": "Il reste rugueux par endroits, et je répare ce qui casse dès que je le trouve.",
+  "About.paidTitle": "Comment il est financé",
+  "About.paid1":
+    "{site} est libre sous la <agpl>licence AGPL-3.0</agpl>. Vous le faites tourner sur votre propre <server>serveur</server>, avec votre propre <subscription>abonnement Claude</subscription>. Je ne vends pas de version hébergée.",
+  "About.paid2":
+    "Je gagne ma vie en l'installant pour des équipes et en le faisant tourner pour elles. Chacun a sa page avec son prix : l'<setup>installation</setup> et la <managed>gestion</managed>.",
+  "About.stopTitle": "Ce qui se passe si j'arrête",
+  "About.stop1":
+    "Votre copie continue de fonctionner. Elle tourne sur votre serveur, et rien de ce dont elle a besoin ne tourne sur le mien.",
+  "About.stop2":
+    "La licence vous permet de la garder, de la modifier et de la transmettre. N'importe quel développeur peut donc la reprendre.",
+  "About.reachTitle": "Comment me joindre",
+  "About.reach1": "Écrivez-moi via la <contact>page de contact</contact>.",
+  "About.reach2":
+    "Mon propre site, <home>antonshubin.com</home>, présente le reste de mon travail.",
+  "About.readHow": "Comment fonctionne {site}, étape par étape",
+  "About.readSecurity": "Ce qu'une exécution d'agent peut toucher, et ce qu'elle ne peut pas",
   // Home page for business readers
   "Home.title": "Des agents IA codent pour vous, je les pilote | {site}",
   "Home.description":

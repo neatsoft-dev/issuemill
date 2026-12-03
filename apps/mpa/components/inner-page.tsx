@@ -77,7 +77,7 @@ export interface InnerPageProps {
   heroContact?: boolean
   /** The service a service page sells, which its contact links name. */
   service?: ContactService
-  /** The byline links the author's name to `/about`. */
+  /** The byline links the author's name to `/about`; only `/about` itself turns it off. */
   bylineLink?: boolean
   /**
    * The closing band's words, for a page that sells one offer, such as a service page. Without
@@ -97,7 +97,7 @@ const HEADING = `scroll-mt-16 text-2xl font-semibold tracking-tight text-balance
 export function InnerPage(props: InnerPageProps): JSX.Element {
   const { t, href, rich } = useSite()
   const format = useFormat().utc()
-  const { crumbs = [], sections, readNext = [], from, bylineLink = false } = props
+  const { crumbs = [], sections, readNext = [], from, bylineLink = true } = props
   // A short page reads at a glance; its contents list would only push the answer down.
   const contents = sections.length >= 4
   return (
