@@ -1,22 +1,40 @@
 /**
- * The coding agents a run can start. One {@link Agent} per provider holds
- * everything the engine knows only of that agent's CLI: its command line, its sign-in on the host,
- * and what its event stream says. The supervisor, the ingest and `finish` reach the CLI only
- * through it. Claude Code is the first.
+ * The coding agents a run can start (docs/engine-providers.md). One {@link Agent} per provider
+ * holds everything the engine knows only of that agent's CLI: its command line, its sign-in on the
+ * host, and what its event stream says. The supervisor, the ingest and `finish` reach the CLI only
+ * through it. Claude Code is the first, Codex the second.
  *
  * @module
  */
-import { Provider } from "@domain/engine"
+import { type OfferedAccount, Provider } from "@domain/engine"
 import { type AccountFilesPort, readAccountToken, signedInAccounts } from "./account-token.ts"
+import { accountsUnder } from "./account-token.ts"
 import { claudeArgs } from "./claude-args.ts"
+import {
+  codexArgs,
+  codexRunFiles,
+  readCodexEvents,
+  readCodexLimits,
+  readCodexRefusal,
+  readCodexSignIn,
+} from "./codex.ts"
+import type { RunFilesPort } from "./files.ts"
 import { type LimitRefusal, readRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
 import { readEvents, type StreamFacts } from "./stream.ts"
+import type { UsageReading } from "./usage.ts"
 
-/** The run's files a command line names: the stop flag and the folder of the owner's messages. */
+/** The run's files a command line names: its folder, the stop flag and the owner's messages. */
 export interface AgentPaths {
+  dir: string
   stopFlag: string
   messages: string
+}
+
+/** The host's files a limits reader needs: the run's own and the account's sign-in folder. */
+export interface LimitFiles {
+  run: RunFilesPort
+  account: AccountFilesPort
 }
 
 /** One coding agent the engine can run. */
@@ -24,6 +42,8 @@ export interface Agent {
   provider: Provider
   /** The command line of `run`; the brief comes on standard input. */
   args(run: Run, paths: AgentPaths): string[]
+  /** Files the command line names, which the supervisor writes into the run's folder first. */
+  runFiles(paths: AgentPaths): { path: string; text: string }[]
   /**
    * What signs this agent in as `account` on the host, or `null` without a sign-in: the run never
    * starts then, and no other account is tried. Never logged, stored or printed.
@@ -33,26 +53,63 @@ export interface Agent {
   signedInAccounts(files: AccountFilesPort, home: string): Promise<string[]>
   /** The variables that hand the child the sign-in {@link readSignIn} gave. */
   signInEnv(signIn: string): Record<string, string>
-  /** What a batch of the stream's lines shows. */
-  readEvents(lines: readonly string[]): StreamFacts
+  /** What a batch of `run`'s stream lines shows. */
+  readEvents(lines: readonly string[], run: Run): StreamFacts
   /** The refusal at the account's usage limit the stream's last lines show, or `null`. */
   readRefusal(lines: readonly string[]): LimitRefusal | null
+  /**
+   * Whether the CLI reports the run's cost itself. When it does not, the run's cost is the
+   * engine's estimate from its calls.
+   */
+  reportsCost: boolean
+  /**
+   * Whether the CLI stops at the run's budget and turns itself. When it does not, the supervisor
+   * stops a run whose estimate passes its budget; turns go unenforced.
+   */
+  enforcesBudget: boolean
+  /**
+   * The account's usage as the CLI recorded it during the run, for an agent whose stream carries
+   * none: `signIn` is what {@link readSignIn} gave, `events` the run's stream file.
+   */
+  readLimits?(files: LimitFiles, signIn: string, events: string): Promise<UsageReading | null>
 }
 
 /** Claude Code: `claude -p` with a `stream-json` stream, signed in by a setup token. */
 export const claudeAgent: Agent = {
   provider: Provider.Claude,
   args: (run, paths) => claudeArgs(run, paths.stopFlag, paths.messages),
+  runFiles: () => [],
   readSignIn: readAccountToken,
   signedInAccounts,
   signInEnv: (token) => ({ CLAUDE_CODE_OAUTH_TOKEN: token }),
-  readEvents,
+  readEvents: (lines) => readEvents(lines),
   readRefusal,
+  reportsCost: true,
+  enforcesBudget: true,
+}
+
+/**
+ * Codex: `codex exec --json` on a ChatGPT plan, signed in by the `auth.json` in its own
+ * `CODEX_HOME` folder, which the engine lists but never reads.
+ */
+export const codexAgent: Agent = {
+  provider: Provider.Codex,
+  args: codexArgs,
+  runFiles: (paths) => codexRunFiles(paths.dir),
+  readSignIn: readCodexSignIn,
+  signedInAccounts: (files, home) => accountsUnder(files, home, `codex`, readCodexSignIn),
+  signInEnv: (dir) => ({ CODEX_HOME: dir }),
+  readEvents: readCodexEvents,
+  readRefusal: readCodexRefusal,
+  reportsCost: false,
+  enforcesBudget: false,
+  readLimits: readCodexLimits,
 }
 
 /** Every agent, by provider. */
-const AGENTS: Record<Provider, Agent> = {
+export const AGENTS: Record<Provider, Agent> = {
   [Provider.Claude]: claudeAgent,
+  [Provider.Codex]: codexAgent,
 }
 
 /** The agent of `provider`. */
@@ -60,7 +117,24 @@ export function agentFor(provider: Provider): Agent {
   return AGENTS[provider]
 }
 
-/** The agent `run` starts: its account's provider. Every account is Claude's so far. */
-export function agentOf(_run: Run): Agent {
-  return claudeAgent
+/** The agent `run` starts: its provider's, Claude Code's for a run recorded before providers. */
+export function agentOf(run: Run): Agent {
+  return agentFor(run.provider ?? Provider.Claude)
+}
+
+/**
+ * Every account signed in on the host under every agent, with its provider. A name signed in
+ * under two agents appears twice; the dispatcher offers it under neither (`accountsRecorder`).
+ */
+export async function offeredAccounts(
+  files: AccountFilesPort,
+  home: string,
+): Promise<OfferedAccount[]> {
+  const offered: OfferedAccount[] = []
+  for (const agent of Object.values(AGENTS)) {
+    for (const account of await agent.signedInAccounts(files, home)) {
+      offered.push({ account, provider: agent.provider })
+    }
+  }
+  return offered
 }

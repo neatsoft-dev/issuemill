@@ -9,7 +9,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { PROJECT_ACCOUNT_SET_EVENT, type ProjectAccountChange } from "@domain/engine"
+import {
+  type OfferedAccount,
+  PROJECT_ACCOUNT_SET_EVENT,
+  type ProjectAccountChange,
+  Provider,
+} from "@domain/engine"
 export { accountOf } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
@@ -49,27 +54,46 @@ export async function readOfferedAccounts(sql: postgres.Sql): Promise<string[]> 
   return rows.map((row) => row.account)
 }
 
+/** The coding agent of each account on offer, by name (docs/engine-providers.md). */
+export async function readAccountProviders(sql: postgres.Sql): Promise<Map<string, Provider>> {
+  const rows = await sql<{ account: string; provider: number }[]>`
+    SELECT account, provider FROM engine_accounts`
+  return new Map(rows.map((row) => [row.account, row.provider as Provider]))
+}
+
+/** The coding agent `account` signs in to: its offered row's, else Claude Code. */
+export async function readAccountProvider(sql: postgres.Sql, account: string): Promise<Provider> {
+  const [row] = await sql<{ provider: number }[]>`
+    SELECT provider FROM engine_accounts WHERE account = ${account}`
+  return (row?.provider ?? Provider.Claude) as Provider
+}
+
 /**
- * Replaces the accounts on offer with `accounts` when the set differs, in one transaction with a
- * change notice so open pages show it; the same set writes nothing. Run by the dispatcher on the
- * host, the only process that can see the token files. Each name must be an `AccountName`.
+ * Replaces the accounts on offer with `accounts` when the set or a provider differs, in one
+ * transaction with a change notice so open pages show it; the same set writes nothing. Run by the
+ * dispatcher on the host, the only process that can see the sign-in files. Each name must be an
+ * `AccountName` and appear once (`accountsRecorder` drops a name under two providers).
  */
 export async function saveOfferedAccounts(
   sql: postgres.Sql,
-  accounts: readonly string[],
+  accounts: readonly OfferedAccount[],
   now: Date,
 ): Promise<boolean> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${ACCOUNT_LOCK})`
-    const before = await readOfferedAccounts(db)
-    const after = [...new Set(accounts)].sort()
-    if (before.join(`\n`) === after.join(`\n`)) return false
-    await db`DELETE FROM engine_accounts WHERE NOT (account = ANY(${db.array(after)}::text[]))`
+    const key = (name: string, provider: Provider) => `${name}:${provider}`
+    const before = [...await readAccountProviders(db)].map(([name, p]) => key(name, p)).sort()
+    const after = [...new Map(accounts.map((a) => [a.account, a.provider]))]
+      .map(([name, provider]) => ({ account: name, provider }))
+      .sort((a, b) => a.account < b.account ? -1 : 1)
+    if (before.join(`\n`) === after.map((a) => key(a.account, a.provider)).join(`\n`)) return false
+    const names = after.map((a) => a.account)
+    await db`DELETE FROM engine_accounts WHERE NOT (account = ANY(${db.array(names)}::text[]))`
     if (after.length > 0) {
       await db`
-        INSERT INTO engine_accounts ${db(after.map((account) => ({ account, seen_at: now })))}
-        ON CONFLICT (account) DO NOTHING`
+        INSERT INTO engine_accounts ${db(after.map((a) => ({ ...a, seen_at: now })))}
+        ON CONFLICT (account) DO UPDATE SET provider = EXCLUDED.provider`
     }
     await announceEngineChange(db, 1)
     return true

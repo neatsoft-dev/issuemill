@@ -20,6 +20,10 @@ function host(files: Record<string, string>) {
         .map((file) => file.slice(prefix.length).split(`/`)[0])
       return Promise.resolve([...new Set(names)])
     },
+    size: (path) =>
+      Promise.resolve(
+        files[path] === undefined ? null : new TextEncoder().encode(files[path]).length,
+      ),
   }
   return { port, reads }
 }

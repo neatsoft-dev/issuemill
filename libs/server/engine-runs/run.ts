@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { FollowUpCause, RunMode } from "@domain/engine"
+import type { FollowUpCause, Provider, RunMode } from "@domain/engine"
 
 /** Where a run stands. The numbers are stored in `runs.status`. */
 export enum RunStatus {
@@ -110,6 +110,12 @@ export interface Run {
    * project. `start` sets it; a run read back always has it.
    */
   account?: string
+  /**
+   * The coding agent it starts (`runs.provider`): its account's, Claude Code's for a read or
+   * planning run (`runPlacement`). `start` sets it; a run read back always has it, and a run
+   * without it is Claude Code's.
+   */
+  provider?: Provider
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */

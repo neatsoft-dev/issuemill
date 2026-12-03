@@ -17,7 +17,9 @@ import { answerLink } from "@server/engine-asks/ask.ts"
 import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
-import { agentOf } from "./agent.ts"
+import type { AccountFilesPort } from "./account-token.ts"
+import { type Agent, agentOf } from "./agent.ts"
+import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { pauseOnTwoFailures } from "./failure-pause.ts"
 import { finalStatus } from "./final-status.ts"
@@ -30,10 +32,12 @@ import {
   type FollowUpCause,
   noSignIn,
   projectOf,
-  type Provider,
+  Provider,
   PROVIDER_NAMES,
   RunMode,
+  runPlacement,
 } from "@domain/engine"
+import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readRunAccount } from "@server/engine-settings/groups.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
@@ -68,6 +72,11 @@ import {
 
 /** Everything that touches the machine, injected so the tests run none of it. */
 export interface EngineDeps {
+  /**
+   * Bounded reads of the accounts' sign-in folders on the host: an agent whose stream carries no
+   * usage reads it from its own files there (`Agent.readLimits`).
+   */
+  accountFiles: AccountFilesPort
   /** The docker shim's folder (`infra/bin`), first on every run's `PATH`. */
   binDir: string
   /** When the machine booted, or `null` when it cannot say. */
@@ -198,9 +207,16 @@ export function readRunEnv(env: EnvReader, mode: RunMode): Record<string, string
     const value = env.get(name)
     if (value) extra[name] = value
   }
+  return { ...extra, ...ghShimEnv(env) }
+}
+
+/**
+ * `PATH` with the owner's `harness-rules` gh shim ({@link GH_SHIM_DIR}) first, so every `gh issue`
+ * or `gh pr` post the child makes goes through the shim's secrets scan. Empty without `HOME`.
+ */
+function ghShimEnv(env: EnvReader): Record<string, string> {
   const home = env.get(`HOME`)
-  if (home) extra.PATH = pathWith(`${home}/${GH_SHIM_DIR}`, env.get(`PATH`))
-  return extra
+  return home ? { PATH: pathWith(`${home}/${GH_SHIM_DIR}`, env.get(`PATH`)) } : {}
 }
 
 /** The `harness-rules` mod's gh shim folder under `HOME`, as the mod names it (its `GH_SHIM_DIR`). */
@@ -218,11 +234,18 @@ function pathWith(dir: string, path = ``): string {
  * account has no sign-in on the host (never another account instead): each leaves no row, no files
  * and no unit, and other projects' runs go on. The run signs in as its project's account,
  * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
+ * It starts that account's agent, except that a read or planning run always runs Claude Code
+ * (`runPlacement`). A Codex run cannot continue another run's session, so one asked to is refused.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   const signIn = await readRunAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
   if (signIn.problem !== null) return fail(signIn.problem)
-  const account = signIn.account
+  const { account, provider } = runPlacement(
+    input.mode,
+    signIn.account,
+    await readAccountProvider(deps.sql, signIn.account),
+  )
+  if (provider === Provider.Codex && input.resume) return fail(CODEX_NO_RESUME)
   const run: Run = {
     id: input.id ?? uuidV7(),
     name: input.name,
@@ -244,6 +267,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     result: null,
     cause: input.cause ?? null,
     account,
+    provider,
     resumeId: input.resume ?? null,
   }
   if (await deps.signIn(agentOf(run).provider, account) === null) return fail(noSignIn(account))
@@ -283,6 +307,9 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   return ok({ id: run.id, unit: unitName(run.id) })
 }
 
+/** Why a Codex run that continues another run's session is refused at its start. */
+export const CODEX_NO_RESUME = `a Codex run cannot continue another run's session`
+
 /**
  * The shell line that feeds the brief to the agent's CLI and appends its output to the run's files, which
  * it creates private (600), as the brief is.
@@ -313,13 +340,8 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
-  const env = {
-    ...keptEnv(deps.env),
-    ...readRunEnv(deps.env, run.mode),
-    ...RUN_LOCALE,
-    ...runIdEnv(id),
-    ...agent.signInEnv(signIn),
-  }
+  const env = childEnv(deps.env, run, agent, signIn)
+  for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
   const child = deps.exec([
     `/bin/sh`,
     `-c`,
@@ -360,6 +382,30 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   )
 }
 
+/**
+ * The whole environment of a run's agent: the kept variables of the engine's own, a read run's
+ * extras ({@link readRunEnv}), the locale, the run's id and the agent's sign-in. Nothing else of
+ * the engine's environment reaches the child, so neither an API key nor another account's sign-in
+ * the host may hold (`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`) ever does. An agent
+ * other than Claude Code also gets the gh shim first on `PATH` ({@link ghShimEnv}): Claude Code
+ * loads the owner's `harness-rules` mod, which puts the shim there itself; the others load no mod.
+ */
+export function childEnv(
+  env: EnvReader,
+  run: Run,
+  agent: Agent,
+  signIn: string,
+): Record<string, string> {
+  return {
+    ...keptEnv(env),
+    ...readRunEnv(env, run.mode),
+    ...(agent.provider === Provider.Claude ? {} : ghShimEnv(env)),
+    ...RUN_LOCALE,
+    ...runIdEnv(run.id),
+    ...agent.signInEnv(signIn),
+  }
+}
+
 /** The supervisor's repeating steps. */
 export type SuperviseStep = `ingest` | `stop-check` | `message` | `push`
 
@@ -377,15 +423,52 @@ export function stepFailure(runId: string, step: SuperviseStep, error: unknown):
  */
 export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   const events = runFiles(deps.runsDir, run.id).events
-  await ingest(deps.sql, deps.files, run.id, events, deps.now, false, agentOf(run).readEvents)
+  const agent = agentOf(run)
+  await ingest(deps.sql, deps.files, run.id, events, deps.now, false, readerOf(agent, run))
+  await readAgentLimits(deps, run)
   const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
   await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
   await askWrapUp(deps, run)
   await nudgeHandoff(deps, run)
+  if (
+    !agent.enforcesBudget && estimate > run.budgetMicros &&
+    !await lastEvent(deps.sql, run.id, RunEventKind.Stop)
+  ) {
+    const usd = (run.budgetMicros / 1_000_000).toFixed(2)
+    await stopNow(deps, run.id, `${BUDGET_STOP} (estimate over $${usd})`, false)
+    return
+  }
   const asked = await lastEvent(deps.sql, run.id, RunEventKind.StopRequest)
   if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
   if (deps.now().getTime() - asked.at.getTime() < GRACEFUL_STOP_SEC * 1000) return
   await stopNow(deps, run.id, `graceful stop deadline passed (${asked.detail})`, false)
+}
+
+/**
+ * The start of the Stop event's detail when the supervisor stops a run of an agent that enforces
+ * no budget itself (`Agent.enforcesBudget`) because its estimate passed the run's budget: `finish`
+ * ends such a run `budget`, not `stopped`.
+ */
+export const BUDGET_STOP = `budget passed`
+
+/** The stream reader of `run`'s agent, for `ingest`. */
+const readerOf = (agent: Agent, run: Run) => (lines: readonly string[]) =>
+  agent.readEvents(lines, run)
+
+/**
+ * Stores the usage of `run`'s account as its agent recorded it on the host, for an agent whose
+ * stream carries none (`Agent.readLimits`); nothing for one whose stream does, or without a
+ * sign-in or a reading yet.
+ */
+async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
+  const agent = agentOf(run)
+  if (!agent.readLimits) return
+  const account = run.account ?? DEFAULT_ACCOUNT
+  const signIn = await deps.signIn(agent.provider, account)
+  if (signIn === null) return
+  const files = { run: deps.files, account: deps.accountFiles }
+  const reading = await agent.readLimits(files, signIn, runFiles(deps.runsDir, run.id).events)
+  if (reading) await saveUsage(deps.sql, account, reading, deps.now())
 }
 
 /**
@@ -528,27 +611,37 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
   if (!before) return fail(`no run ${id}`)
   await removeContainers(deps, id)
   if (before.status === RunStatus.Running) {
-    await ingest(deps.sql, deps.files, id, paths.events, deps.now, true, agentOf(before).readEvents)
+    const reader = readerOf(agentOf(before), before)
+    await ingest(deps.sql, deps.files, id, paths.events, deps.now, true, reader)
   }
   const run = (await getRun(deps.sql, id))!
   if (run.status !== RunStatus.Running) return ok({ id, status: STATUS_NAMES[run.status] })
+  const agent = agentOf(run)
+  // The account's last reading, so a refusal at its limit holds it until the reset that shows.
+  await readAgentLimits(deps, run).catch((error) =>
+    deps.log(`finish: the usage of ${run.account} was not read: ${(error as Error).message}`)
+  )
   const systemd = serviceResult(gone ?? deps.env.get(`SERVICE_RESULT`))
-  const stopped = await lastEvent(deps.sql, id, RunEventKind.Stop) !== null
+  const stop = await lastEvent(deps.sql, id, RunEventKind.Stop)
+  // The supervisor's stop at the budget ends a run as the CLI's own budget stop would.
+  const overBudget = !agent.enforcesBudget && stop !== null && stop.detail.startsWith(BUDGET_STOP)
+  const stopped = stop !== null && !overBudget
+  const result = overBudget ? { subtype: `error_max_budget_usd` } : run.result
   // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
-  const shutdown = !run.result && !stopped && systemd !== `timeout` &&
+  const shutdown = !result && !stopped && systemd !== `timeout` &&
     await deps.shuttingDown().catch(() => false)
   const ingested = await ingestState(deps.sql, id)
   // A refusal at the usage limit ends a run limited, not failed; a stopped or timed-out run is none.
-  const refusal = stopped || systemd === `timeout` ? null : await readRunRefusal(
+  const refusal = stop !== null || systemd === `timeout` ? null : await readRunRefusal(
     deps.files,
     paths.events,
     ingested?.offset ?? 0,
-    agentOf(run).readRefusal,
+    agent.readRefusal,
   )
     .catch(() => null)
-  const status = finalStatus(systemd, run.result, stopped, shutdown, refusal !== null)
+  const status = finalStatus(systemd, result, stopped, shutdown, refusal !== null)
   const estimate = ingested?.estimate.micros ?? 0
-  const cost = run.result ? run.costMicros : estimate || null
+  const cost = run.result && agent.reportsCost ? run.costMicros : estimate || null
   const pushes: PushOutcome[] = []
   const asks: string[] = []
   let askError: string | null = null

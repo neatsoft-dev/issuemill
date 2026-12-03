@@ -7,6 +7,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   activeRuns,
+  CODEX_NO_RESUME,
   type EngineDeps,
   finish,
   start,
@@ -21,7 +22,7 @@ import {
 import { ingest } from "@server/engine-runs/ingest.ts"
 import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
-import { accountOutsideGroup, noAccount, PAUSE_SET_EVENT, RunMode } from "@domain/engine"
+import { accountOutsideGroup, noAccount, PAUSE_SET_EVENT, Provider, RunMode } from "@domain/engine"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -2026,5 +2027,138 @@ Deno.test(`run pushes: a push asked just before claude exits is still sent, abou
     // The fake claude exits at once, so no supervisor loop turns before it ends.
     await supervise(w.deps, id)
     expect(w.pushed).toEqual([[push, id]])
+  })
+})
+
+/** The Codex account the Codex tests' project runs on, and its fake `CODEX_HOME`. */
+const CODEX_ACCOUNT = `work`
+const CODEX_HOME = `/home/owner/.config/codex-work`
+const CODEX_INPUT: StartInput = {
+  ...INPUT,
+  mode: RunMode.Write,
+  cwd: `/home/owner/sync/code/codex-app`,
+}
+
+/** A world whose `codex-app` project runs on a Codex account signed in on the fake host. */
+async function codexWorld(sql: postgres.Sql): Promise<World> {
+  const w = world(sql)
+  await onAccount(sql, `codex-app`, CODEX_ACCOUNT)
+  await sql`
+    INSERT INTO engine_accounts (account, provider) VALUES (${CODEX_ACCOUNT}, ${Provider.Codex})`
+  w.tokens.set(CODEX_ACCOUNT, CODEX_HOME)
+  return w
+}
+
+/** Codex's stream of a turn that costs `input` uncached tokens on gpt-6.2-sol, then `last`. */
+const codexLines = (input: number, last: string) =>
+  [
+    JSON.stringify({ type: `thread.started`, thread_id: `0199a213-81c0-7800-8aa1-bbab2a035a53` }),
+    JSON.stringify({
+      type: `item.completed`,
+      item: { id: `item_1`, type: `command_execution`, command: `echo fake-secret` },
+    }),
+    last,
+    JSON.stringify({ type: `turn.completed`, usage: { input_tokens: input, output_tokens: 0 } }),
+  ].join(`\n`) + `\n`
+
+const answerLine = JSON.stringify({
+  type: `item.completed`,
+  item: { id: `item_2`, type: `agent_message`, text: JSON.stringify(ANSWER) },
+})
+
+Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX_HOME and ends on its answer`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.env.set(`OPENAI_API_KEY`, `fake-openai-key`)
+    // 100,000 uncached input tokens at $2 per million: $0.20.
+    w.claude.run = (events) => {
+      w.files.append(events, codexLines(100_000, answerLine))
+      return 0
+    }
+    const id = await started(w, { ...CODEX_INPUT, model: `opus` })
+    expect((await getRun(sql, id))!.provider).toBe(Provider.Codex)
+    expect((await supervise(w.deps, id)).code).toBe(0)
+    const argv = w.execs[0]
+    expect(argv.slice(7, 12)).toEqual([`codex`, `exec`, `--json`, `-m`, `gpt-6.2-sol`])
+    expect(w.files.text(`${runFiles(RUNS_DIR, id).dir}/answer-schema.json`)).toBeDefined()
+    expect(w.childEnvs[0].CODEX_HOME).toBe(CODEX_HOME)
+    expect(w.childEnvs[0].OPENAI_API_KEY).toBeUndefined()
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    const run = (await getRun(sql, id))!
+    expect(run.costMicros).toBe(200_000)
+    expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
+    const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
+    expect(tools.map((event) => event.detail)).toEqual([`Shell`])
+  })
+})
+
+Deno.test(`a read run of a Codex project runs Claude Code on personal`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, mode: RunMode.Read })
+    const run = (await getRun(sql, id))!
+    expect([run.account, run.provider]).toEqual([`personal`, Provider.Claude])
+    await supervise(w.deps, id)
+    expect(w.execs[0]).toContain(`claude`)
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
+  })
+})
+
+Deno.test(`a Codex run asked to resume another run's session is refused and leaves no row`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const outcome = await start(w.deps, { ...CODEX_INPUT, resume: uuidV7() })
+    expect(outcome.body).toEqual({ success: false, error: CODEX_NO_RESUME })
+    expect(await sql`SELECT 1 FROM runs`).toHaveLength(0)
+  })
+})
+
+Deno.test(`the supervisor stops a Codex run whose estimate passes its budget, and it ends budget`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    const run = (await getRun(sql, id))!
+    // The thread's 40,000 tokens so far: $0.08, under the $0.10 budget; then 60,000: $0.12.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(40_000, ``))
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped).toEqual([])
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(60_000, ``))
+    await watchOnce(w.deps, run)
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `budget` },
+    })
+    expect((await getRun(sql, id))!.costMicros).toBe(120_000)
+  })
+})
+
+Deno.test(`a Codex run refused at the plan's limit ends limited and holds its account`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
+    const refused = JSON.stringify({
+      type: `turn.failed`,
+      error: { message: `You've hit your usage limit. Upgrade or try again later.` },
+    })
+    w.files.append(runFiles(RUNS_DIR, id).events, `${refused}\n`)
+    await sql`
+      INSERT INTO engine_usage (account, session, weekly, session_resets_at, read_at)
+      VALUES (${CODEX_ACCOUNT}, 100, 40, ${new Date(T0.getTime() + 3_600_000)}, ${T0})`
+    w.env.set(`SERVICE_RESULT`, `exit-code`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `limited` },
+    })
+    const [hold] =
+      await sql`SELECT until FROM engine_account_holds WHERE account = ${CODEX_ACCOUNT}`
+    expect(hold.until).toEqual(new Date(T0.getTime() + 3_600_000))
   })
 })

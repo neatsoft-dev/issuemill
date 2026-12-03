@@ -68,7 +68,7 @@ import {
   usageRefresher,
   usageStore,
 } from "../../libs/server/engine-queue/usage-reader.ts"
-import { claudeAgent } from "../../libs/server/engine-runs/agent.ts"
+import { offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
@@ -195,8 +195,9 @@ export async function main(signal: AbortSignal): Promise<number> {
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
     const recordAccounts = accountsRecorder({
-      signedIn: () => claudeAgent.signedInAccounts(hostAccountFiles, home),
+      signedIn: () => offeredAccounts(hostAccountFiles, home),
       save: saveAccounts(sql),
+      log: console.error,
       now: () => new Date(),
     })
     const refresh = usageRefresher({

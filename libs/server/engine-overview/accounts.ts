@@ -7,7 +7,7 @@ import {
   limitHold,
 } from "@domain/engine"
 import { ownUsage, readLimitHolds } from "@server/engine-queue/own-settings.ts"
-import { readOfferedAccounts, readProjectAccounts } from "@server/engine-settings/account.ts"
+import { readAccountProviders, readProjectAccounts } from "@server/engine-settings/account.ts"
 import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
 import { accountStats, readAccountRuns } from "./account-stats.ts"
 
@@ -30,7 +30,8 @@ export async function readAccountUsage(
 ): Promise<AccountUsage[]> {
   const accounts = await readProjectAccounts(db)
   const groups = await readAccountGroups(db)
-  const offered = new Set(await readOfferedAccounts(db))
+  const providers = await readAccountProviders(db)
+  const offered = new Set(providers.keys())
   // Aliased, so the row reads the same on a connection that turns names to camel case.
   const usage = new Map(
     (await db<
@@ -67,6 +68,7 @@ export async function readAccountUsage(
     return {
       name,
       signedIn: offered.has(name),
+      ...(providers.has(name) ? { provider: providers.get(name)! } : {}),
       group: groups.get(name) ?? null,
       projects: names.filter((project) => accountOf(accounts, project) === name),
       usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,

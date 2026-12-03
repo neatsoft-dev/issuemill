@@ -15,6 +15,8 @@ export interface AccountFilesPort {
   readFrom(path: string, offset: number, length: number): Promise<Uint8Array | null>
   /** The names in folder `path`; none when it does not exist. */
   list(path: string): Promise<string[]>
+  /** The size of file `path` in bytes, or `null` when there is no such file. */
+  size(path: string): Promise<number | null>
 }
 
 /** The longest token file read; a real one is about a hundred bytes. */
@@ -42,15 +44,28 @@ export async function readAccountToken(
 }
 
 /** The accounts with a token under `home`, by name: each `claude-<name>` whose token reads. */
-export async function signedInAccounts(files: AccountFilesPort, home: string): Promise<string[]> {
+export function signedInAccounts(files: AccountFilesPort, home: string): Promise<string[]> {
+  return accountsUnder(files, home, `claude`, readAccountToken)
+}
+
+/**
+ * The accounts under `home`'s `.config` with a sign-in, by name: each `<prefix>-<name>` folder
+ * whose name is an `AccountName` and for which `read` answers a sign-in.
+ */
+export async function accountsUnder(
+  files: AccountFilesPort,
+  home: string,
+  prefix: string,
+  read: (files: AccountFilesPort, home: string, account: string) => Promise<string | null>,
+): Promise<string[]> {
   const names = (await files.list(`${home}/.config`))
-    .map((entry) => /^claude-(.+)$/.exec(entry)?.[1])
+    .map((entry) => entry.startsWith(`${prefix}-`) ? entry.slice(prefix.length + 1) : undefined)
     .filter((name): name is string =>
       name !== undefined && !(AccountName(name) instanceof type.errors)
     )
   const signedIn: string[] = []
   for (const name of names.sort()) {
-    if (await readAccountToken(files, home, name) !== null) signedIn.push(name)
+    if (await read(files, home, name) !== null) signedIn.push(name)
   }
   return signedIn
 }

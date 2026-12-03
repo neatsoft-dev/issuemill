@@ -8,7 +8,17 @@
  *
  * @module
  */
-import { chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import { createSqlFromEnv } from "@spy4x/server/db"
@@ -124,7 +134,10 @@ export const hostFiles: RunFilesPort & {
   },
 }
 
-/** {@link AccountFilesPort} over `node:fs`: the Claude accounts' token files. */
+/**
+ * {@link AccountFilesPort} over `node:fs`: the Claude accounts' token files, and the Codex
+ * accounts' folders, whose `auth.json` is only ever listed, never read.
+ */
 export const hostAccountFiles: AccountFilesPort = {
   readFrom: (path, offset, length) => hostFiles.readFrom(path, offset, length),
   async list(path) {
@@ -132,6 +145,14 @@ export const hostAccountFiles: AccountFilesPort = {
       return await readdir(path)
     } catch (error) {
       if ((error as { code?: string }).code === `ENOENT`) return []
+      throw error
+    }
+  },
+  async size(path) {
+    try {
+      return (await stat(path)).size
+    } catch (error) {
+      if ((error as { code?: string }).code === `ENOENT`) return null
       throw error
     }
   },
@@ -238,6 +259,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     sql,
     runner: systemdRunner(),
     files: hostFiles,
+    accountFiles: hostAccountFiles,
     exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
     // Without a home there is no sign-in, so no run starts.
     signIn: (provider, account) =>

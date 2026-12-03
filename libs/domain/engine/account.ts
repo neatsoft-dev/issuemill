@@ -7,6 +7,7 @@
  * @module
  */
 import { type } from "arktype"
+import type { Provider } from "./provider.ts"
 
 /**
  * A profile name: lowercase letters, digits and `-`, 1 to 40, never starting with `-`, so it is
@@ -171,8 +172,10 @@ export const noSignIn = (account: string): string => `No sign-in for account ${a
 /** One account's usage, as the Limits page shows it. */
 export interface AccountUsage {
   name: string
-  /** Whether the host has a non-empty token file for it now. */
+  /** Whether the host has a sign-in for it now. */
   signedIn: boolean
+  /** The coding agent it is signed in to, while signed in; absent otherwise and from an older server. */
+  provider?: Provider
   /** The group it belongs to; `null` while none, when it is offered to no project. */
   group: GroupRef | null
   /** The projects on it, in the projects' order. */

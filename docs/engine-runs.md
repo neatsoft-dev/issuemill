@@ -151,6 +151,10 @@ environment, whose other variables "Variables" lists: no command line, prompt, e
 row or API answer holds it. A file removed in between fails the run with that error event. A run
 never falls back to the machine's default login or to another account.
 
+An account signed in to Codex instead runs `codex exec`, and a read or planning run always runs
+Claude Code: [engine-providers.md](engine-providers.md) says how, and what differs. The rest of
+this page describes Claude Code's runs.
+
 ## A refusal at the usage limit
 
 `finish` reads the last 256 KiB of the run's `events.jsonl` (`limit-refusal.ts`). A run is
@@ -160,7 +164,8 @@ result reads "hit your … limit" or "usage limit reached". The reset is that ev
 `unifiedWindows.seven_day.resetsAt`. A refused run that would have ended `failed` ends `limited`
 instead and holds its account ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)). No
 refusal has been recorded on the engine's host yet: the test fixture
-(`testing/limit-refusal.ts`) is a reconstruction, and its module says from what.
+(`testing/limit-refusal.ts`) is a reconstruction, and its module says from what. A Codex run's
+refusal and reset are read differently ([engine-providers.md](engine-providers.md#codex)).
 
 ## Inside a run
 

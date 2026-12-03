@@ -10,7 +10,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
-import { DEFAULT_ACCOUNT, type RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX } from "./stream.ts"
 import { saveUsage, type UsageReading } from "./usage.ts"
@@ -45,6 +45,7 @@ function toRun(row: postgres.Row): Run {
     result: row.result,
     account: row.account,
     resumeId: row.resume_id ?? null,
+    provider: (row.provider ?? Provider.Claude) as Provider,
   }
 }
 
@@ -56,11 +57,12 @@ function toRun(row: postgres.Row): Run {
 export async function insertRun(sql: postgres.Sql, run: Run, finishing = false): Promise<boolean> {
   const added = await sql`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing, resume_id)
+      allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
-      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId})
+      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId},
+      ${run.provider ?? Provider.Claude})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
   return added.count === 1
 }

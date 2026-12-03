@@ -15,6 +15,11 @@ import { fakeRunner } from "./fake-runner.ts"
  */
 export function fakeEngineDeps(sql: postgres.Sql, over: Partial<EngineDeps> = {}): EngineDeps {
   return {
+    accountFiles: {
+      readFrom: () => Promise.resolve(null),
+      list: () => Promise.resolve([]),
+      size: () => Promise.resolve(null),
+    },
     binDir: `/repo/infra/bin`,
     bootedAt: () => Promise.resolve(null),
     docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),

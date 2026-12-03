@@ -35,6 +35,18 @@ export const PRICES: Record<string, Price> = {
     longPrompt: { over: 100_000, input: 0.50, output: 2.50, cacheRead: 0.05 },
   },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.10 },
+  // OpenAI's API list prices as of 2026-12-01, for a Codex run's estimate (docs/engine-providers.md):
+  // a ChatGPT plan bills none of it, as a Claude plan bills none of Claude's.
+  "gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.40 },
+  "gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.10 },
+  "gpt-6.1-sol": { input: 2, output: 10, cacheRead: 0.10 },
+  "gpt-6.1-terra": { input: 1, output: 5, cacheRead: 0.05 },
+  "gpt-6-astra": { input: 10, output: 50, cacheRead: 1 },
+  "gpt-6-sol": { input: 2, output: 10, cacheRead: 0.20 },
+  "gpt-6-luna": { input: 0.10, output: 0.50, cacheRead: 0.01 },
+  "gpt-5.6-sol": { input: 5, output: 30, cacheRead: 0.50 },
+  "gpt-5.5": { input: 5, output: 30, cacheRead: 0.50 },
+  "gpt-5.4": { input: 2.50, output: 15, cacheRead: 0.25 },
 }
 
 /** A 5-minute cache write costs 1.25 times the input price; a 1-hour write costs twice. */

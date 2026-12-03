@@ -1,0 +1,408 @@
+/**
+ * Everything the engine knows of OpenAI's Codex CLI (docs/engine-providers.md): the `codex exec`
+ * command line, its sign-in folder, its `--json` event stream and the usage limits it keeps in its
+ * session files. Built from Codex's documented output, not from a recorded run on the engine's
+ * host: what the docs leave open is marked unconfirmed where it is used.
+ *
+ * @module
+ */
+import { type } from "arktype"
+import { AccountName } from "@domain/engine"
+import type { AccountFilesPort } from "./account-token.ts"
+import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
+import { hookSettings } from "./claude-args.ts"
+import type { RunFilesPort } from "./files.ts"
+import type { LimitRefusal } from "./limit-refusal.ts"
+import type { Run } from "./run.ts"
+import { ACTIVITY_MAX, type StreamFacts, TOOL_DETAIL_MAX } from "./stream.ts"
+import type { UsageReading, UsageWindow } from "./usage.ts"
+
+/**
+ * The Codex model each Claude tier runs as; a model named `gpt-…` passes through as it is, and any
+ * other name runs as the `sonnet` tier's. The default as of 2026-12-01: GPT-6.2 Sol is what
+ * OpenAI recommends for everyday coding, GPT-6.1 Terra the cheaper one.
+ */
+export const CODEX_MODELS = {
+  opus: `gpt-6.2-sol`,
+  sonnet: `gpt-6.2-sol`,
+  haiku: `gpt-6.1-terra`,
+} as const
+
+/** The Codex model `model`, a Claude tier or a Codex model's own name, runs as. */
+export function codexModel(model: string): string {
+  if (model.startsWith(`gpt-`)) return model
+  const tier = (Object.keys(CODEX_MODELS) as (keyof typeof CODEX_MODELS)[])
+    .find((name) => model.includes(name))
+  return CODEX_MODELS[tier ?? `sonnet`]
+}
+
+/** Codex's `model_reasoning_effort` for a run's effort: Codex has no `max`, so it runs `xhigh`. */
+export const codexEffort = (effort: string): string => effort === `max` ? `xhigh` : effort
+
+/** The answer's JSON schema, which the supervisor writes into the run's folder for Codex. */
+export const answerSchemaFile = (runDir: string): string => `${runDir}/answer-schema.json`
+
+/** `value` as a TOML value, for `-c key=value`: strings quoted as JSON quotes them, which TOML reads. */
+export function toml(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(toml).join(`, `)}]`
+  if (value !== null && typeof value === `object`) {
+    return `{${Object.entries(value).map(([key, item]) => `${key} = ${toml(item)}`).join(`, `)}}`
+  }
+  return JSON.stringify(value)
+}
+
+/**
+ * The `codex exec` command line of a run; the brief comes on standard input (`-`). The account's
+ * sign-in comes as `CODEX_HOME` in the environment, never here. The sandbox and approvals are off,
+ * as Claude Code's `bypassPermissions` is: the unit is the run's boundary. Unlike Claude Code,
+ * Codex loads none of the owner's settings or `harness-rules` guards. Only the gh shim reaches it
+ * (`childEnv` in `lifecycle.ts`); the rest waits on spy4x/ringmaster#700. The stop flag's and the
+ * owner's messages' `PostToolUse` hooks are Claude Code's own commands (`hookSettings`), passed as
+ * an inline `[hooks]` table with `-c`; Codex's docs name inline hooks in its config and `-c` for
+ * any config key, but no page shows the two together, so this shape is unconfirmed.
+ * `--dangerously-bypass-hook-trust` runs them without the interactive trust step.
+ */
+export function codexArgs(
+  run: Run,
+  paths: { dir: string; stopFlag: string; messages: string },
+): string[] {
+  return [
+    `codex`,
+    `exec`,
+    `--json`,
+    `-m`,
+    codexModel(run.model),
+    `-c`,
+    `model_reasoning_effort=${toml(codexEffort(run.effort))}`,
+    `-c`,
+    `features.hooks=true`,
+    `-c`,
+    `hooks=${toml(hookSettings(paths.stopFlag, paths.messages).hooks)}`,
+    `--dangerously-bypass-hook-trust`,
+    `--output-schema`,
+    answerSchemaFile(paths.dir),
+    `--dangerously-bypass-approvals-and-sandbox`,
+    `-`,
+  ]
+}
+
+/** The files `codexArgs` names, which the supervisor writes before `codex` starts. */
+export const codexRunFiles = (dir: string) => [
+  { path: answerSchemaFile(dir), text: JSON.stringify(RESULT_JSON_SCHEMA) },
+]
+
+/** The sign-in folder of Codex account `account`, used as its `CODEX_HOME`. */
+export const codexHome = (home: string, account: string): string =>
+  `${home}/.config/codex-${account}`
+
+/**
+ * The `CODEX_HOME` of `account` when it is signed in, else `null`: an `AccountName` whose folder
+ * holds an `auth.json`. The file is only listed, never read: Codex reads and refreshes it itself.
+ */
+export async function readCodexSignIn(
+  files: AccountFilesPort,
+  home: string,
+  account: string,
+): Promise<string | null> {
+  if (AccountName(account) instanceof type.errors) return null
+  const dir = codexHome(home, account)
+  return (await files.list(dir)).includes(`auth.json`) ? dir : null
+}
+
+const tokens = `0 <= number.integer <= 1000000000000`
+
+/**
+ * `turn.completed`'s usage: the thread's total so far, not the turn's (from Codex's source; its docs
+ * do not say). `cached_input_tokens` is part of `input_tokens`, and reasoning is part of
+ * `output_tokens`, as in OpenAI's API usage; unconfirmed for Codex.
+ */
+const TurnCompleted = type({
+  type: `'turn.completed'`,
+  usage: {
+    "input_tokens?": tokens,
+    "cached_input_tokens?": tokens,
+    "output_tokens?": tokens,
+  },
+})
+
+/** A failed turn, or the stream's own unrecoverable error. */
+const Failure = type({ type: `'turn.failed'`, error: { message: `string` } })
+  .or({ type: `'error'`, message: `string` })
+
+const ItemCompleted = type({
+  type: `'item.completed'`,
+  item: { type: `0 < string <= 64`, "+": `ignore` },
+})
+
+const AgentMessage = type({ type: `'agent_message'`, text: `string` })
+const FileChange = type({ type: `'file_change'`, changes: type({ path: `string` }).array() })
+const McpCall = type({ type: `'mcp_tool_call'`, server: `string`, tool: `string` })
+const Collab = type({ type: `'collab_tool_call'`, tool: `string` })
+
+function parse(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
+
+/** The message's text as a JSON object, or `undefined` when it is prose. */
+function jsonObject(text: string): Record<string, unknown> | undefined {
+  if (!text.trim().startsWith(`{`)) return undefined
+  const value = parse(text)
+  return value !== null && typeof value === `object` && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+/** The outcome of a run whose turn failed: the `subtype` Claude Code's own failures carry. */
+const failedOutcome = (message: string): RunOutcome => ({
+  costMicros: null,
+  turns: null,
+  result: { subtype: `error_during_execution`, error: message.slice(0, 500) },
+})
+
+/** The outcome of a turn that ended on prose rather than the answer. */
+const NO_ANSWER: RunOutcome = {
+  costMicros: null,
+  turns: null,
+  result: { subtype: `success`, answer_error: `the last message is no JSON answer` },
+}
+
+/**
+ * The tool line of a completed item, naming the kind of tool and a path, never a command or an
+ * argument: either can carry a secret. Only a subagent's start counts, not its later messages.
+ */
+function toolLines(item: unknown): string[] {
+  const kind = (item as { type: string }).type
+  if (kind === `command_execution`) return [`Shell`]
+  if (kind === `web_search`) return [`Web search`]
+  const change = FileChange(item)
+  if (!(change instanceof type.errors)) {
+    return change.changes.map((file) => `Edit: ${file.path.slice(0, TOOL_DETAIL_MAX)}`)
+  }
+  const mcp = McpCall(item)
+  if (!(mcp instanceof type.errors)) {
+    return [`MCP: ${`${mcp.server}/${mcp.tool}`.slice(0, TOOL_DETAIL_MAX)}`]
+  }
+  const collab = Collab(item)
+  if (!(collab instanceof type.errors) && collab.tool === `spawn_agent`) return [`Agent`]
+  return []
+}
+
+/**
+ * What a batch of `codex exec --json` lines shows, for `run`, whose model prices the usage.
+ *
+ * - A completed `agent_message` is the activity. One whose text is a JSON object is the answer
+ *   (`--output-schema` makes the last message one): it becomes the outcome at once, with
+ *   `subtype` `success`, so an answer read a minute before its `turn.completed` is never lost.
+ * - A `turn.completed` is one call whose id is the run's id, since one run is one thread and its
+ *   usage is the thread's total: `addCall` replaces it. A turn that ended on prose has no answer.
+ * - A `turn.failed` or a top-level `error` is a failed outcome.
+ * - Every other completed item is a tool line ({@link toolLines}). Codex reports no limits in
+ *   the stream; `readCodexLimits` reads them from its session file.
+ */
+export function readCodexEvents(lines: readonly string[], run: Run): StreamFacts {
+  const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
+  let lastMessage: `prose` | `answer` | null = null
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const value = parse(line)
+    if (value === undefined) continue
+    const turn = TurnCompleted(value)
+    if (!(turn instanceof type.errors)) {
+      const { input_tokens = 0, cached_input_tokens = 0, output_tokens = 0 } = turn.usage
+      facts.calls.push({
+        id: run.id,
+        model: codexModel(run.model),
+        usage: {
+          input_tokens: Math.max(0, input_tokens - cached_input_tokens),
+          cache_read_input_tokens: cached_input_tokens,
+          output_tokens,
+        },
+      })
+      if (lastMessage === `prose`) facts.outcome = NO_ANSWER
+      continue
+    }
+    const failure = Failure(value)
+    if (!(failure instanceof type.errors)) {
+      facts.outcome = failedOutcome(`error` in failure ? failure.error.message : failure.message)
+      continue
+    }
+    const completed = ItemCompleted(value)
+    if (completed instanceof type.errors) continue
+    const message = AgentMessage(completed.item)
+    if (message instanceof type.errors) {
+      facts.tools.push(...toolLines(completed.item))
+      continue
+    }
+    const answer = jsonObject(message.text)
+    if (answer === undefined) {
+      if (message.text.trim()) facts.activity = message.text.trim().slice(0, ACTIVITY_MAX)
+      lastMessage = `prose`
+      continue
+    }
+    facts.outcome = toOutcome({ type: `result`, subtype: `success`, structured_output: answer })
+    if (typeof answer.summary === `string` && answer.summary.trim()) {
+      facts.activity = answer.summary.trim().slice(0, ACTIVITY_MAX)
+    }
+    lastMessage = `answer`
+  }
+  return facts
+}
+
+/**
+ * The words of Codex's error when the plan's usage limit refused a request. Unconfirmed: no page
+ * quotes the message, so this matches the phrase its source and help pages use.
+ */
+const LIMIT_TEXT = /usage limit|hit your (?:[\w-]+ )?limit/i
+
+/**
+ * The refusal at the account's usage limit `lines` show, or `null`: a `turn.failed` or `error`
+ * in the limit's words that no later `turn.completed` followed. Codex names no reset there, so the
+ * hold comes from the account's last reading (`holdAccount`), which `readCodexLimits` keeps.
+ */
+export function readCodexRefusal(lines: readonly string[]): LimitRefusal | null {
+  let refused = false
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const value = parse(line)
+    if (!(TurnCompleted(value) instanceof type.errors)) {
+      refused = false
+      continue
+    }
+    const failure = Failure(value)
+    if (failure instanceof type.errors) continue
+    if (LIMIT_TEXT.test(`error` in failure ? failure.error.message : failure.message)) {
+      refused = true
+    }
+  }
+  return refused ? { resetsAt: null, weeklyReset: null } : null
+}
+
+/** How many bytes of the start of `events.jsonl` are read for the thread's id. */
+const HEAD_BYTES = 64 * 1024
+
+/** How many bytes from the end of a session file are read for its latest `token_count`. */
+export const SESSION_TAIL_BYTES = 256 * 1024
+
+/** How many of the newest day folders of `sessions/` are searched for a run's session file. */
+export const SESSION_DAYS = 3
+
+const ThreadStarted = type({ type: `'thread.started'`, thread_id: /^[0-9a-f-]{8,64}$/ })
+
+/** The thread id the first lines of `events` name, or `null` before `thread.started`. */
+export async function readThreadId(files: RunFilesPort, events: string): Promise<string | null> {
+  const bytes = await files.readFrom(events, 0, HEAD_BYTES)
+  if (!bytes) return null
+  for (const line of new TextDecoder().decode(bytes).split(`\n`)) {
+    const started = ThreadStarted(parse(line))
+    if (!(started instanceof type.errors)) return started.thread_id
+  }
+  return null
+}
+
+/** `names` that match `pattern`, newest (largest) first. */
+const newest = (names: string[], pattern: RegExp) =>
+  names.filter((n) => pattern.test(n)).sort().reverse()
+
+/**
+ * The session file of `threadId` under `codexHomeDir`: `sessions/YYYY/MM/DD/rollout-…-<id>.jsonl`,
+ * searched in the {@link SESSION_DAYS} newest day folders, or `null`.
+ */
+export async function findSessionFile(
+  files: AccountFilesPort,
+  codexHomeDir: string,
+  threadId: string,
+): Promise<string | null> {
+  const root = `${codexHomeDir}/sessions`
+  const days: string[] = []
+  for (const year of newest(await files.list(root), /^\d{4}$/)) {
+    for (const month of newest(await files.list(`${root}/${year}`), /^\d{2}$/)) {
+      for (const day of newest(await files.list(`${root}/${year}/${month}`), /^\d{2}$/)) {
+        days.push(`${root}/${year}/${month}/${day}`)
+        if (days.length === SESSION_DAYS) break
+      }
+      if (days.length === SESSION_DAYS) break
+    }
+    if (days.length === SESSION_DAYS) break
+  }
+  for (const dir of days) {
+    const name = (await files.list(dir))
+      .find((entry) => entry.startsWith(`rollout-`) && entry.endsWith(`-${threadId}.jsonl`))
+    if (name) return `${dir}/${name}`
+  }
+  return null
+}
+
+const Window = type({
+  used_percent: `number >= 0`,
+  window_minutes: `number.integer > 0`,
+  // Unix seconds, before the year 5100: a Date can hold it.
+  "resets_at?": `0 < number.integer < 100000000000 | null`,
+})
+
+const TokenCount = type({
+  type: `'event_msg'`,
+  payload: {
+    type: `'token_count'`,
+    "rate_limits?": type({ "primary?": Window.or(`null`), "secondary?": Window.or(`null`) })
+      .or(`null`),
+  },
+})
+
+/** The windows Codex's plans have, by length in minutes: five hours and one week. */
+const SESSION_MINUTES = 300
+const WEEKLY_MINUTES = 10080
+
+/**
+ * The reading the newest `token_count` with limits in session-file `lines` holds, or `null`. A
+ * window is placed by its `window_minutes`, never by being `primary` or `secondary`, since the
+ * source does not promise the order; its percent may pass 100 and is capped there.
+ */
+export function readTokenCount(lines: readonly string[]): UsageReading | null {
+  let reading: UsageReading | null = null
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const event = TokenCount(parse(line))
+    if (event instanceof type.errors || !event.payload.rate_limits) continue
+    const { primary, secondary } = event.payload.rate_limits
+    const next: UsageReading = { session: null, weekly: null }
+    for (const window of [primary, secondary]) {
+      if (!window) continue
+      const value: UsageWindow = {
+        percent: Math.min(100, Math.round(window.used_percent)),
+        resetsAt: window.resets_at ? new Date(window.resets_at * 1000) : null,
+      }
+      if (window.window_minutes === SESSION_MINUTES) next.session = value
+      if (window.window_minutes === WEEKLY_MINUTES) next.weekly = value
+    }
+    if (next.session || next.weekly) reading = next
+  }
+  return reading
+}
+
+/**
+ * The account's usage after run `events` started, read from Codex's own session file of the run's
+ * thread under `codexHomeDir` (its last {@link SESSION_TAIL_BYTES}), or `null` when the thread,
+ * its file or a `token_count` with limits is not there yet. Codex keeps the limits there only: its
+ * `--json` stream carries none.
+ */
+export async function readCodexLimits(
+  files: { run: RunFilesPort; account: AccountFilesPort },
+  codexHomeDir: string,
+  events: string,
+): Promise<UsageReading | null> {
+  const thread = await readThreadId(files.run, events)
+  if (!thread) return null
+  const path = await findSessionFile(files.account, codexHomeDir, thread)
+  if (!path) return null
+  const size = await files.account.size(path)
+  if (!size) return null
+  const from = Math.max(0, size - SESSION_TAIL_BYTES)
+  const bytes = await files.account.readFrom(path, from, SESSION_TAIL_BYTES)
+  if (!bytes) return null
+  const lines = new TextDecoder().decode(bytes).split(`\n`)
+  return readTokenCount(from === 0 ? lines : lines.slice(1))
+}

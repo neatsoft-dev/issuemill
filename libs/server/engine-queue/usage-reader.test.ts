@@ -2,6 +2,7 @@
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { type OfferedAccount, Provider } from "@domain/engine"
 import { dispatch } from "./dispatcher.ts"
 import type { Exec } from "./github.ts"
 import {
@@ -320,37 +321,63 @@ Deno.test(`Postgres failing on the write is logged and the read is not repeated 
 })
 
 Deno.test(`the accounts on offer are recorded when they change, and the same set twice writes once`, async () => {
-  let signedIn = [`neatsoft`, `personal`]
-  const saved: string[][] = []
+  let signedIn = [claude(`neatsoft`), claude(`personal`)]
+  const saved: OfferedAccount[][] = []
   const record = accountsRecorder({
     signedIn: () => Promise.resolve(signedIn),
     save: (accounts) => {
       saved.push(accounts)
       return Promise.resolve()
     },
+    log: () => {},
     now: () => NOW,
   })
   await record()
   await record()
-  signedIn = [`personal`]
+  signedIn = [claude(`personal`)]
   await record()
-  expect(saved).toEqual([[`neatsoft`, `personal`], [`personal`]])
+  expect(saved).toEqual([[claude(`neatsoft`), claude(`personal`)], [claude(`personal`)]])
+})
+
+Deno.test(`a name signed in under two agents is offered under neither, and logged once`, async () => {
+  const codex = { account: `neatsoft`, provider: Provider.Codex }
+  const saved: OfferedAccount[][] = []
+  const log: string[] = []
+  const record = accountsRecorder({
+    signedIn: () => Promise.resolve([claude(`neatsoft`), claude(`personal`), codex]),
+    save: (accounts) => {
+      saved.push(accounts)
+      return Promise.resolve()
+    },
+    log: (line) => log.push(line),
+    now: () => NOW,
+  })
+  await record()
+  await record()
+  expect(saved).toEqual([[claude(`personal`)]])
+  expect(log).toEqual([`dispatcher: not offered, signed in under two agents: neatsoft`])
 })
 
 Deno.test(`a failed save of the accounts is tried again on the next poll`, async () => {
   let fail = true
-  const saved: string[][] = []
+  const saved: OfferedAccount[][] = []
   const record = accountsRecorder({
-    signedIn: () => Promise.resolve([`personal`]),
+    signedIn: () => Promise.resolve([claude(`personal`)]),
     save: (accounts) => {
       if (fail) return Promise.reject(new Error(`database is away`))
       saved.push(accounts)
       return Promise.resolve()
     },
+    log: () => {},
     now: () => NOW,
   })
   await expect(record()).rejects.toThrow(`database is away`)
   fail = false
   await record()
-  expect(saved).toEqual([[`personal`]])
+  expect(saved).toEqual([[claude(`personal`)]])
 })
+
+/** A Claude Code account on offer. */
+function claude(account: string): OfferedAccount {
+  return { account, provider: Provider.Claude }
+}

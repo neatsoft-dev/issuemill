@@ -10,7 +10,7 @@
 import type postgres from "postgres"
 import type { Exec } from "./github.ts"
 import { liveProjects } from "./store.ts"
-import { accountOf, USAGE_ACCOUNT } from "@domain/engine"
+import { accountOf, type OfferedAccount, USAGE_ACCOUNT } from "@domain/engine"
 import { readProjectAccounts, saveOfferedAccounts } from "@server/engine-settings/account.ts"
 import { saveUsage } from "@server/engine-runs/usage.ts"
 
@@ -122,31 +122,41 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
 
 /** What {@link accountsRecorder} runs on. */
 export interface AccountsRecorderDeps {
-  /** The accounts with a non-empty token file on the host now, by name. */
-  signedIn(): Promise<string[]>
+  /** The accounts with a sign-in on the host now, under every agent (`offeredAccounts`). */
+  signedIn(): Promise<OfferedAccount[]>
   /** Replaces `engine_accounts` with `accounts`. */
-  save(accounts: string[], at: Date): Promise<void>
+  save(accounts: OfferedAccount[], at: Date): Promise<void>
+  /** Writes one line to the dispatcher's log. */
+  log(line: string): void
   now(): Date
 }
 
 /**
  * A function to call on every poll: looks which accounts the host has a sign-in for and records the
  * set when it differs from the one this process last recorded, so the pages offer only those and a
- * removed token file shows on its projects within a poll. Rejects when the host or the database
- * fails, and then tries again on the next poll.
+ * removed sign-in shows on its projects within a poll. A name signed in under two agents is offered
+ * under neither, since a run could not tell which to start, and logged once each time the set
+ * changes. Rejects when the host or the database fails, and then tries again on the next poll.
  */
 export function accountsRecorder(deps: AccountsRecorderDeps): () => Promise<void> {
   let last: string | null = null
   return async () => {
-    const accounts = await deps.signedIn()
-    const key = accounts.join(`\n`)
+    const found = await deps.signedIn()
+    const count = new Map<string, number>()
+    for (const { account } of found) count.set(account, (count.get(account) ?? 0) + 1)
+    const accounts = found.filter(({ account }) => count.get(account) === 1)
+    const twice = [...count].filter(([, n]) => n > 1).map(([name]) => name).sort()
+    const key = JSON.stringify([accounts, twice])
     if (key === last) return
+    if (twice.length > 0) {
+      deps.log(`dispatcher: not offered, signed in under two agents: ${twice.join(`, `)}`)
+    }
     await deps.save(accounts, deps.now())
     last = key
   }
 }
 
 /** The `save` of {@link accountsRecorder} on `sql`. */
-export const saveAccounts = (sql: postgres.Sql) => async (accounts: string[], at: Date) => {
+export const saveAccounts = (sql: postgres.Sql) => async (accounts: OfferedAccount[], at: Date) => {
   await saveOfferedAccounts(sql, accounts, at)
 }

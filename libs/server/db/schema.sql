@@ -2259,6 +2259,9 @@ CREATE TABLE runs (
     -- The run whose Claude session this one continues (`claude --resume <it> --fork-session`):
     -- a chat follow-up's (docs/engine-runs.md, "Chat questions"); NULL for a fresh session.
     resume_id UUID REFERENCES runs (id),
+    -- The coding agent it started: 1 Claude Code, 2 Codex (docs/engine-providers.md).
+    provider INT2 NOT NULL DEFAULT 1
+        CONSTRAINT runs_provider_check CHECK (provider BETWEEN 1 AND 2),
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
@@ -2865,7 +2868,10 @@ CREATE TABLE group_daily_limits (
 -- The accounts on offer: the profiles whose token file the dispatcher last found non-empty.
 CREATE TABLE engine_accounts (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
-    seen_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+    seen_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    -- The coding agent its sign-in is for: 1 Claude Code, 2 Codex (docs/engine-providers.md).
+    provider INT2 NOT NULL DEFAULT 1
+        CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 2)
 );
 
 -- The last limit refusal of each account: no run of it starts before `until`.

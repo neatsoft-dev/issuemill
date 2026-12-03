@@ -130,7 +130,8 @@ updates the demo in the same PR:
   [engine-projects.md](engine-projects.md#set-the-account)) are wiped like the rest and seeded with
   nothing: a demo server has no projects with a page and no Claude sign-ins, so there is no account
   to show or set. `runs.account` and `engine_usage.account` need no seed, since no run or reading is
-  seeded.
+  seeded, and neither do `engine_accounts.provider` and `runs.provider`
+  ([engine-providers.md](engine-providers.md)), which default to Claude Code.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group

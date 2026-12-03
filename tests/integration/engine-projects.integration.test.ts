@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
 import { UserRole } from "@domain/identity"
-import { PROJECT_ADDED_EVENT } from "@domain/engine"
+import { PROJECT_ADDED_EVENT, Provider } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -53,7 +53,8 @@ async function withSchema(
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
     // The host has a sign-in for these two, as the dispatcher records it.
-    await saveOfferedAccounts(sql, [`personal`, `neatsoft`], NOW)
+    const claude = (account: string) => ({ account, provider: Provider.Claude })
+    await saveOfferedAccounts(sql, [claude(`personal`), claude(`neatsoft`)], NOW)
     for (const name of [`personal`, `neatsoft`]) await accountInGroup(sql, name)
     await body(sql, app, schema)
   } finally {

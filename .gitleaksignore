@@ -44,3 +44,6 @@ ca61387fffa6cdc55bc2d905243607feee8debdc:libs/server/engine-lessons/lessons.test
 cc9f17cdb04a1c95021526dc7dd4c856194c85b9:libs/server/engine-queue/facts.test.ts:curl-auth-header:325
 # The same fake command as cc9f17cd above, in #634's squash commit on main.
 663c9034d6cd437c377426247f8c9e0d46ce8b6f:libs/server/engine-queue/facts.test.ts:curl-auth-header:346
+
+# A fake bearer token in a Codex tool-line test (#716); the test now uses a plain command.
+d48a3e427827ead234b9429d219abc4d96d5e67d:libs/server/engine-runs/codex.test.ts:curl-auth-header:70
