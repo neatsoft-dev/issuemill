@@ -8,7 +8,7 @@ import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineProjectsStore as store } from "../state/engine-projects.ts"
 import { sessionState } from "../state/session.ts"
 
-/** Whether the device is online: offline, the page says what it shows is the device's copy. */
+/** Whether the device is online: going offline reads again, so the device's copy shows. */
 const network = createOnlineStatus()
 
 /**
@@ -21,13 +21,15 @@ export function ProjectsView() {
   const [, navigate] = useLocation()
   useEffect(() => operator ? store.open() : undefined, [operator])
   useEffect(() => network.watch(), [])
+  // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
+  const online = network.online.value
+  useEffect(() => void (online || store.refresh()), [online])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <ProjectsScreen
       projects={store.projects.value}
       accounts={store.accounts.value}
-      error={store.error.value}
-      online={network.online.value}
+      failure={store.failure.value}
       readAt={store.readAt.value}
       onRetry={() => void store.refresh()}
       projectHref={projectPath}

@@ -134,15 +134,17 @@ test.describe("the engine's pages on the device", () => {
         await page.context().unroute(`**/api/engine/**`, hold)
       }
 
-      // Online, a proxy's 502 (as during a deploy) is a server that did not answer: Runs and the
-      // run's page show their copy and say it is one (spy4x/ringmaster#530).
+      // Online, a proxy's 502 (as during a deploy) is a server that did not answer: Now, Projects,
+      // Runs and the run's page show their copy and say it is one (spy4x/ringmaster#530, #581).
+      const copies = [`/`, `/projects`]
       const badGateway = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
         if (route.request().method() !== `GET`) return await route.fallback()
         await route.fulfill({ status: 502, contentType: `text/html`, body: `Bad Gateway` })
       }
       await page.context().route(`**/api/engine/**`, badGateway)
       try {
-        for (const { path, ready, offline } of pages.filter((p) => p.path.startsWith(`/runs`))) {
+        const shown = pages.filter((p) => copies.includes(p.path) || p.path.startsWith(`/runs`))
+        for (const { path, ready, offline } of shown) {
           await gotoApp(page, path, page.locator(ready).first())
           await expect(status(page), path).toHaveText(`Online`)
           await expect(page.locator(offline), path).toBeVisible()

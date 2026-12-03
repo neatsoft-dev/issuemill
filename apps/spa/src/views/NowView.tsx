@@ -35,7 +35,8 @@ let askOpener: ((key: string) => void) | null = null
 /**
  * Wires Now (`/`) to the engine overview store, which the project pages share: it reads while the
  * page is open and again on every hint that the mirror changed the old engine's tables. The last
- * overview stays while offline, so the page shows what was running then. Only the operator gets
+ * overview stays while offline, so the page shows what was running then; going offline reads
+ * again, so the device's copy answers and the page says it shows one. Only the operator gets
  * here (`HomePage` in `app.tsx`).
  *
  * Answers go through the shared controller (`answer-undo.ts`), whose line is the answer panel's.
@@ -46,6 +47,9 @@ export function NowView() {
   const [, navigate] = useLocation()
   useEffect(() => store.open(null), [])
   useEffect(() => network.watch(), [])
+  // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
+  const online = network.online.value
+  useEffect(() => void (online || store.refresh()), [online])
   useEffect(() => leaveNow, [])
   useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
     enabled: answers.offer.value !== null,
@@ -60,9 +64,10 @@ export function NowView() {
   return (
     <NowScreen
       overview={mine ? store.overview.value : null}
-      error={mine ? store.error.value : null}
+      failure={mine ? store.failure.value : null}
+      readAt={mine ? store.readAt.value : null}
       onRetry={() => void store.refresh()}
-      online={network.online.value}
+      online={online}
       connection={connectionDisplay(sessionState.value)}
       runHref={runPath}
       onOpenUrl={openUrl}

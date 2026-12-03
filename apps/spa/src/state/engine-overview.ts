@@ -3,6 +3,7 @@ import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
 import type { EngineOverview } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { copyTime, failureOf, type ReadFailure } from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
@@ -58,7 +59,9 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
 /**
  * The dashboard's state, for the overview of all projects or one project's page: the scope open
  * now (`null` for all projects), its last overview read (`null` until the first one arrives), why
- * the last read failed, and whether the project has no page. It reads only while a page is open
+ * the last read failed (`error`, the server's words, and `failure`: refused or unreachable), when
+ * the device's copy shown was taken (`readAt`, `null` while the overview shown is the server's
+ * answer), and whether the project has no page. It reads only while a page is open
  * (`open` returns the close), so a hint that the mirror changed costs nothing on any other page,
  * and the hint reads the open scope again. Opening another scope forgets the last one's answer. An
  * answer older than a later read, or one that arrives after the page closed, the scope changed or
@@ -72,9 +75,18 @@ export function createEngineOverviewStore(
   const scope = signal<string | null>(null)
   const overview = signal<EngineOverview | null>(null)
   const error = signal<string | null>(null)
+  const failure = signal<ReadFailure | null>(null)
+  // When the device's copy shown was taken (ISO); `null` while the overview shown is fresh, or none.
+  const readAt = signal<string | null>(null)
   const notFound = signal(false)
   let opened = 0
   let reads = 0
+
+  /** Shows `shown`, the device's copy taken at `copiedAt`, or the server's answer when `null`. */
+  function show(shown: EngineOverview | null, copiedAt: string | null = null): void {
+    overview.value = shown
+    readAt.value = shown ? copiedAt : null
+  }
 
   async function refresh(): Promise<void> {
     if (opened === 0) return
@@ -91,20 +103,22 @@ export function createEngineOverviewStore(
         },
         (copy) => {
           if (!current() || (copy && overview.value !== null)) return false
-          overview.value = copy?.value ?? null
+          show(copy?.value ?? null, copy ? copyTime(copy) : null)
         },
       )
       if (!current()) return
-      overview.value = answer.value
+      show(answer.value, copyTime(answer))
       notFound.value = false
       error.value = null
+      failure.value = null
     } catch (cause) {
       if (!current()) return
+      failure.value = failureOf(cause)
       if (cause instanceof ReadRefused) {
-        const failure = cause.failure as EngineOverviewFailure
-        if (isRefusal(cause)) overview.value = null
-        notFound.value = failure.notFound === true
-        error.value = failure.error
+        const refused = cause.failure as EngineOverviewFailure
+        if (isRefusal(cause)) show(null)
+        notFound.value = refused.notFound === true
+        error.value = refused.error
       } else error.value = cause instanceof Error ? cause.message : String(cause)
     }
   }
@@ -148,12 +162,13 @@ export function createEngineOverviewStore(
 
   function reset(): void {
     reads++
-    overview.value = null
+    show(null)
     error.value = null
+    failure.value = null
     notFound.value = false
   }
 
-  return { scope, overview, error, notFound, refresh, open, reset }
+  return { scope, overview, readAt, error, failure, notFound, refresh, open, reset }
 }
 
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>

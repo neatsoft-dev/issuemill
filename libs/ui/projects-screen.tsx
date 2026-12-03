@@ -43,6 +43,7 @@ export const PROJECTS_TEXT = {
   emptyBody: `Add a project so the lead can work on its issues.`,
   loading: `Loading projects`,
   error: `Couldn't load projects. Check your connection, then try again.`,
+  refused: `The server refused to show these projects. Sign in again, or try again later.`,
   retry: `Try again`,
   /**
    * Runs going now against the lead limit; a limit of 0 reads "Off". The numbers decide, the
@@ -77,8 +78,8 @@ const ROW_LINK =
 export interface ProjectsScreenProps {
   /** Every project, in the API's order; `null` until the first read arrives. */
   projects: ProjectListRow[] | null
-  /** Why the last read failed, or `null`. */
-  error: string | null
+  /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
+  failure: `refused` | `unreachable` | null
   /** Reads the projects again. */
   onRetry: () => void
   /** Every account with whether the host has a sign-in for it; an account absent is not flagged. */
@@ -86,9 +87,10 @@ export interface ProjectsScreenProps {
   /** A project's page. */
   projectHref: (name: string) => string
   navigate?: Navigate
-  /** Whether the device is online; offline, the page says its rows are a copy. Left out: online. */
-  online?: boolean
-  /** When the server sent the rows shown (ISO), or `null` while none are shown. */
+  /**
+   * When the device's copy shown was taken (ISO): the page says its rows are a copy. `null` or
+   * left out: the rows are the server's answer, or none.
+   */
   readAt?: string | null
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
@@ -141,35 +143,35 @@ function Loading(): JSX.Element {
   )
 }
 
-/** The read failed: the spec's words and Try again. */
-function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
+/** The read failed: a refusal's words or the connection's, and Try again. */
+function ReadError(
+  { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
+): JSX.Element {
   return (
     <div class="flex flex-col items-start gap-3" data-e2e="projects-error">
-      <ErrorState message={PROJECTS_TEXT.error} />
+      <ErrorState message={failure === `refused` ? PROJECTS_TEXT.refused : PROJECTS_TEXT.error} />
       <Button variant="secondary" onClick={onRetry} class={TAP}>{PROJECTS_TEXT.retry}</Button>
     </div>
   )
 }
 
-/** Offline, the notice that the rows are a copy; online, the last read's failure, if any. */
+/** The notice that the rows are the device's copy, else the last read's failure, if any. */
 function Problem(
-  { online = true, readAt = null, error, onRetry }: Pick<
-    ProjectsScreenProps,
-    `online` | `readAt` | `error` | `onRetry`
-  >,
+  { readAt = null, failure, onRetry }: Pick<ProjectsScreenProps, `readAt` | `failure` | `onRetry`>,
 ): JSX.Element | null {
-  if (!online && readAt !== null) {
+  if (readAt !== null) {
     return <OfflineCopy what={PROJECTS_TEXT.offlineWhat} at={readAt} dataE2E="projects-offline" />
   }
-  return error !== null ? <ReadError onRetry={onRetry} /> : null
+  return failure !== null ? <ReadError failure={failure} onRetry={onRetry} /> : null
 }
 
 /** The Projects page; see the module's comment. */
 export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
-  const { projects, error, onRetry, navigate } = props
+  const { projects, failure, onRetry, navigate } = props
   let body: JSX.Element
-  if (projects === null) body = error === null ? <Loading /> : <ReadError onRetry={onRetry} />
-  else if (projects.length === 0) {
+  if (projects === null) {
+    body = failure === null ? <Loading /> : <ReadError failure={failure} onRetry={onRetry} />
+  } else if (projects.length === 0) {
     body = (
       <>
         <Problem {...props} />

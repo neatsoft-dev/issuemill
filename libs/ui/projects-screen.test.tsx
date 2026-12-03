@@ -79,7 +79,7 @@ async function mount(props: Partial<ProjectsScreenProps> = {}): Promise<Calls> {
       <FormatContext.Provider value={formats}>
         <ProjectsScreen
           projects={PROJECTS}
-          error={null}
+          failure={null}
           onRetry={() => calls.retried++}
           projectHref={projectPath}
           navigate={(href) => calls.navigated.push(href)}
@@ -240,15 +240,15 @@ describe(`Projects' rows`, () => {
 })
 
 describe(`Projects' states`, () => {
-  it(`says offline that the projects shown are a copy, with the time the server sent them`, async () => {
-    await mount({ online: false, readAt: `2026-11-12T10:00:00.000Z`, error: `Failed to fetch` })
+  it(`says the projects shown are a copy, with the time it was taken, even while online`, async () => {
+    await mount({ readAt: `2026-11-12T10:00:00.000Z`, failure: `unreachable` })
     expect(one(`projects-offline`)?.textContent).toBe(
       `Not live: showing projects as of 10:00. Live updates resume once the server answers.`,
     )
     expect(rows().length).toBe(PROJECTS.length)
     expect(one(`projects-error`)).toBeNull()
     await act(() => render(null, root!))
-    await mount({ readAt: `2026-11-12T10:00:00.000Z` })
+    await mount({ readAt: null })
     expect(one(`projects-offline`)).toBeNull()
   })
 
@@ -262,9 +262,10 @@ describe(`Projects' states`, () => {
     expect(one(`projects-loading`)?.children.length).toBeGreaterThan(0)
   })
 
-  it(`says the read failed, and its focusable Try again reads again`, async () => {
-    const calls = await mount({ projects: null, error: `offline` })
+  it(`says the server could not be reached, and its focusable Try again reads again`, async () => {
+    const calls = await mount({ projects: null, failure: `unreachable` })
     expect(one(`projects-error`)?.textContent).toContain(PROJECTS_TEXT.error)
+    expect(one(`projects-error`)?.textContent).not.toContain(PROJECTS_TEXT.refused)
     const retry = one(`projects-error`)!.querySelector(`button`) as unknown as HTMLElement
     retry.focus()
     expect(document.activeElement?.textContent).toBe(PROJECTS_TEXT.retry)
@@ -272,8 +273,14 @@ describe(`Projects' states`, () => {
     expect(calls.retried).toBe(1)
   })
 
+  it(`says the server refused, not the connection, when the read was refused`, async () => {
+    await mount({ projects: null, failure: `refused` })
+    expect(one(`projects-error`)?.textContent).toContain(PROJECTS_TEXT.refused)
+    expect(one(`projects-error`)?.textContent).not.toContain(`Check your connection`)
+  })
+
   it(`keeps the rows shown when a later read fails`, async () => {
-    await mount({ error: `offline` })
+    await mount({ failure: `unreachable` })
     expect(one(`projects-error`)).not.toBeNull()
     expect(rows()).toHaveLength(4)
   })

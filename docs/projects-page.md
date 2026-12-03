@@ -71,6 +71,10 @@ its account (`personal`) and its group (`Personal`, by id and name) is about 294
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).
 
+When the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows
+the device's copy with a notice and the copy's time, online too. A refusal (401, 403 or 404) clears the
+rows and says the server refused; a failure with no copy says to check the connection.
+
 ## Next
 
 - [Now](engine-overview.md)

@@ -189,6 +189,7 @@ export const NOW_TEXT = {
   loading: `Loading Now`,
   retry: `Try again`,
   error: (what: string) => `Couldn't load ${what}. Check your connection, then try again.`,
+  refused: `The server refused to show Now. Sign in again, or try again later.`,
   merged7: `Merged per $100, 7 days`,
   /** The Today strip's last item: the link to the daily digests' history. */
   digests: `Daily digests`,
@@ -249,8 +250,9 @@ export const NOW_TEXT = {
   noProjectsTitle: `No projects yet`,
   noProjectsBody: `Add a project so the lead can work on its issues.`,
   addProject: `Add project`,
+  /** Over the device's copy, offline or online when the server did not answer: never "offline". */
   offline: (time: string) =>
-    `You're offline. Showing what was running at ${time}. Live updates resume when you're back online.`,
+    `Not live: showing what was running at ${time}. Live updates resume once the server answers.`,
   offlineEmpty: `You're offline. Now shows here once you're back online.`,
   reconnecting: `Live updates paused. Reconnecting…`,
   liveAgain: `Live again.`,

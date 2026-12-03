@@ -58,12 +58,18 @@ const TAP = `min-h-11 sm:min-h-9`
 export interface NowScreenProps {
   /** The last overview read, or `null` while none has arrived. Kept while offline. */
   overview: EngineOverview | null
-  /** Why the last read failed, or `null`. */
-  error: string | null
+  /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
+  failure: `refused` | `unreachable` | null
   /** Reads the overview again. */
   onRetry: () => void
   /** Whether the browser has a network. */
   online: boolean
+  /**
+   * When the device's copy shown was taken (ISO), online too, as when the server did not answer:
+   * the page says it shows a copy, and running runs' times stop. `null` or left out: the overview
+   * is the server's answer, or none.
+   */
+  readAt?: string | null
   /** Where the live connection stands. */
   connection: ConnectionStatus
   /** A run's page. */
@@ -114,7 +120,7 @@ interface OpenAsk {
  * **Answer next** and the answer panel over them.
  */
 export function NowScreen(props: NowScreenProps): JSX.Element {
-  const { overview, error, online, answering, singleKeys = true } = props
+  const { overview, failure, online, answering, singleKeys = true } = props
   const rows = overview?.waiting.rows ?? []
   const queue = unanswered(rows)
   const [open, setOpen] = useState<OpenAsk | null>(null)
@@ -182,8 +188,8 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
             <EmptyState inset title={T.offlineEmpty} />
           </Card>
         )
-        : error !== null
-        ? <SectionErrors onRetry={props.onRetry} />
+        : failure !== null
+        ? <SectionErrors failure={failure} onRetry={props.onRetry} />
         : <Loading />}
       {overview !== null && current !== null
         ? (
@@ -254,9 +260,12 @@ function focusAfterPanel(header: HTMLElement | null): void {
   heading.focus()
 }
 
-/** The connection, only while it is not live (ui-layout rule 9), and "Live again." after. */
+/**
+ * The connection, only while it is not live (ui-layout rule 9), and "Live again." after. A copy
+ * shown says so first, with the time it was taken, online too.
+ */
 function Connection(
-  { overview, online, connection }: NowScreenProps,
+  { overview, online, connection, readAt = null }: NowScreenProps,
 ): JSX.Element | null {
   const format = useFormat()
   const down = online && (connection === `reconnecting` || connection === `closed`)
@@ -274,12 +283,10 @@ function Connection(
     const timer = setTimeout(() => setBack(false), LIVE_AGAIN_MS)
     return () => clearTimeout(timer)
   }, [down, connection])
-  if (!online && overview !== null) {
-    return (
-      <Notice tone="warning" data-e2e="now-offline">
-        {T.offline(format.time(overview.now))}
-      </Notice>
-    )
+  // Offline before the copy's read answers, the overview's own time stands in for the copy's.
+  const copyAt = overview === null ? null : readAt ?? (online ? null : overview.now)
+  if (copyAt !== null) {
+    return <Notice tone="warning" data-e2e="now-offline">{T.offline(format.time(copyAt))}</Notice>
   }
   if (down) return <Notice tone="warning" data-e2e="now-reconnecting">{T.reconnecting}</Notice>
   if (back) return <Notice tone="success" live data-e2e="now-live-again">{T.liveAgain}</Notice>
@@ -344,13 +351,21 @@ function Loading(): JSX.Element {
   )
 }
 
-/** The read failed with nothing to show: each section's area says so, with Try again. */
-function SectionErrors({ onRetry }: { onRetry: () => void }): JSX.Element {
+/**
+ * The read failed with nothing to show: each section's area says so, with Try again. A refusal
+ * covers the whole page, so it says so once.
+ */
+function SectionErrors(
+  { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
+): JSX.Element {
+  const messages = failure === `refused`
+    ? [T.refused]
+    : [T.todaySection, T.runningSection, T.needsYouSection].map(T.error)
   return (
     <>
-      {[T.todaySection, T.runningSection, T.needsYouSection].map((what) => (
-        <div key={what} class="flex flex-col items-start gap-3" data-e2e="now-error">
-          <ErrorState message={T.error(what)} />
+      {messages.map((message) => (
+        <div key={message} class="flex flex-col items-start gap-3" data-e2e="now-error">
+          <ErrorState message={message} />
           <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
         </div>
       ))}
@@ -361,7 +376,9 @@ function SectionErrors({ onRetry }: { onRetry: () => void }): JSX.Element {
 function NowBody(
   props: NowScreenProps & { overview: EngineOverview; onOpenAsk: (row: WaitingRow) => void },
 ): JSX.Element {
-  const { overview, error, online, runHref, onOpenUrl, navigate, singleKeys = true } = props
+  const { overview, failure, online, runHref, onOpenUrl, navigate, singleKeys = true } = props
+  // Live only online and on the server's answer: the device's copy never passes for live.
+  const live = online && (props.readAt ?? null) === null
   const now = Date.parse(overview.now)
   const format = useFormat()
   const [expanded, setExpanded] = useState(false)
@@ -455,10 +472,10 @@ function NowBody(
         <FirstLine overview={overview} />
         <Today overview={overview} navigate={navigate} />
       </div>
-      {error !== null && online
+      {failure !== null && online
         ? (
           <div class="flex flex-col items-start gap-3" data-e2e="now-error">
-            <ErrorState message={T.error(T.title)} />
+            <ErrorState message={failure === `refused` ? T.refused : T.error(T.title)} />
             <Button variant="secondary" onClick={props.onRetry} class={TAP}>{T.retry}</Button>
           </div>
         )
@@ -519,7 +536,7 @@ function NowBody(
                   key={run.id}
                   run={run}
                   now={now}
-                  live={online}
+                  live={live}
                   href={runHref(run.id)}
                   navigate={navigate}
                   cursor={{ ...cursor.rowProps(index), onFocusIn: follow(index) }}

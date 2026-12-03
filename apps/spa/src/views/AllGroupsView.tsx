@@ -23,6 +23,9 @@ export function AllGroupsView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   useEffect(() => operator ? store.open() : undefined, [operator])
   useEffect(() => network.watch(), [])
+  // Gone offline: read again, so the device's copy answers with the time it was taken (`readAt`).
+  const online = network.online.value
+  useEffect(() => void (online || store.refresh()), [online])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <AllGroupsScreen
@@ -33,7 +36,7 @@ export function AllGroupsView() {
       }}
       error={store.error.value}
       onRetry={() => void store.refresh()}
-      online={network.online.value}
+      online={online}
       readAt={store.readAt.value}
       onOpen={(group) => {
         if (group !== null) void selectionStore.select(group)

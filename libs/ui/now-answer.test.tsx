@@ -137,7 +137,7 @@ async function mount(rows: WaitingRow[], props: Partial<NowScreenProps> = {}): P
       <FormatContext.Provider value={formats}>
         <NowScreen
           overview={overview(rows)}
-          error={null}
+          failure={null}
           onRetry={() => {}}
           online
           connection="open"

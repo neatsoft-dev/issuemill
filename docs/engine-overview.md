@@ -129,8 +129,10 @@ do nothing in a field, with a modifier, or with single-key shortcuts turned off.
 
 With no projects Now asks for one (**Add project**). While it loads it shows nothing for 300 ms,
 then skeletons shaped like Now: the first line, the "Today" meter and rows. A failed first read shows an error with **Try again** per section; a failed later
-read keeps the last overview under one error. Offline, it keeps what was running at the last read,
-says so, and stops the clocks; with nothing read yet it says so in a card. Times read "1 h 27 min"
+read keeps the last overview under one error. When the server cannot be reached (no network, or a
+proxy's 502 during a deploy), it shows the device's copy, says it is not live with the copy's time,
+online too, and stops the clocks; offline with nothing read yet it says so in a card. A refusal
+(401, 403 or 404) clears the page and says once that the server refused, not to check the connection. Times read "1 h 27 min"
 and every run's cost has cents ("$12.00"), since a run often costs under a dollar; the day's spend
 and the group limits' sum read as on Spend ("$42 of $300"). While the live socket reconnects it says "Live updates paused.
 Reconnecting…", then "Live again." for a few seconds.

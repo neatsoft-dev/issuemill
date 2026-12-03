@@ -154,7 +154,7 @@ async function mount(props: Partial<NowScreenProps> = {}, translator = ENGLISH):
         <FormatContext.Provider value={formats}>
           <NowScreen
             overview={overview()}
-            error={null}
+            failure={null}
             onRetry={() => calls.retried++}
             online
             connection="open"
@@ -675,8 +675,8 @@ describe(`Now while loading, failing and offline`, () => {
     expect(one(`now-skeleton-row`)?.className).toContain(`min-h-14`)
   })
 
-  it(`gives each section its own error with Try again when the read failed`, async () => {
-    const calls = await mount({ overview: null, error: `HTTP 502` })
+  it(`gives each section its own error with Try again when the server could not be reached`, async () => {
+    const calls = await mount({ overview: null, failure: `unreachable` })
     const errors = all(`now-error`)
     expect(errors.map((e) => e.querySelector(`[role="alert"]`)?.textContent)).toEqual([
       `Couldn't load today's spend. Check your connection, then try again.`,
@@ -689,24 +689,52 @@ describe(`Now while loading, failing and offline`, () => {
     expect(calls.retried).toBe(1)
   })
 
+  it(`says the server refused, once and not the connection, when the read was refused`, async () => {
+    const calls = await mount({ overview: null, failure: `refused` })
+    const errors = all(`now-error`)
+    expect(errors.map((e) => e.querySelector(`[role="alert"]`)?.textContent)).toEqual([
+      NOW_TEXT.refused,
+    ])
+    expect(pageText()).not.toContain(`Check your connection`)
+    await act(() => (errors[0].querySelector(`button`) as unknown as HTMLElement).click())
+    expect(calls.retried).toBe(1)
+  })
+
   it(`keeps the last overview with one error over it when a later read failed`, async () => {
-    await mount({ error: `HTTP 502` })
+    await mount({ failure: `unreachable` })
     expect(all(`now-error`).length).toBe(1)
     expect(one(`now-error`)?.querySelector(`button`)?.className).toContain(`min-h-11`)
     expect(all(`now-running-row`).length).toBe(1)
   })
 
   it(`shows what was running when the device went offline`, async () => {
-    await mount({ online: false, connection: `closed`, error: `Failed to fetch` })
+    await mount({ online: false, connection: `closed`, failure: `unreachable` })
     expect(one(`now-offline`)?.textContent).toBe(
-      `You're offline. Showing what was running at 10:00. Live updates resume when you're back online.`,
+      `Not live: showing what was running at 10:00. Live updates resume once the server answers.`,
     )
     expect(all(`now-error`).length).toBe(0)
     expect(all(`now-running-row`).length).toBe(1)
   })
 
+  it(`says what it shows is a copy, with the time it was taken, even while online`, async () => {
+    await mount({ readAt: ago(30) })
+    expect(one(`now-offline`)?.textContent).toBe(
+      `Not live: showing what was running at 09:30. Live updates resume once the server answers.`,
+    )
+    expect(all(`now-error`).length).toBe(0)
+    await mount({ readAt: null })
+    expect(one(`now-offline`)).toBeNull()
+  })
+
+  it(`stops a running run's time on a copy shown online, so it does not tick`, async () => {
+    using time = new FakeTime(NOW)
+    await mount({ readAt: NOW })
+    await act(() => time.tick(5 * 60_000))
+    expect(one(`now-running-row`)?.textContent).toContain(`27 min`)
+  })
+
   it(`says it is offline when it has nothing to show, in a solid card`, async () => {
-    await mount({ overview: null, online: false, connection: `closed`, error: `Failed to fetch` })
+    await mount({ overview: null, online: false, connection: `closed`, failure: `unreachable` })
     expect(one(`now-offline-empty`)?.textContent).toContain(NOW_TEXT.offlineEmpty)
     expect(document.body.innerHTML).not.toContain(`border-dashed`)
     expect(all(`now-error`).length).toBe(0)

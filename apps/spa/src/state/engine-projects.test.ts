@@ -114,7 +114,7 @@ describe(`engine projects store`, () => {
     expect(pending).toHaveLength(2)
   })
 
-  it(`keeps the projects shown and records the reason when a read fails, then clears it`, async () => {
+  it(`keeps the projects shown and records an unreachable server when a read fails, then clears it`, async () => {
     const { data, pending } = store()
     data.open()
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
@@ -124,10 +124,12 @@ describe(`engine projects store`, () => {
     await tick()
     expect(data.projects.value).toEqual([ROW])
     expect(data.error.value).toBe(`Server error`)
+    expect(data.failure.value).toBe(`unreachable`)
     void data.refresh()
     pending[2]({ ok: true, projects: [], pause: null, ceiling: 0 })
     await tick()
     expect(data.error.value).toBeNull()
+    expect(data.failure.value).toBeNull()
   })
 
   it(`records a thrown read as the error`, async () => {
@@ -210,6 +212,61 @@ describe(`engine projects store on the device`, () => {
     )
     return { ...device, data, pending, selected }
   }
+
+  const COPIED = Date.parse(`2026-11-12T09:00:00.000Z`)
+  const BAD_GATEWAY: EngineProjectsRead = { ok: false, status: 502, error: `Bad gateway` }
+
+  it(`shows a fresh answer as no copy, with no failure`, async () => {
+    const { data, pending, save } = onDevice()
+    save(READ_KEYS.engineProjects(GROUP_A), LIST, COPIED)
+    data.open()
+    await tick()
+    pending[0]({ ok: true, ...LIST })
+    await tick()
+    expect(data.projects.value).toEqual([ROW])
+    expect(data.readAt.value).toBeNull()
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`shows the copy with the time it was taken when a proxy answers instead of the server`, async () => {
+    const { data, pending, save } = onDevice()
+    save(READ_KEYS.engineProjects(GROUP_A), LIST, COPIED)
+    data.open()
+    await tick()
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.projects.value).toEqual([ROW])
+    expect(data.readAt.value).toBe(`2026-11-12T09:00:00.000Z`)
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`clears the projects shown and records a refusal when the server refuses`, async () => {
+    const { data, pending, copies } = onDevice()
+    data.open()
+    pending[0]({ ok: true, ...LIST })
+    await tick()
+    void data.refresh()
+    pending[1]({ ok: false, status: 403, code: `forbidden`, error: `Forbidden` })
+    await tick()
+    expect(data.projects.value).toBeNull()
+    expect(data.failure.value).toBe(`refused`)
+    expect(data.readAt.value).toBeNull()
+    expect(copies.has(READ_KEYS.engineProjects(GROUP_A))).toBe(false)
+  })
+
+  it(`stops calling the projects a copy once the server answers again`, async () => {
+    const { data, pending, save } = onDevice()
+    save(READ_KEYS.engineProjects(GROUP_A), LIST, COPIED)
+    data.open()
+    await tick()
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.readAt.value).not.toBeNull()
+    void data.refresh()
+    pending[1]({ ok: true, ...LIST })
+    await tick()
+    expect(data.readAt.value).toBeNull()
+  })
 
   it(`shows the device's copy of the selected group before the server answers`, async () => {
     const { data, save } = onDevice()

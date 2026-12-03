@@ -80,6 +80,44 @@ describe(`engine overview store`, () => {
     await settle()
     expect(data.overview.value).toBeNull()
     expect(data.error.value).toBe(`Not found`)
+    expect(data.failure.value).toBe(`refused`)
+  })
+
+  it(`shows a fresh answer as no copy, with no failure`, async () => {
+    const { data, pending } = storeWithCopy(OVERVIEW)
+    data.open()
+    await settle()
+    pending[0]({ ok: true, overview: OVERVIEW })
+    await settle()
+    expect(data.readAt.value).toBeNull()
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`shows the copy with the time it was taken when a proxy answers instead of the server`, async () => {
+    const { data, pending } = storeWithCopy(OVERVIEW)
+    data.open()
+    await settle()
+    pending[0]({ ok: false, status: 502, error: `Bad gateway` })
+    await settle()
+    expect(data.overview.value).toEqual(OVERVIEW)
+    expect(data.readAt.value).toBe(new Date(1).toISOString())
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`clears the overview shown and records a refusal when the server refuses after an answer`, async () => {
+    const { data, pending, copies } = storeWithCopy(OVERVIEW)
+    data.open()
+    await settle()
+    pending[0]({ ok: true, overview: OVERVIEW })
+    await settle()
+    void data.refresh()
+    await settle()
+    pending[1]({ ok: false, error: `Forbidden`, status: 403, code: `forbidden` })
+    await settle()
+    expect(data.overview.value).toBeNull()
+    expect(data.failure.value).toBe(`refused`)
+    expect(data.readAt.value).toBeNull()
+    expect(copies.has(`engine-overview:`)).toBe(false)
   })
 
   it(`takes a painted copy off the screen when overlapping reads are refused`, async () => {
@@ -116,7 +154,7 @@ describe(`engine overview store`, () => {
     expect(pending).toHaveLength(2)
   })
 
-  it(`keeps the last overview and records the reason when a read fails`, async () => {
+  it(`keeps the last overview and records an unreachable server when a read fails`, async () => {
     const { data, pending } = store()
     data.open()
     pending[0]({ ok: true, overview: OVERVIEW })
@@ -126,6 +164,7 @@ describe(`engine overview store`, () => {
     await settle()
     expect(data.overview.value).toBe(OVERVIEW)
     expect(data.error.value).toBe(`Server error`)
+    expect(data.failure.value).toBe(`unreachable`)
   })
 
   it(`drops an answer that a later read overtook`, async () => {

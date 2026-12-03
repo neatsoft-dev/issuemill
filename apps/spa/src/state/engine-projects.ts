@@ -9,7 +9,15 @@ import type {
 } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failedRead,
+  failureOf,
+  type ReadFailure,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
 import { selectionStore } from "./selection.ts"
@@ -48,7 +56,9 @@ export const engineProjectsHttp: EngineProjectsDependencies = {
 
 /**
  * The Projects and Limits pages' state: the last read of every project and of the engine's settings
- * (each `null` until the first one arrives) and why the last read failed. It reads only while a
+ * (each `null` until the first one arrives), why the last read failed (`error`, the server's words,
+ * and `failure`: refused or unreachable), and when the device's copy shown was taken (`readAt`,
+ * `null` while the rows shown are the server's answer). It reads only while a
  * page is open (`open` returns the close), so a hint that the mirror changed costs nothing on any
  * other page. An answer older than a later
  * read, or one that arrives after the page closed or the person signed out, is dropped. A failed
@@ -76,7 +86,8 @@ export function createEngineProjectsStore(
   // Each group's daily limit and spend today, for Limits; empty until a read carries them.
   const groupLimits = signal<GroupLimit[]>([])
   const error = signal<string | null>(null)
-  // When the server sent the rows shown (ISO): now for an answer, earlier for the device's copy.
+  const failure = signal<ReadFailure | null>(null)
+  // When the device's copy shown was taken (ISO); `null` while the rows shown are fresh, or none.
   const readAt = signal<string | null>(null)
   let opened = 0
   let reads = 0
@@ -84,10 +95,17 @@ export function createEngineProjectsStore(
   let shownFor: string | null | undefined
   let stopWatching: (() => void) | null = null
 
-  /** Shows `list`, read for `group` and kept at `savedAt`; `null` shows nothing. */
-  function show(list: EngineProjectList | null, group: string | null, savedAt?: number): void {
+  /**
+   * Shows `list`, read for `group`: the device's copy taken at `copiedAt`, or the server's answer
+   * when `null`; a `null` list shows nothing.
+   */
+  function show(
+    list: EngineProjectList | null,
+    group: string | null,
+    copiedAt: string | null = null,
+  ): void {
     shownFor = list ? group : undefined
-    readAt.value = list && savedAt !== undefined ? new Date(savedAt).toISOString() : null
+    readAt.value = list ? copiedAt : null
     projects.value = list?.projects ?? null
     engine.value = list
       ? {
@@ -120,17 +138,19 @@ export function createEngineProjectsStore(
         },
         (copy) => {
           if (!current() || (copy && shownFor === group)) return false
-          show(copy?.value ?? null, group, copy?.savedAt)
+          show(copy?.value ?? null, group, copy ? copyTime(copy) : null)
         },
       )
       if (!current()) return
-      show(answer.value, group, answer.savedAt)
+      show(answer.value, group, copyTime(answer))
       error.value = null
+      failure.value = null
     } catch (cause) {
       if (!current()) return
       const failed = failedRead(cause)
       if (failed.refused) show(null, group)
       error.value = failed.error
+      failure.value = failureOf(cause)
     }
   }
 
@@ -191,6 +211,7 @@ export function createEngineProjectsStore(
     groups.value = []
     groupLimits.value = []
     error.value = null
+    failure.value = null
   }
 
   return {
@@ -202,6 +223,7 @@ export function createEngineProjectsStore(
     groups,
     groupLimits,
     error,
+    failure,
     refresh,
     open,
     reset,
