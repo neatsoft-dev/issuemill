@@ -182,7 +182,8 @@ is on [the limits page](/how-it-works/limits).
 ## What do these numbers not show?
 
 - **Quality.** A merged PR passed CI and the reviewer agent. This data does not say how many of
-  those PRs I later reverted or rewrote.
+  those PRs I later reverted or rewrote. What the reviewer caught, and what I can and can't say
+  about what it missed, is in [An AI reviewer as my merge gate](/blog/ai-reviewer-as-merge-gate).
 - **My time.** I answered the questions runs parked on and read what merged. None of that is priced
   here.
 - **Exact fix rounds per PR.** The `fix_rounds` column counts needs-fix verdicts per issue. An issue
