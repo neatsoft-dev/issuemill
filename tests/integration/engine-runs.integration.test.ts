@@ -181,7 +181,7 @@ function world(sql: postgres.Sql): World {
         { success: code === 0, code, stdout: ``, stderr: `` } as RunCommandResult,
       )
     },
-    accountToken: (account) => Promise.resolve(tokens.get(account) ?? null),
+    signIn: (_provider, account) => Promise.resolve(tokens.get(account) ?? null),
     now: () => new Date(clock.at),
     sleep(ms, signal) {
       clock.at += ms

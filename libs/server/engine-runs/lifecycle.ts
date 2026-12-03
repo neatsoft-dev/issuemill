@@ -17,14 +17,23 @@ import { answerLink } from "@server/engine-asks/ask.ts"
 import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
-import { claudeArgs, deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
+import { agentOf } from "./agent.ts"
+import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { pauseOnTwoFailures } from "./failure-pause.ts"
 import { finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
-import { DEFAULT_ACCOUNT, type FollowUpCause, noSignIn, projectOf, RunMode } from "@domain/engine"
+import {
+  DEFAULT_ACCOUNT,
+  type FollowUpCause,
+  noSignIn,
+  projectOf,
+  type Provider,
+  PROVIDER_NAMES,
+  RunMode,
+} from "@domain/engine"
 import { readRunAccount } from "@server/engine-settings/groups.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
@@ -59,11 +68,6 @@ import {
 
 /** Everything that touches the machine, injected so the tests run none of it. */
 export interface EngineDeps {
-  /**
-   * The sign-in token of Claude account `account` (an `AccountName`), read from its file on the
-   * host when asked; `null` when the file is missing or empty. Never logged, stored or printed.
-   */
-  accountToken(account: string): Promise<string | null>
   /** The docker shim's folder (`infra/bin`), first on every run's `PATH`. */
   binDir: string
   /** When the machine booted, or `null` when it cannot say. */
@@ -78,7 +82,7 @@ export interface EngineDeps {
   env: EnvReader
   /**
    * Runs a command to its end in exactly the environment `env`, nothing inherited: the
-   * supervisor's `claude`. The environment never shows on a command line.
+   * supervisor's agent. The environment never shows on a command line.
    */
   exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
   files: RunFilesPort
@@ -99,6 +103,11 @@ export interface EngineDeps {
   settle(run: Run): Promise<void>
   /** Whether systemd, of the machine or of this user, is stopping: a reboot, shutdown or logout. */
   shuttingDown(): Promise<boolean>
+  /**
+   * What signs `provider`'s agent in as account `account` (an `AccountName`), read from the host
+   * when asked (`Agent.readSignIn`); `null` without a sign-in. Never logged, stored or printed.
+   */
+  signIn(provider: Provider, account: string): Promise<string | null>
   /** Waits `ms`, or less when `signal` aborts. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>
   sql: postgres.Sql
@@ -214,7 +223,6 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   const signIn = await readRunAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
   if (signIn.problem !== null) return fail(signIn.problem)
   const account = signIn.account
-  if (await deps.accountToken(account) === null) return fail(noSignIn(account))
   const run: Run = {
     id: input.id ?? uuidV7(),
     name: input.name,
@@ -238,6 +246,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     account,
     resumeId: input.resume ?? null,
   }
+  if (await deps.signIn(agentOf(run).provider, account) === null) return fail(noSignIn(account))
   if (!await insertRun(deps.sql, run, input.finishing === true)) {
     return fail(`a lead already runs on ${run.issue}`)
   }
@@ -275,21 +284,21 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
 }
 
 /**
- * The shell line that feeds the brief to `claude` and appends its output to the run's files, which
+ * The shell line that feeds the brief to the agent's CLI and appends its output to the run's files, which
  * it creates private (600), as the brief is.
  */
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
 /**
- * The unit's main process: runs `claude` in an empty environment plus the kept variables, a read
- * run's database address ({@link readRunEnv}) and its account's token as `CLAUDE_CODE_OAUTH_TOKEN`,
- * read from the host's file now. With no token the run fails with an error event and `claude`
- * never starts, so it never falls back to the machine's default login. While `claude` runs it,
+ * The unit's main process: runs the run's agent ({@link agentOf}) in an empty environment plus the
+ * kept variables, a read run's database address ({@link readRunEnv}) and its account's sign-in
+ * (`Agent.signInEnv`), read from the host now. With no sign-in the run fails with an error event and
+ * the agent never starts, so it never falls back to the machine's default login. While it runs it,
  * about once a minute reads its new events into the database and turns an overdue graceful stop
  * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
  * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
- * the run's own pushes ({@link sendRunPushes}), once more after `claude` exits.
- * Exits with `claude`'s code.
+ * the run's own pushes ({@link sendRunPushes}), once more after the agent exits.
+ * Exits with the agent's code.
  */
 export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> {
   const run = await getRun(deps.sql, id)
@@ -297,8 +306,9 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   if (run.status !== RunStatus.Running) return fail(`run ${id} is ${STATUS_NAMES[run.status]}`)
   const paths = runFiles(deps.runsDir, id)
   const account = run.account ?? DEFAULT_ACCOUNT
-  const token = await deps.accountToken(account)
-  if (token === null) {
+  const agent = agentOf(run)
+  const signIn = await deps.signIn(agent.provider, account)
+  if (signIn === null) {
     const reason = noSignIn(account)
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
@@ -308,7 +318,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     ...readRunEnv(deps.env, run.mode),
     ...RUN_LOCALE,
     ...runIdEnv(id),
-    CLAUDE_CODE_OAUTH_TOKEN: token,
+    ...agent.signInEnv(signIn),
   }
   const child = deps.exec([
     `/bin/sh`,
@@ -318,7 +328,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     paths.prompt,
     paths.events,
     paths.stderr,
-    ...claudeArgs(run, paths.stopFlag, paths.messages),
+    ...agent.args(run, paths),
   ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.
@@ -339,12 +349,15 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   const outcome = await child
   done.abort()
   await loops
-  // A push asked just before `claude` exited still goes out.
+  // A push asked just before the agent exited still goes out.
   await sendRunPushes(deps, id).catch((error) => deps.log(stepFailure(id, `push`, error)))
   const code = outcome.code < 0 ? 1 : outcome.code
-  return outcome.success
-    ? ok({ id, code })
-    : fail(`claude exited with ${outcome.code}${outcome.error ? `: ${outcome.error}` : ``}`, code)
+  return outcome.success ? ok({ id, code }) : fail(
+    `${PROVIDER_NAMES[agent.provider]} exited with ${outcome.code}${
+      outcome.error ? `: ${outcome.error}` : ``
+    }`,
+    code,
+  )
 }
 
 /** The supervisor's repeating steps. */
@@ -363,7 +376,8 @@ export function stepFailure(runId: string, step: SuperviseStep, error: unknown):
  * immediate one, without waiting, since this runs inside the unit it stops.
  */
 export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
-  await ingest(deps.sql, deps.files, run.id, runFiles(deps.runsDir, run.id).events, deps.now, false)
+  const events = runFiles(deps.runsDir, run.id).events
+  await ingest(deps.sql, deps.files, run.id, events, deps.now, false, agentOf(run).readEvents)
   const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
   await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
   await askWrapUp(deps, run)
@@ -514,7 +528,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
   if (!before) return fail(`no run ${id}`)
   await removeContainers(deps, id)
   if (before.status === RunStatus.Running) {
-    await ingest(deps.sql, deps.files, id, paths.events, deps.now, true)
+    await ingest(deps.sql, deps.files, id, paths.events, deps.now, true, agentOf(before).readEvents)
   }
   const run = (await getRun(deps.sql, id))!
   if (run.status !== RunStatus.Running) return ok({ id, status: STATUS_NAMES[run.status] })
@@ -525,9 +539,13 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     await deps.shuttingDown().catch(() => false)
   const ingested = await ingestState(deps.sql, id)
   // A refusal at the usage limit ends a run limited, not failed; a stopped or timed-out run is none.
-  const refusal = stopped || systemd === `timeout`
-    ? null
-    : await readRunRefusal(deps.files, paths.events, ingested?.offset ?? 0).catch(() => null)
+  const refusal = stopped || systemd === `timeout` ? null : await readRunRefusal(
+    deps.files,
+    paths.events,
+    ingested?.offset ?? 0,
+    agentOf(run).readRefusal,
+  )
+    .catch(() => null)
   const status = finalStatus(systemd, run.result, stopped, shutdown, refusal !== null)
   const estimate = ingested?.estimate.micros ?? 0
   const cost = run.result ? run.costMicros : estimate || null

@@ -94,18 +94,19 @@ export function readRefusal(lines: readonly string[]): LimitRefusal | null {
 /**
  * The refusal at the end of the events file `events` of `size` bytes, or `null`: its last
  * {@link REFUSAL_TAIL_BYTES}, whose first line is dropped when the window cut it. A missing file
- * shows none.
+ * shows none. `read` is the run's agent's reader (`Agent.readRefusal`), Claude Code's by default.
  */
 export async function readRunRefusal(
   files: RunFilesPort,
   events: string,
   size: number,
+  read: (lines: readonly string[]) => LimitRefusal | null = readRefusal,
 ): Promise<LimitRefusal | null> {
   const from = Math.max(0, size - REFUSAL_TAIL_BYTES)
   const bytes = await files.readFrom(events, from, REFUSAL_TAIL_BYTES)
   if (!bytes) return null
   const lines = new TextDecoder().decode(bytes).split(`\n`)
-  return readRefusal(from === 0 ? lines : lines.slice(1))
+  return read(from === 0 ? lines : lines.slice(1))
 }
 
 /**

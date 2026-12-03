@@ -9,11 +9,12 @@ import type postgres from "postgres"
 import { addCall } from "./cost.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingestState, saveIngest } from "./store.ts"
-import { CHUNK_BYTES, readEvents, splitChunk } from "./stream.ts"
+import { CHUNK_BYTES, readEvents, splitChunk, type StreamFacts } from "./stream.ts"
 
 /**
  * Reads run `id`'s events file from its offset to its end. Without `final`, a last line with no
  * newline yet waits for the next read; with it (the run has ended), that line counts too.
+ * `read` is the run's agent's reader of its stream (`Agent.readEvents`), Claude Code's by default.
  * Answers how many bytes this call consumed.
  */
 export async function ingest(
@@ -23,6 +24,7 @@ export async function ingest(
   events: string,
   now: () => Date,
   final: boolean,
+  read: (lines: readonly string[]) => StreamFacts = readEvents,
 ): Promise<number> {
   let consumed = 0
   while (true) {
@@ -33,7 +35,7 @@ export async function ingest(
     const atEnd = bytes.length < CHUNK_BYTES
     const chunk = splitChunk(bytes, final && atEnd)
     if (chunk.consumed === 0) return consumed
-    const facts = readEvents(chunk.lines)
+    const facts = read(chunk.lines)
     const saved = await saveIngest(sql, id, {
       from: state.offset,
       to: state.offset + chunk.consumed,

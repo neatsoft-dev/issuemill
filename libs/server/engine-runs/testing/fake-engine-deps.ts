@@ -15,7 +15,6 @@ import { fakeRunner } from "./fake-runner.ts"
  */
 export function fakeEngineDeps(sql: postgres.Sql, over: Partial<EngineDeps> = {}): EngineDeps {
   return {
-    accountToken: () => Promise.resolve(`fake-token`),
     binDir: `/repo/infra/bin`,
     bootedAt: () => Promise.resolve(null),
     docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
@@ -31,6 +30,7 @@ export function fakeEngineDeps(sql: postgres.Sql, over: Partial<EngineDeps> = {}
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     settle: () => Promise.resolve(),
     shuttingDown: () => Promise.resolve(false),
+    signIn: () => Promise.resolve(`fake-token`),
     sleep: () => Promise.resolve(),
     sql,
     ...over,

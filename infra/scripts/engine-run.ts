@@ -27,10 +27,8 @@ import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
 import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
-import {
-  type AccountFilesPort,
-  readAccountToken,
-} from "../../libs/server/engine-runs/account-token.ts"
+import type { AccountFilesPort } from "../../libs/server/engine-runs/account-token.ts"
+import { agentFor } from "../../libs/server/engine-runs/agent.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
 import { DOCKER_TIMEOUT_MS, runFiles } from "../../libs/server/engine-runs/run.ts"
@@ -241,9 +239,9 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     runner: systemdRunner(),
     files: hostFiles,
     exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
-    // Without a home there is no token file, so no run starts.
-    accountToken: (account) =>
-      home ? readAccountToken(hostAccountFiles, home, account) : Promise.resolve(null),
+    // Without a home there is no sign-in, so no run starts.
+    signIn: (provider, account) =>
+      home ? agentFor(provider).readSignIn(hostAccountFiles, home, account) : Promise.resolve(null),
     now: () => new Date(),
     sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
     env,
