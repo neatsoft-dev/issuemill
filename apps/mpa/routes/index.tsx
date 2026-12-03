@@ -1,42 +1,280 @@
 import type { JSX } from "preact"
 import type { PublicContactLink } from "@domain/contact-links"
 import { Button } from "@spy4x/preact-ui/button"
+import { FaqList } from "@spy4x/preact-ui/faq-list"
+import { FeatureCard } from "@spy4x/preact-ui/feature-card"
+import { PlanCard } from "@spy4x/preact-ui/billing"
+import { Steps } from "@spy4x/preact-ui/steps"
 import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import type { Translator } from "@spy4x/platform/universal/i18n"
+import { formatMoney } from "@spy4x/platform/universal/money"
+import { useFormat } from "@spy4x/preact-ui/format"
+import type { Formatters } from "@spy4x/time/format"
+import { faqPageJsonLd } from "@spy4x/platform/universal/seo"
 import type { Language } from "@domain/identity"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../components/band.tsx"
 import { Shot } from "../components/shot.tsx"
-import { ShotViewer } from "../components/shot-viewer.tsx"
-import { TeamHandoff } from "../components/team-handoff.tsx"
-import { CONTACT_PATH } from "../contact-path.ts"
+import { CONTACT_PATH, contactPath, type ContactService } from "../contact-path.ts"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
-import { DEMO_VIDEO, DEMO_VIDEO_DURATION } from "../demo-video.ts"
-import { DEFAULT_LANGUAGE, SITE_LANGUAGES } from "../languages.ts"
-import { SITE_NAME, SiteFrame, type SitePageHead, softwareId, softwareJsonLd } from "../site.tsx"
+import { DEMO_VIDEO } from "../demo-video.ts"
+import { SITE_LANGUAGES } from "../languages.ts"
+import { websiteNumber, type WebsiteNumbers, websiteNumbers } from "../numbers.ts"
+import {
+  PERSON_JSON_LD,
+  SITE_NAME,
+  SiteFrame,
+  type SitePageHead,
+  softwareId,
+  softwareJsonLd,
+} from "../site.tsx"
 import { useSite } from "../use-site.tsx"
 import { define } from "../utils.ts"
 
+/** The demo video as `demo-video.ts` describes it; the home page draws a player only with one. */
+export type HomeVideo = typeof DEMO_VIDEO
+
+/** The currency every offer is priced in. */
+const CURRENCY = `USD`
+
+/** One way to work with Anton: its card's words, its price in cents and its contact link. */
+interface Offer {
+  service: ContactService
+  name: string
+  /** The price line, with `{price}` for the formatted amount. */
+  priceLine: string
+  /** The price in cents: the card's figure and the JSON-LD's, from one number. */
+  amount: number
+  /** The price is a floor ("from"), not a fixed figure. */
+  from: boolean
+  /** Billed each month, not once. */
+  monthly: boolean
+  text: string
+}
+
+/** The three offers, in price order with none highlighted, so the page pushes none of them. */
+export const HOME_OFFERS: readonly Offer[] = [
+  {
+    service: `setup`,
+    name: `Home.setupName`,
+    priceLine: `Home.setupPrice`,
+    amount: 150_000,
+    from: false,
+    monthly: false,
+    text: `Home.setupText`,
+  },
+  {
+    service: `managed`,
+    name: `Home.managedName`,
+    priceLine: `Home.managedPrice`,
+    amount: 200_000,
+    from: true,
+    monthly: true,
+    text: `Home.managedText`,
+  },
+  {
+    service: `team-workflow`,
+    name: `Home.teamName`,
+    priceLine: `Home.teamPrice`,
+    amount: 600_000,
+    from: true,
+    monthly: false,
+    text: `Home.teamText`,
+  },
+]
+
+/** The pilot price of the setup, in cents, shown as the setup card's second price line. */
+export const PILOT_AMOUNT = 90_000
+
+/** `cents` as whole dollars in the page's language, such as `$1,500`. */
+function price(cents: number, language: string): string {
+  return formatMoney(cents, CURRENCY, language, { trailingZeroDisplay: `stripIfInteger` })
+}
+
+/** An engine day, `YYYY-MM-DD`, as a `Date` at midnight UTC. */
+function day(text: string): Date {
+  return new Date(`${text}T00:00:00Z`)
+}
+
+/**
+ * The days from `from` to `to` through the site's one date formatter, such as
+ * "6 November 2026 – 1 December 2026". The formatter has no range, so both dates carry the year.
+ */
+function period(format: Formatters, from: string, to: string, length: `long` | `medium`): string {
+  return `${format.date(day(from), length)} – ${format.date(day(to), length)}`
+}
+
+/**
+ * What the page shows from `numbers.json`, each piece only when the file has every value it needs,
+ * dates included. `runs.done` and `runs.parked` are never read: a parked run may have handed its
+ * change on, so the two do not split finished from unfinished.
+ */
+function homeNumbers(numbers: WebsiteNumbers) {
+  const at = (pick: (n: WebsiteNumbers) => number | undefined) => websiteNumber(pick, numbers)
+  const runs = at((n) => n.runs?.total)
+  const projects = at((n) => n.projects)
+  const merged = at((n) => n.mergedPrs?.total)
+  const passes = at((n) => n.mergedPrs?.firstRoundPasses)
+  const reviewed = at((n) => n.mergedPrs?.reviewed)
+  const cost = at((n) => n.costPerMergedPr?.medianCents)
+  const waiting = at((n) => n.runs?.waiting)
+  const blocked = at((n) => n.runs?.blocked)
+  const failed = at((n) => n.runs?.failed)
+  return {
+    period: numbers.period,
+    runs: runs && projects ? { runs: runs.value, projects: projects.value } : undefined,
+    merged: merged?.value,
+    firstRound: passes && reviewed ? { passes: passes.value, reviewed: reviewed.value } : undefined,
+    costCents: cost?.value,
+    outcomes: waiting && blocked && failed
+      ? { waiting: waiting.value, blocked: blocked.value, failed: failed.value }
+      : undefined,
+  }
+}
+
 /** The home page's title and description in the language of `t`. */
 export function homeHead(t: Translator<string>): { title: string; description: string } {
-  return { title: t.t(`Home.title`), description: t.t(`Home.description`) }
+  const [setup, managed] = HOME_OFFERS
+  return {
+    title: t.t(`Home.title`, { site: SITE_NAME }),
+    description: t.t(`Home.description`, {
+      setup: price(setup.amount, t.language),
+      managed: price(managed.amount, t.language),
+    }),
+  }
 }
 
 /** The day the home page's content last changed: the sitemap's `lastmod`. Change it with it. */
-export const HOME_UPDATED = `2026-11-13`
+export const HOME_UPDATED = `2026-12-02`
 
 /** The home page's head in English, for the page list. */
 export const HOME_HEAD = homeHead(siteEnglishText())
 
+/** The four steps of "How it works", each a title and a line. */
+const STEPS = [
+  { title: `Home.step1Title`, text: `Home.step1Text` },
+  { title: `Home.step2Title`, text: `Home.step2Text` },
+  { title: `Home.step3Title`, text: `Home.step3Text` },
+  { title: `Home.step4Title`, text: `Home.step4Text` },
+] as const
+
+/** The three cards of "What keeps it safe"; the first is the page's central proof. */
+const SAFETY = [
+  { id: `safe-asks`, title: `Home.safe1Title`, text: `Home.safe1Text` },
+  { id: `safe-limit`, title: `Home.safe2Title`, text: `Home.safe2Text` },
+  { id: `safe-yours`, title: `Home.safe3Title`, text: `Home.safe3Text` },
+] as const
+
+/** Anton's past products, with facts from his own record only. */
+const PRODUCTS = [
+  { name: `FoodRazor`, text: `Home.foodrazor` },
+  { name: `Corecircle`, text: `Home.corecircle` },
+  { name: `SmartLite`, text: `Home.smartlite` },
+] as const
+
 /**
- * The page's structured data: the site, the software, the demo video with its transcript, and the
- * organization with its contact links once there are any.
+ * Two Upwork reviews of Anton's past client work, word for word. They stay in English in every
+ * language, since a translated quote is no longer what the client wrote; only the label is
+ * translated. They are never framed as reviews of the product.
+ */
+export const HOME_REVIEWS = [
+  { client: `GoPingu`, quote: `looks after our money like it is his own` },
+  {
+    client: `Connectful`,
+    quote:
+      `tell me when something was needed to be done differently from how I wanted it to be done`,
+  },
+] as const
+
+/** The five questions, each in the reader's words. */
+const FAQ = [
+  { id: `faq-technical`, question: `Home.faq1Question`, answer: `Home.faq1Answer` },
+  { id: `faq-anthropic`, question: `Home.faq2Question`, answer: `Home.faq2Answer` },
+  { id: `faq-code`, question: `Home.faq3Question`, answer: `Home.faq3Answer` },
+  { id: `faq-stop`, question: `Home.faq4Question`, answer: `Home.faq4Answer` },
+  { id: `faq-one-person`, question: `Home.faq5Question`, answer: `Home.faq5Answer` },
+] as const
+
+function faqItems(t: Translator<string>) {
+  return FAQ.map(({ id, question, answer }) => ({
+    id,
+    question: t.t(question),
+    answerText: t.t(answer),
+  }))
+}
+
+/**
+ * The service Anton sells as a `ProfessionalService`, with him as its provider and the three
+ * offers as its `OfferCatalog`, priced as the cards are.
+ */
+function serviceJsonLd(t: Translator<string>, origin: string): unknown {
+  return {
+    "@type": `ProfessionalService`,
+    "@id": `${origin}/#service`,
+    name: SITE_NAME,
+    url: `${origin}/`,
+    description: t.t(`Home.lead`),
+    areaServed: `Worldwide`,
+    provider: PERSON_JSON_LD,
+    hasOfferCatalog: {
+      "@type": `OfferCatalog`,
+      name: t.t(`Home.offersTitle`),
+      itemListElement: HOME_OFFERS.map((offer) => ({
+        "@type": `Offer`,
+        name: t.t(offer.name),
+        description: t.t(offer.text),
+        url: `${origin}${contactPath(offer.service)}`,
+        price: offer.amount / 100,
+        priceCurrency: CURRENCY,
+        ...(offer.from || offer.monthly
+          ? {
+            priceSpecification: {
+              "@type": offer.monthly ? `UnitPriceSpecification` : `PriceSpecification`,
+              ...(offer.from ? { minPrice: offer.amount / 100 } : { price: offer.amount / 100 }),
+              priceCurrency: CURRENCY,
+              ...(offer.monthly ? { unitText: `MONTH` } : {}),
+            },
+          }
+          : {}),
+      })),
+    },
+  }
+}
+
+/** The demo video as a `VideoObject`, named by the home page's headline. */
+function videoJsonLd(
+  t: Translator<string>,
+  origin: string,
+  language: Language,
+  video: HomeVideo,
+): unknown {
+  return {
+    "@type": `VideoObject`,
+    "@id": `${origin}/#video`,
+    name: t.t(`Home.h1`),
+    description: t.t(`Home.lead`),
+    inLanguage: language,
+    thumbnailUrl: `${origin}${video.poster}`,
+    contentUrl: `${origin}${video.mp4}`,
+    uploadDate: video.uploadDate,
+    duration: `PT${video.seconds}S`,
+    width: video.width,
+    height: video.height,
+    transcript: video.transcript.join(` `),
+    about: { "@id": softwareId(origin) },
+  }
+}
+
+/**
+ * The page's structured data: the site, the software, the service with its offers, the video
+ * when there is one, the questions, and the organization with its contact links once there are any.
  */
 function homeJsonLd(
   t: Translator<string>,
   origin: string,
   language: Language,
   contactLinks: readonly PublicContactLink[],
+  video: HomeVideo | undefined,
 ): unknown[] {
   const organization = organizationJsonLd(origin, contactLinks)
   return [
@@ -49,53 +287,138 @@ function homeJsonLd(
       ...(organization ? { publisher: { "@id": organizationId(origin) } } : {}),
       about: { "@id": softwareId(origin) },
     },
-    softwareJsonLd(origin, t.t(`Home.description`)),
-    demoVideoJsonLd(t, origin, language),
+    softwareJsonLd(origin, t.t(`Home.lead`)),
+    serviceJsonLd(t, origin),
+    ...(video ? [videoJsonLd(t, origin, language, video)] : []),
+    faqPageJsonLd(faqItems(t)),
     ...(organization ? [organization] : []),
   ]
 }
 
-/** The demo video as a `VideoObject`, named by the home page's headline. */
-export function demoVideoJsonLd(
-  t: Translator<string>,
-  origin: string,
-  language: Language,
-): unknown {
-  return {
-    "@type": `VideoObject`,
-    "@id": `${origin}/#video`,
-    name: t.t(`HomeHero.title`),
-    description: t.t(`HomeHero.lead`),
-    inLanguage: language,
-    thumbnailUrl: `${origin}${DEMO_VIDEO.poster}`,
-    contentUrl: `${origin}${DEMO_VIDEO.mp4}`,
-    uploadDate: DEMO_VIDEO.uploadDate,
-    duration: DEMO_VIDEO_DURATION,
-    width: DEMO_VIDEO.width,
-    height: DEMO_VIDEO.height,
-    transcript: DEMO_VIDEO.transcript.join(` `),
-    about: { "@id": softwareId(origin) },
-  }
+/** The quiet link for a reader who has a developer; `from` names its place in the click's event. */
+function DevelopersLink({ from }: { from: string }): JSX.Element {
+  const { t, href } = useSite()
+  return (
+    <a
+      href={href(`/developers`)}
+      class="inline-flex min-h-11 items-center rounded-control text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+      data-umami-event="developers"
+      data-umami-event-from={from}
+      data-e2e={`${from}-developers`}
+    >
+      {t.t(`Home.developers`)} <span aria-hidden="true" class="ms-1 rtl:-scale-x-100">→</span>
+    </a>
+  )
 }
 
-function Hero(): JSX.Element {
-  const { t, href } = useSite()
+/**
+ * The demo video in a plain frame: the native player only, so the page loads no script for it. It
+ * loads nothing but the poster before a press and never starts by itself. Its size is fixed, so
+ * nothing moves when the poster arrives.
+ */
+function HeroVideo({ video }: { video: HomeVideo }): JSX.Element {
+  const { t } = useSite()
+  return (
+    <WindowFrame variant="plain">
+      <video
+        id="watch"
+        controls
+        preload="none"
+        playsInline
+        poster={video.poster}
+        width={video.width}
+        height={video.height}
+        class="block h-auto w-full scroll-mt-16 bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"
+        aria-label={t.t(`Home.videoLabel`, { site: SITE_NAME, seconds: video.seconds })}
+        data-e2e="home-video"
+      >
+        <source src={video.webm} type={`video/webm; codecs="vp9, opus"`} />
+        <source src={video.mp4} type="video/mp4" />
+        <a href={video.mp4}>{t.t(`Home.videoDownload`, { size: video.mp4Size })}</a>
+      </video>
+    </WindowFrame>
+  )
+}
+
+/**
+ * The first screen: what is sold and by whom, "Write to me", the way to the video when there is
+ * one, the person behind it and the quiet link for developers. Words take 5/12 and the media 7/12
+ * from `lg`; on a phone they stack, words first.
+ */
+function Hero(
+  { video, numbers }: { video: HomeVideo | undefined; numbers: HomeNumbers },
+): JSX.Element {
+  const { t, href, rich } = useSite()
+  const format = useFormat()
+  const { runs, period: days } = numbers
   return (
     <section id="hero" aria-labelledby="hero-title" class="relative overflow-hidden">
       <div aria-hidden="true" class="site-grid pointer-events-none absolute inset-0" />
       <div class="site-glow relative">
-        <div class="mx-auto flex w-full max-w-3xl flex-col items-start gap-6 px-4 pb-12 pt-12 sm:items-center sm:px-6 sm:text-center lg:px-8 lg:pt-16">
-          <h1
-            id="hero-title"
-            class="text-4xl font-semibold tracking-tight text-balance sm:text-5xl"
-          >
-            {t.t(`HomeHero.title`)}
-          </h1>
-          <p class="text-lg text-muted text-pretty">{t.t(`HomeHero.lead`)}</p>
-          <div class="flex w-full flex-col gap-4 sm:w-auto sm:flex-row">
-            <Button href={href(CONTACT_PATH)} size="lg" data-e2e="home-contact">
-              {t.t(`SiteNav.contact`)}
-            </Button>
+        <div class="mx-auto grid w-full max-w-6xl items-start gap-12 px-4 pb-12 pt-12 sm:px-6 lg:grid-cols-12 lg:px-8 lg:pt-16">
+          <div class="flex flex-col items-start gap-6 lg:col-span-5">
+            <h1
+              id="hero-title"
+              class="text-4xl font-semibold tracking-tight text-balance sm:text-5xl"
+            >
+              {t.t(`Home.h1`)}
+            </h1>
+            <p class="text-lg text-muted text-pretty">{t.t(`Home.lead`)}</p>
+            <div class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap">
+              <Button
+                href={href(CONTACT_PATH)}
+                size="lg"
+                data-e2e="home-contact"
+                data-umami-event="contact"
+                data-umami-event-from="home-hero"
+              >
+                {t.t(`SiteNav.contact`)}
+              </Button>
+              {video && (
+                <Button
+                  href="#watch"
+                  variant="secondary"
+                  size="lg"
+                  data-e2e="home-watch"
+                  data-umami-event="demo-play"
+                >
+                  {t.t(`Home.watch`)}
+                </Button>
+              )}
+            </div>
+            <div class="flex flex-col gap-1">
+              <p class="text-sm text-muted text-pretty" data-e2e="home-person">
+                {rich(`Home.person`, {
+                  about: (text) => (
+                    <a href={href(`/about`)} class="font-medium text-primary underline">{text}</a>
+                  ),
+                })}
+              </p>
+              <DevelopersLink from="home-hero" />
+            </div>
+            {runs && days && (
+              <p class="text-sm text-muted text-pretty" data-e2e="home-proof">
+                {t.t(`Home.proof`, {
+                  count: runs.runs,
+                  projects: runs.projects,
+                  period: period(format, days.from, days.to, `medium`),
+                })} ·{" "}
+                <a href="#numbers" class="font-medium text-primary underline">
+                  {t.t(`Home.proofLink`)}
+                </a>
+              </p>
+            )}
+          </div>
+          <div class="min-w-0 lg:col-span-7">
+            {video ? <HeroVideo video={video} /> : (
+              <WindowFrame variant="plain">
+                <Shot
+                  name="dashboard"
+                  alt={t.t(`Home.shotAlt`, { site: SITE_NAME })}
+                  sizes="(min-width: 1152px) 620px, calc(100vw - 2rem)"
+                />
+              </WindowFrame>
+            )}
           </div>
         </div>
       </div>
@@ -103,114 +426,303 @@ function Hero(): JSX.Element {
   )
 }
 
-/**
- * The demo video in a plain frame: the native player only, so the page loads no script for it. It
- * loads nothing but the poster before a click, never starts by itself and works without
- * JavaScript. Its size is fixed, so nothing moves when the poster arrives. The captions are burned
- * into the picture; the transcript under it is the video's text for a reader who cannot watch it.
- */
-function DemoSlot(): JSX.Element {
-  const { t, language } = useSite()
+/** Four plain steps from a request to finished work, then the panel where each task is followed. */
+function HowItWorks(): JSX.Element {
+  const { t } = useSite()
   return (
-    <Band id="demo" labelledBy="demo-title" width="3xl" class="pt-0 lg:pt-0">
-      <div class="flex flex-col gap-3" data-e2e="home-demo-slot">
-        <h2 id="demo-title" class="text-center text-sm font-medium text-muted">
-          {t.t(`HomeDemo.title`)}
+    <Band id="how" labelledBy="how-title">
+      <div class="flex flex-col gap-8">
+        <h2 id="how-title" class="text-2xl font-semibold tracking-tight text-balance">
+          {t.t(`Home.howTitle`)}
         </h2>
-        <WindowFrame variant="plain">
-          <video
-            controls
-            preload="none"
-            playsInline
-            poster={DEMO_VIDEO.poster}
-            width={DEMO_VIDEO.width}
-            height={DEMO_VIDEO.height}
-            class="block h-auto w-full bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"
-            aria-label={t.t(`HomeDemo.label`, { seconds: DEMO_VIDEO.seconds })}
-            aria-describedby="demo-transcript"
-            data-e2e="home-demo-video"
-          >
-            <source src={DEMO_VIDEO.webm} type={`video/webm; codecs="vp9, opus"`} />
-            <source src={DEMO_VIDEO.mp4} type="video/mp4" />
-            <a href={DEMO_VIDEO.mp4}>{t.t(`HomeDemo.download`, { size: DEMO_VIDEO.mp4Size })}</a>
-          </video>
+        <Steps
+          orientation="horizontal"
+          items={STEPS.map((step) => ({ title: t.t(step.title), text: t.t(step.text) }))}
+        />
+        <WindowFrame variant="plain" caption={t.t(`Home.shotCaption`)}>
+          <Shot
+            name="dashboard"
+            alt={t.t(`Home.shotAlt`, { site: SITE_NAME })}
+            sizes="(min-width: 1152px) 1088px, calc(100vw - 2rem)"
+          />
         </WindowFrame>
-        <details class="text-sm text-muted" data-e2e="home-demo-transcript">
-          <summary class="mx-auto w-fit cursor-pointer rounded-sm py-3 sm:py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400">
-            {t.t(`HomeDemo.transcriptTitle`)}
-          </summary>
-          <div id="demo-transcript" class="flex flex-col gap-3 pt-2">
-            <p>{t.t(`HomeDemo.sound`)}</p>
-            {language === DEFAULT_LANGUAGE ? null : <p>{t.t(`HomeDemo.transcriptEnglish`)}</p>}
-            <ol lang="en" dir="ltr" class="flex list-decimal flex-col gap-2 ps-6 text-foreground">
-              {DEMO_VIDEO.transcript.map((line) => <li key={line} class="text-pretty">{line}</li>)}
-            </ol>
-            <p>{t.t(`HomeDemo.sampleData`)}</p>
-          </div>
-        </details>
       </div>
     </Band>
   )
 }
 
-/** The screenshots the home page shows (`static/shots/`), with their caption and alt text keys. */
-export const HOME_SHOTS = [
-  { name: `dashboard`, caption: `HomeShots.dashboard`, alt: `HomeShots.dashboardAlt` },
-  { name: `project`, caption: `HomeShots.project`, alt: `HomeShots.projectAlt` },
-  { name: `run`, caption: `HomeShots.run`, alt: `HomeShots.runAlt` },
-] as const
-
-/**
- * What the panel looks like: the dashboard wide, then one project's page and one run's page side
- * by side from 640 px, stacked on a phone. Each picture follows the page's theme, and opens in the
- * lightbox with JavaScript on; without it they stay plain pictures.
- */
-function ShotsBand(): JSX.Element {
+/** What keeps the agents in bounds: three cards, "It stops and asks" first. */
+function Safety(): JSX.Element {
   const { t } = useSite()
-  const [dashboard, ...rest] = HOME_SHOTS
-  const frame = (shot: (typeof HOME_SHOTS)[number], sizes: string) => (
-    <WindowFrame key={shot.name} variant="plain" caption={t.t(shot.caption)}>
-      <Shot name={shot.name} alt={t.t(shot.alt)} sizes={sizes} />
-    </WindowFrame>
-  )
   return (
-    <Band id="panel" labelledBy="shots-title" class="pt-0 lg:pt-0">
-      <div class="flex flex-col gap-8" data-e2e="home-shots">
-        <div class="flex max-w-3xl flex-col gap-3 sm:mx-auto sm:text-center">
-          <h2 id="shots-title" class="text-2xl font-semibold tracking-tight text-balance">
-            {t.t(`HomeShots.title`)}
-          </h2>
-          <p class="text-muted text-pretty">{t.t(`HomeShots.lead`)}</p>
-        </div>
-        {frame(dashboard, `(min-width: 1152px) 1088px, calc(100vw - 2rem)`)}
-        <div class="grid gap-8 sm:grid-cols-2">
-          {rest.map((shot) =>
-            frame(shot, `(min-width: 1152px) 528px, (min-width: 640px) 50vw, 100vw`)
-          )}
+    <Band id="safe" labelledBy="safe-title" tone="alt">
+      <div class="flex flex-col gap-8">
+        <h2 id="safe-title" class="text-2xl font-semibold tracking-tight text-balance">
+          {t.t(`Home.safeTitle`)}
+        </h2>
+        <div class="grid items-start gap-6 lg:grid-cols-3">
+          {SAFETY.map((card) => (
+            <FeatureCard key={card.id} id={card.id} title={t.t(card.title)} headingLevel={3}>
+              <p class="text-pretty">{t.t(card.text)}</p>
+            </FeatureCard>
+          ))}
         </div>
       </div>
-      <ShotViewer />
     </Band>
   )
 }
 
+type HomeNumbers = ReturnType<typeof homeNumbers>
+
+/** One figure: its value large, its label under it; the label comes first for a screen reader. */
+function Tile({ value, label, note }: { value: string; label: string; note?: string }) {
+  return (
+    <div class="flex flex-col-reverse gap-1">
+      <dt class="text-muted text-pretty">
+        {label}
+        {note && <span class="mt-1 block text-sm">{note}</span>}
+      </dt>
+      <dd class="text-3xl font-semibold tabular-nums tracking-tight">{value}</dd>
+    </div>
+  )
+}
+
 /**
- * The home page: what the product is, the way to the contact page, the place of
- * the demo video, screenshots of the panel, and the way to have Anton set the same workflow up
- * for a team. `/` in the default language and `/<language>` in every other (`routes/[lang]/index.tsx`).
+ * Anton's own use of the coordinator, dated: four figures and the runs that did not end in a merge,
+ * every value from `numbers.json`. Draws nothing when the file has no period or no figure.
  */
-export default define.page(function Home({ state }) {
-  const { t } = useSite()
-  const head: SitePageHead = {
-    ...homeHead(t),
-    jsonLd: homeJsonLd(t, state.webAppOrigin, state.language, state.contactLinks ?? []),
+function Numbers({ numbers }: { numbers: HomeNumbers }): JSX.Element | null {
+  const { t, language } = useSite()
+  const format = useFormat()
+  const { period: days, runs, merged, firstRound, costCents, outcomes } = numbers
+  const count = (value: number) => new Intl.NumberFormat(language).format(value)
+  if (!days || (!runs && merged === undefined && !firstRound && costCents === undefined)) {
+    return null
   }
   return (
-    <SiteFrame state={state} path="/" head={head}>
-      <Hero />
-      <DemoSlot />
-      <ShotsBand />
-      <TeamHandoff />
-    </SiteFrame>
+    <Band id="numbers" labelledBy="numbers-title">
+      <div class="flex flex-col gap-8">
+        <h2 id="numbers-title" class="text-2xl font-semibold tracking-tight text-balance">
+          {t.t(`Home.numbersTitle`, { period: period(format, days.from, days.to, `long`) })}
+        </h2>
+        <dl class="grid gap-6 sm:grid-cols-2 lg:grid-cols-4" data-e2e="home-numbers">
+          {runs && (
+            <Tile
+              value={count(runs.runs)}
+              label={t.t(`Home.numbersRuns`, { count: runs.runs, projects: runs.projects })}
+            />
+          )}
+          {merged !== undefined && (
+            <Tile value={count(merged)} label={t.t(`Home.numbersMerged`, { count: merged })} />
+          )}
+          {firstRound && (
+            <Tile
+              value={t.t(`Home.numbersFirstRoundValue`, firstRound)}
+              label={t.t(`Home.numbersFirstRound`)}
+            />
+          )}
+          {costCents !== undefined && (
+            <Tile
+              value={formatMoney(costCents, CURRENCY, language)}
+              label={t.t(`Home.numbersCost`)}
+              note={t.t(`Home.numbersCostNote`)}
+            />
+          )}
+        </dl>
+        {outcomes && (
+          <p class="max-w-3xl text-muted text-pretty" data-e2e="home-outcomes">
+            {t.t(`Home.numbersOutcomes`, outcomes)}
+          </p>
+        )}
+      </div>
+    </Band>
   )
-})
+}
+
+/** The person who answers for the result: two sentences, three past products, two reviews. */
+function WhoRunsIt(): JSX.Element {
+  const { t, language } = useSite()
+  return (
+    <Band id="who" labelledBy="who-title" tone="alt">
+      <div class="grid gap-8 lg:grid-cols-2">
+        <div class="flex flex-col gap-4">
+          <h2 id="who-title" class="text-2xl font-semibold tracking-tight text-balance">
+            {t.t(`Home.whoTitle`)}
+          </h2>
+          <p class="text-lg text-muted text-pretty">{t.t(`Home.whoLead`)}</p>
+        </div>
+        <div class="flex flex-col gap-8">
+          <ul role="list" class="flex flex-col gap-4" data-e2e="home-products">
+            {PRODUCTS.map((product) => (
+              <li key={product.name} class="flex flex-col gap-1">
+                <span class="font-semibold">{product.name}</span>
+                <span class="text-muted text-pretty">{t.t(product.text)}</span>
+              </li>
+            ))}
+          </ul>
+          <div class="flex flex-col gap-6" data-e2e="home-reviews">
+            {HOME_REVIEWS.map((review) => (
+              <figure key={review.client} class="flex flex-col gap-2 border-s-2 border-strong ps-4">
+                <blockquote lang="en" class="text-pretty">
+                  <p>
+                    {language === `en` ? `“${review.quote}”` : review.quote}
+                  </p>
+                </blockquote>
+                <figcaption class="text-sm text-muted">
+                  {t.t(`Home.review`, { client: review.client })}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Band>
+  )
+}
+
+/**
+ * The three offers as plan cards with no highlight, each asking about itself on the contact page,
+ * then the total cost, the free route and the way to the full comparison.
+ */
+function Offers(): JSX.Element {
+  const { t, href, rich, language } = useSite()
+  return (
+    <Band id="offers" labelledBy="offers-title">
+      <div class="flex flex-col gap-8">
+        <h2 id="offers-title" class="text-2xl font-semibold tracking-tight text-balance">
+          {t.t(`Home.offersTitle`)}
+        </h2>
+        <div class="grid gap-6 lg:grid-cols-3" data-e2e="home-offers">
+          {HOME_OFFERS.map((offer) => (
+            <PlanCard
+              key={offer.service}
+              subgrid
+              headingLevel={3}
+              planName={t.t(offer.name)}
+              price={t.t(offer.priceLine, { price: price(offer.amount, language) })}
+              priceNote={offer.service === `setup`
+                ? t.t(`Home.setupPilot`, { price: price(PILOT_AMOUNT, language) })
+                : undefined}
+              description={t.t(offer.text)}
+              action={{
+                href: href(contactPath(offer.service)),
+                children: t.t(`Home.ask`),
+                "aria-label": t.t(`Home.askAbout`, { offer: t.t(offer.name) }),
+                // A spread, since the props' type lists no `data-*` key; they pass through.
+                ...{
+                  "data-umami-event": `contact`,
+                  "data-umami-event-service": offer.service,
+                  "data-e2e": `home-offer-${offer.service}`,
+                },
+              }}
+            />
+          ))}
+        </div>
+        <div class="flex max-w-3xl flex-col gap-3 text-muted">
+          <p class="text-pretty">{t.t(`Home.totalCost`)}</p>
+          <p class="text-pretty">
+            {rich(`Home.freeRoute`, {
+              developers: (text) => (
+                <a
+                  href={href(`/developers`)}
+                  class="font-medium text-primary underline"
+                  data-umami-event="developers"
+                  data-umami-event-from="home-offers"
+                >
+                  {text}
+                </a>
+              ),
+            })}
+          </p>
+          <p>
+            <a
+              href={href(`/pricing`)}
+              class="inline-flex min-h-11 items-center rounded-control font-medium text-primary hover:underline"
+            >
+              {t.t(`Home.compare`)} <span aria-hidden="true" class="ms-1 rtl:-scale-x-100">→</span>
+            </a>
+          </p>
+        </div>
+      </div>
+    </Band>
+  )
+}
+
+/** Five questions a business reader asks before writing, as native disclosures. */
+function Questions(): JSX.Element {
+  const { t } = useSite()
+  return (
+    <Band id="faq" labelledBy="faq-title" tone="alt" width="3xl">
+      <div class="flex flex-col gap-8">
+        <h2 id="faq-title" class="text-2xl font-semibold tracking-tight text-balance">
+          {t.t(`Home.faqTitle`)}
+        </h2>
+        <FaqList
+          headingLevel={3}
+          items={faqItems(t).map(({ id, question, answerText }) => ({
+            id,
+            question,
+            answer: <p>{answerText}</p>,
+          }))}
+        />
+      </div>
+    </Band>
+  )
+}
+
+/** The accent band that closes the page: one heading, one line, "Write to me". */
+function Closing(): JSX.Element {
+  const { t, href } = useSite()
+  return (
+    <Band id="close" labelledBy="close-title" tone="accent" width="3xl">
+      <div class="flex flex-col items-center gap-4 text-center">
+        <h2 id="close-title" class="text-2xl font-semibold tracking-tight text-balance">
+          {t.t(`Home.closeTitle`)}
+        </h2>
+        <p class="text-muted text-pretty">{t.t(`Home.closeText`)}</p>
+        <Button
+          href={href(CONTACT_PATH)}
+          size="lg"
+          class="w-full sm:w-auto"
+          data-e2e="home-close-contact"
+          data-umami-event="contact"
+          data-umami-event-from="home-close"
+        >
+          {t.t(`SiteNav.contact`)}
+        </Button>
+        <DevelopersLink from="home-close" />
+      </div>
+    </Band>
+  )
+}
+
+/**
+ * The home page for business readers, with `video` in the hero when there is one: what is sold and
+ * by whom, how it works, what keeps it safe, Anton's own numbers from `numbers`, who runs it, the
+ * offers, the questions and the closing band. `/` in the default language and `/<language>` in
+ * every other (`routes/[lang]/index.tsx`).
+ */
+export function homePage(video: HomeVideo | undefined, numbers: WebsiteNumbers = websiteNumbers) {
+  const shown = homeNumbers(numbers)
+  return define.page(function Home({ state }) {
+    const { t } = useSite()
+    const head: SitePageHead = {
+      ...homeHead(t),
+      jsonLd: homeJsonLd(t, state.webAppOrigin, state.language, state.contactLinks ?? [], video),
+    }
+    return (
+      <SiteFrame state={state} path="/" head={head}>
+        <Hero video={video} numbers={shown} />
+        <HowItWorks />
+        <Safety />
+        <Numbers numbers={shown} />
+        <WhoRunsIt />
+        <Offers />
+        <Questions />
+        <Closing />
+      </SiteFrame>
+    )
+  })
+}
+
+export default homePage(DEMO_VIDEO)

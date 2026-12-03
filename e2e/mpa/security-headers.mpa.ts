@@ -50,7 +50,7 @@ test("a visitor opens the website without a refusal under the content security p
   await page.goto("/")
   expect((await stylesheet).status()).toBe(200)
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Every headless Claude Code run, live in one panel",
+    "AI agents build your software. I run them for you.",
   )
   expect(await page.evaluate(() => document.styleSheets.length)).toBeGreaterThan(0)
   await page.goto("/ar")

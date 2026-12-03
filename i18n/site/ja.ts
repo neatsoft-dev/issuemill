@@ -19,32 +19,6 @@ export default {
   "ErrorPage.report":
     "このサイト内のリンクからここに来た場合は、<contact>お知らせください</contact>。",
   "ErrorPage.retry": "もう一度試す",
-  "Home.title": "Ringmaster：ヘッドレス Claude Code 実行のライブパネル",
-  "Home.description":
-    "Ringmaster は、GitHub の Issue に取り組むヘッドレス Claude Code の実行をリアルタイムで表示します。所有者だけがサインインする専用パネルです。",
-  "HomeHero.title": "ヘッドレス Claude Code のすべての実行を、ひとつのパネルでライブに",
-  "HomeHero.lead":
-    "Ringmaster は、GitHub の Issue に自動で取り組む Claude Code の実行を見守り、それぞれを進行中のまま表示します。所有者だけがサインインする専用パネルです。",
-  "HomeDemo.title": "デモ動画",
-  "HomeDemo.label":
-    "Ringmaster のパネルを紹介する {seconds} 秒の動画（音楽あり、ナレーションなし）",
-  "HomeDemo.download": "動画をダウンロード（MP4、{size}）",
-  "HomeDemo.transcriptTitle": "動画の内容",
-  "HomeDemo.sound": "動画には音楽が流れます。ナレーションはありません。",
-  "HomeDemo.transcriptEnglish": "動画と字幕は英語のため、この説明も英語です。",
-  "HomeDemo.sampleData": "動画に出てくるプロジェクト、実行、数値はすべて架空のものです。",
-  "HomeShots.title": "パネルの中身",
-  "HomeShots.lead":
-    "所有者がサインイン後に見る画面です。ここでは 5 つの公開プロジェクトのサンプル実行を表示しています。",
-  "HomeShots.dashboard": "ダッシュボード",
-  "HomeShots.dashboardAlt":
-    "Ringmaster のダッシュボード。その日の上限に対する今日の支出、直近 7 日と 30 日の主要な数値、最新の実行の一覧（それぞれ Issue、プロジェクト、ステータス、費用付き）が表示されています。",
-  "HomeShots.project": "プロジェクト",
-  "HomeShots.projectAlt":
-    "Ringmaster の pursekin プロジェクトのページ。主要な数値と、完了・保留・ブロック・失敗を含む直近 5 件の実行が費用とともに表示されています。",
-  "HomeShots.run": "1 件の実行",
-  "HomeShots.runAlt":
-    "Ringmaster で完了した実行のページ。取り組んだ Issue、「完了」のステータス、変更内容の要約、作成したプルリクエストが表示されています。",
   "TeamHandoff.title": "チームでもこの働き方を取り入れませんか？",
   "TeamHandoff.text":
     "Antonです。私は毎日この方法で仕事をしています。AIエージェントは明文化されたルールに従い、レビュアーがマージ前にすべての変更を確認し、費用はあなたが決めた予算内に収まります。同じワークフローを、あなたのチームのリポジトリに導入します。",
@@ -494,6 +468,103 @@ export default {
   "SiteFooter.about": "自己紹介",
   "SiteFooter.install": "インストール",
   "NewsletterForm.submitClosed": "公開されたらメールを受け取る",
+  // Home page for business readers
+  "Home.title": "AI エージェントが開発し、運用は私が担当 | {site}",
+  "Home.description":
+    "作りたいもの、自動化したいことを教えてください。AI エージェントが私のルールのもとでコードを書き、確認し、公開します。導入 {setup}、運用は月 {managed} から。",
+  "Home.h1": "AI エージェントがソフトウェアを作り、私が運用を引き受けます。",
+  "Home.lead":
+    "会社で作りたいもの、自動化したいことを教えてください。AI エージェントがお客様の決めた範囲内でコードを書いて確認し、結果には私が責任を持ちます。",
+  "Home.watch": "仕組みを動画で見る",
+  "Home.person": "<about>Anton Shubin</about>、シニアエンジニア · NeatSoft PTE LTD（シンガポール）",
+  "Home.developers": "開発担当の方向けの技術情報",
+  "Home.videoLabel": "{site} の動作を紹介する {seconds} 秒の動画（音楽あり、ナレーションなし）",
+  "Home.videoDownload": "動画をダウンロード（MP4、{size}）",
+  "Home.howTitle": "仕組み",
+  "Home.step1Title": "必要なことを伝えてください。",
+  "Home.step1Text":
+    "メールや通話で、普段の言葉で大丈夫です。私が小さくわかりやすいタスクに分けます。",
+  "Home.step2Title": "AI エージェントが各タスクをこなします。",
+  "Home.step2Text":
+    "Anthropic の AI コーディングアシスタント Claude Code を使い、お客様自身のサーバーでコードを書きます。",
+  "Home.step3Title": "別のエージェントが作業を確認します。",
+  "Home.step3Text":
+    "すべての変更を文書化されたルールに照らしてレビューし、自動テストに通らないものは取り込みません。",
+  "Home.step4Title": "完成した作業を公開し、私が報告します。",
+  "Home.step4Text":
+    "毎週、何が変わったかをわかりやすくまとめてお送りします。人の判断が必要なことは止まり、判断を待ちます。",
+  "Home.shotCaption": "すべてのタスクをリアルタイムで追えるパネル。",
+  "Home.shotAlt":
+    "{site} のパネル。1 日の上限に対する今日の支出、直近 7 日と 30 日の主要な数値、最新のタスクの一覧（それぞれプロジェクト、ステータス、費用付き）が表示されています。",
+  "Home.safeTitle": "安全を守る仕組み",
+  "Home.safe1Title": "止まって質問します。",
+  "Home.safe1Text":
+    "判断が必要なタスクでは、エージェントは推測せずに質問します。決めるのは人です。",
+  "Home.safe2Title": "1 日の上限で費用を抑えます。",
+  "Home.safe2Text":
+    "エージェントが 1 日に使える量はお客様が決めます。上限に達したら翌日まで待ちます。",
+  "Home.safe3Title": "コードはお客様のものです。",
+  "Home.safe3Text":
+    "コードはお客様自身の GitHub アカウントにあり、ソフトウェアはお客様のサーバーで動きます。Claude のログイン情報がサーバーの外に出ることはありません。",
+  "Home.proof": { "other": "{projects} 件のプロジェクトで {count} 回の実行（{period}）" },
+  "Home.proofLink": "数え方",
+  "Home.numbersTitle": "私自身の利用実績（{period}）",
+  "Home.numbersRuns": { "other": "実行回数（{projects} 件の自分のプロジェクト）" },
+  "Home.numbersMerged": { "other": "マージされたプルリクエスト" },
+  "Home.numbersFirstRoundValue": "{reviewed} 件中 {passes} 件",
+  "Home.numbersFirstRound": "初回のレビューで合格",
+  "Home.numbersCost": "マージされたプルリクエスト 1 件あたりの費用の中央値（API 料金換算）",
+  "Home.numbersCostNote": "実際の支払いはサブスクリプションです。",
+  "Home.numbersOutcomes":
+    "止まって私に質問した実行：{waiting} 回。実行の外にある原因でブロックされた実行：{blocked} 回。失敗した実行：{failed} 回。",
+  "Home.whoTitle": "運用する人",
+  "Home.whoLead":
+    "Anton Shubin です。シニアのフルスタックエンジニアで、テックリードを務めています。コードがどう書かれたものでも、結果には私が責任を持ちます。",
+  "Home.foodrazor": "テックリード。10 か国で使われる飲食店向け請求書サービス。2023 年に買収。",
+  "Home.corecircle": "テックリード。20 万人以上が使うフィットネス SNS。2025 年に買収。",
+  "Home.smartlite":
+    "単独で開発。シンガポールの Gardens by the Bay にある約 200 本の街灯をリアルタイムで制御。",
+  "Home.review": "Upwork のレビュー、{client}",
+  "Home.offersTitle": "ご依頼の方法",
+  "Home.setupName": "お客様のサーバーへの導入",
+  "Home.setupPrice": "{price}（1 回のみ）",
+  "Home.setupPilot": "先着 5 社は {price}",
+  "Home.setupText":
+    "お客様のサーバーにインストールし、最大 5 つのプロジェクトをつなぎ、ルールを設定して、最初の 1 週間を一緒に確認します。",
+  "Home.managedName": "運用をお任せ",
+  "Home.managedPrice": "月 {price} から",
+  "Home.managedText":
+    "安定して動かし続け、エージェントの質問に答え、毎週変更点をお伝えします。月単位でいつでも解約できます。",
+  "Home.teamName": "チーム向け AI ワークフロー",
+  "Home.teamPrice": "{price} から",
+  "Home.teamText":
+    "自社に開発者がいるチーム向け：ルール、レビュー、研修。まずは無料の通話から始めます。",
+  "Home.ask": "このプランについて相談する",
+  "Home.askAbout": "このプランについて相談する：{offer}",
+  "Home.totalCost":
+    "私の料金のほか、Claude のサブスクリプション代を Anthropic に、サーバー代をホスティング会社にお支払いいただきます。AI の利用分を私が再販することはありません。",
+  "Home.freeRoute":
+    "開発者がいて、ご自身で運用したいですか？<developers>ソースコードの公開後は、すべての機能を無料で使えます。</developers>",
+  "Home.compare": "プランを詳しく比較する",
+  "Home.faqTitle": "よくある質問",
+  "Home.faq1Question": "技術の知識は必要ですか？",
+  "Home.faq1Answer":
+    "いいえ。必要なことを普段の言葉で伝えていただければ、私がタスクに分け、変わったことをお伝えします。",
+  "Home.faq2Question": "Anthropic には何を支払いますか？",
+  "Home.faq2Answer":
+    "Claude のサブスクリプションを、お客様から直接お支払いいただきます。エージェントはその範囲内で動き、私の料金に AI の利用分が含まれることはありません。",
+  "Home.faq3Question": "コードは誰のものですか？",
+  "Home.faq3Answer":
+    "お客様のものです。コードはお客様自身の GitHub アカウントに書き込まれ、そこに残ります。",
+  "Home.faq4Question": "やめたらどうなりますか？",
+  "Home.faq4Answer":
+    "すべてそのまま動き続け、お客様のものとして残ります。コードも、サーバーも、無料で動かせるソフトウェアもです。",
+  "Home.faq5Question": "お一人で対応されていますよね。連絡が取れなくなったら？",
+  "Home.faq5Answer":
+    "エージェントは推測せずに止まって待ち、1 日の上限を超えて動くことはありません。コードとサーバーはお客様のものなので、別のエンジニアが引き継げます。",
+  "Home.closeTitle": "作りたいものを教えてください",
+  "Home.closeText":
+    "すべてのメッセージを私自身が読み、お返事します。合わない場合は、その理由をお伝えします。",
   // Contact page
   "ContactPage.title": "ご相談内容をお聞かせください",
   "ContactPage.description":

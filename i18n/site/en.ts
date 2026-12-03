@@ -16,32 +16,6 @@ export default {
   "ErrorPage.home": "Back to the home page",
   "ErrorPage.report": "If a link on this site sent you here, <contact>tell me</contact>.",
   "ErrorPage.retry": "Try again",
-  "Home.title": "Ringmaster: live panel for headless Claude Code runs",
-  "Home.description":
-    "Ringmaster shows the headless Claude Code runs that work through GitHub issues as they happen. A private panel: only its owner signs in.",
-  "HomeHero.title": "Every headless Claude Code run, live in one panel",
-  "HomeHero.lead":
-    "Ringmaster watches the Claude Code runs that work through GitHub issues on their own, and shows each one as it happens. It is a private panel: only its owner signs in.",
-  "HomeDemo.title": "Demo video",
-  "HomeDemo.label": "Ringmaster's panel, a video of {seconds} seconds with music and no speech",
-  "HomeDemo.download": "Download the video (MP4, {size})",
-  "HomeDemo.transcriptTitle": "What the video shows",
-  "HomeDemo.sound": "Music plays under the video. There is no speech.",
-  "HomeDemo.transcriptEnglish":
-    "The video and its captions are in English, so this description is too.",
-  "HomeDemo.sampleData": "Every project, run and number in the video is made up.",
-  "HomeShots.title": "Inside the panel",
-  "HomeShots.lead":
-    "What its owner sees after signing in, here with sample runs on five public projects.",
-  "HomeShots.dashboard": "The dashboard",
-  "HomeShots.dashboardAlt":
-    "The Ringmaster dashboard: today's spend against the day's limit, key figures for the last 7 and 30 days, and the latest lead runs, each with its issue, project, status and cost.",
-  "HomeShots.project": "One project",
-  "HomeShots.projectAlt":
-    "The page of the pursekin project in Ringmaster: its key figures and its five latest runs, done, parked, blocked and failed, with their cost.",
-  "HomeShots.run": "One run",
-  "HomeShots.runAlt":
-    "The page of one finished run in Ringmaster: the issue it worked on, its Done status, a summary of what it changed, and the pull request it opened.",
   "TeamHandoff.title": "Want your team to work this way?",
   "TeamHandoff.text":
     "I'm Anton, and this is how I work every day: AI agents follow written rules, a reviewer checks every change before it merges, and spending stays within a budget you set. I set up the same workflow on your team's repositories.",
@@ -475,6 +449,106 @@ export default {
   "SiteFooter.about": "About me",
   "SiteFooter.install": "Install",
   "NewsletterForm.submitClosed": "Email me when it opens",
+  // Home page for business readers
+  "Home.title": "AI agents build your software, run for you | {site}",
+  "Home.description":
+    "Tell me what your company needs built or automated. AI agents write, check and ship it under my rules. Setup {setup}; run for you from {managed} a month.",
+  "Home.h1": "AI agents build your software. I run them for you.",
+  "Home.lead":
+    "Tell me what your company needs built or automated. AI agents write and check the code within the limits you set, and I answer for the result.",
+  "Home.watch": "Watch how it works",
+  "Home.person": "<about>Anton Shubin</about>, senior engineer · NeatSoft PTE LTD, Singapore",
+  "Home.developers": "Technical details for your developer",
+  "Home.videoLabel": "{site} at work, a video of {seconds} seconds with music and no speech",
+  "Home.videoDownload": "Download the video (MP4, {size})",
+  "Home.howTitle": "How it works",
+  "Home.step1Title": "You tell me what you need.",
+  "Home.step1Text": "In plain words, by email or on a call. I turn it into small, clear tasks.",
+  "Home.step2Title": "An AI agent does each task.",
+  "Home.step2Text":
+    "It writes the code on your own server, using Claude Code, an AI coding assistant made by Anthropic.",
+  "Home.step3Title": "A second agent checks the work.",
+  "Home.step3Text":
+    "It reviews every change against written rules, and automated tests must pass before anything goes in.",
+  "Home.step4Title": "Finished work goes live, and I report.",
+  "Home.step4Text":
+    "Each week you get a plain summary of what changed. Anything that needs a human decision stops and waits for one.",
+  "Home.shotCaption": "The panel where every task is followed, live.",
+  "Home.shotAlt":
+    "The {site} panel: today's spend against the daily limit, key figures for the last 7 and 30 days, and the latest tasks, each with its project, status and cost.",
+  "Home.safeTitle": "What keeps it safe",
+  "Home.safe1Title": "It stops and asks.",
+  "Home.safe1Text":
+    "When a task needs a decision, the agent stops and asks instead of guessing. A person decides.",
+  "Home.safe2Title": "A daily limit caps the spend.",
+  "Home.safe2Text":
+    "You set how much the agents may use each day. When it is reached, they wait for tomorrow.",
+  "Home.safe3Title": "Your code stays yours.",
+  "Home.safe3Text":
+    "It lives in your own GitHub account, the software runs on your server, and your Claude login never leaves it.",
+  "Home.proof": {
+    "one": "{count} run on {projects} projects, {period}",
+    "other": "{count} runs on {projects} projects, {period}",
+  },
+  "Home.proofLink": "How I counted",
+  "Home.numbersTitle": "My own use, {period}",
+  "Home.numbersRuns": {
+    "one": "run across {projects} of my projects",
+    "other": "runs across {projects} of my projects",
+  },
+  "Home.numbersMerged": { "one": "pull request merged", "other": "pull requests merged" },
+  "Home.numbersFirstRoundValue": "{passes} of {reviewed}",
+  "Home.numbersFirstRound": "passed review the first time",
+  "Home.numbersCost": "median cost of a merged pull request, at API prices",
+  "Home.numbersCostNote": "I paid subscriptions instead.",
+  "Home.numbersOutcomes":
+    "Stopped to ask me: {waiting}. Blocked by something outside the run: {blocked}. Failed: {failed}.",
+  "Home.whoTitle": "Who runs it",
+  "Home.whoLead":
+    "I'm Anton Shubin, a senior full-stack engineer and tech lead. However the code was written, I answer for the result.",
+  "Home.foodrazor": "Tech lead. Restaurant invoicing used in 10 countries; acquired in 2023.",
+  "Home.corecircle": "Tech lead. A fitness social network with 200K+ users; acquired in 2025.",
+  "Home.smartlite":
+    "Built alone. Real-time control of about 200 lamp poles at Gardens by the Bay, Singapore.",
+  "Home.review": "Upwork review, {client}",
+  "Home.offersTitle": "Ways to work with me",
+  "Home.setupName": "Setup on your server",
+  "Home.setupPrice": "{price} once",
+  "Home.setupPilot": "{price} for the first five customers",
+  "Home.setupText":
+    "I install it on your server, connect up to five projects, set the rules and read the first week with you.",
+  "Home.managedName": "I run it for you",
+  "Home.managedPrice": "From {price} a month",
+  "Home.managedText":
+    "I keep it working, answer what the agents ask and tell you each week what changed. Cancel any month.",
+  "Home.teamName": "AI workflow for your team",
+  "Home.teamPrice": "From {price}",
+  "Home.teamText":
+    "For a team with its own developers: rules, review and training. Starts with a free call.",
+  "Home.ask": "Ask about this",
+  "Home.askAbout": "Ask about this: {offer}",
+  "Home.totalCost":
+    "Besides my price, you pay Anthropic for a Claude subscription and your host for a server. I never resell AI usage.",
+  "Home.freeRoute":
+    "Have a developer and want to run it yourself? <developers>It will be free, every feature, once the source opens.</developers>",
+  "Home.compare": "Compare the offers in detail",
+  "Home.faqTitle": "Questions",
+  "Home.faq1Question": "Do I need to be technical?",
+  "Home.faq1Answer":
+    "No. You tell me what you need in plain words, and I turn it into tasks and tell you what changed.",
+  "Home.faq2Question": "What do I pay Anthropic?",
+  "Home.faq2Answer":
+    "A Claude subscription, paid by you directly. The agents work within its limits; my price never includes AI usage.",
+  "Home.faq3Question": "Who owns the code?",
+  "Home.faq3Answer": "You do. It is written into your own GitHub account and stays there.",
+  "Home.faq4Question": "What happens if I stop?",
+  "Home.faq4Answer":
+    "Everything keeps running and stays yours: the code, the server and the software, which is free to run.",
+  "Home.faq5Question": "You are one person. What if you are unavailable?",
+  "Home.faq5Answer":
+    "The agents stop and wait instead of guessing, and nothing runs past your daily limit. Your code and server stay yours, so another engineer can take over.",
+  "Home.closeTitle": "Tell me what you need built",
+  "Home.closeText": "I read and answer every message myself. If it isn't a fit, I'll tell you why.",
   // Contact page
   "ContactPage.title": "Tell me what you need",
   "ContactPage.description":

@@ -12,15 +12,15 @@ import zhCn from "../../i18n/site/zh-CN.ts"
 
 /** The home page in each language: its address, its direction and its heading from the catalog. */
 const PAGES = [
-  { language: `en`, path: `/`, dir: `ltr`, heading: en[`HomeHero.title`] },
-  { language: `ru`, path: `/ru`, dir: `ltr`, heading: ru[`HomeHero.title`] },
-  { language: `es`, path: `/es`, dir: `ltr`, heading: es[`HomeHero.title`] },
-  { language: `de`, path: `/de`, dir: `ltr`, heading: de[`HomeHero.title`] },
-  { language: `pt-BR`, path: `/pt-BR`, dir: `ltr`, heading: ptBr[`HomeHero.title`] },
-  { language: `ar`, path: `/ar`, dir: `rtl`, heading: ar[`HomeHero.title`] },
-  { language: `fr`, path: `/fr`, dir: `ltr`, heading: fr[`HomeHero.title`] },
-  { language: `ja`, path: `/ja`, dir: `ltr`, heading: ja[`HomeHero.title`] },
-  { language: `zh-CN`, path: `/zh-CN`, dir: `ltr`, heading: zhCn[`HomeHero.title`] },
+  { language: `en`, path: `/`, dir: `ltr`, heading: en[`Home.h1`] },
+  { language: `ru`, path: `/ru`, dir: `ltr`, heading: ru[`Home.h1`] },
+  { language: `es`, path: `/es`, dir: `ltr`, heading: es[`Home.h1`] },
+  { language: `de`, path: `/de`, dir: `ltr`, heading: de[`Home.h1`] },
+  { language: `pt-BR`, path: `/pt-BR`, dir: `ltr`, heading: ptBr[`Home.h1`] },
+  { language: `ar`, path: `/ar`, dir: `rtl`, heading: ar[`Home.h1`] },
+  { language: `fr`, path: `/fr`, dir: `ltr`, heading: fr[`Home.h1`] },
+  { language: `ja`, path: `/ja`, dir: `ltr`, heading: ja[`Home.h1`] },
+  { language: `zh-CN`, path: `/zh-CN`, dir: `ltr`, heading: zhCn[`Home.h1`] },
 ] as const
 
 test.describe(`the website in every language, without JavaScript`, () => {
@@ -48,7 +48,7 @@ test.describe(`the website in every language, without JavaScript`, () => {
     await page.locator(`[data-e2e=site-languages] a[hreflang=de]`).click()
 
     await expect(page).toHaveURL(/\/de$/)
-    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(de[`HomeHero.title`])
+    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(de[`Home.h1`])
   })
 
   test(`the header's language menu opens the same page in another language`, async ({ page }) => {
@@ -58,7 +58,7 @@ test.describe(`the website in every language, without JavaScript`, () => {
     await menu.locator(`a[hreflang=zh-CN]`).click()
 
     await expect(page).toHaveURL(/\/zh-CN$/)
-    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(zhCn[`HomeHero.title`])
+    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(zhCn[`Home.h1`])
   })
 
   test(`/en answers 301 to /, and /xx answers 404`, async ({ request }) => {

@@ -3,7 +3,7 @@ import { describe, it } from "@std/testing/bdd"
 import { App } from "@spy4x/preact-server"
 import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
-import Home, { HOME_HEAD, HOME_SHOTS } from "./routes/index.tsx"
+import Home, { HOME_HEAD, HOME_OFFERS, homePage } from "./routes/index.tsx"
 import { DARK_MEDIA, SHOT_WIDTHS, shotSrcset } from "./components/shot.tsx"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
 import Features from "./routes/[[lang]]/features.tsx"
@@ -25,6 +25,7 @@ import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { handler as videoSitemap } from "./routes/video-sitemap.xml.ts"
 import { handler as video } from "./routes/video/[file].ts"
 import { DEMO_VIDEO } from "./demo-video.ts"
+import type { WebsiteNumbers } from "./numbers.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
 import { ogImageAlt, type OgImageKey } from "./og-images.ts"
@@ -53,7 +54,12 @@ const neverCalled = () => Promise.reject(new Error("the website called the API")
 const view = (component: unknown) => component as Parameters<App<State>["appWrapper"]>[0]
 
 /** The website's pages behind its middleware and its `_app` document, as in production. */
-function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = false) {
+function siteWith(
+  siteConfig: MpaConfig = config,
+  newsletter = false,
+  blog = false,
+  home: unknown = Home,
+) {
   return new App<State>()
     .use(pageMiddleware(siteConfig, neverCalled, () => newsletter))
     .use((ctx) => {
@@ -67,7 +73,7 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
     .get("/sitemap.xml", sitemap.GET!)
     .get("/video-sitemap.xml", videoSitemap.GET!)
     .get("/video/:file", video.GET!)
-    .route("/", { component: view(Home) })
+    .route("/", { component: view(home) })
     .route("/pricing", { component: view(Pricing) })
     .route("/:lang/pricing", { component: view(Pricing) })
     .route("/features", { component: view(Features) })
@@ -88,10 +94,24 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
     .get("/contact", contact.GET!)
     .get("/:lang/contact", contact.GET!)
     // Last: a language's home page would answer every one-segment address above it.
-    .route("/:lang", { component: view(Home) })
+    .route("/:lang", { component: view(home) })
     .handler()
 }
 const handler = siteWith()
+/** The same website before a demo video exists. */
+const withoutVideo = siteWith(config, false, false, homePage(undefined))
+/** Numbers unlike the real file's, each distinct, so a value typed into the page cannot pass. */
+const OTHER_NUMBERS: WebsiteNumbers = {
+  period: { from: `2026-03-02`, to: `2026-03-29`, days: 28 },
+  projects: 7,
+  runs: { total: 2345, done: 1111, parked: 1222, waiting: 33, blocked: 44, failed: 55 },
+  mergedPrs: { total: 666, reviewed: 655, firstRoundPasses: 321 },
+  costPerMergedPr: { medianCents: 789, p90Cents: 998 },
+}
+const withOtherNumbers = siteWith(config, false, false, homePage(DEMO_VIDEO, OTHER_NUMBERS))
+const withoutNumbers = siteWith(config, false, false, homePage(DEMO_VIDEO, {}))
+const { period: _, ...undated } = OTHER_NUMBERS
+const withoutPeriod = siteWith(config, false, false, homePage(DEMO_VIDEO, undated))
 /** The same website with mail subscriptions on. */
 const withNewsletter = siteWith(config, true)
 /** The same website with a live blog post, so the header links the blog. */
@@ -147,13 +167,19 @@ function jsonLdGraph(html: string): Record<string, unknown>[] {
 }
 
 describe("the public website", () => {
-  it("answers the home page with what Ringmaster is, the way to the contact page and its head tags, and no sign-in or source link", async () => {
+  it("answers the home page with one headline, Write to me to the contact page, the quiet link for developers and its head tags, and no sign-in or source link", async () => {
     const { status, html } = await page("/")
+    const hero = html.slice(html.indexOf(`id="hero"`), html.indexOf(`id="how"`))
 
     expect(status).toBe(200)
-    expect(headingOne(html)).toBe("Every headless Claude Code run, live in one panel")
-    // The header and the hero each have one; the footer's says "Write to me" too.
-    expect(linksNamed(html, "Write to me").map(hrefOf)).toEqual(Array(3).fill(`/contact`))
+    expect(html.match(/<h1\b/g)).toHaveLength(1)
+    expect(headingOne(html)).toBe("AI agents build your software. I run them for you.")
+    expect(hrefOf(linkNamed(hero, "Write to me"))).toBe(`/contact`)
+    expect(hrefOf(linkNamed(hero, "Technical details for your developer →"))).toBe(`/developers`)
+    expect(hrefOf(linkNamed(hero, "Anton Shubin"))).toBe(`/about`)
+    // The header, the hero, the closing band and the footer each have one.
+    expect(linksNamed(html, "Write to me").map(hrefOf)).toEqual(Array(4).fill(`/contact`))
+    expect(html).not.toContain(`sign-in`)
     expect(html).not.toContain(`${spa}/sign-in`)
     expect(html).not.toMatch(/>\s*Sign in\s*</)
     expect(html).not.toContain(REPOSITORY_URL)
@@ -163,12 +189,16 @@ describe("the public website", () => {
     expect(html.match(/<title>/g)).toHaveLength(1)
   })
 
-  it("plays the demo video from its poster only on a press, at a fixed size, named by its length and described by its transcript", async () => {
+  it("plays the demo video in the hero from its poster only on a press, at a fixed size, named by its length, with Watch how it works jumping to it", async () => {
     const { html } = await page("/")
-    const video = element(html, "video")!
+    const hero = html.slice(html.indexOf(`id="hero"`), html.indexOf(`id="how"`))
+    const video = element(hero, "video")!
     const open = video.match(/<video\b[^>]*>/)![0]
+    const watch = linksNamed(hero, "Watch how it works")
 
-    expect(html).toContain(`data-e2e="home-demo-slot"`)
+    expect(watch.map(hrefOf)).toEqual([`#watch`])
+    expect(watch[0]).toContain(`data-umami-event="demo-play"`)
+    expect(open).toContain(`id="watch"`)
     expect(html.match(/<video\b/g)).toHaveLength(1)
     expect(open).toContain(`preload="none"`)
     expect(open).not.toContain(`autoplay`)
@@ -176,9 +206,8 @@ describe("the public website", () => {
     expect(open).toContain(`poster="${DEMO_VIDEO.poster}"`)
     expect(open).toContain(`width="1280" height="800"`)
     expect(open).toContain(
-      `aria-label="Ringmaster's panel, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
+      `aria-label="Ringmaster at work, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
     )
-    expect(open).toContain(`aria-describedby="demo-transcript"`)
     expect(video).toContain(
       `<source src="${DEMO_VIDEO.webm}?__v=dev" type="video/webm; codecs=&quot;vp9, opus&quot;"`,
     )
@@ -186,25 +215,18 @@ describe("the public website", () => {
     expect(hrefOf(linkNamed(video, `Download the video (MP4, ${DEMO_VIDEO.mp4Size})`))).toBe(
       DEMO_VIDEO.mp4,
     )
-    const start = html.indexOf(`id="demo-transcript"`)
-    const transcript = html.slice(start, html.indexOf(`</details>`, start))
-    expect(DEMO_VIDEO.transcript.length).toBeGreaterThan(3)
-    for (const line of DEMO_VIDEO.transcript) {
-      expect(transcript).toContain(line.replaceAll(`"`, `&quot;`))
-    }
-    expect(transcript).toContain("Music plays under the video. There is no speech.")
-    // The band's heading is its one name: no caption repeats it to a screen reader.
-    expect(html.match(/Demo video/g)).toHaveLength(1)
-    expect(html).toContain(`<h2 id="demo-title"`)
   })
 
-  it("says on every other language's home page that the video and its transcript are in English", async () => {
-    expect((await page("/")).html).not.toContain(
-      siteTranslator(`en`).t(`HomeDemo.transcriptEnglish`),
-    )
-    const { html } = await page(localePath(`de`, "/"))
-    expect(html).toContain(siteTranslator(`de`).t(`HomeDemo.transcriptEnglish`))
-    expect(html).toMatch(/<ol lang="en" dir="ltr"/)
+  it("draws no Watch link, no player and no VideoObject while there is no video, and shows the dashboard in the hero instead", async () => {
+    const { html } = await page("/", withoutVideo)
+    const hero = html.slice(html.indexOf(`id="hero"`), html.indexOf(`id="how"`))
+
+    expect(linksNamed(html, "Watch how it works")).toEqual([])
+    expect(html).not.toContain(`href="#watch"`)
+    expect(html).not.toMatch(/<video\b/)
+    expect(jsonLdGraph(html).map((entity) => entity["@type"])).not.toContain("VideoObject")
+    expect(hero).toContain(`/shots/dashboard-light-1280.webp`)
+    expect(hrefOf(linkNamed(hero, "Write to me"))).toBe(`/contact`)
   })
 
   it("describes the demo video in the home page's structured data, with its files, length and transcript", async () => {
@@ -213,7 +235,7 @@ describe("the public website", () => {
 
     expect(video).toMatchObject({
       "@id": `${site}/#video`,
-      name: siteTranslator(`en`).t(`HomeHero.title`),
+      name: siteTranslator(`en`).t(`Home.h1`),
       thumbnailUrl: `${site}${DEMO_VIDEO.poster}`,
       contentUrl: `${site}${DEMO_VIDEO.mp4}`,
       uploadDate: DEMO_VIDEO.uploadDate,
@@ -231,7 +253,7 @@ describe("the public website", () => {
     expect(xml).toContain(`<video:thumbnail_loc>${site}${DEMO_VIDEO.poster}</video:thumbnail_loc>`)
     expect(xml).toContain(`<video:content_loc>${site}${DEMO_VIDEO.mp4}</video:content_loc>`)
     expect(xml).toContain(
-      `<video:title>Every headless Claude Code run, live in one panel</video:title>`,
+      `<video:title>AI agents build your software. I run them for you.</video:title>`,
     )
     expect(xml).toContain(`<video:duration>${DEMO_VIDEO.seconds}</video:duration>`)
     expect(xml).toContain(
@@ -255,32 +277,28 @@ describe("the public website", () => {
     }
   })
 
-  it("shows the dashboard, a project and a run after the demo, each described and in the page's theme", async () => {
+  it("follows the four steps of How it works with the dashboard, described, captioned and in the page's theme", async () => {
     for (const language of [`en`, `ru`] as const) {
       const { html } = await page(localePath(language, "/"))
       const t = siteTranslator(language)
       // Without the cache-busting version the server adds to every static file's address.
-      const band = html.slice(html.indexOf(`id="shots-title"`), html.indexOf(`id="team-title"`))
+      const band = html.slice(html.indexOf(`id="how"`), html.indexOf(`id="safe"`))
         .replaceAll(/\?__v=[^\s"]+/g, ``)
       const pictures = [...band.matchAll(/<picture>[\s\S]*?<\/picture>/g)].map((match) => match[0])
+      const alt = t.t(`Home.shotAlt`, { site: SITE_NAME })
 
-      expect(html.indexOf(`data-e2e="home-demo-slot"`)).toBeLessThan(
-        html.indexOf(`id="shots-title"`),
+      expect(band.match(/<h3\b/g), language).toHaveLength(4)
+      expect(pictures, language).toHaveLength(1)
+      const img = pictures[0].match(/<img\b[^>]*>/)![0]
+      expect(img).toContain(`alt="${alt.replaceAll(`"`, `&quot;`)}"`)
+      expect(alt.length).toBeGreaterThan(60)
+      expect(img).toContain(`srcset="${shotSrcset(`dashboard`, `light`)}"`)
+      expect(img).toContain(`width="1280" height="800"`)
+      expect(img).toContain(`loading="lazy"`)
+      expect(pictures[0]).toContain(
+        `<source media="${DARK_MEDIA}" srcset="${shotSrcset(`dashboard`, `dark`)}"`,
       )
-      expect(pictures, language).toHaveLength(HOME_SHOTS.length)
-      HOME_SHOTS.forEach((shot, index) => {
-        const picture = pictures[index]
-        const img = picture.match(/<img\b[^>]*>/)![0]
-        expect(img, shot.name).toContain(`alt="${t.t(shot.alt).replaceAll(`"`, `&quot;`)}"`)
-        expect(t.t(shot.alt).length, shot.name).toBeGreaterThan(60)
-        expect(img).toContain(`srcset="${shotSrcset(shot.name, `light`)}"`)
-        expect(img).toContain(`width="1280" height="800"`)
-        expect(img).toContain(`loading="lazy"`)
-        expect(picture).toContain(
-          `<source media="${DARK_MEDIA}" srcset="${shotSrcset(shot.name, `dark`)}"`,
-        )
-        expect(band).toContain(t.t(shot.caption))
-      })
+      expect(band).toContain(t.t(`Home.shotCaption`))
     }
   })
 
@@ -303,34 +321,120 @@ describe("the public website", () => {
       for (const match of html.matchAll(/\/shots\/[\w.-]+/g)) files.add(match[0])
     }
 
-    expect(files.size).toBe(HOME_SHOTS.length * 2 * SHOT_WIDTHS.length)
+    // The dashboard, in both themes at every width.
+    expect(files.size).toBe(2 * SHOT_WIDTHS.length)
     for (const file of files) {
       const stat = await Deno.stat(new URL(`./static${file}`, import.meta.url)).catch(() => null)
       expect(stat?.isFile, file).toBe(true)
     }
   })
 
-  it("offers teams Anton's help after the demo, from a home page band linking to the contact page with the team offer chosen", async () => {
-    const { html } = await page("/")
-    const band = html.slice(
-      html.indexOf(`aria-labelledby="team-title"`),
-      html.indexOf("</section>", html.indexOf(`aria-labelledby="team-title"`)),
-    )
+  it("sends each offer card's Ask about this to the contact page with its service chosen, in the page's language", async () => {
+    for (const language of [`en`, `de`] as const) {
+      const { html } = await page(localePath(language, "/"))
+      const band = html.slice(html.indexOf(`id="offers"`), html.indexOf(`id="faq"`))
+      const asks = linksNamed(band, siteTranslator(language).t(`Home.ask`))
 
-    expect(html.indexOf(`data-e2e="home-demo-slot"`)).toBeLessThan(html.indexOf(`id="team-title"`))
-    expect(band).toContain("Want your team to work this way?")
-    expect(hrefOf(linkNamed(band, "Talk to me about your team"))).toBe(
-      "/contact?service=team-workflow",
-    )
-    expect(band).toContain(`data-umami-event="contact"`)
-    expect(html).not.toContain("antonshubin.com/book")
+      expect(asks.map(hrefOf), language).toEqual([
+        localePath(language, `/contact?service=setup`),
+        localePath(language, `/contact?service=managed`),
+        localePath(language, `/contact?service=team-workflow`),
+      ])
+      expect(asks.map((tag) => tag.match(/data-umami-event-service="([^"]*)"/)?.[1])).toEqual([
+        `setup`,
+        `managed`,
+        `team-workflow`,
+      ])
+    }
+    expect((await page("/")).html).not.toContain("antonshubin.com/book")
   })
 
-  it("names no other product and no prices, and no newsletter or blog while both are off", async () => {
+  it("describes the service with its offers priced as the cards show them, and the five questions, in the home page's structured data", async () => {
+    const { html } = await page("/")
+    const graph = jsonLdGraph(html)
+    const service = graph.find((entity) => entity["@type"] === "ProfessionalService")!
+    const catalog = service.hasOfferCatalog as {
+      "@type": string
+      itemListElement: { price: number; priceCurrency: string }[]
+    }
+    const band = html.slice(html.indexOf(`id="offers"`), html.indexOf(`id="faq"`))
+    const t = siteTranslator(`en`)
+
+    expect(service.name).toBe(SITE_NAME)
+    expect(service.provider).toMatchObject({ "@type": "Person", name: "Anton Shubin" })
+    expect(catalog["@type"]).toBe("OfferCatalog")
+    expect(catalog.itemListElement).toHaveLength(HOME_OFFERS.length)
+    for (const [index, offer] of catalog.itemListElement.entries()) {
+      const shown = t.t(HOME_OFFERS[index].priceLine, {
+        price: `$${offer.price.toLocaleString(`en`)}`,
+      })
+      expect(offer.priceCurrency).toBe("USD")
+      expect(band, shown).toContain(`>${shown}<`)
+    }
+    const faq = graph.find((entity) => entity["@type"] === "FAQPage")!
+    expect(faq.mainEntity).toHaveLength(5)
+    expect(html.slice(html.indexOf(`id="faq"`)).match(/<details\b/g)).toHaveLength(5)
+  })
+
+  it("keeps developer words and round-the-clock claims out of the English home page's content", async () => {
+    const main = element((await page("/")).html, "main")!
+
+    expect(main).not.toMatch(/around the clock|24\/7|repository/i)
+  })
+
+  it("shows my own numbers from numbers.json, dated by its period, and never the done or parked runs", async () => {
+    const { html } = await page("/", withOtherNumbers)
+    const block = html.slice(html.indexOf(`id="numbers"`), html.indexOf(`id="who"`))
+    const text = block.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+
+    expect(element(block, "h2")).toContain(`My own use, 2 March 2026 – 29 March 2026`)
+    // Each tile is its label, then its value: the page draws the value above.
+    expect(text).toContain(`runs across 7 of my projects 2,345`)
+    expect(text).toContain(`pull requests merged 666`)
+    expect(text).toContain(`passed review the first time 321 of 655`)
+    expect(text).toContain(
+      `median cost of a merged pull request, at API prices I paid subscriptions instead. $7.89`,
+    )
+    expect(text).toContain(
+      `Stopped to ask me: 33. Blocked by something outside the run: 44. Failed: 55.`,
+    )
+    expect(html).not.toMatch(/1,?111|1,?222/)
+  })
+
+  it("puts the run count, the projects and the period in the hero, linking to the numbers block", async () => {
+    const { html } = await page("/", withOtherNumbers)
+    const proof = html.match(/<p\b[^>]*data-e2e="home-proof"[^>]*>([\s\S]*?)<\/p>/)?.[0]
+
+    expect(proof?.replace(/<[^>]+>/g, "")).toContain(
+      `2,345 runs on 7 projects, 2 Mar 2026 – 29 Mar 2026`,
+    )
+    expect(hrefOf(linkNamed(proof!, "How I counted"))).toBe(`#numbers`)
+    expect(html).toContain(`id="numbers"`)
+  })
+
+  it("draws no numbers block and no proof line while numbers.json has no period or no figures", async () => {
+    for (const app of [withoutNumbers, withoutPeriod]) {
+      const { html } = await page("/", app)
+
+      expect(html).not.toContain(`id="numbers"`)
+      expect(html).not.toContain(`data-e2e="home-proof"`)
+    }
+  })
+
+  it("names every section of the home page by its own heading", async () => {
+    const { html } = await page("/")
+
+    for (const id of [`hero`, `how`, `safe`, `numbers`, `who`, `offers`, `faq`, `close`]) {
+      expect(html, id).toMatch(new RegExp(`id="${id}"[^>]*aria-labelledby="${id}-title"`))
+      expect(html, id).toMatch(new RegExp(`<h[12] id="${id}-title"`))
+    }
+  })
+
+  it("names no other product, and no newsletter or blog while both are off", async () => {
     for (const language of SITE_LANGUAGES) {
       const { html } = await page(localePath(language, "/"))
 
-      expect(html, language).not.toMatch(/\bSeed\b|seedsaas|\$\d|newsletter|subscribe|\/blog/i)
+      expect(html, language).not.toMatch(/\bSeed\b|seedsaas|newsletter|subscribe|\/blog/i)
     }
   })
 

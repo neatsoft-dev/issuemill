@@ -19,33 +19,6 @@ export default {
   "ErrorPage.report":
     "Hat dich ein Link auf dieser Website hierher geführt? <contact>Sag mir Bescheid</contact>.",
   "ErrorPage.retry": "Erneut versuchen",
-  "Home.title": "Ringmaster: Live-Panel für headless Claude-Code-Läufe",
-  "Home.description":
-    "Ringmaster zeigt die headless Claude-Code-Läufe, die GitHub-Issues abarbeiten, live. Ein privates Panel: Nur sein Besitzer meldet sich an.",
-  "HomeHero.title": "Jeder headless Claude-Code-Lauf, live in einem Panel",
-  "HomeHero.lead":
-    "Ringmaster beobachtet die Claude-Code-Läufe, die GitHub-Issues selbstständig abarbeiten, und zeigt jeden Lauf, während er passiert. Es ist ein privates Panel: Nur sein Besitzer meldet sich an.",
-  "HomeDemo.title": "Demovideo",
-  "HomeDemo.label":
-    "Das Ringmaster-Panel, ein Video von {seconds} Sekunden mit Musik und ohne Sprache",
-  "HomeDemo.download": "Video herunterladen (MP4, {size})",
-  "HomeDemo.transcriptTitle": "Was das Video zeigt",
-  "HomeDemo.sound": "Unter dem Video läuft Musik. Gesprochen wird nicht.",
-  "HomeDemo.transcriptEnglish":
-    "Das Video und seine Untertitel sind auf Englisch, deshalb auch diese Beschreibung.",
-  "HomeDemo.sampleData": "Alle Projekte, Läufe und Zahlen im Video sind erfunden.",
-  "HomeShots.title": "Ein Blick ins Panel",
-  "HomeShots.lead":
-    "Das sieht der Besitzer nach der Anmeldung – hier mit Beispielläufen aus fünf öffentlichen Projekten.",
-  "HomeShots.dashboard": "Das Dashboard",
-  "HomeShots.dashboardAlt":
-    "Das Ringmaster-Dashboard: die heutigen Ausgaben gegenüber dem Tageslimit, die wichtigsten Zahlen der letzten 7 und 30 Tage und die neuesten Läufe, jeweils mit Issue, Projekt, Status und Kosten.",
-  "HomeShots.project": "Ein Projekt",
-  "HomeShots.projectAlt":
-    "Die Seite des Projekts pursekin in Ringmaster: seine wichtigsten Zahlen und seine fünf neuesten Läufe – fertig, geparkt, blockiert und fehlgeschlagen – mit ihren Kosten.",
-  "HomeShots.run": "Ein Lauf",
-  "HomeShots.runAlt":
-    "Die Seite eines abgeschlossenen Laufs in Ringmaster: das bearbeitete Issue, der Status „Fertig“, eine Zusammenfassung der Änderungen und der Pull Request, den er geöffnet hat.",
   "TeamHandoff.title": "Soll dein Team auch so arbeiten?",
   "TeamHandoff.text":
     "Ich bin Anton und arbeite jeden Tag genau so: KI-Agenten folgen schriftlichen Regeln, ein Reviewer prüft jede Änderung vor dem Merge, und die Kosten bleiben im Budget, das du festlegst. Denselben Workflow richte ich in den Repositories deines Teams ein.",
@@ -494,6 +467,111 @@ export default {
   "SiteFooter.about": "Über mich",
   "SiteFooter.install": "Installation",
   "NewsletterForm.submitClosed": "Benachrichtige mich, wenn es öffnet",
+  // Home page for business readers
+  "Home.title": "KI-Agenten bauen deine Software, ich führe sie | {site}",
+  "Home.description":
+    "Was willst du bauen oder automatisieren? KI-Agenten schreiben, prüfen und liefern es nach meinen Regeln aus. Einrichtung {setup}, Betrieb ab {managed}/Monat.",
+  "Home.h1": "KI-Agenten bauen deine Software. Ich steuere sie für dich.",
+  "Home.lead":
+    "Sag mir, was deine Firma bauen oder automatisieren will. KI-Agenten schreiben und prüfen den Code in den Grenzen, die du setzt, und ich stehe für das Ergebnis ein.",
+  "Home.watch": "Sieh dir an, wie es funktioniert",
+  "Home.person": "<about>Anton Shubin</about>, Senior Engineer · NeatSoft PTE LTD, Singapur",
+  "Home.developers": "Technische Details für deinen Entwickler",
+  "Home.videoLabel":
+    "{site} bei der Arbeit, ein Video von {seconds} Sekunden mit Musik und ohne Sprache",
+  "Home.videoDownload": "Video herunterladen (MP4, {size})",
+  "Home.howTitle": "So funktioniert es",
+  "Home.step1Title": "Du sagst mir, was du brauchst.",
+  "Home.step1Text":
+    "In einfachen Worten, per E-Mail oder im Gespräch. Ich mache daraus kleine, klare Aufgaben.",
+  "Home.step2Title": "Ein KI-Agent erledigt jede Aufgabe.",
+  "Home.step2Text":
+    "Er schreibt den Code auf deinem eigenen Server, mit Claude Code, einem KI-Programmierassistenten von Anthropic.",
+  "Home.step3Title": "Ein zweiter Agent prüft die Arbeit.",
+  "Home.step3Text":
+    "Er prüft jede Änderung anhand schriftlicher Regeln, und nichts wird übernommen, bevor die automatischen Tests bestehen.",
+  "Home.step4Title": "Fertiges geht live, und ich berichte.",
+  "Home.step4Text":
+    "Jede Woche bekommst du eine einfache Zusammenfassung der Änderungen. Alles, was eine menschliche Entscheidung braucht, hält an und wartet darauf.",
+  "Home.shotCaption": "Das Panel, in dem du jede Aufgabe live verfolgst.",
+  "Home.shotAlt":
+    "Das {site}-Panel: die heutigen Ausgaben gegenüber dem Tageslimit, die wichtigsten Zahlen der letzten 7 und 30 Tage und die neuesten Aufgaben, jeweils mit Projekt, Status und Kosten.",
+  "Home.safeTitle": "Was es sicher macht",
+  "Home.safe1Title": "Er hält an und fragt.",
+  "Home.safe1Text":
+    "Wenn eine Aufgabe eine Entscheidung braucht, fragt der Agent, statt zu raten. Ein Mensch entscheidet.",
+  "Home.safe2Title": "Ein Tageslimit begrenzt die Kosten.",
+  "Home.safe2Text":
+    "Du legst fest, wie viel die Agenten pro Tag verbrauchen dürfen. Ist das Limit erreicht, warten sie bis morgen.",
+  "Home.safe3Title": "Dein Code bleibt deiner.",
+  "Home.safe3Text":
+    "Er liegt in deinem eigenen GitHub-Konto, die Software läuft auf deinem Server, und dein Claude-Login verlässt ihn nie.",
+  "Home.proof": {
+    "one": "{count} Lauf in {projects} Projekten, {period}",
+    "other": "{count} Läufe in {projects} Projekten, {period}",
+  },
+  "Home.proofLink": "So habe ich gezählt",
+  "Home.numbersTitle": "Mein eigener Einsatz, {period}",
+  "Home.numbersRuns": {
+    "one": "Lauf in {projects} meiner Projekte",
+    "other": "Läufe in {projects} meiner Projekte",
+  },
+  "Home.numbersMerged": { "one": "Pull Request gemergt", "other": "Pull Requests gemergt" },
+  "Home.numbersFirstRoundValue": "{passes} von {reviewed}",
+  "Home.numbersFirstRound": "haben das Review beim ersten Mal bestanden",
+  "Home.numbersCost": "Median-Kosten eines gemergten Pull Requests, zu API-Preisen",
+  "Home.numbersCostNote": "Ich selbst habe stattdessen Abos bezahlt.",
+  "Home.numbersOutcomes":
+    "Angehalten, um mich zu fragen: {waiting}. Von etwas außerhalb des Laufs blockiert: {blocked}. Fehlgeschlagen: {failed}.",
+  "Home.whoTitle": "Wer es betreibt",
+  "Home.whoLead":
+    "Ich bin Anton Shubin, Senior Full-Stack Engineer und Tech Lead. Egal, wie der Code entstanden ist: Für das Ergebnis stehe ich ein.",
+  "Home.foodrazor":
+    "Tech Lead. Rechnungssoftware für Restaurants, genutzt in 10 Ländern; 2023 übernommen.",
+  "Home.corecircle":
+    "Tech Lead. Ein soziales Fitness-Netzwerk mit über 200.000 Nutzern; 2025 übernommen.",
+  "Home.smartlite":
+    "Allein gebaut. Echtzeitsteuerung von rund 200 Lichtmasten in den Gardens by the Bay, Singapur.",
+  "Home.review": "Upwork-Bewertung, {client}",
+  "Home.offersTitle": "So kannst du mit mir arbeiten",
+  "Home.setupName": "Einrichtung auf deinem Server",
+  "Home.setupPrice": "{price} einmalig",
+  "Home.setupPilot": "{price} für die ersten fünf Kunden",
+  "Home.setupText":
+    "Ich installiere es auf deinem Server, binde bis zu fünf Projekte an, lege die Regeln fest und gehe die erste Woche mit dir durch.",
+  "Home.managedName": "Ich betreibe es für dich",
+  "Home.managedPrice": "Ab {price} im Monat",
+  "Home.managedText":
+    "Ich halte es am Laufen, beantworte die Fragen der Agenten und sage dir jede Woche, was sich geändert hat. Monatlich kündbar.",
+  "Home.teamName": "KI-Workflow für dein Team",
+  "Home.teamPrice": "Ab {price}",
+  "Home.teamText":
+    "Für ein Team mit eigenen Entwicklern: Regeln, Review und Schulung. Beginnt mit einem kostenlosen Gespräch.",
+  "Home.ask": "Dazu anfragen",
+  "Home.askAbout": "Dazu anfragen: {offer}",
+  "Home.totalCost":
+    "Neben meinem Preis zahlst du Anthropic für ein Claude-Abo und deinem Hoster für einen Server. KI-Nutzung verkaufe ich nie weiter.",
+  "Home.freeRoute":
+    "Du hast einen Entwickler und willst es selbst betreiben? <developers>Sobald der Quellcode offen ist, wird es kostenlos sein, mit allen Funktionen.</developers>",
+  "Home.compare": "Angebote im Detail vergleichen",
+  "Home.faqTitle": "Fragen",
+  "Home.faq1Question": "Muss ich mich mit Technik auskennen?",
+  "Home.faq1Answer":
+    "Nein. Du sagst in einfachen Worten, was du brauchst. Ich mache Aufgaben daraus und sage dir, was sich geändert hat.",
+  "Home.faq2Question": "Was zahle ich an Anthropic?",
+  "Home.faq2Answer":
+    "Ein Claude-Abo, das du direkt bezahlst. Die Agenten arbeiten innerhalb seiner Grenzen; mein Preis enthält nie KI-Nutzung.",
+  "Home.faq3Question": "Wem gehört der Code?",
+  "Home.faq3Answer": "Dir. Er entsteht in deinem eigenen GitHub-Konto und bleibt dort.",
+  "Home.faq4Question": "Was passiert, wenn ich aufhöre?",
+  "Home.faq4Answer":
+    "Alles läuft weiter und bleibt deins: der Code, der Server und die Software, die du kostenlos betreiben kannst.",
+  "Home.faq5Question": "Du arbeitest allein. Was, wenn du nicht erreichbar bist?",
+  "Home.faq5Answer":
+    "Die Agenten halten an und warten, statt zu raten, und nichts läuft über dein Tageslimit hinaus. Code und Server bleiben deins, also kann ein anderer Entwickler übernehmen.",
+  "Home.closeTitle": "Sag mir, was du bauen willst",
+  "Home.closeText":
+    "Ich lese und beantworte jede Nachricht selbst. Wenn es nicht passt, sage ich dir, warum.",
   // Contact page
   "ContactPage.title": "Sag mir, was du brauchst",
   "ContactPage.description":

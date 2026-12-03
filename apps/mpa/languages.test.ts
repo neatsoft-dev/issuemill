@@ -7,6 +7,7 @@ import Home, { HOME_HEAD } from "./routes/index.tsx"
 import siteDe from "@i18n/site/de.ts"
 import { languageMiddleware, pageMiddleware } from "./middleware.ts"
 import { localePath, pathLanguage, segmentLanguage, SITE_LANGUAGES } from "./languages.ts"
+import { SITE_NAME } from "./site.tsx"
 import type { MpaConfig } from "./config.ts"
 import type { State } from "./utils.ts"
 
@@ -16,7 +17,7 @@ const config: MpaConfig = {
   apiOrigin: "https://app.example.com",
 }
 const site = config.webAppOrigin
-const GERMAN_TITLE = siteDe[`Home.title`]
+const GERMAN_TITLE = siteDe[`Home.title`].replace(`{site}`, SITE_NAME)
 const info = {
   remoteAddr: { transport: "tcp", hostname: "192.0.2.7", port: 4000 },
   completed: Promise.resolve(),

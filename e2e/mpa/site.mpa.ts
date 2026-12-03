@@ -23,12 +23,14 @@ test("a visitor without JavaScript goes from the home page to pricing and reads 
   await expect(page.locator("main a[href*='sign-up'], main a[href*='/docs/deploy']")).toHaveCount(0)
 })
 
-test("a visitor without JavaScript sees the demo video's poster, a player with both files and its name, and opens its transcript", async ({ page }) => {
+test("a visitor without JavaScript follows Watch how it works to the video's poster, a player with both files and its name", async ({ page }) => {
   await page.goto("/")
-  const video = page.locator("[data-e2e=home-demo-video]")
+  const video = page.locator("[data-e2e=home-video]")
 
-  await expect(video).toBeVisible()
-  await expect(video).toHaveAttribute("aria-label", /^Ringmaster's panel, a video of \d+ seconds/)
+  await page.locator("[data-e2e=home-watch]").click()
+  await expect(page).toHaveURL(/#watch$/)
+  await expect(video).toBeInViewport()
+  await expect(video).toHaveAttribute("aria-label", /^Ringmaster at work, a video of \d+ seconds/)
   await expect(video).toHaveAttribute("preload", "none")
   await expect(video.locator("source")).toHaveCount(2)
   const poster = await video.getAttribute("poster")
@@ -43,11 +45,6 @@ test("a visitor without JavaScript sees the demo video's poster, a player with b
   }
   // Nothing played or loaded the clip before a press.
   expect(await video.evaluate((v: HTMLVideoElement) => v.paused && v.readyState === 0)).toBe(true)
-
-  const transcript = page.locator("[data-e2e=home-demo-transcript]")
-  await expect(transcript.locator("ol li").first()).toBeHidden()
-  await transcript.getByText("What the video shows").click()
-  await expect(transcript.locator("ol li").first()).toBeVisible()
 })
 
 test("robots.txt points crawlers at the sitemaps, and the video sitemap lists the home page's video", async ({ request, baseURL }) => {
@@ -76,10 +73,13 @@ test("the home page fits a 375 px phone without sideways scrolling", async ({ pa
 
   const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(pageWidth).toBeLessThanOrEqual(375)
+})
 
-  // The transcript's toggle is a touch target too.
-  const toggle = await page.locator("[data-e2e=home-demo-transcript] summary").boundingBox()
-  expect(toggle!.height).toBeGreaterThanOrEqual(44)
+test("on a 390 px phone Write to me is in the first screen, before any scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+
+  await expect(page.locator("[data-e2e=home-contact]")).toBeInViewport()
 })
 
 test("on a 390 px phone the header has no menu and every control in it is at least 44 px", async ({ page }) => {
@@ -110,19 +110,20 @@ test("on a 390 px phone the header has no menu and every control in it is at lea
   }
 })
 
-test("on a 1440 × 900 screen the hero and the top of the demo video stay in view", async ({ page }) => {
+test("on a 1440 × 900 screen the hero's words and the video beside them stay in view", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
 
-  await expect(page.locator("[data-e2e=home-demo-video]")).toBeInViewport()
+  await expect(page.locator("[data-e2e=home-contact]")).toBeInViewport()
+  await expect(page.locator("[data-e2e=home-video]")).toBeInViewport()
 })
 
-test("a phone visitor without JavaScript sees the dashboard, a project and a run, each within the screen", async ({ page }) => {
+test("a phone visitor without JavaScript sees the dashboard under How it works, within the screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
 
-  const shots = page.locator("[data-e2e=home-shots] img")
-  await expect(shots).toHaveCount(3)
+  const shots = page.locator("#how img")
+  await expect(shots).toHaveCount(1)
   for (const shot of await shots.all()) {
     await shot.scrollIntoViewIfNeeded()
     await expect(shot).toHaveAttribute("alt", /Ringmaster/)

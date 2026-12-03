@@ -11,9 +11,10 @@ time.
 
 ## Product screenshots
 
-The home page shows three screens of the panel (`HOME_SHOTS` in `routes/index.tsx`), drawn by
-`Shot` (`components/shot.tsx`) and opened large by the lightbox island (`islands/shot-lightbox.tsx`).
-`capture.ts` takes them from a running stack.
+The home page shows the dashboard screenshot under "How it works", and in the hero while it has
+no video, drawn by `Shot` (`components/shot.tsx`). No page shows the project and run screenshots or
+uses the lightbox island (`islands/shot-lightbox.tsx`) until `/developers` takes them. `capture.ts`
+takes all of them from a running stack.
 
 ### Run it
 

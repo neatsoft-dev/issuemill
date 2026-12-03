@@ -21,8 +21,8 @@ export const handler = define.handlers({
       `xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n` +
       `  <url><loc>${origin}/</loc><video:video>` +
       `<video:thumbnail_loc>${origin}${DEMO_VIDEO.poster}</video:thumbnail_loc>` +
-      `<video:title>${xml(t.t(`HomeHero.title`))}</video:title>` +
-      `<video:description>${xml(t.t(`HomeHero.lead`))}</video:description>` +
+      `<video:title>${xml(t.t(`Home.h1`))}</video:title>` +
+      `<video:description>${xml(t.t(`Home.lead`))}</video:description>` +
       `<video:content_loc>${origin}${DEMO_VIDEO.mp4}</video:content_loc>` +
       `<video:duration>${DEMO_VIDEO.seconds}</video:duration>` +
       `<video:publication_date>${DEMO_VIDEO.uploadDate}</video:publication_date>` +
