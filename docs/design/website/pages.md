@@ -208,113 +208,95 @@ and the file does not split them. Merged pull requests are the outcome a reader 
 
 ## Pricing
 
-### Pricing at 390 px, stage 1
+The page tells a business reader what each of the four offers costs, what they also pay others, and what stays theirs. It names no cloud, sign-up, trial or live demo, and draws no stage. Every price and date comes from `apps/mpa/services.ts`; the English text is the `Pricing.*` keys in `i18n/site/en.ts`, which reuse the home page's offer names and the service pages' cost rows. Payment terms, refunds, a cancellation notice and what raises a "from" price stay off the page until the owner gives them.
+
+### Pricing at 390 px
 
 ```
-◼ Ringmaster              ≡   [Email me when it opens]
+◼ Ringmaster                ≡  [Write to me]
 ──────────────────────────────────────
 PRICING                                  eyebrow
-Free to run yourself.                    h1
-Pay only if you want it set up.
-Your Claude subscription stays yours.    lead
-· Nothing here can be bought today.      stage note
+What it costs to have AI agents          h1
+build your software
+The software is free. You pay me only    lead
+for the work you want done, and you
+pay Anthropic and your host directly.
+[          Write to me          ]        full width
 ──────────────────────────────────────
-┌ Self-hosted          (Not open yet) ┐  card 1
-  Free · AGPL-3.0                        no large price figure
-  ✓ Every feature, any number of runs
-  ✓ Your machine, your subscription
-  ✓ You keep it running and updated
-  (Email me when it opens)               outline, full width
-└──────────────────────────────────────┘
-┌ Setup by me           (Five pilots) ┐  card 2
-  $900 fixed
-  ✓ Installed on your Linux machine
-  ✓ Reviewer rules for your codebase
-  ✓ Limits and priorities tuned
-  ✓ First week of runs read together
-  (Book a call ↗)
-└──────────────────────────────────────┘
-· Cloud: a hosted panel may come later,  one quiet row, not a card
-  with runs still on your machine.
-  Tell me if you would pay for it →
+The offers, step by step                 #offers; plan cards, none highlighted
+┌ Run it yourself ───────────────────┐
+  For a team with a developer, …         who it fits
+  Free
+  (Technical details for your developer) → /developers
+└────────────────────────────────────┘
+┌ Setup on your server ──────────────┐
+  For a business that wants it running …
+  $1,500 once
+  [Ask about this]                       → /contact?service=setup
+  (Pilot) $900 for the first five. …     only while PILOT_OPEN
+  What's included →                      → the service page
+└────────────────────────────────────┘
+┌ I run it for you ──────────────────┐
+  from $2,000 a month
+  · I quote the exact price after we talk about your projects.
+  [Ask about this]
+  What's included →
+└────────────────────────────────────┘
+┌ AI workflow for your team ─────────┐   as above, from $6,000
+└────────────────────────────────────┘
 ──────────────────────────────────────
-What you pay Anthropic                   h2
-┌ On your machine ────────────────────┐  two boxes, stacked
-  the runner · claude · your login
-  worktrees · your code
-└──────────────────────────────────────┘
-   Your Claude plan is billed by Anthropic.
-   Ringmaster's price is never for Claude usage.
+What you also pay others                 #costs; a table with a caption
+  Claude Team Premium · your server · the software (free)
+  why Team and not Max · why that server
+  I add nothing on top of these prices.
+  · Checked on <date>: Claude, Anthropic's terms, the server (links)
 ──────────────────────────────────────
-Questions                                five, each a disclosure
-▸ Does this break Anthropic's terms?
-▸ What does a run cost?
-▸ Why is self-hosting free?
-▸ Does it merge without me?
-▸ What happens when my weekly quota runs low?
+Who owns what                            #yours, three ticks
+If you stop                              #stop, two ticks
 ──────────────────────────────────────
-Hear when it opens                       the page's one filled button
-[ you@example.com                  ]
-[      Email me when it opens      ]
+Questions                                #questions, five disclosures
+▸ Why do I pay Anthropic myself?
+▸ Can I start with the free version and buy setup later?
+▸ What does the setup include?           + "The setup, step by step →"
+▸ What raises a "from" price?
+▸ Is there a cloud version?
+──────────────────────────────────────
+Not sure which fits?                     closing band
+Tell me what you need built.
+[          Write to me          ]
 ```
 
-### Pricing at 1440 px, stage 2
+### Pricing at 1440 px
 
 ```
-◼ Ringmaster    How it works   Security   Pricing   Blog        🌐 ▾   GitHub   [Install Ringmaster]
-────────────────────────────────────────────────────────────────────────────────────────────────────
+◼ Ringmaster   How it works   Security   Pricing   Developers   Blog      🌐 ▾   [Write to me]
+──────────────────────────────────────────────────────────────────────────────────────────────
  PRICING
- Free to run yourself. Pay only if you want it set up.                      h1; lead max-w-2xl
- Your Claude usage is always your own subscription; I never sell it.
-────────────────────────────────────────────────────────────────────────────────────────────────────
- ╔ Self-hosted ═══════════════════╗   ┌ Setup by me ───────────────────┐   two cards, rows aligned
- ║ The whole product,             ║   │ I install it and tune it to    │   (taglines, prices, lists
- ║ on your machine                ║   │ your repositories              │   and buttons line up)
- ║ Free · AGPL-3.0                ║   │ $1,500 fixed                   │
- ║ ✓ Every feature, no limits     ║   │ ✓ Installed, up to 5 repos     │
- ║ ✓ Queue, reviewer, limits,     ║   │ ✓ Reviewer rules written       │
- ║   weekly pace, Needs you       ║   │   with you for your codebase   │
- ║ ✓ Digest, retro, chat, MCP     ║   │ ✓ Limits and priorities set    │
- ║ ✓ Your own Claude subscription ║   │ ✓ First week read together     │
- ║ [Install Ringmaster]           ║   │ ✓ 30 days of email help        │
- ║ · Needs Linux and Docker       ║   │ (Book the setup)               │
- ╚════════════════════════════════╝   └────────────────────────────────┘
- · Cloud: a hosted panel may come later, with runs still on your machine. Tell me if you would pay for it →
- · For a team: I set up the whole AI workflow, from $6,000 after a free call →
-────────────────────────────────────────────────────────────────────────────────────────────────────
- What you pay Anthropic
- ┌ On your machine ───────────────────┐                    Stage 3 adds the second box:
- │ the runner · claude · your login   │   ⇄ queue, results  ┌ On my server (cloud only) ──────┐
- │ worktrees · your code              │                    │ queue · limits · panel · digest  │
- └────────────────────────────────────┘                    │ never your Claude login or code  │
-                                                           └──────────────────────────────────┘
-────────────────────────────────────────────────────────────────────────────────────────────────────
- Questions                                                                  max-w-2xl column
+ What it costs to have AI agents build your software                   h1; lead max-w-2xl
+ The software is free. You pay me only for the work you want done, …
+ [Write to me]
+──────────────────────────────────────────────────────────────────────────────────────────────
+ The offers, step by step                        four columns from xl, two from md; the rows
+ ┌ Run it yourself ┐ ┌ Setup on your ──┐ ┌ I run it for ───┐ ┌ AI workflow ────┐  of every card
+ │ who it fits     │ │ who it fits     │ │ who it fits     │ │ who it fits     │  line up (subgrid)
+ │ Free            │ │ $1,500 once     │ │ from $2,000/mo  │ │ from $6,000     │
+ │                 │ │                 │ │ · quote after … │ │ · quote after … │
+ │ (Technical …)   │ │ [Ask about this]│ │ [Ask about this]│ │ [Ask about this]│
+ │                 │ │ (Pilot) $900 …  │ │ What's included │ │ What's included │
+ │                 │ │ What's included │ │                 │ │                 │
+ └─────────────────┘ └─────────────────┘ └─────────────────┘ └─────────────────┘
+──────────────────────────────────────────────────────────────────────────────────────────────
+ What you also pay others             the table, its notes and sources, max-w-4xl
+──────────────────────────────────────────────────────────────────────────────────────────────
+ Who owns what                 │ If you stop                          two columns from lg
+──────────────────────────────────────────────────────────────────────────────────────────────
+ Questions                                                            max-w-3xl column
+──────────────────────────────────────────────────────────────────────────────────────────────
+ Not sure which fits? Tell me what you need built.                    [Write to me]
 ```
 
-**Stage 3** adds a third card, Cloud, between the two and highlights it: the price for each runner, `[Start a 14-day trial]`, "No card. Nothing is charged automatically." A table under the cards then compares the three on where runs happen, who hosts the panel, updates, backups and help.
+The structured data is the `WebPage`, an `OfferCatalog` with one `Offer` per card (and the pilot's only while `PILOT_OPEN`), the `FAQPage` of the five questions and the breadcrumbs, dated by `SERVICES_UPDATED`.
 
-### Pricing: final text
-
-**Page title:** Ringmaster pricing: free to self-host (stages 1 and 2); with the cloud price added at stage 3.
-
-**Intro, stage 1:** Nothing is for sale yet except five pilot setups. When the source opens, the whole product is free to run on your own machine. Your Claude usage is always your own subscription; I never sell it.
-
-**Intro, stage 2:** Ringmaster is free to run yourself: the whole product, under AGPL-3.0. If you would rather I set it up for you, that is a fixed price. Your Claude usage is always your own subscription; I never sell it.
-
-**Intro, stage 3:** Run it yourself for free, or let me host the panel. Either way your runs stay on your machine and use your own Claude subscription.
-
-**Small print, every stage:** Ringmaster never pays for, resells or routes your Claude usage. Runs draw on your own subscription and its limits. **Stage 2 adds:** Self-hosted is free under AGPL-3.0. If you change it and offer it to others over a network, you share your changes under the same licence.
-
-**Does this break Anthropic's terms?** Ringmaster starts the unmodified `claude` command on your machine, signed in by you through Anthropic's own login. Anthropic's Claude Code docs name that case as allowed, and Ringmaster never collects or stores your Claude login. Those docs also say plan limits assume ordinary individual use, so heavy around-the-clock use is where Anthropic may step in. The daily limits are there partly for that. Read Anthropic's page yourself; it is the one that counts.
-
-**What does a run cost?** On a subscription, nothing extra: it uses your plan's quota, like any Claude Code session. At API prices my lead runs averaged under $5 each in November, and a single lead run stops at $100 or 3 hours. The panel shows each run's cost at API prices, so you see what the quota bought.
-
-**Why is self-hosting free?** Because the runs happen on your machine, on your subscription, and cost me nothing. I would rather many developers use it and tell me what breaks. The setup pays for my time; the product itself stays whole and free.
-
-**Does it merge without me?** Only if you turn that on for a project. Then a change merges once the reviewer agent has passed it and CI is green. It asks you instead when a choice is yours, when a step cannot be undone, or when an issue came from someone else.
-
-**What happens when my weekly quota runs low?** Work moves to the account with the most room left, so no account runs dry early. If Claude refuses a run for a usage limit, Ringmaster holds that account until the limit resets.
 
 ## The shared template for the new pages
 

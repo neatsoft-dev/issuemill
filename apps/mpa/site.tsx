@@ -25,6 +25,7 @@ import { DOCS_PATH } from "./docs-site.ts"
 import { contactFooterLinks } from "./contact-links.ts"
 import { stageActions } from "./config.ts"
 import { CONTACT_PATH } from "./contact-path.ts"
+import { servicePath } from "./services.ts"
 import { OG_IMAGE_SIZE, ogImageAlt, type OgImageKey, ogImageUrl } from "./og-images.ts"
 import {
   DEFAULT_LANGUAGE,
@@ -388,8 +389,9 @@ const SITE_FORMATS = new Map<Language, Formatters>()
 
 /**
  * The footer's link columns: what the product is, the developers' reading, the ways to work with
- * Anton, the legal pages and, once the operator has added any, the contact links. The source and
- * the install guide join the developers' column only at a stage that has them.
+ * Anton (the three service pages, contact and about), the legal pages and, once the operator has
+ * added any, the contact links. The source and the install guide join the developers' column only
+ * at a stage that has them.
  */
 function footerGroups(
   t: Translator<string>,
@@ -427,6 +429,9 @@ function footerGroups(
     {
       title: t.t(`SiteFooter.author`),
       links: [
+        { label: t.t(`Service.setupCrumb`), href: href(servicePath(`setup`)) },
+        { label: t.t(`Service.managedCrumb`), href: href(servicePath(`managed`)) },
+        { label: t.t(`Service.teamCrumb`), href: href(servicePath(`team-workflow`)) },
         { label: t.t(`SiteNav.contact`), href: href(CONTACT_PATH) },
         { label: t.t(`SiteFooter.about`), href: href(`/about`) },
       ],

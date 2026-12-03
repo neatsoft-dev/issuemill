@@ -1,4 +1,14 @@
 import { SITE_NAME } from "./brand.ts"
+import { createFormatters } from "@spy4x/time/format"
+import { money, PRICES } from "./services.ts"
+
+/** The cards are drawn in English only, written as the site writes English (`siteFormat`). */
+const ENGLISH = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+
+/** US cents as whole dollars, such as `$1,500`. */
+function usd(cents: number): string {
+  return money(ENGLISH, cents)
+}
 
 /** The pages that have an Open Graph image of their own, at `/og/<key>.png`. */
 export type OgImageKey =
@@ -42,8 +52,8 @@ export const OG_IMAGES: Record<OgImageKey, OgImage> = {
   },
   pricing: {
     eyebrow: `Pricing`,
-    headline: `Free to run yourself, once the source opens`,
-    line: `AGPL-3.0 on your own server · a hosted cloud after that`,
+    headline: `What it costs to have AI agents build your software`,
+    line: `Setup ${usd(PRICES.setup)} once · I run it from ${usd(PRICES.managedFrom)} a month`,
   },
   docs: {
     eyebrow: `Docs`,

@@ -18,8 +18,9 @@ export const SERVICES_PARENT = `/pricing`
 export const SERVICES_UPDATED = `2026-12-02`
 
 /**
- * The pilot price is open: the setup page shows the $900 line, its badge, its question and its
- * `Offer`. Set it to `false` once five pilot customers have paid; no page shows a count.
+ * The pilot price is open: the setup page, the pricing page and the home page show the $900 line,
+ * and the first two its badge and its `Offer`. Set it to `false` once five pilot customers have
+ * paid; no page shows a count.
  */
 export const PILOT_OPEN = true
 
@@ -209,6 +210,9 @@ const SITE_ROW: CostRow = {
   amount: `Service.costSiteAmount`,
 }
 const DEVELOPERS = { label: `Service.readDevelopers`, path: `/developers` }
+
+/** What every client pays others beside the owner, as the pricing page's table lists it. */
+export const OTHERS_COSTS: readonly CostRow[] = [CLAUDE_ROW, SERVER_ROW, SITE_ROW]
 
 /** The three service pages, by slug. */
 export const SERVICE_PAGES: Readonly<Record<ContactService, ServicePage>> = {

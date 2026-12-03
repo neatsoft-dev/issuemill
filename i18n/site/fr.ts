@@ -191,21 +191,43 @@ export default {
   "OnThisPage.title": "Sur cette page",
   "Pricing.crumb": "Tarifs",
   "SiteFooter.legal": "Mentions légales",
-  "Pricing.title": "Tarifs de {site} : libre sous AGPL-3.0 à l'ouverture",
+  "Pricing.title": "Ce que ça coûte de faire créer votre logiciel par des agents IA | {site}",
   "Pricing.description":
-    "{site} est un tableau de bord en direct des exécutions headless de Claude Code sur les issues GitHub. Code libre AGPL-3.0, puis cloud : rien d'ouvert.",
-  "PricingHero.title": "Gratuit chez vous, dès que le code s'ouvre",
-  "PricingHero.lead":
-    "{site} est un tableau de bord en direct des exécutions headless de Claude Code sur les issues GitHub. Son code s'ouvrira sous AGPL-3.0, gratuit sur votre propre serveur, puis viendra un cloud hébergé. Rien n'est encore ouvert : il n'y a rien à acheter ni d'inscription.",
-  "PricingWays.title": "Deux façons de faire tourner {site}",
-  "PricingWays.runTitle": "L'héberger vous-même",
-  "PricingWays.runUnit": "Gratuit sous AGPL-3.0 dès que le code s'ouvre",
-  "PricingWays.runText":
-    "Déployez-le avec Docker Compose sur un serveur Linux. Vous ne payez que votre hébergeur.",
-  "PricingWays.cloudTitle": "{site} cloud",
-  "PricingWays.cloudUnit": "Ni inscription ni prix pour l'instant",
-  "PricingWays.cloudText": "Une copie hébergée pour qui préfère ne pas gérer de serveur.",
-  "PricingWays.status": "Pas encore ouvert",
+    "Installation sur votre serveur pour {setup}, une seule fois, ou je le gère pour vous à partir de {managed} par mois. Vous payez directement Anthropic et votre hébergeur, et je n’ajoute rien par-dessus.",
+  "Pricing.h1": "Ce que ça coûte de faire créer votre logiciel par des agents IA",
+  "Pricing.lead":
+    "Le logiciel est gratuit. Vous ne me payez que le travail que vous voulez me confier, et vous payez directement Anthropic et votre hébergeur.",
+  "Pricing.offersTitle": "Les offres, étape par étape",
+  "Pricing.freeName": "Le faire tourner vous-même",
+  "Pricing.freePrice": "Gratuit",
+  "Pricing.freeFits":
+    "Pour une équipe avec un développeur qui l’installe et le fait tourner seul. Toutes les fonctions, gratuitement, dès l’ouverture du code source.",
+  "Pricing.pilot":
+    "{pilot} pour les cinq premiers. Vous l’avez avant qu’il soit peaufiné, et vous me dites ce qui a cassé.",
+  "Pricing.included": "Ce qui est inclus",
+  "Pricing.includedAbout": "Ce qui est inclus : {offer}",
+  "Pricing.costsTitle": "Ce que vous payez aussi à d’autres",
+  "Pricing.yoursTitle": "À qui appartient quoi",
+  "Pricing.stopTitle": "Si vous arrêtez",
+  "Pricing.stop1":
+    "Arrêtez quand vous voulez et gardez tout : le code, le serveur et l’installation.",
+  "Pricing.stop2": "Infogérance : résiliable chaque mois, et tout continue de tourner.",
+  "Pricing.q1": "Pourquoi est-ce moi qui paie Anthropic ?",
+  "Pricing.a1":
+    "Parce que les agents tournent avec votre propre abonnement Claude, que vous connectez vous-même sur votre serveur. Votre connexion ne m’arrive jamais, et vous voyez exactement ce que Claude vous coûte. Je ne paie jamais cet usage, je ne le revends pas et il ne passe jamais par moi.",
+  "Pricing.q2": "Puis-je commencer par la version gratuite et commander l’installation plus tard ?",
+  "Pricing.a2":
+    "Oui. Dès l’ouverture du code source, votre développeur peut l’installer et le faire tourner seul, gratuitement. Si vous voulez ensuite que je l’installe, écrivez-moi pour vous renseigner sur l’installation.",
+  "Pricing.q3": "Que comprend l’installation ?",
+  "Pricing.a3":
+    "Je l’installe sur votre serveur, je connecte jusqu’à cinq projets, je fixe les règles et je passe en revue la première semaine avec vous. Sa page détaille chaque étape et ce que vous avez à la fin.",
+  "Pricing.setupPage": "L’installation, étape par étape",
+  "Pricing.q4": "Qu’est-ce qui fait monter un prix « à partir de » ?",
+  "Pricing.q5": "Existe-t-il une version cloud ?",
+  "Pricing.a5":
+    "Non. Il tourne sur votre serveur, donc votre code et votre connexion restent chez vous.",
+  "Pricing.closeTitle": "Vous ne savez pas quelle offre choisir ?",
+  "Pricing.closeText": "Dites-moi ce que vous voulez faire développer.",
   "PricingNext.newsletter": "S'abonner pour savoir quand ça ouvre",
   "PricingNext.blog": "Suivre la construction sur le blog",
   // Site spine: header, footer and the stage's actions

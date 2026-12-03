@@ -10,17 +10,18 @@ test("a visitor without JavaScript finds no sign-in and follows the header's Wri
   await expect(page).toHaveURL(/\/contact$/)
 })
 
-test("a visitor without JavaScript goes from the home page to pricing and reads that nothing is open yet", async ({ page }) => {
+test("a visitor without JavaScript goes from the home page to pricing and asks about the setup on the contact page", async ({ page }) => {
   await page.goto("/")
   await page.getByRole("navigation", { name: "Main navigation" }).first()
     .getByRole("link", { name: "Pricing" }).click()
 
   await expect(page).toHaveURL("/pricing")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Free to run yourself, once the source opens",
+    "What it costs to have AI agents build your software",
   )
-  await expect(page.locator("main").getByText("Not open yet", { exact: true })).toHaveCount(2)
-  await expect(page.locator("main a[href*='sign-up'], main a[href*='/docs/deploy']")).toHaveCount(0)
+  await expect(page.locator("main a[href*='sign-up']")).toHaveCount(0)
+  await page.locator("[data-e2e=pricing-offer-setup]").click()
+  await expect(page).toHaveURL("/contact?service=setup")
 })
 
 /** Waits until the top edge of `target` sits at or below the bottom of the page's header. */

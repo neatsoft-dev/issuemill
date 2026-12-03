@@ -189,21 +189,42 @@ export default {
   "OnThisPage.title": "このページの内容",
   "Pricing.crumb": "料金",
   "SiteFooter.legal": "法的情報",
-  "Pricing.title": "{site} の料金：公開後は AGPL-3.0 で無料",
+  "Pricing.title": "AI エージェントにソフトウェアを作ってもらう費用 | {site}",
   "Pricing.description":
-    "{site} は GitHub の Issue に取り組むヘッドレス Claude Code の実行をライブで見るパネルです。ソースは AGPL-3.0 で公開予定、その後クラウドも提供します。どちらもまだ公開前です。",
-  "PricingHero.title": "ソース公開後は、自分で動かすなら無料",
-  "PricingHero.lead":
-    "{site} は GitHub の Issue に取り組むヘッドレス Claude Code の実行をライブで見るパネルです。ソースは AGPL-3.0 で公開予定で、自分のサーバーで無料で動かせます。その後ホスト型クラウドも提供します。どちらもまだ公開前なので、購入も登録もありません。",
-  "PricingWays.title": "{site} を動かす 2 つの方法",
-  "PricingWays.runTitle": "自分で動かす",
-  "PricingWays.runUnit": "ソース公開後、AGPL-3.0 で無料",
-  "PricingWays.runText":
-    "Docker Compose で Linux サーバー 1 台にデプロイします。支払うのはサーバー代だけです。",
-  "PricingWays.cloudTitle": "{site} クラウド",
-  "PricingWays.cloudUnit": "登録受付も価格もまだありません",
-  "PricingWays.cloudText": "サーバーを運用したくない人向けのホスト型コピーです。",
-  "PricingWays.status": "公開前",
+    "お客様のサーバーへの導入は 1 回のみ {setup}。私に運用をお任せいただく場合は月 {managed} からです。Anthropic とホスティング会社には直接お支払いいただき、私はそこに何も上乗せしません。",
+  "Pricing.h1": "AI エージェントにソフトウェアを作ってもらう費用",
+  "Pricing.lead":
+    "ソフトウェア自体は無料です。私にお支払いいただくのはご依頼いただく作業の分だけで、Anthropic とホスティング会社には直接お支払いいただきます。",
+  "Pricing.offersTitle": "段階ごとのご提案",
+  "Pricing.freeName": "自分で動かす",
+  "Pricing.freePrice": "無料",
+  "Pricing.freeFits":
+    "開発者がいて、その方が自力でインストールし運用するチーム向け。ソースコードの公開後は、すべての機能を無料で使えます。",
+  "Pricing.pilot":
+    "先着 5 社は {pilot}。仕上げ前の段階でお使いいただき、うまく動かなかったところを教えていただきます。",
+  "Pricing.included": "含まれる内容",
+  "Pricing.includedAbout": "含まれる内容：{offer}",
+  "Pricing.costsTitle": "私以外に支払う費用",
+  "Pricing.yoursTitle": "それぞれの所有者",
+  "Pricing.stopTitle": "やめる場合",
+  "Pricing.stop1": "いつでもやめられます。コードもサーバーも導入した環境も、すべて手元に残ります。",
+  "Pricing.stop2": "運用をお任せの場合：月単位でいつでも解約でき、すべてそのまま動き続けます。",
+  "Pricing.q1": "なぜ Anthropic には自分で支払うのですか？",
+  "Pricing.a1":
+    "エージェントは、お客様ご自身がサーバー上でログインした、お客様の Claude のサブスクリプションで動くからです。ログイン情報が私に届くことはなく、Claude にいくらかかっているかを正確に把握できます。その利用分を私が支払ったり、転売したり、私を経由させたりすることは一切ありません。",
+  "Pricing.q2": "まず無料版で始めて、あとから導入を依頼できますか？",
+  "Pricing.a2":
+    "はい。ソースコードの公開後は、開発者の方が自力で、無料でインストールして運用できます。あとから私に導入を任せたくなったら、導入について私にご連絡ください。",
+  "Pricing.q3": "導入には何が含まれますか？",
+  "Pricing.a3":
+    "お客様のサーバーにインストールし、最大 5 つのプロジェクトをつなぎ、ルールを設定して、最初の 1 週間を一緒に確認します。導入のページに、すべての手順と最後に手元に残るものを載せています。",
+  "Pricing.setupPage": "導入の流れをステップごとに見る",
+  "Pricing.q4": "「〜から」と書かれた料金は、どんな場合に上がりますか？",
+  "Pricing.q5": "クラウド版はありますか？",
+  "Pricing.a5":
+    "いいえ。お客様のサーバーで動くので、コードもログイン情報もお客様の手元に残ります。",
+  "Pricing.closeTitle": "どのプランが合うかお迷いですか？",
+  "Pricing.closeText": "作ってほしいものを教えてください。",
   "PricingNext.newsletter": "購読して公開のお知らせを受け取る",
   "PricingNext.blog": "開発の様子をブログで見る",
   // Site spine: header, footer and the stage's actions

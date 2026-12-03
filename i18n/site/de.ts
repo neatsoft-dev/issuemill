@@ -191,21 +191,42 @@ export default {
   "OnThisPage.title": "Auf dieser Seite",
   "Pricing.crumb": "Preise",
   "SiteFooter.legal": "Rechtliches",
-  "Pricing.title": "{site}-Preise: frei unter AGPL-3.0, sobald es öffnet",
+  "Pricing.title": "Was es kostet, wenn KI-Agenten deine Software bauen | {site}",
   "Pricing.description":
-    "{site} ist ein Live-Panel für headless Claude-Code-Läufe an GitHub-Issues. Der Code öffnet unter AGPL-3.0, dann eine Cloud. Noch ist nichts offen.",
-  "PricingHero.title": "Kostenlos selbst betreiben, sobald der Code öffnet",
-  "PricingHero.lead":
-    "{site} ist ein Live-Panel für headless Claude-Code-Läufe an GitHub-Issues. Der Code wird unter AGPL-3.0 geöffnet und läuft dann kostenlos auf deinem eigenen Server, danach kommt eine gehostete Cloud. Beides ist noch nicht offen, es gibt also nichts zu kaufen und keine Registrierung.",
-  "PricingWays.title": "Zwei Wege, {site} zu betreiben",
-  "PricingWays.runTitle": "Selbst betreiben",
-  "PricingWays.runUnit": "Kostenlos unter AGPL-3.0, sobald der Code öffnet",
-  "PricingWays.runText":
-    "Mit Docker Compose auf einem Linux-Server bereitstellen. Du zahlst nur deinen Serveranbieter.",
-  "PricingWays.cloudTitle": "{site} Cloud",
-  "PricingWays.cloudUnit": "Noch keine Registrierung und kein Preis",
-  "PricingWays.cloudText": "Eine gehostete Kopie für alle, die lieber keinen Server betreiben.",
-  "PricingWays.status": "Noch nicht offen",
+    "Einrichtung auf deinem Server einmalig für {setup}, oder ich betreibe es für dich ab {managed} im Monat. Anthropic und deinen Hoster bezahlst du direkt, und ich schlage nichts darauf auf.",
+  "Pricing.h1": "Was es kostet, wenn KI-Agenten deine Software bauen",
+  "Pricing.lead":
+    "Die Software ist kostenlos. Mich bezahlst du nur für die Arbeit, die du erledigt haben willst, und Anthropic und deinen Hoster bezahlst du direkt.",
+  "Pricing.offersTitle": "Die Angebote, Stufe für Stufe",
+  "Pricing.freeName": "Selbst betreiben",
+  "Pricing.freePrice": "Kostenlos",
+  "Pricing.freeFits":
+    "Für ein Team mit einem Entwickler, der es allein installiert und betreibt. Alle Funktionen, kostenlos, sobald der Quellcode offen ist.",
+  "Pricing.pilot":
+    "{pilot} für die ersten fünf. Du bekommst es, bevor es ausgefeilt ist, und sagst mir, was kaputtgegangen ist.",
+  "Pricing.included": "Was alles dabei ist",
+  "Pricing.includedAbout": "Was alles dabei ist: {offer}",
+  "Pricing.costsTitle": "Was du außerdem an andere zahlst",
+  "Pricing.yoursTitle": "Wem was gehört",
+  "Pricing.stopTitle": "Wenn du aufhörst",
+  "Pricing.stop1":
+    "Du kannst jederzeit aufhören und behältst alles: den Code, den Server und die Einrichtung.",
+  "Pricing.stop2": "Managed Service: monatlich kündbar, und alles läuft weiter.",
+  "Pricing.q1": "Warum zahle ich Anthropic selbst?",
+  "Pricing.a1":
+    "Weil die Agenten mit deinem eigenen Claude-Abo laufen, bei dem du dich selbst auf deinem Server anmeldest. Dein Login erreicht mich nie, und du siehst genau, was Claude dich kostet. Diese Nutzung bezahle ich nie, verkaufe sie nicht weiter und leite sie nicht über mich.",
+  "Pricing.q2": "Kann ich mit der kostenlosen Version anfangen und die Einrichtung später buchen?",
+  "Pricing.a2":
+    "Ja. Sobald der Quellcode offen ist, kann dein Entwickler es allein und kostenlos installieren und betreiben. Wenn ich es später für dich einrichten soll, schreib mir und frag nach der Einrichtung.",
+  "Pricing.q3": "Was gehört zur Einrichtung?",
+  "Pricing.a3":
+    "Ich installiere es auf deinem Server, binde bis zu fünf Projekte an, lege die Regeln fest und gehe die erste Woche mit dir durch. Auf der Seite zur Einrichtung steht jeder Schritt und was du am Ende hast.",
+  "Pricing.setupPage": "Die Einrichtung, Schritt für Schritt",
+  "Pricing.q4": "Was erhöht einen „Ab“-Preis?",
+  "Pricing.q5": "Gibt es eine Cloud-Version?",
+  "Pricing.a5": "Nein. Es läuft auf deinem Server, also bleiben dein Code und dein Login bei dir.",
+  "Pricing.closeTitle": "Nicht sicher, was passt?",
+  "Pricing.closeText": "Sag mir, was du bauen lassen willst.",
   "PricingNext.newsletter": "Abonnieren und erfahren, wann es öffnet",
   "PricingNext.blog": "Den Aufbau im Blog verfolgen",
   // Site spine: header, footer and the stage's actions

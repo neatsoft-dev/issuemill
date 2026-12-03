@@ -33,6 +33,7 @@ import { handler as videoSitemap } from "./routes/video-sitemap.xml.ts"
 import { handler as video } from "./routes/video/[file].ts"
 import { DEMO_VIDEO } from "./demo-video.ts"
 import type { WebsiteNumbers } from "./numbers.ts"
+import { PRICES } from "./services.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
 import { ogImageAlt, type OgImageKey } from "./og-images.ts"
@@ -397,6 +398,15 @@ describe("the public website", () => {
     expect(html.slice(html.indexOf(`id="faq"`)).match(/<details\b/g)).toHaveLength(5)
   })
 
+  it("shows the setup's pilot price on the home page only while the pilot is open", async () => {
+    const pilot = `$${(PRICES.pilot / 100).toLocaleString(`en`)} for the first five customers`
+    const band = (html: string) => html.slice(html.indexOf(`id="offers"`), html.indexOf(`id="faq"`))
+    const shut = siteWith(config, false, false, homePage(DEMO_VIDEO, undefined, false))
+
+    expect(band((await page("/")).html)).toContain(pilot)
+    expect(band((await page("/", shut)).html)).not.toContain(pilot)
+  })
+
   it("keeps developer words and round-the-clock claims out of the English home page's content", async () => {
     const main = element((await page("/")).html, "main")!
 
@@ -705,42 +715,12 @@ describe("the public website", () => {
     expect(tracker).toContain(`data-do-not-track="true"`)
     expect(html.indexOf("stats.example.com/script.js")).toBeLessThan(html.indexOf("/analytics.js"))
   })
-  it("says on /pricing what Ringmaster does and that neither its AGPL-3.0 source nor its cloud is open yet, with nothing to buy", async () => {
-    const { status, html } = await page("/pricing")
-    const main = element(html, "main")!
-
-    expect(status).toBe(200)
-    expect(headingOne(html)).toBe("Free to run yourself, once the source opens")
-    expect(main).toContain("a live panel over headless Claude Code runs on GitHub issues")
-    expect(main).toContain("Its source will open under AGPL-3.0")
-    expect(main.match(/>Not open yet</g)).toHaveLength(2)
-    expect(main).not.toMatch(/<form\b|\$\d|sign-up"|\/sign-up|\/try\b|trial|\/docs\/deploy/i)
-  })
-
-  it("leads from /pricing to the newsletter while it is on, else to the blog while it has a post, else nowhere", async () => {
-    const actions = async (app: typeof handler) =>
-      element((await page("/pricing", app)).html, "main")!.match(/data-e2e="pricing-follow"/g) ?? []
-
-    const news = element((await page("/pricing", withNewsletter)).html, "main")!
-    expect(hrefOf(linkNamed(news, "Subscribe to hear when it opens"))).toBe("/subscribe")
-    const blog = element((await page("/pricing", withBlog)).html, "main")!
-    expect(hrefOf(linkNamed(blog, "Follow the build on the blog"))).toBe("/blog")
-    expect(await actions(withNewsletter)).toHaveLength(1)
-    expect(await actions(handler)).toEqual([])
-  })
-
-  it("keeps the pricing page's links in its language", async () => {
+  it("keeps the pricing page's links in its language, with no newsletter or blog follow-up", async () => {
     const { html } = await page("/de/pricing", withNewsletter)
 
     expect(html).toContain(`<link rel="canonical" href="${site}/de/pricing"`)
-    expect(html).toContain(`href="/de/subscribe"`)
-  })
-
-  it("offers only the software, at no cost, in the pricing page's structured data", async () => {
-    const graph = jsonLdGraph((await page("/pricing")).html)
-    const software = graph.find((entity) => entity["@id"] === `${site}/#software`)
-
-    expect(software?.offers).toEqual({ "@type": "Offer", price: 0, priceCurrency: "USD" })
+    expect(html).toContain(`href="/de/contact?service=setup"`)
+    expect(element(html, "main")).not.toContain(`data-e2e="pricing-follow"`)
   })
 
   it("roots every page's breadcrumb trail at the home page's full address", async () => {
@@ -800,7 +780,7 @@ describe("the public website", () => {
     expect(off).not.toContain("Umami")
   })
 
-  it("links the product's pages, the developers' reading, the ways to work with Anton and both legal pages from every page's footer, with no sign-in and no API docs", async () => {
+  it("links the product's pages, the developers' reading, the three services and the other ways to work with Anton and both legal pages from every page's footer, with no sign-in and no API docs", async () => {
     const footer = element((await page("/")).html, "footer")!
 
     for (
@@ -811,6 +791,9 @@ describe("the public website", () => {
         ["Developers", "/developers"],
         ["Docs", "/docs"],
         ["Changelog", "/changelog"],
+        ["Setup", "/services/setup"],
+        ["Managed", "/services/managed"],
+        ["Team workflow", "/services/team-workflow"],
         ["Write to me", "/contact"],
         ["About me", "/about"],
       ]

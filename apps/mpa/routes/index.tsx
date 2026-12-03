@@ -21,6 +21,7 @@ import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { DEMO_VIDEO } from "../demo-video.ts"
 import { SITE_LANGUAGES } from "../languages.ts"
 import { websiteNumber, type WebsiteNumbers, websiteNumbers } from "../numbers.ts"
+import { PILOT_OPEN, PRICES } from "../services.ts"
 import {
   PERSON_JSON_LD,
   SITE_NAME,
@@ -59,7 +60,7 @@ export const HOME_OFFERS: readonly Offer[] = [
     service: `setup`,
     name: `Home.setupName`,
     priceLine: `Home.setupPrice`,
-    amount: 150_000,
+    amount: PRICES.setup,
     from: false,
     monthly: false,
     text: `Home.setupText`,
@@ -68,7 +69,7 @@ export const HOME_OFFERS: readonly Offer[] = [
     service: `managed`,
     name: `Home.managedName`,
     priceLine: `Home.managedPrice`,
-    amount: 200_000,
+    amount: PRICES.managedFrom,
     from: true,
     monthly: true,
     text: `Home.managedText`,
@@ -77,15 +78,12 @@ export const HOME_OFFERS: readonly Offer[] = [
     service: `team-workflow`,
     name: `Home.teamName`,
     priceLine: `Home.teamPrice`,
-    amount: 600_000,
+    amount: PRICES.teamFrom,
     from: true,
     monthly: false,
     text: `Home.teamText`,
   },
 ]
-
-/** The pilot price of the setup, in cents, shown as the setup card's second price line. */
-export const PILOT_AMOUNT = 90_000
 
 /** `cents` as whole dollars in the page's language, such as `$1,500`. */
 function price(cents: number, language: string): string {
@@ -587,9 +585,10 @@ function WhoRunsIt(): JSX.Element {
 
 /**
  * The three offers as plan cards with no highlight, each asking about itself on the contact page,
- * then the total cost, the free route and the way to the full comparison.
+ * then the total cost, the free route and the way to the full comparison. The setup card names
+ * the pilot price only while `pilotOpen`.
  */
-function Offers(): JSX.Element {
+function Offers({ pilotOpen }: { pilotOpen: boolean }): JSX.Element {
   const { t, href, rich, language } = useSite()
   return (
     <Band id="offers" labelledBy="offers-title">
@@ -605,8 +604,8 @@ function Offers(): JSX.Element {
               headingLevel={3}
               planName={t.t(offer.name)}
               price={t.t(offer.priceLine, { price: price(offer.amount, language) })}
-              priceNote={offer.service === `setup`
-                ? t.t(`Home.setupPilot`, { price: price(PILOT_AMOUNT, language) })
+              priceNote={pilotOpen && offer.service === `setup`
+                ? t.t(`Home.setupPilot`, { price: price(PRICES.pilot, language) })
                 : undefined}
               description={t.t(offer.text)}
               action={{
@@ -704,10 +703,14 @@ function Closing(): JSX.Element {
 /**
  * The home page for business readers, with `video` in the hero when there is one: what is sold and
  * by whom, how it works, what keeps it safe, Anton's own numbers from `numbers`, who runs it, the
- * offers, the questions and the closing band. `/` in the default language and `/<language>` in
- * every other (`routes/[lang]/index.tsx`).
+ * offers (the pilot price only while `pilotOpen`), the questions and the closing band. `/` in the
+ * default language and `/<language>` in every other (`routes/[lang]/index.tsx`).
  */
-export function homePage(video: HomeVideo | undefined, numbers: WebsiteNumbers = websiteNumbers) {
+export function homePage(
+  video: HomeVideo | undefined,
+  numbers: WebsiteNumbers = websiteNumbers,
+  pilotOpen: boolean = PILOT_OPEN,
+) {
   const shown = homeNumbers(numbers)
   return define.page(function Home({ state }) {
     const { t } = useSite()
@@ -722,7 +725,7 @@ export function homePage(video: HomeVideo | undefined, numbers: WebsiteNumbers =
         <Safety />
         <Numbers numbers={shown} />
         <WhoRunsIt />
-        <Offers />
+        <Offers pilotOpen={pilotOpen} />
         <Questions />
         <Closing />
       </SiteFrame>

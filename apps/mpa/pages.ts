@@ -1,5 +1,5 @@
 import { HOME_HEAD, HOME_UPDATED } from "./routes/index.tsx"
-import { PRICING_HEAD, PRICING_UPDATED } from "./routes/[[lang]]/pricing.tsx"
+import { PRICING_HEAD } from "./routes/[[lang]]/pricing.tsx"
 import { HOW_IT_WORKS_HEAD } from "./routes/[[lang]]/how-it-works.tsx"
 import { topicHead } from "./routes/[[lang]]/how-it-works/[slug].tsx"
 import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_UPDATED, topicPath, TOPICS } from "./how-it-works-data.ts"
@@ -97,7 +97,7 @@ export const SITE_PAGES: readonly SitePage[] = [
   ...COMPARE_PAGES.map((page) =>
     sitePage(comparePath(page.slug), comparePageHead(siteEnglishText(), page), CHECKED_ON)
   ),
-  sitePage(`/pricing`, PRICING_HEAD, PRICING_UPDATED),
+  sitePage(`/pricing`, PRICING_HEAD, SERVICES_UPDATED),
   ...SERVICE_SLUGS.map((slug) =>
     sitePage(
       servicePath(slug),

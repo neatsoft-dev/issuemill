@@ -187,21 +187,42 @@ export default {
   "OnThisPage.title": "Nesta página",
   "Pricing.crumb": "Preços",
   "SiteFooter.legal": "Jurídico",
-  "Pricing.title": "Preços do {site}: livre sob AGPL-3.0 quando abrir",
+  "Pricing.title": "Quanto custa ter agentes de IA criando seu software | {site}",
   "Pricing.description":
-    "{site} é um painel ao vivo das execuções headless do Claude Code em issues do GitHub. O código abre sob AGPL-3.0, depois uma nuvem. Nada abriu ainda.",
-  "PricingHero.title": "Grátis para rodar você mesmo, quando o código abrir",
-  "PricingHero.lead":
-    "{site} é um painel ao vivo das execuções headless do Claude Code em issues do GitHub. O código vai abrir sob AGPL-3.0, grátis para rodar no seu próprio servidor, e depois vem uma nuvem hospedada. Nada abriu ainda, então não há nada para comprar nem cadastro.",
-  "PricingWays.title": "Duas formas de rodar o {site}",
-  "PricingWays.runTitle": "Rode você mesmo",
-  "PricingWays.runUnit": "Grátis sob AGPL-3.0 quando o código abrir",
-  "PricingWays.runText":
-    "Faça o deploy com Docker Compose em um servidor Linux. Você paga só o seu provedor de servidor.",
-  "PricingWays.cloudTitle": "{site} na nuvem",
-  "PricingWays.cloudUnit": "Sem cadastro e sem preço por enquanto",
-  "PricingWays.cloudText": "Uma cópia hospedada para quem prefere não cuidar de servidor.",
-  "PricingWays.status": "Ainda não abriu",
+    "Instalação no seu servidor por {setup}, uma vez, ou eu opero para você a partir de {managed} por mês. Você paga diretamente à Anthropic e à sua hospedagem, e eu não acrescento nada a esses valores.",
+  "Pricing.h1": "Quanto custa ter agentes de IA criando seu software",
+  "Pricing.lead":
+    "O software é grátis. Você só me paga pelo trabalho que pedir, e paga diretamente à Anthropic e à sua hospedagem.",
+  "Pricing.offersTitle": "As ofertas, passo a passo",
+  "Pricing.freeName": "Rode você mesmo",
+  "Pricing.freePrice": "Grátis",
+  "Pricing.freeFits":
+    "Para um time com um desenvolvedor, que instala e roda o software sozinho. Todos os recursos, de graça, quando o código-fonte abrir.",
+  "Pricing.pilot":
+    "{pilot} para os cinco primeiros clientes. Você recebe antes do acabamento final e me conta o que quebrou.",
+  "Pricing.included": "O que está incluído",
+  "Pricing.includedAbout": "O que está incluído: {offer}",
+  "Pricing.costsTitle": "O que você também paga a terceiros",
+  "Pricing.yoursTitle": "De quem é cada coisa",
+  "Pricing.stopTitle": "Se você parar",
+  "Pricing.stop1": "Pare quando quiser e fique com tudo: o código, o servidor e a instalação.",
+  "Pricing.stop2": "Gerenciado: cancele em qualquer mês, e tudo continua funcionando.",
+  "Pricing.q1": "Por que eu mesmo pago à Anthropic?",
+  "Pricing.a1":
+    "Porque os agentes rodam na sua própria assinatura do Claude, com o login feito por você no seu servidor. Seu login nunca chega até mim, e você vê exatamente quanto o Claude custa para você. Nunca pago, revendo ou faço passar por mim esse uso.",
+  "Pricing.q2": "Posso começar com a versão grátis e contratar a instalação depois?",
+  "Pricing.a2":
+    "Sim. Quando o código-fonte abrir, seu desenvolvedor pode instalar e rodar o software sozinho, de graça. Se mais tarde você quiser que eu faça a instalação, é só me escrever e perguntar sobre ela.",
+  "Pricing.q3": "O que a instalação inclui?",
+  "Pricing.a3":
+    "Eu instalo no seu servidor, conecto até cinco projetos, defino as regras e acompanho a primeira semana com você. A página da instalação mostra cada passo e o que você tem no final.",
+  "Pricing.setupPage": "A instalação, passo a passo",
+  "Pricing.q4": "O que aumenta um preço “a partir de”?",
+  "Pricing.q5": "Existe uma versão na nuvem?",
+  "Pricing.a5":
+    "Não. O software roda no seu servidor, então seu código e seu login ficam com você.",
+  "Pricing.closeTitle": "Não sabe qual combina com você?",
+  "Pricing.closeText": "Me conte o que você quer que eu construa.",
   "PricingNext.newsletter": "Assine para saber quando abrir",
   "PricingNext.blog": "Acompanhe a construção no blog",
   // Site spine: header, footer and the stage's actions

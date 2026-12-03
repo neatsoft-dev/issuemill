@@ -176,21 +176,41 @@ export default {
   "OnThisPage.title": "On this page",
   "Pricing.crumb": "Pricing",
   "SiteFooter.legal": "Legal",
-  "Pricing.title": "{site} pricing: free under AGPL-3.0 once it opens",
+  "Pricing.title": "What it costs to have AI agents build your software | {site}",
   "Pricing.description":
-    "{site} is a live panel over headless Claude Code runs on GitHub issues. Its source opens under AGPL-3.0, then a cloud. Neither is open yet.",
-  "PricingHero.title": "Free to run yourself, once the source opens",
-  "PricingHero.lead":
-    "{site} is a live panel over headless Claude Code runs on GitHub issues. Its source will open under AGPL-3.0, free to run on your own server, and a hosted cloud comes after that. Neither is open yet, so there is nothing to buy or sign up for.",
-  "PricingWays.title": "Two ways to run {site}",
-  "PricingWays.runTitle": "Run it yourself",
-  "PricingWays.runUnit": "Free under AGPL-3.0 once the source opens",
-  "PricingWays.runText":
-    "Deploy it with Docker Compose on one Linux server. You pay only your server provider.",
-  "PricingWays.cloudTitle": "{site} cloud",
-  "PricingWays.cloudUnit": "No sign-up and no price yet",
-  "PricingWays.cloudText": "A hosted copy for people who would rather not run a server.",
-  "PricingWays.status": "Not open yet",
+    "Setup on your server {setup} once, or I run it for you from {managed} a month. You pay Anthropic and your host directly, and I add nothing on top.",
+  "Pricing.h1": "What it costs to have AI agents build your software",
+  "Pricing.lead":
+    "The software is free. You pay me only for the work you want done, and you pay Anthropic and your host directly.",
+  "Pricing.offersTitle": "The offers, step by step",
+  "Pricing.freeName": "Run it yourself",
+  "Pricing.freePrice": "Free",
+  "Pricing.freeFits":
+    "For a team with a developer, who installs and runs it alone. Every feature, free, once the source opens.",
+  "Pricing.pilot":
+    "{pilot} for the first five. You get it before it is polished and tell me what broke.",
+  "Pricing.included": "What's included",
+  "Pricing.includedAbout": "What's included: {offer}",
+  "Pricing.costsTitle": "What you also pay others",
+  "Pricing.yoursTitle": "Who owns what",
+  "Pricing.stopTitle": "If you stop",
+  "Pricing.stop1": "Stop at any time and keep everything: the code, the server and the setup.",
+  "Pricing.stop2": "Managed: cancel any month, and everything keeps running.",
+  "Pricing.q1": "Why do I pay Anthropic myself?",
+  "Pricing.a1":
+    "Because the agents run on your own Claude subscription, signed in by you on your server. Your login never reaches me, and you see exactly what Claude costs you. I never pay for, resell or route that usage.",
+  "Pricing.q2": "Can I start with the free version and buy setup later?",
+  "Pricing.a2":
+    "Yes. Once the source opens, your developer can install and run it alone, for free. If you want me to set it up later, write to me and ask about the setup.",
+  "Pricing.q3": "What does the setup include?",
+  "Pricing.a3":
+    "I install it on your server, connect up to five projects, set the rules and read the first week with you. Its page lists every step and what you have at the end.",
+  "Pricing.setupPage": "The setup, step by step",
+  "Pricing.q4": "What raises a “from” price?",
+  "Pricing.q5": "Is there a cloud version?",
+  "Pricing.a5": "No. It runs on your server, so your code and your login stay with you.",
+  "Pricing.closeTitle": "Not sure which fits?",
+  "Pricing.closeText": "Tell me what you need built.",
   "PricingNext.newsletter": "Subscribe to hear when it opens",
   "PricingNext.blog": "Follow the build on the blog",
   // Site spine: header, footer and the stage's actions

@@ -188,21 +188,42 @@ export default {
   "OnThisPage.title": "En esta página",
   "Pricing.crumb": "Precios",
   "SiteFooter.legal": "Legal",
-  "Pricing.title": "Precios de {site}: libre bajo AGPL-3.0 cuando abra",
+  "Pricing.title": "Cuánto cuesta que agentes de IA creen tu software | {site}",
   "Pricing.description":
-    "{site} es un panel en vivo de ejecuciones headless de Claude Code sobre issues de GitHub. Abrirá su código bajo AGPL-3.0 y luego una nube. Aún no.",
-  "PricingHero.title": "Gratis si lo ejecutas tú, cuando se abra el código",
-  "PricingHero.lead":
-    "{site} es un panel en vivo de las ejecuciones headless de Claude Code sobre issues de GitHub. Su código se abrirá bajo AGPL-3.0, gratis para ejecutarlo en tu propio servidor, y después llegará una nube alojada. Nada está abierto aún, así que no hay nada que comprar ni registro.",
-  "PricingWays.title": "Dos formas de ejecutar {site}",
-  "PricingWays.runTitle": "Ejecútalo tú",
-  "PricingWays.runUnit": "Gratis bajo AGPL-3.0 cuando se abra el código",
-  "PricingWays.runText":
-    "Despliégalo con Docker Compose en un servidor Linux. Solo pagas a tu proveedor de servidores.",
-  "PricingWays.cloudTitle": "{site} en la nube",
-  "PricingWays.cloudUnit": "Sin registro y sin precio por ahora",
-  "PricingWays.cloudText": "Una copia alojada para quien prefiera no gestionar un servidor.",
-  "PricingWays.status": "Aún no disponible",
+    "La instalación en tu servidor, {setup} en un solo pago, o lo gestiono por ti desde {managed} al mes. A Anthropic y a tu proveedor de hosting les pagas tú directamente, y yo no añado nada encima.",
+  "Pricing.h1": "Cuánto cuesta que agentes de IA creen tu software",
+  "Pricing.lead":
+    "El software es gratis. Solo me pagas por el trabajo que quieras encargarme, y a Anthropic y a tu proveedor de hosting les pagas tú directamente.",
+  "Pricing.offersTitle": "Las ofertas, paso a paso",
+  "Pricing.freeName": "Gestiónalo tú",
+  "Pricing.freePrice": "Gratis",
+  "Pricing.freeFits":
+    "Para un equipo con un desarrollador que lo instala y lo gestiona por su cuenta. Todas las funciones, gratis, cuando se abra el código.",
+  "Pricing.pilot":
+    "{pilot} para los cinco primeros clientes. Lo tienes antes de que esté pulido y me cuentas qué se rompió.",
+  "Pricing.included": "Qué incluye",
+  "Pricing.includedAbout": "Qué incluye: {offer}",
+  "Pricing.costsTitle": "Lo que también pagas a otros",
+  "Pricing.yoursTitle": "De quién es cada cosa",
+  "Pricing.stopTitle": "Si lo dejas",
+  "Pricing.stop1":
+    "Puedes dejarlo en cualquier momento y quedarte con todo: el código, el servidor y la instalación.",
+  "Pricing.stop2": "Gestionado: puedes cancelar cualquier mes, y todo sigue funcionando.",
+  "Pricing.q1": "¿Por qué le pago yo a Anthropic?",
+  "Pricing.a1":
+    "Porque los agentes funcionan con tu propia suscripción a Claude, en la que inicias sesión tú, en tu servidor. Tu acceso nunca me llega, y ves exactamente cuánto te cuesta Claude. Ese uso nunca lo pago yo, no lo revendo y no pasa por mí.",
+  "Pricing.q2": "¿Puedo empezar con la versión gratuita y contratar la instalación más adelante?",
+  "Pricing.a2":
+    "Sí. Cuando se abra el código, tu desarrollador podrá instalarlo y gestionarlo por su cuenta, gratis. Si más adelante quieres que lo instale yo, escríbeme y pregúntame por la instalación.",
+  "Pricing.q3": "¿Qué incluye la instalación?",
+  "Pricing.a3":
+    "Lo instalo en tu servidor, conecto hasta cinco proyectos, defino las reglas y reviso contigo la primera semana. Su página recoge cada paso y lo que tienes al final.",
+  "Pricing.setupPage": "La instalación, paso a paso",
+  "Pricing.q4": "¿Qué hace subir un precio «desde»?",
+  "Pricing.q5": "¿Hay una versión en la nube?",
+  "Pricing.a5": "No. Funciona en tu servidor, así que tu código y tu acceso se quedan contigo.",
+  "Pricing.closeTitle": "¿No sabes cuál te encaja?",
+  "Pricing.closeText": "Cuéntame qué necesitas que construya.",
   "PricingNext.newsletter": "Suscríbete para saber cuándo abre",
   "PricingNext.blog": "Sigue la construcción en el blog",
   // Site spine: header, footer and the stage's actions

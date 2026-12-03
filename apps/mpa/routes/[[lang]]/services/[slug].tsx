@@ -1,19 +1,18 @@
 // A service page exists in every language the site serves: its words are keys of the `site`
 // catalog and its prices are values, both named in `services.ts`.
-import type { ComponentChildren, JSX } from "preact"
+import type { JSX } from "preact"
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { Formatters } from "@spy4x/time/format"
 import { HttpError } from "@spy4x/preact-server"
-import { IconArrowRight, IconCheck } from "@spy4x/preact-icons"
+import { IconArrowRight } from "@spy4x/preact-icons"
 import { Badge } from "@spy4x/preact-ui/badge"
 import { FactList } from "@spy4x/preact-ui/fact-list"
 import { FaqList } from "@spy4x/preact-ui/faq-list"
 import { FeatureCard } from "@spy4x/preact-ui/feature-card"
-import { useFormat } from "@spy4x/preact-ui/format"
 import { Steps } from "@spy4x/preact-ui/steps"
 import { InnerPage, innerPageJsonLd } from "../../../components/inner-page.tsx"
-import { GLOSSARY_TERMS, glossaryPath, type GlossaryTermId } from "../../../glossary.ts"
+import { CostTable, Ticks, useServiceText } from "../../../components/service-text.tsx"
 import { siteTranslator } from "../../../languages.ts"
 import {
   PILOT_OPEN,
@@ -27,7 +26,6 @@ import {
   SERVICES_PARENT,
   SERVICES_UPDATED,
   serviceValues,
-  THIRD_PARTY,
 } from "../../../services.ts"
 import { PERSON_JSON_LD, SITE_NAME, siteFormat, SiteFrame } from "../../../site.tsx"
 import { SiteLanguage, useSite } from "../../../use-site.tsx"
@@ -44,7 +42,7 @@ export function serviceHead(
 }
 
 /** An offer's `Offer` node: a fixed price, or a lowest price, once or each month. */
-function offerJsonLd(t: Translator<string>, offer: ServiceOffer, url: string): unknown {
+export function offerJsonLd(t: Translator<string>, offer: ServiceOffer, url: string): unknown {
   const price = offer.cents / 100
   const base = { "@type": `Offer`, name: t.t(offer.name), url, priceCurrency: `USD` }
   if (offer.kind === `fixed`) return { ...base, price }
@@ -127,22 +125,6 @@ export function serviceHandlers(pilotOpen: boolean) {
 
 export const handler = serviceHandlers(PILOT_OPEN)
 
-const LINK = `font-medium text-primary underline underline-offset-4`
-
-/** A list whose items may hold links, each marked with a tick. */
-function Ticks({ items }: { items: readonly ComponentChildren[] }): JSX.Element {
-  return (
-    <ul class="flex flex-col gap-3">
-      {items.map((item, index) => (
-        <li key={index} class="flex items-start gap-2">
-          <IconCheck class="mt-1 size-4 shrink-0 text-primary" aria-hidden="true" />
-          <span class="text-pretty">{item}</span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 /**
  * One service's page, in the order a buyer's doubts come up: the cost, why trust one person, what
  * if either side stops, what the client provides, the steps, the result, the limits, questions,
@@ -151,24 +133,8 @@ function Ticks({ items }: { items: readonly ComponentChildren[] }): JSX.Element 
 function ServiceBody(
   { page, pilotOpen }: { page: ServicePage; pilotOpen: boolean },
 ): JSX.Element {
-  const { t, href, rich } = useSite()
-  const values = { ...serviceValues(useFormat()), site: SITE_NAME }
-  const term = (id: GlossaryTermId) => (text: string) => (
-    <a href={href(glossaryPath(id))} class={LINK}>{text}</a>
-  )
-  const out = (url: string) => (text: string) => (
-    <a href={url} class={LINK} rel="noopener">{text}</a>
-  )
-  // Every glossary term is a tag of its own id, so a string links a term's first use by its anchor.
-  const tags = {
-    ...Object.fromEntries(GLOSSARY_TERMS.map(({ id }) => [id, term(id as GlossaryTermId)])),
-    strong: (text: string) => <strong class="font-semibold">{text}</strong>,
-    managed: (text: string) => <a href={href(servicePath(`managed`))} class={LINK}>{text}</a>,
-    "claude-pricing": out(THIRD_PARTY.claude.source),
-    "claude-terms": out(THIRD_PARTY.claude.terms),
-    "server-pricing": out(THIRD_PARTY.server.source),
-  }
-  const say = (key: string) => rich(key, tags, values)
+  const { t, href } = useSite()
+  const { say, values } = useServiceText()
   // A line that quotes the run numbers shows only while `numbers.json` has them all.
   const shown = (key: string) => `runs` in values || !RUN_NUMBER_KEYS.has(key)
   const pilot = pilotOpen ? page.pilot : undefined
@@ -226,7 +192,7 @@ function ServiceBody(
           title: t.t(`Service.costsTitle`),
           children: (
             <>
-              <CostTable page={page} say={say} />
+              <CostTable rows={page.costs} say={say} e2e="service-costs" />
               {page.totals.map((key) => <p key={key} class="text-pretty">{say(key)}</p>)}
               <p class="text-pretty">{say(`Service.costsWhyTeam`)}</p>
               <p class="text-pretty">{say(`Service.costsWhyServer`)}</p>
@@ -350,44 +316,5 @@ function ServiceBody(
         },
       ]}
     />
-  )
-}
-
-/**
- * Everything the client pays, in a real table: what, to whom and how much. On a phone "to whom"
- * moves under "what", so two columns stay readable at 390 px.
- */
-function CostTable(
-  { page, say }: { page: ServicePage; say: (key: string) => JSX.Element },
-): JSX.Element {
-  const { t } = useSite()
-  const cell = `px-4 py-3 align-top text-start`
-  return (
-    <div class="overflow-x-auto rounded-card border border-subtle" data-e2e="service-costs">
-      <table class="w-full text-sm">
-        <caption class="sr-only">{t.t(`Service.costsCaption`)}</caption>
-        <thead class="bg-canvas">
-          <tr>
-            <th scope="col" class={`${cell} font-medium`}>{t.t(`Service.costsWhat`)}</th>
-            <th scope="col" class={`${cell} hidden font-medium sm:table-cell`}>
-              {t.t(`Service.costsWho`)}
-            </th>
-            <th scope="col" class={`${cell} font-medium`}>{t.t(`Service.costsAmount`)}</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-subtle bg-surface">
-          {page.costs.map(({ what, who, amount }) => (
-            <tr key={what}>
-              <th scope="row" class={`${cell} w-1/3 font-medium`}>
-                {say(what)}
-                <span class="mt-1 block font-normal text-muted sm:hidden">{say(who)}</span>
-              </th>
-              <td class={`${cell} hidden text-muted sm:table-cell`}>{say(who)}</td>
-              <td class={`${cell} text-pretty`}>{say(amount)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   )
 }
