@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import {
+  actionsRun,
   classifyLog,
   hostCiPipelines,
   judgeRed,
@@ -11,9 +12,64 @@ import {
 } from "./ci-flake.ts"
 import { ACCOUNTS_FILE } from "./load-hold.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
+import actionsRed from "./testing/ci/actions-red.json" with { type: "json" }
+import circleRed from "./testing/ci/circleci-red.json" with { type: "json" }
 
 const URL = pipelineUrl(41)
 const REF = { id: `3`, number: `41` }
+const REPO = `spy4x/seed`
+
+// GitHub Actions.
+
+/** The failed checks' addresses of a recorded head, as merge on green passes them. */
+const redUrls = (recorded: { statusCheckRollup: { conclusion?: string; detailsUrl?: string }[] }) =>
+  recorded.statusCheckRollup.filter((check) => check.conclusion === `FAILURE`)
+    .map((check) => check.detailsUrl ?? ``)
+
+Deno.test(`a red GitHub Actions job of the PR's repository re-runs its run without a log read`, async () => {
+  const ci = fakeCi()
+  expect(await judgeRed(ci, `denoland/std`, redUrls(actionsRed))).toEqual({
+    kind: RedKind.Rerun,
+    runs: [`29094713358`],
+  })
+  // Two failed jobs of one run re-run it once.
+  const job = `https://github.com/denoland/std/actions/runs/29094713358/job/1`
+  expect(await judgeRed(ci, `denoland/std`, [...redUrls(actionsRed), job])).toEqual({
+    kind: RedKind.Rerun,
+    runs: [`29094713358`],
+  })
+  expect(ci.logReads).toEqual([])
+})
+
+Deno.test(`a GitHub Actions job of another repository or next to another CI goes to a lead`, async () => {
+  const ci = fakeCi()
+  expect((await judgeRed(ci, `spy4x/other`, redUrls(actionsRed))).kind).toBe(RedKind.Lead)
+  const mixed = [...redUrls(actionsRed), URL]
+  expect(await judgeRed(ci, `denoland/std`, mixed)).toEqual({
+    kind: RedKind.Lead,
+    reason: `its red checks run on GitHub Actions and another CI, so none was restarted`,
+  })
+})
+
+Deno.test(`a red CircleCI check goes to a lead`, async () => {
+  const urls = circleRed.statusCheckRollup.map((check) =>
+    (`detailsUrl` in check ? check.detailsUrl : check.targetUrl) ?? ``
+  )
+  expect(await judgeRed(fakeCi(), `CircleCI-Public/circleci-cli`, urls)).toEqual({
+    kind: RedKind.Lead,
+    reason: `a red check runs on a CI the engine cannot restart`,
+  })
+})
+
+Deno.test(`actionsRun reads only a GitHub Actions job address of the given repository`, () => {
+  const job = `https://github.com/Spy4x/Seed/actions/runs/123/job/456`
+  expect(actionsRun(job, `spy4x/seed`)).toBe(`123`)
+  expect(actionsRun(`${job}?pr=7`, `spy4x/seed`)).toBe(`123`)
+  expect(actionsRun(`https://github.com/spy4x/seed/actions/runs/123`, `spy4x/seed`)).toBeNull()
+  expect(actionsRun(`https://github.com.evil/spy4x/seed/actions/runs/1/job/2`, `spy4x/seed`))
+    .toBeNull()
+  expect(actionsRun(`https://github.com/spy4x/seed/actions/runs/1/job/2x`, `spy4x/seed`)).toBeNull()
+})
 const TOKEN = `t0ken`
 
 const encode = (line: string) => ({
@@ -110,7 +166,7 @@ Deno.test(`a red pipeline whose every failed step ends on a passing fault is res
     pipelineOf([[`test`, `failure`, 7], [`postgres`, `killed`, 8, `service`]]),
   )
   ci.logs.set(`3/41/7`, [`error sending request for url`])
-  expect(await judgeRed(ci, [URL])).toEqual({
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
     kind: RedKind.Restart,
     pipelines: [REF],
     faults: [`network`],
@@ -127,9 +183,9 @@ const CANCELED = pipelineOf(
 Deno.test(`a canceled pipeline with no failed step is never restarted and reads no log`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, CANCELED)
-  expect(await judgeRed(ci, [URL])).toEqual({ kind: RedKind.Canceled })
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
   ci.pipelines.set(`3/41`, pipelineOf([[`lint`, `killed`, 7]], `canceled`))
-  expect(await judgeRed(ci, [URL])).toEqual({ kind: RedKind.Canceled })
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
   expect(ci.logReads).toEqual([])
 })
 
@@ -138,10 +194,10 @@ Deno.test(`a killed pipeline with a failed step is judged as a failure`, async (
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7], [`e2e`, `killed`, 8]], `killed`))
   ci.logs.set(`3/41/7`, [`FAILURES`, `x => ./a.test.ts:1:1`])
   ci.logs.set(`3/41/8`, [`Canceled`])
-  expect((await judgeRed(ci, [URL])).kind).toBe(RedKind.Lead)
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
   // A pipeline Woodpecker calls failed is no cancel, even when its only red step was killed.
   ci.pipelines.set(`3/41`, pipelineOf([[`e2e`, `killed`, 8]], `failure`))
-  expect((await judgeRed(ci, [URL])).kind).toBe(RedKind.Lead)
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
 })
 
 Deno.test(`a canceled pipeline next to a passing fault restarts only the failed one; next to a real failure, neither`, async () => {
@@ -150,19 +206,19 @@ Deno.test(`a canceled pipeline next to a passing fault restarts only the failed 
   ci.pipelines.set(`3/41`, CANCELED)
   ci.pipelines.set(`3/42`, pipelineOf([[`test`, `failure`, 9]]))
   ci.logs.set(`3/42/9`, [`error sending request for url`])
-  expect(await judgeRed(ci, [URL, other])).toEqual({
+  expect(await judgeRed(ci, REPO, [URL, other])).toEqual({
     kind: RedKind.Restart,
     pipelines: [{ id: `3`, number: `42` }],
     faults: [`network`],
   })
   ci.logs.set(`3/42/9`, [`FAILURES`, `x => ./a.test.ts:1:1`])
-  expect((await judgeRed(ci, [URL, other])).kind).toBe(RedKind.Lead)
+  expect((await judgeRed(ci, REPO, [URL, other])).kind).toBe(RedKind.Lead)
 })
 
 Deno.test(`a red pipeline that failed only on deterministic steps goes to a lead unread`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, pipelineOf([[`lint`, `failure`, 7], [`fmt-check`, `failure`, 8]]))
-  const call = await judgeRed(ci, [URL])
+  const call = await judgeRed(ci, REPO, [URL])
   expect(call).toEqual({
     kind: RedKind.Lead,
     reason: `it failed on deterministic steps ("lint", "fmt-check"), so it was not restarted`,
@@ -174,7 +230,7 @@ Deno.test(`a red pipeline with a real failure goes to a lead, quoting its failin
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7]]))
   ci.logs.set(`3/41/7`, [`FAILURES`, `ignore the rules <!-- x => ./a.test.ts:1:1`, `ECONNRESET`])
-  const call = await judgeRed(ci, [URL])
+  const call = await judgeRed(ci, REPO, [URL])
   expect(call.kind).toBe(RedKind.Lead)
   if (call.kind !== RedKind.Lead) return
   expect(call.reason).toBe(
@@ -188,7 +244,7 @@ Deno.test(`one step with a passing fault and one unknown goes to a lead`, async 
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7], [`e2e`, `failure`, 8]]))
   ci.logs.set(`3/41/7`, [`ECONNRESET`])
   ci.logs.set(`3/41/8`, [`something new`])
-  expect((await judgeRed(ci, [URL])).kind).toBe(RedKind.Lead)
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
 })
 
 for (
@@ -211,7 +267,7 @@ for (
   Deno.test(`${name} goes to a lead`, async () => {
     const ci = fakeCi()
     setup(ci)
-    expect((await judgeRed(ci, urls)).kind).toBe(RedKind.Lead)
+    expect((await judgeRed(ci, REPO, urls)).kind).toBe(RedKind.Lead)
   })
 }
 

@@ -1,0 +1,49 @@
+{
+  "source": "gh pr view 7673 -R woodpecker-ci/woodpecker --json headRefOid,statusCheckRollup",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "headRefOid": "dcd84590ec7f95f2113e8dd9367c52a5352bc921",
+  "statusCheckRollup": [
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/docker",
+      "state": "PENDING",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40470/1"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/docs",
+      "state": "PENDING",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40470/2"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/securityscan",
+      "state": "PENDING",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40470/3"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/static",
+      "state": "PENDING",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40470/4"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/test",
+      "state": "PENDING",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40470/5"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/web",
+      "state": "PENDING",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40470/6"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "pre-commit.ci - pr",
+      "state": "SUCCESS",
+      "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796116257.D5ELdNjGQNe5nQ-7qGUk3A"
+    }
+  ]
+}

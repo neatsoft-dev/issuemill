@@ -8,6 +8,7 @@ import {
   type LoadLimits,
   type Priorities,
   PRIORITIES_SET_EVENT,
+  PROJECT_CHECKS_SET_EVENT,
   PROJECT_LIVE_SET_EVENT,
   PROJECT_STOP_SET_EVENT,
 } from "@domain/engine"
@@ -19,7 +20,7 @@ import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { nextEngineMidnight, readPriorities } from "@server/engine-settings/priorities.ts"
-import { liveProjects } from "@server/engine-queue/store.ts"
+import { checkRules, liveProjects } from "@server/engine-queue/store.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
   crossSiteHeaders,
@@ -108,7 +109,8 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
 /** Everything either set may write, to compare before and after a call that must write nothing. */
 async function written(sql: postgres.Sql) {
   return {
-    projects: await sql`SELECT project, shadow FROM queue_projects ORDER BY project`,
+    projects: await sql`
+      SELECT project, shadow, required_checks, merge_without_ci FROM queue_projects ORDER BY project`,
     ceiling: await sql`SELECT max_leads, updated_by FROM engine_ceiling`,
     loadLimits: await sql`SELECT * FROM engine_load_limits`,
     priorities: await sql`SELECT * FROM project_priorities ORDER BY project`,
@@ -144,7 +146,7 @@ Deno.test(`an administrator sets dotfiles live and back to shadow, with an audit
     const off = await world.call(`engine.project.live`, live(`dotfiles`, false))
     expect(await off.json()).toEqual({ name: `dotfiles`, live: false, previous: true })
     expect([...await liveProjects(world.sql)]).toEqual([])
-    expect(await world.sql`SELECT project, shadow FROM queue_projects`)
+    expect(await world.sql`SELECT project, shadow FROM queue_projects WHERE project = 'dotfiles'`)
       .toEqual([{ project: `dotfiles`, shadow: true }])
 
     const row = (old: boolean, next: boolean) => ({
@@ -178,6 +180,68 @@ Deno.test(`a project without a page is 404 and an invalid body is 400, and neith
     const invalid = await world.call(`engine.project.live`, live(`dotfiles`, `yes`))
     expect(invalid.status).toBe(400)
     expect((await invalid.json()).error.reason).toBe(`PROJECT_LIVE_INVALID`)
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+const checks = (name: unknown, required: unknown, withoutCi: unknown) => ({
+  name,
+  required,
+  withoutCi,
+})
+
+Deno.test(`the migration keeps this repository's two Woodpecker checks, in shadow mode`, async () => {
+  await withWorld(async (world) => {
+    expect(await checkRules(world.sql)).toEqual(
+      new Map([[`ringmaster`, {
+        required: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
+        withoutCi: false,
+      }]]),
+    )
+    expect([...await liveProjects(world.sql)]).toEqual([])
+  })
+})
+
+Deno.test(`an administrator sets a project's required checks and merge without CI, with an audit row and a notice, keeping it in shadow`, async () => {
+  await withWorld(async (world) => {
+    const set = await world.call(`engine.project.checks`, checks(`dotfiles`, [`ci`, `ci`], false))
+    expect(set.status).toBe(200)
+    expect(await set.json()).toEqual({
+      name: `dotfiles`,
+      required: [`ci`],
+      withoutCi: false,
+      previous: { required: [], withoutCi: false },
+    })
+    const none = await world.call(`engine.project.checks`, checks(`dotfiles`, [], true))
+    expect((await none.json()).previous).toEqual({ required: [`ci`], withoutCi: false })
+
+    expect((await checkRules(world.sql)).get(`dotfiles`)).toEqual({ required: [], withoutCi: true })
+    expect([...await liveProjects(world.sql)]).toEqual([])
+    const row = (old: unknown, next: unknown) => ({
+      actor_user_id: world.admin,
+      request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      entity_type: `project`,
+      details: { project: `dotfiles`, old, new: next },
+    })
+    expect(await audits(world.sql, PROJECT_CHECKS_SET_EVENT)).toEqual([
+      row({ required: [], withoutCi: false }, { required: [`ci`], withoutCi: false }),
+      row({ required: [`ci`], withoutCi: false }, { required: [], withoutCi: true }),
+    ])
+    expect(await world.notices()).toHaveLength(2)
+  })
+})
+
+Deno.test(`the same check rule again, a project without a page and an invalid body write nothing`, async () => {
+  await withWorld(async (world) => {
+    const before = await written(world.sql)
+    const same = await world.call(`engine.project.checks`, checks(`dotfiles`, [], false))
+    expect(await same.json()).toMatchObject({ name: `dotfiles`, required: [], withoutCi: false })
+    expect((await world.call(`engine.project.checks`, checks(`ghost`, [], true))).status)
+      .toBe(404)
+    const invalid = await world.call(`engine.project.checks`, checks(`dotfiles`, [``], false))
+    expect(invalid.status).toBe(400)
+    expect((await invalid.json()).error.reason).toBe(`PROJECT_CHECKS_INVALID`)
     expect(await written(world.sql)).toEqual(before)
     expect(await world.notices()).toEqual([])
   })

@@ -43,6 +43,7 @@ import type {
   PauseErrorCode,
   PrioritiesErrorCode,
   ProjectAddErrorCode,
+  ProjectChecksErrorCode,
   ProjectLiveErrorCode,
   ProjectReviewErrorCode,
   ProjectStopErrorCode,
@@ -117,6 +118,7 @@ export type ErrorReason =
   | LoadLimitsErrorCode
   | PrioritiesErrorCode
   | ProjectLiveErrorCode
+  | ProjectChecksErrorCode
   | ProjectStopErrorCode
   | ProjectReviewErrorCode
   | AccountErrorCode

@@ -134,8 +134,7 @@ export interface FakeGh {
   stepHits: Map<string, unknown[]>
   /**
    * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link` or `close`, then a
-   * space and
-   * `owner/repo#n`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
+   * space and `owner/repo#n`; a GitHub Actions re-run as `rerun owner/repo#<run id>`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
    * prints what `gh` prints for a PR GitHub will not merge.
    */
   refused: Set<string>
@@ -412,6 +411,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const closing = fake.closing.get(ref)
     if (!closing || fake.failing.has(ref)) return failed(`Could not resolve to a PullRequest`)
     return json({ closingIssuesReferences: closing })
+  }
+  if (args[0] === `run` && args[1] === `rerun`) {
+    const ref = `${args[4]}#${args[2]}`
+    return fake.refused.has(`rerun ${ref}`)
+      ? failed(`HTTP 403: run ${args[2]} cannot be rerun`)
+      : done(``)
   }
   if (args[0] === `pr` && [`edit`, `merge`, `comment`].includes(args[1])) {
     const ref = `${args[4]}#${args[2]}`

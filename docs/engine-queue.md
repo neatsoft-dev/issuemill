@@ -599,8 +599,9 @@ repository's default branch, and the first row that applies decides:
 | GitHub calls it anything else but `MERGEABLE`                                  | Held                                         |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed                                            | A red pipeline, below                        |
+| No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green                         | Held                                         |
-| In `spy4x/ringmaster`, `ci` or `ci-browser` is not green by name          | Held                                         |
+| A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
@@ -608,7 +609,10 @@ repository's default branch, and the first row that applies decides:
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
-A green check concludes `SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
+A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
+(Woodpecker, CircleCI's OAuth integration); merge on green reads both from
+`statusCheckRollup`, and a check run counts only once it is `COMPLETED`. A green check concludes
+`SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
 does not hold a merge. A head that lacks main's newest commits but does not conflict merges as it
 is, without another CI run: the owner chose merge speed over the rare case of two green PRs that
 break main together, which the fix-first rule on a red main then handles. A live PR's fix issue is the one in its repository's own `tick_red_mains`
@@ -655,9 +659,43 @@ A failed read keeps the issue open, and a failed read or close is a line. A clos
 read again, so a second pass posts no second comment. A project in shadow mode merges nothing
 here, so nothing of it is closed.
 
+#### Required checks
+
+Each project lists the checks its PRs need green, by name, in `queue_projects.required_checks`,
+and says in `merge_without_ci` whether a head with no checks may merge. Both are set from the
+settings CLI or `engine.project.checks` ([engine-projects.md](engine-projects.md#set-a-projects-checks)).
+Every check on the head must be green, listed or not; the list adds that each named check exists,
+so a check that never started does not slip through. The `ringmaster` project lists
+`ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`, set by the migration that added the
+columns; every other project starts with an empty list and merging without CI off.
+
+| Head's checks | Required list | Without CI | Result                                                          |
+| ------------- | ------------- | ---------- | --------------------------------------------------------------- |
+| None          | Not empty     | Any        | Held as a lost webhook, below                                   |
+| None          | Empty         | Off        | Held: "no CI reports to GitHub for this project; set its …"     |
+| None          | Empty         | On         | Merges                                                          |
+| Some          | Any           | Any        | Held until all are green and every listed one is there by name  |
+
+The second row's hold redelivers no webhook, starts no clock and no lead run: only the owner can
+fix it, by listing the checks or allowing merges without CI.
+
+A check's name is what GitHub shows on the PR's Checks tab and in `gh pr checks <n>`; list it
+exactly:
+
+- **GitHub Actions**: the job's name (`name:` of the job, or its key), such as `test` or
+  `build (ubuntu-latest, 20)` for a matrix job.
+- **CircleCI**: with the GitHub App, the job's name, such as `build`; with the older OAuth
+  integration, the status context `ci/circleci: build`.
+- **Woodpecker**: the status context `ci/woodpecker/pr/<workflow>`, one per workflow file, such
+  as `ci/woodpecker/pr/ci`.
+
+GitHub's branch protection (or a ruleset) that requires the same checks is the recommended second
+guard: it makes GitHub itself refuse a merge the engine should not make, by any hand.
+
 #### A head with no checks
 
-A gate-passed head with no checks at all most likely lost its `pull_request` webhook, so nothing
+A gate-passed head with no checks at all, on a project that lists required checks, most likely lost
+its `pull_request` webhook, so nothing
 would ever start its pipeline. Ten minutes after the owner's gate comment on that head, merge on
 green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
 `redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
@@ -688,13 +726,22 @@ push already reports.
 
 #### A red pipeline
 
-A gate-passed PR whose checks all finished with one failed is judged by its Woodpecker pipelines
-(`ci-flake.ts`, ported from the old engine's `src/ci-flake.ts`). Each red check's target must be a
-pipeline on `ci.antonshubin.com`; its failed steps are read, service containers left out.
+A gate-passed PR whose checks all finished with one failed is judged by where its red checks ran
+(`ci-flake.ts`, ported from the old engine's `src/ci-flake.ts`):
+
+- **Every red check is a GitHub Actions job** (its link is `github.com/<repo>/actions/runs/<id>`):
+  the failed jobs of each run are re-run once per head, with `gh run rerun <id> --failed`, no log
+  read. A head red again after that, or a rerun GitHub refused, gets a lead run.
+- **Every red check is a pipeline on the engine's own Woodpecker** (`ci.antonshubin.com`): the
+  table below.
+- **Anything else**, CircleCI or a mix of CIs: a lead run, since the engine cannot restart it.
+
+A lead run's reason names the failed checks' links, so it reads their logs first. For a Woodpecker
+pipeline, its failed steps are read, service containers left out:
 
 | What the pipelines show                                                              | Result                                 |
 | ------------------------------------------------------------------------------------ | -------------------------------------- |
-| A check that is no Woodpecker pipeline, or a pipeline unread                         | A lead run                             |
+| A pipeline unread                                                                    | A lead run                             |
 | A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Never restarted, no log read           |
 | Every red pipeline was canceled                                                      | Held, as checks that did not finish    |
 | Any other pipeline with no failed step listed                                        | A lead run                             |
@@ -711,7 +758,7 @@ folding the PR into a merge train, and a restart would take a CI slot from work 
 whose red pipelines were all canceled waits like one whose checks are still running, and after 2
 hours a stuck lead run takes it. `ci_red_heads` holds one row per
 PR, head and act, so a head is restarted once and gets one lead run, two after a failed one: the
-row is written before the restart, and a restart Woodpecker refuses is not tried again; its own
+row is written before the restart or rerun, and one the CI refuses is not tried again; its own
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start
 gives its row back. One whose run ended failed, as a run at the usage limit does at once, gives it
 back once, which its own row (act 4) records, so a head gets two lead runs at most.
@@ -858,7 +905,7 @@ In the same pass, before the bumps, the dispatcher moves each release of a live 
 as the bump does. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
 `gh pr view --json state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
-and its checks as merge on green reads them (`REQUIRED_CHECKS` included); no gate comment is
+and its checks as merge on green reads them (the project's required checks included); no gate comment is
 needed, since the tick made the PR, and main's state does not hold it, since the recipe's checks
 run on the merged commit.
 
@@ -965,11 +1012,13 @@ Each pass of the dispatcher, before the tick and outside its transaction, reads 
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
 the own pause is set, not even a GitHub read. Main is read by the rule merge on green holds by:
-the newest of the 20 newest commits with finished checks decides. Woodpecker posts the status `error`
+the newest of the 20 newest commits with finished checks decides, its statuses and check runs
+alike. Woodpecker posts the status `error`
 for a pipeline a newer push canceled or skipped and `failure` for one that failed, while GitHub
-rolls both up as `FAILURE`. So a commit with a newer one whose statuses are `error` and `success`
-only is passed over, by merge on green too: main stays what the next older finished commit says.
-On the newest commit the same statuses, a pipeline that failed to start, are red. For a live project nothing reads
+rolls both up as `FAILURE`; GitHub Actions concludes such a run `CANCELLED`. So a commit with a
+newer one whose checks are only `error` or `CANCELLED` and green is passed over, by merge on green
+too: main stays what the next older finished commit says. On the newest commit the same checks, a
+pipeline that failed to start, are red. For a live project nothing reads
 `engine_red_mains`.
 
 | Main                   | Row in `tick_red_mains`                 | Result                                                          |
@@ -985,8 +1034,9 @@ On the newest commit the same statuses, a pipeline that failed to start, are red
 
 The row is written first, so a crash after it files no second issue: an open issue the owner
 opened whose title starts with `Red main:` is adopted before one is filed. A filed one has the
-labels `bug` and `p1-critical`, or none when the repository lacks one, and names the pipeline in
-the failed `ci/woodpecker/push/*` status, the first red commit and the failed statuses. The push
+labels `bug` and `p1-critical`, or none when the repository lacks one, and names the failed check's
+link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
+failed check with a plain `https` link), the first red commit and the failed checks. The push
 (`PushKind.Urgent`, titled `Red main: owner/repo`) is recorded in the row's `pushed`; a row the
 shadow tick wrote, or one there before, counts as pushed. A fix issue that cannot be filed keeps the
 row without one, and the next pass tries again. A fix issue that cannot be closed is a line; the row

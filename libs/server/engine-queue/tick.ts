@@ -99,6 +99,7 @@ import { resumable, staleClaims } from "./stale.ts"
 import { ownInputs } from "./own-settings.ts"
 import { NO_FOCUS, NO_QUEUED_ITEM, noneStarted, stopReason } from "./stops.ts"
 import {
+  checkRules,
   expireClaims,
   insertDecisions,
   liveProjects,
@@ -452,7 +453,16 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     const own = liveMains(await readRedStreaks(tx), live)
-    const toMerge = mergeCandidates(swept.found, inputs, live, decisions, rows.items.values(), own)
+    const rules = await checkRules(tx)
+    const toMerge = mergeCandidates(
+      swept.found,
+      inputs,
+      live,
+      decisions,
+      rows.items.values(),
+      own,
+      rules,
+    )
     const room: RoomState = {
       stop: reason ?? (hold ? `held: ${hold.why}` : null) ??
         (inputs.focus.length === 0 ? NO_FOCUS : null),

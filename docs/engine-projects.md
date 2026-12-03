@@ -232,6 +232,30 @@ opposite of `live`), an `audit_events` row of kind `project.live_set` with `{ pr
 in `details`, and an engine change notification. Setting the last live project back to shadow mode
 returns every pass to the old engine's settings at the next tick; runs already going finish.
 
+## Set a project's checks
+
+Merge on green merges a PR only when its head's checks pass the project's rule
+([engine-queue.md](engine-queue.md#required-checks)): the checks that must be green by name, and
+whether a head with no checks at all may merge because the project has no CI. No page sets it yet;
+the settings CLI (`checks`, `merge-without-ci`, [homelab-engine-jobs.md](homelab-engine-jobs.md))
+and the command `engine.project.checks` do, with
+`{ "name": "dotfiles", "required": ["ci/woodpecker/pr/ci"], "withoutCi": false }`. The list
+replaces the one there; an empty list lists nothing. It has no `expected`, as `live` has none:
+setting the same rule twice is safe. Access, the idempotency key and the same-origin check are as
+for the live switch. The answers, in order:
+
+| Answer | Code                     | When                                                                                       |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------ |
+| 400    | `PROJECT_CHECKS_INVALID` | The payload is not an object.                                                              |
+| 404    |                          | `name` is no project name, or no project with a page has it: "Project not found".          |
+| 400    | `PROJECT_CHECKS_INVALID` | Besides `name`, the payload is not exactly `{ required, withoutCi }`: at most 20 names of 1 to 200 characters, trimmed, with no control character, and `withoutCi` true or false. |
+| 200    |                          | `{ name, required, withoutCi, previous }`: the rule now and the one before.                |
+
+A name listed twice is kept once. The same rule again answers 200 with `previous` equal to it and
+writes nothing. A change writes, in one transaction, the project's `queue_projects` row (a new row
+stays in shadow mode), an `audit_events` row of kind `project.checks_set` with
+`{ project, old, new }` in `details`, and an engine change notification.
+
 ## Stop a project
 
 A stop keeps one project from starting anything while the rest of the engine runs on, for example

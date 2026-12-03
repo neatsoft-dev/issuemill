@@ -20,6 +20,7 @@ import type {
   PauseChange,
   PrioritiesChange,
   ProjectAccountChange,
+  ProjectChecksChange,
   ProjectGroupChange,
   ProjectLiveChange,
   ProjectReviewChange,
@@ -224,6 +225,13 @@ export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseC
 /** An administrator sets a project live or back to shadow (docs/engine-projects.md). */
 export class EngineProjectLiveCommand implements Command<EngineWritePayload, ProjectLiveChange> {
   __resultType?: ProjectLiveChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets a project's required checks and its merge without CI (docs/engine-projects.md). */
+export class EngineProjectChecksCommand
+  implements Command<EngineWritePayload, ProjectChecksChange> {
+  __resultType?: ProjectChecksChange
   constructor(public data: EngineWritePayload) {}
 }
 

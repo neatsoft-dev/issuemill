@@ -1781,7 +1781,7 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
     }
     expect(started.filter((input) => input.issue === GATE_PR).length).toBe(1)
     expect(started.find((input) => input.issue === GATE_PR)?.brief).toContain(
-      `- Where an earlier run left it: ${GATE_PR} is red: a red check is not a Woodpecker pipeline`,
+      `- Where an earlier run left it: ${GATE_PR} is red: a red check runs on a CI the engine cannot restart`,
     )
     expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
       `merge-green: ${GATE_PR} held: no room for a lead run: ${

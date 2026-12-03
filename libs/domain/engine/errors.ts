@@ -17,11 +17,14 @@ import {
   type PrioritiesErrorCode,
 } from "./priorities.ts"
 import {
+  CHECK_NAME_MAX,
   type LeadLimitErrorCode,
   MAX_PROJECT_LEADS,
   type ProjectAddErrorCode,
+  type ProjectChecksErrorCode,
   type ProjectLiveErrorCode,
   type ProjectStopErrorCode,
+  REQUIRED_CHECKS_MAX,
 } from "./project.ts"
 import type { ProjectReviewErrorCode } from "./review.ts"
 import type { RunMessageErrorCode, RunStopErrorCode } from "./run.ts"
@@ -44,6 +47,7 @@ export type EngineErrorCode =
   | `PROJECT_NOT_FOUND`
   | LeadLimitErrorCode
   | ProjectLiveErrorCode
+  | ProjectChecksErrorCode
   | ProjectStopErrorCode
   | ProjectReviewErrorCode
   | AccountErrorCode
@@ -106,6 +110,9 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
   PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
+  PROJECT_CHECKS_INVALID:
+    `List at most ${REQUIRED_CHECKS_MAX} check names of 1 to ${CHECK_NAME_MAX} characters each, ` +
+    `and choose whether the project may merge without CI. Nothing was saved.`,
   ACCOUNT_INVALID:
     `Choose an account: lowercase letters, digits and dashes, up to 40 characters. Nothing was saved.`,
   ACCOUNT_NOT_SIGNED_IN:

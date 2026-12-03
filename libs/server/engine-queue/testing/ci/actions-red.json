@@ -1,0 +1,119 @@
+{
+  "source": "gh pr view 7223 -R denoland/std --json headRefOid,statusCheckRollup",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "headRefOid": "5c29936824534e2f8f5fa692c6c136d0f045ab20",
+  "statusCheckRollup": [
+    {
+      "__typename": "CheckRun",
+      "name": "tsgo",
+      "status": "COMPLETED",
+      "conclusion": "FAILURE",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713358/job/86398389805"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "Validate PR title",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094712277/job/86368341536"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "triage",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094712234/job/86368341434"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v1.x, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344896"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v1.x, windows-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344900"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v1.x, macOS-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344933"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v2.x, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344913"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v2.x, windows-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344877"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v2.x, macOS-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344945"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test-node (24.2.0, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344835"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test-bun (latest, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344806"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "lint (ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344834"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "lint (windows-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344898"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "wasm (crypto/_wasm)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/29094713330/job/86368344811"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "codecov/patch",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://app.codecov.io/gh/denoland/std/pull/7223"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "codecov/project",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://app.codecov.io/gh/denoland/std/pull/7223"
+    }
+  ]
+}

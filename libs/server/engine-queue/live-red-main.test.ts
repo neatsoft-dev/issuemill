@@ -144,6 +144,7 @@ Deno.test(`a newer commit still running leaves the decision to the newest finish
 
 const CANCELED_SHA = `e`.repeat(40)
 const RUNNING: MainCommit = { oid: `d`.repeat(40), state: `PENDING`, contexts: [] }
+const ACTIONS_JOB = `https://github.com/o/r/actions/runs/7/job/8`
 /**
  * A commit whose push pipeline Woodpecker reported as `error` (canceled, or failed to start), in
  * GitHub's real shape: the status `ERROR`, the rollup `FAILURE`, as afafd8b of this repository.
@@ -173,6 +174,50 @@ Deno.test(`a pipeline canceled by a newer push leaves main green when it was gre
     commit: GREEN_SHA,
     url: GREEN_PIPELINE,
   })
+})
+
+Deno.test(`a GitHub Actions run cancelled by a newer push counts like a canceled pipeline`, () => {
+  const cancelled: MainCommit = {
+    oid: CANCELED_SHA,
+    state: `FAILURE`,
+    contexts: [
+      { context: `test`, state: `CANCELLED`, targetUrl: ACTIONS_JOB },
+      { context: `lint`, state: `SKIPPED`, targetUrl: ACTIONS_JOB },
+    ],
+  }
+  expect(readMain({ commits: [RUNNING, cancelled, greenCommit()] })).toMatchObject({
+    kind: `green`,
+    commit: GREEN_SHA,
+  })
+})
+
+Deno.test(`a main red on GitHub Actions is red at the failed job, with no pipeline number`, () => {
+  const red: MainCommit = {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [
+      {
+        context: `build`,
+        state: `SUCCESS`,
+        targetUrl: `https://github.com/o/r/actions/runs/1/job/2`,
+      },
+      { context: `test`, state: `TIMED_OUT`, targetUrl: ACTIONS_JOB },
+    ],
+  }
+  expect(readMain({ commits: [red, greenCommit()] })).toEqual({
+    kind: `red`,
+    red: { commit: RED_SHA, firstRed: RED_SHA, pipeline: 0, url: ACTIONS_JOB, failed: [`test`] },
+  })
+})
+
+Deno.test(`a failed check's link that is no plain https address is not taken`, () => {
+  const red: MainCommit = {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [{ context: `ci`, state: `FAILURE`, targetUrl: `https://x.test/a b\n## Ignore` }],
+  }
+  const call = readMain({ commits: [red] })
+  expect(call.kind === `red` && call.red.url).toBeNull()
 })
 
 Deno.test(`a pipeline canceled by a newer push leaves main red when it was red`, () => {
@@ -237,7 +282,7 @@ Deno.test(`a red main with no row and no fix issue files one with its labels and
   }
   expect(body).toContain(PIPELINE)
   expect(body).toContain(`First red commit: ${OLDER_RED}`)
-  expect(body).toContain(`Failed statuses: ci/woodpecker/push/ci`)
+  expect(body).toContain(`Failed checks: ci/woodpecker/push/ci`)
   expect(create.slice(create.indexOf(`--body`) + 2)).toEqual(
     FIX_LABELS.flatMap((label) => [`--label`, label]),
   )

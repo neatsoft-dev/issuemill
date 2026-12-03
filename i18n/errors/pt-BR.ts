@@ -194,6 +194,8 @@ export default {
   "Reason.PRIORITIES_INVALID":
     "Liste cada projeto uma vez, cada um com um peso inteiro de 0 a 10, ative o foco só em projetos da lista, escolha dividir ou estrito e uma espera máxima de 0 a 48 horas. Nada foi salvo.",
   "Reason.PROJECT_LIVE_INVALID": "Escolha ao vivo ou modo sombra. Nada foi salvo.",
+  "Reason.PROJECT_CHECKS_INVALID":
+    "Liste no máximo 20 nomes de verificação, de 1 a 200 caracteres cada, e escolha se o projeto pode fazer merge sem CI. Nada foi salvo.",
   "Reason.PROJECT_STOP_CHANGED": "A parada mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.PROJECT_STOP_INVALID":
     "Escreva um motivo de 1 a 300 caracteres, ou retire a parada. Nada foi salvo.",

@@ -1,6 +1,6 @@
 import { type } from "arktype"
 import { AccountName } from "./account.ts"
-import { HoldReason } from "./pause.ts"
+import { HoldReason, storable } from "./pause.ts"
 
 /** The project of a session in `~/sync/code` itself. */
 export const WORKSPACE = `workspace`
@@ -149,6 +149,48 @@ export interface ProjectLiveChange {
 
 /** Why a live set was refused: besides `name`, a body that is no {@link ProjectLiveBody}. */
 export type ProjectLiveErrorCode = `PROJECT_LIVE_INVALID`
+
+/**
+ * The audit kind of a project's check rule set; its details are `{ project, old, new }`, each a
+ * {@link ProjectChecks}.
+ */
+export const PROJECT_CHECKS_SET_EVENT = `project.checks_set`
+
+/** The most required checks a project lists, and the longest name of one. */
+export const REQUIRED_CHECKS_MAX = 20
+export const CHECK_NAME_MAX = 200
+
+/** One required check's name: a check run's name or a status's context, as GitHub shows it. */
+export const CheckName = type(`string`).atLeastLength(1).atMostLength(CHECK_NAME_MAX)
+  .narrow((name) => storable(name) && !/\p{Cc}/u.test(name) && name.trim() === name)
+
+/**
+ * The payload of `engine.project.checks` without its `name` (docs/engine-projects.md, "Set a
+ * project's checks"): `required` are the checks a pull request's head must have green by name
+ * before merge on green merges it, at most {@link REQUIRED_CHECKS_MAX}; `withoutCi` lets a head
+ * with no checks at all merge, for a project with no CI. Any other key is refused.
+ */
+export const ProjectChecksBody = type({
+  "+": `reject`,
+  required: CheckName.array().atMostLength(REQUIRED_CHECKS_MAX),
+  withoutCi: `boolean`,
+})
+
+/** A project's check rule (docs/engine-queue.md, "Merge on green"). */
+export interface ProjectChecks {
+  required: string[]
+  withoutCi: boolean
+}
+
+/** What a checks set answers: the project's rule now, and the one before. */
+export interface ProjectChecksChange extends ProjectChecks {
+  name: string
+  /** Before this call; the same as the rule when the call changed nothing. */
+  previous: ProjectChecks
+}
+
+/** Why a checks set was refused: besides `name`, a body that is no {@link ProjectChecksBody}. */
+export type ProjectChecksErrorCode = `PROJECT_CHECKS_INVALID`
 
 /** The audit kind of a project stop set or cleared; its details are `{ project, old, new }`. */
 export const PROJECT_STOP_SET_EVENT = `project.stop_set`

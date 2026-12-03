@@ -1,0 +1,50 @@
+{
+  "source": "gh pr view 2041 -R CircleCI-Public/circleci-cli --json headRefOid,statusCheckRollup",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "headRefOid": "d5c575cf4111a35a5e6057f4e19e570317c861bd",
+  "statusCheckRollup": [
+    {
+      "__typename": "CheckRun",
+      "name": "ci",
+      "status": "COMPLETED",
+      "conclusion": "FAILURE",
+      "detailsUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/circleci: dry-run",
+      "state": "FAILURE",
+      "targetUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2/job/ac6cf937-ebc4-4ab4-95b5-8bf9628a1bc0"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/circleci: check",
+      "state": "SUCCESS",
+      "targetUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2/job/1347f550-0283-464b-bdb7-77a21ca7dec6"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/circleci: docs",
+      "state": "SUCCESS",
+      "targetUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2/job/d77917cb-2647-4058-84b5-fe09477cddec"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/circleci: test-linux",
+      "state": "SUCCESS",
+      "targetUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2/job/6a4b2084-2c99-4a87-9ab0-4425e9351348"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/circleci: test-macos",
+      "state": "SUCCESS",
+      "targetUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2/job/1b19700f-a8c0-45b1-831f-dfb63965c45c"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/circleci: test-windows",
+      "state": "SUCCESS",
+      "targetUrl": "https://app.circleci.com/workflow/1060b754-771c-4184-90dd-91f8e3a019c2/job/9e596322-9930-49ae-bf96-218d9837ea37"
+    }
+  ]
+}

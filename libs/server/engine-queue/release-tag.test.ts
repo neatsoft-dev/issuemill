@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
+import { type CheckRule, NO_CI, NO_RULE } from "./merge-green.ts"
 import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
 import {
   checkAndTag,
@@ -78,6 +79,7 @@ const release = (over: Partial<MergingRelease> = {}): MergingRelease => ({
   error: null,
   attempts: 0,
   since: null,
+  checks: NO_RULE,
   ...over,
 })
 
@@ -254,9 +256,7 @@ Deno.test(`a bump PR that waits 2 hours since the release entered bump-pr fails 
     })
     r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))
     await r.merge({ since })
-    expect(r.state.saved.failed).toBe(
-      `the bump-pr step stopped: its head has no checks after 2 hours`,
-    )
+    expect(r.state.saved.failed).toBe(`the bump-pr step stopped: ${NO_CI} after 2 hours`)
     r.gh.bumpViews.set(PR, view({ state: `MERGED` }))
     await r.merge({ since })
     expect(r.state.saved.failed).toBe(
@@ -358,23 +358,35 @@ Deno.test(`a bump PR with a red check fails the release, naming it, and is not m
 
 Deno.test(`a bump PR whose checks are unfinished, missing or required and not green waits with no error`, () =>
   withRig(async (r) => {
-    const cases: [string, unknown, string][] = [
-      [REPO, [{ name: `ci`, state: `PENDING` }], `1 check(s) are not green`],
-      [REPO, [], `its head has no checks`],
-      [REPO, null, `its head has no checks`],
+    const required: CheckRule = {
+      required: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
+      withoutCi: false,
+    }
+    const cases: [CheckRule, unknown, string][] = [
+      [NO_RULE, [{ name: `ci`, state: `PENDING` }], `1 check(s) are not green`],
+      [NO_RULE, [], NO_CI],
+      [NO_RULE, null, NO_CI],
+      [required, [], `its head has no checks`],
       [
-        `spy4x/ringmaster`,
+        required,
         [{ name: `ci/woodpecker/pr/ci`, conclusion: `SUCCESS` }],
         `ci/woodpecker/pr/ci-browser not green`,
       ],
     ]
-    for (const [repo, statusCheckRollup, why] of cases) {
-      const pr = `${repo}#7`
-      r.gh.bumpViews.set(pr, view({ statusCheckRollup }))
-      expect(await r.merge({ repo, pr })).toEqual([`release of ${repo} 1.4.3 waits: ${why}`])
+    for (const [checks, statusCheckRollup, why] of cases) {
+      r.gh.bumpViews.set(PR, view({ statusCheckRollup }))
+      expect(await r.merge({ checks })).toEqual([`release of ${REPO} 1.4.3 waits: ${why}`])
     }
     expect(r.state.saved).toEqual({ clock: `` })
     expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`a bump PR with no checks merges when its project allows merging without CI`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))
+    r.gh.squashes.set(PR, r.squash)
+    await r.merge({ checks: { required: [], withoutCi: true } })
+    expect(r.merges().length).toBe(1)
   }))
 
 Deno.test(`a green bump PR is squash-merged at the saved head and its squash commit moves it to checks`, () =>

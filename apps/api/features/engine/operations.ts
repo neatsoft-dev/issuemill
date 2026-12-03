@@ -7,6 +7,7 @@ import type {
   PauseChange,
   PrioritiesChange,
   ProjectAccountChange,
+  ProjectChecksChange,
   ProjectGroupChange,
   ProjectLiveChange,
   ProjectReviewChange,
@@ -29,6 +30,7 @@ import {
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
   type EngineProjectAddResult,
+  EngineProjectChecksCommand,
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
@@ -54,6 +56,7 @@ export interface EngineOperationDependencies {
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
   setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
+  setProjectChecks(command: EngineProjectChecksCommand): Promise<ProjectChecksChange>
   setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectReview(command: EngineProjectReviewCommand): Promise<ProjectReviewChange>
@@ -133,6 +136,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectLive(
           new EngineProjectLiveCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.checks": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setProjectChecks(
+          new EngineProjectChecksCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.stop": {

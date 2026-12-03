@@ -32,6 +32,8 @@ import {
   PauseBody,
   type Priorities,
   PrioritiesBody,
+  type ProjectChecks,
+  ProjectChecksBody,
   ProjectLiveBody,
   ProjectStopBody,
 } from "@domain/engine"
@@ -59,6 +61,7 @@ import {
 import { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
 import { readLeadLimit, setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 import { readProjectLive, setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
+import { readProjectChecks, setProjectChecks, type SetProjectChecksOutcome } from "./checks.ts"
 import { readLoadLimits, setLoadLimits, type SetLoadLimitsOutcome } from "./load-limits.ts"
 import { setPause, type SetPauseOutcome } from "./pause.ts"
 import { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"
@@ -70,6 +73,8 @@ export interface ProjectSettings {
   /** `owner/name` of a registered project; `null` for one known only from its runs or queue. */
   repo: string | null
   live: boolean
+  /** The checks a PR's head needs green by name, and whether it may merge with none. */
+  checks: ProjectChecks
   /** Why the project is stopped; `null` when it is not. */
   stop: string | null
   leadLimit: number
@@ -141,6 +146,11 @@ export interface SettingsStore {
     live: boolean,
     actor: ProjectActor,
   ): Promise<SetProjectLiveOutcome>
+  setProjectChecks(
+    project: string,
+    rule: ProjectChecks,
+    actor: ProjectActor,
+  ): Promise<SetProjectChecksOutcome>
   setProjectStop(
     project: string,
     value: string | null,
@@ -324,6 +334,26 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
   }
 }
 
+/**
+ * A part of a project's check rule: `change` makes the new rule from the value and the rule in
+ * force, whose other part it keeps. The value need not match what was read: the rule has no
+ * `expected`, as a live set has none.
+ */
+function projectChecks(
+  change: (input: { value: string; rule: ProjectChecks }) => Record<string, unknown>,
+): Setting {
+  return {
+    perProject: true,
+    async set({ store, state, value, project, actor }) {
+      const rule = projectIn(state, project).checks
+      const body = checked(ProjectChecksBody, change({ value, rule }), `PROJECT_CHECKS_INVALID`)
+      const result = await store.setProjectChecks(project, body, actor)
+      if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+      return result.change
+    },
+  }
+}
+
 /** The project's settings in `state`; the caller has found it already. */
 const projectIn = (state: EngineSettings, name: string) =>
   state.projects.find((project) => project.name === name) as ProjectSettings
@@ -407,6 +437,11 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
+  checks: projectChecks(({ value, rule }) => ({
+    ...rule,
+    required: value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
+  })),
+  "merge-without-ci": projectChecks(({ value, rule }) => ({ ...rule, withoutCi: onOff(value) })),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {
@@ -590,6 +625,7 @@ async function readProjects(sql: postgres.Sql): Promise<ProjectSettings[]> {
       name,
       repo: repos.get(name) ?? null,
       live: await readProjectLive(sql, name),
+      checks: await readProjectChecks(sql, name),
       stop: await readProjectStop(sql, name),
       leadLimit: await readLeadLimit(sql, name),
       account: accountOf(accounts, name),
@@ -658,6 +694,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
     setPriorities: (value, expected, actor, now) => setPriorities(sql, value, expected, actor, now),
     setProjectLive: (project, live, actor) => setProjectLive(sql, project, live, actor),
+    setProjectChecks: (project, rule, actor) => setProjectChecks(sql, project, rule, actor),
     setProjectStop: (project, value, expected, actor) =>
       setProjectStop(sql, project, value, expected, actor),
     setLeadLimit: (project, value, expected, actor) =>

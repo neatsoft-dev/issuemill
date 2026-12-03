@@ -2400,7 +2400,11 @@ CREATE TABLE queue_projects (
     shadow BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at TIMESTAMPTZ(3) NOT NULL,
     -- When the tick carried the project's old queue holds into `queue_items`; NULL before.
-    holds_carried_at TIMESTAMPTZ(3)
+    holds_carried_at TIMESTAMPTZ(3),
+    -- The checks a PR's head must have green by name before merge on green merges it.
+    required_checks TEXT[] NOT NULL DEFAULT '{}',
+    -- Whether a head with no checks at all may merge: the project has no CI.
+    merge_without_ci BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations

@@ -42,6 +42,7 @@ import {
   EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
+  EngineProjectChecksCommand,
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
@@ -65,6 +66,7 @@ import {
   createEnginePrioritiesSetHandler,
   createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
+  createEngineProjectChecksHandler,
   createEngineProjectGroupHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
@@ -158,6 +160,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const groupLimits = new Map([[OWN_GROUP, 300], [SPARE_GROUP, 0], [OTHER_GROUP, 50]])
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
   const liveSets: [string, boolean, Audit][] = []
+  const checkSets: [string, { required: string[]; withoutCi: boolean }, Audit][] = []
   const stopSets: [string, string | null, string | null, Audit][] = []
   const stopped = new Map<string, string>()
   const reviewSets: [string, boolean, Audit][] = []
@@ -348,6 +351,16 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === change.previous ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setProjectChecks: (
+      name: string,
+      rule: { required: string[]; withoutCi: boolean },
+      actor: Audit,
+    ) => {
+      checkSets.push([name, rule, actor])
+      if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
+      const change = { name, ...rule, previous: { required: [], withoutCi: false } }
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
     setProjectStop: (
       name: string,
       value: string | null,
@@ -434,6 +447,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
+  bus.register(EngineProjectChecksCommand, createEngineProjectChecksHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
   bus.register(EngineProjectReviewCommand, createEngineProjectReviewHandler(dependencies))
   bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
@@ -455,6 +469,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setGroupLimit: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
+      setProjectChecks: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
       setProjectReview: (command) => bus.execute(command),
       setProjectAccount: (command) => bus.execute(command),
@@ -496,6 +511,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     groupLimitSets,
     pauseSets,
     liveSets,
+    checkSets,
     stopSets,
     reviewSets,
     accountSets,
@@ -514,6 +530,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       sets,
       pauseSets,
       liveSets,
+      checkSets,
       stopSets,
       reviewSets,
       accountSets,
@@ -560,6 +577,7 @@ describe(`engine operations`, () => {
       setGroupLimit: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
+      setProjectChecks: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
       setProjectReview: () => Promise.reject(new Error(`not sent`)),
       setProjectAccount: () => Promise.reject(new Error(`not sent`)),
@@ -579,6 +597,7 @@ describe(`engine operations`, () => {
       [`engine.project.lead-limit`, `command`],
       [`engine.pause.set`, `command`],
       [`engine.project.live`, `command`],
+      [`engine.project.checks`, `command`],
       [`engine.project.stop`, `command`],
       [`engine.project.review`, `command`],
       [`engine.project.account`, `command`],
@@ -711,6 +730,7 @@ const WRITES = [
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
+  [`engine.project.checks`, json({ name: `seed`, required: [`ci`], withoutCi: false })],
   [`engine.project.stop`, json({ name: `seed`, value: `broken CI`, expected: null })],
   [`engine.project.review`, json({ name: `seed`, on: true })],
   [`engine.project.account`, json({ name: `seed`, value: `neatsoft`, expected: `personal` })],
@@ -1310,6 +1330,7 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
     const bodies = [
       [`engine.project.lead-limit`, json({ name: `theirs`, value: 2, expected: 1 })],
       [`engine.project.live`, json({ name: `theirs`, live: true })],
+      [`engine.project.checks`, json({ name: `theirs`, required: [], withoutCi: true })],
       [`engine.project.stop`, json({ name: `theirs`, value: `x`, expected: null })],
       [`engine.project.review`, json({ name: `theirs`, on: true })],
       [`engine.project.account`, json({ name: `theirs`, value: `outsider`, expected: `outsider` })],
@@ -1685,6 +1706,64 @@ describe(`engine.project.live over POST /api/call`, () => {
         .toMatchObject(refused(400, `PROJECT_LIVE_INVALID`))
     }
     expect(liveSets).toEqual([])
+  })
+})
+
+describe(`engine.project.checks over POST /api/call`, () => {
+  it(`sets a project's required checks and its merge without CI, with the call's id on the audit row`, async () => {
+    const { call, checkSets } = harness()
+    const body = json({ name: `seed`, required: [`ci/woodpecker/pr/ci`], withoutCi: false })
+
+    expect(await (await call(`engine.project.checks`, body)).json()).toEqual({
+      result: {
+        name: `seed`,
+        required: [`ci/woodpecker/pr/ci`],
+        withoutCi: false,
+        previous: { required: [], withoutCi: false },
+      },
+    })
+    expect(checkSets.map(([name, rule]) => [name, rule])).toEqual([
+      [`seed`, { required: [`ci/woodpecker/pr/ci`], withoutCi: false }],
+    ])
+    expect(checkSets[0][2].userId).toBe(USER)
+    expect(checkSets[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have, asking the store only for a valid name`, async () => {
+    const { call, checkSets } = harness()
+    for (const name of [`ghost`, `a/b`, 5]) {
+      const response = await call(
+        `engine.project.checks`,
+        json({ name, required: [], withoutCi: true }),
+      )
+      expect(response.status, String(name)).toBe(404)
+    }
+    expect(checkSets.map(([name]) => name)).toEqual([`ghost`])
+  })
+
+  it(`answers 400 PROJECT_CHECKS_INVALID for a payload that is no { name, required, withoutCi }, setting nothing`, async () => {
+    const { call, checkSets } = harness()
+    const bodies = [
+      json({ name: `seed`, required: `ci`, withoutCi: false }),
+      json({ name: `seed`, required: [``], withoutCi: false }),
+      json({ name: `seed`, required: [` ci`], withoutCi: false }),
+      json({ name: `seed`, required: [`a\nb`], withoutCi: false }),
+      json({ name: `seed`, required: [`x`.repeat(201)], withoutCi: false }),
+      json({
+        name: `seed`,
+        required: Array.from({ length: 21 }, (_, i) => `c${i}`),
+        withoutCi: false,
+      }),
+      json({ name: `seed`, required: [], withoutCi: `yes` }),
+      json({ name: `seed`, required: [] }),
+      json({ name: `seed`, required: [], withoutCi: true, live: true }),
+      `null`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.checks`, body)), body)
+        .toMatchObject(refused(400, `PROJECT_CHECKS_INVALID`))
+    }
+    expect(checkSets).toEqual([])
   })
 })
 

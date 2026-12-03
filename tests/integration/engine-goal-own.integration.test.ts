@@ -89,8 +89,10 @@ async function session(
       ${NOON}, ${NOON})`
 }
 
+// The migrations give `ringmaster` a row of its own (its required checks), so this one upserts.
 const project = (sql: postgres.Sql, name: string, shadow: boolean) =>
-  sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${name}, ${shadow}, now())`
+  sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${name}, ${shadow}, now())
+    ON CONFLICT (project) DO UPDATE SET shadow = EXCLUDED.shadow`
 
 /** A queue item of the new engine; `status` as `QueueStatus` numbers it, 6 done. */
 async function ownItem(

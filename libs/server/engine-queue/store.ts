@@ -12,7 +12,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
-import { RedAct, type RedHeads } from "./merge-green.ts"
+import { type CheckRule, RedAct, type RedHeads } from "./merge-green.ts"
 import type { PlanInput } from "./mirror.ts"
 import { PLAN_MIN_GAP_MS, type PlanHashes, type PlanState } from "./plan.ts"
 import {
@@ -385,6 +385,20 @@ export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects WHERE NOT shadow`
   return new Set(rows.map((row) => row.project))
+}
+
+/**
+ * Each project's rule for the checks on a PR's head, from its `queue_projects` row. A project
+ * without a row has none here, and merge on green gives it `NO_RULE`.
+ */
+export async function checkRules(sql: postgres.Sql): Promise<Map<string, CheckRule>> {
+  const rows = await sql<{ project: string; required: string[]; withoutCi: boolean }[]>`
+    SELECT project, required_checks AS required, merge_without_ci AS "withoutCi"
+      FROM queue_projects`
+  return new Map(rows.map((row) => [row.project, {
+    required: row.required,
+    withoutCi: row.withoutCi,
+  }]))
 }
 
 /** The live projects whose old queue holds no pass has carried into `queue_items` yet. */

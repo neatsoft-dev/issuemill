@@ -33,11 +33,20 @@ const settings = (): EngineSettings => ({
       name: `ringmaster-next`,
       repo: `spy4x/ringmaster-next`,
       live: true,
+      checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false },
       stop: null,
       leadLimit: 2,
       account: `personal`,
     },
-    { name: `seed`, repo: `spy4x/seed`, live: false, stop: null, leadLimit: 1, account: `work` },
+    {
+      name: `seed`,
+      repo: `spy4x/seed`,
+      live: false,
+      checks: { required: [], withoutCi: true },
+      stop: null,
+      leadLimit: 1,
+      account: `work`,
+    },
   ],
   groups: [
     {
@@ -71,6 +80,7 @@ function fakeStore(options: { owner?: number | null; limitNow?: number } = {}) {
     setLoadLimits: record(`setLoadLimits`),
     setPriorities: record(`setPriorities`),
     setProjectLive: record(`setProjectLive`),
+    setProjectChecks: record(`setProjectChecks`),
     setProjectStop: record(`setProjectStop`),
     setLeadLimit: record(`setLeadLimit`),
     setProjectAccount: record(`setProjectAccount`),
@@ -196,6 +206,47 @@ Deno.test(`a project setting finds the project by repo and sends its value now a
     [`setProjectAccount`, `seed`, `personal`, `work`],
     [`setProjectStop`, `seed`, `CI is red`, null],
   ])
+})
+
+Deno.test(`checks sets a project's required checks, comma-separated, and keeps its CI switch`, async () => {
+  const { store, calls } = fakeStore()
+  const line = `set checks ci/circleci: test-linux, ci --project spy4x/ringmaster-next`
+  expect((await run(line, store)).code).toBe(0)
+  expect((await run(`set checks off --project seed`, store)).code).toBe(0)
+  expect(calls.map(({ name, args }) => [name, ...args.slice(0, 2)])).toEqual([
+    [`setProjectChecks`, `ringmaster-next`, {
+      required: [`ci/circleci: test-linux`, `ci`],
+      withoutCi: false,
+    }],
+    [`setProjectChecks`, `seed`, { required: [], withoutCi: true }],
+  ])
+})
+
+Deno.test(`merge-without-ci switches a project's CI switch and keeps its required checks`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set merge-without-ci on --project ringmaster-next`, store)).code).toBe(0)
+  expect(calls[0].args.slice(0, 2)).toEqual([`ringmaster-next`, {
+    required: [`ci/woodpecker/pr/ci`],
+    withoutCi: true,
+  }])
+})
+
+Deno.test(`a check rule the API's body refuses exits 1 without calling a setter`, async () => {
+  for (
+    const line of [
+      `set merge-without-ci maybe --project seed`,
+      `set checks ci,,browser --project seed`,
+      `set checks ${`x`.repeat(201)} --project seed`,
+      `set checks ${Array.from({ length: 21 }, (_, n) => `c${n}`).join(`,`)} --project seed`,
+    ]
+  ) {
+    const { store, calls } = fakeStore()
+    expect((await run(line, store)).body, line.slice(0, 40)).toMatchObject({
+      success: false,
+      code: `PROJECT_CHECKS_INVALID`,
+    })
+    expect(calls).toEqual([])
+  }
 })
 
 Deno.test(`a load limit or a weight changes only its own key of the values in force`, async () => {

@@ -31,6 +31,7 @@ export function fakeEngineDependencies(
     setProjectAccount: missing(`setProjectAccount`),
     setProjectGroup: missing(`setProjectGroup`),
     setProjectLive: missing(`setProjectLive`),
+    setProjectChecks: missing(`setProjectChecks`),
     setProjectReview: missing(`setProjectReview`),
     setProjectStop: missing(`setProjectStop`),
     stopRun: missing(`stopRun`),

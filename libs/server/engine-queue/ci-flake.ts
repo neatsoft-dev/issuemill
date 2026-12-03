@@ -250,6 +250,8 @@ export enum RedKind {
   Restart = 1,
   /** Anything else: a lead run, for `reason`. */
   Lead,
+  /** Every red check is a GitHub Actions job of the PR's repository: re-run these runs' failed jobs. */
+  Rerun,
   /**
    * Every red pipeline was canceled, by a person, an agent, a newer push or the server: nothing
    * to restart, so the PR waits like one whose checks did not finish.
@@ -260,27 +262,55 @@ export enum RedKind {
 /** The call on one PR's red checks. */
 export type RedCall =
   | { kind: RedKind.Restart; pipelines: PipelineRef[]; faults: CiFault[] }
+  | { kind: RedKind.Rerun; runs: string[] }
   | { kind: RedKind.Lead; reason: string }
   | { kind: RedKind.Canceled }
 
 const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })
 
+/** A GitHub Actions job's address: `https://github.com/<owner>/<repo>/actions/runs/<run>/job/<job>`. */
+const ACTIONS_JOB =
+  /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d{1,20})\/job\/\d{1,20}(?:[?#]|$)/
+
 /**
- * Reads the pipelines behind `urls`, a PR's red checks, and decides. A check that is no Woodpecker
- * pipeline, a pipeline that cannot be read or lists no failed step, a step with no id and an
- * unreadable log all go to a lead run. So does a pipeline whose failed steps are all
- * {@link DETERMINISTIC}, without a log read, and any log that shows no passing fault, whose failing
- * tests the reason quotes. Only when every log ends on a passing fault is it a restart. A pipeline
- * that was canceled with no failed step ({@link canceledRun}) is never restarted and needs no log
- * read: someone stopped it on purpose, often a lead folding the PR into a merge train, and a
- * restart would take a CI slot from work that ships. When every red pipeline was canceled, the
- * call is {@link RedKind.Canceled}; beside failed ones, only the failed ones are judged.
+ * The id of the GitHub Actions run whose job `url` names, when that run belongs to `repo` (letter
+ * case aside, as GitHub ignores it); `null` for any other address. Pure.
  */
-export async function judgeRed(ci: CiPipelines, urls: readonly string[]): Promise<RedCall> {
+export function actionsRun(url: string, repo: string): string | null {
+  const [, owner, run] = ACTIONS_JOB.exec(url) ?? []
+  return owner && owner.toLowerCase() === repo.toLowerCase() ? run : null
+}
+
+/**
+ * Reads the checks behind `urls`, a PR's red checks in `repo`, and decides. When every one is a
+ * GitHub Actions job of `repo`, their runs' failed jobs are re-run, without a log read: a second red
+ * on the same head goes to a lead run (`merge-green.ts`). A mix of GitHub Actions and another CI
+ * goes to a lead run. Otherwise each must be a pipeline on the owner's Woodpecker: a check that is
+ * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
+ * log all go to a lead run. So does a pipeline whose failed steps are all {@link DETERMINISTIC},
+ * without a log read, and any log that shows no passing fault, whose failing tests the reason
+ * quotes. Only when every log ends on a passing fault is it a restart. A pipeline that was canceled
+ * with no failed step ({@link canceledRun}) is never restarted and needs no log read: someone
+ * stopped it on purpose, often a lead folding the PR into a merge train, and a restart would take a
+ * CI slot from work that ships. When every red pipeline was canceled, the call is
+ * {@link RedKind.Canceled}; beside failed ones, only the failed ones are judged.
+ */
+export async function judgeRed(
+  ci: CiPipelines,
+  repo: string,
+  urls: readonly string[],
+): Promise<RedCall> {
+  const runs = urls.map((url) => actionsRun(url, repo))
+  if (runs.length > 0 && runs.every((run) => run !== null)) {
+    return { kind: RedKind.Rerun, runs: [...new Set(runs as string[])] }
+  }
+  if (runs.some((run) => run !== null)) {
+    return lead(`its red checks run on GitHub Actions and another CI, so none was restarted`)
+  }
   const reads: { ref: PipelineRef; steps: Step[] }[] = []
   for (const url of urls) {
     const ref = pipelineRef(url)
-    if (!ref) return lead(`a red check is not a Woodpecker pipeline`)
+    if (!ref) return lead(`a red check runs on a CI the engine cannot restart`)
     const pipeline = await ci.pipeline(ref)
     const where = pipelineAddress(url)
     if (!pipeline) return lead(`Woodpecker could not read ${where}`)

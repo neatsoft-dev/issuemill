@@ -15,7 +15,15 @@ import { OWNER } from "@server/engine-waiting/classify.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import type { GitHub, IssueState, MainCommit } from "./github.ts"
-import { canceled, deciding, MAIN_GREEN, type MainRead, RED, UNFINISHED } from "./merge-green.ts"
+import {
+  canceled,
+  deciding,
+  MAIN_GREEN,
+  type MainRead,
+  RED,
+  RED_CHECK,
+  UNFINISHED,
+} from "./merge-green.ts"
 import { readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { type RedMain, redMainTitle } from "./red-main.ts"
 import { liveProjects } from "./store.ts"
@@ -44,11 +52,11 @@ export interface RedRead {
   commit: string
   /** The oldest commit of the red run the deciding commit ends, newest first. */
   firstRed: string
-  /** The failed push pipeline's number, or 0 when no failed status names one. */
+  /** The failed Woodpecker push pipeline's number on the owner's server, else 0. */
   pipeline: number
-  /** The failed push pipeline's address, or `null`. */
+  /** The failed check's address: the Woodpecker push pipeline's first, or `null`. */
   url: string | null
-  /** The names of the failed statuses. */
+  /** The names of the failed checks. */
   failed: string[]
 }
 
@@ -58,14 +66,29 @@ export type MainCall =
   | { kind: `red`; red: RedRead }
   | { kind: `unknown`; why: string }
 
-/** The address of the first push pipeline status of `commit` that `pick` keeps, or `null`. */
+/**
+ * A check's address from GitHub, only when it is a plain `https` link of at most 300 characters,
+ * since it goes into an issue body a lead run reads; else `null`.
+ */
+const plainLink = (url: string | null): string | null =>
+  url && url.length <= 300 && /^https:\/\/[\w.-]+(?::\d+)?\/[\w./%?=&+#~:@-]*$/.test(url)
+    ? url
+    : null
+
+/**
+ * The address of the check of `commit` that `pick` keeps: a Woodpecker push pipeline's on the
+ * owner's server first, as the old engine read it, else the first other check's with a plain link
+ * (GitHub Actions, CircleCI, another Woodpecker); `null` when none has one.
+ */
 function pushUrl(commit: MainCommit, pick: (state: string) => boolean): string | null {
-  for (const { context, state, targetUrl } of commit.contexts) {
-    if (
-      context.startsWith(PUSH_CONTEXT) && pick(state) && targetUrl && PIPELINE_URL.test(targetUrl)
-    ) {
-      return targetUrl
-    }
+  const picked = commit.contexts.filter(({ state }) => pick(state))
+  const woodpecker = picked.find(({ context, targetUrl }) =>
+    context.startsWith(PUSH_CONTEXT) && targetUrl && PIPELINE_URL.test(targetUrl)
+  )
+  if (woodpecker) return woodpecker.targetUrl
+  for (const { targetUrl } of picked) {
+    const link = plainLink(targetUrl)
+    if (link) return link
   }
   return null
 }
@@ -95,9 +118,11 @@ export function readMain(main: MainRead): MainCall {
     if (!RED.includes(older.state)) break
     firstRed = older.oid
   }
-  const url = pushUrl(commit, (s) => RED.includes(s))
-  const failed = commit.contexts.filter(({ state }) => RED.includes(state)).map((c) => c.context)
-  const pipeline = url ? Number(PIPELINE_URL.exec(url)![2]) : 0
+  const url = pushUrl(commit, (s) => RED_CHECK.includes(s))
+  const failed = commit.contexts.filter(({ state }) => RED_CHECK.includes(state))
+    .map((c) => c.context)
+  const woodpecker = url ? PIPELINE_URL.exec(url) : null
+  const pipeline = woodpecker ? Number(woodpecker[2]) : 0
   return { kind: `red`, red: { commit: commit.oid, firstRed, pipeline, url, failed } }
 }
 
@@ -212,7 +237,10 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 const short = (oid: string) => oid.slice(0, 7)
 
 /** What a red main's pipeline is called in text. */
-const pipelineText = (red: RedRead) => red.url ?? `no Woodpecker push pipeline named`
+const pipelineText = (red: RedRead) => red.url ?? NO_LINK
+
+/** What text says when no check on main named a link. */
+const NO_LINK = `no check named a link`
 
 /** The title of the fix issue of `red`. */
 export function fixTitle(red: RedRead): string {
@@ -226,7 +254,7 @@ export function fixBody(repo: string, red: RedRead): string {
   return `<!-- agent -->
 ## In short
 
-The push pipeline on main of ${repo} is red: ${pipelineText(red)}. The engine holds every merge in
+The checks on main of ${repo} are red: ${pipelineText(red)}. The engine holds every merge in
 this repository, except the pull request for this issue, until main is green again.
 
 ## Why it matters
@@ -240,14 +268,14 @@ Read the failed steps' logs, fix the cause in a pull request for this issue, and
 
 ## Done when
 
-- [ ] The newest finished push pipeline on main is green; the engine then closes this issue.
+- [ ] The newest finished checks on main are green; the engine then closes this issue.
 
 <details><summary>Evidence</summary>
 
 - Pipeline: ${pipelineText(red)}
 - First red commit: ${red.firstRed}
 - Newest red commit: ${red.commit}
-- Failed statuses: ${failed}
+- Failed checks: ${failed}
 
 </details>
 `
@@ -281,7 +309,7 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   if (plan.act === LiveAct.Nothing) return
   if (plan.act === LiveAct.Clear && call.kind === `green`) {
     await deps.store.remove(repo)
-    const at = `${short(call.commit)} (${call.url ?? `no Woodpecker push pipeline named`})`
+    const at = `${short(call.commit)} (${call.url ?? NO_LINK})`
     log(`main of ${repo} is green again at ${at}; merges resume`)
     if (!plan.close || !row?.issue) return
     const body = `<!-- agent -->\nMain is green again at ${at}; closing.`

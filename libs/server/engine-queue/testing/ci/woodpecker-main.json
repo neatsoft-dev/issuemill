@@ -1,0 +1,298 @@
+{
+  "source": "gh api graphql (MAIN_QUERY) owner=woodpecker-ci name=woodpecker, first 6 commits kept",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "target": {
+          "history": {
+            "nodes": [
+              {
+                "oid": "27687a07a234c3e2aecd29677c21c69c5d46abf8",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40471/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/release-helper",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40471/2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/securityscan",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40471/3"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "pre-commit.ci - push",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796143318.22nBAUPZQ_GIKLB2L-Z5Ag"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "51a373c525638611b1f5ffa3f07244d930bd3de3",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40466/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/release-helper",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40466/2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/securityscan",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40466/3"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "pre-commit.ci - push",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796110013._V_NcWpfQhaVcnjruoHIuA"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "1062504b55cf90ad0b0414258cac366985ef4d77",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/cron/links",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40465/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docker",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40464/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40464/2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/release-helper",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40464/3"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/securityscan",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40464/4"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/test",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40464/5"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "codecov/patch",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.codecov.io/gh/woodpecker-ci/woodpecker/commit/1062504b55cf90ad0b0414258cac366985ef4d77"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "codecov/project",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.codecov.io/gh/woodpecker-ci/woodpecker/commit/1062504b55cf90ad0b0414258cac366985ef4d77"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "pre-commit.ci - push",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796081623.jZszm3jeQn-aTTwMm7aFgQ"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "58d52939a4da4a1216ec5259b56bed23000788ab",
+                "statusCheckRollup": {
+                  "state": "FAILURE",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "codecov/project",
+                        "state": "FAILURE",
+                        "targetUrl": "https://app.codecov.io/gh/woodpecker-ci/woodpecker/commit/58d52939a4da4a1216ec5259b56bed23000788ab"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docker",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40456/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40456/2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/release-helper",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40456/3"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/securityscan",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40456/4"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/test",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40456/5"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "codecov/patch",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.codecov.io/gh/woodpecker-ci/woodpecker/commit/58d52939a4da4a1216ec5259b56bed23000788ab"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "pre-commit.ci - push",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796063839.0uSpZRJ4QoC5r0eE-_B75Q"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "9424775b4266ef37b19d7141a75892b495d7b311",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40453/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/release-helper",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40453/2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/securityscan",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40453/3"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "pre-commit.ci - push",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796061198.Ey7Iqf5URDaNlESj5cufYA"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "d6c870a3dd336431a3567b868c458abe099503a5",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docker",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40450/1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40450/2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/release-helper",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40450/3"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/securityscan",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40450/4"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/woodpecker/push/test",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40450/5"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "codecov/patch",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.codecov.io/gh/woodpecker-ci/woodpecker/commit/d6c870a3dd336431a3567b868c458abe099503a5"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "codecov/project",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.codecov.io/gh/woodpecker-ci/woodpecker/commit/d6c870a3dd336431a3567b868c458abe099503a5"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "pre-commit.ci - push",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796058532.59cnFU4DQkqoSjbTFufWxA"
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

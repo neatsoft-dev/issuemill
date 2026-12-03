@@ -1,0 +1,496 @@
+{
+  "source": "gh api graphql (MAIN_QUERY) owner=CircleCI-Public name=circleci-cli, first 6 commits kept",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "target": {
+          "history": {
+            "nodes": [
+              {
+                "oid": "78d96f7ff8885ce29ff5f0fb56c3f05ac32ad4ab",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: check",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/1825bea1-fc25-47f7-8718-13993235f065"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/ok-to-deploy",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-end-1",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-end-2",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-end-3",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-start-1",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-start-2",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-start-3",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: deploy",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/547c40bf-797f-4227-9f9d-b2f5e57d3ef4"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/b20b4046-4f88-4b6c-8403-4e6b50ada24e"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs-publish",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/d53fa20c-fe87-4ec3-8364-29b3101dbb55"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: release-pr",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/cabdbc9f-186f-4b7a-b0b8-430e441080e9"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-brew",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/7a680844-418f-4b7e-b037-1fbc30f96c12"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-choco",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/6171fdd7-1e72-4f05-bd0c-bc0a97b28656"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-docker-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/eaa24381-087f-4956-aa75-f3f01458c7e1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-docker-linux-arm",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/1d09302f-a1a0-4fb1-b9fc-eb0aacbb594b"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-snap",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/8b80cfc9-2c57-4398-84ff-2f737821d8a7"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/381daece-7d52-4488-b933-57cfb70ce653"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-macos",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/4c00b98c-9d9d-410d-8a04-5eb4f4aae839"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-windows",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f/job/0aed4518-0570-40d1-9a42-283da10bd50c"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "d7462249959f982b9250a2e7a1fb1f02ab2f750b",
+                "statusCheckRollup": {
+                  "state": "FAILURE",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "detailsUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: check",
+                        "state": "FAILURE",
+                        "targetUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9/job/67c51871-85e5-43a7-b2fb-05e65c1e3a15"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9/job/7cf657b5-3616-4e0d-b6d9-b0bd5db983ae"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9/job/213b7940-ad54-4a19-bebf-58930fb457ee"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-macos",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9/job/945e384f-062b-4387-820d-9b37b45385ea"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-windows",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9/job/a4a376f1-c379-4e18-9a23-1e03e08b9a3b"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "46ddc8ff1a174ba62dafaf203e006b6482bab972",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: check",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7/job/a7cd488c-2a59-422a-93bf-96ccc3d90646"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7/job/715b74e3-af72-4173-adc6-e710a24fd631"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: dry-run",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7/job/8139175d-0eb5-456a-a202-bd414e2d2415"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7/job/5e88b0c0-b0bd-4b55-b49b-e1638a5cd912"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-macos",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7/job/529403b4-f77c-4116-8567-cc61421c8a86"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-windows",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7/job/e3c8ac32-76a6-4ac3-9527-023e52768f00"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "b13092ba52b07ec0f4601bd18a0f5c582ff09a76",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: check",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656/job/c72b39ba-f4d2-4551-9006-ce75d420b3a1"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656/job/98fdbd6d-85b8-49d5-962f-cd754ffcb15a"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: dry-run",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656/job/5a736bac-4903-442d-89b6-b63bf7eb6348"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656/job/a1255320-7965-4011-b3c4-b85075149bd2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-macos",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656/job/a3e5a1c7-6384-4ae5-aa4f-56324e840d02"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-windows",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656/job/4ac480b0-afa9-41ca-b5ac-8a980e6166e7"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "e858e5773a33ed8a9c77388aac614aba8bd5c48f",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: check",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/77d3dac1-5838-4332-919b-82ec3d2e437a"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/ok-to-deploy",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-end-1",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-end-2",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-end-3",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-start-1",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-start-2",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: ci/serial-start-3",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: deploy",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/27d1a626-9c2b-4ae2-9aa6-201635173d01"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/fe8b2653-af3a-42fc-add7-10ffc9f81698"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs-publish",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/f2f78215-e30b-4559-8b92-8b51ce886832"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: release-pr",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/095bd999-95d7-4676-9829-478c309e48ca"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-brew",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/5832dc80-2016-4de3-96d3-3dce8cd9661f"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-choco",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/872e4da4-8213-49f9-9a51-dfae017455a2"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-docker-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/0df795f2-3124-41fd-a115-d9e0b382e092"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-docker-linux-arm",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/e2d85715-026d-4416-a0f0-5b9820352a89"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: smoke-test-snap",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/69dc6e01-2278-42bc-9036-65bcdb3d1b93"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/a5e884cd-e7e8-40b1-9b9c-98ead8080141"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-macos",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/ab4322ee-d2e9-401c-a5cf-a84a4235491a"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-windows",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43/job/6807decf-803f-4061-96f7-3df709e04278"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "5858286cda39ce6e4d7825106a6741bce309b67b",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: check",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b/job/3895d59c-ade9-4059-b0b9-3dfa1dca0a74"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: docs",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b/job/a275bbc8-d767-4a5f-95a4-bdacde200a50"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: dry-run",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b/job/f114a439-b70b-4904-9edf-042931f04d45"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-linux",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b/job/0622fb8d-e934-44ef-8f55-086b078bb03d"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-macos",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b/job/a0e7381f-5411-4f91-8c2b-0fdc016d92fc"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/circleci: test-windows",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b/job/172ce63c-a24e-4cba-aad4-ae432220fc5a"
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

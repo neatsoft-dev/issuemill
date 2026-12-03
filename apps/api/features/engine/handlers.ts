@@ -18,6 +18,7 @@ import {
   PauseBody,
   type Priorities,
   PrioritiesBody,
+  ProjectChecksBody,
   ProjectGroupBody,
   ProjectLiveBody,
   ProjectName,
@@ -43,6 +44,7 @@ import type {
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
+import type { SetProjectChecksOutcome } from "@server/engine-settings/checks.ts"
 import type { SetProjectReviewOutcome } from "@server/engine-settings/review.ts"
 import type { SetProjectStopOutcome } from "@server/engine-settings/stop.ts"
 import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
@@ -60,6 +62,7 @@ import type {
   EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
+  EngineProjectChecksCommand,
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
@@ -162,6 +165,12 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<SetAccountOutcome>
+  /** Sets a project's required checks and whether it may merge without CI, with its audit row. */
+  setProjectChecks(
+    name: string,
+    rule: { required: string[]; withoutCi: boolean },
+    actor: AnswerActor,
+  ): Promise<SetProjectChecksOutcome>
   /** Moves project `name` to `group` on `account` when its group is `expected` now. */
   setProjectGroup(
     name: string,
@@ -674,6 +683,34 @@ export function createEngineProjectLiveHandler(
     const body = ProjectLiveBody(rest)
     if (body instanceof type.errors) throw new EngineError(`PROJECT_LIVE_INVALID`)
     const result = await dependencies.setProjectLive(name, body.live, actor)
+    if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+    return result.change
+  }
+}
+
+/**
+ * `engine.project.checks`: sets the checks project `name`'s pull requests need green, and whether
+ * a head with no checks may merge, with `{ name, required, withoutCi }`, and answers the
+ * `ProjectChecksChange` (docs/engine-projects.md, "Set a project's checks"). A name that is not a
+ * `ProjectName`, or that no project with a page has, is `PROJECT_NOT_FOUND`; a payload that is no
+ * object, or whose other keys are no `ProjectChecksBody`, is `PROJECT_CHECKS_INVALID`. The same
+ * rule again writes nothing.
+ */
+export function createEngineProjectChecksHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectChecksCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = NamedPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`PROJECT_CHECKS_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    await memberScope(dependencies, data, name)
+    const body = ProjectChecksBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`PROJECT_CHECKS_INVALID`)
+    const rule = { required: [...body.required], withoutCi: body.withoutCi }
+    const result = await dependencies.setProjectChecks(name, rule, actor)
     if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
     return result.change
   }

@@ -1,0 +1,49 @@
+{
+  "source": "gh pr view 7662 -R woodpecker-ci/woodpecker --json headRefOid,statusCheckRollup",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "headRefOid": "831b52b8a80cbc6c3f4cb2e20a6fb58e5afc3b56",
+  "statusCheckRollup": [
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/docker",
+      "state": "SUCCESS",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40434/1"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/docs",
+      "state": "SUCCESS",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40434/2"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/securityscan",
+      "state": "SUCCESS",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40434/3"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/static",
+      "state": "SUCCESS",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40434/4"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/test",
+      "state": "SUCCESS",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40434/5"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "ci/woodpecker/pr/web",
+      "state": "SUCCESS",
+      "targetUrl": "https://ci.woodpecker-ci.org/repos/3780/pipeline/40434/6"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "pre-commit.ci - pr",
+      "state": "SUCCESS",
+      "targetUrl": "https://results.pre-commit.ci/run/github/179344069/1796032832.us8m8TtzQGShm4Ys0OGlcA"
+    }
+  ]
+}

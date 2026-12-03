@@ -1,0 +1,125 @@
+{
+  "source": "gh pr view 7399 -R denoland/std --json headRefOid,statusCheckRollup",
+  "recordedAt": "2026-12-01T17:03:12Z",
+  "headRefOid": "6398eacda64d46c492e80bb42a939cc523e536db",
+  "statusCheckRollup": [
+    {
+      "__typename": "CheckRun",
+      "name": "Validate PR title",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537389/job/140891536076"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "triage",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537303/job/140891534789"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v1.x, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532916"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v1.x, windows-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532939"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v1.x, macOS-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891533081"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v2.x, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532963"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v2.x, windows-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532907"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test (v2.x, macOS-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891533060"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test-node (lts/*, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891533011"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test-node (latest, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532874"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "test-bun (latest, ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532843"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "lint (ubuntu-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891533006"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "lint (windows-latest)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891532983"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "wasm (crypto/_wasm)",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/denoland/std/actions/runs/46116537247/job/140891533021"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "codecov/patch",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://app.codecov.io/gh/denoland/std/pull/7399"
+    },
+    {
+      "__typename": "CheckRun",
+      "name": "codecov/project",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://app.codecov.io/gh/denoland/std/pull/7399"
+    },
+    {
+      "__typename": "StatusContext",
+      "context": "license/cla",
+      "state": "SUCCESS",
+      "targetUrl": "https://cla-assistant.io/denoland/std?pullRequest=7399"
+    }
+  ]
+}

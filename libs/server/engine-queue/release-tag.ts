@@ -28,7 +28,7 @@ import { join } from "@std/path"
 import type postgres from "postgres"
 import { OWNER } from "./plan.ts"
 import type { GitHub } from "./github.ts"
-import { checksHold, redChecks } from "./merge-green.ts"
+import { type CheckRule, checksHold, NO_RULE, redChecks } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
 import { checkRepo, SHA, VERSION } from "./release-bump.ts"
@@ -45,7 +45,7 @@ import {
   waitRelease,
 } from "./release-stop.ts"
 import { inScratchTree, pushRef, safeBranch, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
-import { liveProjects } from "./store.ts"
+import { checkRules, liveProjects } from "./store.ts"
 
 /** How long one recipe check may run before `timeout` stops it. */
 export const CHECK_MS = 600_000
@@ -62,6 +62,8 @@ export interface MergingRelease extends StoppableRelease {
   mergeCommit: string | null
   /** Why the step stopped last, or that its checks started and did not finish. */
   error: string | null
+  /** Its project's rule for the checks on the bump PR's head. */
+  checks: CheckRule
 }
 
 /** The stages this step moves a release out of. */
@@ -97,13 +99,15 @@ export interface TagPorts {
  */
 export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<MergingRelease[]> {
   const live = await liveProjects(sql)
-  const rows = await sql<MergingRelease[]>`
+  const rules = await checkRules(sql)
+  const rows = await sql<Omit<MergingRelease, `checks`>[]>`
     SELECT id, repo, issue, recipe, version, pr, head, merge_commit AS "mergeCommit", error,
            attempts, since
       FROM queue_releases
      WHERE stage = ${stage}
      ORDER BY repo, created_at, id`
   return rows.filter((row) => live.has(projectOf(row.issue)))
+    .map((row) => ({ ...row, checks: rules.get(projectOf(row.issue)) ?? NO_RULE }))
 }
 
 /** {@link TagSaves} on `queue_releases`, each guarded by the stage the row leaves. */
@@ -191,7 +195,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       const named = red.filter(Boolean).join(` `) || `${red.length} check(s)`
       throw new Error(`red checks on ${pr}: ${named}`)
     }
-    const hold = checksHold(r.repo, rollup)
+    const hold = checksHold(rollup, r.checks)
     if (hold) return await wait(hold)
     try {
       await github.mergePull(pr, head)

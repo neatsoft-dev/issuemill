@@ -383,7 +383,8 @@ shell in the main checkout, with no session. It loads the database settings from
 `engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
 the settings: the pause, the ceiling, the load limits, the
 priorities, the accounts signed in, each account's last usage reading with its age in minutes and
-whether the queue trusts it, each project's live switch, stop, lead limit and account, and each
+whether the queue trusts it, each project's live switch, required checks, stop, lead limit and
+account, and each
 live group with its accounts, its projects, its daily limit and today's spend. It prints no env
 value or token.
 
@@ -396,6 +397,7 @@ export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:settings
 deno task engine:settings set pause host busy --until 2026-11-28T08:00:00Z
 deno task engine:settings set lead-limit 2 --project spy4x/ringmaster
+deno task engine:settings set checks "test,build" --project spy4x/zond
 deno task engine:settings group create NeatSoft
 deno task engine:settings group move-account neatsoft NeatSoft
 deno task engine:settings set group-limit 100 --group NeatSoft
@@ -424,6 +426,8 @@ These take `--project <name or owner/repo>` too:
 | Setting      | Value                             |
 | ------------ | --------------------------------- |
 | `live`       | `on`, or `off` for shadow mode    |
+| `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
+| `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |

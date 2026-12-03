@@ -78,6 +78,7 @@ const REASONS: Record<ErrorReason, true> = {
   PAUSE_CHANGED: true,
   PAUSE_INVALID: true,
   PROJECT_LIVE_INVALID: true,
+  PROJECT_CHECKS_INVALID: true,
   PROJECT_STOP_CHANGED: true,
   PROJECT_STOP_INVALID: true,
   PROJECT_REVIEW_INVALID: true,

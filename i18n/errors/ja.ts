@@ -189,6 +189,8 @@ export default {
   "Reason.PRIORITIES_INVALID":
     "各プロジェクトを一度ずつ並べ、それぞれに0から10の整数の重みを付け、フォーカスは一覧にあるプロジェクトだけに設定し、共有か厳格を選び、最長待機時間を0から48時間にしてください。何も保存されていません。",
   "Reason.PROJECT_LIVE_INVALID": "ライブかシャドーモードを選んでください。何も保存されていません。",
+  "Reason.PROJECT_CHECKS_INVALID":
+    "チェック名を 1〜200 文字で最大 20 件まで挙げ、CI なしでマージしてよいかを選んでください。何も保存されていません。",
   "Reason.PROJECT_STOP_CHANGED":
     "このページを開いた後に停止の状態が変更されました。何も保存されていません。",
   "Reason.PROJECT_STOP_INVALID":

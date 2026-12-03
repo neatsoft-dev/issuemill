@@ -206,6 +206,8 @@ export default {
   "Reason.PRIORITIES_INVALID":
     "Indiquez chaque projet une seule fois, chacun avec un poids entier de 0 à 10, activez le focus seulement sur des projets listés, choisissez partage ou strict, et une attente maximale de 0 à 48 heures. Rien n’a été enregistré.",
   "Reason.PROJECT_LIVE_INVALID": "Choisissez en direct ou mode fantôme. Rien n’a été enregistré.",
+  "Reason.PROJECT_CHECKS_INVALID":
+    "Indiquez au plus 20 noms de vérification de 1 à 200 caractères chacun, et choisissez si le projet peut être fusionné sans CI. Rien n’a été enregistré.",
   "Reason.PROJECT_STOP_CHANGED":
     "L’arrêt a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.PROJECT_STOP_INVALID":

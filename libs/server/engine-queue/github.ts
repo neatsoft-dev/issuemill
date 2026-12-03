@@ -176,14 +176,35 @@ export const MergeView = type({
   statusCheckRollup: type({
     "name?": `string | null`,
     "context?": `string | null`,
+    /** A check run's progress: only `COMPLETED` makes its `conclusion` final ({@link checkState}). */
+    "status?": `string | null`,
     "conclusion?": `string | null`,
     "state?": `string | null`,
-    /** Where a check run's details are, and a status's target: a Woodpecker pipeline. */
+    /** Where a check run's details are (a GitHub Actions job), and a status's target. */
     "detailsUrl?": `string | null`,
     "targetUrl?": `string | null`,
   }).array().or(`null`),
 }).and(Closing)
 export type MergeView = typeof MergeView.infer
+
+/** One check as GitHub reports it: a check run (`status`, `conclusion`) or a commit status (`state`). */
+export interface CheckReport {
+  status?: string | null
+  conclusion?: string | null
+  state?: string | null
+}
+
+/**
+ * The state of one check, whichever kind GitHub reports: a check run's conclusion once its status
+ * is `COMPLETED`, `PENDING` before that, and a commit status's state. A check run still running can
+ * carry the conclusion of an earlier attempt (recorded in `testing/ci/actions-pending.json`), so its
+ * conclusion counts only when it completed. An empty answer is `""`, which is neither green nor red.
+ * Pure.
+ */
+export function checkState(check: CheckReport): string {
+  if (check.status && check.status !== `COMPLETED`) return `PENDING`
+  return check.conclusion || check.state || ``
+}
 
 /** The fields the merge of a release's bump PR reads of it (`BumpView`). */
 export const BUMP_PR_FIELDS =
@@ -241,13 +262,21 @@ export const TITLED_FIELDS = `number,title,author`
 /** An open issue as {@link GitHub.openIssueByTitle}'s search gives it. */
 const Titled = type({ number: `number.integer > 0`, title: `string`, author: Login })
 
-/** The newest commits of a repository's default branch and their combined check states. */
-const MAIN_QUERY = `query($owner: String!, $name: String!) {
+/**
+ * The newest commits of a repository's default branch, their combined check states and their first
+ * 100 checks of either kind: commit statuses (Woodpecker, CircleCI's statuses) and check runs
+ * (GitHub Actions, CircleCI's GitHub App).
+ */
+export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { target { ... on Commit {
       history(first: 20) { nodes { oid statusCheckRollup {
         state
-        contexts(first: 20) { nodes { ... on StatusContext { context state targetUrl } } }
+        contexts(first: 100) { nodes {
+          __typename
+          ... on StatusContext { context state targetUrl }
+          ... on CheckRun { name status conclusion detailsUrl }
+        } }
       } } }
     } } }
   }
@@ -346,6 +375,10 @@ const MainHistory = type({
                     "context?": `string`,
                     "state?": `string`,
                     "targetUrl?": `string | null`,
+                    "name?": `string`,
+                    "status?": `string`,
+                    "conclusion?": `string | null`,
+                    "detailsUrl?": `string | null`,
                   }).array(),
                 },
               }).or(`null`),
@@ -357,7 +390,11 @@ const MainHistory = type({
   },
 })
 
-/** One commit status on a default branch's commit, such as `ci/woodpecker/push/ci`. */
+/**
+ * One check on a default branch's commit, of either kind: a commit status such as
+ * `ci/woodpecker/push/ci`, or a check run such as a GitHub Actions job. A check run's name is its
+ * `context`, its details URL its `targetUrl`, and its state {@link checkState}'s.
+ */
 export interface StatusContext {
   context: string
   state: string
@@ -366,7 +403,7 @@ export interface StatusContext {
 
 /**
  * One commit of a default branch; `state` is `null` when it has no checks. `contexts` are its
- * first 20 commit statuses; a check run is left out.
+ * first 100 checks, commit statuses and check runs alike.
  */
 export interface MainCommit {
   oid: string
@@ -569,6 +606,12 @@ export interface GitHub {
   mergePull(ref: string, head: string): Promise<void>
   /** Comments `body` on the pull request `ref`; throws when `gh` fails. */
   commentPull(ref: string, body: string): Promise<void>
+  /**
+   * Re-runs the failed jobs of the GitHub Actions run `run` (its numeric id) in `repo`:
+   * `gh run rerun <run> --failed`. Throws on a malformed `repo` or `run` before any `gh` call, and
+   * when `gh` fails.
+   */
+  rerunFailed(repo: string, run: string): Promise<void>
   /**
    * The issues of `ref`'s repository, open or closed, whose body GitHub's search finds `ref` in,
    * at most 100. Only a filter: the caller reads each body itself.
@@ -960,11 +1003,12 @@ export function ghCli(exec: Exec): GitHub {
       return data.repository.defaultBranchRef.target.history.nodes.map((commit) => ({
         oid: commit.oid,
         state: commit.statusCheckRollup?.state ?? null,
-        contexts: (commit.statusCheckRollup?.contexts?.nodes ?? []).flatMap((node) =>
-          node.context && node.state
-            ? [{ context: node.context, state: node.state, targetUrl: node.targetUrl ?? null }]
-            : []
-        ),
+        contexts: (commit.statusCheckRollup?.contexts?.nodes ?? []).flatMap((node) => {
+          const context = node.context ?? node.name
+          const state = checkState(node)
+          const targetUrl = node.targetUrl ?? node.detailsUrl ?? null
+          return context && state ? [{ context, state, targetUrl }] : []
+        }),
       }))
     },
     async mainFile(repo, path) {
@@ -981,6 +1025,11 @@ export function ghCli(exec: Exec): GitHub {
     dropWip(ref, title) {
       const [repo, n] = parts(ref)
       return write([`pr`, `edit`, n, `--repo`, repo, `--title`, title])
+    },
+    async rerunFailed(repo, run) {
+      const [checked] = parts(`${repo}#1`)
+      if (!/^\d{1,20}$/.test(run)) throw new Error(`${run.slice(0, 40)} is no run id`)
+      await write([`run`, `rerun`, run, `--repo`, checked, `--failed`])
     },
     stepIssues(ref) {
       const [repo] = parts(ref)

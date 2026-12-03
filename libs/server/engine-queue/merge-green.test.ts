@@ -6,14 +6,16 @@ import { DELIVERY_PULL_JQ, ghCli, type MainCommit, WOODPECKER_HOOKS_JQ } from ".
 import { gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
+  type CheckRule,
   type LeadRoom,
   MergeAct,
   type MergeCandidate,
   mergeCandidates,
   mergeGreen,
   mergeRefused,
+  NO_CI,
+  NO_RULE,
   RedAct,
-  REQUIRED_CHECKS,
   verdict,
 } from "./merge-green.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
@@ -91,9 +93,18 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   redFix: null,
   live: true,
   builtFor: null,
+  checks: NO_RULE,
   failurePause: null,
   ...over,
 })
+
+/** The rule of this repository: two Woodpecker checks by name. */
+const [CI, BROWSER] = [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]
+const WOODPECKER_RULE: CheckRule = { required: [CI, BROWSER], withoutCi: false }
+
+/** A {@link candidate} of a project that lists its required checks. */
+const listed = (over: Partial<MergeCandidate> = {}) =>
+  candidate({ checks: WOODPECKER_RULE, ...over })
 
 /** The fakes of one {@link mergeGreen}, which {@link run} hands to `setup` before the pass. */
 interface Fakes {
@@ -250,6 +261,7 @@ Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, (
       redFix: null,
       live: false,
       builtFor: null,
+      checks: NO_RULE,
       failurePause: null,
     },
   ])
@@ -257,8 +269,22 @@ Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, (
 
 Deno.test(`a PR of a live project is handed over`, () => {
   expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([
-    { ...found, fixesRedMain: false, redFix: null, live: true, builtFor: null, failurePause: null },
+    {
+      ...found,
+      fixesRedMain: false,
+      redFix: null,
+      live: true,
+      builtFor: null,
+      checks: NO_RULE,
+      failurePause: null,
+    },
   ])
+})
+
+Deno.test(`a PR is handed over with its project's check rule`, () => {
+  const rules = new Map([[`rostok`, WOODPECKER_RULE]])
+  expect(mergeCandidates([found], inputs(), LIVE, [], [], [], rules)[0].checks)
+    .toBe(WOODPECKER_RULE)
 })
 
 Deno.test(`a PR whose item a running run holds is not handed over`, () => {
@@ -303,6 +329,7 @@ Deno.test(`a pass the engine paused after failed lead runs hands over its PRs, m
       redFix: null,
       live: true,
       builtFor: null,
+      checks: NO_RULE,
       failurePause: FAILURE_PAUSE,
     },
   ])
@@ -491,9 +518,41 @@ Deno.test(`a huge title reaches no log line`, async () => {
 
 // Rows 13 to 16: the checks.
 
-Deno.test(`a head with no checks does not merge`, () => {
-  held({ statusCheckRollup: [] }, `its head has no checks`)
-  held({ statusCheckRollup: null }, `its head has no checks`)
+Deno.test(`a head with no checks waits for its checks when its project lists required ones`, () => {
+  for (const statusCheckRollup of [[], null]) {
+    expect(verdict(listed(), view({ statusCheckRollup }), { commits: GREEN_MAIN }))
+      .toEqual({ act: MergeAct.Hold, why: `its head has no checks`, checks: true })
+  }
+})
+
+Deno.test(`a head with no checks on a project with no CI rule is held plainly, with no clock`, () => {
+  for (const statusCheckRollup of [[], null]) {
+    expect(verdict(candidate(), view({ statusCheckRollup }), { commits: GREEN_MAIN }))
+      .toEqual({ act: MergeAct.Hold, why: NO_CI })
+  }
+})
+
+Deno.test(`a head with no checks merges when its project allows merging without CI`, () => {
+  const pr = candidate({ checks: { required: [], withoutCi: true } })
+  expect(verdict(pr, view({ statusCheckRollup: [] }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`a project that allows merging without CI still waits for a check that reports`, () => {
+  const pr = candidate({ checks: { required: [], withoutCi: true } })
+  expect(verdict(pr, view({ statusCheckRollup: [check(`ci`, null)] }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Hold, why: `1 check(s) are not green`, checks: true })
+})
+
+Deno.test(`a head with no checks on a project with no CI rule asks GitHub for nothing`, async () => {
+  const { fake, log, heads, leads } = await run([candidate()], (fake) => {
+    fake.mergeViews.set(PR, view({ statusCheckRollup: [] }))
+    fake.hooks.set(REPO, [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])
+  })
+  expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/hooks`)))).toEqual([])
+  expect(heads.tallies.size).toBe(0)
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: ${NO_CI}`])
 })
 
 Deno.test(`a head with only wip checks does not merge`, () => {
@@ -539,28 +598,37 @@ for (const conclusion of [`SUCCESS`, `NEUTRAL`, `SKIPPED`]) {
   })
 }
 
-const nextPr = candidate({ pr: NEXT, item: NEXT })
-const [CI, BROWSER] = REQUIRED_CHECKS.get(`spy4x/ringmaster`)!
+const nextPr = listed({ pr: NEXT, item: NEXT })
 
-Deno.test(`ringmaster does not merge without its browser check`, () => {
+Deno.test(`a project with required checks does not merge without its browser check`, () => {
   expect(verdict(nextPr, view({ statusCheckRollup: [status(CI)] }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Hold, why: `${BROWSER} not green`, checks: true })
 })
 
-Deno.test(`ringmaster does not merge without its main check`, () => {
+Deno.test(`a project with required checks does not merge without its main check`, () => {
   expect(verdict(nextPr, view({ statusCheckRollup: [status(BROWSER)] }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Hold, why: `${CI} not green`, checks: true })
 })
 
-Deno.test(`ringmaster merges with both checks green by name`, () => {
+Deno.test(`a project with required checks merges with both green by name`, () => {
   const rollup = [status(CI), status(BROWSER)]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Merge })
 })
 
-Deno.test(`another repository needs no check by name`, () => {
-  expect(REQUIRED_CHECKS.has(REPO)).toBe(false)
+Deno.test(`a required check counts whether it is a check run or a commit status`, () => {
+  const rollup = [check(CI), status(BROWSER)]
+  expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`a project with no required checks merges on any green checks`, () => {
   merges(GREEN_MAIN)
+})
+
+Deno.test(`a check run still in progress is not green, whatever its conclusion says`, () => {
+  const rollup = [{ name: `ci`, status: `IN_PROGRESS`, conclusion: `SUCCESS` }]
+  held({ statusCheckRollup: rollup }, `1 check(s) are not green`)
 })
 
 Deno.test(`a huge rollup with one red check is judged on one short line`, async () => {
@@ -624,7 +692,7 @@ Deno.test(`a gate-passed head with no checks past the wait gets its lost webhook
       delivery(),
     ],
   }]
-  const first = await run([candidate()], lostSetup(hooks))
+  const first = await run([listed()], lostSetup(hooks))
   expect(first.fake.redelivered).toEqual([LOST])
   expect(first.writes).toEqual([])
   expect(first.log).toEqual([
@@ -632,7 +700,7 @@ Deno.test(`a gate-passed head with no checks past the wait gets its lost webhook
   ])
   // The next sweep, the pipeline still missing, sends nothing more.
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() }
-  const second = await run([candidate()], lostSetup(hooks), undefined, fakes)
+  const second = await run([listed()], lostSetup(hooks), undefined, fakes)
   expect(second.fake.redelivered).toEqual([])
   expect(hookCalls(second.fake)).toEqual([])
   expect(second.log).toEqual([`${LOST_HELD}; its webhook was redelivered once at aaaaaaa already`])
@@ -649,7 +717,7 @@ Deno.test(`a head with checks never has its webhook redelivered`, async () => {
 
 Deno.test(`a head with no checks inside the wait is only held`, async () => {
   const { fake, log } = await run(
-    [candidate()],
+    [listed()],
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }], 9),
   )
   expect(hookCalls(fake)).toEqual([])
@@ -658,7 +726,7 @@ Deno.test(`a head with no checks inside the wait is only held`, async () => {
 
 Deno.test(`a hook with no failed delivery redelivers nothing, and a later sweep looks again`, async () => {
   const { fake, log, heads } = await run(
-    [candidate()],
+    [listed()],
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery({ status_code: 200 })] }]),
   )
   expect(fake.redelivered).toEqual([])
@@ -670,7 +738,7 @@ Deno.test(`a hook with no failed delivery redelivers nothing, and a later sweep 
 })
 
 Deno.test(`only a Woodpecker webhook of the PR's own repository is redelivered`, async () => {
-  const { fake } = await run([candidate()], (fake) => {
+  const { fake } = await run([listed()], (fake) => {
     lostSetup([{ id: 8, url: `https://example.com/hook`, deliveries: [delivery()] }])(fake)
     fake.hooks.set(`spy4x/seed`, [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])
   })
@@ -687,7 +755,7 @@ Deno.test(`only a Woodpecker webhook of the PR's own repository is redelivered`,
 Deno.test(`a redelivery reads at most ten failed deliveries`, async () => {
   const others = Array.from({ length: 12 }, (_, n) => delivery({ id: `${n + 1}`, number: 6 }))
   const { fake, log } = await run(
-    [candidate()],
+    [listed()],
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [...others, delivery()] }]),
   )
   expect(fake.redelivered).toEqual([])
@@ -700,7 +768,7 @@ Deno.test(`a redelivery reads at most ten failed deliveries`, async () => {
 
 Deno.test(`a redelivery GitHub refuses is not tried again`, async () => {
   const hooks = [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]
-  const first = await run([candidate()], (fake) => {
+  const first = await run([listed()], (fake) => {
     lostSetup(hooks)(fake)
     fake.refused.add(`redeliver ${LOST}`)
   })
@@ -708,12 +776,12 @@ Deno.test(`a redelivery GitHub refuses is not tried again`, async () => {
     `${LOST_HELD}; GitHub refused to redeliver ${LOST}, not tried again at aaaaaaa`,
   ])
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() }
-  const second = await run([candidate()], lostSetup(hooks), undefined, fakes)
+  const second = await run([listed()], lostSetup(hooks), undefined, fakes)
   expect(hookCalls(second.fake)).toEqual([])
 })
 
 Deno.test(`a hook list that cannot be read is one line, and a later sweep looks again`, async () => {
-  const { log, heads } = await run([candidate()], (fake) => {
+  const { log, heads } = await run([listed()], (fake) => {
     lostSetup([])(fake)
     fake.failing.add(REPO)
   })
@@ -725,7 +793,7 @@ Deno.test(`a hook list that cannot be read is one line, and a later sweep looks 
 
 Deno.test(`a shadow PR with no checks only says it would redeliver its webhook`, async () => {
   const { fake, log, heads } = await run(
-    [candidate({ live: false })],
+    [listed({ live: false })],
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]),
   )
   expect(hookCalls(fake)).toEqual([])
@@ -1006,6 +1074,8 @@ Deno.test(`a shadow PR keeps no pending clock`, async () => {
 const RED_URL = pipelineUrl(41)
 const redView = () =>
   view({ statusCheckRollup: [{ ...status(`ci`, `FAILURE`), targetUrl: RED_URL }] })
+/** How a lead run on {@link redView} is told where to read the failure. */
+const READ_RED = `. Read the failed check's log ("${RED_URL}") before you change anything.`
 
 /** {@link PR} red on pipeline 41, whose step 7 `test` logged `lines`. */
 const redOn = (lines: string[], step = `test`) => (gh: FakeGh, { ci }: Fakes) => {
@@ -1029,8 +1099,7 @@ Deno.test(`a red gate-passed PR with a passing fault is restarted once per head,
   expect(again.ci.restarts).toEqual([])
   expect(again.leads.started.map(({ issue, reason }) => ({ issue, reason }))).toEqual([{
     issue: `spy4x/rostok#1`,
-    reason: `${PR} is red: it failed again after one restart at aaaaaaa. Read the failed step's ` +
-      `log in Woodpecker before you change anything.`,
+    reason: `${PR} is red: it failed again after one restart at aaaaaaa${READ_RED}`,
   }])
 })
 
@@ -1047,8 +1116,7 @@ Deno.test(`a red PR that failed on a deterministic step starts a red-ci lead run
   expect(ci.logReads).toEqual([])
   expect(leads.started.map(({ source, reason }) => [source, reason])).toEqual([[
     `merge-green: red pipeline`,
-    `${PR} is red: it failed on deterministic steps ("lint"), so it was not restarted. Read the ` +
-    `failed step's log in Woodpecker before you change anything.`,
+    `${PR} is red: it failed on deterministic steps ("lint"), so it was not restarted${READ_RED}`,
   ]])
   expect(leads.causes).toEqual([`red-ci`])
   expect(log).toEqual([`merge-green: ${PR} started a lead run`])
@@ -1145,8 +1213,86 @@ Deno.test(`after a refused restart the lead run is told the restart was refused`
   })
   expect(again.ci.restarts).toEqual([])
   expect(again.leads.started.map(({ reason }) => reason)).toEqual([
-    `${PR} is red: it failed on network, and Woodpecker refused its restart at aaaaaaa. Read the ` +
-    `failed step's log in Woodpecker before you change anything.`,
+    `${PR} is red: Woodpecker refused the restart of 1 pipeline(s) on network at aaaaaaa${READ_RED}`,
+  ])
+})
+
+// A red GitHub Actions job: its run's failed jobs are re-run once per head.
+
+const ACTIONS_URL = `https://github.com/${REPO}/actions/runs/29094713358/job/86398389805`
+const actionsRedView = () =>
+  view({ statusCheckRollup: [{ ...check(`tsgo`, `FAILURE`), detailsUrl: ACTIONS_URL }] })
+const RERUN = [`gh`, `run`, `rerun`, `29094713358`, `--repo`, REPO, `--failed`]
+const reruns = (fake: FakeGh) => fake.calls.filter((argv) => argv[1] === `run`)
+
+Deno.test(`a red GitHub Actions job is re-run once per head, then goes to a lead run`, async () => {
+  const first = await run([candidate()], (gh) => gh.mergeViews.set(PR, actionsRedView()))
+  expect(reruns(first.fake)).toEqual([RERUN])
+  expect(first.ci.logReads).toEqual([])
+  expect(first.leads.started).toEqual([])
+  expect(first.log).toEqual([
+    `merge-green: ${PR} restarted the failed jobs of 1 GitHub Actions run(s) at aaaaaaa`,
+  ])
+  const again = await run(
+    [candidate()],
+    (gh) => gh.mergeViews.set(PR, actionsRedView()),
+    undefined,
+    { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() },
+  )
+  expect(reruns(again.fake)).toEqual([])
+  expect(again.leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: it failed again after one restart at aaaaaaa. Read the failed check's log ` +
+    `("${ACTIONS_URL}") before you change anything.`,
+  ])
+})
+
+Deno.test(`a re-run GitHub refuses is recorded, and the next red tells its lead run`, async () => {
+  const refuse = (gh: FakeGh) => {
+    gh.mergeViews.set(PR, actionsRedView())
+    gh.refused.add(`rerun ${REPO}#29094713358`)
+  }
+  const first = await run([candidate()], refuse)
+  expect(first.log).toEqual([
+    `merge-green: ${PR} GitHub Actions refused the restart of run 29094713358`,
+  ])
+  expect(first.heads.rows).toEqual(new Set([`${PR}@${HEAD}:1`, `${PR}@${HEAD}:3`]))
+  const again = await run([candidate()], refuse, undefined, {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: first.heads,
+    leads: fakeLeads(),
+  })
+  expect(again.leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: GitHub Actions refused the restart of the failed jobs of 1 GitHub Actions ` +
+    `run(s) at aaaaaaa. Read the failed check's log ("${ACTIONS_URL}") before you change anything.`,
+  ])
+})
+
+Deno.test(`a shadow PR red on GitHub Actions only says it would re-run`, async () => {
+  const { fake, log } = await run(
+    [candidate({ live: false })],
+    (gh) => gh.mergeViews.set(PR, actionsRedView()),
+  )
+  expect(reruns(fake)).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} would restart the failed jobs of 1 GitHub Actions run(s)`,
+  ])
+})
+
+Deno.test(`a red check on a CI the engine cannot restart goes straight to a lead run`, async () => {
+  const url = `https://app.circleci.com/pipelines/github/spy4x/rostok/7/workflows/x`
+  const { fake, leads } = await run(
+    [candidate()],
+    (gh) =>
+      gh.mergeViews.set(
+        PR,
+        view({ statusCheckRollup: [{ ...status(`ci`, `FAILURE`), targetUrl: url }] }),
+      ),
+  )
+  expect(reruns(fake)).toEqual([])
+  expect(leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: a red check runs on a CI the engine cannot restart. Read the failed check's ` +
+    `log ("${url}") before you change anything.`,
   ])
 })
 
