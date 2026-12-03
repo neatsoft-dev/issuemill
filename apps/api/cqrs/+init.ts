@@ -52,6 +52,7 @@ import {
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectReviewCommand,
   EngineProjectStopCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
@@ -126,6 +127,7 @@ import { engineGroupLimitHandler } from "@api/cqrs/command-handlers/engine-group
 import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-set.ts"
 import { engineProjectLiveHandler } from "@api/cqrs/command-handlers/engine-project-live.ts"
 import { engineProjectStopHandler } from "@api/cqrs/command-handlers/engine-project-stop.ts"
+import { engineProjectReviewHandler } from "@api/cqrs/command-handlers/engine-project-review.ts"
 import { engineProjectAccountHandler } from "@api/cqrs/command-handlers/engine-project-account.ts"
 import { engineAccountGroupHandler } from "@api/cqrs/command-handlers/engine-account-group.ts"
 import { engineProjectGroupHandler } from "@api/cqrs/command-handlers/engine-project-group.ts"
@@ -302,6 +304,7 @@ commandBus.register(EngineGroupLimitCommand, engineGroupLimitHandler)
 commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
 commandBus.register(EngineProjectLiveCommand, engineProjectLiveHandler)
 commandBus.register(EngineProjectStopCommand, engineProjectStopHandler)
+commandBus.register(EngineProjectReviewCommand, engineProjectReviewHandler)
 commandBus.register(EngineProjectAccountCommand, engineProjectAccountHandler)
 commandBus.register(EngineAccountGroupCommand, engineAccountGroupHandler)
 commandBus.register(EngineProjectGroupCommand, engineProjectGroupHandler)

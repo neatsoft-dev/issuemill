@@ -214,6 +214,7 @@ export default {
   "Reason.PROJECT_LIVE_INVALID": "اختر التشغيل الفعلي أو وضع الظل. لم يُحفظ شيء.",
   "Reason.PROJECT_STOP_CHANGED": "تغيّر الإيقاف منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
   "Reason.PROJECT_STOP_INVALID": "اكتب سببًا من 1 إلى 300 حرف، أو ألغِ الإيقاف. لم يُحفظ شيء.",
+  "Reason.PROJECT_REVIEW_INVALID": "شغّل المراجعة اليومية أو أوقفها. لم يُحفظ شيء.",
   "Reason.ACCOUNT_INVALID":
     "اختر حسابًا: أحرف إنجليزية صغيرة وأرقام وشرطات، حتى 40 حرفًا. لم يُحفظ شيء.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":

@@ -74,6 +74,7 @@ export const operations: Operations<Actor> = operationRateLimits.limit({
     setPause: (command) => commandBus.execute(command),
     setProjectLive: (command) => commandBus.execute(command),
     setProjectStop: (command) => commandBus.execute(command),
+    setProjectReview: (command) => commandBus.execute(command),
     setProjectAccount: (command) => commandBus.execute(command),
     setAccountGroup: (command) => commandBus.execute(command),
     setGroupLimit: (command) => commandBus.execute(command),

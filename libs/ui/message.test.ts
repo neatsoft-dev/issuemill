@@ -80,6 +80,7 @@ const REASONS: Record<ErrorReason, true> = {
   PROJECT_LIVE_INVALID: true,
   PROJECT_STOP_CHANGED: true,
   PROJECT_STOP_INVALID: true,
+  PROJECT_REVIEW_INVALID: true,
   ACCOUNT_INVALID: true,
   ACCOUNT_NOT_SIGNED_IN: true,
   ACCOUNT_CHANGED: true,

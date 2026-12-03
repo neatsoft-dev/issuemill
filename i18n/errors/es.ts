@@ -203,6 +203,7 @@ export default {
     "La parada cambió desde que abriste esta página. No se guardó nada.",
   "Reason.PROJECT_STOP_INVALID":
     "Escribe un motivo de 1 a 300 caracteres, o quita la parada. No se guardó nada.",
+  "Reason.PROJECT_REVIEW_INVALID": "Activa o desactiva la revisión diaria. No se guardó nada.",
   "Reason.ACCOUNT_INVALID":
     "Elige una cuenta: minúsculas, dígitos y guiones, hasta 40 caracteres. No se guardó nada.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":

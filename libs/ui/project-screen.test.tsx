@@ -135,6 +135,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       problem: null,
       groups: [],
     },
+    review: false,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: { counts: { queued: 7 }, open: [item()] },
     acrossProjects: null,
@@ -146,14 +147,17 @@ const window = new Window({ url: `http://app.localhost/` })
 const own = {
   document: globalThis.document,
   location: globalThis.location,
+  FormData: globalThis.FormData,
   HTMLElement: globalThis.HTMLElement,
   getComputedStyle: globalThis.getComputedStyle,
 }
 
 beforeAll(() => {
+  // EnhancedForm reads its form with `new FormData(form)`: only the DOM's FormData can do that.
   Object.assign(globalThis, {
     document: window.document,
     location: window.location,
+    FormData: window.FormData,
     HTMLElement: window.HTMLElement,
     getComputedStyle: window.getComputedStyle.bind(window),
   })
@@ -575,6 +579,80 @@ describe(`The Claude account`, () => {
     await mount({ online: false })
     expect(radio(`neatsoft`)?.disabled).toBe(true)
     expect(text(`account-offline`)).toBe(`Connect to change the account.`)
+  })
+})
+
+/**
+ * Submits the daily review's form from its button, as a browser does on a press, and lets
+ * EnhancedForm's callback run. Returns whether the native post was cancelled.
+ */
+async function submitReview(): Promise<boolean> {
+  const button = one(`project-review-toggle`) as HTMLButtonElement | null
+  const form = button?.closest(`form`)
+  if (!button || !form) throw new Error(`no daily review form`)
+  button.focus()
+  const event = new window.SubmitEvent(`submit`, { bubbles: true, cancelable: true })
+  await act(async () => {
+    form.dispatchEvent(event as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  return event.defaultPrevented
+}
+
+describe(`The daily review`, () => {
+  it(`says it is off, what it does and what it needs, and turns it on through the callback`, async () => {
+    const sent: boolean[] = []
+    await mount({ review: { pending: false, message: null }, onReview: (on) => sent.push(on) })
+    expect(text(`project-review-state`)).toBe(`Off`)
+    expect(text(`project-review-toggle`)).toBe(`Turn on`)
+    expect(text(`project-review`)).toContain(
+      `Every morning, one read-only run reads pursekin's signals and files at most three improvement issues.`,
+    )
+    expect(text(`project-review`)).toContain(`needs Seed's self-improving feature`)
+    expect(await submitReview()).toBe(true)
+    expect(sent).toEqual([true])
+    expect(document.activeElement?.getAttribute(`data-e2e`)).toBe(`project-review-toggle`)
+  })
+
+  it(`turns an active review off through the callback, without asking first`, async () => {
+    const sent: boolean[] = []
+    await mount({
+      overview: overview({ review: true }),
+      review: { pending: false, message: null },
+      onReview: (on) => sent.push(on),
+    })
+    expect(text(`project-review-state`)).toBe(`On`)
+    expect(text(`project-review-toggle`)).toBe(`Turn off`)
+    await submitReview()
+    expect(sent).toEqual([false])
+    expect(document.querySelector(`[role="dialog"], [role="alertdialog"]`)).toBeNull()
+  })
+
+  it(`is busy while a change is on its way and refuses a second press`, async () => {
+    const sent: boolean[] = []
+    await mount({ review: { pending: true, message: null }, onReview: (on) => sent.push(on) })
+    expect(one(`project-review-toggle`)?.getAttribute(`aria-busy`)).toBe(`true`)
+    await submitReview()
+    expect(sent).toEqual([])
+  })
+
+  it(`shows why a change was refused under the button, tied to it`, async () => {
+    const message = `Turn the daily review on or off. Nothing was saved.`
+    await mount({ review: { pending: false, message }, onReview: () => {} })
+    expect(text(`review-message`)).toBe(message)
+    expect(one(`project-review-toggle`)?.getAttribute(`aria-describedby`))
+      .toContain(`project-review-message`)
+  })
+
+  it(`is inert offline and says how to change it`, async () => {
+    await mount({ online: false, review: { pending: false, message: null }, onReview: () => {} })
+    expect((one(`project-review-toggle`) as HTMLButtonElement | null)?.disabled).toBe(true)
+    expect(text(`review-offline`)).toBe(`Connect to change the daily review.`)
+  })
+
+  it(`is left out on a read with no review state`, async () => {
+    await mount({ overview: overview({ review: null }) })
+    expect(one(`project-review`)).toBeNull()
   })
 })
 

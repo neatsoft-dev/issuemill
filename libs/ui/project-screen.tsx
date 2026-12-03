@@ -2,7 +2,8 @@
  * A project's page (spy4x/ringmaster-prototype#287): how loaded the project is, and how many runs the lead may
  * start there. Under the header come the lead limit, a stepper that applies at once, the runs going
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
- * Under it the Claude account the project's runs sign in as, picked from the host's sign-ins.
+ * Under it the Claude account the project's runs sign in as, picked from the host's sign-ins, and
+ * the daily review's switch.
  * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
  * More actions menu, asks first.
  *
@@ -57,7 +58,7 @@ import {
 } from "./engine-rows.tsx"
 import { useAppText } from "./i18n.ts"
 import { NOW_TEXT, SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import { PROJECTS_TEXT } from "./projects-screen.tsx"
 import { LEAD_LIMIT_MAX, PROJECT_TEXT as T, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
 import { type QueueRelations, queueRelations } from "./project-relations.ts"
@@ -91,6 +92,17 @@ export interface AccountState {
   message: string | null
 }
 
+/** The id of the daily review's row, its help and its message pointing at it. */
+export const REVIEW_ID = `project-review`
+
+/** Where the daily review stands while the page changes it. */
+export interface ReviewState {
+  /** A change is on its way: the button is busy and refuses a second press. */
+  pending: boolean
+  /** Why the last change was not saved, in the API's words, or `null`. */
+  message: string | null
+}
+
 export interface ProjectScreenProps {
   /** The project's name, as the address has it. */
   project: string
@@ -113,6 +125,10 @@ export interface ProjectScreenProps {
   onAccount?: (next: string) => void
   /** Puts a project of no group on `account` of `group`, at once; it joins that group. */
   onGroup?: (group: string, account: string) => void
+  /** Where the daily review stands while the page changes it; absent before the page wires it. */
+  review?: ReviewState
+  /** Turns the project's daily review on (`true`) or off. */
+  onReview?: (on: boolean) => void
   /** Whether the "Stop all runs" confirmation is open. */
   stopConfirm: boolean
   /** Opens or closes the "Stop all runs" confirmation. */
@@ -343,6 +359,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
         : null}
       <LeadLimit {...props} overview={overview} stepper={stepper} />
       <Account {...props} overview={overview} />
+      <Review {...props} overview={overview} />
       {overview.running.length > 0
         ? (
           <Section
@@ -480,6 +497,72 @@ function LeadLimit(
       <div id={`${LEAD_LIMIT_ID}-message`}>
         <ErrorState message={leadLimit.message} dataE2E="lead-limit-message" />
       </div>
+    </div>
+  )
+}
+
+/**
+ * "Daily review  On  [Turn off]" laid out like the lead limit, with what the review does under it.
+ * The button flips the switch through a form, so a pending change is busy and refuses a second
+ * press. Offline the button is inert and says why; a refused change shows the API's words under it.
+ * Not destructive, so no confirmation. Nothing on the overview of all projects.
+ */
+function Review(
+  { project, overview, online, review: state, onReview }: ProjectScreenProps & {
+    overview: EngineOverview
+  },
+): JSX.Element | null {
+  if (overview.review === null) return null
+  const on = overview.review
+  const pending = state?.pending ?? false
+  const message = state?.message ?? null
+  const described = [
+    `${REVIEW_ID}-label`,
+    `${REVIEW_ID}-state`,
+    `${REVIEW_ID}-help`,
+    online ? null : `${REVIEW_ID}-offline`,
+    message ? `${REVIEW_ID}-message` : null,
+  ].filter(Boolean).join(` `)
+  return (
+    <div data-e2e="project-review">
+      <ScreenForm pending={pending} onSubmit={() => onReview?.(!on)} class="flex flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <span id={`${REVIEW_ID}-label`} class="font-medium">{T.review}</span>
+          <div class="flex items-center gap-3">
+            <span
+              id={`${REVIEW_ID}-state`}
+              class="text-sm text-muted"
+              data-e2e="project-review-state"
+            >
+              {on ? T.reviewOn : T.reviewOff}
+            </span>
+            <Button
+              type="submit"
+              variant="secondary"
+              class={TAP}
+              disabled={!online || onReview === undefined}
+              busy={pending}
+              aria-describedby={described}
+              data-e2e="project-review-toggle"
+            >
+              {on ? T.reviewTurnOff : T.reviewTurnOn}
+            </Button>
+          </div>
+        </div>
+        <p id={`${REVIEW_ID}-help`} class="text-sm text-muted" dir="auto">
+          {T.reviewHelp(projectLabel(project))}
+        </p>
+        {online
+          ? null
+          : (
+            <p id={`${REVIEW_ID}-offline`} class="text-sm text-muted" data-e2e="review-offline">
+              {T.reviewOffline}
+            </p>
+          )}
+        <div id={`${REVIEW_ID}-message`}>
+          <ErrorState message={message} dataE2E="review-message" />
+        </div>
+      </ScreenForm>
     </div>
   )
 }

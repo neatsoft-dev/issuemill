@@ -22,6 +22,7 @@ import {
   ProjectLiveBody,
   ProjectName,
   projectRepo,
+  ProjectReviewBody,
   ProjectStopBody,
   RunMessageBody,
   StopRunBody,
@@ -42,6 +43,7 @@ import type {
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
+import type { SetProjectReviewOutcome } from "@server/engine-settings/review.ts"
 import type { SetProjectStopOutcome } from "@server/engine-settings/stop.ts"
 import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
 import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.ts"
@@ -61,6 +63,7 @@ import type {
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectReviewCommand,
   EngineProjectStopCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
@@ -170,6 +173,8 @@ export interface EngineHandlerDependencies {
   ): Promise<SetProjectGroupOutcome>
   /** Sets a project live, or back to shadow on `false`, with its audit row. */
   setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
+  /** Turns a project's daily review on or off, with its audit row. */
+  setProjectReview(name: string, on: boolean, actor: AnswerActor): Promise<SetProjectReviewOutcome>
   /** Stops a project for the reason `value`, or clears its stop on `null`, when it is `expected`. */
   setProjectStop(
     name: string,
@@ -700,6 +705,31 @@ export function createEngineProjectStopHandler(
     if (result.outcome === `changed`) {
       throw new EngineError(`PROJECT_STOP_CHANGED`, result.current)
     }
+    return result.change
+  }
+}
+
+/**
+ * `engine.project.review`: turns project `name`'s daily review on or off with `{ name, on }` and
+ * answers the `ProjectReviewChange`. A name that is not a `ProjectName`, or that no project with a
+ * page has, is `PROJECT_NOT_FOUND`; a payload that is no object, or whose other keys are no
+ * `ProjectReviewBody`, is `PROJECT_REVIEW_INVALID`. A review already in that state writes nothing.
+ */
+export function createEngineProjectReviewHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectReviewCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = NamedPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`PROJECT_REVIEW_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    await memberScope(dependencies, data, name)
+    const body = ProjectReviewBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`PROJECT_REVIEW_INVALID`)
+    const result = await dependencies.setProjectReview(name, body.on, actor)
+    if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
     return result.change
   }
 }

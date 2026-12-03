@@ -23,13 +23,15 @@ import {
   type ProjectLiveErrorCode,
   type ProjectStopErrorCode,
 } from "./project.ts"
+import type { ProjectReviewErrorCode } from "./review.ts"
 import type { RunMessageErrorCode, RunStopErrorCode } from "./run.ts"
 
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop, a message or a chat question was refused, the run does not exist, "Add project"
- * refused a name, the project has no page, or a lead limit, a live set, a project stop, a group's
- * daily limit, the pause, the ceiling, the load limits or the priorities were refused.
+ * refused a name, the project has no page, or a lead limit, a live set, a project stop, a review
+ * switch, a group's daily limit, the pause, the ceiling, the load limits or the priorities were
+ * refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
@@ -43,6 +45,7 @@ export type EngineErrorCode =
   | LeadLimitErrorCode
   | ProjectLiveErrorCode
   | ProjectStopErrorCode
+  | ProjectReviewErrorCode
   | AccountErrorCode
   | GroupLimitErrorCode
   | PauseErrorCode
@@ -119,6 +122,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `A project still runs on this account. Move that project to another account first. Nothing was saved.`,
   PROJECT_STOP_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or clear the stop. Nothing was saved.`,
+  PROJECT_REVIEW_INVALID: `Turn the daily review on or off. Nothing was saved.`,
   CEILING_INVALID:
     `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,
   LOAD_LIMITS_INVALID:

@@ -215,8 +215,8 @@ systemctl --user list-timers ringmaster-next-engine-review.timer
 systemctl --user status ringmaster-next-engine-review.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-review.timer`. To stop one
-project's review, delete its row from `project_reviews`.
+To stop it, `systemctl --user disable --now ringmaster-next-engine-review.timer`, or turn a
+project's review off on its page.
 
 ## The weekly numbers issue
 

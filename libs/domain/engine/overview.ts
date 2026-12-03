@@ -42,6 +42,11 @@ export interface EngineOverview {
   /** The Claude account the project runs on, as its page shows it; `null` on the overview. */
   account: ProjectAccount | null
   /**
+   * Whether the project's daily review is on (docs/engine-review.md), as its page shows it; `null`
+   * on the overview of all projects.
+   */
+  review: boolean | null
+  /**
    * What the project's sessions cost since 7 × 24 hours before {@link now}, in micros, as
    * {@link ProjectListRow.spend7Micros} reads it; `null` on the overview of all projects.
    */

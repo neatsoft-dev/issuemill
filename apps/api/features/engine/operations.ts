@@ -9,6 +9,7 @@ import type {
   ProjectAccountChange,
   ProjectGroupChange,
   ProjectLiveChange,
+  ProjectReviewChange,
   ProjectStopChange,
   WaitingAnswer,
 } from "@domain/engine"
@@ -31,6 +32,7 @@ import {
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectReviewCommand,
   EngineProjectStopCommand,
   EngineRunMessageCommand,
   type EngineRunMessageResult,
@@ -54,6 +56,7 @@ export interface EngineOperationDependencies {
   setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
   setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
+  setProjectReview(command: EngineProjectReviewCommand): Promise<ProjectReviewChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
@@ -137,6 +140,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectStop(
           new EngineProjectStopCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.review": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setProjectReview(
+          new EngineProjectReviewCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.account": {

@@ -45,6 +45,7 @@ import {
   EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectReviewCommand,
   EngineProjectStopCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
@@ -67,6 +68,7 @@ import {
   createEngineProjectGroupHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
+  createEngineProjectReviewHandler,
   createEngineProjectStopHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
@@ -158,6 +160,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const liveSets: [string, boolean, Audit][] = []
   const stopSets: [string, string | null, string | null, Audit][] = []
   const stopped = new Map<string, string>()
+  const reviewSets: [string, boolean, Audit][] = []
+  const reviewed = new Set<string>()
   const ceilingSets: [number, number, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, Date][] = []
@@ -360,6 +364,15 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setProjectReview: (name: string, on: boolean, actor: Audit) => {
+      reviewSets.push([name, on, actor])
+      if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
+      const change = { name, on, previous: reviewed.has(name) }
+      if (on) reviewed.add(name)
+      else reviewed.delete(name)
+      const outcome = on === change.previous ? `unchanged` as const : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
     setProjectAccount: (name: string, value: string, expected: string, actor: Audit) => {
       accountSets.push([name, value, expected, actor])
       const current = accounts.get(name)
@@ -422,6 +435,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
+  bus.register(EngineProjectReviewCommand, createEngineProjectReviewHandler(dependencies))
   bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
   bus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(dependencies))
   bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
@@ -442,6 +456,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
+      setProjectReview: (command) => bus.execute(command),
       setProjectAccount: (command) => bus.execute(command),
       setAccountGroup: (command) => bus.execute(command),
       setProjectGroup: (command) => bus.execute(command),
@@ -482,6 +497,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     pauseSets,
     liveSets,
     stopSets,
+    reviewSets,
     accountSets,
     groupSets,
     ceilingSets,
@@ -499,6 +515,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       pauseSets,
       liveSets,
       stopSets,
+      reviewSets,
       accountSets,
       ceilingSets,
       loadLimitSets,
@@ -544,6 +561,7 @@ describe(`engine operations`, () => {
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
+      setProjectReview: () => Promise.reject(new Error(`not sent`)),
       setProjectAccount: () => Promise.reject(new Error(`not sent`)),
       setAccountGroup: () => Promise.reject(new Error(`not sent`)),
       setProjectGroup: () => Promise.reject(new Error(`not sent`)),
@@ -562,6 +580,7 @@ describe(`engine operations`, () => {
       [`engine.pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.project.stop`, `command`],
+      [`engine.project.review`, `command`],
       [`engine.project.account`, `command`],
       [`engine.account.group`, `command`],
       [`engine.project.group`, `command`],
@@ -693,6 +712,7 @@ const WRITES = [
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
   [`engine.project.stop`, json({ name: `seed`, value: `broken CI`, expected: null })],
+  [`engine.project.review`, json({ name: `seed`, on: true })],
   [`engine.project.account`, json({ name: `seed`, value: `neatsoft`, expected: `personal` })],
   [`engine.account.group`, json({ account: `loose`, group: OWN_GROUP, expected: null })],
   [
@@ -1291,6 +1311,7 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
       [`engine.project.lead-limit`, json({ name: `theirs`, value: 2, expected: 1 })],
       [`engine.project.live`, json({ name: `theirs`, live: true })],
       [`engine.project.stop`, json({ name: `theirs`, value: `x`, expected: null })],
+      [`engine.project.review`, json({ name: `theirs`, on: true })],
       [`engine.project.account`, json({ name: `theirs`, value: `outsider`, expected: `outsider` })],
       [`engine.project.group`, projectGroup(`theirs`, OWN_GROUP, `personal`, OTHER_GROUP)],
     ] as const
@@ -1664,6 +1685,61 @@ describe(`engine.project.live over POST /api/call`, () => {
         .toMatchObject(refused(400, `PROJECT_LIVE_INVALID`))
     }
     expect(liveSets).toEqual([])
+  })
+})
+
+describe(`engine.project.review over POST /api/call`, () => {
+  it(`turns a project's daily review on and off, with the call's id on the audit row`, async () => {
+    const { call, reviewSets } = harness()
+
+    const on = await call(`engine.project.review`, json({ name: `seed`, on: true }))
+    expect(await on.json()).toEqual({ result: { name: `seed`, on: true, previous: false } })
+    const off = await call(`engine.project.review`, json({ name: `seed`, on: false }))
+    expect(await off.json()).toEqual({ result: { name: `seed`, on: false, previous: true } })
+
+    expect(reviewSets.map(([name, on]) => [name, on])).toEqual([[`seed`, true], [`seed`, false]])
+    expect(reviewSets[0][2].userId).toBe(USER)
+    expect(reviewSets[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`answers 200 when the review is in that state already`, async () => {
+    const { call } = harness()
+    const body = json({ name: `seed`, on: false })
+    expect(await (await call(`engine.project.review`, body)).json()).toEqual({
+      result: { name: `seed`, on: false, previous: false },
+    })
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have, asking the store only for a valid name`, async () => {
+    const { call, reviewSets } = harness()
+    for (const name of [`ghost`, `a/b`, 5, undefined]) {
+      const response = await call(`engine.project.review`, json({ name, on: true }))
+      expect(response.status, String(name)).toBe(404)
+      expect(await apiError(response), String(name)).toMatchObject({
+        code: `not_found`,
+        message: ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND,
+      })
+    }
+    expect(reviewSets.map(([name]) => name)).toEqual([`ghost`])
+  })
+
+  it(`answers 400 PROJECT_REVIEW_INVALID for a payload that is no { name, on }, setting nothing`, async () => {
+    const { call, reviewSets } = harness()
+    const bodies = [
+      json({ name: `seed`, on: `yes` }),
+      json({ name: `seed`, on: 1 }),
+      json({ name: `seed` }),
+      json({ name: `seed`, on: true, live: false }),
+      `null`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.review`, body)), body)
+        .toMatchObject(refused(400, `PROJECT_REVIEW_INVALID`))
+    }
+    expect(reviewSets).toEqual([])
+    expect(ENGINE_ERROR_MESSAGES.PROJECT_REVIEW_INVALID).toBe(
+      `Turn the daily review on or off. Nothing was saved.`,
+    )
   })
 })
 

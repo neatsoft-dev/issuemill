@@ -1,4 +1,4 @@
-# Add a project, set its lead limit and account, set it live, stop it
+# Add a project, set its lead limit and account, set it live, stop it, review it
 
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
@@ -265,6 +265,34 @@ project live a stop does nothing. A stopped project's queue items are skipped wi
 green starts no lead run for its red PRs. Every other project in the same pass starts as before.
 A stop never ends runs already going and never holds a merge. No page sets it yet, so the command
 is sent over the socket or `POST /api/call/engine.project.stop`.
+
+## Turn on the daily review
+
+With the daily review on, every morning one read-only run reads the product's signals and files at
+most three improvement issues. [engine-review.md](engine-review.md) describes the job. The project
+must have Seed's self-improving feature (the brief `infra/agents/self-improve.md` and the task
+`deno task signals`); the job refuses a project without it.
+
+The "Daily review" section on the project's page shows whether the review is on, with one button:
+"Turn on" when it is off, "Turn off" when it is on. Neither asks for confirmation, because both are
+easy to undo. The button sends the command `engine.project.review` with
+`{ "name": "pursekin", "on": true }`; `"on": false` turns the review off. It has no `expected`:
+either state is safe to ask for twice. It goes like the lead limit: an idempotency key, the
+administrator role with the second factor (anyone else signed in: 403 `ENGINE_ADMIN_ONLY` before
+the payload is read; an administrator whose second factor is pending: 401), and the same-origin
+check. The answers, in order:
+
+| Answer | Code                     | When                                                                              |
+| ------ | ------------------------ | --------------------------------------------------------------------------------- |
+| 400    | `PROJECT_REVIEW_INVALID` | The payload is not an object.                                                     |
+| 404    |                          | `name` is no project name, or no project with a page has it: "Project not found". |
+| 400    | `PROJECT_REVIEW_INVALID` | Besides `name`, the payload is not exactly `{ on }` with `on` true or false.      |
+| 200    |                          | `{ name, on, previous }`: the state now and the one before.                       |
+
+A review already in the asked state answers 200 with `previous` equal to `on` and writes nothing.
+A change writes, in one transaction under a lock per project, the project's `project_reviews` row
+(turning on adds it with who did it; turning off deletes it), an `audit_events` row of kind
+`project.review_set` with `{ project, old, new }` in `details`, and an engine change notification.
 
 ## Set the lead ceiling
 

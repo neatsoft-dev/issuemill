@@ -57,6 +57,16 @@ export const PROJECT_TEXT = {
   accountOffline: `Connect to change the account.`,
   accountFailed: `Couldn't change the account. Check your connection, then try again.`,
   accountSet: (name: string) => `Account set to ${name}.`,
+  review: `Daily review`,
+  reviewOn: `On`,
+  reviewOff: `Off`,
+  reviewTurnOn: `Turn on`,
+  reviewTurnOff: `Turn off`,
+  reviewHelp: (name: string) =>
+    `Every morning, one read-only run reads ${name}'s signals and files at most three improvement issues. The project needs Seed's self-improving feature.`,
+  reviewOffline: `Connect to change the daily review.`,
+  reviewFailed: `Couldn't change the daily review. Check your connection, then try again.`,
+  reviewSet: (on: boolean) => on ? `Daily review on.` : `Daily review off.`,
   accountNext: `Runs going now keep their account. The next one signs in as this one.`,
   noSignInTitle: (name: string) => `No sign-in for account ${name}`,
   noSignInBody: (name: string) =>

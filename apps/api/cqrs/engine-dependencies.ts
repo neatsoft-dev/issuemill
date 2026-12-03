@@ -16,6 +16,7 @@ import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
 import { setProjectStop } from "@server/engine-settings/stop.ts"
+import { setProjectReview } from "@server/engine-settings/review.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { setPriorities } from "@server/engine-settings/priorities.ts"
@@ -49,6 +50,7 @@ export const engineDependencies: EngineHandlerDependencies = {
   setProjectGroup: (name, group, account, expected, actor, scope) =>
     setProjectGroup(sql, name, group, account, expected, actor, scope),
   setProjectLive: (name, live, actor) => setProjectLive(sql, name, live, actor),
+  setProjectReview: (name, on, actor) => setProjectReview(sql, { name, on }, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
   stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),

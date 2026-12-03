@@ -9,12 +9,9 @@ runs it every day and notifies the owner through its own push.
 
 ## Switch it on for a project
 
-A project is reviewed when it has a row in `project_reviews`. No row, no review. Until the
-project's page has a switch for it, add the row by hand, with the owner's user id:
-
-```sql
-INSERT INTO project_reviews (project, updated_by) VALUES ('seed', <owner id>)
-```
+Turn it on with the "Daily review" row on the project's page, as
+[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. The switch adds or deletes
+the project's row in `project_reviews`: no row, no review.
 
 What the review reads (the Umami website, the product's database, the log and metrics stores) is
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`

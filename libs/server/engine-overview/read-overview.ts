@@ -6,6 +6,7 @@
  */
 import type postgres from "postgres"
 import type { EngineAcrossProjects, EngineOverview, ProjectAccount } from "@domain/engine"
+import { readProjectReview } from "@server/engine-review/settings.ts"
 import { readOfferedAccounts } from "@server/engine-settings/account.ts"
 import {
   type GroupScope,
@@ -100,6 +101,7 @@ async function readCards(
     anyLeadLimit,
     leadLimit,
     account: project === null ? null : await readAccount(db, project, scope),
+    review: project === null ? null : await readProjectReview(db, project),
     spend7Micros: project === null
       ? null
       : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,

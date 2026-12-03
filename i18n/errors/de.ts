@@ -209,6 +209,8 @@ export default {
     "Der Stopp hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.PROJECT_STOP_INVALID":
     "Gib einen Grund mit 1 bis 300 Zeichen an, oder hebe den Stopp auf. Es wurde nichts gespeichert.",
+  "Reason.PROJECT_REVIEW_INVALID":
+    "Schalte die tägliche Prüfung ein oder aus. Es wurde nichts gespeichert.",
   "Reason.ACCOUNT_INVALID":
     "Wähle ein Konto: Kleinbuchstaben, Ziffern und Bindestriche, bis zu 40 Zeichen. Es wurde nichts gespeichert.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":

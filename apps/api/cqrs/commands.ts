@@ -22,6 +22,7 @@ import type {
   ProjectAccountChange,
   ProjectGroupChange,
   ProjectLiveChange,
+  ProjectReviewChange,
   ProjectStopChange,
   RunStop,
   WaitingAnswer,
@@ -229,6 +230,13 @@ export class EngineProjectLiveCommand implements Command<EngineWritePayload, Pro
 /** An administrator stops a project or clears its stop (docs/engine-projects.md). */
 export class EngineProjectStopCommand implements Command<EngineWritePayload, ProjectStopChange> {
   __resultType?: ProjectStopChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator turns a project's daily review on or off (docs/engine-projects.md). */
+export class EngineProjectReviewCommand
+  implements Command<EngineWritePayload, ProjectReviewChange> {
+  __resultType?: ProjectReviewChange
   constructor(public data: EngineWritePayload) {}
 }
 

@@ -197,6 +197,7 @@ export default {
   "Reason.PROJECT_STOP_CHANGED": "A parada mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.PROJECT_STOP_INVALID":
     "Escreva um motivo de 1 a 300 caracteres, ou retire a parada. Nada foi salvo.",
+  "Reason.PROJECT_REVIEW_INVALID": "Ative ou desative a revisão diária. Nada foi salvo.",
   "Reason.ACCOUNT_INVALID":
     "Escolha uma conta: letras minúsculas, dígitos e hifens, até 40 caracteres. Nada foi salvo.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":

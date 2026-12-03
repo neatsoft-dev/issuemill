@@ -192,6 +192,7 @@ export default {
   "Reason.PROJECT_STOP_CHANGED": "The stop changed since you opened this page. Nothing was saved.",
   "Reason.PROJECT_STOP_INVALID":
     "Write a reason of 1 to 300 characters, or clear the stop. Nothing was saved.",
+  "Reason.PROJECT_REVIEW_INVALID": "Turn the daily review on or off. Nothing was saved.",
   "Reason.ACCOUNT_INVALID":
     "Choose an account: lowercase letters, digits and dashes, up to 40 characters. Nothing was saved.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":

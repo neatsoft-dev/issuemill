@@ -210,6 +210,8 @@ export default {
     "L’arrêt a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.PROJECT_STOP_INVALID":
     "Indiquez un motif de 1 à 300 caractères, ou levez l’arrêt. Rien n’a été enregistré.",
+  "Reason.PROJECT_REVIEW_INVALID":
+    "Activez ou désactivez la revue quotidienne. Rien n’a été enregistré.",
   "Reason.ACCOUNT_INVALID":
     "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":

@@ -10,6 +10,7 @@ import { singleKeys } from "@platform/shortcuts.ts"
 import { engineOverviewStore as store } from "../state/engine-overview.ts"
 import { createLeadLimit, type LeadLimit, stopProjectRuns } from "../state/project-actions.ts"
 import { createProjectAccount, type ProjectAccount } from "../state/project-account.ts"
+import { createProjectReview, type ProjectReview } from "../state/project-review.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 
@@ -19,6 +20,8 @@ const network = createOnlineStatus()
 const LEAD_LIMIT_TOAST = `lead-limit-set`
 /** The toast after an account change; a later change replaces it. */
 const ACCOUNT_TOAST = `account-set`
+/** The toast after a daily review change; a later change replaces it. */
+const REVIEW_TOAST = `review-set`
 
 /**
  * What the palette and the shortcuts reach on the open project's page: the lead limit, and the
@@ -105,6 +108,12 @@ async function changeAccount(account: ProjectAccount, next: string, known: strin
   })
 }
 
+/** Turns the daily review on or off and, once it lands, says so in a toast. */
+async function changeReview(review: ProjectReview, on: boolean): Promise<void> {
+  const change = await review.set(on)
+  if (change) toasts.success({ id: REVIEW_TOAST, body: T.reviewSet(change.on) })
+}
+
 /** Puts a project of no group on `name` of `group` and, once it lands, says where in a toast. */
 async function assignGroup(account: ProjectAccount, group: string, name: string, label: string) {
   if (!(await account.assign(group, name))) return
@@ -140,13 +149,16 @@ export function ProjectView({ name }: { name: string }) {
   // One lead limit per open page: a save started here never reports on another project's page.
   const leadLimit = useMemo(() => createLeadLimit(project), [project])
   const account = useMemo(() => createProjectAccount(project), [project])
+  const review = useMemo(() => createProjectReview(project), [project])
   useEffect(() => () => {
     leadLimit.dispose()
     account.dispose()
+    review.dispose()
     stopConfirm.value = false
     toasts.remove(LEAD_LIMIT_TOAST)
     toasts.remove(ACCOUNT_TOAST)
-  }, [leadLimit, account])
+    toasts.remove(REVIEW_TOAST)
+  }, [leadLimit, account, review])
   // Until the open above runs, the store still holds the page shown before this one.
   const mine = store.scope.value === project
   const overview = mine ? store.overview.value : null
@@ -180,6 +192,8 @@ export function ProjectView({ name }: { name: string }) {
           name,
           overview?.account?.groups.find((item) => item.id === group)?.name ?? group,
         )}
+      review={{ pending: review.pending.value, message: review.message.value }}
+      onReview={(on) => void changeReview(review, on)}
       stopConfirm={stopConfirm.value}
       onStopConfirm={(open) => stopConfirm.value = open}
       stopping={stopping.value}

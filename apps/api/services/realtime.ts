@@ -169,6 +169,7 @@ const ENGINE_ERROR_CODES: Record<
   PROJECT_LIVE_INVALID: "bad_request",
   PROJECT_STOP_INVALID: "bad_request",
   PROJECT_STOP_CHANGED: "conflict",
+  PROJECT_REVIEW_INVALID: "bad_request",
   ACCOUNT_INVALID: "bad_request",
   ACCOUNT_NOT_SIGNED_IN: "bad_request",
   ACCOUNT_CHANGED: "conflict",
