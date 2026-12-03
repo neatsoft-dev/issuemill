@@ -57,11 +57,11 @@ export function resultLine(fields: Record<string, unknown> = {}): string {
 
 /**
  * A real `rate_limit_event` line, from `claude -p … --output-format stream-json --verbose` with a
- * setup token on 2026-11-27: 5% of the five-hour window, 27% of the week. Its `uuid` and
- * `session_id`, which the engine does not read, are left out.
+ * setup token on 2026-11-27: 5% of the five-hour window, 27% of the week. The engine does not read
+ * its `uuid` and `session_id`; their values are this sample's.
  */
 export const RATE_LIMIT_LINE =
-  `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795781400,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.05,"resetsAt":1795781400,"status":"allowed"},"seven_day":{"utilization":0.27,"resetsAt":1796209200,"status":"allowed"}}}}`
+  `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795781400,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.05,"resetsAt":1795781400,"status":"allowed"},"seven_day":{"utilization":0.27,"resetsAt":1796209200,"status":"allowed"}}},"uuid":"019ac4f0-5a10-7000-8000-000000000001","session_id":"019ac4f0-5a10-7000-8000-000000000002"}`
 
 /** The five-hour and seven-day resets of {@link RATE_LIMIT_LINE}. */
 export const SESSION_RESETS_AT = new Date(1795781400 * 1000)
