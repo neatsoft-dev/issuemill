@@ -53,7 +53,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `test:backup`                | Backs a database up and restores it, in containers of its own                                   |
 | `test:files`                 | The file store against a Garage container of its own                                            |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
-| `e2e:local`                  | The same browser tests against a stack of their own; `e2e/mpa/site.mpa.ts` runs a website spec  |
+| `e2e:local`                  | The same browser tests against a stack of their own; `e2e/limits.e2e.ts` runs that spec only, `e2e/mpa/site.mpa.ts` a website spec ([busy machine](#one-spec-on-a-busy-machine)) |
 | `screens`                    | Screenshots of one route in two languages, two themes and three widths ([guide](browser-tests.md#look-at-a-screen)) |
 | `e2e:report`                 | Opens the report of the last browser test run                                                   |
 | `load`, `load:group`         | Load tests against the local stack ([capacity](capacity.md))                                    |
@@ -136,6 +136,38 @@ Each app also has tasks of its own, in its `deno.json`. Run one from the root wi
 - `profile-two-tabs.e2e.ts`
 - `groups-pages.e2e.ts`
 - `url-filters.e2e.ts`
+
+## One spec on a busy machine
+
+A spec path runs that file only: `deno task e2e:local e2e/limits.e2e.ts` does not run
+`plan-limits.e2e.ts`. When the load average (`cat /proc/loadavg`) is above twice the CPU count
+(`nproc`), the Vite dev server can fail its warm-up. Serve the built SPA instead:
+
+```sh
+E2E_SPA=built deno task e2e:local e2e/limits.e2e.ts
+```
+
+The build takes a minute or two more, but the run no longer depends on the dev server.
+
+## Try a library change before it is released
+
+The `@spy4x/*` packages come from JSR and load from Deno's cache. Editing a file in the shared
+cache would change every checkout on the machine. Instead, link your local copy of the library in
+a throwaway checkout, with a cache of its own:
+
+```sh
+git worktree add --detach ../try-lib HEAD && cd ../try-lib
+export DENO_DIR=$(mktemp -d)
+# In deno.jsonc: add "links": ["/home/you/sync/code/preact-components/ui"], and set the
+# package's import to the version in that folder's deno.json, e.g. "jsr:@spy4x/preact-ui@18.1.0".
+deno install   # deno.lock now records the linked version
+deno task test libs/ui/notes.test.tsx
+```
+
+Deno uses the link only when the versions match; otherwise it warns "Linked package … was not
+used" and loads JSR's copy. Afterwards delete the checkout and its cache
+(`git worktree remove --force ../try-lib`, then `find "$DENO_DIR" -delete`). Never commit the
+changed `deno.jsonc` or `deno.lock`: release the library and take the new version instead.
 
 ## Env files
 

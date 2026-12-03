@@ -56,12 +56,22 @@ export const SMOKE_FLAG = `--smoke`
 const baseName = (path: string): string => path.slice(path.lastIndexOf(`/`) + 1)
 
 /**
+ * The Playwright filter that matches spec file `name` and no other. Playwright reads a file
+ * argument as a regular expression and looks for it anywhere in the path, so a plain
+ * `limits.e2e.ts` would also run `plan-limits.e2e.ts`. A filter between slashes is used as it is,
+ * so this one must end the path, right after a `/`.
+ */
+export const exactSpec = (name: string): string =>
+  `/\\/${name.replace(/[.*+?^${}()|[\]\\/]/g, `\\$&`)}$/`
+
+/**
  * The passes of one run, in the order they are made.
  *
  * `--smoke` stands for the specs of {@link SMOKE_SPECS}, as if each were named.
  * An argument is a spec when the part before its first colon ends in `.e2e.ts` and `isSpecFile`
- * finds that file; `e2e/notes.e2e.ts:42` becomes `notes.e2e.ts:42`, because Playwright matches it
- * against the path of the harness's copy. Every other argument goes to every pass as it is.
+ * finds that file; `e2e/notes.e2e.ts:42` becomes `/\/notes\.e2e\.ts$/:42` ({@link exactSpec}),
+ * because Playwright matches it against the path of the harness's copy. Every other argument goes
+ * to every pass as it is.
  *
  * - A website spec named (`.mpa.ts`, an existing file): one `site` pass with every argument as
  *   it is, since `e2e/mpa/run.sh` runs Playwright from `apps/mpa` and the path from the
@@ -103,7 +113,7 @@ export function planPasses(
       continue
     }
     const name = baseName(file)
-    const forPlaywright = name + arg.slice(file.length)
+    const forPlaywright = exactSpec(name) + arg.slice(file.length)
     if (OFFLINE_SPECS.includes(name)) offline.push(forPlaywright)
     else other.push(forPlaywright)
     all.push(forPlaywright)
