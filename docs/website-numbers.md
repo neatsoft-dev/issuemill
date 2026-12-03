@@ -38,8 +38,8 @@ never holds a project, repository or issue name.
 | `runs.total`                         | Lead runs that ended; running ones are left out                                                  | `engine_runs` with no parent and `mode = 3`, `runs` with `mode = 3` |
 | `runs.done`                          | Finished their issue                                                                             | status `done`                                                |
 | `runs.parked`                        | Parked or handed their merge on                                                                  | status `parked`                                              |
-| `runs.waiting`                       | Stopped to ask the owner                                                                         | status `waiting`                                             |
-| `runs.blocked`                       | Blocked by something outside the run                                                             | status `blocked`                                             |
+| `runs.waiting`                       | Waited on other issues before it could go on                                                     | status `waiting`                                             |
+| `runs.blocked`                       | Stopped to ask the owner for a decision                                                          | status `blocked`                                             |
 | `runs.failed`                        | Failed, out of time, budget or turns, stopped, or refused at the usage limit                     | `failed`, `timeout`, `budget`, `turns`, `stopped`, `limited` |
 | `projects`                           | Repositories a lead run worked an issue in                                                       | the repository of each lead run's `issue`                    |
 | `mergedPrs.total`                    | Merged pull requests a headless run's session names                                              | `engine_session_prs`, `v_sessions`, `engine_pr_stats`        |

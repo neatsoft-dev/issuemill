@@ -64,7 +64,7 @@ MY OWN USE, 6 NOV TO 1 DEC 2026          id=numbers; 2 × 2 tiles
   on 12 projects    merged
   417 of 907 passed $5.01 median cost
   review first time of a merged PR
-· 108 stopped to ask me, 21 blocked,
+· 21 stopped to ask me, 108 waited,
   7 failed. Not a benchmark.
   How I count these →
 ──────────────────────────────────────
@@ -121,7 +121,7 @@ footer: groups stacked, email form, languages, theme, Owner sign in
  MY OWN USE, 6 NOVEMBER TO 1 DECEMBER 2026                                        4 tiles across
   1,461 runs across      910 pull requests    417 of 907 passed     $5.01 median cost of a merged
   12 of my projects      merged               review first time     pull request, at API prices
- · 108 runs stopped to ask me, 21 were blocked and 7 failed. Not a benchmark. How I count these →
+ · 21 runs stopped to ask me, 108 waited and 7 failed. Not a benchmark. How I count these →
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  Does this break Anthropic's terms?   │   Why not Claude Code's own Projects?     two columns
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -187,8 +187,8 @@ refreshes ([docs/website-numbers.md](../../website-numbers.md)); the values belo
 | 417 of 907 | passed review the first time | `mergedPrs.firstRoundPasses`, `mergedPrs.reviewed` |
 | $5.01 | median cost of a merged pull request at API prices; I paid subscriptions instead | `costPerMergedPr.medianCents` |
 
-Caption: 108 runs stopped to ask me, 21 were blocked by something outside the run, and 7 failed
-(`runs.waiting`, `runs.blocked`, `runs.failed`). Link: See how I count these.
+Caption: 21 runs stopped to ask me, 108 waited on other issues, and 7 failed (`runs.blocked`,
+`runs.waiting`, `runs.failed`). Link: See how I count these.
 
 The block does not show `runs.done` (279) and `runs.parked` (1,046) as "finished" and "unfinished":
 `runs.parked` mixes runs that handed their merge on with runs that handed off to a follow-up run,
