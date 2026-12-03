@@ -103,6 +103,20 @@ export default {
   "PostFigure.HostingCost.server": "خادم Hetzner",
   "PostFigure.HostingCost.serverOption": "{name}: {cores} vCPU، {memory} GB",
   "PostFigure.HostingCost.title": "Seed على خادم واحد مقابل حزمة مُدارة",
+  "PostFigure.MergedPrCost.above": "{amount} أو أكثر",
+  "PostFigure.MergedPrCost.below": "أقل من {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "859 طلب دمج (PR) مدموجًا، من 6 نوفمبر إلى 1 ديسمبر 2026. Claude Code مع Opus 5.5، بأسعار API المعلنة. جولات المراجعة: عدد أحكام needs-fix التي أصدرها مراجع الكود على مهمة الـ PR.",
+  "PostFigure.MergedPrCost.chart": "طلبات الدمج المدموجة حسب التكلفة",
+  "PostFigure.MergedPrCost.lead": "اختر عدد جولات المراجعة، ثم حرّك الحد.",
+  "PostFigure.MergedPrCost.range": "من {from} إلى {to}",
+  "PostFigure.MergedPrCost.rounds": "جولات المراجعة",
+  "PostFigure.MergedPrCost.roundsAll": "الكل",
+  "PostFigure.MergedPrCost.roundsMore": "3 أو أكثر",
+  "PostFigure.MergedPrCost.share":
+    "{count} من أصل {total} طلب دمج ({percent}) كلّف أقل من {amount}.",
+  "PostFigure.MergedPrCost.title": "كم كلّف طلب دمج واحد",
+  "PostFigure.MergedPrCost.under": "التكلفة أقل من",
   "PostFigure.OfflineSyncDemo.caption":
     "نموذج لطابور التغييرات في Seed. الطابور الحقيقي محفوظ في IndexedDB ويرسل كل كتابة مع مفتاح عدم التكرار الخاص بها.",
   "PostFigure.OfflineSyncDemo.device": "هذا الجهاز",

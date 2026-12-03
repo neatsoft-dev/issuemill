@@ -105,6 +105,20 @@ export default {
   "PostFigure.HostingCost.server": "Сервер Hetzner",
   "PostFigure.HostingCost.serverOption": "{name}: {cores} vCPU, {memory} ГБ",
   "PostFigure.HostingCost.title": "Seed на одном сервере против управляемого стека",
+  "PostFigure.MergedPrCost.above": "{amount} и больше",
+  "PostFigure.MergedPrCost.below": "Меньше {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "859 смерженных PR, с 6 ноября по 1 декабря 2026 года. Claude Code на Opus 5.5, по прайсовым ценам API. Раунды ревью: вердикты needs-fix от ревьюера кода по задаче этого PR.",
+  "PostFigure.MergedPrCost.chart": "Смерженные PR по стоимости",
+  "PostFigure.MergedPrCost.lead": "Выберите число раундов ревью и подвиньте порог.",
+  "PostFigure.MergedPrCost.range": "От {from} до {to}",
+  "PostFigure.MergedPrCost.rounds": "Раунды ревью",
+  "PostFigure.MergedPrCost.roundsAll": "Все",
+  "PostFigure.MergedPrCost.roundsMore": "3 и больше",
+  "PostFigure.MergedPrCost.share":
+    "Дешевле {amount}: {count} из {total} смерженных PR ({percent}).",
+  "PostFigure.MergedPrCost.title": "Сколько стоил один смерженный PR",
+  "PostFigure.MergedPrCost.under": "Порог стоимости",
   "PostFigure.OfflineSyncDemo.caption":
     "Модель очереди изменений Seed. Настоящая очередь хранится в IndexedDB и отправляет каждую запись со своим ключом идемпотентности.",
   "PostFigure.OfflineSyncDemo.device": "Это устройство",

@@ -1,13 +1,16 @@
-# Seed's own blog posts
+# The blog's posts
 
-<!-- Seed's own site: see docs/start-a-product.md -->
+The posts of the website's blog, one Markdown file per post and language. The worker loads them
+into the blog's database at every start (`loadBlogPostFiles` in `libs/server/blog/seed-posts.ts`),
+so a deploy brings each post's latest version, and `deno task db:seed` loads them in development.
+The Lighthouse run reads none of them: it measures a fixture post in the same format
+(`apps/mpa/lighthouse/posts/`). The folder keeps Seed's name so Seed's later patches still apply;
+Seed's own posts were removed from it, and `.seed/skip` keeps new ones out.
 
-The posts of seedsaas.com's blog. The worker loads them into the blog's database only when
-`DEMO_MODE=true`, at every start (`libs/server/blog/seed-posts.ts`), and `deno task db:seed` loads
-them in development. A product built on Seed deletes the posts here, but keeps this file
-([docs/start-a-product.md](../../../../docs/start-a-product.md)), and writes its posts in the
-admin app. The Lighthouse run reads none of them: it measures a fixture post in the same format
-(`apps/mpa/lighthouse/posts/`).
+**The product's name.** Write `{product}` wherever a post names the product: in the title, the
+description, the points, the intro, the alt text and the body. Reading the file replaces it with
+`PRODUCT_NAME` (`libs/ui/brand.ts`), so a rename changes every post with that one value. Slugs
+never hold the name, so a rename moves no address.
 
 One Markdown file per post and language, named `<slug>.md`. The file is the source: a load
 updates the post to match its file, and an edit made in the admin app to one of these posts is
@@ -46,9 +49,14 @@ post with `newsletter: false` is marked as already mailed, so turning it on late
 ([docs/blog.md](../../../../docs/blog.md#the-devto-cross-post)); a translation is never copied.
 
 Every original has a cover in `covers/` (how to make one: [covers/README.md](covers/README.md)),
-and every post a link-preview card in `og/`, drawn by `deno task og:blog` in `apps/mpa`. Run it
-again after a title, a cover or the length of a post changes. Once a post is live,
-`deno task blog:social <slug>` prints its LinkedIn, Telegram and X texts.
+and every post a link-preview card in `og/`, `<slug>.jpg` at 1200×630. `deno task blog:cover`
+draws an original's card with its cover; a translation's card is its original's cover, cropped:
+
+```sh
+magick covers/<original>.webp -resize 1200x630^ -gravity center -extent 1200x630 -strip -quality 82 og/<slug>.jpg
+```
+
+Once a post is live, `deno task blog:social <slug>` prints its LinkedIn, Telegram and X texts.
 
 A body can hold an interactive figure, a tag such as `<CostCalculator members={4} />` on a line
 of its own ([docs/blog.md](../../../../docs/blog.md#interactive-figures)).

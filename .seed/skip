@@ -77,5 +77,8 @@ i18n/site
 infra/envs/.env.age
 infra/envs/.env.backup.age
 infra/envs/.env.prod.stale-2026-01.age
+libs/server/blog/seed-posts/*.md
+libs/server/blog/seed-posts/covers/*.webp
+libs/server/blog/seed-posts/og
 libs/ui/brand.ts
 tests/migration-names.test.ts

@@ -15,13 +15,13 @@ Operators write posts in the admin app; the public website shows the published o
 | `libs/domain/blog/sharing.ts`, `libs/server/blog/postgres-sharing-repository.ts` | Sharing channels, each post's checklist and its results ([below](#sharing-channels)). |
 | `libs/server/blog/blog-share-results-job.ts` | The hourly `blog.share-results` job, which reads each posted copy's numbers ([below](#sharing-results)). |
 | `libs/server/blog/social-texts.ts`         | The LinkedIn, Telegram and X texts of a post, printed by `deno task blog:social` ([below](#channel-texts)). |
-| `apps/mpa/blog-covers.ts`                  | Covers as the pages draw them, and the link-preview cards of Seed's own posts ([below](#covers-and-link-previews)). |
+| `apps/mpa/blog-covers.ts`                  | Covers as the pages draw them, and the link-preview cards of the post files ([below](#covers-and-link-previews)). |
 | `libs/server/blog/blog-indexnow-job.ts`    | The `blog.indexnow` job, which tells search engines about a post ([below](#indexnow)). |
 | `libs/server/blog/render.ts`               | Markdown to safe HTML and the reading time. The only place a body is rendered.        |
 | `libs/domain/blog/figures.ts`              | The check of a figure tag against the figures that exist, and the figures' ids.       |
 | `apps/mpa/islands/post/`                   | The interactive figures a post can hold, one file per tag ([below](#interactive-figures)). |
 | `apps/mpa/post-figures.tsx`                | The folder's registry, and a body's figures resolved for the page, the feed and the admin. |
-| `libs/server/blog/seed-posts.ts`, `seed-posts/` | Seed's own posts as Markdown files, loaded only in demo mode and by `deno task db:seed` (that folder's `README.md`). |
+| `libs/server/blog/seed-posts.ts`, `seed-posts/` | The website's posts as Markdown files, loaded at every worker start and by `deno task db:seed` (that folder's `README.md`). |
 | `apps/api/routes/admin/blog.ts`            | `/api/admin/blog/*`, behind the operator gate.                                        |
 | `apps/admin/src/modules/blog/`             | The admin pages: the list (`/blog`), the editor (`/blog/new`, `/blog/:id`), the channels (`/blog/channels`) and a post's sharing page (`/blog/:id/sharing`). |
 | `libs/ui/admin-blog-*.tsx`                 | Their screens: the list, the editor and its dialogs.                                  |
@@ -107,8 +107,8 @@ next crawl. Without the key nothing is sent.
 - **The key file.** IndexNow checks a ping against `/<key>.txt` on the website, so the website
   serves the key there as plain text, and only while `INDEXNOW_KEY` is set. The key is public by
   IndexNow's design; a malformed one stops the website and the worker at start.
-- **The demo.** The demo has no sample posts: its blog is Seed's own posts
-  (`libs/server/blog/seed-posts/`), which are real, so demo mode pings like any server.
+- **The post files.** The blog's posts are files (`libs/server/blog/seed-posts/`), which are
+  real, so a load pings for each live post that changed, on every server.
 
 ## The newsletter send
 
@@ -175,7 +175,7 @@ topic as its tag, the cover, and an "Originally published at" line.
 - **It fills the checklist.** A copy that lands, or an article found, also marks the post posted
   on the active Dev.to channel with the article's address, and a missing key or a refusal is kept
   on that row, so the sharing page says why nothing was posted.
-- **Seed's own posts** are cross-posted only when their file says `devto: true`. Posts that were
+- **Post files** are cross-posted only when their file says `devto: true`. Posts that were
   live before the cross-post existed are settled by its migration and never copied.
 
 ## Automatic posts
@@ -306,7 +306,7 @@ each reading as a new row (`source = 'job'`). A number the channel does not repo
 ## Channel texts
 
 `deno task blog:social <slug>` prints the texts the owner pastes into LinkedIn, Telegram and X
-for one of Seed's own posts once it is live: the title, the intro, the key points and the address,
+for one of the post files once it is live: the title, the intro, the key points and the address,
 in the post's language, with a clean address; the sharing page's copies of the same texts carry
 each channel's `utm_source`. The X text keeps to 280 characters: it drops the intro first, then cuts
 the title. Nothing is posted for you.
@@ -316,17 +316,16 @@ the title. Nothing is posted for you.
 A post's cover shows at the top of the post, at its real size, and beside it in the blog's list
 and in "Read next": the first row of `/blog` loads at once, the others lazily.
 
-- **Seed's own posts** keep their covers as WebP files in `libs/server/blog/seed-posts/covers/`
+- **Post files** keep their covers as WebP files in `libs/server/blog/seed-posts/covers/`
   (`<slug>.webp` at 1600 px and `<slug>-640.webp`), served at `/blog/covers/<file>`; a translation
   shares its original's. How to make one: that folder's `README.md`.
 - **A post written in the admin** names an `https://` picture as its cover.
-- **The link preview.** Each of Seed's own posts has a card, 1200×630: "Seed blog", the title and
-  the reading time on the left, the cover on the right, one per language. Seed draws them into
-  `libs/server/blog/seed-posts/og/` with its `deno task og:blog`, which this repository does not
-  take, and the website serves them at `/blog/og/<slug>.jpg` as the post's `og:image`. They are
-  files made beforehand, so no address of the website draws text it was sent;
-  `apps/mpa/og-cards.test.ts` fails while a post has no card. A post written in the admin shares its
-  cover, or no image without one: the website has no image of its own.
+- **The link preview.** Each post file has a card, 1200×630, in `libs/server/blog/seed-posts/og/`:
+  an original's cover cropped, drawn with it by `deno task blog:cover`, and one per translation
+  (that folder's `README.md`). The website serves them at `/blog/og/<slug>.jpg` as the post's
+  `og:image`. They are files made beforehand, so no address of the website draws text it was
+  sent; `apps/mpa/og-cards.test.ts` fails while a post has no card. A post written in the admin
+  shares its cover, or no image without one: the website has no image of its own.
 
 Both kinds of file are cached for a month and then checked against their ETag.
 
@@ -360,7 +359,8 @@ address.
 The Lighthouse run (`deno task lighthouse`) measures `/blog` and a post page with a fixture post of
 its own, `apps/mpa/lighthouse/posts/`, as long as a typical post and in the same format. It needs no
 database: `apps/mpa/lighthouse/blog-api.ts` answers the public routes with that folder's posts only,
-so deleting Seed's posts changes nothing there. The fixture never appears on the website.
+so the site's own posts never show there. It borrows one real post's cover, so deleting that cover
+breaks the check: give the fixture another cover in the same change. The fixture never appears on the website.
 
 ## What the website never sees
 

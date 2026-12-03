@@ -1,11 +1,12 @@
 /**
- * Makes the cover of one of Seed's blog posts: `deno task blog:cover <slug> <scene>`. It asks the
+ * Makes the cover of one of the blog's posts: `deno task blog:cover <slug> <scene>`. It asks the
  * OpenAI Images API for one picture in the house style below plus the scene, and writes
  * `<slug>.webp` (1600×900), `<slug>-960.webp` (960×540, for phones) and `<slug>-640.webp`
- * (640×360, for the post list) beside this file.
+ * (640×360, for the post list) beside this file, and the link-preview card `../og/<slug>.jpg`
+ * (1200×630).
  * The key comes from `OPENAI_API_KEY`. How to use it and the alt text of every cover: README.md.
  */
-import { fromFileUrl } from "@std/path"
+import { fromFileUrl, join } from "@std/path"
 import type { EnvReader, FileSystemPort, RunCommandResult } from "@spy4x/platform/server"
 import { processArgs, processEnv, runCommand, runtimeFileSystem } from "@spy4x/platform/server"
 
@@ -17,16 +18,16 @@ export const SOURCE_SIZE = `1536x1024`
 
 /** What every cover looks like, so the set reads as one. The scene is added after it. */
 export const HOUSE_STYLE = [
-  `An editorial illustration for the blog of Seed, a free software starter kit.`,
+  `An editorial illustration for the blog of a tool that runs AI coding agents unattended.`,
   `Style: flat vector shapes in a gentle isometric perspective, clean geometric forms, soft`,
-  `paper grain, subtle soft shadows, generous empty space, calm and modern, like the cover art`,
-  `of a premium technology magazine. One clear subject, slightly right of centre, in a wide`,
-  `16:9 framing, with nothing important near the top or bottom edge.`,
-  `Palette: one accent hue, deep violet (#59168B), with its lighter lavender tints, on a calm`,
-  `muted lavender-grey background, plus warm neutral greys and charcoal. No other saturated`,
-  `colour.`,
+  `paper grain, subtle soft shadows, generous empty space, modern and calm with a light visual`,
+  `joke, like the cover art of a premium technology magazine. One clear subject, slightly right`,
+  `of centre, in a wide 16:9 framing, with nothing important near the top or bottom edge.`,
+  `The agents, when the scene has them, are small friendly faceless robots of simple shapes.`,
+  `Palette: one accent hue, deep teal (#1F5F66), with its lighter aqua tints, on a calm muted`,
+  `blue-grey background, plus warm neutral greys and charcoal. No other saturated colour.`,
   `Never: text, letters, numbers, words, labels, signs, logos, brand marks, code, screenshots,`,
-  `user-interface mockups, people, faces, hands, cartoon characters, memes, photorealism.`,
+  `user-interface mockups, real people, faces, photorealism.`,
 ].join(` `)
 
 /** The full prompt for one cover: the house style, then the post's scene. */
@@ -83,10 +84,11 @@ export async function makeCover(slug: string, scene: string, deps: CoverDeps): P
     [`${slug}.webp`, `1600x900`],
     [`${slug}-960.webp`, `960x540`],
     [`${slug}-640.webp`, `640x360`],
-  ]
+    [`../og/${slug}.jpg`, `1200x630`],
+  ].map(([name, size]) => [join(deps.dir, name), size])
   await deps.fs.writeBytes!(source, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))
   try {
-    for (const [name, size] of outputs) {
+    for (const [path, size] of outputs) {
       // Fill the size, crop the overflow from the middle, drop all metadata.
       const result = await deps.run([
         `magick`,
@@ -100,14 +102,14 @@ export async function makeCover(slug: string, scene: string, deps: CoverDeps): P
         `-strip`,
         `-quality`,
         `80`,
-        `${deps.dir}/${name}`,
+        path,
       ])
-      if (!result.success) throw new CoverError(`magick failed for ${name}: ${result.stderr}`)
+      if (!result.success) throw new CoverError(`magick failed for ${path}: ${result.stderr}`)
     }
   } finally {
     await deps.fs.remove(source)
   }
-  return outputs.map(([name]) => `${deps.dir}/${name}`)
+  return outputs.map(([path]) => path)
 }
 
 // `import.meta.main` is set on Deno, Bun and Node 24; this library's types leave it out.

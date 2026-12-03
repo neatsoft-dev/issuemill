@@ -2,6 +2,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { denoFileSystem } from "@spy4x/platform/server/deno-fs"
 import { BLOG_INTRO_MAX_LENGTH } from "@domain/blog"
+import { PRODUCT_NAME } from "@ui/brand.ts"
 import {
   parseSeedPost,
   readSeedPosts,
@@ -48,7 +49,7 @@ function folder(files: [string, string][]) {
   }
 }
 
-describe(`Seed's post files`, () => {
+describe(`The blog's post files`, () => {
   it(`every post file in seed-posts/ is valid`, async () => {
     // Throws, naming the file, on the first one that is not; a product that deleted them has none.
     await expect(readSeedPosts(denoFileSystem)).resolves.toBeInstanceOf(Array)
@@ -75,6 +76,17 @@ describe(`Seed's post files`, () => {
       translationOf: null,
     })
     expect(post.fields.bodyMd).toBe(`The body.\n`)
+  })
+
+  it(`writes the product's one name wherever a file says {product}`, () => {
+    const [name, text] = file()
+    const post = parseSeedPost(
+      name,
+      text.replace(`title: Hello`, `title: "Hello from {product}"`)
+        .replace(`The body.`, `{product} runs it. Ask {product}.`),
+    )
+    expect(post.fields.title).toBe(`Hello from ${PRODUCT_NAME}`)
+    expect(post.fields.bodyMd).toBe(`${PRODUCT_NAME} runs it. Ask ${PRODUCT_NAME}.\n`)
   })
 
   it(`reads an author link, and none when the file has no authorUrl`, () => {

@@ -103,6 +103,20 @@ export default {
   "PostFigure.HostingCost.server": "Hetzner のサーバー",
   "PostFigure.HostingCost.serverOption": "{name}: {cores} vCPU、{memory} GB",
   "PostFigure.HostingCost.title": "1台のサーバーで動く Seed とマネージドスタックの比較",
+  "PostFigure.MergedPrCost.above": "{amount} 以上",
+  "PostFigure.MergedPrCost.below": "{amount} 未満",
+  "PostFigure.MergedPrCost.caption":
+    "2026年11月6日から12月1日までにマージされた 859 件の PR。Claude Code と Opus 5.5、API の定価で計算。レビュー回数は、その PR の Issue にコードレビュアーが出した needs-fix 判定の数です。",
+  "PostFigure.MergedPrCost.chart": "コスト別のマージ済み PR",
+  "PostFigure.MergedPrCost.lead": "レビュー回数を選んで、ラインを動かしてください。",
+  "PostFigure.MergedPrCost.range": "{from}〜{to}",
+  "PostFigure.MergedPrCost.rounds": "レビュー回数",
+  "PostFigure.MergedPrCost.roundsAll": "すべて",
+  "PostFigure.MergedPrCost.roundsMore": "3 回以上",
+  "PostFigure.MergedPrCost.share":
+    "マージ済み PR {total} 件のうち {count} 件（{percent}）が {amount} 未満でした。",
+  "PostFigure.MergedPrCost.title": "マージ済み PR 1 件あたりのコスト",
+  "PostFigure.MergedPrCost.under": "コストの上限",
   "PostFigure.OfflineSyncDemo.caption":
     "Seedの送信キューを再現したモデルです。実際のキューはIndexedDBにあり、書き込みごとに冪等キーを付けて送信します。",
   "PostFigure.OfflineSyncDemo.device": "この端末",

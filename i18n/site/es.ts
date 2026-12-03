@@ -104,6 +104,20 @@ export default {
   "PostFigure.HostingCost.server": "Servidor de Hetzner",
   "PostFigure.HostingCost.serverOption": "{name}: {cores} vCPU, {memory} GB",
   "PostFigure.HostingCost.title": "Seed en un servidor frente a un stack gestionado",
+  "PostFigure.MergedPrCost.above": "{amount} o más",
+  "PostFigure.MergedPrCost.below": "Menos de {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "859 PRs fusionados, del 6 de noviembre al 1 de diciembre de 2026. Claude Code con Opus 5.5, a precios de lista de la API. Rondas de revisión: los veredictos needs-fix del revisor de código en el issue del PR.",
+  "PostFigure.MergedPrCost.chart": "PRs fusionados por coste",
+  "PostFigure.MergedPrCost.lead": "Elige las rondas de revisión y mueve el límite.",
+  "PostFigure.MergedPrCost.range": "De {from} a {to}",
+  "PostFigure.MergedPrCost.rounds": "Rondas de revisión",
+  "PostFigure.MergedPrCost.roundsAll": "Todos",
+  "PostFigure.MergedPrCost.roundsMore": "3 o más",
+  "PostFigure.MergedPrCost.share":
+    "{count} de {total} PRs fusionados ({percent}) costaron menos de {amount}.",
+  "PostFigure.MergedPrCost.title": "Lo que costó un PR fusionado",
+  "PostFigure.MergedPrCost.under": "Coste por debajo de",
   "PostFigure.OfflineSyncDemo.caption":
     "Un modelo de la cola de cambios de Seed. La cola real vive en IndexedDB y envía cada escritura con su clave de idempotencia.",
   "PostFigure.OfflineSyncDemo.device": "Este dispositivo",

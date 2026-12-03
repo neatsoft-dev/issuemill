@@ -105,6 +105,20 @@ export default {
   "PostFigure.HostingCost.server": "Hetzner-Server",
   "PostFigure.HostingCost.serverOption": "{name}: {cores} vCPU, {memory} GB",
   "PostFigure.HostingCost.title": "Seed auf einem Server gegen einen Managed Stack",
+  "PostFigure.MergedPrCost.above": "{amount} und mehr",
+  "PostFigure.MergedPrCost.below": "Unter {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "859 gemergte PRs, 6. November bis 1. Dezember 2026. Claude Code mit Opus 5.5, berechnet zu API-Listenpreisen. Review-Runden: die needs-fix-Urteile des Code-Reviewers zum Issue des PRs.",
+  "PostFigure.MergedPrCost.chart": "Gemergte PRs nach Kosten",
+  "PostFigure.MergedPrCost.lead": "Wähle die Review-Runden und verschiebe dann die Grenze.",
+  "PostFigure.MergedPrCost.range": "{from} bis {to}",
+  "PostFigure.MergedPrCost.rounds": "Review-Runden",
+  "PostFigure.MergedPrCost.roundsAll": "Alle",
+  "PostFigure.MergedPrCost.roundsMore": "3 oder mehr",
+  "PostFigure.MergedPrCost.share":
+    "{count} von {total} gemergten PRs ({percent}) kosteten unter {amount}.",
+  "PostFigure.MergedPrCost.title": "Was ein gemergter PR gekostet hat",
+  "PostFigure.MergedPrCost.under": "Kosten unter",
   "PostFigure.OfflineSyncDemo.caption":
     "Ein Modell der Warteschlange von Seed. Die echte liegt in IndexedDB und schickt jede Änderung mit ihrem Idempotenzschlüssel.",
   "PostFigure.OfflineSyncDemo.device": "Dieses Gerät",

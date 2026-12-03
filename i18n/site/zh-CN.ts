@@ -94,6 +94,20 @@ export default {
   "PostFigure.HostingCost.server": "Hetzner 服务器",
   "PostFigure.HostingCost.serverOption": "{name}：{cores} vCPU，{memory} GB",
   "PostFigure.HostingCost.title": "Seed 单台服务器与托管技术栈的对比",
+  "PostFigure.MergedPrCost.above": "{amount} 及以上",
+  "PostFigure.MergedPrCost.below": "低于 {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "2026 年 11 月 6 日至 12 月 1 日合并的 859 个 PR。Claude Code 搭配 Opus 5.5，按 API 标价计算。审查轮数：代码审查者对该 PR 所属 Issue 给出的 needs-fix 结论次数。",
+  "PostFigure.MergedPrCost.chart": "按成本统计的已合并 PR",
+  "PostFigure.MergedPrCost.lead": "选择审查轮数，再拖动价格线。",
+  "PostFigure.MergedPrCost.range": "{from} 至 {to}",
+  "PostFigure.MergedPrCost.rounds": "审查轮数",
+  "PostFigure.MergedPrCost.roundsAll": "全部",
+  "PostFigure.MergedPrCost.roundsMore": "3 轮及以上",
+  "PostFigure.MergedPrCost.share":
+    "{total} 个已合并 PR 中有 {count} 个（{percent}）成本低于 {amount}。",
+  "PostFigure.MergedPrCost.title": "一个已合并 PR 的成本",
+  "PostFigure.MergedPrCost.under": "成本低于",
   "PostFigure.OfflineSyncDemo.caption":
     "Seed 发送队列的模型。真实的队列保存在 IndexedDB 中，每次写入都带着自己的幂等键发送。",
   "PostFigure.OfflineSyncDemo.device": "本设备",

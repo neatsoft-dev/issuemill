@@ -15,19 +15,27 @@ import {
 } from "@domain/blog"
 import { LANGUAGES } from "@domain/identity"
 import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
+import { PRODUCT_NAME } from "@ui/brand.ts"
 import { queueDueBlogJobs } from "./blog-publish-job.ts"
 import { queueIndexNow } from "./blog-indexnow-job.ts"
 import type { BlogPostRow } from "./postgres-blog-repository.ts"
 
 /**
- * Seed's own blog posts: Markdown files with YAML front matter in `seed-posts/`, loaded into
- * the blog's database only in demo mode, so a product built on Seed, which runs without it, never
- * gets them. The folder's README shows the format.
+ * The website's own blog posts: Markdown files with YAML front matter in `seed-posts/`, loaded
+ * into the blog's database at every start of the worker. The folder kept Seed's name so Seed's
+ * later patches still apply; Seed's own posts are gone from it. The folder's README shows the
+ * format.
  *
  * @module
  */
 
-/** The folder of Seed's post files, next to this module. */
+/**
+ * What a post file writes where it names the product, replaced by {@link PRODUCT_NAME} when the
+ * file is read, so a rename changes every post with that one value.
+ */
+export const PRODUCT_PLACEHOLDER = `{product}`
+
+/** The folder of the post files, next to this module. */
 export const SEED_POSTS_DIR = fromFileUrl(new URL(`./seed-posts/`, import.meta.url))
 
 /** A file in {@link SEED_POSTS_DIR} that is not a post. */
@@ -111,7 +119,7 @@ export function parseSeedPost(file: string, text: string): SeedPost {
   let attrs: unknown
   let body: string
   try {
-    ;({ attrs, body } = extract(text))
+    ;({ attrs, body } = extract(text.replaceAll(PRODUCT_PLACEHOLDER, PRODUCT_NAME)))
   } catch (error) {
     throw new SeedPostError(file, `no YAML front matter between --- lines (${error})`)
   }
@@ -391,7 +399,7 @@ export async function upsertSeedPosts(
           )
         `
       }
-      // Seed's own posts are real (seedsaas.com): a live one that changed is announced.
+      // The site's own posts are real: a live one that changed is announced.
       if (live) await queueIndexNow(tx, id)
       count++
     }
@@ -403,19 +411,16 @@ export async function upsertSeedPosts(
 }
 
 /**
- * Loads Seed's post files into the blog when `demo` is on (`DEMO_MODE=true`), and does nothing,
- * reading no file, when it is off: a product built on Seed never gets Seed's posts. The worker
- * calls it at every start. Answers how many posts it wrote.
+ * Loads the post files into the blog. The worker calls it at every start, so a deploy brings each
+ * post's latest version. Answers how many posts it wrote.
  */
-export async function loadDemoBlogPosts(
+export async function loadBlogPostFiles(
   sql: postgres.Sql,
   options: {
-    demo: boolean
     fs: Pick<FileSystemPort, `readDir` | `readText`>
     dir?: string
     now?: Date
   },
 ): Promise<number> {
-  if (!options.demo) return 0
   return await upsertSeedPosts(sql, await readSeedPosts(options.fs, options.dir), options.now)
 }

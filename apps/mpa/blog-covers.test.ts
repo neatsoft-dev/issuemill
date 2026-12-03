@@ -27,12 +27,12 @@ describe("the blog's cover files (#733)", () => {
   })
 
   it("serves every width a post's srcset names, the 960 px copy among them", async () => {
-    const coverFile = `welcome-to-the-seed-blog.webp`
+    const coverFile = `running-claude-code-unattended-on-github-issues.webp`
     const srcset = coverImage({ coverFile, coverUrl: null })!.srcset!
     const names = srcset.split(`, `).map((entry) => entry.split(` `)[0].split(`/`).pop()!)
     expect(names).toEqual([
-      `welcome-to-the-seed-blog-640.webp`,
-      `welcome-to-the-seed-blog-960.webp`,
+      `running-claude-code-unattended-on-github-issues-640.webp`,
+      `running-claude-code-unattended-on-github-issues-960.webp`,
       coverFile,
     ])
     for (const name of names) {

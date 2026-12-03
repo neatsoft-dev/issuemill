@@ -23,6 +23,12 @@ import HostingCost, {
   seedMonthly,
   toEuro,
 } from "./islands/post/HostingCost.tsx"
+import MergedPrCost, {
+  buckets,
+  DOLLARS,
+  fallback as mergedPrFallback,
+  share,
+} from "./islands/post/MergedPrCost.tsx"
 import OfflineSyncDemo, {
   MAX_NOTES,
   reconnect,
@@ -216,6 +222,56 @@ describe(`HostingCost`, () => {
     expect(hostingFallback({ server: `cpx42`, developers: 1 }, siteTranslator(`en`))).toContain(
       `The managed stack saves €36.36 a month, €436.32 a year.`,
     )
+  })
+})
+
+describe(`MergedPrCost`, () => {
+  it(`counts exactly the PRs of the CSV the post offers for download, per dollar and review rounds`, async () => {
+    const csv = await Deno.readTextFile(
+      new URL(
+        `./static/blog/data/claude-code-cost-per-merged-pull-request.csv`,
+        import.meta.url,
+      ),
+    )
+    const counted: Record<string, number[]> = { "0": [], "1": [], "2": [], "3+": [] }
+    const rows = csv.trim().split(`\n`).slice(1)
+    for (const row of rows) {
+      const [, cost, rounds] = row.split(`,`)
+      const list = counted[Number(rounds) >= 3 ? `3+` : rounds]
+      const dollar = Math.floor(Number(cost))
+      while (list.length <= dollar) list.push(0)
+      list[dollar]++
+    }
+
+    expect(rows.length).toBe(859)
+    expect(counted).toEqual(DOLLARS)
+  })
+
+  it(`buckets every PR as the post's table does, and filters by review rounds`, () => {
+    expect(buckets(`all`).map(({ count }) => count)).toEqual([22, 100, 270, 254, 172, 40, 1])
+    expect(share(`all`, 10)).toEqual({ count: 646, total: 859 })
+    expect(share(`all`, 5)).toEqual({ count: 392, total: 859 })
+    expect(share(`0`, 10)).toEqual({ count: 423, total: 488 })
+    expect(share(`3+`, 50)).toEqual({ count: 40, total: 40 })
+  })
+
+  it(`draws the post's bars, filter and line without JavaScript or inline styles, and its feed sentence says the same`, () => {
+    const html = renderToString(
+      <MergedPrCost
+        rounds={`all`}
+        under={10}
+        figure={{ id: `merged-pr-cost`, language: `en`, messages: figureCatalog(`en`) }}
+      />,
+    )
+    const sentence = `646 of 859 merged PRs (75%) cost under $10.`
+
+    expect(html).toMatch(/value="all"[^>]*checked/)
+    expect(html).toContain(sentence)
+    expect(html).toContain(`$50 or more`)
+    // The site's CSP blocks inline styles, so a bar drawn by one would not show.
+    expect(html).not.toMatch(/\sstyle=/)
+    expect(html).toContain(`<rect`)
+    expect(mergedPrFallback({ rounds: `all`, under: 10 }, siteTranslator(`en`))).toBe(sentence)
   })
 })
 

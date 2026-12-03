@@ -4,7 +4,7 @@ import { serveFile } from "@spy4x/server/static"
 import { fromFileUrl } from "@std/path"
 
 /**
- * Pictures kept next to Seed's own posts (`libs/server/blog/seed-posts/<folder>/`), which the
+ * Pictures kept next to the blog's post files (`libs/server/blog/seed-posts/<folder>/`), which the
  * website serves itself: the covers and the link-preview cards.
  *
  * @module

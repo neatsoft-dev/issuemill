@@ -32,7 +32,7 @@ import {
   readPublicPost,
 } from "@server/blog/public-blog.ts"
 import {
-  loadDemoBlogPosts,
+  loadBlogPostFiles,
   readSeedPosts,
   type SeedPost,
   upsertSeedPosts,
@@ -1130,37 +1130,28 @@ Deno.test(`blog: lost jobs come back once`, async () => {
   })
 })
 
-Deno.test(`blog: Seed's post files load only in demo mode, and loading twice writes nothing (#621)`, async (t) => {
+Deno.test(`blog: the post files load at every start, and loading twice writes nothing`, async (t) => {
   await withSchema(async (sql) => {
-    await t.step(`demo off reads no file and loads nothing`, async () => {
-      const untouchable = {
-        readDir: () => Promise.reject(new Error(`read a file with demo mode off`)),
-        readText: () => Promise.reject(new Error(`read a file with demo mode off`)),
-      }
-      expect(await loadDemoBlogPosts(sql, { demo: false, fs: untouchable })).toBe(0)
-      const [{ posts }] = await sql<
-        { posts: number }[]
-      >`SELECT COUNT(*)::int AS posts FROM blog_posts`
-      expect(posts).toBe(0)
-    })
-
     const files = await readSeedPosts(denoFileSystem)
-    await t.step(`demo on loads every file, with its author and no account`, async () => {
-      expect(await loadDemoBlogPosts(sql, { demo: true, fs: denoFileSystem })).toBe(files.length)
-      const welcome = await bySlug(sql, `welcome-to-the-seed-blog`)
-      expect(welcome).toMatchObject({
+    // A load that finds no file proves nothing.
+    expect(files.length).toBeGreaterThan(0)
+    await t.step(`a load writes every file, with its author and no account`, async () => {
+      expect(await loadBlogPostFiles(sql, { fs: denoFileSystem })).toBe(files.length)
+      const pillar = await bySlug(sql, `running-claude-code-unattended-on-github-issues`)
+      expect(pillar).toMatchObject({
         status: `published`,
         authorName: `Anton Shubin`,
         authorUrl: `https://antonshubin.com/about`,
       })
+      expect(pillar.title).not.toContain(`{product}`)
       expect((await listPublicPosts(sql, null)).map((post) => post.slug)).toContain(
-        `welcome-to-the-seed-blog`,
+        `running-claude-code-unattended-on-github-issues`,
       )
     })
 
     await t.step(`a second load writes nothing`, async () => {
       const before = await sql`SELECT * FROM blog_posts ORDER BY id`
-      expect(await loadDemoBlogPosts(sql, { demo: true, fs: denoFileSystem })).toBe(0)
+      expect(await loadBlogPostFiles(sql, { fs: denoFileSystem })).toBe(0)
       expect(await sql`SELECT * FROM blog_posts ORDER BY id`).toEqual(before)
     })
   })

@@ -2,8 +2,8 @@ import { define } from "../../../utils.ts"
 import { seedPostFiles } from "../../../seed-post-files.ts"
 
 /**
- * The link-preview cards of Seed's own posts, `<slug>.jpg` in `libs/server/blog/seed-posts/og/`,
- * made in Seed, which keeps the tool that draws them. The source (`routes/blog/og/`) and the
+ * The link-preview cards of the post files, `<slug>.jpg` in `libs/server/blog/seed-posts/og/`,
+ * drawn with each cover by `deno task blog:cover`. The source (`routes/blog/og/`) and the
  * build (`dist/server/assets/`) sit at the same depth, so the path holds in both.
  */
 export const CARDS = await seedPostFiles(

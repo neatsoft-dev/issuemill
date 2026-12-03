@@ -107,6 +107,20 @@ export default {
   "PostFigure.HostingCost.server": "Serveur Hetzner",
   "PostFigure.HostingCost.serverOption": "{name} : {cores} vCPU, {memory} Go",
   "PostFigure.HostingCost.title": "Seed sur un serveur face à une stack managée",
+  "PostFigure.MergedPrCost.above": "{amount} ou plus",
+  "PostFigure.MergedPrCost.below": "Moins de {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "859 PR fusionnées, du 6 novembre au 1er décembre 2026. Claude Code avec Opus 5.5, aux prix publics de l’API. Tours de revue : les verdicts needs-fix du relecteur de code sur l’issue de la PR.",
+  "PostFigure.MergedPrCost.chart": "PR fusionnées par coût",
+  "PostFigure.MergedPrCost.lead": "Choisissez les tours de revue, puis déplacez le seuil.",
+  "PostFigure.MergedPrCost.range": "De {from} à {to}",
+  "PostFigure.MergedPrCost.rounds": "Tours de revue",
+  "PostFigure.MergedPrCost.roundsAll": "Toutes",
+  "PostFigure.MergedPrCost.roundsMore": "3 ou plus",
+  "PostFigure.MergedPrCost.share":
+    "{count} PR fusionnées sur {total} ({percent}) ont coûté moins de {amount}.",
+  "PostFigure.MergedPrCost.title": "Ce qu’a coûté une PR fusionnée",
+  "PostFigure.MergedPrCost.under": "Coût inférieur à",
   "PostFigure.OfflineSyncDemo.caption":
     "Un modèle de la file d’attente de Seed. La vraie file vit dans IndexedDB et envoie chaque écriture avec sa clé d’idempotence.",
   "PostFigure.OfflineSyncDemo.device": "Cet appareil",

@@ -105,6 +105,20 @@ export default {
   "PostFigure.HostingCost.server": "Servidor da Hetzner",
   "PostFigure.HostingCost.serverOption": "{name}: {cores} vCPU, {memory} GB",
   "PostFigure.HostingCost.title": "Seed em um servidor contra uma stack gerenciada",
+  "PostFigure.MergedPrCost.above": "{amount} ou mais",
+  "PostFigure.MergedPrCost.below": "Menos de {amount}",
+  "PostFigure.MergedPrCost.caption":
+    "859 PRs com merge, de 6 de novembro a 1º de dezembro de 2026. Claude Code com Opus 5.5, a preços de tabela da API. Rodadas de revisão: os vereditos needs-fix do revisor de código na issue do PR.",
+  "PostFigure.MergedPrCost.chart": "PRs com merge por custo",
+  "PostFigure.MergedPrCost.lead": "Escolha as rodadas de revisão e mova o limite.",
+  "PostFigure.MergedPrCost.range": "De {from} a {to}",
+  "PostFigure.MergedPrCost.rounds": "Rodadas de revisão",
+  "PostFigure.MergedPrCost.roundsAll": "Todos",
+  "PostFigure.MergedPrCost.roundsMore": "3 ou mais",
+  "PostFigure.MergedPrCost.share":
+    "{count} de {total} PRs com merge ({percent}) custaram menos de {amount}.",
+  "PostFigure.MergedPrCost.title": "Quanto custou um PR com merge",
+  "PostFigure.MergedPrCost.under": "Custo abaixo de",
   "PostFigure.OfflineSyncDemo.caption":
     "Um modelo da fila de alterações do Seed. A fila de verdade fica no IndexedDB e envia cada gravação com sua chave de idempotência.",
   "PostFigure.OfflineSyncDemo.device": "Este aparelho",
