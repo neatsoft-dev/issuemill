@@ -459,6 +459,34 @@ Deno.test("the new engine's run route adds a run that is still going", async () 
   expect(insert.values.slice(1)).toEqual(["e2e run", 2, "/home/u/sync/code/seed", 1])
 })
 
+Deno.test("the new engine's run end route refuses outside development", async () => {
+  const response = await devRoute(true, false).request("/engine-new-run/end", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001" }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the new engine's run end route refuses a body without a run id", async () => {
+  for (const body of [{}, { id: "" }, { id: "run-1" }, { id: 7 }]) {
+    const { status, queries } = await postEngineRun(body, `/engine-new-run/end`)
+    expect(status).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the new engine's run end route ends only a running run, and answers 404 for any other", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  // The fake database matches no row, as for a run that is not running.
+  const { status, queries } = await postEngineRun({ id }, `/engine-new-run/end`)
+  expect(status).toBe(404)
+  const [update] = queries
+  expect(update.text).toMatch(/^UPDATE runs SET status = \$1, ended_at = NOW\(\)/)
+  // RunStatus.Done, for that run, only while RunStatus.Running.
+  expect(update.values).toEqual([2, id, 1])
+})
+
 Deno.test("the chat answer route refuses outside development", async () => {
   const response = await devRoute(true, false).request("/engine-chat/answer", {
     method: "POST",

@@ -274,7 +274,7 @@ export default {
   "Reason.SOURCE_NOT_FOUND": "Cette source n’existe plus.",
   "Reason.SPEND_RANGE_INVALID": "Impossible d’afficher cette période. Choisissez un autre mois.",
   "Reason.STOP_INVALID":
-    "Impossible de lire cette demande d’arrêt. Choisissez « terminer puis arrêter » ou « arrêter maintenant ».",
+    "Impossible de lire cette demande d’arrêt. Choisissez « Conclure et arrêter » ou « Arrêter maintenant ».",
   "Reason.SUBSCRIPTION_RENEWS": "Résiliez l’abonnement du groupe avant de le transférer.",
   "Reason.TAG_LIMIT_REACHED":
     "Ce groupe a atteint le nombre maximal d’étiquettes. Supprimez-en une d’abord.",

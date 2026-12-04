@@ -2280,7 +2280,7 @@ export default {
     "Dieser Lauf konnte nicht geladen werden. Prüf deine Verbindung und versuch es noch einmal.",
   "RunPage.refused":
     "Der Server zeigt dir diesen Lauf nicht an. Melde dich wieder an oder versuch es später noch einmal.",
-  "RunPage.retry": "Noch einmal versuchen",
+  "RunPage.retry": "Erneut versuchen",
   "RunPage.missingTitle": "Lauf nicht gefunden",
   "RunPage.missing":
     "Kein Lauf hat die ID „{id}“. Vielleicht ist sie vertippt, oder der Lauf wurde beim Aufräumen alter Läufe aus der Datenbank entfernt.",
@@ -2332,15 +2332,15 @@ export default {
   "RunStop.body":
     "„Abschließen und stoppen“ bittet ihn, seine Arbeit zu pushen und zu pausieren. Nach 10 Minuten wird er so oder so gestoppt. „Jetzt stoppen“ beendet ihn sofort, und was er nicht gepusht hat, landet nicht auf GitHub.",
   "RunStop.wrapUp": "Abschließen und stoppen",
-  "RunStop.asking": "Wird angefragt…",
+  "RunStop.asking": "Wird angefragt …",
   "RunStop.now": "Jetzt stoppen",
-  "RunStop.stopping": "Wird gestoppt…",
+  "RunStop.stopping": "Wird gestoppt …",
   "RunStop.keep": "Weiterlaufen lassen",
   "RunStop.askedIssue":
-    "Um Abschluss gebeten. Der Lauf zu {issue} pusht seine Arbeit und pausiert bis {time}.",
+    "Um Abschluss gebeten. Der Lauf zu {issue} pusht seine Arbeit und pausiert spätestens um {time}.",
   "RunStop.askedNone":
-    "Um Abschluss gebeten. Dieser Lauf pusht seine Arbeit und pausiert bis {time}.",
-  "RunStop.wrapping": "Um {at} um Abschluss gebeten. Er stoppt bis {by} von selbst.",
+    "Um Abschluss gebeten. Dieser Lauf pusht seine Arbeit und pausiert spätestens um {time}.",
+  "RunStop.wrapping": "Um {at} um Abschluss gebeten. Er stoppt spätestens um {by} von selbst.",
   "RunStop.timeLeft": "Verbleibend:",
   "RunStop.stopped": "Gestoppt. Was er nicht gepusht hatte, ist nicht auf GitHub.",
   "RunStop.ended": "Dieser Lauf war schon beendet. Es wurde nichts gestoppt.",

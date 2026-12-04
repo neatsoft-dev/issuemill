@@ -147,7 +147,7 @@ const STOP_TOAST = `run-stop`
 
 /**
  * Asks `run` to stop, wrap up or `now`, and says how that went: a stop that landed shows on the
- * page at once and in a toast, a run that had ended closes the dialog with the API's words, and a
+ * page at once and in a toast, a run that had ended closes the dialog with its refusal's text, and a
  * failure stays under the dialog's text, or in a toast when it came from the countdown's Stop now.
  */
 async function stop(

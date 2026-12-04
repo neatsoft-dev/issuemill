@@ -4,13 +4,17 @@ import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
+import arApp from "../i18n/app/ar.ts"
+import arErrors from "../i18n/errors/ar.ts"
 
 /**
  * Messaging a running run from its page (spy4x/ringmaster#512): `m` opens the form with focus in
  * it, Ctrl+Enter sends, and the message shows in the timeline waiting for the run's next tool
  * call, with the form empty again. The open form passes axe-core and does not scroll sideways at
  * 390 and 360 px, in English and Arabic, light and dark. Delivery comes from the engine's hook,
- * which this stack does not run; `libs/ui/engine-run.test.tsx` shows a delivered message.
+ * which this stack does not run; `libs/ui/engine-run.test.tsx` shows a delivered message. On a page
+ * that has not learned its run ended, a send's error offers Copy and a stop says the run had
+ * ended, both in Arabic.
  */
 
 const appBase = "http://app.localhost"
@@ -157,6 +161,59 @@ test.describe("messaging a run from its page", () => {
     } finally {
       await cleanup(request, email)
       await cleanup(request, arabic)
+    }
+  })
+
+  // spy4x/ringmaster#599 and #558: the page has not learned yet that the run ended, so the send is
+  // refused and its error offers Copy; Stop on the same page is refused too, both in Arabic.
+  test("in Arabic, a send to a run that ended offers Copy, and a stop says the run had ended", async ({ browser, request }) => {
+    test.setTimeout(180_000)
+    const email = `e2e-run-ended-ar-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      for (const scheme of [`light`, `dark`] as const) {
+        const id = await addNewRun(request)
+        const { context, page } = await device(browser, email, id, `ar`, scheme)
+        try {
+          await expect(page.locator("html")).toHaveAttribute("dir", "rtl")
+          await page.locator("[data-e2e=engine-run-message]").click()
+          await page.locator("[data-e2e=engine-run-message-input]").fill(`تخطَّ خطوة التوثيق`)
+          // Every read of the run from now on stays unanswered, so the page keeps the run going.
+          await page.route(`**/api/engine/runs/${id}`, () => {})
+          const finished = await request.post(`${appBase}/api/test/engine-new-run/end`, {
+            data: { id },
+          })
+          expect(finished.ok(), await finished.text()).toBe(true)
+
+          await page.locator("[data-e2e=engine-run-message-send]").click()
+          await expect(page.locator("[data-e2e=engine-run-message-error]"))
+            .toHaveText(arApp[`RunMessage.ended`])
+          const copy = page.locator("[data-e2e=engine-run-message-error-copy]")
+          await expect(copy).toBeVisible()
+          await expect(copy).toHaveText(arApp[`RunMessage.copy`])
+          for (const width of [390, 360]) {
+            const name = `ar-ended-${scheme}-${width}`
+            await page.setViewportSize({ width, height: 844 })
+            expect(await overflow(page), `the refused send scrolls sideways, ${name}`)
+              .toBeLessThanOrEqual(0)
+            // Centred, so the phone's fixed tab bar does not cover Copy.
+            await copy.evaluate((button) => button.scrollIntoView({ block: `center` }))
+            await page.screenshot({ path: shot(name) })
+          }
+
+          if (scheme === `light`) {
+            await page.locator("[data-e2e=engine-run-message-input]").blur()
+            await page.keyboard.press("s")
+            await page.locator("[data-e2e=engine-run-stop-dialog-wrap]").click()
+            await expect(page.locator("[data-e2e=engine-run-stop-toast]"))
+              .toContainText(arErrors[`Reason.RUN_ENDED`])
+          }
+        } finally {
+          await context.close()
+        }
+      }
+    } finally {
+      await cleanup(request, email)
     }
   })
 })

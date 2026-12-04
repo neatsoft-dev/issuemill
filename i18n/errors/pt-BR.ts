@@ -238,7 +238,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID":
     "Não conseguimos confirmar de onde veio esta solicitação. Recarregue a página e tente de novo.",
   "Reason.ROLE_INSUFFICIENT": "Sua função neste grupo não permite isto.",
-  "Reason.RUN_ENDED": "Esta execução já tinha terminado. Nada foi interrompido.",
+  "Reason.RUN_ENDED": "Esta execução já tinha terminado. Nada foi parado.",
   "Reason.CHAT_INVALID": "Escreva uma pergunta de 1 a 4.000 caracteres. Nada foi enviado.",
   "Reason.CHAT_NOT_FOUND": "Este chat não existe.",
   "Reason.CHAT_BUSY": "A última pergunta deste chat ainda não tem resposta. Nada foi enviado.",

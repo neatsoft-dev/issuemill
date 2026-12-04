@@ -2399,7 +2399,7 @@ export default {
   "RunStop.asking": "Pidiendo…",
   "RunStop.now": "Detener ahora",
   "RunStop.stopping": "Deteniendo…",
-  "RunStop.keep": "Seguir ejecutando",
+  "RunStop.keep": "Dejar en marcha",
   "RunStop.askedIssue":
     "Le pedimos que cierre. La ejecución de {issue} sube su trabajo y se pausa antes de las {time}.",
   "RunStop.askedNone":
@@ -2413,7 +2413,7 @@ export default {
   "RunEvent.stop": "Detenida a mano",
   "RunEvent.stopRequest": "Se le pidió cerrar y pausarse",
   "RunEvent.handoffNudge": "Se le pidió hacer el traspaso",
-  "RunEvent.over100": "El coste superó los 100 $",
+  "RunEvent.over100": "El coste superó los 100 USD",
   "RunEvent.plan": "Plan de la cola",
   "RunEvent.pushRequest": "Notificación push solicitada",
   "RunEvent.pushSent": "Resultado de la notificación push",
@@ -2424,8 +2424,8 @@ export default {
   "RunEvent.serviceResult": "Resultado del servicio: {result}.",
   "RunEvent.serviceSuccess": "Su servicio terminó con normalidad.",
   "RunEvent.serviceExitCode": "Su servicio terminó con un error.",
-  "RunEvent.serviceSignal": "Su servicio fue interrumpido.",
-  "RunEvent.serviceCoreDump": "Su servicio se bloqueó.",
+  "RunEvent.serviceSignal": "Su servicio se cerró a la fuerza.",
+  "RunEvent.serviceCoreDump": "Su servicio se cerró inesperadamente.",
   "RunEvent.serviceTimeout": "Su servicio superó su límite de tiempo.",
   "RunEvent.serviceWatchdog": "Su servicio dejó de responder.",
   "RunEvent.serviceOomKill": "Su servicio se quedó sin memoria.",

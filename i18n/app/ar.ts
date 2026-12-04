@@ -2482,7 +2482,7 @@ export default {
   "RunPage.retry": "حاول مرة أخرى",
   "RunPage.missingTitle": "التشغيل غير موجود",
   "RunPage.missing":
-    'لا يوجد تشغيل بالمعرّف "{id}". ربما كُتب خطأً، أو حُذف من قاعدة بيانات التشغيلات عند مسح التشغيلات القديمة.',
+    "لا يوجد تشغيل بالمعرّف «{id}». ربما كُتب خطأً، أو حُذف من قاعدة بيانات التشغيلات عند مسح التشغيلات القديمة.",
   "RunPage.backTo": "العودة إلى {title}",
   "RunPage.heading": "التشغيل",
   "RunPage.openPr": "فتح طلب الدمج",
@@ -2507,10 +2507,10 @@ export default {
   "RunPage.queueOrderLead":
     "الأعلى هو ما يُعمل عليه أولًا. ولا تزال الشيفرة تقرّر أي المهام يمكن إضافتها إلى القائمة.",
   "RunPage.proposed": "العلاقات المقترحة",
-  "RunPage.blockedBy": "<from>{from}</from> محجوبة بسبب <to>{to}</to>",
+  "RunPage.blockedBy": "<from>{from}</from> متوقفة على <to>{to}</to>",
   "RunPage.relatedTo": "<from>{from}</from> مرتبطة بـ<to>{to}</to>",
   "RunPage.relations": "العلاقات",
-  "RunPage.relationBlockedBy": "محجوبة بسبب",
+  "RunPage.relationBlockedBy": "متوقفة على",
   "RunPage.relationParent": "المهمة الأم",
   "RunPage.relationRelated": "مرتبطة",
   "RunPage.relationStepOf": "خطوة من",

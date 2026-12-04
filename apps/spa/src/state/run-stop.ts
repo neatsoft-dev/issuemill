@@ -10,8 +10,9 @@ import { type ProjectActionsDependencies, projectActionsHttp } from "./project-a
 
 /**
  * What asking a run to stop came to: the stop now pending, a run that had ended, or a failure. A
- * `null` message means the server gave no words, so the page says it in its own (`RunStop.ended`,
- * `RunStop.failed`).
+ * message is the refusal's text in the page's language, as the call port words it
+ * (`withTranslatedErrors`); `null` means no refusal came back, so the page says it with its own
+ * text (`RunStop.ended`, `RunStop.failed`).
  */
 export type StopOutcome =
   | { kind: `asked`; stop: RunStop }
@@ -20,9 +21,9 @@ export type StopOutcome =
 
 /**
  * Asks run `id` to wrap up and stop, or with `now` to stop at once, through the command
- * `engine.run.stop`. A run that had ended already (`RUN_ENDED`) is its own outcome, with the
- * server's words; any other refusal is a failure with the server's words, and no answer at all a
- * failure with none.
+ * `engine.run.stop`. A run that had ended already (`RUN_ENDED`) is its own outcome; any other
+ * refusal is a failure. Both carry the refusal's text in the page's language, and no answer at
+ * all is a failure with none.
  */
 export async function requestStop(
   id: string,

@@ -100,6 +100,9 @@ export interface DevRouteDeps {
  * `apps/mpa/screenshots/loops.ts`); it answers 404 for a run that is not running.
  * `POST /engine-new-run` with `{ name }` adds a run of the new engine
  * (the `runs` table) that is still going, so a run's page offers Stop; it answers `{ id }`.
+ * `POST /engine-new-run/end` with `{ id }` ends that run as done and announces the change, so an
+ * open page learns it ended, and a send or a stop is refused with `RUN_ENDED`; it answers 404 for
+ * a run that is not running.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
@@ -289,6 +292,21 @@ export function createDevRoute(deps: DevRouteDeps) {
             ${RunStatus.Running})`
       })
       return c.json({ id })
+    })
+    // What the engine does when a run of its own ends (`closeRun`): done now, and a hint.
+    .post("/engine-new-run/end", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineNewRunEndSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const changed = await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE runs SET status = ${RunStatus.Done}, ended_at = NOW()
+          WHERE id = ${validation.data.id} AND status = ${RunStatus.Running} RETURNING id`
+        await announceEngineChange(tx, rows.length)
+        return rows.length
+      })
+      if (changed === 0) return errorResponse(c, `not_found`, { message: "No such running run" })
+      return c.json({ success: true })
     })
     // What a mirror pass does when a running run's last words change: rewrite the row and hint.
     .post("/engine-run/activity", async (c) => {
@@ -622,6 +640,9 @@ const engineRunSchema = type({
 
 /** The body of `POST /engine-new-run`. */
 const engineNewRunSchema = type({ name: "0 < string <= 100" })
+
+/** The body of `POST /engine-new-run/end`. */
+const engineNewRunEndSchema = type({ id: "string.uuid" })
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })

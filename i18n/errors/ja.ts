@@ -237,7 +237,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID":
     "このリクエストの送信元を確認できませんでした。ページを再読み込みして、もう一度お試しください。",
   "Reason.ROLE_INSUFFICIENT": "このグループでのロールでは、この操作はできません。",
-  "Reason.RUN_ENDED": "この実行はすでに終了しています。何も停止されていません。",
+  "Reason.RUN_ENDED": "この実行はすでに終了していました。何も停止していません。",
   "Reason.CHAT_INVALID": "質問を1〜4,000文字で入力してください。何も送信されていません。",
   "Reason.CHAT_NOT_FOUND": "該当するチャットはありません。",
   "Reason.CHAT_BUSY": "このチャットの最後の質問にはまだ回答がありません。何も送信されていません。",

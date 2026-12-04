@@ -262,7 +262,7 @@ export default {
   "Reason.SOURCE_NOT_FOUND": "Esta fuente ya no existe.",
   "Reason.SPEND_RANGE_INVALID": "No se puede mostrar este periodo. Elige otro mes.",
   "Reason.STOP_INVALID":
-    "No se puede leer esta solicitud de parada. Elige entre terminar y detener, o detener ahora.",
+    "No se puede leer esta solicitud de parada. Elige entre cerrar y detener, o detener ahora.",
   "Reason.SUBSCRIPTION_RENEWS": "Cancela la suscripción del grupo antes de transferirlo.",
   "Reason.TAG_LIMIT_REACHED": "Este grupo no admite más etiquetas. Elimina una primero.",
   "Reason.TAG_NAME_TAKEN": "Ya existe una etiqueta con este nombre.",

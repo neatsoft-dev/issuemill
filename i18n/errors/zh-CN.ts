@@ -224,7 +224,7 @@ export default {
   "Reason.SLUG_UNCHANGED": "地址已经是这个了。",
   "Reason.SOURCE_NOT_FOUND": "这个来源已不存在。",
   "Reason.SPEND_RANGE_INVALID": "无法显示这个时间段。请选择其他月份。",
-  "Reason.STOP_INVALID": "无法读取这个停止请求。请选择“收尾后停止”或“立即停止”。",
+  "Reason.STOP_INVALID": "无法读取这个停止请求。请选择“收尾并停止”或“立即停止”。",
   "Reason.SUBSCRIPTION_RENEWS": "转让群组前，请先取消它的订阅。",
   "Reason.TAG_LIMIT_REACHED": "这个群组不能再添加标签了，请先删除一个。",
   "Reason.TAG_NAME_TAKEN": "已有同名标签。",
