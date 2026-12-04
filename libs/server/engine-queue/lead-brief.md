@@ -172,6 +172,8 @@ rules appended to your system prompt define it.
   - For a change with decision logic (a port, a parity rule, code that acts unattended), a table
     of states: every state of each input and the expected result, one row each. The implementer
     writes one test per row, because each state a brief leaves out costs a review round to find.
+    A list's table includes its end state (the last item answered, removed or done) with an e2e
+    step that reaches it, because a screen often breaks only when its list runs out.
   - Done-when cases for the states the code meets in a live tick, not only the happy path: an
     item claimed and unclaimed, a question answered and unanswered, a label present and absent,
     because a brief that names only the happy path returns from review as a wrong brief.
@@ -221,7 +223,14 @@ rules appended to your system prompt define it.
   - every dialog it opens, closed again, with focus landing on the control that opened it.
 - Brief every implementer of a change a person sees to list in its report each line of the spec
   with the `file:line` that meets it, or the departure and why, because a spec line claimed as
-  done without one costs a design fix round.
+  done without one costs a design fix round. A spec line that changes with the width (side by
+  side on desktop, stacked at 390 px) is checked at both widths.
+- When a brief removes a control, it names where that control's error now shows, because an
+  error left without a home lands on an unrelated field.
+- Brief every implementer never to add, loosen or make an exception to a check or a rule (a lint
+  allowance, a private-names entry, a rule's wording) in the issue's PR: it names the need in its
+  report, and you land that change first by the global "Rules about rules", because the gate
+  rejects a rule change that rides in the PR it unblocks or lacks its decision file.
 - Brief every implementer of a demo video to run its recipe's browser steps once against the dev
   stack before the full recording, because a recording that dies on a stale step loses its whole
   length.
