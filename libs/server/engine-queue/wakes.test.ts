@@ -459,8 +459,8 @@ Deno.test(`any other final status stops the watch`, () => {
   }
 })
 
-Deno.test(`a pending, running or unreadable pipeline keeps the watch open`, () => {
-  for (const status of [`pending`, `running`, null]) expect(settle([status])).toBe(null)
+Deno.test(`a created, pending, running or unreadable pipeline keeps the watch open`, () => {
+  for (const status of [`created`, `pending`, `running`, null]) expect(settle([status])).toBe(null)
   expect(settle([`success`, `running`])).toBe(null)
 })
 
@@ -477,7 +477,7 @@ Deno.test(`a pipeline with no answer at all counts as unreadable`, () => {
 })
 
 Deno.test(`a watch pending just over 3 hours stops; one at exactly 3 hours does not`, () => {
-  for (const status of [`pending`, `running`, null]) {
+  for (const status of [`created`, `pending`, `running`, null]) {
     expect(settle([status], [{ pendingSince: ago(MAX_WATCH_MS + 1) }])).toEqual({
       after: false,
       why: `${PIPELINE}0 is still running or unreadable after 3 hours`,

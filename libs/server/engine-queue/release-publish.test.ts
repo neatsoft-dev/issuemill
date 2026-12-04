@@ -141,8 +141,8 @@ Deno.test(`a saved pipeline that passed moves the release to publish, with no se
   expect(saves).toEqual([[`built`, ID]])
 })
 
-Deno.test(`a pending or running pipeline leaves the release untouched with no line`, async () => {
-  for (const status of [`pending`, `running`]) {
+Deno.test(`a created, pending or running pipeline leaves the release untouched with no line`, async () => {
+  for (const status of [`created`, `pending`, `running`]) {
     const { ports, saves } = portsOf({ status })
     expect(await watchTagBuild(ports, release({ pipeline: PIPELINE }))).toEqual([])
     expect(saves).toEqual([])
@@ -184,6 +184,7 @@ Deno.test(`every wait of a tag build fails the release 3 hours after it entered 
   const cases: [Setup, Partial<PublishingRelease>, string][] = [
     [{ found: null }, {}, `Woodpecker lists no pipeline of v1.4.3 yet`],
     [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
+    [{ status: `created` }, { pipeline: PIPELINE }, `${PIPELINE} is created`],
     [{ status: `pending` }, { pipeline: PIPELINE }, `${PIPELINE} is pending`],
     [{ status: `running` }, { pipeline: PIPELINE }, `${PIPELINE} is running`],
     [

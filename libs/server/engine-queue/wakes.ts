@@ -63,8 +63,11 @@ export function pipelineAddress(url: string): string | null {
   const [, id, number] = pipelineUrl().exec(url) ?? []
   return id ? `${install().woodpeckerUrl}/repos/${id}/pipeline/${number}` : null
 }
-/** Woodpecker pipeline states that are not final yet. */
-export const RUNNING = [`pending`, `running`]
+/**
+ * Woodpecker pipeline states that are not final yet: a new pipeline reports `created` before
+ * `pending` and `running`.
+ */
+export const RUNNING = [`created`, `pending`, `running`]
 /** Woodpecker pipeline states only the owner can move on: approve the pipeline, or not. */
 export const OWNER_ACTION = [`blocked`, `declined`]
 
@@ -315,8 +318,8 @@ export const hostConditions = (host: ConditionHost): ConditionReads => ({
 /**
  * How one item's watches settled, or `null` while they have not, as the old `settleWatches` reads
  * them; `statuses` holds each pipeline's status by address (`null`: unreadable). Every pipeline
- * passed, or the list is empty: `after`. One ended any other way, or is `pending`, `running` or
- * unreadable more than {@link MAX_WATCH_MS} after its `pendingSince`: stopped, which a pipeline
+ * passed, or the list is empty: `after`. One ended any other way, or is not final yet
+ * ({@link RUNNING}) or unreadable more than {@link MAX_WATCH_MS} after its `pendingSince`: stopped, which a pipeline
  * still running does not hold back. A watch without a readable `pendingSince` never times out.
  */
 export function settleWatches(

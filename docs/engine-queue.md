@@ -400,7 +400,7 @@ neither it counts as met, as the old tick does.
 | A pipelines hold is unmet, or Woodpecker cannot read it         | Nothing: the item keeps waiting                                                       |
 | Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |
 | A watched pipeline is `blocked`, `declined` or ended otherwise  | Queues the item at rank 0 as a lead run on why it stopped, inside the project's limit |
-| A watched pipeline is pending, running or unreadable            | Keeps watching, and stops the watch once it is more than 3 hours old                  |
+| A watched pipeline is created, pending, running or unreadable   | Keeps watching, and stops the watch once it is more than 3 hours old                  |
 | `watches` is not a list of pipeline watches                     | Wakes nothing and logs `pipeline watch of <issue> failed`                             |
 
 The pass reads the watches a parked run stored on a queued row of the new queue too (`settle.ts`),
@@ -985,7 +985,7 @@ and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
 | No `pipeline`                                      | Looks the repository up (`repos/lookup/<owner>/<repo>`) and lists its 50 newest tag pipelines; the one whose `ref` is `refs/tags/<tag>` is saved as `pipeline = <ENGINE_WOODPECKER_URL>/repos/<id>/pipeline/<n>` and judged in the same pass |
 | Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, a wait                                   |
 | The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
-| `pending` or `running`                             | No line, a wait                                                                        |
+| `created`, `pending` or `running`                  | No line, a wait                                                                        |
 | Unreadable                                         | `… could not read <pipeline>`, a wait                                                  |
 | `blocked` or `declined`                            | A wait: `error` saved once as `<pipeline> is <status>: approving the pipeline is the owner's action`, said once |
 | Ended any other way (`failure`, `killed`, `error`) | Fails: `<pipeline> ended <status>`. A tag pipeline is never restarted: a release build may have published part |
