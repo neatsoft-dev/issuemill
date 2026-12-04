@@ -129,6 +129,7 @@ sentence needs another grammatical form of it.
 | block (a person)        | заблокировать             | bloquear                   | sperren                  | bloquear                   | حظر                | 封禁            | ブロック                        | bloquer                  |
 | sign-in method          | способ входа              | método de inicio de sesión | Anmeldemethode           | forma de entrar            | طريقة تسجيل الدخول | 登录方式        | ログイン方法                    | méthode de connexion     |
 | trash                   | корзина                   | papelera                   | Papierkorb               | lixeira                    | سلة المهملات       | 回收站          | ゴミ箱                          | corbeille                |
+| setup (the service)     | установка                 | instalación                | Einrichtung              | instalação                 | الإعداد            | 部署            | 導入                            | installation             |
 
 ## Voice
 
@@ -148,7 +149,8 @@ Short, plain and friendly, as a person would say it, in the voice the components
 A button says what it does, as a verb. An error says what happened and what to do next. Use the
 quotes of the language: „…“ in German, «…» in Spanish, Russian and Arabic, “…” in Brazilian
 Portuguese and Simplified Chinese, «…» with non-breaking spaces inside in French, 「…」 in Japanese.
-French puts a non-breaking space before `: ; ! ?`. Chinese and Japanese use full-width punctuation
+French puts a non-breaking space before `: ; ! ?` and uses the typographic apostrophe ’, never the
+straight '. Chinese and Japanese use full-width punctuation
 (，。：！？) and no space between words; a Latin word or a `{placeholder}` inside the sentence takes
 no added space either, except where the language's apps commonly put one.
 

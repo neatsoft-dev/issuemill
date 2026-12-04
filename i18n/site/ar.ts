@@ -940,7 +940,7 @@ export default {
     "عملي الآخر، قبل {site} وإلى جانبه: أحمل شارة Expert-Vetted على Upwork، أي ضمن أفضل 1%، ولي أكثر من 80 مشروعًا. أحدها SmartLite، نظام التحكم في إنارة نحو 200 عمود إنارة في Gardens by the Bay في سنغافورة.",
   "Service.yoursTitle": "ماذا لو توقفتُ أنا، أو توقفتَ أنت",
   "Service.yours1": "يبقى كودك في حسابك على GitHub.",
-  "Service.yours2": "يعمل البرنامج على خادمك بترخيص مجاني.",
+  "Service.yours2": "يعمل البرنامج على خادمك بترخيص مفتوح المصدر.",
   "Service.yours3": "بيانات دخولك إلى Claude لا تصل إليّ أبدًا.",
   "Service.yours4": "يمكنك التوقف في أي وقت والاحتفاظ بكل شيء.",
   "Service.provideTitle": "ما توفّره أنت",

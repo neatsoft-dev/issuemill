@@ -283,7 +283,7 @@ export default {
     "Non. Il tourne sur votre serveur, donc votre code et votre connexion restent chez vous.",
   "Pricing.closeTitle": "Vous ne savez pas quelle offre choisir ?",
   "Pricing.closeText": "Dites-moi ce que vous voulez faire développer.",
-  "PricingNext.newsletter": "S'abonner pour savoir quand ça ouvre",
+  "PricingNext.newsletter": "S’abonner pour savoir quand ça ouvre",
   "PricingNext.blog": "Suivre la construction sur le blog",
   // Site spine: header, footer and the stage's actions
   "SiteNav.howItWorks": "Comment ça marche",
@@ -304,91 +304,91 @@ export default {
   "InnerPage.readNext": "À lire ensuite",
   "InnerPage.contactTitle": "Vous voulez ça sur vos projets ?",
   "InnerPage.contactText":
-    "Dites-moi ce que vous construisez et ce que vous voulez faire faire. Je lis chaque message et j'y réponds moi-même.",
-  "InnerPage.contactAction": "M'écrire",
+    "Dites-moi ce que vous construisez et ce que vous voulez faire faire. Je lis chaque message et j’y réponds moi-même.",
+  "InnerPage.contactAction": "M’écrire",
   "Glossary.title": "Les termes des agents de code IA en mots simples : le glossaire de {site}",
   "Glossary.description":
-    "Pull request, CI, agent relecteur, exécution en pause, rythme hebdomadaire : chaque terme en une phrase, pour ceux qui n'écrivent pas de code.",
+    "Pull request, CI, agent relecteur, exécution en pause, rythme hebdomadaire : chaque terme en une phrase, pour ceux qui n’écrivent pas de code.",
   "Glossary.crumb": "Glossaire",
   "Glossary.heading": "Les termes des agents de code IA en mots simples",
   "Glossary.lead":
-    "Les mots que ce site emploie au sujet des agents IA et du code, chacun en une phrase simple, pour ceux qui n'écrivent pas de code. Une page renvoie ici la première fois qu'elle emploie un terme.",
+    "Les mots que ce site emploie au sujet des agents IA et du code, chacun en une phrase simple, pour ceux qui n’écrivent pas de code. Une page renvoie ici la première fois qu’elle emploie un terme.",
   "Glossary.agentsTitle": "Comment travaillent les agents",
   "Glossary.agentName": "Agent (agent IA)",
   "Glossary.agentText":
-    "Un programme piloté par un modèle d'IA qui lit votre tâche, modifie le code et vérifie son propre travail, sans qu'une personne tape chaque étape.",
+    "Un programme piloté par un modèle d’IA qui lit votre tâche, modifie le code et vérifie son propre travail, sans qu’une personne tape chaque étape.",
   "Glossary.runName": "Exécution",
   "Glossary.runText":
-    "Une session pendant laquelle un agent travaille sur une tâche, du début à la fin ou jusqu'à ce qu'il ait besoin de vous.",
+    "Une session pendant laquelle un agent travaille sur une tâche, du début à la fin ou jusqu’à ce qu’il ait besoin de vous.",
   "Glossary.parkedName": "Exécution en pause",
   "Glossary.parkedText":
-    "Une exécution qui s'est arrêtée avant la fin de sa tâche et a laissé une note pour l'exécution suivante. Le plus souvent, sa pull request attend que les vérifications automatiques passent. L'exécution suivante reprend la tâche à partir de cette note.",
+    "Une exécution qui s’est arrêtée avant la fin de sa tâche et a laissé une note pour l’exécution suivante. Le plus souvent, sa pull request attend que les vérifications automatiques passent. L’exécution suivante reprend la tâche à partir de cette note.",
   "Glossary.reviewerName": "Agent relecteur",
   "Glossary.reviewerText":
-    "Un second agent IA, distinct, qui relit chaque changement et doit le valider avant qu'il puisse entrer.",
+    "Un second agent IA, distinct, qui relit chaque changement et doit le valider avant qu’il puisse entrer.",
   "Glossary.codeTitle": "Le code et GitHub",
   "Glossary.repositoryName": "Dépôt",
   "Glossary.repositoryText":
-    "Le dossier sur GitHub qui contient le code d'un projet et tout son historique.",
+    "Le dossier sur GitHub qui contient le code d’un projet et tout son historique.",
   "Glossary.issueName": "Issue GitHub",
   "Glossary.issueText":
     "Une tâche notée sur GitHub, comme un bug à corriger ou une fonctionnalité à ajouter. Les agents travaillent à partir de ces issues.",
   "Glossary.pullRequestName": "Pull request",
   "Glossary.pullRequestText":
-    "Une proposition de changement du code, affichée à côté de l'ancien code, qui attend une vérification avant d'entrer.",
+    "Une proposition de changement du code, affichée à côté de l’ancien code, qui attend une vérification avant d’entrer.",
   "Glossary.reviewName": "Revue de code",
   "Glossary.reviewText":
-    "La lecture d'un changement proposé pour y trouver les erreurs avant qu'il entre.",
+    "La lecture d’un changement proposé pour y trouver les erreurs avant qu’il entre.",
   "Glossary.ciName": "CI (vérifications automatiques)",
   "Glossary.ciText":
-    "Des tests qui tournent sur chaque changement proposé et indiquent s'il est passé. « Vert » veut dire que toutes les vérifications sont passées.",
+    "Des tests qui tournent sur chaque changement proposé et indiquent s’il est passé. « Vert » veut dire que toutes les vérifications sont passées.",
   "Glossary.mergeName": "Merge",
   "Glossary.mergeText":
-    "L'intégration d'un changement approuvé dans la version principale du code.",
+    "L’intégration d’un changement approuvé dans la version principale du code.",
   "Glossary.costsTitle": "Coûts et plafonds",
   "Glossary.subscriptionName": "Abonnement Claude",
   "Glossary.subscriptionText":
     "La formule mensuelle que vous achetez à Anthropic pour utiliser Claude. Les agents tournent sur votre abonnement et dans ses limites.",
   "Glossary.dailyLimitName": "Plafond quotidien",
   "Glossary.dailyLimitText":
-    "La somme maximale, en dollars, que les agents peuvent dépenser en un jour. Une fois atteinte, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu'au bout.",
+    "La somme maximale, en dollars, que les agents peuvent dépenser en un jour. Une fois atteinte, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
   "Glossary.paceName": "Rythme hebdomadaire",
   "Glossary.paceText":
-    "La vitesse à laquelle un compte Claude consomme son quota de la semaine. Le travail est classé pour que le quota tienne jusqu'à sa remise à zéro ; le rythme n'arrête rien.",
+    "La vitesse à laquelle un compte Claude consomme son quota de la semaine. Le travail est classé pour que le quota tienne jusqu’à sa remise à zéro ; le rythme n’arrête rien.",
   "Glossary.hostingTitle": "Où ça tourne",
   "Glossary.serverName": "Serveur",
   "Glossary.serverText":
     "Un ordinateur qui reste allumé et connecté, chez vous ou loué, où tournent {site} et les agents.",
   "Glossary.selfHostedName": "Auto-hébergé",
   "Glossary.selfHostedText":
-    "Faire tourner le logiciel sur votre propre serveur, pas sur celui de quelqu'un d'autre.",
+    "Faire tourner le logiciel sur votre propre serveur, pas sur celui de quelqu’un d’autre.",
   "Glossary.agplName": "Open source, AGPL-3.0",
   "Glossary.agplText":
-    "Le code est libre d'utilisation et de modification. Si vous le modifiez et le proposez à d'autres sur internet, vous devez partager vos changements sous la même licence. Le code source n'est pas encore public.",
-  "About.title": "À propos de {site} et d'Anton Shubin, qui le construit",
+    "Le code est libre d’utilisation et de modification. Si vous le modifiez et le proposez à d’autres sur internet, vous devez partager vos changements sous la même licence. Le code source n’est pas encore public.",
+  "About.title": "À propos de {site} et d’Anton Shubin, qui le construit",
   "About.description":
-    "Anton Shubin a créé {site} pour ses propres projets et le fait tourner dessus chaque jour. Il est libre sous AGPL-3.0 ; ses services d'installation et de gestion le financent.",
+    "Anton Shubin a créé {site} pour ses propres projets et le fait tourner dessus chaque jour. Il est libre sous AGPL-3.0 ; ses services d’installation et de gestion le financent.",
   "About.crumb": "À propos",
   "About.heading": "Qui construit {site}, et pourquoi",
   "About.lead":
-    "Je suis Anton Shubin, un développeur qui construit des logiciels avec des agents IA qui suivent des règles écrites. J'ai créé {site} pour mes propres projets, et il y travaille chaque jour. Le logiciel est libre ; mes services d'installation et de gestion le financent.",
+    "Je suis Anton Shubin, un développeur qui construit des logiciels avec des agents IA qui suivent des règles écrites. J’ai créé {site} pour mes propres projets, et il y travaille chaque jour. Le logiciel est libre ; mes services d’installation et de gestion le financent.",
   "About.short1": "Je construis des logiciels pour des clients depuis 2013.",
   "About.short2":
-    "J'ai créé {site} pour faire tourner mes propres projets, et il le fait toujours.",
-  "About.short3": "Le logiciel est libre. Mes services d'installation et de gestion le financent.",
-  "About.short4": "Si j'arrête, votre copie continue de tourner sur votre serveur.",
+    "J’ai créé {site} pour faire tourner mes propres projets, et il le fait toujours.",
+  "About.short3": "Le logiciel est libre. Mes services d’installation et de gestion le financent.",
+  "About.short4": "Si j’arrête, votre copie continue de tourner sur votre serveur.",
   "About.whoTitle": "Qui je suis",
   "About.who1":
-    "Je suis développeur indépendant depuis 2013. Je conçois, construis et fais tourner des logiciels pour des fondateurs, et je dirige l'équipe quand un projet en a besoin.",
+    "Je suis développeur indépendant depuis 2013. Je conçois, construis et fais tourner des logiciels pour des fondateurs, et je dirige l’équipe quand un projet en a besoin.",
   "About.who2":
-    "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants. Un projet dont je suis fier : SmartLite, la commande de l'éclairage d'environ 200 lampadaires à Gardens by the Bay, à Singapour. Je l'ai construit seul, et il y tourne toujours.",
+    "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants. Un projet dont je suis fier : SmartLite, la commande de l’éclairage d’environ 200 lampadaires à Gardens by the Bay, à Singapour. Je l’ai construit seul, et il y tourne toujours.",
   "About.who3":
     "Mon entreprise, NeatSoft, est immatriculée à Singapour. Elle signe les contrats et envoie les factures.",
-  "About.whyTitle": "Pourquoi je l'ai créé",
+  "About.whyTitle": "Pourquoi je l’ai créé",
   "About.why1":
     "Avant, je lançais Claude Code à la main sur mes projets. Très vite, vérifier et relancer les exécutions me prenait plus de temps dans la journée que le code lui-même.",
   "About.why2":
-    "Alors j'ai créé {site} pour faire cette partie. Il choisit la prochaine issue, lance une exécution, fait vérifier la modification par un second agent, et la fusionne quand les tests passent. La plupart des matins, je réponds seulement aux questions qu'il m'a gardées.",
+    "Alors j’ai créé {site} pour faire cette partie. Il choisit la prochaine issue, lance une exécution, fait vérifier la modification par un second agent, et la fusionne quand les tests passent. La plupart des matins, je réponds seulement aux questions qu’il m’a gardées.",
   "About.whyNumbers":
     "Du {from} au {to}, {site} a travaillé sur {projects} de mes projets, sur ma propre machine.",
   "About.why3": "Il reste rugueux par endroits, et je répare ce qui casse dès que je le trouve.",
@@ -396,50 +396,50 @@ export default {
   "About.paid1":
     "{site} est libre sous la <agpl>licence AGPL-3.0</agpl>. Vous le faites tourner sur votre propre <server>serveur</server>, avec votre propre <subscription>abonnement Claude</subscription>. Je ne vends pas de version hébergée.",
   "About.paid2":
-    "Je gagne ma vie en l'installant pour des équipes et en le faisant tourner pour elles. Chacun a sa page avec son prix : l'<setup>installation</setup> et la <managed>gestion</managed>.",
-  "About.stopTitle": "Ce qui se passe si j'arrête",
+    "Je gagne ma vie en l’installant pour des équipes et en le faisant tourner pour elles. Chacun a sa page avec son prix : l’<setup>installation</setup> et la <managed>gestion</managed>.",
+  "About.stopTitle": "Ce qui se passe si j’arrête",
   "About.stop1":
     "Votre copie continue de fonctionner. Elle tourne sur votre serveur, et rien de ce dont elle a besoin ne tourne sur le mien.",
   "About.stop2":
-    "La licence vous permet de la garder, de la modifier et de la transmettre. N'importe quel développeur peut donc la reprendre.",
+    "La licence vous permet de la garder, de la modifier et de la transmettre. N’importe quel développeur peut donc la reprendre.",
   "About.reachTitle": "Comment me joindre",
   "About.reach1": "Écrivez-moi via la <contact>page de contact</contact>.",
   "About.reach2":
     "Mon propre site, <home>antonshubin.com</home>, présente le reste de mon travail.",
   "About.readHow": "Comment fonctionne {site}, étape par étape",
-  "About.readSecurity": "Ce qu'une exécution d'agent peut toucher, et ce qu'elle ne peut pas",
-  "Security.title": "Sécurité de {site} : ce qu'une exécution d'agent peut toucher",
+  "About.readSecurity": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
+  "Security.title": "Sécurité de {site} : ce qu’une exécution d’agent peut toucher",
   "Security.description":
-    "Les exécutions restent sur votre serveur, sous votre propre connexion Claude. Délais, plafonds de mémoire et de processus, plafonds quotidiens, un relecteur et une CI verte encadrent chacune d'elles.",
+    "Les exécutions restent sur votre serveur, sous votre propre connexion Claude. Délais, plafonds de mémoire et de processus, plafonds quotidiens, un relecteur et une CI verte encadrent chacune d’elles.",
   "Security.crumb": "Sécurité",
-  "Security.heading": "Ce qu'une exécution d'agent peut toucher, et ce qu'elle ne peut pas",
+  "Security.heading": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
   "Security.lead":
-    "Chaque <run>exécution</run> a lieu sur votre propre <server>serveur</server>, sous votre propre connexion Claude. Une exécution peut faire tout ce que l'utilisateur de ce serveur peut faire. {site} la limite donc de l'extérieur : un délai, des plafonds de mémoire et de processus, des plafonds quotidiens, et un relecteur distinct avant que quoi que ce soit n'entre.",
+    "Chaque <run>exécution</run> a lieu sur votre propre <server>serveur</server>, sous votre propre connexion Claude. Une exécution peut faire tout ce que l’utilisateur de ce serveur peut faire. {site} la limite donc de l’extérieur : un délai, des plafonds de mémoire et de processus, des plafonds quotidiens, et un relecteur distinct avant que quoi que ce soit n’entre.",
   "Security.short1": "Les exécutions ont lieu sur votre serveur. Rien ne tourne sur le mien.",
   "Security.short2":
-    "Une exécution n'est pas isolée dans un bac à sable : elle peut lire et modifier vos fichiers sur ce serveur, accéder à Internet et utiliser la connexion GitHub du serveur.",
-  "Security.short3": "Chaque exécution s'arrête à son délai.",
+    "Une exécution n’est pas isolée dans un bac à sable : elle peut lire et modifier vos fichiers sur ce serveur, accéder à Internet et utiliser la connexion GitHub du serveur.",
+  "Security.short3": "Chaque exécution s’arrête à son délai.",
   "Security.short4":
     "Un plafond quotidien en dollars arrête les nouvelles exécutions, et vous pouvez mettre les nouvelles exécutions en pause depuis le tableau de bord.",
   "Security.short5": "Signalez-moi une faille de sécurité en privé, jamais en public.",
   "Security.whereTitle": "Ce qui tourne où",
   "Security.whereText1":
-    "{site} et chaque <agent>agent</agent> qu'il lance tournent sur votre serveur, pas sur le mien.",
+    "{site} et chaque <agent>agent</agent> qu’il lance tournent sur votre serveur, pas sur le mien.",
   "Security.whereText2":
-    "L'agent est Claude Code, l'outil d'Anthropic lui-même, la copie que vous avez installée sur ce serveur. Pendant qu'il travaille, il envoie votre code à Anthropic, comme Claude Code le fait toujours.",
-  "Security.touchTitle": "Ce qu'une exécution peut toucher, et ce qu'elle ne peut pas",
+    "L’agent est Claude Code, l’outil d’Anthropic lui-même, la copie que vous avez installée sur ce serveur. Pendant qu’il travaille, il envoie votre code à Anthropic, comme Claude Code le fait toujours.",
+  "Security.touchTitle": "Ce qu’une exécution peut toucher, et ce qu’elle ne peut pas",
   "Security.touchText":
     "Chaque <issue>issue GitHub</issue> est traitée dans sa propre copie du <repository>dépôt</repository>, et une seule exécution travaille sur une issue à la fois. Cette copie est un dossier de travail, pas un mur.",
   "Security.canTitle": "Une exécution peut",
   "Security.can1":
-    "Lire et modifier tout fichier que l'utilisateur du serveur peut lire et modifier, y compris hors de son propre dossier. Claude Code tourne avec ses demandes d'autorisation désactivées, car personne n'est là pour y répondre.",
-  "Security.can2": "Lancer n'importe quelle commande et accéder à Internet.",
+    "Lire et modifier tout fichier que l’utilisateur du serveur peut lire et modifier, y compris hors de son propre dossier. Claude Code tourne avec ses demandes d’autorisation désactivées, car personne n’est là pour y répondre.",
+  "Security.can2": "Lancer n’importe quelle commande et accéder à Internet.",
   "Security.can3":
     "Utiliser la connexion GitHub du serveur : pousser du code, ouvrir et commenter des pull requests, et merger.",
   "Security.can4":
-    "Lire son propre identifiant Claude, et tout secret enregistré dans un fichier qu'elle peut lire.",
+    "Lire son propre identifiant Claude, et tout secret enregistré dans un fichier qu’elle peut lire.",
   "Security.can5":
-    "Laisser un service en arrière-plan ou un conteneur tourner après sa fin. La plupart des conteneurs qu'elle lance sont supprimés à la fin de l'exécution, mais certains peuvent continuer à tourner.",
+    "Laisser un service en arrière-plan ou un conteneur tourner après sa fin. La plupart des conteneurs qu’elle lance sont supprimés à la fin de l’exécution, mais certains peuvent continuer à tourner.",
   "Security.cannotTitle": "Une exécution ne peut pas",
   "Security.cannot1": "Dépasser son délai. Les exécutions lead disposent de 3 heures.",
   "Security.cannot2": "Utiliser plus de 8 Go de mémoire ou 4 000 processus.",
@@ -447,43 +447,43 @@ export default {
     "Recevoir un secret comme paramètre, à part son propre identifiant Claude. Une exécution démarre avec un ensemble de paramètres vide, plus une courte liste.",
   "Security.touchAdvice":
     "Installez donc {site} sur un serveur, et sous un utilisateur, qui ne contient que ce que vous acceptez de laisser à la portée des agents.",
-  "Security.loginsTitle": "À qui appartiennent l'abonnement et les connexions qu'il utilise",
+  "Security.loginsTitle": "À qui appartiennent l’abonnement et les connexions qu’il utilise",
   "Security.loginsText1":
-    "À vous. Chaque exécution se connecte avec l'<subscription>abonnement Claude</subscription> que vous avez choisi pour ce projet, et son coût est décompté de cet abonnement. {site} n'accepte pas de clés d'API, et une exécution ne bascule jamais sur un autre compte.",
+    "À vous. Chaque exécution se connecte avec l’<subscription>abonnement Claude</subscription> que vous avez choisi pour ce projet, et son coût est décompté de cet abonnement. {site} n’accepte pas de clés d’API, et une exécution ne bascule jamais sur un autre compte.",
   "Security.loginsText2":
-    "La connexion Claude est un fichier sur votre serveur, remis uniquement à Claude Code au démarrage d'une exécution. Aucune ligne de commande, aucun journal, aucune page ni aucune ligne de base de données de {site} ne la contient. Le travail sur GitHub se fait sous la connexion GitHub que vous donnez au serveur.",
-  "Security.termsTitle": "Ce que disent les conditions d'Anthropic",
+    "La connexion Claude est un fichier sur votre serveur, remis uniquement à Claude Code au démarrage d’une exécution. Aucune ligne de commande, aucun journal, aucune page ni aucune ligne de base de données de {site} ne la contient. Le travail sur GitHub se fait sous la connexion GitHub que vous donnez au serveur.",
+  "Security.termsTitle": "Ce que disent les conditions d’Anthropic",
   "Security.termsText1":
-    "La page juridique de Claude Code chez Anthropic dit que ses règles n'empêchent pas ceci : <quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>. {site} fait exactement cela : il lance le Claude Code que vous avez installé, avec votre propre connexion.",
+    "La page juridique de Claude Code chez Anthropic dit que ses règles n’empêchent pas ceci : <quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>. {site} fait exactement cela : il lance le Claude Code que vous avez installé, avec votre propre connexion.",
   "Security.termsText2":
-    "La même page dit que les limites d'utilisation des offres Pro, Max et Ultra supposent un usage ordinaire et individuel. Les conditions grand public d'Anthropic interdisent l'accès par des bots ou des scripts, sauf si vous utilisez une clé d'API ou si Anthropic l'autorise. Les usages Team, Enterprise et API relèvent des conditions commerciales.",
+    "La même page dit que les limites d’utilisation des offres Pro, Max et Ultra supposent un usage ordinaire et individuel. Les conditions grand public d’Anthropic interdisent l’accès par des bots ou des scripts, sauf si vous utilisez une clé d’API ou si Anthropic l’autorise. Les usages Team, Enterprise et API relèvent des conditions commerciales.",
   "Security.termsText3":
     "Des agents qui tournent sans surveillance sur une offre personnelle ne sont pas clairement couverts par ces termes. Pour une entreprise, une offre Team ou Enterprise est le choix le plus sûr. Lisez les conditions vous-même, et interrogez Anthropic en cas de doute.",
   "Security.termsSource":
     "Lu le {date} : <legal>Claude Code : mentions juridiques et conformité</legal>, <consumer>Conditions grand public</consumer>, <commercial>Conditions commerciales</commercial>.",
   "Security.stopTitle": "Comment une exécution est arrêtée",
   "Security.stopDeadline":
-    "<b>Le délai.</b> Le gestionnaire de processus du serveur lui-même arrête une exécution quand son temps est écoulé, et tous les processus lancés par l'exécution s'arrêtent avec elle.",
+    "<b>Le délai.</b> Le gestionnaire de processus du serveur lui-même arrête une exécution quand son temps est écoulé, et tous les processus lancés par l’exécution s’arrêtent avec elle.",
   "Security.stopSpend":
-    "<b>Un plafond de dépense par exécution.</b> Claude Code arrête une exécution lead dès qu'elle a dépensé 100 $.",
+    "<b>Un plafond de dépense par exécution.</b> Claude Code arrête une exécution lead dès qu’elle a dépensé 100 $.",
   "Security.stopLimit":
-    "<b>Plafonds quotidiens.</b> Chaque compte Claude a un <limit>plafond quotidien</limit> en dollars. Une fois qu'il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu'au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
+    "<b>Plafonds quotidiens.</b> Chaque compte Claude a un <limit>plafond quotidien</limit> en dollars. Une fois qu’il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu’au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
   "Security.stopPause":
-    "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu'à une heure que vous choisissez ou jusqu'à ce que vous repreniez. {site} se met aussi en pause tout seul quand deux exécutions lead échouent d'affilée, et vous prévient.",
+    "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu’à une heure que vous choisissez ou jusqu’à ce que vous repreniez. {site} se met aussi en pause tout seul quand deux exécutions lead échouent d’affilée, et vous prévient.",
   "Security.stopNow":
-    "<b>Arrêt.</b> La page d'une exécution permet de l'arrêter tout de suite, ou de lui demander de conclure dans les 10 minutes.",
-  "Security.reviewTitle": "Le relecteur, la CI, et ce qu'ils peuvent manquer",
+    "<b>Arrêt.</b> La page d’une exécution permet de l’arrêter tout de suite, ou de lui demander de conclure dans les 10 minutes.",
+  "Security.reviewTitle": "Le relecteur, la CI, et ce qu’ils peuvent manquer",
   "Security.reviewText1":
-    "Avant qu'un changement n'entre, un <reviewer>agent relecteur</reviewer> distinct le lit et doit le valider. Ensuite, {site} <merge>merge</merge> la <pr>pull request</pr> uniquement si votre <ci>CI</ci> est verte.",
+    "Avant qu’un changement n’entre, un <reviewer>agent relecteur</reviewer> distinct le lit et doit le valider. Ensuite, {site} <merge>merge</merge> la <pr>pull request</pr> uniquement si votre <ci>CI</ci> est verte.",
   "Security.reviewText2":
-    "Les deux peuvent laisser passer des choses. Le relecteur est un modèle d'IA, et il manque ce qu'une personne attentive pourrait repérer. La CI ne détecte que ce que vos tests vérifient. L'exécution qui a écrit le changement a aussi votre connexion GitHub. Ce sont donc des règles qu'on lui demande de suivre, plus une vérification dans le code de {site} lui-même, pas un verrou.",
+    "Les deux peuvent laisser passer des choses. Le relecteur est un modèle d’IA, et il manque ce qu’une personne attentive pourrait repérer. La CI ne détecte que ce que vos tests vérifient. L’exécution qui a écrit le changement a aussi votre connexion GitHub. Ce sont donc des règles qu’on lui demande de suivre, plus une vérification dans le code de {site} lui-même, pas un verrou.",
   "Security.reviewText3":
     "Le verrou est sur GitHub : activez la protection de branche, pour que rien ne soit mergé sans les vérifications que vous exigez.",
   "Security.reportTitle": "Comment signaler une faille de sécurité",
   "Security.reportText1":
-    "Signalez-la en privé, s'il vous plaît, jamais dans une issue ou une publication publique. Dites ce qu'un attaquant peut faire, ce dont il a besoin au préalable, et comment reproduire le problème.",
+    "Signalez-la en privé, s’il vous plaît, jamais dans une issue ou une publication publique. Dites ce qu’un attaquant peut faire, ce dont il a besoin au préalable, et comment reproduire le problème.",
   "Security.reportText2":
-    "Le code source n'est pas encore public, donc pour l'instant, <contact>écrivez-moi</contact>. Une fois qu'il sera ouvert, utilisez le signalement privé de GitHub sur le dépôt, comme l'indique sa politique de sécurité. Vous recevez une réponse sous 7 jours.",
+    "Le code source n’est pas encore public, donc pour l’instant, <contact>écrivez-moi</contact>. Une fois qu’il sera ouvert, utilisez le signalement privé de GitHub sur le dépôt, comme l’indique sa politique de sécurité. Vous recevez une réponse sous 7 jours.",
   "Security.reportText3":
     "Les failles de Claude Code, de GitHub ou de votre CI relèvent de leurs éditeurs. Signalez-les-leur.",
   "Security.readHow": "Comment fonctionne {site}, étape par étape",
@@ -494,104 +494,104 @@ export default {
   "Dev.crumb": "Développeurs",
   "Dev.heading": "Faites tourner Claude Code sans surveillance sur vos issues GitHub",
   "Dev.lead":
-    "{site} lance Claude Code en mode headless sur votre propre machine Linux, une exécution par issue GitHub. Chaque exécution a des limites systemd, un agent relecteur vérifie chaque changement, et le changement est mergé dès que la CI est verte. C'est un logiciel libre sous AGPL-3.0.",
+    "{site} lance Claude Code en mode headless sur votre propre machine Linux, une exécution par issue GitHub. Chaque exécution a des limites systemd, un agent relecteur vérifie chaque changement, et le changement est mergé dès que la CI est verte. C’est un logiciel libre sous AGPL-3.0.",
   "Dev.note":
-    "Le code source n'est pas encore public. <install>Recevez un e-mail à son ouverture</install>.",
+    "Le code source n’est pas encore public. <install>Recevez un e-mail à son ouverture</install>.",
   "Dev.short1":
-    "Une exécution de planification ordonne chaque backlog. Du code construit la file à partir des labels, des milestones et des liens « bloqué par », puis choisit l'issue suivante.",
+    "Une exécution de planification ordonne chaque backlog. Du code construit la file à partir des labels, des milestones et des liens « bloqué par », puis choisit l’issue suivante.",
   "Dev.short2": "Une exécution lead par issue, dans son propre git worktree.",
   "Dev.short3":
     "Chaque exécution est une unité systemd avec un délai, un plafond de mémoire et un plafond de processus.",
   "Dev.short4":
-    "Un agent relecteur doit valider chaque changement, et il n'est mergé que lorsque toutes les vérifications GitHub sont vertes.",
+    "Un agent relecteur doit valider chaque changement, et il n’est mergé que lorsque toutes les vérifications GitHub sont vertes.",
   "Dev.short5":
-    "Chaque compte Claude a un plafond quotidien en dollars. Le rythme hebdomadaire classe le travail et n'arrête rien.",
-  "Dev.queueTitle": "Comment la file choisit l'issue suivante",
+    "Chaque compte Claude a un plafond quotidien en dollars. Le rythme hebdomadaire classe le travail et n’arrête rien.",
+  "Dev.queueTitle": "Comment la file choisit l’issue suivante",
   "Dev.queueOrder":
-    "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu'un d'autre. Les issues avec le label <code>p1-critical</code> passent d'abord. Vient ensuite la milestone dont l'échéance arrive en premier, et les correctifs d'outillage avec le label <code>p1-tooling</code> attendent que son travail soit fini. Sans milestone, elle prend le backlog.",
+    "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu’un d’autre. Les issues avec le label <code>p1-critical</code> passent d’abord. Vient ensuite la milestone dont l’échéance arrive en premier, et les correctifs d’outillage avec le label <code>p1-tooling</code> attendent que son travail soit fini. Sans milestone, elle prend le backlog.",
   "Dev.queuePlan":
-    "Une exécution de planification, elle aussi Claude Code, ordonne le backlog de chaque dépôt. Du code choisit ensuite dans cet ordre. Jusqu'à l'exécution de planification suivante, le code classe lui-même toute nouvelle issue.",
+    "Une exécution de planification, elle aussi Claude Code, ordonne le backlog de chaque dépôt. Du code choisit ensuite dans cet ordre. Jusqu’à l’exécution de planification suivante, le code classe lui-même toute nouvelle issue.",
   "Dev.queueBlocked":
     "Une issue que GitHub montre comme bloquée par une issue ouverte attend. Elle revient dans la file dès que ses bloqueurs sont fermés.",
   "Dev.queueProjects":
-    "Entre les projets, c'est le code qui décide quelle issue passe ensuite, d'après vos réglages dans Priorités. Un projet resté sans exécution plus longtemps que votre attente maximale passe en premier. Viennent ensuite les projets sur lesquels vous vous concentrez aujourd'hui. Après cela, le mode partage donne à chaque projet des exécutions selon son poids sur les dernières 24 heures, et le mode strict suit votre ordre.",
+    "Entre les projets, c’est le code qui décide quelle issue passe ensuite, d’après vos réglages dans Priorités. Un projet resté sans exécution plus longtemps que votre attente maximale passe en premier. Viennent ensuite les projets sur lesquels vous vous concentrez aujourd’hui. Après cela, le mode partage donne à chaque projet des exécutions selon son poids sur les dernières 24 heures, et le mode strict suit votre ordre.",
   "Dev.runsTitle": "Une exécution lead par issue, dans son propre worktree",
   "Dev.runsLead":
     "Chaque issue reçoit une exécution lead : Claude Code en mode headless avec un brief écrit, dans son propre git worktree et sur sa propre branche. Le lead ouvre la pull request et corrige ce qui échoue.",
   "Dev.runsOne":
-    "Un index unique dans Postgres ne laisse qu'un seul lead en cours détenir une issue. Un second lancement sur la même issue échoue avant de créer une unité.",
+    "Un index unique dans Postgres ne laisse qu’un seul lead en cours détenir une issue. Un second lancement sur la même issue échoue avant de créer une unité.",
   "Dev.runsPark":
-    "Une exécution qui ne peut pas finir, le plus souvent parce que la CI tourne encore, se met en pause avec une note de passation. L'exécution suivante part de cette note.",
+    "Une exécution qui ne peut pas finir, le plus souvent parce que la CI tourne encore, se met en pause avec une note de passation. L’exécution suivante part de cette note.",
   "Dev.runsSweep":
     "Une fois par jour, les worktrees du travail mergé ou fermé sont supprimés avec <code>git worktree remove</code>, jamais avec <code>--force</code>. Ainsi, git refuse de supprimer des changements non commités.",
   "Dev.unitTitle": "Chaque exécution est une unité systemd avec un délai et des plafonds",
   "Dev.unitLead":
-    "Chaque exécution démarre comme une unité utilisateur systemd transitoire, via <code>systemd-run --user</code>. L'unité survit à ce qui l'a lancée, et systemd fait respecter ses limites :",
-  "Dev.unitDeadline": "Le délai. Une exécution lead dispose de 3 heures, puis systemd l'arrête.",
+    "Chaque exécution démarre comme une unité utilisateur systemd transitoire, via <code>systemd-run --user</code>. L’unité survit à ce qui l’a lancée, et systemd fait respecter ses limites :",
+  "Dev.unitDeadline": "Le délai. Une exécution lead dispose de 3 heures, puis systemd l’arrête.",
   "Dev.unitKill":
-    "Quand l'unité s'arrête, tous les processus lancés par l'exécution s'arrêtent avec elle.",
+    "Quand l’unité s’arrête, tous les processus lancés par l’exécution s’arrêtent avec elle.",
   "Dev.unitMemory": "8 Go de mémoire au maximum.",
   "Dev.unitTasks": "4 000 processus et threads au maximum.",
   "Dev.unitEnv":
-    "Le processus principal de l'exécution démarre avec un environnement vide, plus uniquement les variables qu'on donne à l'exécution.",
+    "Le processus principal de l’exécution démarre avec un environnement vide, plus uniquement les variables qu’on donne à l’exécution.",
   "Dev.reviewTitle": "Un agent relecteur, puis un merge quand la CI est verte",
   "Dev.reviewAgent":
-    "L'agent qui a écrit un changement ne l'approuve jamais. Un agent relecteur distinct vérifie le changement. S'il le valide, il laisse un commentaire qui nomme le commit de tête de la pull request.",
+    "L’agent qui a écrit un changement ne l’approuve jamais. Un agent relecteur distinct vérifie le changement. S’il le valide, il laisse un commentaire qui nomme le commit de tête de la pull request.",
   "Dev.reviewHead":
     "{site} ne merge que ce commit. Un push après la relecture bloque le merge, tout comme une pull request en brouillon.",
   "Dev.reviewCi":
-    "Il lit les vérifications que GitHub affiche sur la pull request, donc toute CI qui remonte ses résultats à GitHub fonctionne. Il fait un squash merge dès que toutes les vérifications se sont terminées au vert. Il attend tant qu'une vérification est en cours ou rouge, et aussi s'il n'y a aucune vérification.",
+    "Il lit les vérifications que GitHub affiche sur la pull request, donc toute CI qui remonte ses résultats à GitHub fonctionne. Il fait un squash merge dès que toutes les vérifications se sont terminées au vert. Il attend tant qu’une vérification est en cours ou rouge, et aussi s’il n’y a aucune vérification.",
   "Dev.reviewMain":
-    "Tant que la branche principale est rouge, il ne merge rien d'autre que son correctif.",
+    "Tant que la branche principale est rouge, il ne merge rien d’autre que son correctif.",
   "Dev.limitsTitle": "Plafonds quotidiens et rythme hebdomadaire",
   "Dev.limitsDaily":
-    "Chaque compte Claude a un plafond quotidien en dollars, réglé dans la page Limites. Une fois que la dépense du jour l'atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain. Une exécution déjà en cours va jusqu'au bout.",
+    "Chaque compte Claude a un plafond quotidien en dollars, réglé dans la page Limites. Une fois que la dépense du jour l’atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain. Une exécution déjà en cours va jusqu’au bout.",
   "Dev.limitsSpend":
-    "La dépense compte le coût de chaque exécution au prix de l'API, ou son estimation pendant qu'elle tourne. Un nouveau compte démarre avec un plafond de 0, donc rien n'y tourne tant que vous n'en fixez pas un.",
+    "La dépense compte le coût de chaque exécution au prix de l’API, ou son estimation pendant qu’elle tourne. Un nouveau compte démarre avec un plafond de 0, donc rien n’y tourne tant que vous n’en fixez pas un.",
   "Dev.limitsPace":
-    "Le rythme hebdomadaire indique à quelle vitesse un compte doit utiliser son quota de la semaine pour l'épuiser avant la remise à zéro. Quand des projets ont une part similaire, ceux d'un compte en retard sur le rythme passent d'abord. Le rythme n'arrête jamais une exécution à lui seul. Parmi les limites d'argent et de quota, deux seulement arrêtent les nouvelles exécutions : la limite quotidienne d'un compte, et Anthropic qui refuse une exécution à sa limite d'utilisation.",
+    "Le rythme hebdomadaire indique à quelle vitesse un compte doit utiliser son quota de la semaine pour l’épuiser avant la remise à zéro. Quand des projets ont une part similaire, ceux d’un compte en retard sur le rythme passent d’abord. Le rythme n’arrête jamais une exécution à lui seul. Parmi les limites d’argent et de quota, deux seulement arrêtent les nouvelles exécutions : la limite quotidienne d’un compte, et Anthropic qui refuse une exécution à sa limite d’utilisation.",
   "Dev.numbersTitle": "En usage réel",
   "Dev.numbersText":
     "Du {from} au {to}, {site} a lancé {runs} exécutions sur {projects} de mes projets, sur ma propre machine. {merged} pull requests ont été mergées sur cette période.",
   "Dev.mcpTitle": "Interrogez vos propres outils : le serveur MCP",
   "Dev.mcpLead":
-    "L'API fait tourner un serveur MCP en lecture seule. Un client MCP comme Claude Desktop peut donc l'interroger sur vos exécutions, la file, ce qui vous attend et les dépenses. Il demande un jeton d'API personnel d'un compte ayant le rôle opérateur ou supérieur. Ses outils :",
-  "Dev.mcpListRuns": "Les exécutions, les plus récentes d'abord, chacune avec son coût.",
+    "L’API fait tourner un serveur MCP en lecture seule. Un client MCP comme Claude Desktop peut donc l’interroger sur vos exécutions, la file, ce qui vous attend et les dépenses. Il demande un jeton d’API personnel d’un compte ayant le rôle opérateur ou supérieur. Ses outils :",
+  "Dev.mcpListRuns": "Les exécutions, les plus récentes d’abord, chacune avec son coût.",
   "Dev.mcpGetRun": "Une exécution, avec sa chronologie et son résultat.",
   "Dev.mcpQueue": "Les éléments de la file, et leur nombre par statut.",
-  "Dev.mcpNeedsMe": "Ce qui vous attend, le plus ancien d'abord.",
+  "Dev.mcpNeedsMe": "Ce qui vous attend, le plus ancien d’abord.",
   "Dev.mcpSpend": "Le coût par jour et par projet, et le total du jour.",
   "Dev.stackTitle": "La stack et la licence",
   "Dev.stackText":
-    "{site} est construit sur Seed, mon starter SaaS gratuit : Hono pour l'API, Preact pour le tableau de bord et Postgres pour les données. Le tableau de bord se met à jour en direct pendant que les exécutions travaillent.",
+    "{site} est construit sur Seed, mon starter SaaS gratuit : Hono pour l’API, Preact pour le tableau de bord et Postgres pour les données. Le tableau de bord se met à jour en direct pendant que les exécutions travaillent.",
   "Dev.stackLicence":
-    "C'est un logiciel libre sous AGPL-3.0. Vous l'hébergez vous-même, sur votre propre machine et avec votre propre abonnement Claude.",
+    "C’est un logiciel libre sous AGPL-3.0. Vous l’hébergez vous-même, sur votre propre machine et avec votre propre abonnement Claude.",
   "Dev.stackNeeds":
-    "Il lui faut Linux avec systemd, Postgres, Claude Code, la CLI GitHub <code>gh</code> connectée, et <code>gitleaks</code>, qui analyse chaque réponse qu'il publie sur GitHub.",
+    "Il lui faut Linux avec systemd, Postgres, Claude Code, la CLI GitHub <code>gh</code> connectée, et <code>gitleaks</code>, qui analyse chaque réponse qu’il publie sur GitHub.",
   "Dev.installTitle": "Installation",
   "Dev.installText":
     "Le code source sera bientôt ouvert. Laissez votre e-mail pour recevoir un court message à son ouverture, et quand {site} évoluera.",
   "Dev.installNoForm": "Le code source sera bientôt ouvert.",
   "Dev.readHow": "Comment ça marche, étape par étape",
-  "Dev.readSecurity": "Ce qu'une exécution d'agent peut toucher, et ce qu'elle ne peut pas",
+  "Dev.readSecurity": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
   "CmpFacts.source": "Source : <link>{host}</link>, vérifié le <time>{date}</time>",
   "CmpHub.title": "{site} comparé : Claude Code, agents hébergés, recrutement",
   "CmpHub.description":
-    "L'automatisation propre à Claude Code, un agent de code hébergé ou l'embauche d'un développeur : ce que chacun coûte, où il tourne et quand le choisir.",
+    "L’automatisation propre à Claude Code, un agent de code hébergé ou l’embauche d’un développeur : ce que chacun coûte, où il tourne et quand le choisir.",
   "CmpHub.crumb": "Comparer",
   "CmpHub.heading": "Des agents IA, Claude Code seul ou un développeur : ce qui convient",
   "CmpHub.lead":
-    "Il existe trois autres façons de faire traiter vos issues GitHub : l'automatisation propre à Claude Code, un agent de code hébergé par son éditeur, ou une personne que vous embauchez. {site} fait tourner Claude Code sur votre propre serveur et traite vos <issue>issues GitHub</issue> dans l'ordre, avec un relecteur et un plafond quotidien. Chaque option gagne quelque part, et cette page dit où.",
+    "Il existe trois autres façons de faire traiter vos issues GitHub : l’automatisation propre à Claude Code, un agent de code hébergé par son éditeur, ou une personne que vous embauchez. {site} fait tourner Claude Code sur votre propre serveur et traite vos <issue>issues GitHub</issue> dans l’ordre, avec un relecteur et un plafond quotidien. Chaque option gagne quelque part, et cette page dit où.",
   "CmpHub.short1":
     "Claude Code seul convient quand vous lancez chaque tâche vous-même ou que quelques tâches planifiées couvrent le travail.",
   "CmpHub.short2":
-    "Un agent hébergé convient quand vous ne voulez rien installer et que le travail peut tourner sur le cloud de l'éditeur.",
+    "Un agent hébergé convient quand vous ne voulez rien installer et que le travail peut tourner sur le cloud de l’éditeur.",
   "CmpHub.short3":
     "Un développeur convient quand le travail demande des décisions sur le produit, ou quand personne de votre côté ne peut relire du code.",
   "CmpHub.short4":
-    "{site} convient quand vous avez plus d'issues rédigées que de temps et que vous voulez les voir traitées sur votre serveur, avec un relecteur et un <limit>plafond quotidien</limit>.",
+    "{site} convient quand vous avez plus d’issues rédigées que de temps et que vous voulez les voir traitées sur votre serveur, avec un relecteur et un <limit>plafond quotidien</limit>.",
   "CmpHub.short5":
-    "Je développe {site}, donc je ne suis pas neutre. Chaque fait sur un autre produit renvoie à sa propre page, avec le jour où je l'ai vérifié.",
+    "Je développe {site}, donc je ne suis pas neutre. Chaque fait sur un autre produit renvoie à sa propre page, avec le jour où je l’ai vérifié.",
   "CmpHub.tableTitle": "Les quatre côte à côte",
   "CmpHub.caption": "{site} et trois autres options, vérifiés le {date}",
   "CmpHub.colClaude": "Claude Code seul",
@@ -606,96 +606,96 @@ export default {
   "CmpHub.legend": "Ce que veulent dire les marques",
   "CmpHub.capability": "Ce dont vous avez besoin",
   "CmpHub.ours": "Le mien",
-  "CmpHub.methodLabel": "Comment j'ai vérifié",
-  "CmpHub.fitLabel": "Pour qui ce n'est pas fait",
+  "CmpHub.methodLabel": "Comment j’ai vérifié",
+  "CmpHub.fitLabel": "Pour qui ce n’est pas fait",
   "CmpHub.checkedOn": "Vérifié le {date}.",
   "CmpHub.method":
-    "Chaque valeur résume des faits que les pages de comparaison ci-dessous montrent avec un lien vers la page de l'éditeur et le jour où je l'ai lue.",
+    "Chaque valeur résume des faits que les pages de comparaison ci-dessous montrent avec un lien vers la page de l’éditeur et le jour où je l’ai lue.",
   "CmpHub.fit":
-    "{site} n'est pas pour vous si vous n'avez pas encore d'issues GitHub rédigées, pas de CI capable de distinguer un bon changement d'un mauvais, ou pas de serveur pour le faire tourner.",
-  "CmpHub.rowQueue": "Choisit lui-même l'issue suivante",
+    "{site} n’est pas pour vous si vous n’avez pas encore d’issues GitHub rédigées, pas de CI capable de distinguer un bon changement d’un mauvais, ou pas de serveur pour le faire tourner.",
+  "CmpHub.rowQueue": "Choisit lui-même l’issue suivante",
   "CmpHub.rowQueueNote":
-    "Claude Code lance le prompt que vous avez enregistré ; c'est le prompt qui choisit l'issue.",
+    "Claude Code lance le prompt que vous avez enregistré ; c’est le prompt qui choisit l’issue.",
   "CmpHub.rowReview": "Une seconde vérification avant le merge",
   "CmpHub.rowReviewNote":
-    "Code Review commente mais ne bloque pas ; les autres ont besoin de vous ou d'une seconde personne.",
-  "CmpHub.rowLimit": "S'arrête à un plafond que vous fixez",
+    "Code Review commente mais ne bloque pas ; les autres ont besoin de vous ou d’une seconde personne.",
+  "CmpHub.rowLimit": "S’arrête à un plafond que vous fixez",
   "CmpHub.rowLimitNote":
-    "Les autres s'arrêtent à la limite d'usage de votre formule, pas à une somme que vous choisissez.",
+    "Les autres s’arrêtent à la limite d’usage de votre formule, pas à une somme que vous choisissez.",
   "CmpHub.rowInstall": "Rien à installer ni à faire tourner",
   "CmpHub.rowDecide": "Décide quoi construire",
   "CmpHub.pagesTitle": "Chaque comparaison en détail",
   "CmpHub.cardLink": "Lire la comparaison",
   "CmpHub.readDevelopers": "Les détails techniques pour votre développeur",
   "CmpHub.readPricing": "Tarifs",
-  "CmpClaude.title": "{site} ou l'automatisation propre à Claude Code ?",
+  "CmpClaude.title": "{site} ou l’automatisation propre à Claude Code ?",
   "CmpClaude.description":
-    "Ce que font la planification et la GitHub Action propres à Claude Code, et où {site} ajoute une file d'attente, un relecteur, des plafonds quotidiens et votre propre CI.",
+    "Ce que font la planification et la GitHub Action propres à Claude Code, et où {site} ajoute une file d’attente, un relecteur, des plafonds quotidiens et votre propre CI.",
   "CmpClaude.crumb": "Claude Code seul",
   "CmpClaude.heading": "Avez-vous besoin de plus que Claude Code seul ?",
   "CmpClaude.lead":
-    "Souvent, non. Claude Code travaille déjà depuis GitHub grâce à sa propre Action, lance des tâches enregistrées selon un planning et relit les <pr>pull requests</pr> avec les formules Team et Enterprise. {site} ajoute ce que ces outils vous laissent : il choisit l'issue suivante, fait valider chaque changement par un relecteur distinct, tient un plafond quotidien et ne merge que lorsque votre <ci>CI</ci> est au vert.",
+    "Souvent, non. Claude Code travaille déjà depuis GitHub grâce à sa propre Action, lance des tâches enregistrées selon un planning et relit les <pr>pull requests</pr> avec les formules Team et Enterprise. {site} ajoute ce que ces outils vous laissent : il choisit l’issue suivante, fait valider chaque changement par un relecteur distinct, tient un plafond quotidien et ne merge que lorsque votre <ci>CI</ci> est au vert.",
   "CmpClaude.card":
     "La GitHub Action, les tâches planifiées et Code Review de Claude Code, et ce que {site} y ajoute.",
   "CmpClaude.short1":
-    "Si vous lancez chaque tâche vous-même, les outils propres à Claude Code suffisent, et il n'y a rien à installer.",
+    "Si vous lancez chaque tâche vous-même, les outils propres à Claude Code suffisent, et il n’y a rien à installer.",
   "CmpClaude.short2":
-    "{site} convient quand un backlog d'issues GitHub rédigées doit avancer sans que vous choisissiez la suivante.",
+    "{site} convient quand un backlog d’issues GitHub rédigées doit avancer sans que vous choisissiez la suivante.",
   "CmpClaude.short3":
     "Les deux tournent sur votre <sub>abonnement Claude</sub>. {site} fait tourner Claude Code sur votre propre <server>serveur</server>.",
   "CmpClaude.factsTitle": "Ce que Claude Code fait seul",
   "CmpClaude.factsText":
-    "Anthropic propose trois façons de faire tourner Claude Code sans rester devant. Chaque ligne ci-dessous renvoie à la page d'Anthropic où je l'ai lue.",
+    "Anthropic propose trois façons de faire tourner Claude Code sans rester devant. Chaque ligne ci-dessous renvoie à la page d’Anthropic où je l’ai lue.",
   "CmpClaude.factAction":
-    "Sa GitHub Action répond à une mention @claude dans une issue ou une pull request, ou lance un prompt enregistré sur n'importe quel événement GitHub.",
+    "Sa GitHub Action répond à une mention @claude dans une issue ou une pull request, ou lance un prompt enregistré sur n’importe quel événement GitHub.",
   "CmpClaude.factActionRunner":
-    "L'Action tourne sur les runners de GitHub et consomme vos minutes GitHub Actions.",
+    "L’Action tourne sur les runners de GitHub et consomme vos minutes GitHub Actions.",
   "CmpClaude.factActionLogin":
-    "L'Action se connecte avec une clé d'API ou avec un jeton de votre abonnement Claude.",
+    "L’Action se connecte avec une clé d’API ou avec un jeton de votre abonnement Claude.",
   "CmpClaude.factTasks":
-    "Les tâches planifiées lancent un prompt enregistré selon un planning, sur un appel d'API ou sur un événement GitHub, dans le cloud d'Anthropic ou dans l'environnement de votre organisation.",
+    "Les tâches planifiées lancent un prompt enregistré selon un planning, sur un appel d’API ou sur un événement GitHub, dans le cloud d’Anthropic ou dans l’environnement de votre organisation.",
   "CmpClaude.factTasksPlans":
     "Les tâches planifiées sont incluses dans les formules Pro, Max, Ultra, Team et Enterprise, et sont en aperçu de recherche.",
   "CmpClaude.factTasksLimit":
-    "Quand une tâche atteint la limite d'usage de votre abonnement, les exécutions suivantes sont refusées jusqu'à sa remise à zéro, sauf si les crédits d'usage sont activés.",
+    "Quand une tâche atteint la limite d’usage de votre abonnement, les exécutions suivantes sont refusées jusqu’à sa remise à zéro, sauf si les crédits d’usage sont activés.",
   "CmpClaude.factReview":
-    "Code Review, avec les formules Team et Enterprise, commente chaque pull request ; seul, il n'approuve ni ne bloque un merge.",
+    "Code Review, avec les formules Team et Enterprise, commente chaque pull request ; seul, il n’approuve ni ne bloque un merge.",
   "CmpClaude.factReviewRead":
     "Code Review lit le changement et le code autour, sans compiler ni lancer votre code.",
   "CmpClaude.addsTitle": "Ce que {site} ajoute",
   "CmpClaude.addsText":
     "{site} lance lui-même Claude Code, sur votre serveur. Autour de chaque exécution, il ajoute quatre choses :",
   "CmpClaude.adds1":
-    "Du code choisit l'issue suivante d'après vos labels, vos milestones et vos liens « bloqué par », et chaque issue a sa propre <run>exécution</run> dans sa propre copie du <repo>dépôt</repo>.",
+    "Du code choisit l’issue suivante d’après vos labels, vos milestones et vos liens « bloqué par », et chaque issue a sa propre <run>exécution</run> dans sa propre copie du <repo>dépôt</repo>.",
   "CmpClaude.adds2":
-    "Un <reviewer>agent relecteur</reviewer> distinct doit valider chaque changement, et rien n'est mergé tant que votre CI est au rouge.",
+    "Un <reviewer>agent relecteur</reviewer> distinct doit valider chaque changement, et rien n’est mergé tant que votre CI est au rouge.",
   "CmpClaude.adds3":
-    "Un plafond en dollars par jour pour chaque compte Claude arrête les nouvelles exécutions une fois dépensé ; une exécution déjà lancée va jusqu'au bout.",
+    "Un plafond en dollars par jour pour chaque compte Claude arrête les nouvelles exécutions une fois dépensé ; une exécution déjà lancée va jusqu’au bout.",
   "CmpClaude.adds4":
-    "Une exécution qui a besoin d'une décision que vous seul pouvez prendre s'arrête et attend votre réponse, et l'exécution suivante reprend.",
+    "Une exécution qui a besoin d’une décision que vous seul pouvez prendre s’arrête et attend votre réponse, et l’exécution suivante reprend.",
   "CmpClaude.pickTitle": "Quand Claude Code seul est le meilleur choix",
   "CmpClaude.pick1":
-    "Choisissez les outils d'Anthropic quand vous lancez chaque tâche vous-même, quand quelques tâches planifiées couvrent votre travail, ou quand vous ne voulez pas garder un serveur allumé. Ils sont inclus dans votre abonnement et n'ont rien à installer.",
+    "Choisissez les outils d’Anthropic quand vous lancez chaque tâche vous-même, quand quelques tâches planifiées couvrent votre travail, ou quand vous ne voulez pas garder un serveur allumé. Ils sont inclus dans votre abonnement et n’ont rien à installer.",
   "CmpClaude.pick2":
-    "Si votre entreprise a une formule Team ou Enterprise et veut un commentaire de revue sur chaque pull request, Code Review le fait sans {site}. {site} vaut le coup dès que vous avez plus d'issues rédigées que de temps et que vous voulez les voir traitées dans l'ordre.",
+    "Si votre entreprise a une formule Team ou Enterprise et veut un commentaire de revue sur chaque pull request, Code Review le fait sans {site}. {site} vaut le coup dès que vous avez plus d’issues rédigées que de temps et que vous voulez les voir traitées dans l’ordre.",
   "CmpHosted.title": "{site} auto-hébergé ou un agent de code hébergé ?",
   "CmpHosted.description":
-    "Les agents hébergés tournent sur le cloud de l'éditeur. {site} tourne sur votre serveur avec votre abonnement. Des faits datés, avec leurs sources.",
+    "Les agents hébergés tournent sur le cloud de l’éditeur. {site} tourne sur votre serveur avec votre abonnement. Des faits datés, avec leurs sources.",
   "CmpHosted.crumb": "Agents de code hébergés",
   "CmpHosted.heading": "Un agent de code hébergé ou un agent sur votre propre serveur ?",
   "CmpHosted.lead":
-    "Un <agent>agent de code</agent> hébergé fait tourner chaque tâche sur le cloud de son éditeur, donc il n'y a rien à installer. {site} fait tourner Claude Code sur votre propre serveur, avec l'abonnement Claude que vous payez déjà. Choisissez un agent hébergé pour la simplicité, et {site} quand votre code et votre connexion doivent rester chez vous et qu'un backlog doit avancer seul.",
+    "Un <agent>agent de code</agent> hébergé fait tourner chaque tâche sur le cloud de son éditeur, donc il n’y a rien à installer. {site} fait tourner Claude Code sur votre propre serveur, avec l’abonnement Claude que vous payez déjà. Choisissez un agent hébergé pour la simplicité, et {site} quand votre code et votre connexion doivent rester chez vous et qu’un backlog doit avancer seul.",
   "CmpHosted.card":
     "OpenAI Codex, GitHub Copilot, Google Jules et Devin, face à Claude Code sur votre propre serveur.",
   "CmpHosted.short1":
     "OpenAI Codex, GitHub Copilot, Google Jules et Devin font tourner vos tâches sur le cloud de leur éditeur.",
   "CmpHosted.short2":
-    "D'après les pages que j'ai lues, chacun part d'une tâche qu'une personne lui donne.",
+    "D’après les pages que j’ai lues, chacun part d’une tâche qu’une personne lui donne.",
   "CmpHosted.short3":
-    "{site} fait tourner Claude Code uniquement. Si votre équipe vit dans ChatGPT, GitHub ou les outils de Google, l'agent de cet éditeur est le meilleur choix.",
+    "{site} fait tourner Claude Code uniquement. Si votre équipe vit dans ChatGPT, GitHub ou les outils de Google, l’agent de cet éditeur est le meilleur choix.",
   "CmpHosted.factsTitle": "Les agents hébergés, un par un",
   "CmpHosted.factsText":
-    "Chaque ligne renvoie à la page de l'éditeur où je l'ai lue, avec le jour. Les prix sont en dollars américains, hors taxes.",
+    "Chaque ligne renvoie à la page de l’éditeur où je l’ai lue, avec le jour. Les prix sont en dollars américains, hors taxes.",
   "CmpHosted.codexWhere":
     "Fait tourner chaque tâche dans son propre espace de travail dans le cloud, et vous ouvrez une pull request quand vous êtes prêt.",
   "CmpHosted.codexPrice":
@@ -705,11 +705,11 @@ export default {
   "CmpHosted.copilotStart":
     "Vous assignez une issue à Copilot ; il ouvre une pull request et vous demande de la relire.",
   "CmpHosted.copilotCi":
-    "Votre CI ne tourne pas sur ses pushs tant que quelqu'un n'a pas approuvé les workflows, sauf si un admin change ce réglage.",
+    "Votre CI ne tourne pas sur ses pushs tant que quelqu’un n’a pas approuvé les workflows, sauf si un admin change ce réglage.",
   "CmpHosted.copilotWhere":
     "Tourne dans un bac à sable dans le cloud ou dans un environnement GitHub Actions, qui peut utiliser vos propres runners.",
   "CmpHosted.copilotPrice":
-    "Inclus dans Copilot Pro à 10 $ par mois et dans les formules au-dessus ; Copilot Free ne l'inclut pas.",
+    "Inclus dans Copilot Pro à 10 $ par mois et dans les formules au-dessus ; Copilot Free ne l’inclut pas.",
   "CmpHosted.julesWhere":
     "Fait tourner chaque tâche dans une machine virtuelle, où il clone votre code et installe ce dont il a besoin.",
   "CmpHosted.julesPublish":
@@ -724,27 +724,27 @@ export default {
     "Les clients Enterprise peuvent le faire tourner dans leur propre cloud privé.",
   "CmpHosted.ownTitle": "Ce qui change quand il tourne sur votre serveur",
   "CmpHosted.own1":
-    "{site} tourne sur votre serveur, connecté à votre propre compte Claude, et cette connexion ne quitte jamais le serveur. Chaque exécution a une échéance et des plafonds de mémoire et de processus, un relecteur la vérifie, et elle n'est mergée que lorsque votre CI est au vert.",
+    "{site} tourne sur votre serveur, connecté à votre propre compte Claude, et cette connexion ne quitte jamais le serveur. Chaque exécution a une échéance et des plafonds de mémoire et de processus, un relecteur la vérifie, et elle n’est mergée que lorsque votre CI est au vert.",
   "CmpHosted.own2":
-    "Le logiciel est libre sous <agpl>AGPL-3.0</agpl> et <selfhosted>auto-hébergé</selfhosted>. Vous payez directement Anthropic pour l'abonnement et votre hébergeur pour le serveur.",
+    "Le logiciel est libre sous <agpl>AGPL-3.0</agpl> et <selfhosted>auto-hébergé</selfhosted>. Vous payez directement Anthropic pour l’abonnement et votre hébergeur pour le serveur.",
   "CmpHosted.pickTitle": "Quand un agent hébergé est le meilleur choix",
   "CmpHosted.pick1":
     "Choisissez un agent hébergé quand vous ne voulez pas garder de serveur, quand votre équipe paie déjà ChatGPT, Copilot ou Google AI, ou quand vous voulez confier une tâche à la fois depuis un chat ou une issue.",
   "CmpHosted.pick2":
-    "Choisissez {site} quand vous voulez un backlog traité dans l'ordre, un relecteur et un plafond quotidien que vous fixez, et le travail gardé sur un serveur que vous contrôlez.",
+    "Choisissez {site} quand vous voulez un backlog traité dans l’ordre, un relecteur et un plafond quotidien que vous fixez, et le travail gardé sur un serveur que vous contrôlez.",
   "CmpHire.title": "Des agents de code IA ou embaucher un développeur : ce qui convient",
   "CmpHire.description":
-    "Ce que les agents d'IA font bien, là où il faut encore un développeur et ce que coûte chaque option à une petite entreprise, avec de vrais chiffres d'exécutions sur mes propres projets.",
+    "Ce que les agents d’IA font bien, là où il faut encore un développeur et ce que coûte chaque option à une petite entreprise, avec de vrais chiffres d’exécutions sur mes propres projets.",
   "CmpHire.crumb": "Embaucher un développeur",
   "CmpHire.heading": "Des agents de code IA ou embaucher un développeur",
   "CmpHire.lead":
-    "Les agents d'IA terminent désormais beaucoup de code de routine, mais ils ne décident pas quoi construire. Sur mes propres projets, la plupart des exécutions de {site} ont terminé leur tâche ou l'ont passée proprement à l'exécution suivante ; les autres m'ont posé une question, ont été bloquées ou ont échoué. Embauchez un développeur quand le travail demande du jugement sur le produit ; ajoutez des agents quand vous avez plus de tâches écrites que de bras.",
+    "Les agents d’IA terminent désormais beaucoup de code de routine, mais ils ne décident pas quoi construire. Sur mes propres projets, la plupart des exécutions de {site} ont terminé leur tâche ou l’ont passée proprement à l’exécution suivante ; les autres m’ont posé une question, ont été bloquées ou ont échoué. Embauchez un développeur quand le travail demande du jugement sur le produit ; ajoutez des agents quand vous avez plus de tâches écrites que de bras.",
   "CmpHire.card":
     "Ce que les agents ont fait sur mes projets, ce qui demande encore une personne et ce que coûte chaque voie.",
   "CmpHire.short1":
     "Les agents traitent des tâches rédigées et bien délimitées. Une personne décide quelles sont les tâches.",
   "CmpHire.short2":
-    "Du {from} au {to}, {site} a fait {runs} exécutions sur {projects} de mes projets, et {done} d'entre elles ont terminé leur tâche.",
+    "Du {from} au {to}, {site} a fait {runs} exécutions sur {projects} de mes projets, et {done} d’entre elles ont terminé leur tâche.",
   "CmpHire.short3":
     "Un développeur logiciel aux États-Unis gagne en médiane 135 980 $ par an ; un abonnement Claude Max coûte 100 $ par mois.",
   "CmpHire.short4":
@@ -754,176 +754,176 @@ export default {
     "Voici les propres relevés de {site} sur mes projets, du {from} au {to} : {runs} <run>exécutions</run> sur {projects} projets.",
   "CmpHire.numbersDone": "{done} ont terminé leur tâche.",
   "CmpHire.numbersParked":
-    "{parked} ont été <parked>mises en attente</parked> : elles ont passé la tâche à l'exécution suivante avec une note, le plus souvent une pull request qui attendait ses vérifications.",
+    "{parked} ont été <parked>mises en attente</parked> : elles ont passé la tâche à l’exécution suivante avec une note, le plus souvent une pull request qui attendait ses vérifications.",
   "CmpHire.numbersBlocked":
-    "{blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d'extérieur à l'exécution, et {failed} ont échoué.",
+    "{blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d’extérieur à l’exécution, et {failed} ont échoué.",
   "CmpHire.numbersCost":
-    "{merged} pull requests ont été fusionnées. La moitié a coûté moins de {median} chacune au prix de l'API, et une sur dix plus de {p90}. Je paie un abonnement à la place.",
+    "{merged} pull requests ont été fusionnées. La moitié a coûté moins de {median} chacune au prix de l’API, et une sur dix plus de {p90}. Je paie un abonnement à la place.",
   "CmpHire.personTitle": "Ce qui demande encore une personne",
   "CmpHire.personText":
     "Les agents ont tapé le code. Ces parties sont restées à ma charge, et elles resteraient à la vôtre ou à celle de votre développeur :",
   "CmpHire.person1": "Décider quoi construire, et dans quel ordre.",
-  "CmpHire.person2": "Rédiger chaque tâche assez clairement pour qu'un agent puisse la terminer.",
-  "CmpHire.person3": "Répondre aux questions que les agents s'arrêtent pour poser.",
+  "CmpHire.person2": "Rédiger chaque tâche assez clairement pour qu’un agent puisse la terminer.",
+  "CmpHire.person3": "Répondre aux questions que les agents s’arrêtent pour poser.",
   "CmpHire.person4":
     "Relire vous-même ce qui compte le plus : les paiements, la sécurité et les données de vos clients.",
   "CmpHire.costsTitle": "Ce que coûte chaque voie",
   "CmpHire.costsText":
-    "Seuls les chiffres qui ont une source publique figurent ici, chacun avec son lien et le jour où je l'ai lu. Je n'ai trouvé aucun chiffre public sur le prix d'une agence que je puisse sourcer, donc il est laissé de côté.",
+    "Seuls les chiffres qui ont une source publique figurent ici, chacun avec son lien et le jour où je l’ai lu. Je n’ai trouvé aucun chiffre public sur le prix d’une agence que je puisse sourcer, donc il est laissé de côté.",
   "CmpHire.costsMine":
-    "{site} lui-même est gratuit. Si vous voulez que je l'installe, c'est 1 500 $ une fois ; si vous voulez que je le fasse tourner pour vous, c'est à partir de 2 000 $ par mois.",
+    "{site} lui-même est gratuit. Si vous voulez que je l’installe, c’est 1 500 $ une fois ; si vous voulez que je le fasse tourner pour vous, c’est à partir de 2 000 $ par mois.",
   "CmpHire.costDeveloper":
-    "Le salaire médian d'un développeur logiciel aux États-Unis était de 135 980 $ par an en mai 2025.",
+    "Le salaire médian d’un développeur logiciel aux États-Unis était de 135 980 $ par an en mai 2025.",
   "CmpHire.costMax": "Claude Max coûte 100 $ par mois.",
   "CmpHire.costTeam":
     "Un siège Team Premium coûte 125 $ par mois, ou 100 $ par mois en paiement annuel.",
   "CmpHire.pickTitle": "Quand embaucher un développeur plutôt",
   "CmpHire.pick1":
-    "Embauchez d'abord un développeur quand vous n'avez pas encore de tâches rédigées, quand le produit se cherche encore, ou quand personne de votre côté ne sait lire du code. Les agents démultiplient une personne qui sait quoi construire ; ils ne la remplacent pas.",
+    "Embauchez d’abord un développeur quand vous n’avez pas encore de tâches rédigées, quand le produit se cherche encore, ou quand personne de votre côté ne sait lire du code. Les agents démultiplient une personne qui sait quoi construire ; ils ne la remplacent pas.",
   "CmpHire.pick2":
-    "Si vous avez déjà cette personne et un backlog qu'elle n'arrive pas à suivre, les agents sont la façon la moins chère d'ajouter des bras. Parlez-moi de votre équipe, et je vous dirai ce qui convient.",
+    "Si vous avez déjà cette personne et un backlog qu’elle n’arrive pas à suivre, les agents sont la façon la moins chère d’ajouter des bras. Parlez-moi de votre équipe, et je vous dirai ce qui convient.",
   "CmpHire.contactTitle":
-    "Vous ne savez pas s'il vous faut des agents, un développeur ou les deux ?",
+    "Vous ne savez pas s’il vous faut des agents, un développeur ou les deux ?",
   "CmpHire.contactText":
-    "Dites-moi ce que vous construisez et qui y travaille. Je lis chaque message et j'y réponds moi-même.",
-  "CmpHire.contactAction": "M'écrire",
-  "Hiw.title": "Comment marche {site} : de l'issue GitHub au code mergé",
+    "Dites-moi ce que vous construisez et qui y travaille. Je lis chaque message et j’y réponds moi-même.",
+  "CmpHire.contactAction": "M’écrire",
+  "Hiw.title": "Comment marche {site} : de l’issue GitHub au code mergé",
   "Hiw.description":
-    "Du code choisit l'issue suivante, Claude Code fait le travail sur votre serveur, un relecteur distinct le vérifie, et le merge n'a lieu que si les tests passent. Chaque étape en mots simples.",
+    "Du code choisit l’issue suivante, Claude Code fait le travail sur votre serveur, un relecteur distinct le vérifie, et le merge n’a lieu que si les tests passent. Chaque étape en mots simples.",
   "Hiw.crumb": "Comment ça marche",
   "Hiw.h1": "Comment {site} transforme votre liste de tâches en code fini",
   "Hiw.lead":
-    "Vous rédigez les tâches sous forme d'<issue>issues GitHub</issue>. {site} choisit la suivante, un <agent>agent IA</agent> fait le travail sur votre <server>serveur</server>, un second agent le vérifie, et le changement n'entre que si tous les tests passent. Voici chaque étape en mots simples.",
+    "Vous rédigez les tâches sous forme d’<issue>issues GitHub</issue>. {site} choisit la suivante, un <agent>agent IA</agent> fait le travail sur votre <server>serveur</server>, un second agent le vérifie, et le changement n’entre que si tous les tests passent. Voici chaque étape en mots simples.",
   "Hiw.short1":
-    "Vous rédigez les tâches sur GitHub. C'est du code, pas une IA, qui décide laquelle vient ensuite.",
+    "Vous rédigez les tâches sur GitHub. C’est du code, pas une IA, qui décide laquelle vient ensuite.",
   "Hiw.short2":
     "Chaque tâche tourne comme un travail à part sur votre serveur, avec votre abonnement Claude.",
   "Hiw.short3":
-    "Un relecteur distinct vérifie chaque changement, et rien n'entre tant qu'un test échoue.",
+    "Un relecteur distinct vérifie chaque changement, et rien n’entre tant qu’un test échoue.",
   "Hiw.short4": "Un plafond quotidien en dollars limite ce que dépensent les agents.",
   "Hiw.short5":
-    "Une tâche qui demande votre choix vous attend, et chaque matin un court rapport dit ce qui s'est passé.",
-  "Hiw.queueTitle": "La file d'attente : ce qui vient ensuite",
+    "Une tâche qui demande votre choix vous attend, et chaque matin un court rapport dit ce qui s’est passé.",
+  "Hiw.queueTitle": "La file d’attente : ce qui vient ensuite",
   "Hiw.queueText":
-    "Les <issue>issues GitHub</issue> ouvertes dans vos projets deviennent des tâches, sauf celles de faible priorité hors milestone et celles marquées comme en attente de vous. C'est du code, pas un modèle d'IA, qui les met en ordre : d'abord le travail critique, puis la milestone la plus proche de son échéance, puis le reste du backlog. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
-  "Hiw.queueLink": "Comment marche la file d'attente",
-  "Hiw.runTitle": "L'exécution : un agent fait le travail",
+    "Les <issue>issues GitHub</issue> ouvertes dans vos projets deviennent des tâches, sauf celles de faible priorité hors milestone et celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis la milestone la plus proche de son échéance, puis le reste du backlog. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
+  "Hiw.queueLink": "Comment marche la file d’attente",
+  "Hiw.runTitle": "L’exécution : un agent fait le travail",
   "Hiw.runText":
-    "{site} lance une <run>exécution</run> par tâche : Claude Code, qui travaille dans sa propre copie du <repo>dépôt</repo> sur votre <server>serveur</server> et qui est connecté à votre <subscription>abonnement Claude</subscription>. Chaque exécution a une limite de temps et une limite de mémoire, donc une exécution bloquée est arrêtée. Le changement qu'elle fait devient une <pr>pull request</pr>.",
+    "{site} lance une <run>exécution</run> par tâche : Claude Code, qui travaille dans sa propre copie du <repo>dépôt</repo> sur votre <server>serveur</server> et qui est connecté à votre <subscription>abonnement Claude</subscription>. Chaque exécution a une limite de temps et une limite de mémoire, donc une exécution bloquée est arrêtée. Le changement qu’elle fait devient une <pr>pull request</pr>.",
   "Hiw.reviewerTitle": "Le relecteur et le merge",
   "Hiw.reviewerText":
     "Un <reviewer>agent relecteur</reviewer> distinct lit le changement et doit le valider. Ensuite, {site} le <merge>merge</merge> seulement si toutes les <ci>vérifications automatiques</ci> sont au vert. Quand une vérification échoue pour une vraie raison, une nouvelle exécution corrige le problème.",
   "Hiw.reviewerLink": "Comment un changement est vérifié",
   "Hiw.limitsTitle": "Plafonds et rythme : ce que les agents peuvent dépenser",
   "Hiw.limitsText":
-    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte Claude. Une fois atteint, aucune nouvelle exécution ne démarre ce jour-là, et une exécution déjà lancée va jusqu'au bout. Le <pace>rythme hebdomadaire</pace> classe le travail pour que le quota de la semaine du compte tienne jusqu'à sa remise à zéro.",
+    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte Claude. Une fois atteint, aucune nouvelle exécution ne démarre ce jour-là, et une exécution déjà lancée va jusqu’au bout. Le <pace>rythme hebdomadaire</pace> classe le travail pour que le quota de la semaine du compte tienne jusqu’à sa remise à zéro.",
   "Hiw.limitsLink": "Comment marchent les plafonds",
   "Hiw.needsYouTitle": "Vous attend : quand vous seul pouvez décider",
   "Hiw.needsYouText":
-    "Quand une tâche demande un choix que vous seul pouvez faire, son exécution s'arrête et vous pose la question. Elle apparaît sous « Vous attend » avec ses options, la recommandée en premier, et votre téléphone reçoit une notification. Vous répondez, et l'exécution suivante reprend là où la précédente s'est arrêtée.",
+    "Quand une tâche demande un choix que vous seul pouvez faire, son exécution s’arrête et vous pose la question. Elle apparaît sous « Vous attend » avec ses options, la recommandée en premier, et votre téléphone reçoit une notification. Vous répondez, et l’exécution suivante reprend là où la précédente s’est arrêtée.",
   "Hiw.needsYouLink": "Ce qui se passe quand on a besoin de vous",
-  "Hiw.digestTitle": "La rétro et le résumé : ce qui s'est passé",
+  "Hiw.digestTitle": "La rétro et le résumé : ce qui s’est passé",
   "Hiw.digestText":
     "Chaque nuit, une exécution de rétro lit les exécutions du jour et note ce qui a mal tourné, pour que les exécutions suivantes en tirent les leçons. Chaque matin, un résumé vous dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
-  "Hiw.digestLink": "Comment vous voyez ce qui s'est passé",
+  "Hiw.digestLink": "Comment vous voyez ce qui s’est passé",
   "Hiw.developers": "Les détails techniques pour votre développeur",
-  "Hiw.compare": "Le comparer à d'autres façons de faire écrire du code",
+  "Hiw.compare": "Le comparer à d’autres façons de faire écrire du code",
   "Hiw.allSteps": "Toutes les étapes du fonctionnement de {site}",
-  "HiwMissing.title": "Cette étape n'existe pas",
-  "HiwMissing.description": "Il n'y a pas de page sur cette étape à cette adresse.",
+  "HiwMissing.title": "Cette étape n’existe pas",
+  "HiwMissing.description": "Il n’y a pas de page sur cette étape à cette adresse.",
   "HiwMissing.action": "Voir toutes les étapes",
-  "HiwQueue.title": "Comment {site} choisit l'issue GitHub suivante",
+  "HiwQueue.title": "Comment {site} choisit l’issue GitHub suivante",
   "HiwQueue.description":
-    "Du code, pas un modèle, classe vos issues d'après les labels, les milestones et les liens « bloqué par ». Une exécution par issue, chacune dans sa propre copie du dépôt.",
-  "HiwQueue.crumb": "La file d'attente",
+    "Du code, pas un modèle, classe vos issues d’après les labels, les milestones et les liens « bloqué par ». Une exécution par issue, chacune dans sa propre copie du dépôt.",
+  "HiwQueue.crumb": "La file d’attente",
   "HiwQueue.h1": "Comment {site} choisit la tâche suivante",
   "HiwQueue.lead":
-    "C'est du code, pas un modèle d'IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d'après ses labels, la milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
+    "C’est du code, pas un modèle d’IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d’après ses labels, la milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
   "HiwQueue.seeTitle": "Ce que vous voyez",
   "HiwQueue.see1":
-    "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10, et vous pouvez en marquer un « Focus du jour » pour le faire passer en premier. Vous choisissez aussi l'attente maximale d'un projet avant son tour : six heures si vous ne changez rien.",
+    "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10, et vous pouvez en marquer un « Focus du jour » pour le faire passer en premier. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
   "HiwQueue.decidesTitle": "Comment il décide",
   "HiwQueue.decides1":
-    "Dans un projet, le travail critique passe d'abord. Viennent ensuite les issues de la milestone la plus proche de son échéance, puis le reste du backlog, dans l'ordre fixé par la dernière exécution de planification. Les correctifs des outils qu'utilisent les agents attendent tant que la milestone a du travail, sauf si elle en a besoin.",
+    "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues de la milestone la plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents attendent tant que la milestone a du travail, sauf si elle en a besoin.",
   "HiwQueue.decides2":
-    "Entre projets, celui qui a attendu plus longtemps que l'attente maximale fixée passe d'abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d'heures d'exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes Claude les départage. En mode strict, c'est l'ordre que vous avez fixé qui décide.",
+    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d’heures d’exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes Claude les départage. En mode strict, c’est l’ordre que vous avez fixé qui décide.",
   "HiwQueue.decides3":
     "Une issue que GitHub affiche comme bloquée par une autre issue ouverte attend. Dès que tous ses bloqueurs sont fermés, elle revient seule dans la file.",
-  "HiwQueue.notTitle": "Ce qu'il ne fait pas",
+  "HiwQueue.notTitle": "Ce qu’il ne fait pas",
   "HiwQueue.not1":
     "Il ne lance jamais une seconde exécution sur une issue qui en a déjà une. Il ne lance rien de nouveau tant que votre <server>serveur</server> est chargé : au-dessus de 40 % de pression CPU, ou avec plus de quatre pipelines de tests en attente.",
   "HiwQueue.not2":
-    "Il ne prend pas de travail venant d'inconnus. Une issue écrite par quelqu'un d'autre vous attend sous « Vous attend » au lieu d'entrer dans la file.",
+    "Il ne prend pas de travail venant d’inconnus. Une issue écrite par quelqu’un d’autre vous attend sous « Vous attend » au lieu d’entrer dans la file.",
   "HiwQueue.exampleTitle": "En usage réel",
   "HiwQueue.example1":
     "Du {from} au {to}, la file a lancé {runs} exécutions dans {projects} de mes projets, et {merged} pull requests ont été fusionnées.",
   "HiwReviewer.title": "Revue de code par IA avant le merge : comment {site} la contrôle",
   "HiwReviewer.description":
-    "Un agent relecteur distinct doit valider chaque changement, et rien n'est mergé tant que votre CI est au rouge. Ce qu'il vérifie et ce qu'il peut manquer.",
+    "Un agent relecteur distinct doit valider chaque changement, et rien n’est mergé tant que votre CI est au rouge. Ce qu’il vérifie et ce qu’il peut manquer.",
   "HiwReviewer.crumb": "Le relecteur",
-  "HiwReviewer.h1": "Comment un changement est vérifié avant d'entrer",
+  "HiwReviewer.h1": "Comment un changement est vérifié avant d’entrer",
   "HiwReviewer.lead":
     "Un <reviewer>agent relecteur</reviewer> distinct doit valider chaque changement, et {site} ne <merge>merge</merge> rien tant que vos <ci>vérifications automatiques</ci> sont au rouge.",
   "HiwReviewer.seeTitle": "Ce que vous voyez",
   "HiwReviewer.see1":
-    "Chaque changement est une <pr>pull request</pr> sur GitHub, et le verdict du relecteur y figure. Quand le changement entre, l'issue de la tâche reçoit un commentaire de clôture qui nomme la pull request.",
+    "Chaque changement est une <pr>pull request</pr> sur GitHub, et le verdict du relecteur y figure. Quand le changement entre, l’issue de la tâche reçoit un commentaire de clôture qui nomme la pull request.",
   "HiwReviewer.decidesTitle": "Comment il décide",
   "HiwReviewer.decides1":
-    "Le relecteur ne lit que le changement lui-même, pas la conversation qui l'a produit, et il vérifie les faits que l'exécution avance sur son propre travail.",
+    "Le relecteur ne lit que le changement lui-même, pas la conversation qui l’a produit, et il vérifie les faits que l’exécution avance sur son propre travail.",
   "HiwReviewer.decides2":
-    "{site} ne merge que si le relecteur a validé cette version exacte du changement, que toutes les vérifications sont au vert, que la version principale du code n'échoue pas et qu'il n'y a aucun conflit. Un changement modifié après la revue demande une nouvelle revue.",
+    "{site} ne merge que si le relecteur a validé cette version exacte du changement, que toutes les vérifications sont au vert, que la version principale du code n’échoue pas et qu’il n’y a aucun conflit. Un changement modifié après la revue demande une nouvelle revue.",
   "HiwReviewer.decides3":
     "Une vérification qui échoue pour une raison passagère, comme une connexion coupée, est relancée une fois. Un vrai échec lance une exécution qui le corrige, deux fois au plus pour la même version. Un changement bloqué depuis plus de deux heures reçoit une exécution pour le faire avancer.",
-  "HiwReviewer.notTitle": "Ce qu'il ne fait pas",
+  "HiwReviewer.notTitle": "Ce qu’il ne fait pas",
   "HiwReviewer.not1":
-    "Le relecteur est lui aussi une IA, donc il peut manquer ce qu'une personne verrait. Vos tests sont la seconde ligne : meilleurs ils sont, moins il passe d'erreurs.",
+    "Le relecteur est lui aussi une IA, donc il peut manquer ce qu’une personne verrait. Vos tests sont la seconde ligne : meilleurs ils sont, moins il passe d’erreurs.",
   "HiwReviewer.not2":
-    "Distinguer une panne passagère d'un vrai échec ne marche aujourd'hui qu'avec Woodpecker CI. La règle de merge elle-même marche avec toute CI qui remonte ses vérifications à GitHub.",
+    "Distinguer une panne passagère d’un vrai échec ne marche aujourd’hui qu’avec Woodpecker CI. La règle de merge elle-même marche avec toute CI qui remonte ses vérifications à GitHub.",
   "HiwLimits.title": "Plafonds de dépense quotidiens et rythme hebdomadaire dans {site}",
   "HiwLimits.description":
-    "Un plafond en dollars par jour et par compte arrête les nouvelles exécutions ; une exécution déjà lancée va jusqu'au bout. Le rythme hebdomadaire classe le travail pour que le quota tienne la semaine.",
+    "Un plafond en dollars par jour et par compte arrête les nouvelles exécutions ; une exécution déjà lancée va jusqu’au bout. Le rythme hebdomadaire classe le travail pour que le quota tienne la semaine.",
   "HiwLimits.crumb": "Plafonds et rythme",
   "HiwLimits.h1": "Comment vous plafonnez ce que dépensent les agents",
   "HiwLimits.lead":
-    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte Claude. Une fois atteint, aucune nouvelle <run>exécution</run> ne démarre ce jour-là ; une exécution déjà lancée va jusqu'au bout.",
+    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte Claude. Une fois atteint, aucune nouvelle <run>exécution</run> ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
   "HiwLimits.seeTitle": "Ce que vous voyez",
   "HiwLimits.see1":
     "La page Limites montre, pour chaque compte, la dépense du jour face à son plafond quotidien, et une ligne pour son <pace>rythme hebdomadaire</pace>, par exemple « En retard sur le rythme : 62 % de la semaine restante · remise à zéro dans 30 heures ».",
   "HiwLimits.see2":
-    "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise toujours le compte de son propre projet et n'emprunte jamais celui d'un autre.",
+    "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise toujours le compte de son propre projet et n’emprunte jamais celui d’un autre.",
   "HiwLimits.decidesTitle": "Comment il décide",
   "HiwLimits.decides1":
     "La journée commence quand votre propre journée commence. Un plafond peut aller de 0 $ à 1 000 $, et un plafond de 0 $ ne lance rien pour ce compte.",
   "HiwLimits.decides2":
     "Quand un compte atteint son plafond, seuls ses projets cessent de lancer des exécutions ; les autres comptes continuent. Toute exécution qui dépasse 100 $ vous envoie une notification urgente.",
   "HiwLimits.decides3":
-    "Quand Anthropic refuse un compte parce qu'il a atteint la limite d'usage de son <subscription>abonnement Claude</subscription>, les projets de ce compte attendent la remise à zéro de la limite.",
-  "HiwLimits.notTitle": "Ce qu'il ne fait pas",
+    "Quand Anthropic refuse un compte parce qu’il a atteint la limite d’usage de son <subscription>abonnement Claude</subscription>, les projets de ce compte attendent la remise à zéro de la limite.",
+  "HiwLimits.notTitle": "Ce qu’il ne fait pas",
   "HiwLimits.not1":
-    "Le rythme hebdomadaire ne fait que classer le travail ; il n'arrête jamais une exécution. Il n'y a pas de plafond commun à tous les comptes : chacun a le sien.",
+    "Le rythme hebdomadaire ne fait que classer le travail ; il n’arrête jamais une exécution. Il n’y a pas de plafond commun à tous les comptes : chacun a le sien.",
   "HiwLimits.exampleTitle": "En usage réel",
   "HiwLimits.example1":
-    "Du {from} au {to}, la moitié des pull requests fusionnées a coûté moins de {median} chacune aux prix de l'API, et une sur dix plus de {p90}. Je paie un abonnement, pas ces prix.",
-  "HiwNeedsYou.title": "Quand l'agent a besoin de vous : décisions et passations dans {site}",
+    "Du {from} au {to}, la moitié des pull requests fusionnées a coûté moins de {median} chacune aux prix de l’API, et une sur dix plus de {p90}. Je paie un abonnement, pas ces prix.",
+  "HiwNeedsYou.title": "Quand l’agent a besoin de vous : décisions et passations dans {site}",
   "HiwNeedsYou.description":
-    "Une exécution qui demande un choix que vous seul pouvez faire s'arrête et arrive dans « Vous attend ». Vous répondez, et l'exécution suivante reprend.",
+    "Une exécution qui demande un choix que vous seul pouvez faire s’arrête et arrive dans « Vous attend ». Vous répondez, et l’exécution suivante reprend.",
   "HiwNeedsYou.crumb": "Vous attend",
   "HiwNeedsYou.h1": "Ce qui se passe quand un agent a besoin de votre décision",
   "HiwNeedsYou.lead":
-    "Une <run>exécution</run> qui demande un choix que vous seul pouvez faire s'arrête et arrive dans « Vous attend ». Vous répondez, et l'exécution suivante reprend.",
+    "Une <run>exécution</run> qui demande un choix que vous seul pouvez faire s’arrête et arrive dans « Vous attend ». Vous répondez, et l’exécution suivante reprend.",
   "HiwNeedsYou.seeTitle": "Ce que vous voyez",
   "HiwNeedsYou.see1":
-    "La carte « Vous attend » se trouve sur la page Maintenant, et une barre de décision vous suit sur les autres pages et sur la page de l'exécution. Chaque question arrive avec une à dix options, la recommandée en premier.",
+    "La carte « Vous attend » se trouve sur la page Maintenant, et une barre de décision vous suit sur les autres pages et sur la page de l’exécution. Chaque question arrive avec une à dix options, la recommandée en premier.",
   "HiwNeedsYou.see2":
-    "Chaque question envoie aussi une notification sur votre téléphone, donc vous n'avez pas besoin de garder le tableau de bord ouvert.",
+    "Chaque question envoie aussi une notification sur votre téléphone, donc vous n’avez pas besoin de garder le tableau de bord ouvert.",
   "HiwNeedsYou.decidesTitle": "Comment il décide",
   "HiwNeedsYou.decides1":
-    "Votre réponse est publiée sur l'issue GitHub, et la tâche retourne dans la file. L'exécution suivante lit ce que l'exécution arrêtée lui a transmis et repart de là.",
+    "Votre réponse est publiée sur l’issue GitHub, et la tâche retourne dans la file. L’exécution suivante lit ce que l’exécution arrêtée lui a transmis et repart de là.",
   "HiwNeedsYou.decides2":
-    "Certaines choses vous attendent sans question : une issue ou une pull request de quelqu'un d'autre, et une issue que vous avez marquée comme travail manuel ou comme demandant une décision.",
-  "HiwNeedsYou.notTitle": "Ce qu'il ne fait pas",
+    "Certaines choses vous attendent sans question : une issue ou une pull request de quelqu’un d’autre, et une issue que vous avez marquée comme travail manuel ou comme demandant une décision.",
+  "HiwNeedsYou.notTitle": "Ce qu’il ne fait pas",
   "HiwNeedsYou.not1":
-    "Il ne répond jamais à votre place. Tant que vous n'avez pas répondu, cette tâche reste hors de la file, et les autres tâches continuent.",
+    "Il ne répond jamais à votre place. Tant que vous n’avez pas répondu, cette tâche reste hors de la file, et les autres tâches continuent.",
   "HiwNeedsYou.exampleTitle": "En usage réel",
   "HiwNeedsYou.example1":
     "Du {from} au {to}, {blocked} exécutions sur {runs} se sont arrêtées pour me poser une question.",
@@ -931,23 +931,23 @@ export default {
   "HiwDigest.description":
     "Chaque nuit, une rétro passe en revue les exécutions du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
   "HiwDigest.crumb": "Rétro et résumé",
-  "HiwDigest.h1": "Comment vous voyez ce qu'ont fait les agents",
+  "HiwDigest.h1": "Comment vous voyez ce qu’ont fait les agents",
   "HiwDigest.lead":
     "Chaque nuit, une rétro passe en revue les <run>exécutions</run> du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
   "HiwDigest.seeTitle": "Ce que vous voyez",
   "HiwDigest.see1":
-    "La page des résumés liste tous les résumés jusqu'ici, et le bandeau « Aujourd'hui » de la page Maintenant renvoie à cette liste.",
+    "La page des résumés liste tous les résumés jusqu’ici, et le bandeau « Aujourd’hui » de la page Maintenant renvoie à cette liste.",
   "HiwDigest.retroTitle": "La rétro de la nuit",
   "HiwDigest.retro1":
-    "À minuit cinq, une exécution de rétro lit les exécutions du jour et consigne ce qui a mal tourné sous forme d'issues GitHub. Elle peut écrire des issues et des commentaires, mais ne peut modifier aucun fichier. Les exécutions suivantes reçoivent ses leçons ouvertes dans leurs instructions, et elle compte dans votre <limit>plafond quotidien</limit> comme toute exécution.",
+    "À minuit cinq, une exécution de rétro lit les exécutions du jour et consigne ce qui a mal tourné sous forme d’issues GitHub. Elle peut écrire des issues et des commentaires, mais ne peut modifier aucun fichier. Les exécutions suivantes reçoivent ses leçons ouvertes dans leurs instructions, et elle compte dans votre <limit>plafond quotidien</limit> comme toute exécution.",
   "HiwDigest.digestTitle": "Le résumé du matin",
   "HiwDigest.digest1":
     "À 9 h 00, le résumé liste ce qui a été mergé, la dépense face à chaque plafond, ce qui a échoué, ce qui attend et ce qui a ralenti le travail.",
   "HiwDigest.digest2":
-    "Il commence par trois à cinq phrases simples écrites par un petit modèle d'IA, et quand rien ne vous attend, il le dit tel quel. Si ce résumé nomme une issue absente des faits, ou dit que rien n'attend alors que quelque chose attend, il est retiré et vous ne voyez que les faits.",
-  "HiwDigest.notTitle": "Ce qu'il ne fait pas",
+    "Il commence par trois à cinq phrases simples écrites par un petit modèle d’IA, et quand rien ne vous attend, il le dit tel quel. Si ce résumé nomme une issue absente des faits, ou dit que rien n’attend alors que quelque chose attend, il est retiré et vous ne voyez que les faits.",
+  "HiwDigest.notTitle": "Ce qu’il ne fait pas",
   "HiwDigest.not1":
-    "Il ne reformule pas ce qu'ont écrit les agents : leurs propres mots sont cités tels quels, avec l'exécution qui les a écrits.",
+    "Il ne reformule pas ce qu’ont écrit les agents : leurs propres mots sont cités tels quels, avec l’exécution qui les a écrits.",
   "Service.feeMeLabel": "Vous me payez",
   "Service.feeClaudeLabel": "Vous payez Anthropic",
   "Service.feeHostLabel": "Vous payez votre hébergeur",
@@ -963,35 +963,35 @@ export default {
   "Service.costHost": "Votre hébergeur",
   "Service.costNobody": "Personne",
   "Service.costFree": "Gratuit",
-  "Service.costClaude": "L'abonnement Claude",
+  "Service.costClaude": "L’abonnement Claude",
   "Service.costClaudeAmount":
     "Une entreprise : la formule Team avec un siège Premium, {claudeTeam} par mois, ou {claudeTeamYearly} par mois en paiement annuel. Un fondateur seul : Max, à partir de {claudeMax} par mois.",
   "Service.costServer": "Un serveur",
   "Service.costServerAmount":
-    "Par exemple un {serverName} avec {serverMemory} de mémoire : {server} par mois et des frais d'installation uniques de {serverSetup}, hors TVA.",
+    "Par exemple un {serverName} avec {serverMemory} de mémoire : {server} par mois et des frais d’installation uniques de {serverSetup}, hors TVA.",
   "Service.costSite": "{site} lui-même",
   "Service.costSiteAmount":
-    "Gratuit. C'est un logiciel open source sous licence <agpl>AGPL-3.0</agpl>.",
+    "Gratuit. C’est un logiciel open source sous licence <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
-    "Pourquoi la formule Team pour une entreprise : Anthropic range ses formules Free, Pro et Max dans l'usage individuel, et sa formule Team dans l'usage commercial (<claude-terms>page juridique d'Anthropic</claude-terms>).",
+    "Pourquoi la formule Team pour une entreprise : Anthropic range ses formules Free, Pro et Max dans l’usage individuel, et sa formule Team dans l’usage commercial (<claude-terms>page juridique d’Anthropic</claude-terms>).",
   "Service.costsWhyServer":
-    "Pourquoi cette taille : chaque exécution d'agent peut utiliser jusqu'à {runMemory} de mémoire, donc {serverMemory} laissent de la place pour plusieurs exécutions à la fois. N'importe quel serveur Linux de cette taille environ convient, loué ou chez vous.",
+    "Pourquoi cette taille : chaque exécution d’agent peut utiliser jusqu’à {runMemory} de mémoire, donc {serverMemory} laissent de la place pour plusieurs exécutions à la fois. N’importe quel serveur Linux de cette taille environ convient, loué ou chez vous.",
   "Service.costsSources":
-    "Les prix d'Anthropic et de l'hébergeur sont les leurs, pas les miens. Je les ai lus sur <claude-pricing>claude.com/pricing</claude-pricing> et <server-pricing>hetzner.com</server-pricing> le {checked}, et ils ont pu changer depuis.",
+    "Les prix d’Anthropic et de l’hébergeur sont les leurs, pas les miens. Je les ai lus sur <claude-pricing>claude.com/pricing</claude-pricing> et <server-pricing>hetzner.com</server-pricing> le {checked}, et ils ont pu changer depuis.",
   "Service.costsNothingOnTop":
-    "Je n'ajoute rien par-dessus. Je ne paie, ne revends ni ne fais transiter jamais votre usage de Claude.",
+    "Je n’ajoute rien par-dessus. Je ne paie jamais votre usage de Claude, je ne le revends pas et je ne le fais pas passer par moi.",
   "Service.quoteAfterCall": "Je donne le prix exact après avoir parlé de vos projets.",
   "Service.trustTitle": "Pourquoi faire confiance à une seule personne",
   "Service.trust1":
-    "Personne d'autre ne fait encore tourner ce système ; vous seriez parmi les premiers. Ce que je peux vous montrer, c'est comment il tourne sur mon propre travail.",
+    "Personne d’autre ne fait encore tourner ce système ; vous seriez parmi les premiers. Ce que je peux vous montrer, c’est comment il tourne sur mon propre travail.",
   "Service.trust2":
-    "Du {from} au {to}, {site} a fait {runs} <run>exécutions</run> sur {projects} de mes projets. {done} ont terminé leur tâche, {parked} l'ont <parked-run>passée à une exécution suivante</parked-run>, {blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d'extérieur à l'exécution et {failed} ont échoué. La moitié des pull requests fusionnées a coûté moins de {median} chacune au prix de l'API ; je paie un abonnement à la place.",
+    "Du {from} au {to}, {site} a fait {runs} <run>exécutions</run> sur {projects} de mes projets. {done} ont terminé leur tâche, {parked} l’ont <parked-run>passée à une exécution suivante</parked-run>, {blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d’extérieur à l’exécution et {failed} ont échoué. La moitié des pull requests fusionnées a coûté moins de {median} chacune au prix de l’API ; je paie un abonnement à la place.",
   "Service.trust3":
-    "Mon autre travail, avant {site} et à côté : je suis Expert-Vetted sur Upwork, le top 1 %, avec plus de 80 projets. L'un d'eux est SmartLite, la commande de l'éclairage d'environ 200 lampadaires à Gardens by the Bay, à Singapour.",
-  "Service.yoursTitle": "Et si j'arrête, ou si vous arrêtez",
+    "Mon autre travail, avant {site} et à côté : je suis Expert-Vetted sur Upwork, le top 1 %, avec plus de 80 projets. L’un d’eux est SmartLite, la commande de l’éclairage d’environ 200 lampadaires à Gardens by the Bay, à Singapour.",
+  "Service.yoursTitle": "Et si j’arrête, ou si vous arrêtez",
   "Service.yours1": "Votre code reste dans votre propre GitHub.",
   "Service.yours2": "Le logiciel tourne sur votre serveur sous une licence libre.",
-  "Service.yours3": "Votre connexion Claude ne m'arrive jamais.",
+  "Service.yours3": "Votre connexion Claude ne m’arrive jamais.",
   "Service.yours4": "Vous pouvez arrêter à tout moment et tout garder.",
   "Service.provideTitle": "Ce que vous fournissez",
   "Service.stepsTitle": "Comment ça se passe, étape par étape",
@@ -999,20 +999,20 @@ export default {
   "Service.resultMonth": "Ce que vous recevez chaque mois",
   "Service.limitsTitle": "Ce que je ne promets pas",
   "Service.limitRuns":
-    "Du code fini à chaque exécution. Du {from} au {to}, sur mes projets, {done} exécutions sur {runs} ont terminé leur tâche et {parked} l'ont passée à l'exécution suivante ; les autres m'ont posé une question, ont été bloquées ou ont échoué.",
+    "Du code fini à chaque exécution. Du {from} au {to}, sur mes projets, {done} exécutions sur {runs} ont terminé leur tâche et {parked} l’ont passée à l’exécution suivante ; les autres m’ont posé une question, ont été bloquées ou ont échoué.",
   "Service.limitTerms":
-    "Qu'Anthropic garde ses conditions et ses limites telles qu'elles sont aujourd'hui. Si elles changent, ce que permet votre abonnement peut changer aussi.",
+    "Qu’Anthropic garde ses conditions et ses limites telles qu’elles sont aujourd’hui. Si elles changent, ce que permet votre abonnement peut changer aussi.",
   "Service.limitAgents":
-    "D'autres agents que Claude Code. Aujourd'hui, {site} fait tourner Claude Code uniquement.",
+    "D’autres agents que Claude Code. Aujourd’hui, {site} fait tourner Claude Code uniquement.",
   "Service.questionsTitle": "Questions",
-  "Service.otherTitle": "Ce n'est pas ce qu'il vous faut ?",
+  "Service.otherTitle": "Ce n’est pas ce qu’il vous faut ?",
   "Service.cardSetup": "Installation, {setup} au forfait",
   "Service.cardSetupText":
     "Pour une entreprise qui veut les agents sur son propre serveur et les fait tourner elle-même après le premier mois.",
   "Service.cardManaged": "Infogérance, à partir de {managed} par mois",
   "Service.cardManagedText":
-    "Pour une entreprise qui veut que les agents continuent de tourner sans s'en occuper elle-même.",
-  "Service.cardTeam": "Workflow d'équipe, à partir de {team}",
+    "Pour une entreprise qui veut que les agents continuent de tourner sans s’en occuper elle-même.",
+  "Service.cardTeam": "Workflow d’équipe, à partir de {team}",
   "Service.cardTeamText":
     "Pour une entreprise dont les propres développeurs doivent travailler avec des agents IA en toute sécurité.",
   "Service.cardLink": "Voir ce service",
@@ -1028,66 +1028,66 @@ export default {
   "Service.readHowItWorks": "Comment ça marche",
   "Service.setupTitle": "Des agents Claude Code installés pour votre entreprise : {setup}",
   "Service.setupDescription":
-    "J'installe {site} sur votre serveur avec votre abonnement Claude, je connecte jusqu'à cinq dépôts et je lis la première semaine avec vous. Prix forfaitaire.",
+    "J’installe {site} sur votre serveur avec votre abonnement Claude, je connecte jusqu’à cinq dépôts et je lis la première semaine avec vous. Prix forfaitaire.",
   "Service.setupCrumb": "Installation",
   "Service.setupHeading":
-    "J'installe des agents de code IA sur votre serveur, pour {setup} au forfait",
+    "J’installe des agents de code IA sur votre serveur, pour {setup} au forfait",
   "Service.setupLead":
-    "J'installe {site} sur votre propre <server>serveur</server> et je le connecte à votre <claude-subscription>abonnement Claude</claude-subscription> et à cinq de vos <repository>dépôts</repository> de code au plus. Ensuite, des <agent>agents</agent> IA traitent votre liste de tâches seuls, et chaque changement est vérifié avant d'entrer. Le prix est de {setup}, au forfait. Après cela, vous ne payez qu'Anthropic pour Claude et votre hébergeur pour le serveur, et le logiciel reste à vous, gratuit.",
+    "J’installe {site} sur votre propre <server>serveur</server> et je le connecte à votre <claude-subscription>abonnement Claude</claude-subscription> et à cinq de vos <repository>dépôts</repository> de code au plus. Ensuite, des <agent>agents</agent> IA traitent votre liste de tâches seuls, et chaque changement est vérifié avant d’entrer. Le prix est de {setup}, au forfait. Après cela, vous ne payez qu’Anthropic pour Claude et votre hébergeur pour le serveur, et le logiciel reste à vous, gratuit.",
   "Service.setupProof":
-    "J'utilise {site} sur mon propre travail : du {from} au {to}, il a fait {runs} exécutions sur {projects} de mes projets.",
+    "J’utilise {site} sur mon propre travail : du {from} au {to}, il a fait {runs} exécutions sur {projects} de mes projets.",
   "Service.setupFeeMe": "{setup} une fois",
   "Service.setupAction": "Demander une installation",
   "Service.setupBandTitle": "Vous voulez {site} installé sur votre serveur ?",
   "Service.setupBandText":
-    "Dites-moi ce que vous construisez et à quels dépôts vous pensez. Je vous réponds avec ce qu'il faut préparer et une date.",
+    "Dites-moi ce que vous construisez et à quels dépôts vous pensez. Je vous réponds avec ce qu’il faut préparer et une date.",
   "Service.setupShort1": "{setup}, payé une fois.",
   "Service.setupShort2":
-    "Je l'installe, je connecte jusqu'à cinq dépôts et je fixe les règles que suivent les agents.",
+    "Je l’installe, je connecte jusqu’à cinq dépôts et je fixe les règles que suivent les agents.",
   "Service.setupShort3":
     "Nous lisons ensemble la première semaine de travail des agents. Ensuite, je réponds à vos e-mails pendant 30 jours.",
   "Service.setupShort4": "Votre connexion Claude reste sur votre serveur. Je ne la vois jamais.",
-  "Service.setupCost": "L'installation",
+  "Service.setupCost": "L’installation",
   "Service.setupCostAmount": "{setup}, une fois",
   "Service.setupFirstMonth":
-    "<strong>Votre premier mois</strong>, pour une entreprise : {setup} pour moi, {claudeTeam} pour Anthropic, et {server} plus les {serverSetup} de frais d'installation pour l'hébergeur.",
+    "<strong>Votre premier mois</strong>, pour une entreprise : {setup} pour moi, {claudeTeam} pour Anthropic, et {server} plus les {serverSetup} de frais d’installation pour l’hébergeur.",
   "Service.setupEachMonth":
-    "<strong>Chaque mois ensuite</strong> : {claudeTeam} pour Anthropic et {server} pour l'hébergeur. Rien pour moi.",
+    "<strong>Chaque mois ensuite</strong> : {claudeTeam} pour Anthropic et {server} pour l’hébergeur. Rien pour moi.",
   "Service.setupProvide1":
     "Un serveur : un ordinateur qui reste allumé et connecté, chez vous ou loué. La taille est dans le tableau ci-dessus.",
   "Service.setupProvide2":
     "Un abonnement Claude chez Anthropic, auquel vous vous connectez vous-même.",
   "Service.setupProvide3":
-    "Un compte GitHub avec les dépôts, cinq au plus, et les tâches rédigées sous forme d'<github-issue>issues GitHub</github-issue>.",
+    "Un compte GitHub avec les dépôts, cinq au plus, et les tâches rédigées sous forme d’<github-issue>issues GitHub</github-issue>.",
   "Service.setupProvide4":
     "Des vérifications automatiques (<ci>CI</ci>) qui remontent à GitHub, si vous voulez que les changements entrent tout seuls.",
-  "Service.setupProvide5": "Un accès au serveur pour moi pendant l'installation.",
+  "Service.setupProvide5": "Un accès au serveur pour moi pendant l’installation.",
   "Service.setupStep1Title": "Un premier appel",
   "Service.setupStep1Text":
-    "Vous me dites ce que vous construisez et sur quels dépôts les agents doivent travailler. Je vous dis ce qu'il faut préparer.",
-  "Service.setupStep2Title": "L'installation",
+    "Vous me dites ce que vous construisez et sur quels dépôts les agents doivent travailler. Je vous dis ce qu’il faut préparer.",
+  "Service.setupStep2Title": "L’installation",
   "Service.setupStep2Text":
-    "J'installe {site} sur votre serveur. Vous vous connectez à Claude vous-même, donc votre connexion ne passe jamais par moi. Je connecte jusqu'à cinq dépôts.",
+    "J’installe {site} sur votre serveur. Vous vous connectez à Claude vous-même, donc votre connexion ne passe jamais par moi. Je connecte jusqu’à cinq dépôts.",
   "Service.setupStep3Title": "Règles et plafonds",
   "Service.setupStep3Text":
-    "Je mets en place les labels qui disent aux agents sur quoi travailler et dans quel ordre. Je fixe aussi le <daily-limit>plafond quotidien</daily-limit> en dollars et les règles d'après lesquelles l'<reviewer-agent>agent relecteur</reviewer-agent> vérifie chaque changement.",
+    "Je mets en place les labels qui disent aux agents sur quoi travailler et dans quel ordre. Je fixe aussi le <daily-limit>plafond quotidien</daily-limit> en dollars et les règles d’après lesquelles l’<reviewer-agent>agent relecteur</reviewer-agent> vérifie chaque changement.",
   "Service.setupStep4Title": "La première semaine",
   "Service.setupStep4Text":
-    "Les agents commencent par une petite série de tâches. Nous lisons ensemble ce qu'ils ont fait, et j'ajuste les règles là où ils se sont trompés.",
+    "Les agents commencent par une petite série de tâches. Nous lisons ensemble ce qu’ils ont fait, et j’ajuste les règles là où ils se sont trompés.",
   "Service.setupStep5Title": "Les 30 jours suivants",
-  "Service.setupStep5Text": "Vous m'envoyez par e-mail toute question sur {site}, et j'y réponds.",
+  "Service.setupStep5Text": "Vous m’envoyez par e-mail toute question sur {site}, et j’y réponds.",
   "Service.setupResult1":
-    "{site} qui tourne sur votre serveur, avec jusqu'à cinq dépôts connectés.",
+    "{site} qui tourne sur votre serveur, avec jusqu’à cinq dépôts connectés.",
   "Service.setupResult2":
     "Des labels, des plafonds quotidiens et des règles de relecture écrits pour votre code.",
   "Service.setupResult3": "Une première semaine de vrai travail, lue ensemble.",
   "Service.setupResult4": "30 jours de réponses par e-mail.",
   "Service.setupResult5":
-    "Un tableau de bord où vous voyez chaque exécution, ce qu'elle a coûté et ce qui attend votre décision.",
+    "Un tableau de bord où vous voyez chaque exécution, ce qu’elle a coûté et ce qui attend votre décision.",
   "Service.setupLimit1":
     "Un nombre fixe de tâches terminées. Cela dépend de votre code, de la clarté de vos tâches et de votre abonnement Claude.",
   "Service.setupLimit2":
-    "Un travail sans erreur. L'agent relecteur attrape beaucoup de problèmes, mais pas tous, et les agents peuvent encore se tromper.",
+    "Un travail sans erreur. L’agent relecteur attrape beaucoup de problèmes, mais pas tous, et les agents peuvent encore se tromper.",
   "Service.setupLimit3":
     "Un délai de réponse garanti après les 30 jours. Je suis une seule personne.",
   "Service.setupQ1": "Voyez-vous ou gardez-vous ma connexion Claude ?",
@@ -1095,23 +1095,23 @@ export default {
     "Non. Les agents tournent sur votre serveur avec votre propre connexion Claude, que vous saisissez vous-même. Je ne la vois, ne la stocke ni ne la fais transiter jamais.",
   "Service.setupQ2": "Va-t-il modifier mon code sans me demander ?",
   "Service.setupA2":
-    "Seulement si vous l'activez pour un dépôt. Un changement n'entre alors qu'après avoir été validé par un agent relecteur distinct et par vos vérifications automatiques. Quand un agent a besoin d'une décision que vous seul pouvez prendre, il arrête cette tâche et vous la pose sous « Vous attend ».",
+    "Seulement si vous l’activez pour un dépôt. Un changement n’entre alors qu’après avoir été validé par un agent relecteur distinct et par vos vérifications automatiques. Quand un agent a besoin d’une décision que vous seul pouvez prendre, il arrête cette tâche et vous la pose sous « Vous attend ».",
   "Service.setupQ3": "Les agents peuvent-ils faire grimper la facture ?",
   "Service.setupA3":
-    "Vous fixez un plafond quotidien en dollars. Une fois atteint, aucune nouvelle exécution ne démarre ce jour-là. Une exécution déjà lancée va jusqu'au bout, et aucune ne dure plus de 3 heures.",
+    "Vous fixez un plafond quotidien en dollars. Une fois atteint, aucune nouvelle exécution ne démarre ce jour-là. Une exécution déjà lancée va jusqu’au bout, et aucune ne dure plus de 3 heures.",
   "Service.setupQ4": "Que se passe-t-il après les 30 jours ?",
   "Service.setupA4":
-    "{site} continue de tourner sur votre serveur. Il est à vous et reste gratuit. Si vous préférez que je continue à le faire tourner pour vous, c'est l'<managed>infogérance</managed>.",
+    "{site} continue de tourner sur votre serveur. Il est à vous et reste gratuit. Si vous préférez que je continue à le faire tourner pour vous, c’est l’<managed>infogérance</managed>.",
   "Service.setupOffer": "Installation sur votre serveur",
   "Service.pilotOffer": "Installation pilote, pour les cinq premiers clients",
   "Service.pilotLead": "Les cinq premiers clients paient {pilot}.",
   "Service.pilotHint": "{pilot} pour les cinq premiers clients",
   "Service.pilotBadge": "Prix pilote",
   "Service.pilotText":
-    "{pilot} au lieu de {setup} pour les cinq premiers clients. Pourquoi moins cher : vous l'avez avant qu'il soit peaufiné et vous me dites ce qui a cassé. Après cinq clients, c'est {setup}.",
+    "{pilot} au lieu de {setup} pour les cinq premiers clients. Pourquoi moins cher : vous l’avez avant qu’il soit peaufiné et vous me dites ce qui a cassé. Après cinq clients, c’est {setup}.",
   "Service.pilotQuestion": "Pourquoi est-ce moins cher pour les cinq premiers ?",
   "Service.pilotAnswer":
-    "Parce que ces clients m'aident à trouver ce qui casse sur des serveurs qui ne sont pas les miens. En échange, ils acceptent quelques angles encore rugueux. Après cinq clients, le prix est de {setup}.",
+    "Parce que ces clients m’aident à trouver ce qui casse sur des serveurs qui ne sont pas les miens. En échange, ils acceptent quelques angles encore rugueux. Après cinq clients, le prix est de {setup}.",
   "Service.managedTitle":
     "Des agents de code IA que je fais tourner pour vous : à partir de {managed} par mois",
   "Service.managedDescription":
@@ -1122,7 +1122,7 @@ export default {
   "Service.managedLead":
     "Je fais tourner {site} sur votre <server>serveur</server> et je réponds aux questions que posent vos <agent>agents</agent> IA. Chaque semaine, je lis ce qui a changé dans votre code et je vous dis, en mots simples, ce qui a été fait et ce qui attend votre décision. Cela coûte à partir de {managed} par mois, résiliable chaque mois. Vous payez aussi Anthropic pour votre <claude-subscription>abonnement Claude</claude-subscription> et votre hébergeur pour le serveur.",
   "Service.managedFeeMe": "À partir de {managed} par mois",
-  "Service.managedAction": "Se renseigner sur l'infogérance",
+  "Service.managedAction": "Se renseigner sur l’infogérance",
   "Service.managedBandTitle": "Vous voulez que je le fasse tourner pour vous ?",
   "Service.managedBandText":
     "Parlez-moi de vos projets et de ce que vous voulez voir fait chaque semaine. Je vous réponds avec un prix et une date de début.",
@@ -1136,15 +1136,15 @@ export default {
   "Service.managedCost": "Le faire tourner pour vous",
   "Service.managedCostAmount": "À partir de {managed} par mois",
   "Service.managedEachMonth":
-    "<strong>Chaque mois</strong>, pour une entreprise : à partir de {managed} pour moi, {claudeTeam} pour Anthropic et {server} pour l'hébergeur. Les frais d'installation uniques de {serverSetup} de l'hébergeur tombent le premier mois.",
+    "<strong>Chaque mois</strong>, pour une entreprise : à partir de {managed} pour moi, {claudeTeam} pour Anthropic et {server} pour l’hébergeur. Les frais d’installation uniques de {serverSetup} de l’hébergeur tombent le premier mois.",
   "Service.managedYours": "Résiliable chaque mois ; tout continue de tourner.",
   "Service.managedProvide1":
     "Un serveur et un abonnement Claude à votre nom, auquel vous vous connectez vous-même.",
   "Service.managedProvide2": "Vos <repository>dépôts</repository> GitHub, et un accès pour moi.",
-  "Service.managedProvide3": "Quelqu'un qui répond aux décisions qui vous reviennent.",
+  "Service.managedProvide3": "Quelqu’un qui répond aux décisions qui vous reviennent.",
   "Service.managedStep1Title": "Chaque jour",
   "Service.managedStep1Text":
-    "Je vérifie que les exécutions tournent et je répare ce qui les bloque. Quand un agent arrête une tâche parce qu'il a besoin d'une décision, j'y réponds si la décision me revient, ou je vous la transmets si elle vous revient.",
+    "Je vérifie que les exécutions tournent et je répare ce qui les bloque. Quand un agent arrête une tâche parce qu’il a besoin d’une décision, j’y réponds si la décision me revient, ou je vous la transmets si elle vous revient.",
   "Service.managedStep2Title": "Chaque matin",
   "Service.managedStep2Text": "{site} écrit un court résumé du travail de la nuit, et je le lis.",
   "Service.managedStep3Title": "Chaque semaine",
@@ -1152,7 +1152,7 @@ export default {
     "Je lis ce qui est entré dans votre code et je vous envoie un rapport en mots simples : ce qui a été fait, ce que cela a coûté et ce qui attend votre décision.",
   "Service.managedStep4Title": "Quand vous voulez quelque chose de nouveau",
   "Service.managedStep4Text":
-    "Vous l'écrivez sous forme de tâche, ou vous me le dites et je l'écris. Les agents la prennent dans l'ordre fixé par vos labels.",
+    "Vous l’écrivez sous forme de tâche, ou vous me le dites et je l’écris. Les agents la prennent dans l’ordre fixé par vos labels.",
   "Service.managedResult1": "{site} qui continue de tourner sur votre serveur.",
   "Service.managedResult2": "Les questions des agents traitées, pour que leur travail avance.",
   "Service.managedResult3": "Un rapport hebdomadaire lisible sans bagage technique.",
@@ -1160,16 +1160,16 @@ export default {
   "Service.managedLimit1":
     "Une quantité fixe de travail fait chaque mois. Cela dépend de vos tâches, de votre code et de votre abonnement Claude.",
   "Service.managedLimit2":
-    "Un travail sans erreur. Un <reviewer-agent>agent relecteur</reviewer-agent> vérifie chaque changement, mais il n'attrape pas tout.",
+    "Un travail sans erreur. Un <reviewer-agent>agent relecteur</reviewer-agent> vérifie chaque changement, mais il n’attrape pas tout.",
   "Service.managedQ1": "Comment résilier ?",
   "Service.managedA1":
     "Dites-le-moi par e-mail. {site} continue de tourner sur votre serveur, et vous pouvez le faire tourner vous-même gratuitement.",
-  "Service.managedQ2": "Faut-il d'abord l'installation ?",
+  "Service.managedQ2": "Faut-il d’abord l’installation ?",
   "Service.managedA2":
-    "Nous en convenons lors du premier appel ; l'installation est chiffrée avec le prix mensuel.",
+    "Nous en convenons lors du premier appel ; l’installation est chiffrée avec le prix mensuel.",
   "Service.managedQ3": "Où le travail atterrit-il ?",
   "Service.managedA3":
-    "Dans vos propres dépôts GitHub. Chaque changement y entre, et rien n'est gardé de mon côté.",
+    "Dans vos propres dépôts GitHub. Chaque changement y entre, et rien n’est gardé de mon côté.",
   "Service.managedQ4": "Voyez-vous ma connexion Claude ?",
   "Service.managedA4":
     "Non. Les agents tournent sur votre serveur avec votre propre connexion. Je ne la vois, ne la stocke ni ne la fais transiter jamais.",
@@ -1179,10 +1179,10 @@ export default {
     "Un workflow de code IA pour votre équipe de développeurs, à partir de {team}",
   "Service.teamDescription":
     "Règles, revue de code, CI et formation, pour que vos développeurs livrent avec des agents IA en toute sécurité. Ça commence par un appel gratuit.",
-  "Service.teamCrumb": "Workflow d'équipe",
+  "Service.teamCrumb": "Workflow d’équipe",
   "Service.teamHeading": "Un workflow de code IA pour vos développeurs, à partir de {team}",
   "Service.teamLead":
-    "Si vous avez vos propres développeurs, je mets en place la façon dont votre équipe travaille avec des <agent>agents</agent> IA : les règles écrites que suivent les agents, la <code-review>revue</code-review> que passe chaque changement, les vérifications automatiques et la formation de vos équipes. Ça commence par un appel gratuit. Le prix, à partir de {team}, est fixé après l'appel, une fois que je connais votre équipe et votre code.",
+    "Si vous avez vos propres développeurs, je mets en place la façon dont votre équipe travaille avec des <agent>agents</agent> IA : les règles écrites que suivent les agents, la <code-review>revue</code-review> que passe chaque changement, les vérifications automatiques et la formation de vos équipes. Ça commence par un appel gratuit. Le prix, à partir de {team}, est fixé après l’appel, une fois que je connais votre équipe et votre code.",
   "Service.teamFeeMe": "À partir de {team}, après un appel gratuit",
   "Service.teamFeeClaude":
     "Des abonnements Claude, {claudeTeam} par siège et par mois avec la formule Team",
@@ -1191,7 +1191,7 @@ export default {
   "Service.teamAction": "Demander un appel gratuit",
   "Service.teamBandTitle": "Vous voulez que votre équipe travaille ainsi ?",
   "Service.teamBandText":
-    "Dites-moi combien de développeurs vous avez et ce qu'ils construisent. Je vous réponds avec des créneaux pour un appel gratuit.",
+    "Dites-moi combien de développeurs vous avez et ce qu’ils construisent. Je vous réponds avec des créneaux pour un appel gratuit.",
   "Service.teamShort1": "À partir de {team}, chiffré après un appel gratuit.",
   "Service.teamShort2": "Pour les équipes qui ont leurs propres développeurs.",
   "Service.teamShort3":
@@ -1211,13 +1211,13 @@ export default {
     "Des abonnements Claude chez Anthropic pour les personnes qui utilisent les agents.",
   "Service.teamStep1Title": "Un appel gratuit",
   "Service.teamStep1Text":
-    "Vous me dites comment votre équipe fait du logiciel aujourd'hui. Je vous dis si cela convient et ce que cela coûterait.",
+    "Vous me dites comment votre équipe fait du logiciel aujourd’hui. Je vous dis si cela convient et ce que cela coûterait.",
   "Service.teamStep2Title": "Un devis écrit",
   "Service.teamStep2Text":
     "Il nomme le résultat, ce que couvre le prix, les dates, et ce qui se passe si du travail en plus apparaît.",
   "Service.teamStep3Title": "La mise en place",
   "Service.teamStep3Text":
-    "J'écris les règles que suivent vos agents et je mets en place la revue et les vérifications automatiques sur vos <repository>dépôts</repository>.",
+    "J’écris les règles que suivent vos agents et je mets en place la revue et les vérifications automatiques sur vos <repository>dépôts</repository>.",
   "Service.teamStep4Title": "La formation",
   "Service.teamStep4Text":
     "Je forme vos développeurs à rédiger des tâches, à lire le travail des agents et à modifier les règles.",
@@ -1225,25 +1225,25 @@ export default {
   "Service.teamStep5Text": "Votre équipe fait tourner le workflow sans moi.",
   "Service.teamResult1":
     "Des règles écrites que suivent vos agents, gardées dans vos propres dépôts.",
-  "Service.teamResult2": "Une revue que chaque changement passe avant d'entrer.",
+  "Service.teamResult2": "Une revue que chaque changement passe avant d’entrer.",
   "Service.teamResult3": "Des vérifications automatiques qui remontent à GitHub.",
   "Service.teamResult4": "Une équipe qui sait le faire tourner.",
   "Service.teamLimit1":
-    "Un gain de vitesse ou d'effectif chiffré d'avance. Le devis écrit nomme le résultat à la place.",
+    "Un gain de vitesse ou d’effectif chiffré d’avance. Le devis écrit nomme le résultat à la place.",
   "Service.teamLimit2":
-    "Un travail des agents sans erreur. Chaque changement passe la revue et les vérifications automatiques avant d'entrer.",
-  "Service.teamQ1": "Que se passe-t-il pendant l'appel gratuit ?",
+    "Un travail des agents sans erreur. Chaque changement passe la revue et les vérifications automatiques avant d’entrer.",
+  "Service.teamQ1": "Que se passe-t-il pendant l’appel gratuit ?",
   "Service.teamA1":
     "Vous décrivez votre équipe et votre code, et je vous dis si cela convient et ce que cela coûte à peu près. Vous ne devez rien ensuite.",
   "Service.teamQ2": "De quoi dépend le « à partir de {team} » ?",
   "Service.teamQ3": "Faut-il utiliser {site} ?",
   "Service.teamA3":
-    "Non. Les règles, la revue et les vérifications fonctionnent avec Claude Code seul ; {site} est le moteur que j'utilise quand vous voulez que les agents tournent sans surveillance.",
+    "Non. Les règles, la revue et les vérifications fonctionnent avec Claude Code seul ; {site} est le moteur que j’utilise quand vous voulez que les agents tournent sans surveillance.",
   "Service.teamQ4": "Avec quels agents IA cela fonctionne-t-il ?",
-  "Service.teamA4": "Claude Code, aujourd'hui.",
+  "Service.teamA4": "Claude Code, aujourd’hui.",
   "Service.teamQ5": "À qui appartiennent les règles après votre départ ?",
   "Service.teamA5": "Elles sont écrites dans vos dépôts, et votre équipe les garde et les modifie.",
-  "Service.teamOffer": "Workflow IA d'équipe",
+  "Service.teamOffer": "Workflow IA d’équipe",
   // Home page for business readers
   "Home.title": "Des agents IA codent pour vous, je les pilote | {site}",
   "Home.description":
@@ -1271,7 +1271,7 @@ export default {
     "Chaque semaine, vous recevez un résumé simple de ce qui a changé. Tout ce qui demande une décision humaine s’arrête et l’attend.",
   "Home.shotCaption": "Le tableau de bord où chaque tâche se suit en direct.",
   "Home.shotAlt":
-    "La page « Now » du tableau de bord {site} : deux tâches en cours, chacune avec ce qu'elle fait, deux questions qui attendent votre réponse, et les dépenses du jour face à la limite quotidienne.",
+    "La page « Now » du tableau de bord {site} : deux tâches en cours, chacune avec ce qu’elle fait, deux questions qui attendent votre réponse, et les dépenses du jour face à la limite quotidienne.",
   "Home.safeTitle": "Ce qui le rend sûr",
   "Home.safe1Title": "Il s’arrête et demande.",
   "Home.safe1Text":

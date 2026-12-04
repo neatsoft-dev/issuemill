@@ -59,6 +59,17 @@ Deno.test(`i18n: every English key is named somewhere in the code`, async () => 
   expect(unused).toEqual([])
 })
 
+Deno.test(`i18n site: avoids the terms TRANSLATING.md rules out`, async () => {
+  // ja: no あなた (Voice); zh-CN: an agent is 智能体, never 代理; fr: the apostrophe is ’, never '.
+  const forbidden: Record<string, RegExp> = { ja: /あなた/, "zh-CN": /代理/, fr: /'/ }
+  const { languages } = await readCatalogs(new URL(`site/`, import.meta.url))
+  const found = Object.entries(forbidden).flatMap(([language, pattern]) =>
+    Object.entries(languages[language]).filter(([, text]) => pattern.test(JSON.stringify(text)))
+      .map(([key]) => `site/${language}.ts ${key} has ${pattern.source}`)
+  )
+  expect(found).toEqual([])
+})
+
 Deno.test(`i18n: a catalog that does not load, or exports no catalog, is named, with the fix`, async () => {
   const module = (code: string) => `data:application/typescript,${encodeURIComponent(code)}`
   expect(

@@ -968,7 +968,7 @@ export default {
   "Service.costsSources":
     "Os preços da Anthropic e da hospedagem são deles, não meus. Eu os li em <claude-pricing>claude.com/pricing</claude-pricing> e <server-pricing>hetzner.com</server-pricing> em {checked}, e eles podem ter mudado desde então.",
   "Service.costsNothingOnTop":
-    "Não cobro nada além disso. Nunca pago, revendo ou faço passar por mim o seu uso do Claude.",
+    "Não acrescento nada a esses valores. Nunca pago, revendo ou faço passar por mim o seu uso do Claude.",
   "Service.quoteAfterCall": "Passo o preço exato depois de conversarmos sobre seus projetos.",
   "Service.trustTitle": "Por que confiar em uma pessoa só",
   "Service.trust1":

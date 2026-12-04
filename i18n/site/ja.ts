@@ -21,7 +21,7 @@ export default {
   "ErrorPage.retry": "もう一度試す",
   "TeamHandoff.title": "チームでもこの働き方を取り入れませんか？",
   "TeamHandoff.text":
-    "Antonです。私は毎日この方法で仕事をしています。AIエージェントは明文化されたルールに従い、レビュアーがマージ前にすべての変更を確認し、費用はあなたが決めた予算内に収まります。同じワークフローを、あなたのチームのリポジトリに導入します。",
+    "Antonです。私は毎日この方法で仕事をしています。AIエージェントは明文化されたルールに従い、レビュアーがマージ前にすべての変更を確認し、費用はお客様が決めた予算内に収まります。同じワークフローを、お客様のチームのリポジトリに導入します。",
   "TeamHandoff.cta": "チームについて相談する",
   "Blog.allPosts": "すべての記事",
   "Blog.allTopics": "すべてのトピック",
@@ -66,7 +66,7 @@ export default {
   "NewsletterPage.lead":
     "リリースした機能、壊れたもの、開発で学んだことを、私自身が書いてお届けします。それ以外のメールは送りません。",
   "NewsletterPage.promiseConfirm":
-    "最初にリンクで確認するので、他人が勝手にあなたを登録することはできません。",
+    "最初にリンクで確認するので、他人が勝手にお客様を登録することはできません。",
   "NewsletterPage.promisePrivate":
     "メールアドレスはこのニュースレターにのみ使い、ほかの用途には使いません。",
   "NewsletterPage.promiseUnsubscribe":
@@ -293,7 +293,7 @@ export default {
   "InnerPage.onThisPage": "このページの内容",
   "InnerPage.transcript": "文字起こしを読む",
   "InnerPage.readNext": "次に読む",
-  "InnerPage.contactTitle": "あなたのプロジェクトでも動かしませんか？",
+  "InnerPage.contactTitle": "お客様のプロジェクトでも動かしませんか？",
   "InnerPage.contactText":
     "何を作っていて、何を任せたいかを教えてください。メッセージはすべて私自身が読み、返信します。",
   "InnerPage.contactAction": "メッセージを送る",
@@ -310,7 +310,7 @@ export default {
     "AI モデルで動くプログラムです。タスクを読み、コードを変更し、自分の作業を確認します。人が手順を一つずつ入力する必要はありません。",
   "Glossary.runName": "実行",
   "Glossary.runText":
-    "エージェントが1つのタスクに取り組む1回のセッションです。最後まで終わるか、あなたの判断が必要になるまで続きます。",
+    "エージェントが1つのタスクに取り組む1回のセッションです。最後まで終わるか、お客様の判断が必要になるまで続きます。",
   "Glossary.parkedName": "中断した実行",
   "Glossary.parkedText":
     "タスクが終わる前に止まり、次の実行のためにメモを残した実行です。多くの場合、そのプルリクエストが自動チェックの通過を待っています。次の実行はそのメモからタスクを引き継ぎます。",
@@ -337,7 +337,7 @@ export default {
   "Glossary.costsTitle": "費用と上限",
   "Glossary.subscriptionName": "Claude のサブスクリプション",
   "Glossary.subscriptionText":
-    "Claude を使うために Anthropic から購入する月額プランです。エージェントはあなたのサブスクリプションで、その利用上限の範囲内で動きます。",
+    "Claude を使うために Anthropic から購入する月額プランです。エージェントはお客様のサブスクリプションで、その利用上限の範囲内で動きます。",
   "Glossary.dailyLimitName": "1日の上限額",
   "Glossary.dailyLimitText":
     "エージェントが1日に使ってよい金額の上限（ドル）です。上限に達すると、その日は新しい実行が始まりません。すでに動いている実行は最後まで走ります。",
@@ -365,7 +365,7 @@ export default {
   "About.short2": "{site} は自分のプロジェクトを回すために作り、今もそこで動いています。",
   "About.short3":
     "ソフトウェアは無料です。私のセットアップと運用のサービスが費用をまかなっています。",
-  "About.short4": "私がやめても、あなたのコピーはあなたのサーバーで動き続けます。",
+  "About.short4": "私がやめても、お客様のコピーはお客様のサーバーで動き続けます。",
   "About.whoTitle": "私について",
   "About.who1":
     "2013 年からフリーランスの開発者として働いています。創業者のためにソフトウェアを計画し、作り、運用します。プロジェクトに必要なら、チームも率います。",
@@ -383,12 +383,12 @@ export default {
   "About.why3": "まだ粗いところもあり、壊れたところは見つけしだい直しています。",
   "About.paidTitle": "費用はどうまかなっているか",
   "About.paid1":
-    "{site} は <agpl>AGPL-3.0 ライセンス</agpl>の無料ソフトウェアです。あなた自身の<server>サーバー</server>で、あなた自身の <subscription>Claude のサブスクリプション</subscription>を使って動かします。ホスティング版は販売していません。",
+    "{site} は <agpl>AGPL-3.0 ライセンス</agpl>の無料ソフトウェアです。ご自身の<server>サーバー</server>で、ご自身の <subscription>Claude のサブスクリプション</subscription>を使って動かします。ホスティング版は販売していません。",
   "About.paid2":
     "私の収入は、チームのためにセットアップすることと、代わりに運用することから得ています。どちらにも料金を載せたページがあります。<setup>セットアップ</setup>と<managed>運用</managed>です。",
   "About.stopTitle": "私がやめたらどうなるか",
   "About.stop1":
-    "あなたのコピーは動き続けます。あなたのサーバーで動いていて、必要なものは何も私のサーバーで動いていません。",
+    "お客様のコピーは動き続けます。お客様のサーバーで動いていて、必要なものは何も私のサーバーで動いていません。",
   "About.stop2":
     "ライセンスにより、そのまま持ち続け、変更し、ほかの人に渡すことができます。ですから、どんな開発者でも引き継げます。",
   "About.reachTitle": "連絡方法",
@@ -398,23 +398,23 @@ export default {
   "About.readSecurity": "エージェントの実行が触れられるもの、触れられないもの",
   "Security.title": "{site} のセキュリティ：エージェントの実行が触れられるもの",
   "Security.description":
-    "実行はあなたのサーバー上で、あなた自身の Claude のログインで動きます。期限、メモリとプロセス数の上限、1日の上限額、レビュー担当、グリーンの CI が、それぞれの実行を制限します。",
+    "実行はお客様のサーバー上で、ご自身の Claude のログインで動きます。期限、メモリとプロセス数の上限、1日の上限額、レビュー担当、グリーンの CI が、それぞれの実行を制限します。",
   "Security.crumb": "セキュリティ",
   "Security.heading": "エージェントの実行が触れられるもの、触れられないもの",
   "Security.lead":
-    "どの<run>実行</run>も、あなた自身の<server>サーバー</server>上で、あなた自身の Claude のログインで行われます。実行はそのサーバーのユーザーができることなら何でもできます。そのため {site} は外側から制限をかけます。期限、メモリとプロセス数の上限、1日の上限額、そして何かが取り込まれる前の別のレビュー担当です。",
-  "Security.short1": "実行はあなたのサーバーで行われます。私のサーバーでは何も動きません。",
+    "どの<run>実行</run>も、ご自身の<server>サーバー</server>上で、ご自身の Claude のログインで行われます。実行はそのサーバーのユーザーができることなら何でもできます。そのため {site} は外側から制限をかけます。期限、メモリとプロセス数の上限、1日の上限額、そして何かが取り込まれる前の別のレビュー担当です。",
+  "Security.short1": "実行はお客様のサーバーで行われます。私のサーバーでは何も動きません。",
   "Security.short2":
-    "実行はサンドボックス化されていません。そのサーバー上のあなたのファイルを読んで変更でき、インターネットにアクセスでき、サーバーの GitHub ログインを使えます。",
+    "実行はサンドボックス化されていません。そのサーバー上のお客様のファイルを読んで変更でき、インターネットにアクセスでき、サーバーの GitHub ログインを使えます。",
   "Security.short3": "各実行は期限が来ると止まります。",
   "Security.short4":
     "ドル建ての1日の上限額で新しい実行が止まります。パネルから新しい実行を一時停止することもできます。",
   "Security.short5": "セキュリティホールは公開の場ではなく、必ず私に非公開で報告してください。",
   "Security.whereTitle": "何がどこで動くか",
   "Security.whereText1":
-    "{site} と、それが起動するすべての<agent>エージェント</agent>は、私のサーバーではなく、あなたのサーバーで動きます。",
+    "{site} と、それが起動するすべての<agent>エージェント</agent>は、私のサーバーではなく、お客様のサーバーで動きます。",
   "Security.whereText2":
-    "エージェントは Anthropic 自身のツールである Claude Code で、あなたがそのサーバーにインストールしたものです。作業中は、Claude Code がいつもそうするように、あなたのコードを Anthropic に送ります。",
+    "エージェントは Anthropic 自身のツールである Claude Code で、お客様がそのサーバーにインストールしたものです。作業中は、Claude Code がいつもそうするように、お客様のコードを Anthropic に送ります。",
   "Security.touchTitle": "実行が触れられるもの、触れられないもの",
   "Security.touchText":
     "各 <issue>GitHub の Issue</issue> は、専用の<repository>リポジトリ</repository>のコピーで作業されます。1つの Issue に同時に取り組む実行は1つだけです。このコピーは作業用フォルダであって、壁ではありません。",
@@ -436,12 +436,12 @@ export default {
     "ですから、{site} は、エージェントに触れられても構わないものだけを置いたサーバーとユーザーで動かしてください。",
   "Security.loginsTitle": "誰のサブスクリプションとログインを使うか",
   "Security.loginsText1":
-    "あなたのものです。各実行は、そのプロジェクトにあなたが選んだ <subscription>Claude のサブスクリプション</subscription>でサインインし、そのコストはそのサブスクリプションに計上されます。{site} は API キーを受け付けず、実行が別のアカウントに切り替わることもありません。",
+    "お客様のものです。各実行は、そのプロジェクトにお客様が選んだ <subscription>Claude のサブスクリプション</subscription>でサインインし、そのコストはそのサブスクリプションに計上されます。{site} は API キーを受け付けず、実行が別のアカウントに切り替わることもありません。",
   "Security.loginsText2":
-    "Claude のログインはあなたのサーバー上のファイルで、実行の開始時に Claude Code にだけ渡されます。{site} のコマンドライン、ログ、ページ、データベースの行のどれにも含まれません。GitHub での作業は、あなたがサーバーに与えた GitHub ログインで行われます。",
+    "Claude のログインはお客様のサーバー上のファイルで、実行の開始時に Claude Code にだけ渡されます。{site} のコマンドライン、ログ、ページ、データベースの行のどれにも含まれません。GitHub での作業は、お客様がサーバーに与えた GitHub ログインで行われます。",
   "Security.termsTitle": "Anthropic の規約に書かれていること",
   "Security.termsText1":
-    "Anthropic の Claude Code の法務ページには、その規則は次のことを妨げないと書かれています：<quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>。{site} がしているのはまさにこれで、あなたがインストールした Claude Code を、あなた自身のログインで起動します。",
+    "Anthropic の Claude Code の法務ページには、その規則は次のことを妨げないと書かれています：<quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>。{site} がしているのはまさにこれで、お客様がインストールした Claude Code を、ご自身のログインで起動します。",
   "Security.termsText2":
     "同じページには、Pro、Max、Ultra プランの使用量の上限は、通常の個人利用を前提にしていると書かれています。Anthropic の消費者向け規約は、API キーを使う場合か Anthropic が許可した場合を除き、ボットやスクリプトによるアクセスを禁じています。Team、Enterprise、API の利用は商用規約の対象です。",
   "Security.termsText3":
@@ -456,32 +456,32 @@ export default {
   "Security.stopLimit":
     "<b>1日の上限額。</b>各 Claude アカウントには、ドル建ての<limit>1日の上限額</limit>があります。上限額に達すると、翌日までそのアカウントで新しい実行は始まりません。すでに動いている実行は最後まで続きます。新しいアカウントは $0 から始まるので、上限額を設定するまで何も実行されません。",
   "Security.stopPause":
-    "<b>一時停止。</b>「上限」ページで、新しい実行を、選んだ時刻まで、または再開するまで一時停止できます。{site} は、リードの実行が2回続けて失敗すると自ら一時停止し、あなたに知らせます。",
+    "<b>一時停止。</b>「上限」ページで、新しい実行を、選んだ時刻まで、または再開するまで一時停止できます。{site} は、リードの実行が2回続けて失敗すると自ら一時停止し、お客様に知らせます。",
   "Security.stopNow":
     "<b>停止。</b>実行のページから、その実行をすぐに止めるか、10分以内に作業をまとめるよう指示できます。",
   "Security.reviewTitle": "レビュー担当、CI、そして見逃しうるもの",
   "Security.reviewText1":
-    "変更が取り込まれる前に、別の<reviewer>レビュー担当のエージェント</reviewer>がそれを読み、合格させる必要があります。そのうえで {site} は、あなたの <ci>CI</ci> がグリーンのときだけ<pr>プルリクエスト</pr>を<merge>マージ</merge>します。",
+    "変更が取り込まれる前に、別の<reviewer>レビュー担当のエージェント</reviewer>がそれを読み、合格させる必要があります。そのうえで {site} は、お客様の <ci>CI</ci> がグリーンのときだけ<pr>プルリクエスト</pr>を<merge>マージ</merge>します。",
   "Security.reviewText2":
-    "どちらも見逃すことがあります。レビュー担当は AI モデルなので、注意深い人なら気づくかもしれないことを見逃します。CI が見つけるのは、あなたのテストが確認していることだけです。変更を書いた実行もあなたの GitHub ログインを持っています。そのため、これらは実行が守るよう指示されたルールと、{site} 自身のコードにあるチェックであって、鍵ではありません。",
+    "どちらも見逃すことがあります。レビュー担当は AI モデルなので、注意深い人なら気づくかもしれないことを見逃します。CI が見つけるのは、お客様のテストが確認していることだけです。変更を書いた実行もお客様の GitHub ログインを持っています。そのため、これらは実行が守るよう指示されたルールと、{site} 自身のコードにあるチェックであって、鍵ではありません。",
   "Security.reviewText3":
-    "鍵は GitHub 側にあります。ブランチ保護を有効にして、あなたが必須にしたチェックなしには何もマージされないようにしてください。",
+    "鍵は GitHub 側にあります。ブランチ保護を有効にして、お客様が必須にしたチェックなしには何もマージされないようにしてください。",
   "Security.reportTitle": "セキュリティホールの報告方法",
   "Security.reportText1":
     "公開の Issue や投稿ではなく、必ず非公開で報告してください。攻撃者に何ができるか、そのために何が必要か、どう再現するかを書いてください。",
   "Security.reportText2":
     "ソースはまだ公開されていないので、今は<contact>私にご連絡ください</contact>。公開後は、リポジトリのセキュリティポリシーに従って、GitHub の非公開報告機能を使ってください。7日以内に返信します。",
   "Security.reportText3":
-    "Claude Code、GitHub、あなたの CI のセキュリティホールは、それぞれの開発元が扱うものです。そちらに報告してください。",
+    "Claude Code、GitHub、お客様の CI のセキュリティホールは、それぞれの開発元が扱うものです。そちらに報告してください。",
   "Security.readHow": "{site} のしくみをステップごとに",
   "Security.readDevelopers": "開発者向けの技術的な詳細",
   "Dev.title": "GitHub の Issue で Claude Code を無人で動かす：{site}",
   "Dev.description":
     "コードが選ぶキュー、Issue ごとの git worktree、期限と上限付きの systemd ユニット、レビュー担当のエージェント、CI がグリーンならマージ。AGPL-3.0。",
   "Dev.crumb": "開発者向け",
-  "Dev.heading": "あなたの GitHub の Issue で Claude Code を無人で動かす",
+  "Dev.heading": "お客様の GitHub の Issue で Claude Code を無人で動かす",
   "Dev.lead":
-    "{site} は、あなた自身の Linux マシンでヘッドレスの Claude Code を起動します。GitHub の Issue 1つにつき、実行は1つです。どの実行にも systemd の制限があり、レビュー担当のエージェントがすべての変更を確認し、CI がグリーンになった時点で変更はマージされます。AGPL-3.0 のフリーソフトウェアです。",
+    "{site} は、ご自身の Linux マシンでヘッドレスの Claude Code を起動します。GitHub の Issue 1つにつき、実行は1つです。どの実行にも systemd の制限があり、レビュー担当のエージェントがすべての変更を確認し、CI がグリーンになった時点で変更はマージされます。AGPL-3.0 のフリーソフトウェアです。",
   "Dev.note":
     "ソースはまだ公開されていません。<install>公開時にメールで知らせを受け取る</install>。",
   "Dev.short1":
@@ -494,13 +494,13 @@ export default {
     "各 Claude アカウントには、ドル建ての1日の上限額があります。週のペースは作業の順位付けに使うだけで、何も止めません。",
   "Dev.queueTitle": "キューが次の Issue を選ぶしくみ",
   "Dev.queueOrder":
-    "キューが読み込むのは、あなた自身が作成したオープンな GitHub の Issue だけで、ほかの人が書いた Issue は読み込みません。最初は <code>p1-critical</code> ラベルの Issue です。次に期日が最も早いマイルストーンが来て、<code>p1-tooling</code> ラベルの付いたツールの修正は、その作業が終わるまで待ちます。マイルストーンがなければ、バックログから取ります。",
+    "キューが読み込むのは、ご自身が作成したオープンな GitHub の Issue だけで、ほかの人が書いた Issue は読み込みません。最初は <code>p1-critical</code> ラベルの Issue です。次に期日が最も早いマイルストーンが来て、<code>p1-tooling</code> ラベルの付いたツールの修正は、その作業が終わるまで待ちます。マイルストーンがなければ、バックログから取ります。",
   "Dev.queuePlan":
     "計画用の実行（これも Claude Code です）が、各リポジトリのバックログの順番を決めます。コードはその順番に沿って選びます。次の計画用の実行までは、新しい Issue の順位はコードが自分で決めます。",
   "Dev.queueBlocked":
     "オープンな Issue にブロックされていると GitHub に表示される Issue は待機します。ブロックしている Issue がクローズされると、キューに戻ります。",
   "Dev.queueProjects":
-    "プロジェクトをまたいで、次にどの Issue を進めるかは、優先度ページの設定に基づいてコードが決めます。最長待ち時間を超えて実行のないプロジェクトが最初です。次に、今日フォーカスするプロジェクトが続きます。その後は、シェアモードでは直近 24 時間の重みに応じて各プロジェクトに実行を割り当て、厳格モードではあなたが決めた順番に従います。",
+    "プロジェクトをまたいで、次にどの Issue を進めるかは、優先度ページの設定に基づいてコードが決めます。最長待ち時間を超えて実行のないプロジェクトが最初です。次に、今日フォーカスするプロジェクトが続きます。その後は、シェアモードでは直近 24 時間の重みに応じて各プロジェクトに実行を割り当て、厳格モードではお客様が決めた順番に従います。",
   "Dev.runsTitle": "Issue ごとにリードの実行が1つ、専用の worktree で",
   "Dev.runsLead":
     "各 Issue にはリードの実行が1つ割り当てられます。書面の指示を受けたヘッドレスの Claude Code が、専用の git worktree と専用のブランチで作業します。リードはプルリクエストを作成し、失敗したものを直します。",
@@ -539,17 +539,17 @@ export default {
     "{from}から{to}まで、{site} は私自身のマシンで、私のプロジェクト {projects} 件に対して {runs} 回の実行を始めました。その間に {merged} 件のプルリクエストがマージされました。",
   "Dev.mcpTitle": "自分のツールから聞く：MCP サーバー",
   "Dev.mcpLead":
-    "API は読み取り専用の MCP サーバーを動かしています。そのため、Claude Desktop などの MCP クライアントから、実行、キュー、あなた待ちの項目、支出について問い合わせられます。オペレーター以上のロールを持つアカウントの個人用 API トークンが必要です。ツールは次のとおりです：",
+    "API は読み取り専用の MCP サーバーを動かしています。そのため、Claude Desktop などの MCP クライアントから、実行、キュー、回答待ちの項目、支出について問い合わせられます。オペレーター以上のロールを持つアカウントの個人用 API トークンが必要です。ツールは次のとおりです：",
   "Dev.mcpListRuns": "実行の一覧。新しい順で、それぞれのコスト付き。",
   "Dev.mcpGetRun": "1つの実行。タイムラインと結果付き。",
   "Dev.mcpQueue": "キューの項目と、ステータス別の件数。",
-  "Dev.mcpNeedsMe": "あなたを待っているもの。古い順。",
+  "Dev.mcpNeedsMe": "お客様を待っているもの。古い順。",
   "Dev.mcpSpend": "日別・プロジェクト別のコストと、今日の合計。",
   "Dev.stackTitle": "スタックとライセンス",
   "Dev.stackText":
     "{site} は、私の無料の SaaS スターター Seed の上に作られています。API は Hono、パネルは Preact、データは Postgres です。実行が動いている間、パネルはリアルタイムで更新されます。",
   "Dev.stackLicence":
-    "AGPL-3.0 のフリーソフトウェアです。あなた自身のマシンで、あなた自身の Claude のサブスクリプションを使って、自分でホストします。",
+    "AGPL-3.0 のフリーソフトウェアです。ご自身のマシンで、ご自身の Claude のサブスクリプションを使って、自分でホストします。",
   "Dev.stackNeeds":
     "必要なのは、systemd のある Linux、Postgres、Claude Code、サインイン済みの GitHub CLI <code>gh</code>、そして GitHub に投稿するすべての回答をスキャンする <code>gitleaks</code> です。",
   "Dev.installTitle": "インストール",
@@ -565,7 +565,7 @@ export default {
   "CmpHub.crumb": "比較",
   "CmpHub.heading": "AI エージェント、Claude Code 単体、開発者：どれが合うか",
   "CmpHub.lead":
-    "GitHub の Issue を片づける方法は、ほかに3つあります。Claude Code 自体の自動化、ベンダーがホストするコーディングエージェント、そして人を採用することです。{site} はあなた自身のサーバーで Claude Code を動かし、レビュー担当と1日の上限額のもとで、あなたの <issue>GitHub の Issue</issue> を順番に処理します。どの選択肢にも強みがあり、このページではそれがどこかを説明します。",
+    "GitHub の Issue を片づける方法は、ほかに3つあります。Claude Code 自体の自動化、ベンダーがホストするコーディングエージェント、そして人を採用することです。{site} はご自身のサーバーで Claude Code を動かし、レビュー担当と1日の上限額のもとで、お客様の <issue>GitHub の Issue</issue> を順番に処理します。どの選択肢にも強みがあり、このページではそれがどこかを説明します。",
   "CmpHub.short1":
     "Claude Code 単体が合うのは、タスクを毎回自分で始める場合か、いくつかの定期ジョブで作業が足りる場合です。",
   "CmpHub.short2":
@@ -602,7 +602,7 @@ export default {
     "Claude Code は保存したプロンプトを実行し、そのプロンプトが Issue を選びます。",
   "CmpHub.rowReview": "マージ前の2つ目のチェック",
   "CmpHub.rowReviewNote":
-    "Code Review はコメントしますが、マージは止めません。ほかの選択肢では、あなたか別の人が必要です。",
+    "Code Review はコメントしますが、マージは止めません。ほかの選択肢では、お客様か別の人が必要です。",
   "CmpHub.rowLimit": "自分で決めた上限で止まる",
   "CmpHub.rowLimitNote":
     "ほかの選択肢が止まるのはプランの利用上限で、自分で決めた金額ではありません。",
@@ -614,11 +614,11 @@ export default {
   "CmpHub.readPricing": "料金",
   "CmpClaude.title": "{site} か、Claude Code 自体の自動化か",
   "CmpClaude.description":
-    "Claude Code 自体のスケジュール実行と GitHub Action でできること。そして {site} が加える、キュー、レビュー担当、1日の上限額、あなた自身の CI。",
+    "Claude Code 自体のスケジュール実行と GitHub Action でできること。そして {site} が加える、キュー、レビュー担当、1日の上限額、ご自身の CI。",
   "CmpClaude.crumb": "Claude Code 単体",
   "CmpClaude.heading": "Claude Code 単体では足りませんか？",
   "CmpClaude.lead":
-    "多くの場合、足ります。Claude Code はすでに独自の Action で GitHub から動き、保存したタスクをスケジュールどおりに実行し、Team と Enterprise プランでは<pr>プルリクエスト</pr>をレビューします。{site} は、それらがあなたに任せている部分を加えます。次の Issue を選び、各変更を別のレビュー担当に通し、1日の上限額を守り、あなたの <ci>CI</ci> がグリーンのときだけマージします。",
+    "多くの場合、足ります。Claude Code はすでに独自の Action で GitHub から動き、保存したタスクをスケジュールどおりに実行し、Team と Enterprise プランでは<pr>プルリクエスト</pr>をレビューします。{site} は、それらがお客様に任せている部分を加えます。次の Issue を選び、各変更を別のレビュー担当に通し、1日の上限額を守り、お客様の <ci>CI</ci> がグリーンのときだけマージします。",
   "CmpClaude.card":
     "Claude Code の GitHub Action、スケジュール実行のタスク、Code Review。そして {site} がそこに加えるもの。",
   "CmpClaude.short1":
@@ -626,14 +626,14 @@ export default {
   "CmpClaude.short2":
     "{site} が合うのは、書かれた GitHub の Issue のバックログを、次を自分で選ばずに進めたい場合です。",
   "CmpClaude.short3":
-    "どちらもあなたの <sub>Claude サブスクリプション</sub>で動きます。{site} は Claude Code をあなた自身の<server>サーバー</server>で動かします。",
+    "どちらもお客様の <sub>Claude サブスクリプション</sub>で動きます。{site} は Claude Code をご自身の<server>サーバー</server>で動かします。",
   "CmpClaude.factsTitle": "Claude Code 単体でできること",
   "CmpClaude.factsText":
     "Anthropic は、Claude Code を前に座っていなくても動かせる方法を3つ用意しています。下の各行には、私が読んだ Anthropic のページへのリンクを付けています。",
   "CmpClaude.factAction":
     "GitHub Action は、Issue やプルリクエストでの @claude メンションに応答するか、任意の GitHub イベントで保存したプロンプトを実行します。",
   "CmpClaude.factActionRunner":
-    "Action は GitHub 自身のランナーで動き、あなたの GitHub Actions の利用時間を使います。",
+    "Action は GitHub 自身のランナーで動き、お客様の GitHub Actions の利用時間を使います。",
   "CmpClaude.factActionLogin":
     "Action は API キー、または Claude サブスクリプションのトークンでサインインします。",
   "CmpClaude.factTasks":
@@ -648,7 +648,7 @@ export default {
     "Code Review は変更とその周りのコードを読みますが、コードをビルドしたり実行したりはしません。",
   "CmpClaude.addsTitle": "{site} が加えるもの",
   "CmpClaude.addsText":
-    "{site} は Claude Code を自分で、あなたのサーバー上で起動します。各実行のまわりに、次の4つを加えます。",
+    "{site} は Claude Code を自分で、お客様のサーバー上で起動します。各実行のまわりに、次の4つを加えます。",
   "CmpClaude.adds1":
     "次の Issue は、コードがラベル、マイルストーン、blocked-by リンクから選びます。各 Issue には専用の<run>実行</run>が付き、それぞれ専用の<repo>リポジトリ</repo>のコピーで動きます。",
   "CmpClaude.adds2":
@@ -656,7 +656,7 @@ export default {
   "CmpClaude.adds3":
     "Claude のアカウントごとに1日のドル建ての上限があり、使い切ると新しい実行は止まります。すでに始まった実行は最後まで走ります。",
   "CmpClaude.adds4":
-    "あなたにしかできない判断が必要になった実行は止まってあなたの回答を待ち、次の実行がそれを引き継ぎます。",
+    "お客様にしかできない判断が必要になった実行は止まってお客様の回答を待ち、次の実行がそれを引き継ぎます。",
   "CmpClaude.pickTitle": "Claude Code 単体のほうが良い場合",
   "CmpClaude.pick1":
     "タスクを毎回自分で始める場合、いくつかのスケジュール実行のタスクで作業が足りる場合、サーバーを動かし続けたくない場合は、Anthropic 自身のツールを選んでください。サブスクリプションに含まれていて、インストールも不要です。",
@@ -664,11 +664,11 @@ export default {
     "会社が Team または Enterprise プランで、すべてのプルリクエストにレビューのコメントが欲しいなら、{site} がなくても Code Review でできます。{site} が役立つのは、書かれた Issue が時間より多くなり、それを順番に片づけたくなったときです。",
   "CmpHosted.title": "セルフホストの {site} か、ホスト型のコーディングエージェントか",
   "CmpHosted.description":
-    "ホスト型エージェントはベンダーのクラウドで動きます。{site} はあなたのサブスクリプションで、あなたのサーバーで動きます。日付付きの事実と出典リンクで比べます。",
+    "ホスト型エージェントはベンダーのクラウドで動きます。{site} はお客様のサブスクリプションで、お客様のサーバーで動きます。日付付きの事実と出典リンクで比べます。",
   "CmpHosted.crumb": "ホスト型のコーディングエージェント",
   "CmpHosted.heading": "ホスト型のコーディングエージェントか、自分のサーバーで動かすか",
   "CmpHosted.lead":
-    "ホスト型の<agent>コーディングエージェント</agent>は各タスクをベンダーのクラウドで動かすので、インストールするものはありません。{site} は、すでにお支払いの Claude サブスクリプションで、あなた自身のサーバー上で Claude Code を動かします。手軽さを取るならホスト型エージェント、コードとログイン情報を手元に置き、バックログを自動で進めたいなら {site} を選んでください。",
+    "ホスト型の<agent>コーディングエージェント</agent>は各タスクをベンダーのクラウドで動かすので、インストールするものはありません。{site} は、すでにお支払いの Claude サブスクリプションで、ご自身のサーバー上で Claude Code を動かします。手軽さを取るならホスト型エージェント、コードとログイン情報を手元に置き、バックログを自動で進めたいなら {site} を選んでください。",
   "CmpHosted.card":
     "OpenAI Codex、GitHub Copilot、Google Jules、Devin と、自分のサーバーで動かす Claude Code との比較。",
   "CmpHosted.short1":
@@ -680,15 +680,15 @@ export default {
   "CmpHosted.factsText":
     "各行には、私が読んだベンダー自身のページへのリンクと日付を付けています。価格は米ドル、税抜きです。",
   "CmpHosted.codexWhere":
-    "各タスクをクラウド上の専用の作業スペースで動かします。準備ができたら、あなたがプルリクエストを作ります。",
+    "各タスクをクラウド上の専用の作業スペースで動かします。準備ができたら、お客様がプルリクエストを作ります。",
   "CmpHosted.codexPrice":
     "月額 $20 の ChatGPT Plus に含まれます。Business では、月払いで1ユーザーあたり月額 $25 です。",
   "CmpHosted.codexReview":
     "コメントで @codex review とメンションすると、プルリクエストをレビューします。",
   "CmpHosted.copilotStart":
-    "Issue を Copilot に割り当てると、Copilot がプルリクエストを作り、あなたにレビューを依頼します。",
+    "Issue を Copilot に割り当てると、Copilot がプルリクエストを作り、お客様にレビューを依頼します。",
   "CmpHosted.copilotCi":
-    "管理者が設定を変えない限り、誰かがワークフローを承認するまで、Copilot のプッシュではあなたの CI が動きません。",
+    "管理者が設定を変えない限り、誰かがワークフローを承認するまで、Copilot のプッシュではお客様の CI が動きません。",
   "CmpHosted.copilotWhere":
     "クラウドのサンドボックス、または GitHub Actions の環境で動きます。GitHub Actions の環境では、自前のランナーも使えます。",
   "CmpHosted.copilotPrice":
@@ -696,7 +696,7 @@ export default {
   "CmpHosted.julesWhere":
     "各タスクを仮想マシンで動かし、そこでコードをクローンし、必要なものをインストールします。",
   "CmpHosted.julesPublish":
-    "タスクが終わると、あなたがそのブランチかプルリクエストを GitHub に公開します。",
+    "タスクが終わると、お客様がそのブランチかプルリクエストを GitHub に公開します。",
   "CmpHosted.julesLimit":
     "無料プランでは1日15タスク、Google AI Pro に付くプランでは1日100タスクまでです。",
   "CmpHosted.devinStart":
@@ -706,7 +706,7 @@ export default {
   "CmpHosted.devinVpc": "Enterprise の顧客は、自社のプライベートクラウドで動かせます。",
   "CmpHosted.ownTitle": "自分のサーバーで動かすと何が変わるか",
   "CmpHosted.own1":
-    "{site} はあなたのサーバーで、あなた自身の Claude アカウントにサインインして動きます。そのログイン情報がサーバーの外に出ることはありません。各実行には期限とメモリ・プロセスの上限があり、レビュー担当が確認し、CI がグリーンのときだけマージされます。",
+    "{site} はお客様のサーバーで、ご自身の Claude アカウントにサインインして動きます。そのログイン情報がサーバーの外に出ることはありません。各実行には期限とメモリ・プロセスの上限があり、レビュー担当が確認し、CI がグリーンのときだけマージされます。",
   "CmpHosted.own2":
     "ソフトウェアは <agpl>AGPL-3.0</agpl> で無料、<selfhosted>セルフホスト</selfhosted>で動きます。サブスクリプションの料金は Anthropic に、サーバー代はホスティング会社に、直接お支払いいただきます。",
   "CmpHosted.pickTitle": "ホスト型エージェントのほうが良い場合",
@@ -743,7 +743,7 @@ export default {
     "{merged} 件のプルリクエストがマージされました。その半数は API 価格で 1 件あたり {median} 未満、10 件に 1 件は {p90} を超えました。私はサブスクリプションで払っています。",
   "CmpHire.personTitle": "まだ人が必要なこと",
   "CmpHire.personText":
-    "手を動かしたのはエージェントです。次の部分は私の仕事として残りました。あなたやあなたの開発者にも残るはずです。",
+    "手を動かしたのはエージェントです。次の部分は私の仕事として残りました。お客様やお客様の開発者にも残るはずです。",
   "CmpHire.person1": "何を、どの順番で作るかを決めること。",
   "CmpHire.person2": "エージェントが仕上げられるほど明確に、各タスクを書くこと。",
   "CmpHire.person3": "エージェントが止まって尋ねる質問に答えること。",
@@ -769,26 +769,26 @@ export default {
   "CmpHire.contactAction": "メッセージを送る",
   "Hiw.title": "{site} の仕組み：GitHub の Issue からマージされたコードまで",
   "Hiw.description":
-    "次の Issue はコードが選び、Claude Code があなたのサーバーで作業し、別のレビュー担当が確認し、テストに合格したときだけマージされます。各ステップをやさしく説明します。",
+    "次の Issue はコードが選び、Claude Code がお客様のサーバーで作業し、別のレビュー担当が確認し、テストに合格したときだけマージされます。各ステップをやさしく説明します。",
   "Hiw.crumb": "仕組み",
   "Hiw.h1": "{site} がタスクの一覧を完成したコードに変える仕組み",
   "Hiw.lead":
-    "タスクは <issue>GitHub の Issue</issue> として書きます。{site} が次の Issue を選び、<agent>AI エージェント</agent>があなたの<server>サーバー</server>で作業し、2つ目のエージェントがそれを確認します。変更が取り込まれるのは、すべてのテストに合格したときだけです。ここでは各ステップをやさしく説明します。",
+    "タスクは <issue>GitHub の Issue</issue> として書きます。{site} が次の Issue を選び、<agent>AI エージェント</agent>がお客様の<server>サーバー</server>で作業し、2つ目のエージェントがそれを確認します。変更が取り込まれるのは、すべてのテストに合格したときだけです。ここでは各ステップをやさしく説明します。",
   "Hiw.short1": "タスクは GitHub に書きます。次にどれを進めるかは、AI ではなくコードが決めます。",
   "Hiw.short2":
-    "各タスクは、あなたのサーバーで、あなたの Claude サブスクリプションを使って、それぞれ独立したジョブとして動きます。",
+    "各タスクは、お客様のサーバーで、お客様の Claude サブスクリプションを使って、それぞれ独立したジョブとして動きます。",
   "Hiw.short3":
     "別のレビュー担当がすべての変更を確認し、テストが失敗している間は何も取り込まれません。",
   "Hiw.short4": "ドル建ての1日の上限額が、エージェントの支出を抑えます。",
   "Hiw.short5":
-    "あなたの選択が必要なタスクはあなたを待ちます。毎朝、何があったかを短いレポートでお伝えします。",
+    "お客様の選択が必要なタスクはお客様を待ちます。毎朝、何があったかを短いレポートでお伝えします。",
   "Hiw.queueTitle": "キュー：次に何をするか",
   "Hiw.queueText":
-    "プロジェクトにある未解決の <issue>GitHub の Issue</issue> はタスクになります。ただし、マイルストーン外の優先度が低いものと、あなたの対応待ちの印が付いたものは除きます。順番を決めるのは AI モデルではなくコードです。重大な作業が最初、次に期日が最も近いマイルストーン、その後に残りのバックログです。別の未解決のタスクにブロックされたタスクは、そのタスクが閉じるまで待ちます。",
+    "プロジェクトにある未解決の <issue>GitHub の Issue</issue> はタスクになります。ただし、マイルストーン外の優先度が低いものと、お客様の対応待ちの印が付いたものは除きます。順番を決めるのは AI モデルではなくコードです。重大な作業が最初、次に期日が最も近いマイルストーン、その後に残りのバックログです。別の未解決のタスクにブロックされたタスクは、そのタスクが閉じるまで待ちます。",
   "Hiw.queueLink": "キューの仕組み",
   "Hiw.runTitle": "実行：エージェントが作業する",
   "Hiw.runText":
-    "{site} はタスクごとに<run>実行</run>を1つ始めます。Claude Code が、あなたの<server>サーバー</server>上にある専用の<repo>リポジトリ</repo>のコピーで、あなたの <subscription>Claude サブスクリプション</subscription>にサインインして作業します。各実行には時間とメモリの上限があるので、固まった実行は止められます。実行が作った変更は<pr>プルリクエスト</pr>になります。",
+    "{site} はタスクごとに<run>実行</run>を1つ始めます。Claude Code が、お客様の<server>サーバー</server>上にある専用の<repo>リポジトリ</repo>のコピーで、お客様の <subscription>Claude サブスクリプション</subscription>にサインインして作業します。各実行には時間とメモリの上限があるので、固まった実行は止められます。実行が作った変更は<pr>プルリクエスト</pr>になります。",
   "Hiw.reviewerTitle": "レビューとマージ",
   "Hiw.reviewerText":
     "別の<reviewer>レビュー担当のエージェント</reviewer>が変更を読み、承認する必要があります。そのうえで {site} は、すべての<ci>自動チェック</ci>がグリーンのときだけ変更を<merge>マージ</merge>します。チェックが本当の理由で失敗したときは、新しい実行がそれを直します。",
@@ -797,13 +797,13 @@ export default {
   "Hiw.limitsText":
     "Claude のアカウントごとに、ドル建ての<limit>1日の上限額</limit>を設定します。上限に達すると、その日は新しい実行が始まりません。すでに動いている実行は最後まで走ります。<pace>週のペース</pace>は、アカウントの週の利用枠がリセットまで持つように、作業の順番を決めます。",
   "Hiw.limitsLink": "上限の仕組み",
-  "Hiw.needsYouTitle": "あなた待ち：あなたにしか決められないとき",
+  "Hiw.needsYouTitle": "回答待ち：お客様にしか決められないとき",
   "Hiw.needsYouText":
-    "あなたにしかできない選択がタスクに必要になると、その実行は止まってあなたに尋ねます。質問は選択肢と一緒に「あなた待ち」に表示され、おすすめの選択肢が最初に並びます。スマートフォンにも通知が届きます。あなたが答えると、次の実行が前の実行の止まったところから続けます。",
-  "Hiw.needsYouLink": "あなたが必要になったときの流れ",
+    "お客様にしかできない選択がタスクに必要になると、その実行は止まってお客様に尋ねます。質問は選択肢と一緒に「回答待ち」に表示され、おすすめの選択肢が最初に並びます。スマートフォンにも通知が届きます。お客様が答えると、次の実行が前の実行の止まったところから続けます。",
+  "Hiw.needsYouLink": "お客様が必要になったときの流れ",
   "Hiw.digestTitle": "ふりかえりとダイジェスト：何があったか",
   "Hiw.digestText":
-    "毎晩、ふりかえりの実行がその日の実行を読み、うまくいかなかったことを書き残します。次の実行はそこから学びます。毎朝、ダイジェストが、何がマージされ、何があなたを待ち、いくらかかったかを、わかりやすい言葉でお伝えします。",
+    "毎晩、ふりかえりの実行がその日の実行を読み、うまくいかなかったことを書き残します。次の実行はそこから学びます。毎朝、ダイジェストが、何がマージされ、何がお客様を待ち、いくらかかったかを、わかりやすい言葉でお伝えします。",
   "Hiw.digestLink": "何があったかを知る方法",
   "Hiw.developers": "開発者向けの技術的な詳細",
   "Hiw.compare": "コードを書いてもらうほかの方法と比べる",
@@ -832,7 +832,7 @@ export default {
   "HiwQueue.not1":
     "すでに実行がある Issue で、2つ目の実行を始めることはありません。<server>サーバー</server>が忙しい間は、新しいものを何も始めません。CPU の負荷が40%を超えたとき、または待っているテストのパイプラインが4つを超えたときです。",
   "HiwQueue.not2":
-    "知らない人から作業を受け取りません。ほかの人が書いた Issue はキューに入らず、「あなた待ち」であなたを待ちます。",
+    "知らない人から作業を受け取りません。ほかの人が書いた Issue はキューに入らず、「回答待ち」でお客様を待ちます。",
   "HiwQueue.exampleTitle": "実際の利用から",
   "HiwQueue.example1":
     "{from} から {to} までに、キューは私の {projects} 個のプロジェクトで {runs} 回の実行を動かし、{merged} 件のプルリクエストがマージされました。",
@@ -855,7 +855,7 @@ export default {
     "接続が切れたなど、一時的な理由で失敗したチェックは、1回だけやり直します。本当の失敗のときは、それを直す実行が始まります。同じバージョンに対しては最大2回までです。2時間を超えて止まっている変更には、先に進めるための実行が1回だけ付きます。",
   "HiwReviewer.notTitle": "しないこと",
   "HiwReviewer.not1":
-    "レビュー担当も AI なので、人なら気づくことを見落とすことがあります。2つ目の防衛線はあなたのテストです。テストが良いほど、すり抜けるものは減ります。",
+    "レビュー担当も AI なので、人なら気づくことを見落とすことがあります。2つ目の防衛線はお客様のテストです。テストが良いほど、すり抜けるものは減ります。",
   "HiwReviewer.not2":
     "一時的な不具合と本当の失敗を見分けられるのは、今のところ Woodpecker CI だけです。マージのルールそのものは、チェックの結果を GitHub に報告する CI ならどれでも使えます。",
   "HiwLimits.title": "{site} の1日の支出上限と週のペース",
@@ -872,7 +872,7 @@ export default {
     "各アカウントは、そのアカウントでサインインするプロジェクトを受け持ちます。実行は必ず自分のプロジェクトのアカウントを使い、ほかのアカウントを借りることはありません。",
   "HiwLimits.decidesTitle": "決め方",
   "HiwLimits.decides1":
-    "1日は、あなたの1日が始まる時刻に始まります。上限は $0 から $1,000 までのどの金額でも設定でき、$0 にするとそのアカウントでは何も始まりません。",
+    "1日は、お客様の1日が始まる時刻に始まります。上限は $0 から $1,000 までのどの金額でも設定でき、$0 にするとそのアカウントでは何も始まりません。",
   "HiwLimits.decides2":
     "1つのアカウントが上限に達しても、新しい実行が止まるのはそのアカウントのプロジェクトだけです。ほかのアカウントは続きます。1回の実行が $100 を超えると、緊急の通知が1回届きます。",
   "HiwLimits.decides3":
@@ -883,36 +883,36 @@ export default {
   "HiwLimits.exampleTitle": "実際の利用から",
   "HiwLimits.example1":
     "{from} から {to} までに、マージされたプルリクエストの半数は API 価格で 1 件あたり {median} 未満、10 件に 1 件は {p90} を超えました。私はサブスクリプションで払っていて、この価格では払っていません。",
-  "HiwNeedsYou.title": "エージェントがあなたを必要とするとき：{site} の判断と引き継ぎ",
+  "HiwNeedsYou.title": "エージェントがお客様を必要とするとき：{site} の判断と引き継ぎ",
   "HiwNeedsYou.description":
-    "あなたにしかできない選択が必要になった実行は止まり、「あなた待ち」に入ります。あなたが答えると、次の実行が引き継ぎます。",
-  "HiwNeedsYou.crumb": "あなた待ち",
-  "HiwNeedsYou.h1": "エージェントがあなたの判断を必要とするとき",
+    "お客様にしかできない選択が必要になった実行は止まり、「回答待ち」に入ります。お客様が答えると、次の実行が引き継ぎます。",
+  "HiwNeedsYou.crumb": "回答待ち",
+  "HiwNeedsYou.h1": "エージェントがお客様の判断を必要とするとき",
   "HiwNeedsYou.lead":
-    "あなたにしかできない選択が必要になった<run>実行</run>は止まり、「あなた待ち」に入ります。あなたが答えると、次の実行が引き継ぎます。",
+    "お客様にしかできない選択が必要になった<run>実行</run>は止まり、「回答待ち」に入ります。お客様が答えると、次の実行が引き継ぎます。",
   "HiwNeedsYou.seeTitle": "画面で見えるもの",
   "HiwNeedsYou.see1":
-    "「あなた待ち」のカードは「現在」ページにあります。ほかのページや実行のページでは、判断を求めるバーが表示され続けます。各質問には1から10個の選択肢があり、おすすめのものが最初に並びます。",
+    "「回答待ち」のカードは「現在」ページにあります。ほかのページや実行のページでは、判断を求めるバーが表示され続けます。各質問には1から10個の選択肢があり、おすすめのものが最初に並びます。",
   "HiwNeedsYou.see2":
     "質問のたびにスマートフォンにも通知が届くので、パネルを開いたままにしておく必要はありません。",
   "HiwNeedsYou.decidesTitle": "決め方",
   "HiwNeedsYou.decides1":
-    "あなたの回答は GitHub の Issue に投稿され、タスクはキューに戻ります。次の実行は、止まった実行が残した引き継ぎを読み、そこから続けます。",
+    "お客様の回答は GitHub の Issue に投稿され、タスクはキューに戻ります。次の実行は、止まった実行が残した引き継ぎを読み、そこから続けます。",
   "HiwNeedsYou.decides2":
-    "質問がなくてもあなたを待つものがあります。ほかの人からの Issue やプルリクエスト、そしてあなたが手作業や判断待ちのラベルを付けた Issue です。",
+    "質問がなくてもお客様を待つものがあります。ほかの人からの Issue やプルリクエスト、そしてお客様が手作業や判断待ちのラベルを付けた Issue です。",
   "HiwNeedsYou.notTitle": "しないこと",
   "HiwNeedsYou.not1":
-    "あなたの代わりに答えることはありません。あなたが答えるまで、そのタスクはキューから外れ、ほかのタスクは進み続けます。",
+    "お客様の代わりに答えることはありません。お客様が答えるまで、そのタスクはキューから外れ、ほかのタスクは進み続けます。",
   "HiwNeedsYou.exampleTitle": "実際の利用から",
   "HiwNeedsYou.example1":
     "{from} から {to} までに、{runs} 回の実行のうち {blocked} 回が、私に質問するために止まりました。",
   "HiwDigest.title": "{site} の毎晩のふりかえりと朝のダイジェスト",
   "HiwDigest.description":
-    "毎晩、ふりかえりがその日の実行を見直し、毎朝、ダイジェストが何がマージされ、何があなたを待っていて、いくらかかったかを、わかりやすい言葉でお伝えします。",
+    "毎晩、ふりかえりがその日の実行を見直し、毎朝、ダイジェストが何がマージされ、何がお客様を待っていて、いくらかかったかを、わかりやすい言葉でお伝えします。",
   "HiwDigest.crumb": "ふりかえりとダイジェスト",
   "HiwDigest.h1": "エージェントがしたことを知る方法",
   "HiwDigest.lead":
-    "毎晩、ふりかえりがその日の<run>実行</run>を見直し、毎朝、ダイジェストが何がマージされ、何があなたを待っていて、いくらかかったかを、わかりやすい言葉でお伝えします。",
+    "毎晩、ふりかえりがその日の<run>実行</run>を見直し、毎朝、ダイジェストが何がマージされ、何がお客様を待っていて、いくらかかったかを、わかりやすい言葉でお伝えします。",
   "HiwDigest.seeTitle": "画面で見えるもの",
   "HiwDigest.see1":
     "ダイジェストのページには、これまでのすべてのダイジェストが並びます。「現在」ページの「今日」の帯には、その一覧へのリンクがあります。",
@@ -923,7 +923,7 @@ export default {
   "HiwDigest.digest1":
     "9時に、ダイジェストが次のことをまとめます。マージされたもの、上限ごとの支出、失敗したもの、待っているもの、作業を遅らせたもの。",
   "HiwDigest.digest2":
-    "冒頭には、小さな AI モデルが書いた、やさしい3〜5文の要約があります。あなたを待つものが何もなければ、はっきりそう書きます。事実にない Issue を要約が挙げたり、何かが待っているのに何も待っていないと書いたりした場合は、要約は省かれ、事実だけが表示されます。",
+    "冒頭には、小さな AI モデルが書いた、やさしい3〜5文の要約があります。お客様を待つものが何もなければ、はっきりそう書きます。事実にない Issue を要約が挙げたり、何かが待っているのに何も待っていないと書いたりした場合は、要約は省かれ、事実だけが表示されます。",
   "HiwDigest.notTitle": "しないこと",
   "HiwDigest.not1":
     "エージェントが書いたことを言い換えません。エージェント自身の言葉はそのまま引用し、どの実行が書いたかを示します。",
@@ -939,7 +939,7 @@ export default {
   "Service.costsAmount": "金額",
   "Service.costMe": "私（NeatSoft PTE LTD を通じて）",
   "Service.costAnthropic": "Anthropic",
-  "Service.costHost": "あなたのホスティング会社",
+  "Service.costHost": "お客様のホスティング会社",
   "Service.costNobody": "なし",
   "Service.costFree": "無料",
   "Service.costClaude": "Claude のサブスクリプション",
@@ -958,20 +958,20 @@ export default {
   "Service.costsSources":
     "Anthropic とホスティング会社の価格は各社が決めたもので、私が決めたものではありません。{checked} に <claude-pricing>claude.com/pricing</claude-pricing> と <server-pricing>hetzner.com</server-pricing> で確認しましたが、その後変わっている可能性があります。",
   "Service.costsNothingOnTop":
-    "私はこれらに何も上乗せしません。あなたの Claude の利用料を私が支払ったり、転売したり、私を経由させたりすることは一切ありません。",
+    "私はこれらに何も上乗せしません。お客様の Claude の利用料を私が支払ったり、転売したり、私を経由させたりすることは一切ありません。",
   "Service.quoteAfterCall":
-    "正確な価格は、あなたのプロジェクトについてお話ししたあとでお見積りします。",
+    "正確な価格は、お客様のプロジェクトについてお話ししたあとでお見積りします。",
   "Service.trustTitle": "なぜ個人に任せられるのか",
   "Service.trust1":
-    "これを使っている人は、まだ私のほかにいません。あなたは最初の利用者の一人になります。お見せできるのは、私自身の仕事でどう動いているかです。",
+    "これを使っている人は、まだ私のほかにいません。お客様は最初の利用者の一人になります。お見せできるのは、私自身の仕事でどう動いているかです。",
   "Service.trust2":
     "{from} から {to} まで、{site} は私の {projects} 個のプロジェクトで {runs} 回の<run>実行</run>を行いました。{done} 回はタスクを完了し、{parked} 回は<parked-run>次の実行に引き継ぎ</parked-run>、{blocked} 回は私に質問するために止まり、{waiting} 回は実行の外の要因でブロックされ、{failed} 回は失敗しました。マージされたプルリクエストの半数は API 価格で 1 件あたり {median} 未満でした。私はサブスクリプションで払っています。",
   "Service.trust3":
     "{site} 以前から、そして今も並行して続けている仕事：私は Upwork で上位1%の Expert-Vetted に認定され、80件以上のプロジェクトを手がけてきました。そのひとつが SmartLite で、シンガポールの Gardens by the Bay にある約200本の街灯の照明制御です。",
-  "Service.yoursTitle": "私がやめたら、あるいはあなたがやめたら",
-  "Service.yours1": "あなたのコードは、あなた自身の GitHub に残ります。",
-  "Service.yours2": "ソフトウェアは無料のライセンスで、あなたのサーバーで動きます。",
-  "Service.yours3": "あなたの Claude のログイン情報が私に届くことはありません。",
+  "Service.yoursTitle": "私がやめたら、あるいはお客様がやめたら",
+  "Service.yours1": "お客様のコードは、ご自身の GitHub に残ります。",
+  "Service.yours2": "ソフトウェアはオープンソースのライセンスで、お客様のサーバーで動きます。",
+  "Service.yours3": "お客様の Claude のログイン情報が私に届くことはありません。",
   "Service.yours4": "いつでもやめられ、すべてを手元に残せます。",
   "Service.provideTitle": "ご用意いただくもの",
   "Service.stepsTitle": "進め方",
@@ -981,7 +981,7 @@ export default {
   "Service.limitRuns":
     "すべての実行から完成したコードが出ること。{from} から {to} まで、私のプロジェクトでは {runs} 回のうち {done} 回の実行がタスクを完了し、{parked} 回が次の実行に引き継ぎました。残りは私に質問したか、ブロックされたか、失敗しました。",
   "Service.limitTerms":
-    "Anthropic が今の規約と上限を変えないこと。変われば、あなたのサブスクリプションでできることも変わる可能性があります。",
+    "Anthropic が今の規約と上限を変えないこと。変われば、お客様のサブスクリプションでできることも変わる可能性があります。",
   "Service.limitAgents":
     "Claude Code 以外のエージェント。今の {site} が動かせるのは Claude Code だけです。",
   "Service.questionsTitle": "よくある質問",
@@ -1006,17 +1006,17 @@ export default {
   "Service.readHowItWorks": "仕組み",
   "Service.setupTitle": "企業向け Claude Code エージェントの導入：{setup}",
   "Service.setupDescription":
-    "あなたのサーバーに {site} をインストールし、Claude のサブスクリプションと最大5つのリポジトリにつなぎ、最初の1週間を一緒に確認します。定額です。",
+    "お客様のサーバーに {site} をインストールし、Claude のサブスクリプションと最大5つのリポジトリにつなぎ、最初の1週間を一緒に確認します。定額です。",
   "Service.setupCrumb": "導入",
   "Service.setupHeading":
-    "AI コーディングエージェントを、あなたのサーバーに定額 {setup} で導入します",
+    "AI コーディングエージェントを、お客様のサーバーに定額 {setup} で導入します",
   "Service.setupLead":
-    "あなた自身の<server>サーバー</server>に {site} をインストールし、あなたの <claude-subscription>Claude サブスクリプション</claude-subscription>と、最大5つのコードの<repository>リポジトリ</repository>につなぎます。あとは AI <agent>エージェント</agent>がタスクの一覧を自分で進め、すべての変更は取り込まれる前に確認されます。価格は定額 {setup} です。その後のお支払いは、Claude の料金を Anthropic に、サーバー代をホスティング会社にだけです。ソフトウェアはあなたのもので、無料で動かし続けられます。",
+    "ご自身の<server>サーバー</server>に {site} をインストールし、お客様の <claude-subscription>Claude サブスクリプション</claude-subscription>と、最大5つのコードの<repository>リポジトリ</repository>につなぎます。あとは AI <agent>エージェント</agent>がタスクの一覧を自分で進め、すべての変更は取り込まれる前に確認されます。価格は定額 {setup} です。その後のお支払いは、Claude の料金を Anthropic に、サーバー代をホスティング会社にだけです。ソフトウェアはお客様のもので、無料で動かし続けられます。",
   "Service.setupProof":
     "私は自分の仕事で {site} を動かしています。{from} から {to} までに、私の {projects} 個のプロジェクトで {runs} 回の実行を行いました。",
   "Service.setupFeeMe": "{setup}（1回のみ）",
   "Service.setupAction": "導入を依頼する",
-  "Service.setupBandTitle": "あなたのサーバーに {site} を導入しませんか？",
+  "Service.setupBandTitle": "お客様のサーバーに {site} を導入しませんか？",
   "Service.setupBandText":
     "何を作っていて、どのリポジトリを考えているかを教えてください。ご用意いただくものと日程をお返事します。",
   "Service.setupShort1": "{setup}、お支払いは1回だけです。",
@@ -1025,7 +1025,7 @@ export default {
   "Service.setupShort3":
     "エージェントの最初の1週間の作業を一緒に確認します。その後30日間、メールでのご質問にお答えします。",
   "Service.setupShort4":
-    "あなたの Claude のログイン情報はあなたのサーバーに残ります。私が見ることはありません。",
+    "お客様の Claude のログイン情報はお客様のサーバーに残ります。私が見ることはありません。",
   "Service.setupCost": "導入",
   "Service.setupCostAmount": "{setup}（1回のみ）",
   "Service.setupFirstMonth":
@@ -1045,7 +1045,7 @@ export default {
     "何を作っていて、エージェントにどのリポジトリを任せたいかを教えてください。ご用意いただくものをお伝えします。",
   "Service.setupStep2Title": "インストール",
   "Service.setupStep2Text":
-    "あなたのサーバーに {site} をインストールします。Claude へのサインインはご自身で行うので、ログイン情報が私を通ることはありません。リポジトリは最大5つまで接続します。",
+    "お客様のサーバーに {site} をインストールします。Claude へのサインインはご自身で行うので、ログイン情報が私を通ることはありません。リポジトリは最大5つまで接続します。",
   "Service.setupStep3Title": "ルールと上限",
   "Service.setupStep3Text":
     "エージェントに、何をどの順番で進めるかを伝えるラベルを設定します。ドル建ての<daily-limit>1日の上限額</daily-limit>と、<reviewer-agent>レビュー担当のエージェント</reviewer-agent>が各変更を確認するときのルールも設定します。",
@@ -1055,29 +1055,29 @@ export default {
   "Service.setupStep5Title": "その後の30日間",
   "Service.setupStep5Text":
     "{site} について質問があれば、メールでお送りください。私がお答えします。",
-  "Service.setupResult1": "あなたのサーバーで動く {site}。リポジトリを最大5つ接続した状態です。",
-  "Service.setupResult2": "あなたのコードに合わせて書いた、ラベル、1日の上限額、レビューのルール。",
+  "Service.setupResult1": "お客様のサーバーで動く {site}。リポジトリを最大5つ接続した状態です。",
+  "Service.setupResult2": "お客様のコードに合わせて書いた、ラベル、1日の上限額、レビューのルール。",
   "Service.setupResult3": "一緒に確認した、最初の1週間の実際の作業。",
   "Service.setupResult4": "30日間のメールでのサポート。",
-  "Service.setupResult5": "すべての実行、その費用、あなたの判断を待っているものが見えるパネル。",
+  "Service.setupResult5": "すべての実行、その費用、お客様の判断を待っているものが見えるパネル。",
   "Service.setupLimit1":
-    "決まった数のタスクが完了すること。それは、あなたのコード、タスクの書き方の明確さ、Claude のサブスクリプションによって変わります。",
+    "決まった数のタスクが完了すること。それは、お客様のコード、タスクの書き方の明確さ、Claude のサブスクリプションによって変わります。",
   "Service.setupLimit2":
     "間違いのない作業。レビュー担当のエージェントは多くの問題を見つけますが、すべてではありません。エージェントが間違えることもあります。",
   "Service.setupLimit3": "30日を過ぎたあとの返信時間の保証。私は一人で対応しています。",
   "Service.setupQ1": "私の Claude のログイン情報を見たり、保管したりしますか？",
   "Service.setupA1":
-    "いいえ。エージェントはあなたのサーバーで、あなた自身が入力した Claude のログインで動きます。私がそれを見たり、保管したり、経由させたりすることはありません。",
+    "いいえ。エージェントはお客様のサーバーで、ご自身が入力した Claude のログインで動きます。私がそれを見たり、保管したり、経由させたりすることはありません。",
   "Service.setupQ2": "私に確認せずにコードを変更しますか？",
   "Service.setupA2":
-    "リポジトリごとにその設定をオンにした場合だけです。その場合も、変更が取り込まれるのは、別のレビュー担当のエージェントと自動チェックの両方に合格したあとです。あなたにしかできない判断が必要になると、エージェントはそのタスクを止め、「あなた待ち」で質問します。",
+    "リポジトリごとにその設定をオンにした場合だけです。その場合も、変更が取り込まれるのは、別のレビュー担当のエージェントと自動チェックの両方に合格したあとです。お客様にしかできない判断が必要になると、エージェントはそのタスクを止め、「回答待ち」で質問します。",
   "Service.setupQ3": "エージェントが高額な請求を生むことはありますか？",
   "Service.setupA3":
     "1日の上限額をドルで設定します。上限に達すると、その日は新しい実行が始まりません。すでに始まった実行は最後まで走りますが、3時間を超える実行はありません。",
   "Service.setupQ4": "30日を過ぎたらどうなりますか？",
   "Service.setupA4":
-    "{site} はあなたのサーバーで動き続けます。あなたのものであり、ずっと無料です。引き続き私に運用を任せたい場合は、<managed>運用代行サービス</managed>があります。",
-  "Service.setupOffer": "あなたのサーバーへの導入",
+    "{site} はお客様のサーバーで動き続けます。お客様のものであり、ずっと無料です。引き続き私に運用を任せたい場合は、<managed>運用代行サービス</managed>があります。",
+  "Service.setupOffer": "お客様のサーバーへの導入",
   "Service.pilotOffer": "パイロット導入（先着5社）",
   "Service.pilotLead": "先着5社は {pilot} です。",
   "Service.pilotHint": "先着5社は {pilot}",
@@ -1093,59 +1093,59 @@ export default {
   "Service.managedCrumb": "運用代行",
   "Service.managedHeading": "AI コーディングエージェントを私が運用します。月額 {managed} から",
   "Service.managedLead":
-    "あなたの<server>サーバー</server>で {site} を動かし続け、AI <agent>エージェント</agent>が出す質問に答えます。毎週、コードで何が変わったかを読み、何が終わり、何にあなたの判断が必要かを、わかりやすい言葉でお伝えします。料金は月額 {managed} からで、どの月でも解約できます。ほかに、<claude-subscription>Claude サブスクリプション</claude-subscription>の料金を Anthropic に、サーバー代をホスティング会社にお支払いいただきます。",
+    "お客様の<server>サーバー</server>で {site} を動かし続け、AI <agent>エージェント</agent>が出す質問に答えます。毎週、コードで何が変わったかを読み、何が終わり、何にお客様の判断が必要かを、わかりやすい言葉でお伝えします。料金は月額 {managed} からで、どの月でも解約できます。ほかに、<claude-subscription>Claude サブスクリプション</claude-subscription>の料金を Anthropic に、サーバー代をホスティング会社にお支払いいただきます。",
   "Service.managedFeeMe": "月額 {managed} から",
   "Service.managedAction": "運用代行について相談する",
   "Service.managedBandTitle": "運用を私に任せませんか？",
   "Service.managedBandText":
-    "あなたのプロジェクトと、毎週何を進めたいかを教えてください。料金と開始日をお返事します。",
+    "お客様のプロジェクトと、毎週何を進めたいかを教えてください。料金と開始日をお返事します。",
   "Service.managedShort1": "月額 {managed} から。どの月でも解約できます。",
   "Service.managedShort2":
     "ほかに、Claude サブスクリプションの料金を Anthropic に、サーバー代をホスティング会社にお支払いいただきます。",
   "Service.managedShort3": "動かし続け、エージェントの質問に答えます。",
   "Service.managedShort4":
-    "毎週、わかりやすい言葉のレポートが届きます。何が変わったか、何にあなたが必要か。",
-  "Service.managedShort5": "すべてはあなたのサーバーで、あなた自身の Claude のログインで動きます。",
+    "毎週、わかりやすい言葉のレポートが届きます。何が変わったか、何にお客様が必要か。",
+  "Service.managedShort5": "すべてはお客様のサーバーで、ご自身の Claude のログインで動きます。",
   "Service.managedCost": "運用代行",
   "Service.managedCostAmount": "月額 {managed} から",
   "Service.managedEachMonth":
     "<strong>毎月</strong>（企業の場合）：私に {managed} から、Anthropic に {claudeTeam}、ホスティング会社に {server}。ホスティング会社の初期費用 {serverSetup} は最初の月にかかります。",
   "Service.managedYours": "どの月でも解約できます。解約しても、すべて動き続けます。",
   "Service.managedProvide1":
-    "あなた名義のサーバーと Claude サブスクリプション。サインインはご自身で行います。",
+    "お客様名義のサーバーと Claude サブスクリプション。サインインはご自身で行います。",
   "Service.managedProvide2":
-    "あなたの GitHub <repository>リポジトリ</repository>と、私がそこにアクセスできる権限。",
-  "Service.managedProvide3": "あなたが決めるべき判断に答える人。",
+    "お客様の GitHub <repository>リポジトリ</repository>と、私がそこにアクセスできる権限。",
+  "Service.managedProvide3": "お客様が決めるべき判断に答える人。",
   "Service.managedStep1Title": "毎日",
   "Service.managedStep1Text":
-    "実行が進んでいるかを確認し、止まる原因を直します。エージェントが判断を求めてタスクを止めたときは、私が決めてよいことなら私が答え、あなたが決めることならあなたに回します。",
+    "実行が進んでいるかを確認し、止まる原因を直します。エージェントが判断を求めてタスクを止めたときは、私が決めてよいことなら私が答え、お客様が決めることならお客様に回します。",
   "Service.managedStep2Title": "毎朝",
   "Service.managedStep2Text": "{site} が夜の間の作業を短くまとめ、私がそれを読みます。",
   "Service.managedStep3Title": "毎週",
   "Service.managedStep3Text":
-    "コードに取り込まれた内容を読み、わかりやすい言葉のレポートをお送りします。何が終わったか、いくらかかったか、何にあなたの判断が必要か。",
+    "コードに取り込まれた内容を読み、わかりやすい言葉のレポートをお送りします。何が終わったか、いくらかかったか、何にお客様の判断が必要か。",
   "Service.managedStep4Title": "新しく何かを頼みたいとき",
   "Service.managedStep4Text":
     "タスクとして書いていただくか、私に伝えていただければ私が書きます。エージェントは、ラベルで決めた順番でそれに取りかかります。",
-  "Service.managedResult1": "あなたのサーバーで動き続ける {site}。",
+  "Service.managedResult1": "お客様のサーバーで動き続ける {site}。",
   "Service.managedResult2": "エージェントの質問への回答。そのおかげで作業が止まりません。",
   "Service.managedResult3": "技術の知識がなくても読める、毎週のレポート。",
-  "Service.managedResult4": "変更そのもの。あなた自身のリポジトリに入ります。",
+  "Service.managedResult4": "変更そのもの。ご自身のリポジトリに入ります。",
   "Service.managedLimit1":
     "毎月決まった量の作業が終わること。それは、タスク、コード、Claude のサブスクリプションによって変わります。",
   "Service.managedLimit2":
     "間違いのない作業。<reviewer-agent>レビュー担当のエージェント</reviewer-agent>がすべての変更を確認しますが、すべてを見つけられるわけではありません。",
   "Service.managedQ1": "解約はどうすればいいですか？",
   "Service.managedA1":
-    "メールでお知らせください。{site} はあなたのサーバーで動き続け、ご自身で無料で動かせます。",
+    "メールでお知らせください。{site} はお客様のサーバーで動き続け、ご自身で無料で動かせます。",
   "Service.managedQ2": "先に導入が必要ですか？",
   "Service.managedA2": "最初の打ち合わせで決めます。導入の見積りは、月額料金と一緒にお出しします。",
   "Service.managedQ3": "作業の成果はどこに残りますか？",
   "Service.managedA3":
-    "あなた自身の GitHub リポジトリです。すべての変更はそこに入り、私の側には何も残しません。",
+    "ご自身の GitHub リポジトリです。すべての変更はそこに入り、私の側には何も残しません。",
   "Service.managedQ4": "私の Claude のログイン情報を見ますか？",
   "Service.managedA4":
-    "いいえ。エージェントはあなたのサーバーで、あなた自身のログインで動きます。私がそれを見たり、保管したり、経由させたりすることはありません。",
+    "いいえ。エージェントはお客様のサーバーで、ご自身のログインで動きます。私がそれを見たり、保管したり、経由させたりすることはありません。",
   "Service.managedQ5": "「{managed} から」の金額は何によって変わりますか？",
   "Service.managedOffer": "運用代行（毎月）",
   "Service.teamTitle": "開発チーム向け AI コーディングワークフロー：{team} から",
@@ -1184,14 +1184,13 @@ export default {
     "成果、価格に含まれるもの、日程、追加の作業が出てきた場合の扱いを明記します。",
   "Service.teamStep3Title": "構築",
   "Service.teamStep3Text":
-    "エージェントが従うルールを書き、あなたの<repository>リポジトリ</repository>にレビューと自動チェックを設定します。",
+    "エージェントが従うルールを書き、お客様の<repository>リポジトリ</repository>にレビューと自動チェックを設定します。",
   "Service.teamStep4Title": "トレーニング",
   "Service.teamStep4Text":
     "開発者が、タスクを書き、エージェントの作業を読み、ルールを変えられるようにトレーニングします。",
   "Service.teamStep5Title": "引き継ぎ",
   "Service.teamStep5Text": "私がいなくても、チームでワークフローを回せるようになります。",
-  "Service.teamResult1":
-    "エージェントが従う明文化されたルール。あなた自身のリポジトリに保管されます。",
+  "Service.teamResult1": "エージェントが従う明文化されたルール。ご自身のリポジトリに保管されます。",
   "Service.teamResult2": "取り込まれる前に、すべての変更が通るレビュー。",
   "Service.teamResult3": "GitHub に結果を報告する自動チェック。",
   "Service.teamResult4": "ワークフローを自分たちで回せるチーム。",
@@ -1209,7 +1208,7 @@ export default {
   "Service.teamQ4": "どの AI エージェントに対応していますか？",
   "Service.teamA4": "今は Claude Code です。",
   "Service.teamQ5": "引き継ぎのあと、ルールは誰のものになりますか？",
-  "Service.teamA5": "ルールはあなたのリポジトリに書かれていて、チームが保管し、変更していきます。",
+  "Service.teamA5": "ルールはお客様のリポジトリに書かれていて、チームが保管し、変更していきます。",
   "Service.teamOffer": "チームの AI ワークフロー",
   // Home page for business readers
   "Home.title": "AI エージェントが開発し、運用は私が担当 | {site}",
@@ -1238,7 +1237,7 @@ export default {
     "毎週、何が変わったかをわかりやすくまとめてお送りします。人の判断が必要なことは止まり、判断を待ちます。",
   "Home.shotCaption": "すべてのタスクをリアルタイムで追えるパネル。",
   "Home.shotAlt":
-    "{site} パネルの「Now」ページ。作業中の 2 件のタスクとそれぞれの現在の作業、あなたの回答を待つ 2 つの質問、そして 1 日の上限に対する今日の支出が表示されています。",
+    "{site} パネルの「Now」ページ。作業中の 2 件のタスクとそれぞれの現在の作業、お客様の回答を待つ 2 つの質問、そして 1 日の上限に対する今日の支出が表示されています。",
   "Home.safeTitle": "安全を守る仕組み",
   "Home.safe1Title": "止まって質問します。",
   "Home.safe1Text":

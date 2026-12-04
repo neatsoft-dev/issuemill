@@ -4,7 +4,7 @@ export default {
   "SiteNav.github": "GitHub",
   "SiteNav.label": "主导航",
   "SiteFrame.skip": "跳到正文",
-  "SiteFooter.pitch": "AI 代理按资深工程师定下的规则，为你开发并检查软件。",
+  "SiteFooter.pitch": "AI 智能体按资深工程师定下的规则，为你开发并检查软件。",
   "SiteFooter.contact": "联系",
   "SiteFooter.product": "产品",
   "ErrorPage.notFoundTitle": "页面不存在",
@@ -270,30 +270,31 @@ export default {
   "InnerPage.contactTitle": "想让它在你的项目上工作吗？",
   "InnerPage.contactText": "告诉我你在做什么产品，想完成哪些工作。每条消息都由我亲自阅读和回复。",
   "InnerPage.contactAction": "给我写信",
-  "Glossary.title": "AI 编程代理术语通俗解释：{site} 术语表",
+  "Glossary.title": "AI 编程智能体术语通俗解释：{site} 术语表",
   "Glossary.description":
-    "拉取请求、CI、评审代理、暂停的运行、每周用量节奏：每个术语一句话讲清楚，写给不写代码的人。",
+    "拉取请求、CI、评审智能体、暂停的运行、每周用量节奏：每个术语一句话讲清楚，写给不写代码的人。",
   "Glossary.crumb": "术语表",
-  "Glossary.heading": "用大白话解释 AI 编程代理术语",
+  "Glossary.heading": "用大白话解释 AI 编程智能体术语",
   "Glossary.lead":
-    "本站谈到 AI 代理和代码时用到的词，每个都用一句简单的话解释，写给不写代码的人。页面第一次用到某个术语时，会链接到这里。",
-  "Glossary.agentsTitle": "代理如何工作",
-  "Glossary.agentName": "代理（AI 代理）",
+    "本站谈到 AI 智能体和代码时用到的词，每个都用一句简单的话解释，写给不写代码的人。页面第一次用到某个术语时，会链接到这里。",
+  "Glossary.agentsTitle": "智能体如何工作",
+  "Glossary.agentName": "智能体（AI 智能体）",
   "Glossary.agentText":
     "由 AI 模型驱动的程序：它读懂你的任务，修改代码，再检查自己的工作，不需要人一步步输入指令。",
   "Glossary.runName": "运行",
-  "Glossary.runText": "代理处理一项任务的一次会话，从开始一直到完成，或者到需要你出面为止。",
+  "Glossary.runText": "智能体处理一项任务的一次会话，从开始一直到完成，或者到需要你出面为止。",
   "Glossary.parkedName": "暂停的运行",
   "Glossary.parkedText":
     "在任务完成前停下、并给下一次运行留下说明的运行。最常见的情况是它的拉取请求在等自动检查通过。下一次运行会从这份说明接着做这项任务。",
-  "Glossary.reviewerName": "评审代理",
-  "Glossary.reviewerText": "另一个独立的 AI 代理，负责评审每一处改动。改动必须经它通过，才能合入。",
+  "Glossary.reviewerName": "评审智能体",
+  "Glossary.reviewerText":
+    "另一个独立的 AI 智能体，负责评审每一处改动。改动必须经它通过，才能合入。",
   "Glossary.codeTitle": "代码与 GitHub",
   "Glossary.repositoryName": "代码仓库",
   "Glossary.repositoryText": "GitHub 上的一个文件夹，存放一个项目的代码及其完整历史。",
   "Glossary.issueName": "GitHub Issue",
   "Glossary.issueText":
-    "写在 GitHub 上的一项任务，比如要修复的 bug 或要添加的功能。代理就是根据这些来工作的。",
+    "写在 GitHub 上的一项任务，比如要修复的 bug 或要添加的功能。智能体就是根据这些来工作的。",
   "Glossary.pullRequestName": "拉取请求（pull request）",
   "Glossary.pullRequestText": "对代码提出的一项改动，与旧代码并排显示，要先通过检查才能合入。",
   "Glossary.reviewName": "代码评审",
@@ -305,17 +306,17 @@ export default {
   "Glossary.costsTitle": "费用与上限",
   "Glossary.subscriptionName": "Claude 订阅",
   "Glossary.subscriptionText":
-    "你向 Anthropic 购买的 Claude 月度套餐。代理使用你的订阅运行，并受它的用量上限约束。",
+    "你向 Anthropic 购买的 Claude 月度套餐。智能体使用你的订阅运行，并受它的用量上限约束。",
   "Glossary.dailyLimitName": "每日预算",
   "Glossary.dailyLimitText":
-    "代理一天内最多可以花的钱，以美元计。达到之后，当天不再启动新的运行；已经在进行的运行会跑完。",
+    "智能体一天内最多可以花的钱，以美元计。达到之后，当天不再启动新的运行；已经在进行的运行会跑完。",
   "Glossary.paceName": "每周用量节奏",
   "Glossary.paceText":
     "一个 Claude 账号消耗每周额度的快慢。工作会据此排序，让额度撑到每周重置；节奏本身不会叫停任何运行。",
   "Glossary.hostingTitle": "在哪里运行",
   "Glossary.serverName": "服务器",
   "Glossary.serverText":
-    "一台一直开机联网的电脑，可以放在家里，也可以租用，{site} 和代理就在上面运行。",
+    "一台一直开机联网的电脑，可以放在家里，也可以租用，{site} 和智能体就在上面运行。",
   "Glossary.selfHostedName": "自托管",
   "Glossary.selfHostedText": "在你自己的服务器上运行软件，而不是在别人的服务器上。",
   "Glossary.agplName": "开源，AGPL-3.0",
@@ -327,7 +328,7 @@ export default {
   "About.crumb": "关于",
   "About.heading": "谁在打造 {site}，为什么",
   "About.lead":
-    "我是 Anton Shubin，一名开发者，用遵循书面规则的 AI 代理来构建软件。我为自己的项目打造了 {site}，它每天都在这些项目上工作。软件是免费的，由我的安装和托管运维服务来支撑。",
+    "我是 Anton Shubin，一名开发者，用遵循书面规则的 AI 智能体来构建软件。我为自己的项目打造了 {site}，它每天都在这些项目上工作。软件是免费的，由我的安装和托管运维服务来支撑。",
   "About.short1": "我从 2013 年起为客户开发软件。",
   "About.short2": "我打造 {site} 来推进自己的项目，现在仍然如此。",
   "About.short3": "软件是免费的。由我的安装和托管运维服务来支撑。",
@@ -342,7 +343,7 @@ export default {
   "About.why1":
     "以前我在自己的项目上手动运行 Claude Code。很快，检查和重启运行占用的时间就比写代码本身还多。",
   "About.why2":
-    "于是我打造了 {site} 来接手这部分工作。它挑选下一个 issue，启动一次运行，让第二个代理检查改动，测试通过后就合并。大多数早上，我只需要回答它留给我的问题。",
+    "于是我打造了 {site} 来接手这部分工作。它挑选下一个 issue，启动一次运行，让第二个智能体检查改动，测试通过后就合并。大多数早上，我只需要回答它留给我的问题。",
   "About.whyNumbers": "从 {from} 到 {to}，{site} 在我自己的机器上处理了我的 {projects} 个项目。",
   "About.why3": "它在一些地方还比较粗糙，我发现哪里出问题就修哪里。",
   "About.paidTitle": "费用从哪里来",
@@ -358,12 +359,12 @@ export default {
   "About.reach1": "请通过<contact>联系页面</contact>给我写信。",
   "About.reach2": "我的个人网站 <home>antonshubin.com</home> 展示了我的其他工作。",
   "About.readHow": "{site} 如何工作，一步一步",
-  "About.readSecurity": "代理运行能接触什么，不能接触什么",
-  "Security.title": "{site} 的安全：代理运行能碰到什么",
+  "About.readSecurity": "智能体运行能接触什么，不能接触什么",
+  "Security.title": "{site} 的安全：智能体运行能碰到什么",
   "Security.description":
     "运行留在你的服务器上，使用你自己的 Claude 登录。时限、内存和进程上限、每日预算、评审和全绿的 CI 共同限制每一次运行。",
   "Security.crumb": "安全",
-  "Security.heading": "代理运行能碰什么，不能碰什么",
+  "Security.heading": "智能体运行能碰什么，不能碰什么",
   "Security.lead":
     "每次<run>运行</run>都在你自己的<server>服务器</server>上进行，使用你自己的 Claude 登录。运行可以做这台服务器上该用户能做的任何事，所以 {site} 从外部限制它：时限、内存和进程上限、每日预算，以及任何改动进入之前的独立评审。",
   "Security.short1": "运行发生在你的服务器上。我的服务器上什么都不运行。",
@@ -374,9 +375,9 @@ export default {
   "Security.short5": "请私下向我报告安全漏洞，切勿公开。",
   "Security.whereTitle": "什么在哪里运行",
   "Security.whereText1":
-    "{site} 和它启动的每个<agent>代理</agent>都运行在你的服务器上，而不是我的。",
+    "{site} 和它启动的每个<agent>智能体</agent>都运行在你的服务器上，而不是我的。",
   "Security.whereText2":
-    "代理就是 Claude Code，Anthropic 自己的工具，也就是你安装在那台服务器上的那一份。它在工作时会把你的代码发送给 Anthropic，Claude Code 一向如此。",
+    "智能体就是 Claude Code，Anthropic 自己的工具，也就是你安装在那台服务器上的那一份。它在工作时会把你的代码发送给 Anthropic，Claude Code 一向如此。",
   "Security.touchTitle": "运行能碰什么，不能碰什么",
   "Security.touchText":
     "每个 <issue>GitHub Issue</issue> 都在<repository>代码仓库</repository>的一份独立副本中处理，同一个 Issue 同一时间只有一次运行在处理。这份副本是一个工作文件夹，不是一堵墙。",
@@ -394,7 +395,7 @@ export default {
   "Security.cannot3":
     "通过设置拿到密钥，它自己的 Claude 登录除外。运行启动时的设置是空的，只加上一个简短的列表。",
   "Security.touchAdvice":
-    "所以，请把 {site} 放在这样的服务器和用户下：上面只有你愿意让代理接触到的东西。",
+    "所以，请把 {site} 放在这样的服务器和用户下：上面只有你愿意让智能体接触到的东西。",
   "Security.loginsTitle": "它用的是谁的订阅和登录",
   "Security.loginsText1":
     "你的。每次运行都用你为该项目选择的 <subscription>Claude 订阅</subscription>登录，费用计入该订阅。{site} 不接受 API 密钥，运行也绝不会退而改用其他账号。",
@@ -406,7 +407,7 @@ export default {
   "Security.termsText2":
     "同一页面还说，Pro、Max 和 Ultra 套餐的用量上限是按普通的个人使用来设定的。Anthropic 的消费者条款禁止通过机器人或脚本访问，除非你使用 API 密钥或得到 Anthropic 允许。Team、Enterprise 和 API 的使用适用商业条款。",
   "Security.termsText3":
-    "在个人套餐上无人值守地运行代理，这些条文并没有明确涵盖。对公司来说，Team 或 Enterprise 套餐是更稳妥的选择。请自己阅读条款，如有疑问请询问 Anthropic。",
+    "在个人套餐上无人值守地运行智能体，这些条文并没有明确涵盖。对公司来说，Team 或 Enterprise 套餐是更稳妥的选择。请自己阅读条款，如有疑问请询问 Anthropic。",
   "Security.termsSource":
     "阅读于 {date}：<legal>Claude Code 法律与合规</legal>、<consumer>消费者条款</consumer>、<commercial>商业条款</commercial>。",
   "Security.stopTitle": "运行如何被停止",
@@ -421,9 +422,9 @@ export default {
   "Security.stopNow": "<b>停止。</b>在运行的页面上，可以立即停止它，或要求它在 10 分钟内收尾。",
   "Security.reviewTitle": "评审、CI，以及它们可能漏掉的东西",
   "Security.reviewText1":
-    "改动进入之前，一个独立的<reviewer>评审代理</reviewer>会阅读它，并且必须让它通过。之后，只有你的 <ci>CI</ci> 为绿色时，{site} 才会<merge>合并</merge>这个<pr>拉取请求</pr>。",
+    "改动进入之前，一个独立的<reviewer>评审智能体</reviewer>会阅读它，并且必须让它通过。之后，只有你的 <ci>CI</ci> 为绿色时，{site} 才会<merge>合并</merge>这个<pr>拉取请求</pr>。",
   "Security.reviewText2":
-    "两者都可能有遗漏。评审代理是一个 AI 模型，细心的人也许能发现的问题，它会漏掉。CI 只能发现你的测试检查到的问题。写出改动的运行也拥有你的 GitHub 登录，所以这些只是要求它遵守的规则，加上 {site} 自身代码中的一项检查，而不是一把锁。",
+    "两者都可能有遗漏。评审智能体是一个 AI 模型，细心的人也许能发现的问题，它会漏掉。CI 只能发现你的测试检查到的问题。写出改动的运行也拥有你的 GitHub 登录，所以这些只是要求它遵守的规则，加上 {site} 自身代码中的一项检查，而不是一把锁。",
   "Security.reviewText3":
     "锁在 GitHub 上：开启分支保护，这样没有通过你要求的检查，什么都合并不进去。",
   "Security.reportTitle": "如何报告安全漏洞",
@@ -437,17 +438,17 @@ export default {
   "Security.readDevelopers": "给你的开发者看的技术细节",
   "Dev.title": "让 Claude Code 无人值守地处理 GitHub Issue：{site}",
   "Dev.description":
-    "由代码挑选的队列、每个 Issue 一个 git worktree、带时限和上限的 systemd 单元、评审代理，CI 全绿即合并。AGPL-3.0。",
+    "由代码挑选的队列、每个 Issue 一个 git worktree、带时限和上限的 systemd 单元、评审智能体，CI 全绿即合并。AGPL-3.0。",
   "Dev.crumb": "开发者",
   "Dev.heading": "让 Claude Code 无人值守地处理你的 GitHub Issue",
   "Dev.lead":
-    "{site} 在你自己的 Linux 机器上以无头模式启动 Claude Code，每个 GitHub Issue 一次运行。每次运行都有 systemd 限制，评审代理会检查每一处改动，CI 变绿后改动即被合并。它是采用 AGPL-3.0 许可的自由软件。",
+    "{site} 在你自己的 Linux 机器上以无头模式启动 Claude Code，每个 GitHub Issue 一次运行。每次运行都有 systemd 限制，评审智能体会检查每一处改动，CI 变绿后改动即被合并。它是采用 AGPL-3.0 许可的自由软件。",
   "Dev.note": "源代码尚未公开。<install>开放时发邮件通知我</install>。",
   "Dev.short1":
     "一次规划运行为每个待办列表排好顺序。代码根据标签、里程碑和 blocked-by 关联构建队列，并挑选下一个 Issue。",
   "Dev.short2": "每个 Issue 一次主管运行，各自在独立的 git worktree 中。",
   "Dev.short3": "每次运行都是一个 systemd 单元，有时限、内存上限和进程数上限。",
-  "Dev.short4": "每处改动都必须通过评审代理，并且只有在所有 GitHub 检查都为绿色时才会合并。",
+  "Dev.short4": "每处改动都必须通过评审智能体，并且只有在所有 GitHub 检查都为绿色时才会合并。",
   "Dev.short5":
     "每个 Claude 账号都有以美元计的每日预算。每周用量节奏只用来给工作排序，不会叫停任何东西。",
   "Dev.queueTitle": "队列如何挑选下一个 Issue",
@@ -476,9 +477,9 @@ export default {
   "Dev.unitMemory": "内存最多 8 GB。",
   "Dev.unitTasks": "进程和线程最多 4,000 个。",
   "Dev.unitEnv": "运行的主进程从空环境启动，只加上分配给这次运行的变量。",
-  "Dev.reviewTitle": "评审代理把关，CI 全绿后合并",
+  "Dev.reviewTitle": "评审智能体把关，CI 全绿后合并",
   "Dev.reviewAgent":
-    "写出改动的代理从不批准自己的改动。由另一个独立的评审代理检查改动。通过后，它会留下一条评论，注明拉取请求的 head 提交。",
+    "写出改动的智能体从不批准自己的改动。由另一个独立的评审智能体检查改动。通过后，它会留下一条评论，注明拉取请求的 head 提交。",
   "Dev.reviewHead": "{site} 只合并这个提交。评审之后再有推送会暂缓合并，草稿状态的拉取请求也一样。",
   "Dev.reviewCi":
     "它读取 GitHub 在拉取请求上显示的检查，所以任何向 GitHub 报告结果的 CI 都能用。所有检查都以绿色结束后，它会执行 squash 合并。只要有检查还在进行或为红色，或者根本没有检查，它就暂缓。",
@@ -513,27 +514,27 @@ export default {
     "源代码即将开放。留下你的邮箱，开放时以及 {site} 有变化时，你会收到一封简短的通知。",
   "Dev.installNoForm": "源代码即将开放。",
   "Dev.readHow": "一步步看它如何工作",
-  "Dev.readSecurity": "代理运行能碰什么，不能碰什么",
+  "Dev.readSecurity": "智能体运行能碰什么，不能碰什么",
   "CmpFacts.source": "来源：<link>{host}</link>，核对于<time>{date}</time>",
-  "CmpHub.title": "{site} 对比：Claude Code、托管代理与招聘开发者",
+  "CmpHub.title": "{site} 对比：Claude Code、托管智能体与招聘开发者",
   "CmpHub.description":
-    "Claude Code 自带的自动化、托管编程代理，还是招一位开发者：各自的费用、运行位置，以及何时该选哪个。",
+    "Claude Code 自带的自动化、托管编程智能体，还是招一位开发者：各自的费用、运行位置，以及何时该选哪个。",
   "CmpHub.crumb": "对比",
-  "CmpHub.heading": "AI 代理、单用 Claude Code，还是招开发者：哪个适合你",
+  "CmpHub.heading": "AI 智能体、单用 Claude Code，还是招开发者：哪个适合你",
   "CmpHub.lead":
-    "要完成你的 GitHub Issue，还有另外三种方式：Claude Code 自带的自动化、由厂商托管的编程代理，或者你招的人。{site} 在你自己的服务器上运行 Claude Code，按顺序处理你的 <issue>GitHub Issue</issue>，配有评审代理和每日预算。每种方式都有自己的优势，本页说明各自赢在哪里。",
+    "要完成你的 GitHub Issue，还有另外三种方式：Claude Code 自带的自动化、由厂商托管的编程智能体，或者你招的人。{site} 在你自己的服务器上运行 Claude Code，按顺序处理你的 <issue>GitHub Issue</issue>，配有评审智能体和每日预算。每种方式都有自己的优势，本页说明各自赢在哪里。",
   "CmpHub.short1":
     "如果每项任务都由你自己启动，或者几个定时任务就能覆盖工作，单用 Claude Code 就够了。",
-  "CmpHub.short2": "如果你什么都不想安装，也不介意工作在厂商的云上运行，托管代理适合你。",
+  "CmpHub.short2": "如果你什么都不想安装，也不介意工作在厂商的云上运行，托管智能体适合你。",
   "CmpHub.short3": "如果工作需要做产品决策，或者你这边没人能评审代码，招开发者更合适。",
   "CmpHub.short4":
-    "如果你写好的 Issue 多到做不完，希望它们在你的服务器上完成，并配有评审代理和<limit>每日预算</limit>，{site} 适合你。",
+    "如果你写好的 Issue 多到做不完，希望它们在你的服务器上完成，并配有评审智能体和<limit>每日预算</limit>，{site} 适合你。",
   "CmpHub.short5":
     "{site} 是我做的，所以我并不中立。关于其他产品的每条事实都链接到它们自己的页面，并注明我核对的日期。",
   "CmpHub.tableTitle": "四种方式并排对比",
   "CmpHub.caption": "{site} 与另外三种方式，核对于 {date}",
   "CmpHub.colClaude": "单用 Claude Code",
-  "CmpHub.colHosted": "托管编程代理",
+  "CmpHub.colHosted": "托管编程智能体",
   "CmpHub.colHire": "招一位开发者",
   "CmpHub.yes": "是",
   "CmpHub.partial": "部分",
@@ -565,11 +566,11 @@ export default {
   "CmpHub.readPricing": "价格",
   "CmpClaude.title": "选 {site}，还是 Claude Code 自带的自动化？",
   "CmpClaude.description":
-    "Claude Code 自带的定时任务和 GitHub Action 能做什么，以及 {site} 在哪些地方增加了队列、评审代理、每日预算和你自己的 CI。",
+    "Claude Code 自带的定时任务和 GitHub Action 能做什么，以及 {site} 在哪些地方增加了队列、评审智能体、每日预算和你自己的 CI。",
   "CmpClaude.crumb": "单用 Claude Code",
   "CmpClaude.heading": "单用 Claude Code 还不够吗？",
   "CmpClaude.lead":
-    "很多时候是够的。Claude Code 已经能通过自己的 Action 在 GitHub 上工作，按计划运行保存的任务，并在 Team 和 Enterprise 套餐中评审<pr>拉取请求</pr>。{site} 补上了这些工具留给你做的部分：它挑选下一个 Issue，让另一个独立的评审代理检查每处改动，守住每日预算，并且只在你的 <ci>CI</ci> 全绿时才合并。",
+    "很多时候是够的。Claude Code 已经能通过自己的 Action 在 GitHub 上工作，按计划运行保存的任务，并在 Team 和 Enterprise 套餐中评审<pr>拉取请求</pr>。{site} 补上了这些工具留给你做的部分：它挑选下一个 Issue，让另一个独立的评审智能体检查每处改动，守住每日预算，并且只在你的 <ci>CI</ci> 全绿时才合并。",
   "CmpClaude.card":
     "Claude Code 的 GitHub Action、定时任务和 Code Review，以及 {site} 在此之上增加了什么。",
   "CmpClaude.short1":
@@ -600,7 +601,7 @@ export default {
   "CmpClaude.adds1":
     "由代码根据你的标签、里程碑和 blocked-by 关联挑选下一个 Issue，每个 Issue 都有自己的<run>运行</run>，在自己的<repo>代码仓库</repo>副本中进行。",
   "CmpClaude.adds2":
-    "每处改动都必须经另一个独立的<reviewer>评审代理</reviewer>通过；只要你的 CI 是红的，就不会合并。",
+    "每处改动都必须经另一个独立的<reviewer>评审智能体</reviewer>通过；只要你的 CI 是红的，就不会合并。",
   "CmpClaude.adds3":
     "每个 Claude 账号都有以美元计的每日预算，花完后不再启动新的运行；已经开始的运行会跑完。",
   "CmpClaude.adds4": "需要只有你能做的决定时，运行会停下来等你回答，下一次运行接着做。",
@@ -609,21 +610,21 @@ export default {
     "如果每项任务都由你自己启动，几个定时任务就能覆盖你的工作，或者你不想维护一台服务器，就选 Anthropic 自己的工具。它们包含在你的订阅里，不需要安装任何东西。",
   "CmpClaude.pick2":
     "如果你的公司用的是 Team 或 Enterprise 套餐，想在每个拉取请求上得到一条评审意见，Code Review 不需要 {site} 就能做到。等你写好的 Issue 多到做不完，又希望按顺序逐个处理时，{site} 才值得用。",
-  "CmpHosted.title": "自托管 {site}，还是托管编程代理？",
+  "CmpHosted.title": "自托管 {site}，还是托管编程智能体？",
   "CmpHosted.description":
-    "托管代理运行在厂商的云上，{site} 则用你的订阅运行在你的服务器上。事实注明日期，附来源链接。",
-  "CmpHosted.crumb": "托管编程代理",
-  "CmpHosted.heading": "托管编程代理，还是运行在你自己服务器上的代理？",
+    "托管智能体运行在厂商的云上，{site} 则用你的订阅运行在你的服务器上。事实注明日期，附来源链接。",
+  "CmpHosted.crumb": "托管编程智能体",
+  "CmpHosted.heading": "托管编程智能体，还是运行在你自己服务器上的智能体？",
   "CmpHosted.lead":
-    "托管<agent>编程代理</agent>在厂商的云上执行每项任务，所以什么都不用安装。{site} 在你自己的服务器上运行 Claude Code，使用你已经付费的 Claude 订阅。图省事就选托管代理；如果你希望代码和登录凭据留在自己手里，并让积压的任务自动推进，就选 {site}。",
+    "托管<agent>编程智能体</agent>在厂商的云上执行每项任务，所以什么都不用安装。{site} 在你自己的服务器上运行 Claude Code，使用你已经付费的 Claude 订阅。图省事就选托管智能体；如果你希望代码和登录凭据留在自己手里，并让积压的任务自动推进，就选 {site}。",
   "CmpHosted.card":
     "OpenAI Codex、GitHub Copilot、Google Jules 和 Devin，与运行在你自己服务器上的 Claude Code 对比。",
   "CmpHosted.short1":
     "OpenAI Codex、GitHub Copilot、Google Jules 和 Devin 在各自厂商的云上执行你的任务。",
   "CmpHosted.short2": "从我读过的页面看，它们每一个都要从人交给它的任务开始。",
   "CmpHosted.short3":
-    "{site} 只运行 Claude Code。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的代理更合适。",
-  "CmpHosted.factsTitle": "逐一看托管代理",
+    "{site} 只运行 Claude Code。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的智能体更合适。",
+  "CmpHosted.factsTitle": "逐一看托管智能体",
   "CmpHosted.factsText": "每一条都链接到我阅读的厂商页面，并注明日期。价格以美元计，不含税。",
   "CmpHosted.codexWhere": "在云上为每项任务分配独立的工作空间，等你准备好了再开拉取请求。",
   "CmpHosted.codexPrice":
@@ -640,32 +641,32 @@ export default {
   "CmpHosted.devinStart":
     "从 Linear 或 Jira 工单、Slack 或 Teams 讨论串以及它的网页应用接收工作，并留下待评审的草稿拉取请求。",
   "CmpHosted.devinPrice":
-    "它的云端代理包含在每月 $20 的 Pro 套餐中；Teams 套餐每月固定 $80，最多 100 名用户。",
+    "它的云端智能体包含在每月 $20 的 Pro 套餐中；Teams 套餐每月固定 $80，最多 100 名用户。",
   "CmpHosted.devinVpc": "企业客户可以在自己的私有云中运行它。",
   "CmpHosted.ownTitle": "运行在你的服务器上，有什么不同",
   "CmpHosted.own1":
-    "{site} 运行在你的服务器上，登录你自己的 Claude 账号，登录凭据从不离开这台服务器。每次运行都有期限以及内存和进程上限，由评审代理检查，并且只在你的 CI 全绿时才合并。",
+    "{site} 运行在你的服务器上，登录你自己的 Claude 账号，登录凭据从不离开这台服务器。每次运行都有期限以及内存和进程上限，由评审智能体检查，并且只在你的 CI 全绿时才合并。",
   "CmpHosted.own2":
     "软件以 <agpl>AGPL-3.0</agpl> 免费提供，可以<selfhosted>自托管</selfhosted>。你直接向 Anthropic 支付订阅费，向服务器提供商支付服务器费用。",
-  "CmpHosted.pickTitle": "什么时候托管代理更合适",
+  "CmpHosted.pickTitle": "什么时候托管智能体更合适",
   "CmpHosted.pick1":
-    "如果你不想维护服务器，你的团队已经在为 ChatGPT、Copilot 或 Google AI 付费，或者你想在聊天或 Issue 里一次交出一项任务，就选托管代理。",
+    "如果你不想维护服务器，你的团队已经在为 ChatGPT、Copilot 或 Google AI 付费，或者你想在聊天或 Issue 里一次交出一项任务，就选托管智能体。",
   "CmpHosted.pick2":
-    "如果你希望积压的任务按顺序推进，有评审代理和你设定的每日预算，而且工作留在你掌控的服务器上，就选 {site}。",
-  "CmpHire.title": "AI 编程代理还是招开发者：哪个适合你",
+    "如果你希望积压的任务按顺序推进，有评审智能体和你设定的每日预算，而且工作留在你掌控的服务器上，就选 {site}。",
+  "CmpHire.title": "AI 编程智能体还是招开发者：哪个适合你",
   "CmpHire.description":
-    "AI 代理擅长什么，哪里仍然需要开发者，以及两者各让一家小公司花多少钱，并附上我自己项目中的真实运行数字。",
+    "AI 智能体擅长什么，哪里仍然需要开发者，以及两者各让一家小公司花多少钱，并附上我自己项目中的真实运行数字。",
   "CmpHire.crumb": "招一位开发者",
-  "CmpHire.heading": "AI 编程代理，还是招一位开发者",
+  "CmpHire.heading": "AI 编程智能体，还是招一位开发者",
   "CmpHire.lead":
-    "如今 AI 代理能完成大量常规代码，但它们不决定要做什么。在我自己的项目上，{site} 的大多数运行完成了任务，或把任务干净地交给了下一次运行；其余的向我提问、被阻塞或失败了。当工作需要对产品做判断时，请雇用开发者；当写好的任务比人手还多时，再加入代理。",
-  "CmpHire.card": "代理在我的项目上做了什么，什么仍需要人来做，以及每条路的花费。",
-  "CmpHire.short1": "代理处理写清楚、范围明确的任务。任务是什么，由人来决定。",
+    "如今 AI 智能体能完成大量常规代码，但它们不决定要做什么。在我自己的项目上，{site} 的大多数运行完成了任务，或把任务干净地交给了下一次运行；其余的向我提问、被阻塞或失败了。当工作需要对产品做判断时，请雇用开发者；当写好的任务比人手还多时，再加入智能体。",
+  "CmpHire.card": "智能体在我的项目上做了什么，什么仍需要人来做，以及每条路的花费。",
+  "CmpHire.short1": "智能体处理写清楚、范围明确的任务。任务是什么，由人来决定。",
   "CmpHire.short2":
     "从 {from} 到 {to}，{site} 在我的 {projects} 个项目上完成了 {runs} 次运行，其中 {done} 次完成了任务。",
   "CmpHire.short3": "美国软件开发者的年薪中位数是 $135,980；Claude Max 订阅每月 $100。",
-  "CmpHire.short4": "大多数小公司两者都需要：代理处理积压的任务，人负责决策和评审。",
-  "CmpHire.numbersTitle": "代理在我的项目上做了什么",
+  "CmpHire.short4": "大多数小公司两者都需要：智能体处理积压的任务，人负责决策和评审。",
+  "CmpHire.numbersTitle": "智能体在我的项目上做了什么",
   "CmpHire.numbersText":
     "这是 {site} 在我项目上的自有记录，从 {from} 到 {to}：{projects} 个项目，共 {runs} 次<run>运行</run>。",
   "CmpHire.numbersDone": "{done} 次完成了任务。",
@@ -677,10 +678,10 @@ export default {
     "共合并了 {merged} 个拉取请求。按 API 价格计算，其中一半每个花费不到 {median}，十个中有一个超过 {p90}。我实际按订阅付费。",
   "CmpHire.personTitle": "哪些仍需要人",
   "CmpHire.personText":
-    "敲代码的是代理。下面这些仍由我负责，换到你那里，也会由你或你的开发者负责：",
+    "敲代码的是智能体。下面这些仍由我负责，换到你那里，也会由你或你的开发者负责：",
   "CmpHire.person1": "决定做什么，以及按什么顺序做。",
-  "CmpHire.person2": "把每项任务写得足够清楚，让代理能完成。",
-  "CmpHire.person3": "回答代理停下来提出的问题。",
+  "CmpHire.person2": "把每项任务写得足够清楚，让智能体能完成。",
+  "CmpHire.person3": "回答智能体停下来提出的问题。",
   "CmpHire.person4": "亲自评审最要紧的部分：支付、安全和客户数据。",
   "CmpHire.costsTitle": "每条路的成本",
   "CmpHire.costsText":
@@ -692,36 +693,36 @@ export default {
   "CmpHire.costTeam": "Team Premium 席位每月 $125，按年付费则每月 $100。",
   "CmpHire.pickTitle": "什么时候应该先招开发者",
   "CmpHire.pick1":
-    "如果你还没有写好的任务，产品还在摸索阶段，或者你这边没人能看懂代码，就先招一位开发者。代理能放大一个知道该做什么的人的产出，但不能取代这个人。",
+    "如果你还没有写好的任务，产品还在摸索阶段，或者你这边没人能看懂代码，就先招一位开发者。智能体能放大一个知道该做什么的人的产出，但不能取代这个人。",
   "CmpHire.pick2":
-    "如果你已经有这样的人，而积压的任务多到他跟不上，加上代理是增加人手更便宜的方式。告诉我你的团队情况，我会告诉你哪种适合。",
-  "CmpHire.contactTitle": "不确定需要代理、开发者，还是两者都要？",
+    "如果你已经有这样的人，而积压的任务多到他跟不上，加上智能体是增加人手更便宜的方式。告诉我你的团队情况，我会告诉你哪种适合。",
+  "CmpHire.contactTitle": "不确定需要智能体、开发者，还是两者都要？",
   "CmpHire.contactText": "告诉我你在做什么产品、有谁在做。每条消息都由我亲自阅读和回复。",
   "CmpHire.contactAction": "给我写信",
   "Hiw.title": "{site} 的工作原理：从 GitHub Issue 到合并的代码",
   "Hiw.description":
-    "代码挑选下一个 Issue，Claude Code 在你的服务器上完成工作，另一个独立的评审代理检查它，测试通过后才合并。每一步都用通俗的话讲清楚。",
+    "代码挑选下一个 Issue，Claude Code 在你的服务器上完成工作，另一个独立的评审智能体检查它，测试通过后才合并。每一步都用通俗的话讲清楚。",
   "Hiw.crumb": "工作原理",
   "Hiw.h1": "{site} 如何把你的任务清单变成完成的代码",
   "Hiw.lead":
-    "你把任务写成 <issue>GitHub Issue</issue>。{site} 挑选下一个，一个 <agent>AI 代理</agent>在你的<server>服务器</server>上完成工作，另一个代理检查它，只有所有测试都通过，改动才会合入。下面用通俗的话讲清每一步。",
+    "你把任务写成 <issue>GitHub Issue</issue>。{site} 挑选下一个，一个 <agent>AI 智能体</agent>在你的<server>服务器</server>上完成工作，另一个智能体检查它，只有所有测试都通过，改动才会合入。下面用通俗的话讲清每一步。",
   "Hiw.short1": "你在 GitHub 上写任务。由代码而不是 AI 决定下一个做哪个。",
   "Hiw.short2": "每项任务都作为单独的作业在你的服务器上运行，使用你的 Claude 订阅。",
-  "Hiw.short3": "另一个独立的评审代理检查每处改动，只要有测试失败，就不会合入。",
-  "Hiw.short4": "以美元计的每日预算给代理的花费封顶。",
+  "Hiw.short3": "另一个独立的评审智能体检查每处改动，只要有测试失败，就不会合入。",
+  "Hiw.short4": "以美元计的每日预算给智能体的花费封顶。",
   "Hiw.short5": "需要你做选择的任务会等你；每天早上，一份简短的报告告诉你发生了什么。",
   "Hiw.queueTitle": "队列：接下来做什么",
   "Hiw.queueText":
     "你项目中未关闭的 <issue>GitHub Issue</issue> 会成为任务，但里程碑之外的低优先级 Issue 和标记为等你处理的 Issue 除外。由代码而不是 AI 模型给它们排序：关键工作优先，然后是最近到期的里程碑，最后是其余的待办事项。被另一项未关闭任务阻塞的任务，会等那项任务关闭。",
   "Hiw.queueLink": "队列如何工作",
-  "Hiw.runTitle": "运行：代理完成工作",
+  "Hiw.runTitle": "运行：智能体完成工作",
   "Hiw.runText":
     "{site} 为每项任务启动一次<run>运行</run>：Claude Code 在你<server>服务器</server>上的一份独立<repo>代码仓库</repo>副本中工作，登录你的 <subscription>Claude 订阅</subscription>。每次运行都有时间上限和内存上限，卡住的运行会被停掉。它做出的改动会成为一个<pr>拉取请求</pr>。",
   "Hiw.reviewerTitle": "评审与合并",
   "Hiw.reviewerText":
-    "另一个独立的<reviewer>评审代理</reviewer>阅读改动，必须由它通过。之后，只有当每项<ci>自动检查</ci>都是绿色时，{site} 才会<merge>合并</merge>它。如果检查因为真正的问题失败，会有一次新的运行来修复。",
+    "另一个独立的<reviewer>评审智能体</reviewer>阅读改动，必须由它通过。之后，只有当每项<ci>自动检查</ci>都是绿色时，{site} 才会<merge>合并</merge>它。如果检查因为真正的问题失败，会有一次新的运行来修复。",
   "Hiw.reviewerLink": "改动如何接受检查",
-  "Hiw.limitsTitle": "预算与节奏：代理可以花多少",
+  "Hiw.limitsTitle": "预算与节奏：智能体可以花多少",
   "Hiw.limitsText":
     "你为每个 Claude 账号设定以美元计的<limit>每日预算</limit>。达到之后，当天不再启动新的运行，已经在进行的运行会跑完。<pace>每周用量节奏</pace>会给工作排序，让账号的每周额度撑到重置。",
   "Hiw.limitsLink": "预算如何工作",
@@ -751,7 +752,7 @@ export default {
     "面板的“优先级”页面设定各个项目如何分配工作。每个项目有一个 0 到 10 的权重，你还可以把某个项目标为“今天重点”，让它排在最前。你也可以设定任何项目最多等多久就轮到它：默认六小时，可以修改。",
   "HiwQueue.decidesTitle": "它如何决定",
   "HiwQueue.decides1":
-    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复代理所用工具的任务，会在里程碑还有工作时等待，除非里程碑需要它们。",
+    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复智能体所用工具的任务，会在里程碑还有工作时等待，除非里程碑需要它们。",
   "HiwQueue.decides2":
     "在项目之间，等待时间超过你设定上限的项目优先，然后是标为“今天重点”的项目。接着，在分配模式下，按权重计算运行时长最少的项目排在前面；两个项目接近时，由它们各自 Claude 账号的<pace>每周用量节奏</pace>决定。在严格模式下，由你设定的顺序决定。",
   "HiwQueue.decides3":
@@ -765,31 +766,31 @@ export default {
     "从 {from} 到 {to}，队列在我的 {projects} 个项目中启动了 {runs} 次运行，合并了 {merged} 个拉取请求。",
   "HiwReviewer.title": "合并前的 AI 代码评审：{site} 如何把关",
   "HiwReviewer.description":
-    "每处改动都必须由另一个独立的评审代理通过，只要你的 CI 是红的，就不会合并。它检查什么，又可能漏掉什么。",
-  "HiwReviewer.crumb": "评审代理",
+    "每处改动都必须由另一个独立的评审智能体通过，只要你的 CI 是红的，就不会合并。它检查什么，又可能漏掉什么。",
+  "HiwReviewer.crumb": "评审智能体",
   "HiwReviewer.h1": "改动在合入前如何接受检查",
   "HiwReviewer.lead":
-    "每处改动都必须由另一个独立的<reviewer>评审代理</reviewer>通过；只要你的<ci>自动检查</ci>是红的，{site} 就不会<merge>合并</merge>任何东西。",
+    "每处改动都必须由另一个独立的<reviewer>评审智能体</reviewer>通过；只要你的<ci>自动检查</ci>是红的，{site} 就不会<merge>合并</merge>任何东西。",
   "HiwReviewer.seeTitle": "你会看到什么",
   "HiwReviewer.see1":
-    "每处改动都是 GitHub 上的一个<pr>拉取请求</pr>，评审代理的结论就附在上面。改动合入后，任务对应的 Issue 会收到一条结束评论，注明是哪个拉取请求。",
+    "每处改动都是 GitHub 上的一个<pr>拉取请求</pr>，评审智能体的结论就附在上面。改动合入后，任务对应的 Issue 会收到一条结束评论，注明是哪个拉取请求。",
   "HiwReviewer.decidesTitle": "它如何决定",
   "HiwReviewer.decides1":
-    "评审代理只阅读改动本身，不看产生它的对话，并且会核实运行对自己工作所说的事实。",
+    "评审智能体只阅读改动本身，不看产生它的对话，并且会核实运行对自己工作所说的事实。",
   "HiwReviewer.decides2":
-    "只有当评审代理通过的正是这个版本的改动、每项检查都是绿色、代码主版本没有失败、也没有冲突时，{site} 才会合并。评审之后再做的改动需要重新评审。",
+    "只有当评审智能体通过的正是这个版本的改动、每项检查都是绿色、代码主版本没有失败、也没有冲突时，{site} 才会合并。评审之后再做的改动需要重新评审。",
   "HiwReviewer.decides3":
     "因为偶发原因（比如连接中断）失败的检查，会重跑一次。真正的失败会启动一次运行来修复，同一版本最多两次。卡住超过两小时的改动，会有一次运行来推动它继续。",
   "HiwReviewer.notTitle": "它不做什么",
   "HiwReviewer.not1":
-    "评审代理也是 AI，所以它可能漏掉人能发现的问题。你的测试是第二道防线：测试越好，漏过去的就越少。",
+    "评审智能体也是 AI，所以它可能漏掉人能发现的问题。你的测试是第二道防线：测试越好，漏过去的就越少。",
   "HiwReviewer.not2":
     "目前只有 Woodpecker CI 能区分偶发故障和真正的失败。合并规则本身适用于任何向 GitHub 报告检查结果的 CI。",
   "HiwLimits.title": "{site} 中的每日花费预算与每周用量节奏",
   "HiwLimits.description":
     "每个账号每天以美元计的预算会阻止新的运行启动；已经开始的运行会跑完。每周用量节奏给工作排序，让额度撑满一周。",
   "HiwLimits.crumb": "预算与节奏",
-  "HiwLimits.h1": "如何给代理的花费封顶",
+  "HiwLimits.h1": "如何给智能体的花费封顶",
   "HiwLimits.lead":
     "你为每个 Claude 账号设定以美元计的<limit>每日预算</limit>。达到之后，当天不再启动新的<run>运行</run>；已经开始的运行会跑完。",
   "HiwLimits.seeTitle": "你会看到什么",
@@ -810,11 +811,11 @@ export default {
   "HiwLimits.exampleTitle": "来自实际使用",
   "HiwLimits.example1":
     "从 {from} 到 {to}，按 API 价格计算，一半已合并的拉取请求每个花费不到 {median}，十个中有一个超过 {p90}。我按订阅付费，而不是按这些价格。",
-  "HiwNeedsYou.title": "代理需要你的时候：{site} 中的决定与交接",
+  "HiwNeedsYou.title": "智能体需要你的时候：{site} 中的决定与交接",
   "HiwNeedsYou.description":
     "需要只有你能做的选择时，运行会停下，进入“等你处理”。你回答后，下一次运行接着做。",
   "HiwNeedsYou.crumb": "等你处理",
-  "HiwNeedsYou.h1": "代理需要你做决定时会发生什么",
+  "HiwNeedsYou.h1": "智能体需要你做决定时会发生什么",
   "HiwNeedsYou.lead":
     "需要只有你能做的选择时，<run>运行</run>会停下，进入“等你处理”。你回答后，下一次运行接着做。",
   "HiwNeedsYou.seeTitle": "你会看到什么",
@@ -834,7 +835,7 @@ export default {
   "HiwDigest.description":
     "每天夜里，复盘会回顾当天的运行；每天早上，摘要用通俗的话告诉你合并了什么、什么在等你、花了多少。",
   "HiwDigest.crumb": "复盘与摘要",
-  "HiwDigest.h1": "如何了解代理做了什么",
+  "HiwDigest.h1": "如何了解智能体做了什么",
   "HiwDigest.lead":
     "每天夜里，复盘会回顾当天的<run>运行</run>；每天早上，摘要用通俗的话告诉你合并了什么、什么在等你、花了多少。",
   "HiwDigest.seeTitle": "你会看到什么",
@@ -848,7 +849,7 @@ export default {
   "HiwDigest.digest2":
     "它开头是一个小型 AI 模型写的三到五句简单的话；如果没有事情在等你，它就直接这么说。如果这段总结提到了事实里没有的 Issue，或者明明有事情在等却说没有，它就会被删掉，你只会看到事实。",
   "HiwDigest.notTitle": "它不做什么",
-  "HiwDigest.not1": "它不会转述代理写的内容：代理自己的话会原样引用，并标明是哪次运行写的。",
+  "HiwDigest.not1": "它不会转述智能体写的内容：智能体自己的话会原样引用，并标明是哪次运行写的。",
   "Service.feeMeLabel": "付给我",
   "Service.feeClaudeLabel": "付给 Anthropic",
   "Service.feeHostLabel": "付给服务器提供商",
@@ -875,7 +876,7 @@ export default {
   "Service.costsWhyTeam":
     "为什么公司要用 Team 套餐：Anthropic 把 Free、Pro 和 Max 套餐归为个人使用，把 Team 套餐归为商业使用（<claude-terms>Anthropic 的法律页面</claude-terms>）。",
   "Service.costsWhyServer":
-    "为什么是这个配置：每次代理运行最多可能占用 {runMemory} 内存，所以 {serverMemory} 能同时容纳好几次运行。任何配置相近的 Linux 服务器都可以，租用的或放在家里的都行。",
+    "为什么是这个配置：每次智能体运行最多可能占用 {runMemory} 内存，所以 {serverMemory} 能同时容纳好几次运行。任何配置相近的 Linux 服务器都可以，租用的或放在家里的都行。",
   "Service.costsSources":
     "Anthropic 和服务器提供商的价格由他们决定，不由我决定。我于 {checked} 在 <claude-pricing>claude.com/pricing</claude-pricing> 和 <server-pricing>hetzner.com</server-pricing> 上查到这些价格，之后可能已有变化。",
   "Service.costsNothingOnTop": "我不在这些费用之上加价。我从不代付、转售或中转你的 Claude 用量。",
@@ -889,7 +890,7 @@ export default {
     "在 {site} 之前和之外，我还有其他工作经历：我是 Upwork 上的 Expert-Vetted 专家，位列前 1%，完成过 80 多个项目。其中之一是 SmartLite，新加坡滨海湾花园约 200 根灯杆的照明控制系统。",
   "Service.yoursTitle": "如果我不干了，或者你不用了",
   "Service.yours1": "你的代码一直留在你自己的 GitHub 上。",
-  "Service.yours2": "软件以免费许可证运行在你的服务器上。",
+  "Service.yours2": "软件以开源许可证运行在你的服务器上。",
   "Service.yours3": "你的 Claude 登录凭据永远不会到我手里。",
   "Service.yours4": "你可以随时停止，所有东西都归你保留。",
   "Service.provideTitle": "你需要提供什么",
@@ -901,15 +902,15 @@ export default {
     "每次运行都产出完成的代码。从 {from} 到 {to}，在我的项目上，{runs} 次运行中有 {done} 次完成了任务，{parked} 次把任务交给了下一次运行；其余的向我提问、被阻塞或失败了。",
   "Service.limitTerms":
     "Anthropic 会保持现在的条款和用量上限不变。如果它们变了，你的订阅能做的事也可能随之改变。",
-  "Service.limitAgents": "支持 Claude Code 以外的代理。目前 {site} 只运行 Claude Code。",
+  "Service.limitAgents": "支持 Claude Code 以外的智能体。目前 {site} 只运行 Claude Code。",
   "Service.questionsTitle": "常见问题",
   "Service.otherTitle": "不太合适？",
   "Service.cardSetup": "部署，固定价格 {setup}",
-  "Service.cardSetupText": "适合希望代理运行在自己服务器上、第一个月之后自己管理的公司。",
+  "Service.cardSetupText": "适合希望智能体运行在自己服务器上、第一个月之后自己管理的公司。",
   "Service.cardManaged": "托管运维，每月 {managed} 起",
-  "Service.cardManagedText": "适合希望代理持续运转、又不想自己操心的公司。",
+  "Service.cardManagedText": "适合希望智能体持续运转、又不想自己操心的公司。",
   "Service.cardTeam": "团队工作流，{team} 起",
-  "Service.cardTeamText": "适合想让自家开发者安全地使用 AI 代理的公司。",
+  "Service.cardTeamText": "适合想让自家开发者安全地使用 AI 智能体的公司。",
   "Service.cardLink": "查看这项服务",
   "Service.cardSelf": "自己运行，免费",
   "Service.cardSelfText": "适合独自安装和运行 {site} 的开发者，使用 AGPL-3.0 许可证。",
@@ -920,13 +921,13 @@ export default {
   "Service.readManagedFrom": "托管运维：每月 {managed} 起",
   "Service.readSetup": "部署：固定价格 {setup}",
   "Service.readHowItWorks": "工作原理",
-  "Service.setupTitle": "为你的公司部署 Claude Code 代理：{setup}",
+  "Service.setupTitle": "为你的公司部署 Claude Code 智能体：{setup}",
   "Service.setupDescription":
     "我把 {site} 安装到你的服务器上，接入你的 Claude 订阅，连接最多五个代码仓库，并和你一起查看第一周的工作。固定价格。",
   "Service.setupCrumb": "部署",
-  "Service.setupHeading": "我在你的服务器上部署 AI 编程代理，固定价格 {setup}",
+  "Service.setupHeading": "我在你的服务器上部署 AI 编程智能体，固定价格 {setup}",
   "Service.setupLead":
-    "我把 {site} 安装到你自己的<server>服务器</server>上，接入你的 <claude-subscription>Claude 订阅</claude-subscription>和你最多五个代码<repository>仓库</repository>。之后，AI <agent>代理</agent>会自己按你的任务清单逐项工作，每处改动在合入前都会经过检查。价格固定为 {setup}。此后你只需向 Anthropic 支付 Claude 费用，向服务器提供商支付服务器费用，软件归你免费运行。",
+    "我把 {site} 安装到你自己的<server>服务器</server>上，接入你的 <claude-subscription>Claude 订阅</claude-subscription>和你最多五个代码<repository>仓库</repository>。之后，AI <agent>智能体</agent>会自己按你的任务清单逐项工作，每处改动在合入前都会经过检查。价格固定为 {setup}。此后你只需向 Anthropic 支付 Claude 费用，向服务器提供商支付服务器费用，软件归你免费运行。",
   "Service.setupProof":
     "我自己的工作就在用 {site}：从 {from} 到 {to}，它在我的 {projects} 个项目上完成了 {runs} 次运行。",
   "Service.setupFeeMe": "一次性 {setup}",
@@ -935,8 +936,8 @@ export default {
   "Service.setupBandText":
     "告诉我你在做什么产品，打算接入哪些仓库。我会回复你需要准备什么，以及开始日期。",
   "Service.setupShort1": "{setup}，一次性付清。",
-  "Service.setupShort2": "我负责安装，连接最多五个仓库，并设定代理遵循的规则。",
-  "Service.setupShort3": "我们一起查看代理第一周的工作。之后 30 天内，我回复你的邮件。",
+  "Service.setupShort2": "我负责安装，连接最多五个仓库，并设定智能体遵循的规则。",
+  "Service.setupShort3": "我们一起查看智能体第一周的工作。之后 30 天内，我回复你的邮件。",
   "Service.setupShort4": "你的 Claude 登录凭据留在你的服务器上，我从来看不到。",
   "Service.setupCost": "部署",
   "Service.setupCostAmount": "一次性 {setup}",
@@ -952,16 +953,17 @@ export default {
     "如果你希望改动自动合入，还需要向 GitHub 报告结果的自动检查（<ci>CI</ci>）。",
   "Service.setupProvide5": "安装期间，给我服务器的访问权限。",
   "Service.setupStep1Title": "第一次通话",
-  "Service.setupStep1Text": "你告诉我你在做什么产品，希望代理处理哪些仓库。我告诉你需要准备什么。",
+  "Service.setupStep1Text":
+    "你告诉我你在做什么产品，希望智能体处理哪些仓库。我告诉你需要准备什么。",
   "Service.setupStep2Title": "安装",
   "Service.setupStep2Text":
     "我把 {site} 安装到你的服务器上。Claude 由你自己登录，所以你的登录凭据从不经过我。我连接最多五个仓库。",
   "Service.setupStep3Title": "规则与上限",
   "Service.setupStep3Text":
-    "我设置标签，告诉代理该做什么、按什么顺序做。我还会设定以美元计的<daily-limit>每日预算</daily-limit>，以及<reviewer-agent>评审代理</reviewer-agent>用来检查每处改动的规则。",
+    "我设置标签，告诉智能体该做什么、按什么顺序做。我还会设定以美元计的<daily-limit>每日预算</daily-limit>，以及<reviewer-agent>评审智能体</reviewer-agent>用来检查每处改动的规则。",
   "Service.setupStep4Title": "第一周",
   "Service.setupStep4Text":
-    "代理先从一小批任务开始。我们一起查看它们做了什么，哪里做错了，我就调整那里的规则。",
+    "智能体先从一小批任务开始。我们一起查看它们做了什么，哪里做错了，我就调整那里的规则。",
   "Service.setupStep5Title": "接下来的 30 天",
   "Service.setupStep5Text": "关于 {site} 的任何问题，你都可以发邮件问我，我来解答。",
   "Service.setupResult1": "{site} 在你的服务器上运行，连接了最多五个仓库。",
@@ -971,15 +973,15 @@ export default {
   "Service.setupResult5": "一个面板，你能在上面看到每次运行、它的花费，以及等你决定的事项。",
   "Service.setupLimit1":
     "固定数量的完成任务。这取决于你的代码、任务写得是否清楚，以及你的 Claude 订阅。",
-  "Service.setupLimit2": "工作不出错。评审代理能发现很多问题，但不是全部，代理仍然可能出错。",
+  "Service.setupLimit2": "工作不出错。评审智能体能发现很多问题，但不是全部，智能体仍然可能出错。",
   "Service.setupLimit3": "30 天之后有保证的回复时间。我只是一个人。",
   "Service.setupQ1": "你能看到或保存我的 Claude 登录凭据吗？",
   "Service.setupA1":
-    "不能。代理在你的服务器上用你自己的 Claude 登录运行，登录由你自己输入。我从不查看、保存或中转它。",
+    "不能。智能体在你的服务器上用你自己的 Claude 登录运行，登录由你自己输入。我从不查看、保存或中转它。",
   "Service.setupQ2": "它会不问我就改我的代码吗？",
   "Service.setupA2":
-    "只有你为某个仓库开启了这项功能才会。开启后，改动必须先通过另一个独立的评审代理和你的自动检查，才会合入。当代理需要只有你能做的决定时，它会停下这项任务，在“等你处理”里问你。",
-  "Service.setupQ3": "代理会不会花掉一大笔钱？",
+    "只有你为某个仓库开启了这项功能才会。开启后，改动必须先通过另一个独立的评审智能体和你的自动检查，才会合入。当智能体需要只有你能做的决定时，它会停下这项任务，在“等你处理”里问你。",
+  "Service.setupQ3": "智能体会不会花掉一大笔钱？",
   "Service.setupA3":
     "你可以设定以美元计的每日预算。达到之后，当天不再启动新的运行。已经开始的运行会跑完，而且任何一次运行都不会超过 3 小时。",
   "Service.setupQ4": "30 天之后会怎样？",
@@ -995,13 +997,13 @@ export default {
   "Service.pilotQuestion": "为什么前五位更便宜？",
   "Service.pilotAnswer":
     "因为这些客户帮我找出它在别人的服务器上会出什么问题。作为交换，他们要接受一些不够完善的地方。五位客户之后，价格为 {setup}。",
-  "Service.managedTitle": "替你运行 AI 编程代理：每月 {managed} 起",
+  "Service.managedTitle": "替你运行 AI 编程智能体：每月 {managed} 起",
   "Service.managedDescription":
-    "我让它持续运转，回答代理提出的问题，每周用通俗的话汇报合并了什么。Claude 和服务器费用由你直接支付。",
+    "我让它持续运转，回答智能体提出的问题，每周用通俗的话汇报合并了什么。Claude 和服务器费用由你直接支付。",
   "Service.managedCrumb": "托管运维",
-  "Service.managedHeading": "我替你运行 AI 编程代理，每月 {managed} 起",
+  "Service.managedHeading": "我替你运行 AI 编程智能体，每月 {managed} 起",
   "Service.managedLead":
-    "我让 {site} 在你的<server>服务器</server>上持续运转，并回答你的 AI <agent>代理</agent>提出的问题。每周我会查看你的代码有哪些变化，用通俗的话告诉你完成了什么、哪些需要你决定。费用每月 {managed} 起，可以按月取消。你还需要向 Anthropic 支付 <claude-subscription>Claude 订阅</claude-subscription>费用，向服务器提供商支付服务器费用。",
+    "我让 {site} 在你的<server>服务器</server>上持续运转，并回答你的 AI <agent>智能体</agent>提出的问题。每周我会查看你的代码有哪些变化，用通俗的话告诉你完成了什么、哪些需要你决定。费用每月 {managed} 起，可以按月取消。你还需要向 Anthropic 支付 <claude-subscription>Claude 订阅</claude-subscription>费用，向服务器提供商支付服务器费用。",
   "Service.managedFeeMe": "每月 {managed} 起",
   "Service.managedAction": "咨询托管运维",
   "Service.managedBandTitle": "想让我替你运行吗？",
@@ -1009,7 +1011,7 @@ export default {
   "Service.managedShort1": "每月 {managed} 起，可按月取消。",
   "Service.managedShort2":
     "你还需要向 Anthropic 支付 Claude 订阅费，向服务器提供商支付服务器费用。",
-  "Service.managedShort3": "我让它持续运转，并回答代理提出的问题。",
+  "Service.managedShort3": "我让它持续运转，并回答智能体提出的问题。",
   "Service.managedShort4": "每周你会收到一份通俗易懂的报告：改了什么，哪些需要你处理。",
   "Service.managedShort5": "一切都在你的服务器上运行，使用你自己的 Claude 登录。",
   "Service.managedCost": "替你运行",
@@ -1022,7 +1024,7 @@ export default {
   "Service.managedProvide3": "一位负责回答该由你做的决定的人。",
   "Service.managedStep1Title": "每天",
   "Service.managedStep1Text":
-    "我检查运行是否正常，修复让它们停下的问题。当代理因为需要决定而停下某项任务时，该由我决定的我来回答，该由你决定的我转给你。",
+    "我检查运行是否正常，修复让它们停下的问题。当智能体因为需要决定而停下某项任务时，该由我决定的我来回答，该由你决定的我转给你。",
   "Service.managedStep2Title": "每天早上",
   "Service.managedStep2Text": "{site} 会为夜里的工作写一份简短摘要，由我来阅读。",
   "Service.managedStep3Title": "每周",
@@ -1030,14 +1032,14 @@ export default {
     "我查看有哪些改动合入了你的代码，然后给你发一份通俗易懂的报告：完成了什么、花了多少、哪些需要你决定。",
   "Service.managedStep4Title": "当你想要新功能时",
   "Service.managedStep4Text":
-    "你把它写成任务，或者告诉我，由我来写。代理会按照你的标签设定的顺序接手。",
+    "你把它写成任务，或者告诉我，由我来写。智能体会按照你的标签设定的顺序接手。",
   "Service.managedResult1": "{site} 在你的服务器上持续运转。",
-  "Service.managedResult2": "代理的问题都有人回答，工作得以持续推进。",
+  "Service.managedResult2": "智能体的问题都有人回答，工作得以持续推进。",
   "Service.managedResult3": "一份没有技术背景也能看懂的每周报告。",
   "Service.managedResult4": "改动本身，都在你自己的仓库里。",
   "Service.managedLimit1": "每月完成固定的工作量。这取决于你的任务、你的代码和你的 Claude 订阅。",
   "Service.managedLimit2":
-    "工作不出错。<reviewer-agent>评审代理</reviewer-agent>会检查每处改动，但不能发现所有问题。",
+    "工作不出错。<reviewer-agent>评审智能体</reviewer-agent>会检查每处改动，但不能发现所有问题。",
   "Service.managedQ1": "怎么取消？",
   "Service.managedA1": "发邮件告诉我即可。{site} 会继续在你的服务器上运行，你可以免费自己运行它。",
   "Service.managedQ2": "我需要先购买部署服务吗？",
@@ -1045,60 +1047,60 @@ export default {
   "Service.managedQ3": "工作成果放在哪里？",
   "Service.managedA3": "在你自己的 GitHub 仓库里。每处改动都合入那里，我这边什么都不保留。",
   "Service.managedQ4": "你能看到我的 Claude 登录凭据吗？",
-  "Service.managedA4": "不能。代理在你的服务器上用你自己的登录运行。我从不查看、保存或中转它。",
+  "Service.managedA4": "不能。智能体在你的服务器上用你自己的登录运行。我从不查看、保存或中转它。",
   "Service.managedQ5": "“{managed} 起”取决于什么？",
   "Service.managedOffer": "托管运维，按月",
   "Service.teamTitle": "为你的开发团队搭建 AI 编程工作流，{team} 起",
   "Service.teamDescription":
-    "规则、代码评审、CI 和培训，让你的开发者安全地借助 AI 代理交付。从一次免费通话开始。",
+    "规则、代码评审、CI 和培训，让你的开发者安全地借助 AI 智能体交付。从一次免费通话开始。",
   "Service.teamCrumb": "团队工作流",
   "Service.teamHeading": "为你的开发者搭建 AI 编程工作流，{team} 起",
   "Service.teamLead":
-    "如果你有自己的开发者，我会为你的团队搭建与 AI <agent>代理</agent>协作的方式：代理遵循的成文规则、每处改动都要经过的<code-review>评审</code-review>、自动检查，以及对你团队的培训。从一次免费通话开始。价格 {team} 起，在通话后、我了解你的团队和代码之后确定。",
+    "如果你有自己的开发者，我会为你的团队搭建与 AI <agent>智能体</agent>协作的方式：智能体遵循的成文规则、每处改动都要经过的<code-review>评审</code-review>、自动检查，以及对你团队的培训。从一次免费通话开始。价格 {team} 起，在通话后、我了解你的团队和代码之后确定。",
   "Service.teamFeeMe": "{team} 起，免费通话后报价",
   "Service.teamFeeClaude": "Claude 订阅，Team 套餐每个席位每月 {claudeTeam}",
-  "Service.teamFeeHost": "一台服务器，仅当你的代理通过 {site} 无人值守运行时才需要",
+  "Service.teamFeeHost": "一台服务器，仅当你的智能体通过 {site} 无人值守运行时才需要",
   "Service.teamAction": "预约免费通话",
   "Service.teamBandTitle": "想让你的团队也这样工作吗？",
   "Service.teamBandText": "告诉我你有多少开发者、他们在做什么。我会回复几个可选的免费通话时间。",
   "Service.teamShort1": "{team} 起，免费通话后报价。",
   "Service.teamShort2": "适合有自己开发者的团队。",
-  "Service.teamShort3": "代理规则、每处改动的评审、自动检查和培训。",
+  "Service.teamShort3": "智能体规则、每处改动的评审、自动检查和培训。",
   "Service.teamCost": "搭建工作流",
   "Service.teamCostAmount": "{team} 起",
   "Service.teamCostCall": "第一次通话",
   "Service.teamCostClaude": "Claude 订阅",
   "Service.teamCostClaudeAmount":
     "Team 套餐的 Premium 席位：每个席位每月 {claudeTeam}，按年付费则为 {claudeTeamYearly}。",
-  "Service.teamCostServer": "一台服务器，仅当你的代理通过 {site} 无人值守运行时才需要",
+  "Service.teamCostServer": "一台服务器，仅当你的智能体通过 {site} 无人值守运行时才需要",
   "Service.teamProvide1": "你的开发者参加培训的时间。",
   "Service.teamProvide2": "你的仓库和自动检查（<ci>CI</ci>）的访问权限。",
-  "Service.teamProvide3": "为使用代理的人购买的 Anthropic Claude 订阅。",
+  "Service.teamProvide3": "为使用智能体的人购买的 Anthropic Claude 订阅。",
   "Service.teamStep1Title": "一次免费通话",
   "Service.teamStep1Text": "你告诉我你的团队现在如何开发软件。我告诉你这是否适合，以及费用是多少。",
   "Service.teamStep2Title": "书面报价",
   "Service.teamStep2Text": "报价写明交付成果、价格包含的内容、日期，以及出现额外工作时怎么办。",
   "Service.teamStep3Title": "搭建",
   "Service.teamStep3Text":
-    "我编写代理遵循的规则，并在你的<repository>仓库</repository>上设置评审和自动检查。",
+    "我编写智能体遵循的规则，并在你的<repository>仓库</repository>上设置评审和自动检查。",
   "Service.teamStep4Title": "培训",
-  "Service.teamStep4Text": "我培训你的开发者如何写任务、查看代理的工作成果和修改规则。",
+  "Service.teamStep4Text": "我培训你的开发者如何写任务、查看智能体的工作成果和修改规则。",
   "Service.teamStep5Title": "交接",
   "Service.teamStep5Text": "你的团队不需要我也能运行这套工作流。",
-  "Service.teamResult1": "代理遵循的成文规则，保存在你自己的仓库里。",
+  "Service.teamResult1": "智能体遵循的成文规则，保存在你自己的仓库里。",
   "Service.teamResult2": "每处改动合入前都要通过的评审。",
   "Service.teamResult3": "向 GitHub 报告结果的自动检查。",
   "Service.teamResult4": "一个知道如何运行这套工作流的团队。",
   "Service.teamLimit1": "固定的提速幅度或人力节省。书面报价写明的是交付成果。",
-  "Service.teamLimit2": "代理的工作不出错。每处改动在合入前都要通过评审和自动检查。",
+  "Service.teamLimit2": "智能体的工作不出错。每处改动在合入前都要通过评审和自动检查。",
   "Service.teamQ1": "免费通话会聊什么？",
   "Service.teamA1":
     "你介绍你的团队和代码，我告诉你这是否适合，以及大致费用。通话之后你没有任何义务。",
   "Service.teamQ2": "“{team} 起”取决于什么？",
   "Service.teamQ3": "我们必须使用 {site} 吗？",
   "Service.teamA3":
-    "不必。规则、评审和检查单独配合 Claude Code 就能用；当你希望代理无人值守运行时，我用的引擎是 {site}。",
-  "Service.teamQ4": "它支持哪些 AI 代理？",
+    "不必。规则、评审和检查单独配合 Claude Code 就能用；当你希望智能体无人值守运行时，我用的引擎是 {site}。",
+  "Service.teamQ4": "它支持哪些 AI 智能体？",
   "Service.teamA4": "目前是 Claude Code。",
   "Service.teamQ5": "你离开后，规则归谁？",
   "Service.teamA5": "规则写在你的仓库里，由你的团队保管和修改。",
