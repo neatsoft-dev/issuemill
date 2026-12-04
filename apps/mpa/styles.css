@@ -20,6 +20,13 @@
   position: relative;
 }
 
+/* A figure's result line pinned to the bottom of the screen (QueueOrder) would hide the control
+   that Tab just moved to, since the browser scrolls it only to the bottom edge. Reserving the
+   line's height keeps the focused control above it. */
+html:has([data-pinned-result]) {
+  scroll-padding-bottom: 4rem;
+}
+
 /* A faint 32 px line grid behind the hero, fading out downwards. Decoration only. */
 .site-grid {
   background-image:

@@ -183,6 +183,7 @@ export default {
     "La règle selon laquelle mon moteur classe le travail depuis le 30 novembre 2026. Elle décrit seulement ma file d’attente, pas les limites de votre forfait.",
   "PostFigure.WeeklyPace.daysLeft": "Jours avant la remise à zéro",
   "PostFigure.WeeklyPace.daysLine": "Jours avant la remise à zéro : {days}.",
+  "PostFigure.WeeklyPace.evenTick": "Rythme régulier",
   "PostFigure.WeeklyPace.lead":
     "Indiquez la part du quota hebdomadaire déjà utilisée et le nombre de jours avant sa remise à zéro.",
   "PostFigure.WeeklyPace.onPace": "Pile au rythme régulier.",

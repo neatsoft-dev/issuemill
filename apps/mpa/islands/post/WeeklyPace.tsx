@@ -88,6 +88,34 @@ export function fallback({ used = 90, daysLeft = 4.7 }: Props, t: Translator<str
 }
 
 /**
+ * The even-pace tick's name, in a row of its own under the bar. The bar is mirrored in a
+ * right-to-left language, so this row puts the label on the mirrored side itself and keeps the
+ * text readable. The label runs away from the nearer edge, so it never leaves the figure.
+ */
+function EvenTick(
+  { even, dir, label }: { even: number; dir: `ltr` | `rtl`; label: string },
+): JSX.Element {
+  const x = dir === `rtl` ? 100 - even : even
+  const toRight = x < 50
+  // The tick is 2 px wide and starts at x, so its middle is 1 px further along the reading order.
+  const middle = dir === `rtl` ? -1 : 1
+  return (
+    <svg class="block h-5 w-full" aria-hidden="true">
+      <text
+        x={`${x}%`}
+        y="14"
+        dx={middle + (toRight ? 5 : -5)}
+        // In a right-to-left text, `start` is the right edge.
+        text-anchor={toRight === (dir === `ltr`) ? `start` : `end`}
+        class="fill-current text-xs text-muted"
+      >
+        {label}
+      </text>
+    </svg>
+  )
+}
+
+/**
  * Weekly pace: two sliders, a bar of the quota used with a mark where an even pace would be, and
  * what the ranking does with that. Drawn by the server with the post's numbers; the sliders work
  * once the page has hydrated. Nothing the reader picks leaves the page.
@@ -135,16 +163,19 @@ export default function WeeklyPace(
       <div class="flex flex-col gap-3">
         {/* Widths are SVG attributes, never inline styles: the site's CSP blocks those. */}
         {/* The sentence under the bar says the same, so a screen reader skips the bar. */}
-        <svg class="block h-6 w-full rtl:-scale-x-100" aria-hidden="true">
-          <rect width="100%" height="100%" rx="2" class="fill-[var(--color-track)]" />
-          <rect
-            width={`${share}%`}
-            height="100%"
-            rx="2"
-            class="fill-[var(--color-primary-muted)]"
-          />
-          <rect x={`${even}%`} width="2" height="100%" class="fill-current text-foreground" />
-        </svg>
+        <div>
+          <svg class="block h-6 w-full rtl:-scale-x-100" aria-hidden="true">
+            <rect width="100%" height="100%" rx="2" class="fill-[var(--color-track)]" />
+            <rect
+              width={`${share}%`}
+              height="100%"
+              rx="2"
+              class="fill-[var(--color-primary-muted)]"
+            />
+            <rect x={`${even}%`} width="2" height="100%" class="fill-current text-foreground" />
+          </svg>
+          <EvenTick even={even} dir={t.dir} label={t.t(`PostFigure.WeeklyPace.evenTick`)} />
+        </div>
         <p class="text-sm text-muted">{state}</p>
         <p class="text-base font-semibold text-foreground" aria-live="polite">
           {verdict} {rule}

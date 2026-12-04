@@ -182,6 +182,7 @@ export default {
     "La regla con la que mi motor ordena el trabajo desde el 30 de noviembre de 2026. Describe solo mi cola, no los límites de tu plan.",
   "PostFigure.WeeklyPace.daysLeft": "Días hasta el reinicio",
   "PostFigure.WeeklyPace.daysLine": "Días hasta el reinicio: {days}.",
+  "PostFigure.WeeklyPace.evenTick": "Ritmo constante",
   "PostFigure.WeeklyPace.lead":
     "Indica cuánta cuota semanal has usado y cuántos días faltan para que se reinicie.",
   "PostFigure.WeeklyPace.onPace": "Vas justo al ritmo constante.",

@@ -615,6 +615,7 @@ PostFigure.WeeklyPace.behind	fdb04bc68e3d730b
 PostFigure.WeeklyPace.caption	ddb49fe54a961cc2
 PostFigure.WeeklyPace.daysLeft	11a3f90071c30343
 PostFigure.WeeklyPace.daysLine	713fd0d10f0856e9
+PostFigure.WeeklyPace.evenTick	872c38147d771657
 PostFigure.WeeklyPace.lead	26c15766b4279a58
 PostFigure.WeeklyPace.onPace	9ccc13cc71852dff
 PostFigure.WeeklyPace.ruleAhead	9038abc8fd44e7c8

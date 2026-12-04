@@ -182,6 +182,7 @@ export default {
     "A regra com que meu motor ordena o trabalho desde 30 de novembro de 2026. Ela descreve só a minha fila, não os limites do seu plano.",
   "PostFigure.WeeklyPace.daysLeft": "Dias até a renovação",
   "PostFigure.WeeklyPace.daysLine": "Dias até a renovação: {days}.",
+  "PostFigure.WeeklyPace.evenTick": "Ritmo constante",
   "PostFigure.WeeklyPace.lead":
     "Defina quanto da cota semanal já foi usado e quantos dias faltam para ela renovar.",
   "PostFigure.WeeklyPace.onPace": "Está exatamente no ritmo constante.",

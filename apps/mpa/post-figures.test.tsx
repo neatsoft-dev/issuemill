@@ -435,6 +435,17 @@ describe(`WeeklyPace`, () => {
     ])
   })
 
+  it(`never asks an account for more an hour when it lags by under a twentieth of a point, which reads as on pace`, () => {
+    const t = siteTranslator(`en`)
+    // 49.97% used with 3.5 days left: an even pace is 50%, so the gap is -0.03 and the rate above 0.
+    expect(standing(49.97, 3.5).rate).toBeGreaterThan(0)
+
+    expect(paceSentences(49.97, 3.5, t).slice(2)).toEqual([
+      `That is right on an even pace.`,
+      `My rule gives this account's projects no head start, and no run stops.`,
+    ])
+  })
+
   it(`draws the post's starting point without JavaScript or inline styles, and its feed sentence says the same`, () => {
     const html = renderToString(
       <WeeklyPace
@@ -455,5 +466,29 @@ describe(`WeeklyPace`, () => {
     // The site's CSP blocks inline styles, so a bar drawn by one would not show.
     expect(html).not.toMatch(/\sstyle=/)
     expect(paceFallback({ used: 90, daysLeft: 4.7 }, siteTranslator(`en`))).toBe(sentence)
+  })
+
+  it(`names the even-pace tick in words, running away from the nearer edge, on the mirrored side in Arabic`, () => {
+    const label = (language: `en` | `ar`, daysLeft: number) => {
+      const html = renderToString(
+        <WeeklyPace
+          used={90}
+          daysLeft={daysLeft}
+          figure={{ id: `weekly-pace`, language, messages: figureCatalog(language) }}
+        />,
+      )
+      const [, x, anchor, text] =
+        html.match(/<text[^>]*x="([\d.]+)%"[^>]*text-anchor="(\w+)"[^>]*>([^<]*)<\/text>/) ?? []
+      return { x: Math.round(Number(x)), anchor, text }
+    }
+
+    // 4.7 days left: the tick is at 33% from the reading start, the label runs on into the bar.
+    expect(label(`en`, 4.7)).toEqual({ x: 33, anchor: `start`, text: `Even pace` })
+    // 0.5 days left: the tick is at 93%, near the end, so the label runs back from it.
+    expect(label(`en`, 0.5)).toEqual({ x: 93, anchor: `end`, text: `Even pace` })
+    // In Arabic the bar is mirrored: the tick at 33% from the right is 67% from the left, and
+    // `start` is a right-to-left text's right edge, so the label runs leftwards, into the bar.
+    expect(label(`ar`, 4.7)).toEqual({ x: 67, anchor: `start`, text: `الوتيرة المتساوية` })
+    expect(label(`ar`, 0.5)).toEqual({ x: 7, anchor: `end`, text: `الوتيرة المتساوية` })
   })
 })

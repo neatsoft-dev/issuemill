@@ -182,6 +182,7 @@ export default {
     "Nach dieser Regel ordnet meine Engine die Arbeit seit dem 30. November 2026. Sie beschreibt nur meine Warteschlange, nicht die Limits deines Tarifs.",
   "PostFigure.WeeklyPace.daysLeft": "Tage bis zum Reset",
   "PostFigure.WeeklyPace.daysLine": "Tage bis zum Reset: {days}.",
+  "PostFigure.WeeklyPace.evenTick": "Gleichmäßiges Tempo",
   "PostFigure.WeeklyPace.lead":
     "Stell ein, wie viel vom Wochenkontingent verbraucht ist und wie viele Tage bis zum Reset bleiben.",
   "PostFigure.WeeklyPace.onPace": "Das ist genau das gleichmäßige Tempo.",

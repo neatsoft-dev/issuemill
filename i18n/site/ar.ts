@@ -185,6 +185,7 @@ export default {
     "القاعدة التي يرتّب بها محرّكي العمل منذ 30 نوفمبر 2026. وهي تصف طابوري فقط، لا حدود باقتك.",
   "PostFigure.WeeklyPace.daysLeft": "الأيام المتبقية حتى التجديد",
   "PostFigure.WeeklyPace.daysLine": "الأيام المتبقية حتى التجديد: {days}.",
+  "PostFigure.WeeklyPace.evenTick": "الوتيرة المتساوية",
   "PostFigure.WeeklyPace.lead": "حدّد كم استُهلك من الحصة الأسبوعية وكم يومًا بقي حتى تتجدد.",
   "PostFigure.WeeklyPace.onPace": "أي أنك على الوتيرة المتساوية تمامًا.",
   "PostFigure.WeeklyPace.ruleAhead":

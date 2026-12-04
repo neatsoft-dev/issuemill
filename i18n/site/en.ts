@@ -170,6 +170,7 @@ export default {
     "The rule my engine has ranked work by since 30 November 2026. It describes my queue only, not your plan's limits.",
   "PostFigure.WeeklyPace.daysLeft": "Days left until the reset",
   "PostFigure.WeeklyPace.daysLine": "Days left until the reset: {days}.",
+  "PostFigure.WeeklyPace.evenTick": "Even pace",
   "PostFigure.WeeklyPace.lead":
     "Set how much of the weekly quota is used and how many days are left until it resets.",
   "PostFigure.WeeklyPace.onPace": "That is right on an even pace.",

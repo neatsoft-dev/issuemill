@@ -162,6 +162,7 @@ export default {
     "这是我的引擎自 2026 年 11 月 30 日起给工作排序所用的规则。它只描述我的队列，不代表你所用套餐的限额。",
   "PostFigure.WeeklyPace.daysLeft": "距离重置的天数",
   "PostFigure.WeeklyPace.daysLine": "距离重置还有 {days} 天。",
+  "PostFigure.WeeklyPace.evenTick": "匀速",
   "PostFigure.WeeklyPace.lead": "设置每周额度已经用了多少，以及距离重置还剩几天。",
   "PostFigure.WeeklyPace.onPace": "正好是匀速。",
   "PostFigure.WeeklyPace.ruleAhead": "我的规则不会让这个账号的项目插队，也不会停下任何运行。",

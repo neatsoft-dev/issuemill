@@ -168,71 +168,88 @@ export default function QueueOrder({ figure }: { figure: FigureFrame }): JSX.Ele
       lead={t.t(`PostFigure.QueueOrder.lead`)}
       caption={t.t(`PostFigure.QueueOrder.caption`)}
       controls={
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {issues.map((issue) => (
-            <div
-              key={issue.number}
-              role="group"
-              aria-labelledby={`${figure.id}-${issue.number}`}
-              class="flex flex-col gap-2 rounded-card border border-subtle p-3"
-            >
-              <p id={`${figure.id}-${issue.number}`} class="text-sm font-semibold text-foreground">
-                {title(issue.number)}
-              </p>
-              <div class="grid grid-cols-2 gap-2">
-                <label class="flex min-w-0 flex-col gap-1 text-sm text-muted">
-                  {t.t(`PostFigure.QueueOrder.label`)}
-                  <Select
-                    value={issue.label}
-                    options={LABELS.map((label) => ({
-                      value: label,
-                      label: label === `` ? t.t(`PostFigure.QueueOrder.noLabel`) : label,
-                    }))}
-                    onChange={(event) =>
-                      change(issue.number, { label: event.currentTarget.value as Label })}
-                  />
-                </label>
-                <label class="flex min-w-0 flex-col gap-1 text-sm text-muted">
-                  {t.t(`PostFigure.QueueOrder.blockedBy`)}
-                  <Select
-                    value={issue.blockedBy === null ? `` : String(issue.blockedBy)}
-                    options={[
-                      { value: ``, label: t.t(`PostFigure.QueueOrder.nothing`) },
-                      ...issues.filter((other) => other.number !== issue.number).map((other) => ({
-                        value: String(other.number),
-                        label: `#${other.number}`,
-                      })),
-                    ]}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value
-                      change(issue.number, { blockedBy: value === `` ? null : Number(value) })
-                    }}
-                  />
-                </label>
-              </div>
-              <Checkbox
-                checked={issue.milestone}
-                onChange={(event) =>
-                  change(issue.number, { milestone: event.currentTarget.checked })}
+        <>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {issues.map((issue) => (
+              <div
+                key={issue.number}
+                role="group"
+                aria-labelledby={`${figure.id}-${issue.number}`}
+                class="flex flex-col gap-2 rounded-card border border-subtle p-3"
               >
-                {t.t(`PostFigure.QueueOrder.milestone`)}
-              </Checkbox>
-            </div>
-          ))}
-        </div>
+                <p
+                  id={`${figure.id}-${issue.number}`}
+                  class="text-sm font-semibold text-foreground"
+                >
+                  {title(issue.number)}
+                </p>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex min-w-0 flex-col gap-1 text-sm text-muted">
+                    {t.t(`PostFigure.QueueOrder.label`)}
+                    <Select
+                      value={issue.label}
+                      options={LABELS.map((label) => ({
+                        value: label,
+                        label: label === `` ? t.t(`PostFigure.QueueOrder.noLabel`) : label,
+                      }))}
+                      onChange={(event) =>
+                        change(issue.number, { label: event.currentTarget.value as Label })}
+                    />
+                  </label>
+                  <label class="flex min-w-0 flex-col gap-1 text-sm text-muted">
+                    {t.t(`PostFigure.QueueOrder.blockedBy`)}
+                    <Select
+                      value={issue.blockedBy === null ? `` : String(issue.blockedBy)}
+                      options={[
+                        { value: ``, label: t.t(`PostFigure.QueueOrder.nothing`) },
+                        ...issues.filter((other) => other.number !== issue.number).map((other) => ({
+                          value: String(other.number),
+                          label: `#${other.number}`,
+                        })),
+                      ]}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value
+                        change(issue.number, { blockedBy: value === `` ? null : Number(value) })
+                      }}
+                    />
+                  </label>
+                </div>
+                <Checkbox
+                  checked={issue.milestone}
+                  onChange={(event) =>
+                    change(issue.number, { milestone: event.currentTarget.checked })}
+                >
+                  {t.t(`PostFigure.QueueOrder.milestone`)}
+                </Checkbox>
+              </div>
+            ))}
+          </div>
+          {/* On a phone the result list is off screen above the controls, so this line stays */}
+          {/* pinned to the bottom of the screen while any control shows, and says what changed. */}
+          <p
+            role="status"
+            data-pinned-result
+            class="sticky bottom-0 -mx-4 border-t border-subtle bg-surface px-4 py-3 text-sm font-medium text-foreground sm:-mx-6 sm:px-6"
+          >
+            {next === undefined
+              ? t.t(`PostFigure.QueueOrder.none`)
+              : t.t(`PostFigure.QueueOrder.status`, { issue: String(next.number) })}
+          </p>
+        </>
       }
     >
-      <div class="flex flex-col gap-3">
-        <ol aria-label={t.t(`PostFigure.QueueOrder.order`)} class="flex flex-col gap-2">
-          {places.map((place, index) => (
-            <li
-              key={place.number}
-              class="flex items-start gap-3 rounded-card border border-subtle px-3 py-2"
-            >
-              <span aria-hidden="true" class="w-4 pt-1 text-sm tabular-nums text-muted">
-                {place.state === `out` ? `` : index + 1}
-              </span>
-              <div class="flex min-w-0 flex-1 flex-col gap-1">
+      <ol aria-label={t.t(`PostFigure.QueueOrder.order`)} class="flex flex-col gap-2">
+        {places.map((place, index) => (
+          <li
+            key={place.number}
+            class="flex items-start gap-3 rounded-card border border-subtle px-3 py-2"
+          >
+            <span aria-hidden="true" class="w-4 pt-1 text-sm tabular-nums text-muted">
+              {place.state === `out` ? `` : index + 1}
+            </span>
+            {/* On a phone the badge goes under the title, so the title keeps the row's width. */}
+            <div class="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:gap-3">
+              <div class="flex min-w-0 flex-col gap-1 sm:flex-1">
                 <span class="text-foreground">{title(place.number)}</span>
                 <span class="text-sm text-muted">{t.t(GROUP_KEY[place.group])}</span>
               </div>
@@ -242,15 +259,10 @@ export default function QueueOrder({ figure }: { figure: FigureFrame }): JSX.Ele
                 text={badge(place)}
                 class="shrink-0"
               />
-            </li>
-          ))}
-        </ol>
-        <p role="status" class="text-sm text-muted">
-          {next === undefined
-            ? t.t(`PostFigure.QueueOrder.none`)
-            : t.t(`PostFigure.QueueOrder.status`, { issue: String(next.number) })}
-        </p>
-      </div>
+            </div>
+          </li>
+        ))}
+      </ol>
     </PostFigure>
   )
 }

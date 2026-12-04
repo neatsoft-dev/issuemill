@@ -174,6 +174,7 @@ export default {
     "2026年11月30日から私のエンジンが作業の順番を決めているルールです。私のキューの説明であり、ご利用のプランの上限ではありません。",
   "PostFigure.WeeklyPace.daysLeft": "リセットまでの残り日数",
   "PostFigure.WeeklyPace.daysLine": "リセットまでの残り日数：{days} 日。",
+  "PostFigure.WeeklyPace.evenTick": "均等なペース",
   "PostFigure.WeeklyPace.lead":
     "週間クォータの使用率と、リセットまでの残り日数を設定してください。",
   "PostFigure.WeeklyPace.onPace": "ちょうど均等なペースです。",

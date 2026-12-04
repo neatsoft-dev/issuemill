@@ -183,6 +183,7 @@ export default {
     "По этому правилу мой движок выстраивает очередь работ с 30 ноября 2026 года. Оно описывает только мою очередь, а не лимиты вашего тарифа.",
   "PostFigure.WeeklyPace.daysLeft": "Дней до сброса",
   "PostFigure.WeeklyPace.daysLine": "Дней до сброса: {days}.",
+  "PostFigure.WeeklyPace.evenTick": "Ровный темп",
   "PostFigure.WeeklyPace.lead":
     "Укажите, сколько недельной квоты уже израсходовано и сколько дней осталось до сброса.",
   "PostFigure.WeeklyPace.onPace": "Это ровно в темпе.",
