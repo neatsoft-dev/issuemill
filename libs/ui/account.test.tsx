@@ -276,7 +276,9 @@ function languageSetting(chosen: (string | null)[] = []) {
 
 /** Picks the dialog's row for `name`, not "Automatic", as a person taps it. */
 async function pickLanguage(name: string): Promise<void> {
-  const row = [...document.querySelectorAll<HTMLElement>("[data-e2e=language-dialog] [role=radio]")]
+  const row = [
+    ...document.querySelectorAll<HTMLElement>("[data-e2e=language-dialog] [role=option]"),
+  ]
     .findLast((candidate) => candidate.textContent?.includes(name))
   if (!row) throw new Error(`the language dialog has no ${name} row`)
   await act(() => row.click())
