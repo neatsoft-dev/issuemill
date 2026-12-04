@@ -380,6 +380,7 @@ function NowBody(
   // Live only online and on the server's answer: the device's copy never passes for live.
   const live = online && (props.readAt ?? null) === null
   const now = Date.parse(overview.now)
+  const t = useAppText()
   const format = useFormat()
   const [expanded, setExpanded] = useState(false)
   const firstMore = useRef<HTMLElement | null>(null)
@@ -549,7 +550,7 @@ function NowBody(
       {waiting.length > 0
         ? (
           <Section
-            title={openCount > 0 ? T.needsYouTitle(openCount) : T.answeredTitle}
+            title={openCount > 0 ? T.needsYouTitle(openCount) : t.t(`AnswerPanel.answeredTitle`)}
             data-e2e="now-needs-you"
           >
             <Card class="divide-y divide-subtle overflow-hidden">

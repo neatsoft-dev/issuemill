@@ -24,7 +24,8 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { IconArrowDown, IconArrowLeft, IconArrowUp } from "@spy4x/preact-icons"
 import { githubHref, issueUrl, waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, waitingBadge } from "./engine-overview-text.ts"
-import { age, NOW_TEXT as T } from "./now-text.ts"
+import { useAppText } from "./i18n.ts"
+import { age } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
 /** What answering a row sends: a decision's option index (from 0), a note, or both. */
@@ -105,6 +106,7 @@ export const MOVE_KEYS = {
 /** The answer panel: Back, previous and next, then the row's `DecisionCard`. */
 export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
   const { row, position, total, singleKeys, onMove, onClose } = props
+  const t = useAppText()
   const previous = useRef<HTMLButtonElement>(null)
   const next = useRef<HTMLButtonElement>(null)
   const inFields = (binding: HotkeyBinding) => ({ ...binding, inFields: true })
@@ -124,12 +126,12 @@ export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
         <div class="-mx-3 -mt-2 flex items-center gap-1">
           <Button variant="ghost" class="min-h-11 sm:min-h-9" onClick={onClose}>
             <IconArrowLeft class="size-4" aria-hidden="true" />
-            {T.back}
+            {t.t(`Search.back`)}
           </Button>
           <span class="ms-auto" />
           <MoveButton
             buttonRef={previous}
-            label={T.previousAsk}
+            label={t.t(`AnswerPanel.previous`)}
             keys={MOVE_KEYS.previous}
             singleKeys={singleKeys}
             disabled={position <= 1}
@@ -141,7 +143,7 @@ export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
           </MoveButton>
           <MoveButton
             buttonRef={next}
-            label={T.nextAsk}
+            label={t.t(`AnswerPanel.next`)}
             keys={MOVE_KEYS.next}
             singleKeys={singleKeys}
             disabled={position >= total}
@@ -174,17 +176,22 @@ export function MoveButton(
     children: ComponentChildren
   },
 ): JSX.Element {
+  const t = useAppText()
   const apple = useApplePlatform()
   const shown = singleKeys ? [keys.single, keys.chord] : [keys.chord]
-  const words = shown.map((each) =>
+  const [first, second] = shown.map((each) =>
     keyFaces(each, apple).map((face) => face.text).join(apple ? `` : `+`)
   )
+  // "Next ask (J or Alt+↓)": the tooltip names every key the button answers to.
+  const title = second === undefined
+    ? t.t(`AnswerPanel.withKey`, { label, key: first })
+    : t.t(`AnswerPanel.withKeys`, { label, first, second })
   return (
     <Button
       ref={buttonRef}
       variant="ghost"
       aria-label={label}
-      title={T.withKeys(label, words)}
+      title={title}
       aria-keyshortcuts={ariaKeyShortcutList(shown, apple)}
       class="min-h-11 min-w-11 gap-2 px-2 sm:min-h-9 sm:min-w-9"
       disabled={disabled}
@@ -225,6 +232,7 @@ export function AnswerBody(props: AnswerBodyProps): JSX.Element {
 export function AnswerStatusLine(
   { status, onUndo }: { status: AnswerStatus | null; onUndo?: () => void },
 ): JSX.Element {
+  const t = useAppText()
   const line = useRef<HTMLParagraphElement>(null)
   return (
     // Out of the layout while empty, yet still in the page, so the live region is never remounted.
@@ -250,7 +258,7 @@ export function AnswerStatusLine(
             }}
             data-e2e="now-answer-status-undo"
           >
-            {T.undo}
+            {t.t(`UndoToast.undo`)}
           </Button>
         )
         : null}
@@ -263,6 +271,7 @@ function AnswerCard(
   { row, position, total, now, pending, singleKeys, runHref, navigate, onAnswer, ...rest }:
     AnswerBodyProps,
 ): JSX.Element {
+  const t = useAppText()
   const send = (note: string) => onAnswer(note === `` ? {} : { note })
   // A GitHub question offers the options its issue body names, as a decision does.
   const decision = (row.kind === `decision` || row.kind === `question`) && row.options.length > 0
@@ -288,9 +297,9 @@ function AnswerCard(
   return (
     <DecisionCard
       title={row.title}
-      kind={waitingBadge(row.kind).text}
+      kind={waitingBadge(row.kind, t).text}
       position={position !== undefined && total !== undefined
-        ? T.position(position, total)
+        ? t.t(`DecisionDock.position`, { index: position, total })
         : undefined}
       meta={
         <AnswerMeta
@@ -302,7 +311,7 @@ function AnswerCard(
         />
       }
       context={row.kind === `decision` ? row.context : row.reason}
-      notice={row.kind === `outside` ? T.outsideNotice : undefined}
+      notice={row.kind === `outside` ? t.t(`AnswerPanel.outsideNotice`) : undefined}
       pending={pending}
       headingLevel={rest.headingLevel ?? 2}
       autoFocus={rest.autoFocus ?? false}
@@ -325,21 +334,23 @@ function AnswerMeta(
     brief: boolean
   },
 ): JSX.Element {
+  const t = useAppText()
   const issue = row.issue ? issueNumber(row.issue) : null
   const github = githubHref(row.url) ?? (row.issue ? issueUrl(row.issue) : null)
   const parts: (string | JSX.Element)[] = brief ? [] : [row.project]
   if (!brief && row.runId !== null && runHref) {
     parts.push(
       <Link href={runHref(row.runId)} navigate={navigate} class="pc-link">
-        {T.runOn(issue)}
+        {issue ? t.t(`AnswerPanel.runOn`, { issue }) : t.t(`AnswerPanel.itsRun`)}
       </Link>,
     )
   } else if (!brief && issue !== null) parts.push(issue)
-  parts.push(T.ago(age(now - Date.parse(row.since))))
+  // The duration stays English until spy4x/ringmaster#539; only its "… ago" is translated.
+  parts.push(t.t(`AnswerPanel.ago`, { time: age(now - Date.parse(row.since)) }))
   if (github !== null) {
     parts.push(
       <a href={github} target="_blank" rel="noopener noreferrer" class="pc-link">
-        {T.openOnGitHub}
+        {t.t(`AnswerPanel.openOnGitHub`)}
       </a>,
     )
   }

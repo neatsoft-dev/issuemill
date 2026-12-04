@@ -2413,4 +2413,38 @@ export default {
     "Nicht live: Du siehst den Stand der Gruppen von {time}. Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.run":
     "Nicht live: Du siehst den Stand dieses Laufs von {time}. Sobald der Server antwortet, geht es live weiter.",
+  "AnswerPanel.previous": "Vorherige Anfrage",
+  "AnswerPanel.next": "Nächste Anfrage",
+  "AnswerPanel.withKey": "{label} ({key})",
+  "AnswerPanel.withKeys": "{label} ({first} oder {second})",
+  "AnswerPanel.runOn": "Lauf zu {issue}",
+  "AnswerPanel.itsRun": "sein Lauf",
+  "AnswerPanel.ago": "vor {time}",
+  "AnswerPanel.openOnGitHub": "Auf GitHub öffnen",
+  "AnswerPanel.outsideNotice":
+    "Bleibt nur hier. Auf dem Eintrag einer fremden Person wird nichts gepostet.",
+  "AnswerPanel.answerSaved": "Antwort gespeichert.",
+  "AnswerPanel.markedDone": "Als erledigt markiert.",
+  "AnswerPanel.undoHint": "Mit {key} machst du es rückgängig.",
+  "AnswerPanel.undone": "Rückgängig gemacht. Es braucht dich wieder.",
+  "AnswerPanel.alreadyHandled":
+    "Das wurde schon beantwortet oder geschlossen. Nichts hat sich geändert.",
+  "AnswerPanel.answerFailed":
+    "Die Antwort konnte nicht gespeichert werden. Prüf deine Verbindung und versuch es noch einmal.",
+  "AnswerPanel.undoFailed":
+    "Die Antwort konnte nicht zurückgenommen werden. Prüf deine Verbindung und versuch es noch einmal.",
+  "AnswerPanel.answered": "Beantwortet: {answer} · {time}",
+  "AnswerPanel.answeredDone": "Erledigt",
+  "AnswerPanel.answeredOwn": "Eigene Antwort",
+  "AnswerPanel.answeredTitle": "Beantwortet",
+  "WaitingKind.decision": "Entscheidung",
+  "WaitingKind.action": "Aufgabe",
+  "WaitingKind.injection": "Injection-Versuch",
+  "WaitingKind.info": "Info",
+  "WaitingKind.manual": "Manueller Schritt",
+  "WaitingKind.question": "Frage",
+  "WaitingKind.gateFailed": "Prüfung fehlgeschlagen",
+  "WaitingKind.noGreenCheck": "Kein grüner Check",
+  "WaitingKind.outside": "Externe Person",
+  "WaitingKind.blocked": "Blockiert",
 } satisfies Catalog

@@ -197,22 +197,25 @@ export function queueStatus(status: string, reason: string | null): StatusLabel 
     : { text: status, status: `queued` }
 }
 
+/** Each known kind's badge, with the `i18n/app` key of its word. */
 const WAITING_BADGES: Record<string, KindLabel> = {
-  decision: { text: `Decision`, color: `blue` },
-  action: { text: `Action`, color: `blue` },
-  injection: { text: `Injection attempt`, color: `red` },
-  info: { text: `Info`, color: `gray` },
-  manual: { text: `Manual step`, color: `blue` },
-  question: { text: `Question`, color: `blue` },
-  "gate-failed": { text: `Gate failed`, color: `red` },
-  "no-green-check": { text: `No green check`, color: `orange` },
-  outside: { text: `Outside author`, color: `red` },
-  blocked: { text: `Blocked`, color: `orange` },
+  decision: { text: `WaitingKind.decision`, color: `blue` },
+  action: { text: `WaitingKind.action`, color: `blue` },
+  injection: { text: `WaitingKind.injection`, color: `red` },
+  info: { text: `WaitingKind.info`, color: `gray` },
+  manual: { text: `WaitingKind.manual`, color: `blue` },
+  question: { text: `WaitingKind.question`, color: `blue` },
+  "gate-failed": { text: `WaitingKind.gateFailed`, color: `red` },
+  "no-green-check": { text: `WaitingKind.noGreenCheck`, color: `orange` },
+  outside: { text: `WaitingKind.outside`, color: `red` },
+  blocked: { text: `WaitingKind.blocked`, color: `orange` },
 }
 
 /** The badge of a "Needs you" row's kind; an unknown kind shows as it is. */
-export function waitingBadge(kind: string): KindLabel {
-  return Object.hasOwn(WAITING_BADGES, kind) ? WAITING_BADGES[kind] : { text: kind, color: `gray` }
+export function waitingBadge(kind: string, t: Translator<string>): KindLabel {
+  if (!Object.hasOwn(WAITING_BADGES, kind)) return { text: kind, color: `gray` }
+  const known = WAITING_BADGES[kind]
+  return { text: t.t(known.text), color: known.color }
 }
 
 /** The names of the kinds of session in the spend chart. */

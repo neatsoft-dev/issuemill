@@ -1,9 +1,12 @@
 /**
  * Now's words, from the SPA overhaul's spec (spy4x/ringmaster-prototype#58), and the rules that pick which
- * alarms and banners Now shows. English only, as the rest of Issuemill's screens for now.
+ * alarms and banners Now shows. The words here are English only until spy4x/ringmaster#823; the
+ * answer flow's words (the panel, its Undo and an answered row) are in the `i18n/app` catalogs,
+ * under `AnswerPanel.*`.
  *
  * @module
  */
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import type { Formatters } from "@spy4x/time/format"
 import {
@@ -165,7 +168,7 @@ export const ANSWER_SHOWN_CHARS = 40
  * decision answered with a note alone. The engine stores a question's answer as Mark done with a
  * note, so the row's kind tells the two apart.
  */
-export function answeredWith(kind: string, answer: WaitingAnswer): string {
+export function answeredWith(kind: string, answer: WaitingAnswer, t: Translator<string>): string {
   if (answer.option !== null) return answer.option
   if (kind === `question` && answer.note) {
     const line = answer.note.split(`\n`)[0].trim()
@@ -173,13 +176,25 @@ export function answeredWith(kind: string, answer: WaitingAnswer): string {
       ? `${line.slice(0, ANSWER_SHOWN_CHARS).trimEnd()}…`
       : line
   }
-  return answer.kind === `done` ? NOW_TEXT.answeredDone : NOW_TEXT.answeredOwn
+  return answer.kind === `done` ? t.t(`AnswerPanel.answeredDone`) : t.t(`AnswerPanel.answeredOwn`)
+}
+
+/** An answered row's line: "Answered: Ship today · 10:30", with `time` as the screen writes it. */
+export function answeredLine(
+  kind: string,
+  answer: WaitingAnswer,
+  time: string,
+  t: Translator<string>,
+): string {
+  return t.t(`AnswerPanel.answered`, { answer: answeredWith(kind, answer, t), time })
 }
 
 /** What a saved answer to a row of `kind` is called: "Marked done." or "Answer saved.". */
-export function savedTitle(kind: string, answer: WaitingAnswer): string {
+export function savedTitle(kind: string, answer: WaitingAnswer, t: Translator<string>): string {
   const typed = kind === `question` && answer.note !== null && answer.note !== ``
-  return answer.kind === `done` && !typed ? NOW_TEXT.markedDone : NOW_TEXT.answerSaved
+  return answer.kind === `done` && !typed
+    ? t.t(`AnswerPanel.markedDone`)
+    : t.t(`AnswerPanel.answerSaved`)
 }
 
 /** Every fixed string of Now. */
@@ -217,29 +232,7 @@ export const NOW_TEXT = {
   runningSection: `the runs going now`,
   nowNote: (note: string) => `Now: ${note}`,
   needsYouTitle: (count: number) => `Needs you · ${count}`,
-  answeredTitle: `Answered`,
-  answered: (what: string, time: string) => `Answered: ${what} · ${time}`,
-  answeredDone: `Done`,
-  answeredOwn: `Own answer`,
   answerNext: `Answer next`,
-  back: `Back`,
-  previousAsk: `Previous ask`,
-  nextAsk: `Next ask`,
-  /** "Next ask (J or Alt+↓)": a Previous or Next button's tooltip with its keys. */
-  withKeys: (label: string, keys: readonly string[]) => `${label} (${keys.join(` or `)})`,
-  position: (index: number, total: number) => `${index} of ${total}`,
-  runOn: (issue: string | null) => issue ? `run on ${issue}` : `its run`,
-  ago: (time: string) => `${time} ago`,
-  openOnGitHub: `Open on GitHub`,
-  outsideNotice: `Kept here only. Nothing is posted on an outsider's item.`,
-  answerSaved: `Answer saved.`,
-  markedDone: `Marked done.`,
-  undo: `Undo`,
-  undoHint: (key: string) => `${key} undoes it.`,
-  undone: `Undone. It needs you again.`,
-  alreadyHandled: `This was already answered or closed. Nothing changed.`,
-  answerFailed: `Couldn't save the answer. Check your connection, then try again.`,
-  undoFailed: `Couldn't undo the answer. Check your connection, then try again.`,
   needsYouSection: `what needs you`,
   pushed: (time: string) => `Pushed ${time}`,
   showMore: (count: number) => `Show ${count} more`,

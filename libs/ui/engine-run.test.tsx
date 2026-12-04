@@ -36,7 +36,7 @@ import {
   stopTitle,
 } from "./engine-run-text.ts"
 import { modeName, queueStatus, runNameAt, runStatus } from "./engine-overview-text.ts"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 
 /** The `app` catalog's English, which the screens fall back to without a provider. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
@@ -1446,6 +1446,48 @@ describe(`run status and mode words in the person's language`, () => {
       ARABIC.t(`RunName.at`, { name: ARABIC.t(`RunName.onIssue`, { issue: `#2` }), when: `x` }),
     )
     expect(modeName(RunMode.Plan, ARABIC)).toBe(ARABIC.t(`RunName.plan`))
+  })
+
+  /** The run page's "Needs you" card in `translator`, as an element `englishLeft` can walk. */
+  const needsYou = (translator: typeof ARABIC, rows: WaitingRow[]) => {
+    const { document } = new Window()
+    document.body.innerHTML = renderToString(
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <EngineRunScreen {...PROPS} run={page({ needsYou: rows })} onAnswer={() => {}} />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+    )
+    return document.querySelector(`[data-e2e="engine-run-needs-you"]`) as unknown as Element
+  }
+
+  it(`leaves no English word in the "Needs you" card in en-XA but the rows' data`, () => {
+    const card = needsYou(PSEUDO, [{ ...DECISION, answer: ANSWER }, ACTION, SECOND])
+    expect(
+      englishLeft(
+        card,
+        [
+          ...[DECISION, ACTION, SECOND].flatMap((row) => [row.title, row.context, row.reason]),
+          ...[DECISION, SECOND].flatMap((row) => row.options.flatMap((o) => [o.label, o.detail])),
+          `seed`,
+          `#2`,
+          `21:45`,
+          // Durations stay English until spy4x/ringmaster#539.
+          /\b\d+ (min|h|d)\b/g,
+        ].filter((value) => value !== ``),
+      ),
+    ).toEqual([])
+  })
+
+  it(`reads an answered row and an ask's badge in Arabic`, () => {
+    const card = needsYou(ARABIC, [{ ...DECISION, answer: ANSWER }, ACTION])
+    const answered = card.querySelector(`[data-e2e="engine-run-answered"]`)?.textContent ?? ``
+    expect(answered).toContain(
+      ARABIC.t(`AnswerPanel.answered`, { answer: `Ship today`, time: `21:45` }),
+    )
+    expect(answered).toContain(ARABIC.t(`WaitingKind.decision`))
+    expect(card.textContent).toContain(ARABIC.t(`WaitingKind.action`))
+    expect(card.textContent).not.toContain(`Answered`)
   })
 
   it(`shows in English the same words the server's search matches`, () => {

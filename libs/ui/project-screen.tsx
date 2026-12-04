@@ -299,6 +299,7 @@ function ReadError({ what, onRetry }: { what: string; onRetry: () => void }): JS
 function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): JSX.Element {
   const { project, overview, error, online, runHref, navigate, onOpenUrl, singleKeys = true } =
     props
+  const t = useAppText()
   const now = Date.parse(overview.now)
   const stepper = useRef<HTMLDivElement>(null)
   useHotkeys([{
@@ -385,7 +386,9 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
       {waiting.length > 0
         ? (
           <Section
-            title={unanswered > 0 ? NOW_TEXT.needsYouTitle(unanswered) : NOW_TEXT.answeredTitle}
+            title={unanswered > 0
+              ? NOW_TEXT.needsYouTitle(unanswered)
+              : t.t(`AnswerPanel.answeredTitle`)}
             data-e2e="project-needs-you"
           >
             <Card class="divide-y divide-subtle overflow-hidden">

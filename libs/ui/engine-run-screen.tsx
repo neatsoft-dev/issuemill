@@ -63,7 +63,7 @@ import { useAppText } from "./i18n.ts"
 import type { Navigate } from "./progressive.tsx"
 import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
-import { answeredWith, NOW_TEXT } from "./now-text.ts"
+import { answeredLine } from "./now-text.ts"
 import { TextComposer } from "./text-composer.tsx"
 
 export interface EngineRunScreenProps {
@@ -686,7 +686,7 @@ function NeedsYou(
           {rows.map((row) => {
             const key = waitingKey(row)
             if (row.answer !== null) {
-              const badge = waitingBadge(row.kind)
+              const badge = waitingBadge(row.kind, t)
               return (
                 <p
                   key={key}
@@ -696,10 +696,7 @@ function NeedsYou(
                   <Badge text={badge.text} color={badge.color} type="outline" />
                   <span class="min-w-0 wrap-anywhere" dir="auto">{row.title}</span>
                   <span class="text-sm text-muted wrap-anywhere" dir="auto">
-                    {NOW_TEXT.answered(
-                      answeredWith(row.kind, row.answer),
-                      format.time(row.answer.at),
-                    )}
+                    {answeredLine(row.kind, row.answer, format.time(row.answer.at), t)}
                   </span>
                 </p>
               )

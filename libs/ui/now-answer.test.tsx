@@ -13,6 +13,11 @@ import { createFormatters } from "@spy4x/time/format"
 import type { NowAnswer } from "./now-answer-panel.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
 import { NOW_TEXT, savedTitle } from "./now-text.ts"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+
+/** The English of an `i18n/app` key, as the screens show it without a language set. */
+const en = (key: string) => ENGLISH.t(key)
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -126,7 +131,11 @@ const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 type Sent = { title: string; answer: NowAnswer }[]
 
 /** Renders Now over `rows`; a second call re-renders the same root, as a new read would. */
-async function mount(rows: WaitingRow[], props: Partial<NowScreenProps> = {}): Promise<Sent> {
+async function mount(
+  rows: WaitingRow[],
+  props: Partial<NowScreenProps> = {},
+  translator = ENGLISH,
+): Promise<Sent> {
   const sent: Sent = []
   if (!root) {
     root = document.createElement(`div`)
@@ -134,19 +143,21 @@ async function mount(rows: WaitingRow[], props: Partial<NowScreenProps> = {}): P
   }
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <NowScreen
-          overview={overview(rows)}
-          failure={null}
-          onRetry={() => {}}
-          online
-          connection="open"
-          runHref={(id) => `/runs/${id}`}
-          onOpenUrl={() => {}}
-          onAnswer={(row, answer) => sent.push({ title: row.title, answer })}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <NowScreen
+            overview={overview(rows)}
+            failure={null}
+            onRetry={() => {}}
+            online
+            connection="open"
+            runHref={(id) => `/runs/${id}`}
+            onOpenUrl={() => {}}
+            onAnswer={(row, answer) => sent.push({ title: row.title, answer })}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -310,7 +321,7 @@ describe(`Now's answer panel`, () => {
   it(`shows the last answer's confirmation and Undo in the panel, and its Undo calls back`, async () => {
     let undone = 0
     const changes: boolean[] = []
-    const status = { text: NOW_TEXT.answerSaved, hint: `Ctrl+Z undoes it.`, undo: true }
+    const status = { text: en(`AnswerPanel.answerSaved`), hint: `Ctrl+Z undoes it.`, undo: true }
     const props = {
       status,
       onUndo: () => undone++,
@@ -327,9 +338,12 @@ describe(`Now's answer panel`, () => {
     expect(line.querySelector(`span`)?.className).toBe(`hidden pointer-fine:inline`)
     await act(() => one(`now-answer-status-undo`)!.click())
     expect([undone, document.activeElement === line]).toEqual([1, true])
-    await mount([ask(1), ask(2)], { ...props, status: { text: NOW_TEXT.undone, undo: false } })
+    await mount([ask(1), ask(2)], {
+      ...props,
+      status: { text: en(`AnswerPanel.undone`), undo: false },
+    })
     expect([line.textContent, one(`now-answer-status-undo`) === null]).toEqual([
-      NOW_TEXT.undone,
+      en(`AnswerPanel.undone`),
       true,
     ])
     await act(() => one(`now-answer-panel`)!.querySelector(`button`)!.click())
@@ -397,7 +411,7 @@ describe(`Now's answer panel`, () => {
   it(`says nothing is posted on an outsider's item, and offers Mark done`, async () => {
     await mount([ask(1, { kind: `outside`, options: [], context: `` })])
     await press(`a`, `KeyA`, document.body)
-    expect(panel()?.textContent).toContain(NOW_TEXT.outsideNotice)
+    expect(panel()?.textContent).toContain(en(`AnswerPanel.outsideNotice`))
     expect(panel()?.textContent).toContain(`Mark done`)
     expect(panel()?.textContent).toContain(`Outside author`)
   })
@@ -409,9 +423,9 @@ describe(`Now's answer panel`, () => {
     const options = [...panel()!.querySelectorAll(`[role="group"] button`)]
     expect(options.every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
     await mount(rows, {
-      answering: { key: askId(1), pending: false, error: NOW_TEXT.alreadyHandled },
+      answering: { key: askId(1), pending: false, error: en(`AnswerPanel.alreadyHandled`) },
     })
-    expect(one(`now-answer-error`)?.textContent).toBe(NOW_TEXT.alreadyHandled)
+    expect(one(`now-answer-error`)?.textContent).toBe(en(`AnswerPanel.alreadyHandled`))
   })
 })
 
@@ -419,7 +433,7 @@ describe(`Now's answered rows`, () => {
   it(`titles the section Answered when every row is answered, and counts only the unanswered`, async () => {
     await mount([ask(1, { answer: answer() }), ask(2, { answer: answer({ kind: `done` }) })])
     const title = () => one(`now-needs-you`)?.querySelector(`h2`)?.textContent
-    expect(title()).toBe(NOW_TEXT.answeredTitle)
+    expect(title()).toBe(en(`AnswerPanel.answeredTitle`))
     await mount([ask(1, { answer: answer() }), ask(2)])
     expect(title()).toBe(`Needs you · 1`)
     // The answered row sorts after the one that waits.
@@ -434,8 +448,9 @@ describe(`Now's answered rows`, () => {
 
   it(`says a question answered with text was saved, and shows the text, cut to one line`, async () => {
     const typed = answer({ kind: `done`, option: null, note: `Use Postgres` })
-    expect(savedTitle(`question`, typed)).toBe(NOW_TEXT.answerSaved)
-    expect(savedTitle(`manual`, answer({ kind: `done`, option: null }))).toBe(NOW_TEXT.markedDone)
+    expect(savedTitle(`question`, typed, ENGLISH)).toBe(`Answer saved.`)
+    expect(savedTitle(`manual`, answer({ kind: `done`, option: null }), ENGLISH))
+      .toBe(`Marked done.`)
     const long = `Use Postgres 18, since uuidv7() is built in there\nand more`
     await mount([
       ask(1, { kind: `question`, options: [], answer: typed }),
@@ -448,5 +463,70 @@ describe(`Now's answered rows`, () => {
         `Answered: Use Postgres 18, since uuidv7() is built… ·`,
         `Answered: Done ·`,
       ])
+  })
+})
+
+describe(`The answer panel in another language`, () => {
+  const RUN = `01a1cd00-0000-7000-8000-000000000001`
+  const linked = (over: Partial<WaitingRow> = {}) =>
+    ask(1, { runId: RUN, url: `https://github.com/spy4x/ringmaster/issues/191`, ...over })
+  const meta = () => one(`now-answer-meta`)?.textContent
+
+  it(`leaves no English word in en-XA but the row's data and its duration`, async () => {
+    const status = { text: PSEUDO.t(`AnswerPanel.answerSaved`), undo: true }
+    await mount([linked(), ask(2)], { status, onUndo: () => {} }, PSEUDO)
+    await press(`a`, `KeyA`, document.body)
+    const row = ask(1)
+    expect(
+      englishLeft(panel()!, [
+        row.title,
+        row.project,
+        row.context,
+        `#191`,
+        ...row.options.flatMap((option) => [option.label, option.detail]),
+        // Durations stay English until spy4x/ringmaster#539; the keys are key names.
+        /\b\d+ (min|h|d)\b/g,
+        /\b(J|K|Alt\+[↑↓])\b/g,
+      ]),
+    ).toEqual([])
+  })
+
+  it(`shows Back, Previous, Next, Undo and Open on GitHub in Arabic`, async () => {
+    await mount([linked(), ask(2)], { status: { text: ``, undo: true }, onUndo: () => {} }, ARABIC)
+    await press(`a`, `KeyA`, document.body)
+    const words = [
+      panel()!.querySelector(`button`)?.textContent,
+      one(`now-panel-previous`)?.getAttribute(`aria-label`),
+      one(`now-panel-next`)?.getAttribute(`aria-label`),
+      one(`now-answer-status-undo`)?.textContent,
+      panel()!.querySelector(`a[target="_blank"]`)?.textContent,
+    ]
+    expect(words).toEqual([`رجوع`, `الطلب السابق`, `الطلب التالي`, `تراجع`, `فتح على GitHub`])
+    // The Arabic translator isolates each value, so "#191" and the keys keep their order.
+    const label = ARABIC.t(`AnswerPanel.next`)
+    expect(one(`now-panel-next`)?.getAttribute(`title`)).toBe(
+      ARABIC.t(`AnswerPanel.withKeys`, { label, first: `J`, second: `Alt+↓` }),
+    )
+    expect(one(`now-panel-next`)?.getAttribute(`title`)).toContain(`أو`)
+    expect(meta()).toContain(ARABIC.t(`AnswerPanel.runOn`, { issue: `#191` }))
+    expect(panel()?.textContent).toContain(
+      ARABIC.t(`DecisionDock.position`, { index: 1, total: 2 }),
+    )
+  })
+
+  it(`links the run by its issue, or as "its run" when it has none`, async () => {
+    await mount([linked(), ask(2)])
+    await press(`a`, `KeyA`, document.body)
+    expect(meta()).toBe(`ringmaster · run on #191 · 3 h ago · Open on GitHub`)
+    await mount([linked({ issue: null, url: null }), ask(2)])
+    expect(meta()).toBe(`ringmaster · its run · 3 h ago`)
+  })
+
+  it(`shows the outside notice only on an outsider's row`, async () => {
+    await mount([ask(1), ask(2, { kind: `outside`, options: [], context: `` })])
+    await press(`a`, `KeyA`, document.body)
+    expect(panel()?.textContent).not.toContain(en(`AnswerPanel.outsideNotice`))
+    await press(`j`, `KeyJ`)
+    expect(panel()?.textContent).toContain(en(`AnswerPanel.outsideNotice`))
   })
 })

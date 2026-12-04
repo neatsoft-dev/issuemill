@@ -7,8 +7,8 @@ import {
 } from "@domain/engine"
 import type { NowAnswer } from "@ui/now-answer-panel.tsx"
 import type { AnswerState } from "@ui/now-screen.tsx"
-import { NOW_TEXT } from "@ui/now-text.ts"
 import { RealtimeRequestError } from "@spy4x/realtime"
+import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineRunStore } from "./engine-run.ts"
@@ -108,7 +108,11 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
       dependencies.refresh()
       return { kind: `handled` }
     }
-    answering.value = { key, pending: false, error: result?.message ?? NOW_TEXT.answerFailed }
+    answering.value = {
+      key,
+      pending: false,
+      error: result?.message ?? appText(`AnswerPanel.answerFailed`),
+    }
     return { kind: `failed` }
   }
 
@@ -123,7 +127,7 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
       return { kind: `undone` }
     }
     if (result) dependencies.refresh()
-    return { kind: `failed`, message: result?.message ?? NOW_TEXT.undoFailed }
+    return { kind: `failed`, message: result?.message ?? appText(`AnswerPanel.undoFailed`) }
   }
 
   /** Ends the Undo offer of answer `id`, once its toast is gone. */

@@ -102,8 +102,9 @@ export function EngineStatus({ label }: { label: StatusLabel }): JSX.Element {
  * so it is the same status mark the queue and the run list draw, and looks the same on every page.
  */
 export function WaitingKind({ kind }: { kind: string }): JSX.Element {
+  const t = useAppText()
   if (kind === `blocked`) return <EngineStatus label={queueStatus(`blocked`, null)} />
-  const badge = waitingBadge(kind)
+  const badge = waitingBadge(kind, t)
   return <Badge text={badge.text} color={badge.color} type="outline" />
 }
 

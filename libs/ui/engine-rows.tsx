@@ -13,7 +13,7 @@ import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/
 import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
 import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
-import { age, answeredWith, NOW_TEXT as T } from "./now-text.ts"
+import { age, answeredLine, NOW_TEXT as T } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
 /** A whole-row link: the house row with a visible focus ring. */
@@ -141,11 +141,12 @@ export function WaitingLine(
     onOpenAsk: (row: WaitingRow) => void
   },
 ): JSX.Element {
+  const t = useAppText()
   const format = useFormat()
   const meta = [
     row.project,
     row.answer !== null
-      ? T.answered(answeredWith(row.kind, row.answer), format.time(row.answer.at))
+      ? answeredLine(row.kind, row.answer, format.time(row.answer.at), t)
       : age(now - Date.parse(row.since)),
     row.answer === null && row.pushedAt ? T.pushed(format.time(row.pushedAt)) : null,
   ].filter(Boolean).join(` · `)

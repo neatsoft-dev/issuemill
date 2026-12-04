@@ -12,7 +12,8 @@ import { keyFaces } from "@spy4x/preact-ui/kbd"
 import { isApplePlatform } from "@spy4x/platform/browser/hotkeys"
 import type { WaitingRow } from "@domain/engine"
 import type { AnswerStatus, NowAnswer } from "@ui/now-answer-panel.tsx"
-import { NOW_TEXT as T, savedTitle } from "@ui/now-text.ts"
+import { savedTitle } from "@ui/now-text.ts"
+import { appText, languages } from "../i18n.ts"
 import { type createEngineAnswers, engineAnswers } from "../state/engine-answers.ts"
 import { toasts } from "../state/toasts.ts"
 import { UNDO_KEYS } from "./use-undo-toast.ts"
@@ -26,7 +27,8 @@ export const ANSWER_UNDO_MS = 10_000
 /** "Ctrl+Z undoes it." as the platform writes the key: "⌘Z" on a Mac. */
 function undoKeys(): string {
   const apple = isApplePlatform()
-  return T.undoHint(keyFaces(UNDO_KEYS, apple).map((face) => face.text).join(apple ? `` : `+`))
+  const key = keyFaces(UNDO_KEYS, apple).map((face) => face.text).join(apple ? `` : `+`)
+  return appText(`AnswerPanel.undoHint`, { key })
 }
 
 /**
@@ -97,7 +99,11 @@ export function createAnswerUndo(
       body: undoHint(),
       duration: Math.max(1, ends - Date.now()),
       dataE2E: `now-answer-toast`,
-      action: { label: T.undo, dataE2E: `now-answer-undo`, onAction: () => void undo() },
+      action: {
+        label: appText(`UndoToast.undo`),
+        dataE2E: `now-answer-undo`,
+        onAction: () => void undo(),
+      },
     })
     const stop = effect(() => {
       if (list.list.value.some((toast) => toast.id === ANSWER_UNDO_TOAST)) return
@@ -131,7 +137,7 @@ export function createAnswerUndo(
     list.remove(ANSWER_UNDO_TOAST)
     clearTimeout(lineTimer)
     const outcome = await undone
-    if (outcome.kind === `undone`) tell(T.undone, `info`)
+    if (outcome.kind === `undone`) tell(appText(`AnswerPanel.undone`), `info`)
     else if (outcome.kind === `failed`) tell(outcome.message, `error`)
   }
 
@@ -153,12 +159,12 @@ export function createAnswerUndo(
     // A saved answer lets go of the line below, in the same batch that offers its Undo.
     if (holds && outcome.kind !== `saved`) saving.value = false
     if (outcome.kind === `handled`) {
-      tell(T.alreadyHandled, `info`, `now-answer-handled`)
+      tell(appText(`AnswerPanel.alreadyHandled`), `info`, `now-answer-handled`)
       return
     }
     if (outcome.kind !== `saved`) return
     const { id } = outcome.answer
-    const title = savedTitle(row.kind, outcome.answer)
+    const title = savedTitle(row.kind, outcome.answer, languages.translator.peek())
     batch(() => {
       saved.value = {
         id,

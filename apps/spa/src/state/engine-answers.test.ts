@@ -2,7 +2,6 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineOverview, WaitingAnswer, WaitingRow } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { NOW_TEXT } from "@ui/now-text.ts"
 import {
   type AnswerCall,
   answerCall,
@@ -113,7 +112,23 @@ describe(`answers to Now's rows`, () => {
       refresh: () => {},
     })
     await state.answer(row(), { option: 0 })
-    expect(state.answering.value?.error).toBe(NOW_TEXT.answerFailed)
+    expect(state.answering.value?.error).toBe(
+      `Couldn't save the answer. Check your connection, then try again.`,
+    )
+  })
+
+  it(`says the connection failed when the Undo call itself throws`, async () => {
+    const state = createEngineAnswers({
+      post: () => Promise.resolve({ ok: true, data: SAVED }),
+      remove: () => Promise.reject(new TypeError(`Failed to fetch`)),
+      patch: () => {},
+      refresh: () => {},
+    })
+    await state.answer(row(), { option: 0 })
+    expect(await state.undo()).toEqual({
+      kind: `failed`,
+      message: `Couldn't undo the answer. Check your connection, then try again.`,
+    })
   })
 
   it(`is pending while it saves, and refuses a second answer then`, async () => {
