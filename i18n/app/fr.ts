@@ -2523,4 +2523,14 @@ export default {
   "RunName.agent": "Exécution d’agent",
   "RunName.onIssue": "Exécution sur {issue}",
   "RunName.at": "{name}, {when}",
+  "OfflineCopy.runs":
+    "Pas en direct : vous voyez les exécutions telles qu’elles étaient à {time}. Le direct reprend dès que le serveur répond.",
+  "OfflineCopy.projects":
+    "Pas en direct : vous voyez les projets tels qu’ils étaient à {time}. Le direct reprend dès que le serveur répond.",
+  "OfflineCopy.spend":
+    "Pas en direct : vous voyez les dépenses telles qu’elles étaient à {time}. Le direct reprend dès que le serveur répond.",
+  "OfflineCopy.groups":
+    "Pas en direct : vous voyez les groupes tels qu’ils étaient à {time}. Le direct reprend dès que le serveur répond.",
+  "OfflineCopy.run":
+    "Pas en direct : vous voyez cette exécution telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
 } satisfies Catalog

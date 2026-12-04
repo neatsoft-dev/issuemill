@@ -2403,4 +2403,14 @@ export default {
   "RunName.agent": "Agentenlauf",
   "RunName.onIssue": "Lauf zu {issue}",
   "RunName.at": "{name}, {when}",
+  "OfflineCopy.runs":
+    "Nicht live: Du siehst den Stand der Läufe von {time}. Sobald der Server antwortet, geht es live weiter.",
+  "OfflineCopy.projects":
+    "Nicht live: Du siehst den Stand der Projekte von {time}. Sobald der Server antwortet, geht es live weiter.",
+  "OfflineCopy.spend":
+    "Nicht live: Du siehst den Stand der Ausgaben von {time}. Sobald der Server antwortet, geht es live weiter.",
+  "OfflineCopy.groups":
+    "Nicht live: Du siehst den Stand der Gruppen von {time}. Sobald der Server antwortet, geht es live weiter.",
+  "OfflineCopy.run":
+    "Nicht live: Du siehst den Stand dieses Laufs von {time}. Sobald der Server antwortet, geht es live weiter.",
 } satisfies Catalog

@@ -1374,15 +1374,22 @@ describe(`stopping a run`, () => {
 
 describe(`run status and mode words in the person's language`, () => {
   /** The run page in Arabic, with the catalogs the SPA loads: preact-ui's and the app's. */
-  const arabic = (run: EngineRunPage) =>
+  const arabic = (run: EngineRunPage, online = true) =>
     text(renderToString(
       <I18nContext.Provider value={ARABIC}>
         <FormatContext.Provider value={formats}>
-          <EngineRunScreen {...PROPS} run={run} />
+          <EngineRunScreen {...PROPS} run={run} online={online} />
         </FormatContext.Provider>
       </I18nContext.Provider>,
     ))
   const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
+
+  it(`says offline in Arabic that the run shown is a copy, with the time in the sentence`, () => {
+    const markup = arabic(page({ events }), false)
+    // The translator isolates the time in a right-to-left sentence, so build the sentence with it.
+    expect(markup).toContain(ARABIC.t(`OfflineCopy.run`, { time: `22:00` }))
+    expect(markup).not.toContain(`Not live`)
+  })
 
   it(`shows a running Write run's status, line, name and live timeline in Arabic`, () => {
     const markup = arabic(page({ mode: RunMode.Write, issue: null, title: null, events }))

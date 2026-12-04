@@ -11,7 +11,9 @@ import { render } from "preact"
 import { act } from "preact/test-utils"
 import type { ProjectListRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import { PROJECTS_TEXT, ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
 import { projectPath } from "./progressive.tsx"
 
@@ -70,22 +72,28 @@ interface Calls {
   retried: number
 }
 
-async function mount(props: Partial<ProjectsScreenProps> = {}): Promise<Calls> {
+/** Mounts the page in English, or in the language of `translator`, as the SPA's provider gives. */
+async function mount(
+  props: Partial<ProjectsScreenProps> = {},
+  translator = ENGLISH,
+): Promise<Calls> {
   const calls: Calls = { navigated: [], retried: 0 }
   root = document.createElement(`div`)
   document.body.append(root)
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <ProjectsScreen
-          projects={PROJECTS}
-          failure={null}
-          onRetry={() => calls.retried++}
-          projectHref={projectPath}
-          navigate={(href) => calls.navigated.push(href)}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <ProjectsScreen
+            projects={PROJECTS}
+            failure={null}
+            onRetry={() => calls.retried++}
+            projectHref={projectPath}
+            navigate={(href) => calls.navigated.push(href)}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -250,6 +258,13 @@ describe(`Projects' states`, () => {
     await act(() => render(null, root!))
     await mount({ readAt: null })
     expect(one(`projects-offline`)).toBeNull()
+  })
+
+  it(`says the projects shown are a copy in Arabic, with the time in the sentence`, async () => {
+    await mount({ readAt: `2026-11-12T10:00:00.000Z`, failure: `unreachable` }, ARABIC)
+    const notice = one(`projects-offline`)?.textContent
+    expect(notice).toBe(ARABIC.t(`OfflineCopy.projects`, { time: `10:00` }))
+    expect(notice).not.toContain(`Not live`)
   })
 
   it(`shows nothing for 300 ms while loading, then a skeleton`, async () => {

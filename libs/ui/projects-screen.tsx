@@ -22,7 +22,7 @@ import { IconPlus } from "@spy4x/preact-icons"
 import type { Formatters } from "@spy4x/time/format"
 import type { AccountUsage, ProjectListRow } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
-import { OfflineCopy } from "./engine-parts.tsx"
+import { OfflineCopy, OfflinePage } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
@@ -38,7 +38,6 @@ export const PROJECTS_TEXT = {
   queued: `Queued`,
   needsYou: `Needs you`,
   spend: `Spend · 7 days`,
-  offlineWhat: `projects`,
   emptyTitle: `No projects yet`,
   emptyBody: `Add a project so the lead can work on its issues.`,
   loading: `Loading projects`,
@@ -160,7 +159,7 @@ function Problem(
   { readAt = null, failure, onRetry }: Pick<ProjectsScreenProps, `readAt` | `failure` | `onRetry`>,
 ): JSX.Element | null {
   if (readAt !== null) {
-    return <OfflineCopy what={PROJECTS_TEXT.offlineWhat} at={readAt} dataE2E="projects-offline" />
+    return <OfflineCopy page={OfflinePage.Projects} at={readAt} dataE2E="projects-offline" />
   }
   return failure !== null ? <ReadError failure={failure} onRetry={onRetry} /> : null
 }

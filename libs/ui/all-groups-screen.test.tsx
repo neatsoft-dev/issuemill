@@ -11,7 +11,9 @@ import { render } from "preact"
 import { act } from "preact/test-utils"
 import type { AccountUsage, GroupLimit, GroupRef } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import {
   type AllGroupsRead,
   AllGroupsScreen,
@@ -91,7 +93,7 @@ afterEach(async () => {
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
 /** Renders the page with `props` over a fresh read of {@link READ}; returns what it opened. */
-async function mount(props: Partial<AllGroupsScreenProps> = {}) {
+async function mount(props: Partial<AllGroupsScreenProps> = {}, translator = ENGLISH) {
   const calls = { opened: [] as (string | null)[], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
@@ -99,17 +101,19 @@ async function mount(props: Partial<AllGroupsScreenProps> = {}) {
   }
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <AllGroupsScreen
-          read={READ}
-          error={null}
-          onRetry={() => calls.retried++}
-          online
-          readAt={`2026-11-29T07:00:00.000Z`}
-          onOpen={(group) => calls.opened.push(group)}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <AllGroupsScreen
+            read={READ}
+            error={null}
+            onRetry={() => calls.retried++}
+            online
+            readAt={`2026-11-29T07:00:00.000Z`}
+            onOpen={(group) => calls.opened.push(group)}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -317,6 +321,15 @@ describe(`AllGroupsScreen`, () => {
       )
       expect(titles()).toHaveLength(3)
       expect(subtitle()).toBeNull()
+    })
+
+    it(`warns offline in Arabic that the groups are a copy, with the time in the sentence`, async () => {
+      await mount({ online: false }, ARABIC)
+      const notice = text(`all-groups-offline`)
+      expect(notice).toBe(
+        ARABIC.t(`OfflineCopy.groups`, { time: formats.time(`2026-11-29T07:00:00.000Z`) }),
+      )
+      expect(notice).not.toContain(`Not live`)
     })
 
     it(`says offline with nothing read that groups show once back online`, async () => {

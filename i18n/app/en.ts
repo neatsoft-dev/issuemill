@@ -2272,4 +2272,14 @@ export default {
   "RunName.agent": "Agent run",
   "RunName.onIssue": "Run on {issue}",
   "RunName.at": "{name}, {when}",
+  "OfflineCopy.runs":
+    "Not live: showing runs as of {time}. Live updates resume once the server answers.",
+  "OfflineCopy.projects":
+    "Not live: showing projects as of {time}. Live updates resume once the server answers.",
+  "OfflineCopy.spend":
+    "Not live: showing spend as of {time}. Live updates resume once the server answers.",
+  "OfflineCopy.groups":
+    "Not live: showing groups as of {time}. Live updates resume once the server answers.",
+  "OfflineCopy.run":
+    "Not live: showing this run as of {time}. Live updates resume once the server answers.",
 } satisfies Catalog

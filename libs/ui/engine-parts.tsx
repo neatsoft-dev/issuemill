@@ -15,7 +15,6 @@ import { Progress } from "@spy4x/preact-ui/progress"
 import { issueUrl, prLink, usdToMicros } from "@domain/engine"
 import {
   issueNumber,
-  offlineAsOf,
   queueStatus,
   type StatusLabel,
   TEXT,
@@ -23,16 +22,44 @@ import {
   usdMicros,
   waitingBadge,
 } from "./engine-overview-text.ts"
+import { useAppText } from "./i18n.ts"
+
+/** The engine page whose saved copy {@link OfflineCopy} warns about. */
+export enum OfflinePage {
+  Runs = 1,
+  Projects,
+  Spend,
+  Groups,
+  Run,
+}
 
 /**
- * The warning an engine page shows offline over the copy it shows: what it shows, and the time
- * `at` (ISO) the server sent it, so the page never passes for live.
+ * Each page's whole sentence, since a noun dropped into one shared sentence breaks the grammar of
+ * many languages.
+ */
+const OFFLINE_KEYS: Record<OfflinePage, string> = {
+  [OfflinePage.Runs]: `OfflineCopy.runs`,
+  [OfflinePage.Projects]: `OfflineCopy.projects`,
+  [OfflinePage.Spend]: `OfflineCopy.spend`,
+  [OfflinePage.Groups]: `OfflineCopy.groups`,
+  [OfflinePage.Run]: `OfflineCopy.run`,
+}
+
+/**
+ * The warning an engine page shows over its saved copy, taken at `at` (ISO): offline, or online
+ * when the server did not answer, so the page never passes for live and never says "offline"
+ * while the device is online.
  */
 export function OfflineCopy(
-  { what, at, dataE2E }: { what: string; at: string; dataE2E: string },
+  { page, at, dataE2E }: { page: OfflinePage; at: string; dataE2E: string },
 ): JSX.Element {
   const format = useFormat()
-  return <Notice tone="warning" data-e2e={dataE2E}>{offlineAsOf(what, format.time(at))}</Notice>
+  const t = useAppText()
+  return (
+    <Notice tone="warning" data-e2e={dataE2E}>
+      {t.t(OFFLINE_KEYS[page], { time: format.time(at) })}
+    </Notice>
+  )
 }
 
 /** The house focus ring for inline links. */

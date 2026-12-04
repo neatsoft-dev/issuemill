@@ -2220,4 +2220,14 @@ export default {
   "RunName.agent": "エージェントの実行",
   "RunName.onIssue": "{issue} の実行",
   "RunName.at": "{name}、{when}",
+  "OfflineCopy.runs":
+    "ライブ更新は停止中です。{time}時点の実行を表示しています。サーバーが応答すると、ライブ更新が再開します。",
+  "OfflineCopy.projects":
+    "ライブ更新は停止中です。{time}時点のプロジェクトを表示しています。サーバーが応答すると、ライブ更新が再開します。",
+  "OfflineCopy.spend":
+    "ライブ更新は停止中です。{time}時点の支出を表示しています。サーバーが応答すると、ライブ更新が再開します。",
+  "OfflineCopy.groups":
+    "ライブ更新は停止中です。{time}時点のグループを表示しています。サーバーが応答すると、ライブ更新が再開します。",
+  "OfflineCopy.run":
+    "ライブ更新は停止中です。{time}時点のこの実行を表示しています。サーバーが応答すると、ライブ更新が再開します。",
 } satisfies Catalog

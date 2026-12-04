@@ -30,7 +30,7 @@ import {
   type RunListRow,
   type RunPeriod,
 } from "@domain/engine"
-import { EngineStatus, OfflineCopy, ROW_LINK } from "./engine-parts.tsx"
+import { EngineStatus, OfflineCopy, OfflinePage, ROW_LINK } from "./engine-parts.tsx"
 import { duration, modeName, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runHeading } from "./engine-run-text.ts"
 import { useAppText } from "./i18n.ts"
@@ -64,7 +64,6 @@ export const RUNS_TEXT = {
   cost: `Cost`,
   noMatch: `No runs match these filters.`,
   clear: `Clear filters`,
-  offlineWhat: `runs`,
   emptyTitle: `No runs yet`,
   emptyBody: `The lead starts a run at its next check, once a project's lead limit is above 0.`,
   loading: `Loading runs`,
@@ -168,7 +167,7 @@ function Problem(
   { readAt = null, failure, onRetry }: Pick<RunsScreenProps, `readAt` | `failure` | `onRetry`>,
 ): JSX.Element | null {
   if (readAt !== null) {
-    return <OfflineCopy what={RUNS_TEXT.offlineWhat} at={readAt} dataE2E="runs-offline" />
+    return <OfflineCopy page={OfflinePage.Runs} at={readAt} dataE2E="runs-offline" />
   }
   return failure !== null ? <ReadError failure={failure} onRetry={onRetry} /> : null
 }

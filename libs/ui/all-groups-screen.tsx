@@ -19,7 +19,7 @@ import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { SettingGroup } from "@spy4x/preact-ui/setting-row"
 import { type AccountUsage, type GroupLimit, type GroupRef, reachedLimit } from "@domain/engine"
 import { ALL_GROUPS_TEXT as T } from "./all-groups-text.ts"
-import { OfflineCopy, SpentToday } from "./engine-parts.tsx"
+import { OfflineCopy, OfflinePage, SpentToday } from "./engine-parts.tsx"
 import { CursorRowBox, ROW } from "./engine-rows.tsx"
 import { AccountStatsLines, Loading, ReadError, ROW_LINK } from "./limits-screen.tsx"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
@@ -128,7 +128,7 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
     body = (
       <>
         {!online && readAt !== null
-          ? <OfflineCopy what={T.offlineWhat} at={readAt} dataE2E="all-groups-offline" />
+          ? <OfflineCopy page={OfflinePage.Groups} at={readAt} dataE2E="all-groups-offline" />
           : error !== null
           ? <ReadError message={T.error} onRetry={props.onRetry} />
           : null}

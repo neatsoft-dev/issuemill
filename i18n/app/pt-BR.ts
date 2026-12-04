@@ -2441,4 +2441,14 @@ export default {
   "RunName.agent": "Execução de agente",
   "RunName.onIssue": "Execução de {issue}",
   "RunName.at": "{name}, {when}",
+  "OfflineCopy.runs":
+    "Não está ao vivo: mostrando as execuções como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+  "OfflineCopy.projects":
+    "Não está ao vivo: mostrando os projetos como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+  "OfflineCopy.spend":
+    "Não está ao vivo: mostrando os gastos como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+  "OfflineCopy.groups":
+    "Não está ao vivo: mostrando os grupos como estavam às {time}. As atualizações ao vivo voltam quando o servidor responder.",
+  "OfflineCopy.run":
+    "Não está ao vivo: mostrando esta execução como estava às {time}. As atualizações ao vivo voltam quando o servidor responder.",
 } satisfies Catalog

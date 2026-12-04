@@ -38,7 +38,7 @@ import {
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
-import { AgentText, IssueLink, LINK, OfflineCopy, PrLink } from "./engine-parts.tsx"
+import { AgentText, IssueLink, LINK, OfflineCopy, OfflinePage, PrLink } from "./engine-parts.tsx"
 import {
   duration,
   runNameAt,
@@ -562,9 +562,8 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
   return (
     <div ref={body} class="flex flex-col gap-8">
       {live ? null : (
-        // `OfflineCopy`'s sentence is English on every screen (`offlineAsOf`), so its object is too.
         <OfflineCopy
-          what={`this run`}
+          page={OfflinePage.Run}
           at={shownAt}
           dataE2E="engine-run-offline"
         />

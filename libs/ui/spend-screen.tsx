@@ -38,7 +38,7 @@ import {
   type TimeLost,
 } from "@domain/engine"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
-import { LINK, OfflineCopy, SpentToday } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, OfflinePage, SpentToday } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
@@ -70,7 +70,6 @@ export const SPEND_TEXT = {
   notImported: (month: string) => `Spend for ${month} shows once its sessions are imported.`,
   empty: `No spend yet. Costs show here once the first run ends.`,
   stale: (when: string) => `Nothing imported since ${when}. Spend from later sessions is missing.`,
-  offlineWhat: `spend`,
   offlineEmpty: `You're offline. Spend shows here once you're back online.`,
   loading: `Loading spend`,
   error: `Couldn't load spend. Check your connection, then try again.`,
@@ -152,7 +151,7 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
     body = (
       <>
         {!online
-          ? <OfflineCopy what={SPEND_TEXT.offlineWhat} at={spend.now} dataE2E="spend-offline" />
+          ? <OfflineCopy page={OfflinePage.Spend} at={spend.now} dataE2E="spend-offline" />
           : error !== null
           ? <ReadError onRetry={onRetry} />
           : null}

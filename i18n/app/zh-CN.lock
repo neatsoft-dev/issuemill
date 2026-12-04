@@ -1039,6 +1039,11 @@ OAuthNotice.kept	3ff3c99f10561aeb
 OAuthNotice.linkExists	a138338a4f0847af
 OAuthNotice.linkTaken	55949735f6da953d
 OAuthNotice.linked	56cbac21a5bf1d12
+OfflineCopy.groups	e1b30ad747ebae1f
+OfflineCopy.projects	577d18d6c6a1724e
+OfflineCopy.run	51b08c0dbdb32cb8
+OfflineCopy.runs	fd2b905c0ec2b114
+OfflineCopy.spend	068d977a61c6849e
 OfflineStatus.copied	d249818eccabb507
 OfflineStatus.copy	9971236621a83f13
 OfflineStatus.copyFailed	da8749ce0c256d3d

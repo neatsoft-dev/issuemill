@@ -79,13 +79,6 @@ export const count = (value: number): string => countFormat.format(value)
 export const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`
 
-/**
- * The warning an engine page shows over its saved copy of `what`, taken at `time`: offline, or
- * online when the server did not answer, so it never says "offline" while the device is online.
- */
-export const offlineAsOf = (what: string, time: string): string =>
-  `Not live: showing ${what} as of ${time}. Live updates resume once the server answers.`
-
 // The domain keeps the English words too (`MODE_NAMES`, `RUN_STATUS_WORDS`): the server's search
 // matches them, in English only until spy4x/ringmaster#600.
 export { issueNumber }

@@ -425,6 +425,13 @@ describe(`Runs' states`, () => {
     expect(one(`runs-offline`)).toBeNull()
   })
 
+  it(`says the runs shown are a copy in Arabic, with the time in the sentence`, async () => {
+    await mount({ readAt: NOW, failure: `unreachable` }, ARABIC)
+    const notice = one(`runs-offline`)?.textContent
+    expect(notice).toBe(ARABIC.t(`OfflineCopy.runs`, { time: `10:00` }))
+    expect(notice).not.toContain(`Not live`)
+  })
+
   it(`stops a running run's duration at the copy's time, so it does not tick`, async () => {
     // Two hours after the copy was taken: live, the run that started at 06:00 would show 6 h.
     using time = new FakeTime(Date.parse(NOW) + 2 * 3_600_000)

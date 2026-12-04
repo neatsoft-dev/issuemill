@@ -2043,4 +2043,9 @@ export default {
   "RunName.agent": "智能体运行",
   "RunName.onIssue": "{issue} 的运行",
   "RunName.at": "{name}，{when}",
+  "OfflineCopy.runs": "未实时更新：显示的是截至{time}的运行。服务器响应后会恢复实时更新。",
+  "OfflineCopy.projects": "未实时更新：显示的是截至{time}的项目。服务器响应后会恢复实时更新。",
+  "OfflineCopy.spend": "未实时更新：显示的是截至{time}的支出。服务器响应后会恢复实时更新。",
+  "OfflineCopy.groups": "未实时更新：显示的是截至{time}的群组。服务器响应后会恢复实时更新。",
+  "OfflineCopy.run": "未实时更新：显示的是这次运行截至{time}的状态。服务器响应后会恢复实时更新。",
 } satisfies Catalog

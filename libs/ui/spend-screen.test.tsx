@@ -11,10 +11,12 @@ import { render } from "preact"
 import { act } from "preact/test-utils"
 import type { EngineSpend } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
 import { type Period, PeriodUnit } from "@spy4x/time/period"
 import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
 import { parseBudget } from "./budget-field.tsx"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 
 const NOW = `2026-11-12T05:00:00.000Z`
 const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }
@@ -96,25 +98,28 @@ interface Calls {
 async function mount(
   props: Partial<SpendScreenProps> = {},
   format: Formatters = english,
+  translator = ENGLISH,
 ): Promise<Calls> {
   const calls: Calls = { periods: [], retried: 0 }
   root = document.createElement(`div`)
   document.body.append(root)
   await act(() =>
     render(
-      <FormatContext.Provider value={format}>
-        <SpendScreen
-          spend={SPEND}
-          error={null}
-          online
-          period={NOVEMBER}
-          onPeriodChange={(period) => calls.periods.push(period)}
-          now={new Date(NOW)}
-          timeZone="Asia/Ho_Chi_Minh"
-          onRetry={() => calls.retried++}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={format}>
+          <SpendScreen
+            spend={SPEND}
+            error={null}
+            online
+            period={NOVEMBER}
+            onPeriodChange={(period) => calls.periods.push(period)}
+            now={new Date(NOW)}
+            timeZone="Asia/Ho_Chi_Minh"
+            onRetry={() => calls.retried++}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -412,6 +417,13 @@ describe(`Spend's states`, () => {
     await mount({ online: false, spend: null, error: `offline` })
     expect(document.body.textContent).toContain(SPEND_TEXT.offlineEmpty)
     expect(one(`spend-error`)).toBeNull()
+  })
+
+  it(`says offline in Arabic that the spend shown is a copy, with the time in the sentence`, async () => {
+    await mount({ online: false }, english, ARABIC)
+    const notice = text(`spend-offline`)
+    expect(notice).toBe(ARABIC.t(`OfflineCopy.spend`, { time: `05:00` }))
+    expect(notice).not.toContain(`Not live`)
   })
 })
 
