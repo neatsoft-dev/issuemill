@@ -39,7 +39,7 @@ merged 859 pull requests in 14 repositories. Some numbers for anyone budgeting t
 - Size drives it: changes under 100 lines had a median of $2.40, changes of 2,000+ lines $15.10.
 - Review rounds drive it too: a change that passed the reviewer agent first time had a median of
   $4.19; one sent back three or more times, $10.69.
-- Work that merged nothing was about 5.7% of the spend.
+- Work that merged nothing cost about one dollar in eighteen.
 - On a subscription, the limit you hit is the weekly quota, not a bill. Mine stalled for about 4.7
   days once.
 - The cost nobody lists: a person. 95 of 1,461 runs stopped to ask me something, and week one was
