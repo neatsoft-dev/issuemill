@@ -397,6 +397,9 @@ Bodies are rendered on the server by `renderBlogBody` (`libs/server/blog/render.
 HTML escaped, links limited to `https:`, `http:`, `mailto:` and relative paths, and ids on
 headings. The reading time is `readingMinutes` from `@spy4x/platform/universal/text`.
 
+A Japanese or Chinese post keeps each paragraph on one line. The renderer keeps a line break inside
+a paragraph, and a browser can show it as a space between two characters that need none.
+
 ## Interactive figures
 
 A post can hold an interactive figure: a tag on a line of its own, outside any list or quote.
