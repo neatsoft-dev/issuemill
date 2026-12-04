@@ -168,6 +168,23 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-lowはマイルストーン内でなければキューに入りません。",
   "PostFigure.QueueOrder.why.milestone": "マイルストーン内、古い順。",
   "PostFigure.QueueOrder.why.tooling": "p1-toolingが2番目。",
+  "PostFigure.WeeklyPace.ahead": { "other": "均等なペースより {points} ポイント先行しています。" },
+  "PostFigure.WeeklyPace.behind": { "other": "均等なペースより {points} ポイント遅れています。" },
+  "PostFigure.WeeklyPace.caption":
+    "2026年11月30日から私のエンジンが作業の順番を決めているルールです。私のキューの説明であり、あなたのプランの上限ではありません。",
+  "PostFigure.WeeklyPace.daysLeft": "リセットまでの残り日数",
+  "PostFigure.WeeklyPace.daysLine": "リセットまでの残り日数：{days} 日。",
+  "PostFigure.WeeklyPace.lead":
+    "週間クォータの使用率と、リセットまでの残り日数を設定してください。",
+  "PostFigure.WeeklyPace.onPace": "ちょうど均等なペースです。",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "私のルールはこのアカウントのプロジェクトを優先せず、どのランも止めません。",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "リセットまでに残りを使い切るには 1 時間あたり {rate} が必要なので、キューがほぼ同順位のときは、私のルールがこのアカウントのプロジェクトを先に始めます。",
+  "PostFigure.WeeklyPace.state":
+    "週間クォータの {used} を使用済みです。均等なペースなら、今ごろは {even} のはずです。",
+  "PostFigure.WeeklyPace.title": "週のペースより先か、後か",
+  "PostFigure.WeeklyPace.used": "週間クォータの使用率",
   "PostFigure.noScript":
     "記事の数値で表示しています。自分の数値で試すにはJavaScriptを有効にしてください。",
   "PostFigure.rssLink": "サイトで試す：{link}",

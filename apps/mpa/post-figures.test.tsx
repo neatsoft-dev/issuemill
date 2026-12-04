@@ -41,6 +41,11 @@ import QueueOrder, {
   START as QUEUE_START,
   type ToyIssue,
 } from "./islands/post/QueueOrder.tsx"
+import WeeklyPace, {
+  fallback as paceFallback,
+  sentences as paceSentences,
+  standing,
+} from "./islands/post/WeeklyPace.tsx"
 
 describe(`the figure folder`, () => {
   it(`finds a new file by its name, with no list to edit, and skips files that are no tag`, async () => {
@@ -383,5 +388,72 @@ describe(`QueueOrder`, () => {
     expect(html).toContain(`Next to start: #105.`)
     expect(html.indexOf(`#105 Checkout`)).toBeLessThan(html.indexOf(`#101 Export`))
     expect(queueFallback({}, siteTranslator(`en`))).toContain(`#105 (p1-critical) starts next`)
+  })
+})
+
+describe(`WeeklyPace`, () => {
+  it(`compares the quota used with an even pace, and asks a lagging account for the rest per hour, as the post's table says`, () => {
+    const round = ({ even, gap, rate }: { even: number; gap: number; rate: number }) => ({
+      even: Math.round(even * 10) / 10,
+      gap: Math.round(gap * 10) / 10,
+      rate: Math.round(rate * 100) / 100,
+    })
+
+    expect(round(standing(90, 4.7))).toEqual({ even: 32.9, gap: 57.1, rate: 0 })
+    expect(round(standing(50, 3.5))).toEqual({ even: 50, gap: 0, rate: 0 })
+    expect(round(standing(20, 2))).toEqual({ even: 71.4, gap: -51.4, rate: 1.67 })
+    expect(round(standing(70, 1))).toEqual({ even: 85.7, gap: -15.7, rate: 1.25 })
+    expect(round(standing(100, 0.5))).toEqual({ even: 92.9, gap: 7.1, rate: 0 })
+  })
+
+  it(`says a lagging account's projects go first, and an account ahead of pace loses only its head start`, () => {
+    const t = siteTranslator(`en`)
+
+    expect(paceSentences(20, 2, t).slice(2)).toEqual([
+      `That is 51 points behind an even pace.`,
+      `To use the rest before the reset, the account needs 1.7% of its quota an hour, so my rule starts its projects first when the queue is close to a tie.`,
+    ])
+    expect(paceSentences(50, 3.5, t)[2]).toBe(`That is right on an even pace.`)
+    expect(paceSentences(100, 0.5, t)[3])
+      .toBe(`My rule gives this account's projects no head start, and no run stops.`)
+  })
+
+  it(`never calls an account on pace while asking it for more an hour, when it lags by under half a point`, () => {
+    const t = siteTranslator(`en`)
+    // 71% used with 2 days left: an even pace is 71.4%, so the account is 0.4 points behind.
+    const [, , verdict, rule] = paceSentences(71, 2, t)
+
+    expect(verdict).toBe(`That is 0.4 points behind an even pace.`)
+    // 72.4% used with 2 days left is 1 point ahead, and 72.8% rounds to 1 as well.
+    expect(paceSentences(72.4, 2, t)[2]).toBe(`That is 1 point ahead of an even pace.`)
+    expect(paceSentences(72.8, 2, t)[2]).toBe(`That is 1 point ahead of an even pace.`)
+    expect(paceSentences(73.5, 2, t)[2]).toBe(`That is 2 points ahead of an even pace.`)
+    expect(rule).toContain(`the account needs`)
+    expect(paceSentences(50, 3.5, t).slice(2)).toEqual([
+      `That is right on an even pace.`,
+      `My rule gives this account's projects no head start, and no run stops.`,
+    ])
+  })
+
+  it(`draws the post's starting point without JavaScript or inline styles, and its feed sentence says the same`, () => {
+    const html = renderToString(
+      <WeeklyPace
+        used={90}
+        daysLeft={4.7}
+        figure={{ id: `weekly-pace`, language: `en`, messages: figureCatalog(`en`) }}
+      />,
+    )
+    const sentence = `Days left until the reset: 4.7. ` +
+      `90% of the weekly quota used. An even pace would have used 33% by now. ` +
+      `That is 57 points ahead of an even pace. ` +
+      `My rule gives this account's projects no head start, and no run stops.`
+
+    expect(html).toContain(`That is 57 points ahead of an even pace.`)
+    expect(html).toContain(`<rect`)
+    // The bar fills from the reading start, so a right-to-left page mirrors it.
+    expect(html).toMatch(/<svg[^>]*class="[^"]*\brtl:-scale-x-100\b[^"]*"[^>]*aria-hidden="true"/)
+    // The site's CSP blocks inline styles, so a bar drawn by one would not show.
+    expect(html).not.toMatch(/\sstyle=/)
+    expect(paceFallback({ used: 90, daysLeft: 4.7 }, siteTranslator(`en`))).toBe(sentence)
   })
 })

@@ -170,6 +170,29 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low bleibt draußen, außer es liegt im Meilenstein.",
   "PostFigure.QueueOrder.why.milestone": "Im Meilenstein, das älteste zuerst.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling kommt als Zweites.",
+  "PostFigure.WeeklyPace.ahead": {
+    "one": "Das ist {points} Prozentpunkt vor dem gleichmäßigen Tempo.",
+    "other": "Das sind {points} Prozentpunkte vor dem gleichmäßigen Tempo.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "one": "Das ist {points} Prozentpunkt hinter dem gleichmäßigen Tempo.",
+    "other": "Das sind {points} Prozentpunkte hinter dem gleichmäßigen Tempo.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "Nach dieser Regel ordnet meine Engine die Arbeit seit dem 30. November 2026. Sie beschreibt nur meine Warteschlange, nicht die Limits deines Tarifs.",
+  "PostFigure.WeeklyPace.daysLeft": "Tage bis zum Reset",
+  "PostFigure.WeeklyPace.daysLine": "Tage bis zum Reset: {days}.",
+  "PostFigure.WeeklyPace.lead":
+    "Stell ein, wie viel vom Wochenkontingent verbraucht ist und wie viele Tage bis zum Reset bleiben.",
+  "PostFigure.WeeklyPace.onPace": "Das ist genau das gleichmäßige Tempo.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "Meine Regel zieht die Projekte dieses Kontos nicht vor, und kein Lauf wird gestoppt.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "Um den Rest vor dem Reset zu nutzen, braucht das Konto {rate} seines Kontingents pro Stunde. Steht die Warteschlange fast unentschieden, startet meine Regel deshalb seine Projekte zuerst.",
+  "PostFigure.WeeklyPace.state":
+    "{used} des Wochenkontingents verbraucht. Bei gleichmäßigem Tempo wären es jetzt {even}.",
+  "PostFigure.WeeklyPace.title": "Vor der Woche oder hinterher?",
+  "PostFigure.WeeklyPace.used": "Wochenkontingent verbraucht",
   "PostFigure.noScript":
     "Gezeigt mit den Zahlen des Beitrags. Schalte JavaScript ein, um deine eigenen auszuprobieren.",
   "PostFigure.rssLink": "Auf der Website ausprobieren: {link}",

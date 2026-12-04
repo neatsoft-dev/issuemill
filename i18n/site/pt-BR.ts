@@ -168,6 +168,31 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low fica de fora, a não ser que esteja no milestone.",
   "PostFigure.QueueOrder.why.milestone": "No milestone, a mais antiga primeiro.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling vem em segundo.",
+  "PostFigure.WeeklyPace.ahead": {
+    "one": "É {points} ponto percentual à frente do ritmo constante.",
+    "many": "São {points} pontos percentuais à frente do ritmo constante.",
+    "other": "São {points} pontos percentuais à frente do ritmo constante.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "one": "É {points} ponto percentual atrás do ritmo constante.",
+    "many": "São {points} pontos percentuais atrás do ritmo constante.",
+    "other": "São {points} pontos percentuais atrás do ritmo constante.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "A regra com que meu motor ordena o trabalho desde 30 de novembro de 2026. Ela descreve só a minha fila, não os limites do seu plano.",
+  "PostFigure.WeeklyPace.daysLeft": "Dias até a renovação",
+  "PostFigure.WeeklyPace.daysLine": "Dias até a renovação: {days}.",
+  "PostFigure.WeeklyPace.lead":
+    "Defina quanto da cota semanal já foi usado e quantos dias faltam para ela renovar.",
+  "PostFigure.WeeklyPace.onPace": "Está exatamente no ritmo constante.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "Minha regra não passa os projetos desta conta na frente, e nenhuma execução para.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "Para usar o resto antes da renovação, a conta precisa de {rate} da cota por hora, então minha regra coloca os projetos dela primeiro quando a fila está quase empatada.",
+  "PostFigure.WeeklyPace.state":
+    "{used} da cota semanal já foi usado. Num ritmo constante, a esta altura seriam {even}.",
+  "PostFigure.WeeklyPace.title": "Você está à frente da semana ou atrás?",
+  "PostFigure.WeeklyPace.used": "Cota semanal usada",
   "PostFigure.noScript": "Mostrado com os números do post. Ative o JavaScript para testar os seus.",
   "PostFigure.rssLink": "Teste no site: {link}",
   "SiteNav.blog": "Blog",

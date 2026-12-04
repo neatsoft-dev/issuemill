@@ -167,6 +167,33 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low не попадает в очередь вне майлстоуна.",
   "PostFigure.QueueOrder.why.milestone": "В майлстоуне, сначала старые.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling идёт второй.",
+  "PostFigure.WeeklyPace.ahead": {
+    "one": "Это на {points} п. п. впереди ровного темпа.",
+    "few": "Это на {points} п. п. впереди ровного темпа.",
+    "many": "Это на {points} п. п. впереди ровного темпа.",
+    "other": "Это на {points} п. п. впереди ровного темпа.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "one": "Это на {points} п. п. позади ровного темпа.",
+    "few": "Это на {points} п. п. позади ровного темпа.",
+    "many": "Это на {points} п. п. позади ровного темпа.",
+    "other": "Это на {points} п. п. позади ровного темпа.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "По этому правилу мой движок выстраивает очередь работ с 30 ноября 2026 года. Оно описывает только мою очередь, а не лимиты вашего тарифа.",
+  "PostFigure.WeeklyPace.daysLeft": "Дней до сброса",
+  "PostFigure.WeeklyPace.daysLine": "Дней до сброса: {days}.",
+  "PostFigure.WeeklyPace.lead":
+    "Укажите, сколько недельной квоты уже израсходовано и сколько дней осталось до сброса.",
+  "PostFigure.WeeklyPace.onPace": "Это ровно в темпе.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "Моё правило не пускает проекты этого аккаунта вперёд, и ни один запуск не останавливается.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "Чтобы потратить остаток до сброса, аккаунту нужно {rate} квоты в час, поэтому, когда в очереди почти ничья, моё правило запускает его проекты первыми.",
+  "PostFigure.WeeklyPace.state":
+    "Израсходовано {used} недельной квоты. При ровном темпе к этому моменту ушло бы {even}.",
+  "PostFigure.WeeklyPace.title": "Вы опережаете неделю или отстаёте?",
+  "PostFigure.WeeklyPace.used": "Израсходовано из недельной квоты",
   "PostFigure.noScript": "Показано с цифрами из поста. Включите JavaScript, чтобы подставить свои.",
   "PostFigure.rssLink": "Попробуйте на сайте: {link}",
   "SiteNav.blog": "Блог",

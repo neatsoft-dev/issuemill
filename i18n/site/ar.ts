@@ -165,6 +165,36 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low تبقى خارجًا إلا إذا كانت ضمن المرحلة.",
   "PostFigure.QueueOrder.why.milestone": "ضمن المرحلة، الأقدم أولًا.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling ثانيًا.",
+  "PostFigure.WeeklyPace.ahead": {
+    "zero": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "one": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "two": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "few": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقاط مئوية.",
+    "many": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "other": "أي أنك تسبق الوتيرة المتساوية بـ {points} نقطة مئوية.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "zero": "أي أنك متأخر عن الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "one": "أي أنك متأخر عن الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "two": "أي أنك متأخر عن الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "few": "أي أنك متأخر عن الوتيرة المتساوية بـ {points} نقاط مئوية.",
+    "many": "أي أنك متأخر عن الوتيرة المتساوية بـ {points} نقطة مئوية.",
+    "other": "أي أنك متأخر عن الوتيرة المتساوية بـ {points} نقطة مئوية.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "القاعدة التي يرتّب بها محرّكي العمل منذ 30 نوفمبر 2026. وهي تصف طابوري فقط، لا حدود باقتك.",
+  "PostFigure.WeeklyPace.daysLeft": "الأيام المتبقية حتى التجديد",
+  "PostFigure.WeeklyPace.daysLine": "الأيام المتبقية حتى التجديد: {days}.",
+  "PostFigure.WeeklyPace.lead": "حدّد كم استُهلك من الحصة الأسبوعية وكم يومًا بقي حتى تتجدد.",
+  "PostFigure.WeeklyPace.onPace": "أي أنك على الوتيرة المتساوية تمامًا.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "قاعدتي لا تقدّم مشاريع هذا الحساب على غيرها، ولا يتوقف أي تشغيل.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "لاستهلاك الباقي قبل التجديد يحتاج الحساب إلى {rate} من حصته في الساعة، لذا تبدأ قاعدتي بمشاريعه أولًا حين تتقارب المشاريع في الطابور.",
+  "PostFigure.WeeklyPace.state":
+    "استُهلك {used} من الحصة الأسبوعية. بوتيرة متساوية كان المستهلك حتى الآن {even}.",
+  "PostFigure.WeeklyPace.title": "هل تسبق الأسبوع أم تتأخر عنه؟",
+  "PostFigure.WeeklyPace.used": "المستهلك من الحصة الأسبوعية",
   "PostFigure.noScript": "معروض بأرقام المقال. فعّل JavaScript لتجرّب أرقامك.",
   "PostFigure.rssLink": "جرّبه على الموقع: {link}",
   "SiteNav.blog": "المدونة",

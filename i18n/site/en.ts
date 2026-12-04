@@ -158,6 +158,29 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low stays out unless it is in the milestone.",
   "PostFigure.QueueOrder.why.milestone": "In the milestone, oldest first.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling goes second.",
+  "PostFigure.WeeklyPace.ahead": {
+    "one": "That is {points} point ahead of an even pace.",
+    "other": "That is {points} points ahead of an even pace.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "one": "That is {points} point behind an even pace.",
+    "other": "That is {points} points behind an even pace.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "The rule my engine has ranked work by since 30 November 2026. It describes my queue only, not your plan's limits.",
+  "PostFigure.WeeklyPace.daysLeft": "Days left until the reset",
+  "PostFigure.WeeklyPace.daysLine": "Days left until the reset: {days}.",
+  "PostFigure.WeeklyPace.lead":
+    "Set how much of the weekly quota is used and how many days are left until it resets.",
+  "PostFigure.WeeklyPace.onPace": "That is right on an even pace.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "My rule gives this account's projects no head start, and no run stops.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "To use the rest before the reset, the account needs {rate} of its quota an hour, so my rule starts its projects first when the queue is close to a tie.",
+  "PostFigure.WeeklyPace.state":
+    "{used} of the weekly quota used. An even pace would have used {even} by now.",
+  "PostFigure.WeeklyPace.title": "Ahead of the week, or behind it?",
+  "PostFigure.WeeklyPace.used": "Weekly quota used",
   "PostFigure.noScript": "Shown with the post's numbers. Turn on JavaScript to try your own.",
   "PostFigure.rssLink": "Try it on the website: {link}",
   "SiteNav.blog": "Blog",

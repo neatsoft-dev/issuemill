@@ -169,6 +169,31 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low reste dehors, sauf dans le jalon.",
   "PostFigure.QueueOrder.why.milestone": "Dans le jalon, la plus ancienne d’abord.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling passe en deuxième.",
+  "PostFigure.WeeklyPace.ahead": {
+    "one": "Soit {points} point d’avance sur un rythme régulier.",
+    "many": "Soit {points} points d’avance sur un rythme régulier.",
+    "other": "Soit {points} points d’avance sur un rythme régulier.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "one": "Soit {points} point de retard sur un rythme régulier.",
+    "many": "Soit {points} points de retard sur un rythme régulier.",
+    "other": "Soit {points} points de retard sur un rythme régulier.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "La règle selon laquelle mon moteur classe le travail depuis le 30 novembre 2026. Elle décrit seulement ma file d’attente, pas les limites de votre forfait.",
+  "PostFigure.WeeklyPace.daysLeft": "Jours avant la remise à zéro",
+  "PostFigure.WeeklyPace.daysLine": "Jours avant la remise à zéro : {days}.",
+  "PostFigure.WeeklyPace.lead":
+    "Indiquez la part du quota hebdomadaire déjà utilisée et le nombre de jours avant sa remise à zéro.",
+  "PostFigure.WeeklyPace.onPace": "Pile au rythme régulier.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "Ma règle ne fait pas passer les projets de ce compte devant, et aucune exécution ne s’arrête.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "Pour utiliser le reste avant la remise à zéro, ce compte doit consommer {rate} de son quota par heure : quand la file est presque à égalité, ma règle lance donc ses projets en premier.",
+  "PostFigure.WeeklyPace.state":
+    "{used} du quota hebdomadaire utilisé. À rythme régulier, vous en seriez à {even}.",
+  "PostFigure.WeeklyPace.title": "En avance sur la semaine, ou en retard ?",
+  "PostFigure.WeeklyPace.used": "Quota hebdomadaire utilisé",
   "PostFigure.noScript":
     "Affiché avec les chiffres de l’article. Activez JavaScript pour essayer les vôtres.",
   "PostFigure.rssLink": "Essayez-le sur le site : {link}",

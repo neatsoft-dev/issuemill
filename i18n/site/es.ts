@@ -168,6 +168,31 @@ export default {
   "PostFigure.QueueOrder.why.low": "p4-low queda fuera salvo que esté en el hito.",
   "PostFigure.QueueOrder.why.milestone": "En el hito, la más antigua primero.",
   "PostFigure.QueueOrder.why.tooling": "p1-tooling va en segundo lugar.",
+  "PostFigure.WeeklyPace.ahead": {
+    "one": "Vas {points} punto porcentual por delante del ritmo constante.",
+    "many": "Vas {points} puntos porcentuales por delante del ritmo constante.",
+    "other": "Vas {points} puntos porcentuales por delante del ritmo constante.",
+  },
+  "PostFigure.WeeklyPace.behind": {
+    "one": "Vas {points} punto porcentual por detrás del ritmo constante.",
+    "many": "Vas {points} puntos porcentuales por detrás del ritmo constante.",
+    "other": "Vas {points} puntos porcentuales por detrás del ritmo constante.",
+  },
+  "PostFigure.WeeklyPace.caption":
+    "La regla con la que mi motor ordena el trabajo desde el 30 de noviembre de 2026. Describe solo mi cola, no los límites de tu plan.",
+  "PostFigure.WeeklyPace.daysLeft": "Días hasta el reinicio",
+  "PostFigure.WeeklyPace.daysLine": "Días hasta el reinicio: {days}.",
+  "PostFigure.WeeklyPace.lead":
+    "Indica cuánta cuota semanal has usado y cuántos días faltan para que se reinicie.",
+  "PostFigure.WeeklyPace.onPace": "Vas justo al ritmo constante.",
+  "PostFigure.WeeklyPace.ruleAhead":
+    "Mi regla no adelanta los proyectos de esta cuenta, y ninguna ejecución se detiene.",
+  "PostFigure.WeeklyPace.ruleBehind":
+    "Para gastar lo que queda antes del reinicio, la cuenta necesita {rate} de su cuota por hora, así que mi regla pone sus proyectos primero cuando la cola está casi empatada.",
+  "PostFigure.WeeklyPace.state":
+    "Has usado el {used} de la cuota semanal. A ritmo constante, a estas alturas irías por el {even}.",
+  "PostFigure.WeeklyPace.title": "¿Vas por delante de la semana o por detrás?",
+  "PostFigure.WeeklyPace.used": "Cuota semanal usada",
   "PostFigure.noScript":
     "Se muestra con las cifras de la entrada. Activa JavaScript para probar las tuyas.",
   "PostFigure.rssLink": "Pruébalo en la web: {link}",
