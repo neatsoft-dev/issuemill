@@ -14,13 +14,15 @@ Deno.test(`the engine:facts task holds exactly the permissions its script names`
   expect(flags).toEqual([...PERMISSIONS])
 })
 
-Deno.test(`the lead brief calls engine-facts with the task's permissions on the live checkout`, async () => {
+Deno.test(`the lead brief calls engine-facts with the engine env and the task's permissions on the live checkout`, async () => {
   const brief = fillInstall(
     await Deno.readTextFile(`libs/server/engine-queue/lead-brief.md`),
     `/opt/ringmaster`,
   )
+  const [noPrompt, ...rest] = PERMISSIONS
   expect(brief).toContain(
-    `\`engine-facts\` below is\n\`deno run ${PERMISSIONS.join(` `)} ` +
+    `\`engine-facts\` below is\n\`deno run ${noPrompt} ` +
+      `--env-file=/opt/ringmaster/infra/envs/.env ${rest.join(` `)} ` +
       `/opt/ringmaster/infra/scripts/engine-facts.ts\`.`,
   )
 })

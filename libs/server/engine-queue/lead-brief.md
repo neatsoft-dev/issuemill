@@ -7,7 +7,7 @@ $100 spent, without hurting quality. `agent-run` below is
 `DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh {{install}}/infra/scripts/engine-agent-run.ts`.
 
 `engine-facts` below is
-`deno run --no-prompt -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
+`deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
 
 Where this brief names a skill or an agent, use the installed one; when none is installed, the
 rules appended to your system prompt define it.
