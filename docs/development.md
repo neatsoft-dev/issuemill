@@ -127,9 +127,9 @@ output may name no failure. A push that changes only internal Markdown runs `den
 instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in
 `.woodpecker/ci.yml`. Other Markdown, such as a blog post, counts as code because tests or the
-engine read it. `deno fmt` leaves out `docs/`, `infra/` and `media/demo/`, so the format check does
-not cover Markdown there. The hook skips a branch deletion, a branch with no change against
-`origin/main`, and a commit whose tree already passed the full check. It records such a tree only
+engine read it. `deno fmt` leaves out `docs/`, `infra/` except `infra/scripts/`, and `media/` except
+each video's `recipe/` folder, so the format check does not cover Markdown there. The hook skips a
+branch deletion, a branch with no change against `origin/main`, and a commit whose tree already passed the full check. It records such a tree only
 when the working tree matched the commit before and after the check, in `pre-push-passed/` inside
 the git directory, and a later green full check deletes records older than 14 days. CI still runs
 `check` on every pull request.

@@ -636,12 +636,15 @@
     "docs",
     "infra",
     "!infra/scripts",
-    "media/demo",
-    "media/how-it-works",
+    "media",
+    "!media/demo/recipe",
+    "!media/how-it-works/recipe",
     "*.lock"
   ],
   // infra stays out of fmt, lint, type checks and tests, except infra/scripts: the engine's host
   // code is formatted, linted, type-checked (infra/scripts/type-check.ts) and tested like the rest.
+  // media holds the videos and their files; only the recording scripts in each `recipe` folder are
+  // checked like the rest, so a broken one fails the check instead of the next recording.
   "lint": {
     "rules": {
       "tags": [
