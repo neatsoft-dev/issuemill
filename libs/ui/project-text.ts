@@ -21,6 +21,8 @@ export const PROJECT_TEXT = {
   loading: `Loading the project`,
   retry: `Try again`,
   error: (what: string) => `Couldn't load ${what}. Check your connection, then try again.`,
+  refused: (what: string) =>
+    `The server refused to show ${what}. Sign in again, or try again later.`,
   /** What each section's error names. */
   sections: {
     leadLimit: `the lead limit`,

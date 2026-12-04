@@ -70,7 +70,8 @@ export function LimitsView() {
   return (
     <LimitsScreen
       projects={projects}
-      projectsError={projectsStore.error.value}
+      projectsFailure={projectsStore.failure.value}
+      readAt={projectsStore.readAt.value}
       onRetryProjects={() => void projectsStore.refresh()}
       leadLimitOf={(name) => {
         const limit = page.leadLimit(name)

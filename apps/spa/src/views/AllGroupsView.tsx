@@ -34,7 +34,7 @@ export function AllGroupsView() {
         groupLimits: store.groupLimits.value,
         accounts: store.accounts.value,
       }}
-      error={store.error.value}
+      failure={store.failure.value}
       onRetry={() => void store.refresh()}
       online={online}
       readAt={store.readAt.value}

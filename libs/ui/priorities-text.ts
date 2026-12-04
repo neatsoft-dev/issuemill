@@ -54,6 +54,7 @@ export const PRIORITIES_TEXT = {
   emptyBody: `Add a project, then order it here.`,
   addProject: LIMITS_TEXT.addProject,
   readError: `Couldn't load the priorities. Check your connection, then try again.`,
+  readRefused: `The server refused to show the priorities. Sign in again, or try again later.`,
   retry: LIMITS_TEXT.retry,
   loading: `Loading the priorities`,
   offline: `You're offline. Connect to save.`,

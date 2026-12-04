@@ -51,7 +51,7 @@ import {
   type SettingChanges,
 } from "@domain/engine"
 import { centsMicros, usd } from "./engine-overview-text.ts"
-import { LINK } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, OfflinePage } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
@@ -121,8 +121,13 @@ type LimitsDialog =
 export interface LimitsScreenProps {
   /** Every project's row, in the API's order, or `null` while none has arrived. */
   projects: ProjectListRow[] | null
-  /** Why the last read of the projects failed, or `null`. */
-  projectsError: string | null
+  /** Why the last read of the projects failed: refused, or unreachable; `null`: it did not. */
+  projectsFailure: `refused` | `unreachable` | null
+  /**
+   * When the device's copy shown was taken (ISO): the page says it is a copy, online or not.
+   * `null` or left out: what it shows is the server's answer, or nothing.
+   */
+  readAt?: string | null
   onRetryProjects: () => void
   /** Where `name`'s lead limit stands while the page changes it. */
   leadLimitOf: (name: string) => LeadLimitState
@@ -213,14 +218,20 @@ function ChangedLine(
 
 /** The Limits page; see the module's comment. */
 export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
-  const { projects, projectsError, engine, online, singleKeys = true } = props
+  const { projects, projectsFailure, engine, online, readAt = null, singleKeys = true } = props
   const page = useRef<HTMLDivElement>(null)
   const [dialog, setDialog] = useState<LimitsDialog | null>(null)
   useHotkeys([
     { keys: `j`, handler: () => moveFocus(page.current, 1) },
     { keys: `k`, handler: () => moveFocus(page.current, -1) },
   ], { enabled: singleKeys })
-  const pending = projects === null && projectsError === null
+  const pending = projects === null && projectsFailure === null
+  const readError = projectsFailure === null ? null : (
+    <ReadError
+      message={projectsFailure === `refused` ? T.projectsRefused : T.projectsError}
+      onRetry={props.onRetryProjects}
+    />
+  )
   return (
     <div ref={page}>
       <Stack gap="lg">
@@ -235,23 +246,22 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             {T.offline}
           </p>
         )}
+        {readAt === null
+          ? null
+          : <OfflineCopy page={OfflinePage.Projects} at={readAt} dataE2E="limits-copy" />}
         {pending ? <Loading rows={4} /> : (
           <>
             <SettingGroup title={T.engineTitle} description={T.engineHelp} dataE2E="limits-engine">
               {engine !== null
                 ? <EngineList {...props} engine={engine} onOpen={setDialog} />
-                : projectsError !== null
-                ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
-                : <Loading rows={2} />}
+                : readError ?? <Loading rows={2} />}
             </SettingGroup>
             {engine === null || engine.loadLimits
               ? (
                 <SettingGroup title={T.loadTitle} description={T.loadHelp} dataE2E="limits-load">
                   {engine?.loadLimits
                     ? <LoadList {...props} limits={engine.loadLimits} onOpen={setDialog} />
-                    : projectsError !== null
-                    ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
-                    : <Loading rows={1} />}
+                    : readError ?? <Loading rows={1} />}
                 </SettingGroup>
               )
               : null}
@@ -285,15 +295,11 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
               {projects !== null
                 ? (
                   <>
-                    {projectsError !== null && online
-                      ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
-                      : null}
+                    {readAt === null && online ? readError : null}
                     <LeadList {...props} projects={projects} onOpen={setDialog} />
                   </>
                 )
-                : projectsError !== null
-                ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
-                : <Loading rows={3} />}
+                : readError ?? <Loading rows={3} />}
             </SettingGroup>
           </>
         )}

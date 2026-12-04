@@ -91,6 +91,8 @@ afterEach(async () => {
 })
 
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+/** When the device's copy shown in the copy states was taken. */
+const READ_AT = `2026-11-29T07:00:00.000Z`
 
 /** Renders the page with `props` over a fresh read of {@link READ}; returns what it opened. */
 async function mount(props: Partial<AllGroupsScreenProps> = {}, translator = ENGLISH) {
@@ -105,10 +107,10 @@ async function mount(props: Partial<AllGroupsScreenProps> = {}, translator = ENG
         <FormatContext.Provider value={formats}>
           <AllGroupsScreen
             read={READ}
-            error={null}
+            failure={null}
             onRetry={() => calls.retried++}
             online
-            readAt={`2026-11-29T07:00:00.000Z`}
+            readAt={null}
             onOpen={(group) => calls.opened.push(group)}
             {...props}
           />
@@ -297,34 +299,76 @@ describe(`AllGroupsScreen`, () => {
       expect(subtitle()).toBeNull()
     })
 
-    it(`says the read failed with Try again, and gives no verdict`, async () => {
-      const calls = await mount({ read: null, error: `Network error` })
+    it(`gives the verdict and no notice over the server's answer while online`, async () => {
+      await mount()
+      expect(subtitle()).toBe(`Nothing is held`)
+      expect(one(`all-groups-offline`)).toBeNull()
+      expect(one(`limits-error`)).toBeNull()
+    })
+
+    it(`says the server could not be reached with Try again, and gives no verdict`, async () => {
+      const calls = await mount({ read: null, failure: `unreachable` })
       expect(text(`limits-error`)).toContain(T.error)
+      expect(text(`limits-error`)).not.toContain(T.refused)
       await click(one(`limits-error`)?.querySelector(`button`))
       expect(calls.retried).toBe(1)
       expect(subtitle()).toBeNull()
     })
 
+    it(`says the server refused, never to check the connection, and gives no verdict`, async () => {
+      await mount({ read: null, failure: `refused` })
+      expect(text(`limits-error`)).toContain(T.refused)
+      expect(text(`limits-error`)).not.toContain(`Check your connection`)
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`says the server refused over the groups shown, and gives no verdict`, async () => {
+      await mount({ failure: `refused` })
+      expect(text(`limits-error`)).toContain(T.refused)
+      expect(text(`limits-error`)).not.toContain(`Check your connection`)
+      expect(titles()).toEqual([`Client A`, `Personal`, `Spare`])
+      expect(subtitle()).toBeNull()
+    })
+
     it(`keeps the groups shown after a failed read, with Try again and no verdict`, async () => {
-      await mount({ error: `Network error` })
+      await mount({ failure: `unreachable` })
       expect(text(`limits-error`)).toContain(T.error)
       expect(titles()).toEqual([`Client A`, `Personal`, `Spare`])
       expect(subtitle()).toBeNull()
     })
 
-    it(`warns offline that the groups are a copy of a given time, and gives no verdict`, async () => {
-      await mount({ online: false })
+    it(`warns online that the groups are the device's copy of a given time, and gives no verdict`, async () => {
+      await mount({ readAt: READ_AT })
       expect(text(`all-groups-offline`)).toBe(
         `Not live: showing groups as of ${
-          formats.time(`2026-11-29T07:00:00.000Z`)
+          formats.time(READ_AT)
         }. Live updates resume once the server answers.`,
       )
       expect(titles()).toHaveLength(3)
       expect(subtitle()).toBeNull()
     })
 
+    it(`warns offline that the groups are a copy, and gives no verdict`, async () => {
+      await mount({ online: false, readAt: READ_AT })
+      expect(one(`all-groups-offline`)).not.toBeNull()
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`shows the copy's notice, not the failure, when the server is down and a copy is shown`, async () => {
+      await mount({ failure: `unreachable`, readAt: READ_AT })
+      expect(one(`all-groups-offline`)).not.toBeNull()
+      expect(one(`limits-error`)).toBeNull()
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`warns over the device's copy even when it holds no group`, async () => {
+      await mount({ read: { groups: [], groupLimits: [], accounts: [] }, readAt: READ_AT })
+      expect(one(`all-groups-no-group`)).not.toBeNull()
+      expect(one(`all-groups-offline`)).not.toBeNull()
+    })
+
     it(`warns offline in Arabic that the groups are a copy, with the time in the sentence`, async () => {
-      await mount({ online: false }, ARABIC)
+      await mount({ online: false, readAt: READ_AT }, ARABIC)
       const notice = text(`all-groups-offline`)
       expect(notice).toBe(
         ARABIC.t(`OfflineCopy.groups`, { time: formats.time(`2026-11-29T07:00:00.000Z`) }),

@@ -16,6 +16,7 @@ export const ALL_GROUPS_TEXT = {
       : `${held} of ${total} ${total === 1 ? `account` : `accounts`} held`,
   loading: `Loading groups`,
   error: `Couldn't load groups. Check your connection, then try again.`,
+  refused: `The server refused to show these groups. Sign in again, or try again later.`,
   offlineEmpty: `You're offline. Groups show here once you're back online.`,
   noGroup: `No group`,
   noGroupLine: `Offered to no project until you assign it to a group.`,

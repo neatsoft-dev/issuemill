@@ -20,6 +20,10 @@ import {
   WAIT_ID,
   weightId,
 } from "./priorities-screen.tsx"
+import { PRIORITIES_TEXT as T } from "./priorities-text.ts"
+
+/** When the device's copy shown in the copy states was taken. */
+const COPY_AT = `2026-11-29T07:00:00.000Z`
 
 const SAVED: Priorities = {
   order: [`ringmaster-next`, `seed`, `shop`],
@@ -74,7 +78,7 @@ function Harness(
       pending={false}
       conflict={false}
       message={null}
-      error={null}
+      failure={null}
       onRetry={() => {}}
       online
       onMove={(from, to) => setDraft((now) => moveDraft(now, from, to))}
@@ -334,15 +338,52 @@ describe(`PrioritiesScreen`, () => {
 
   it(`before the first read shows the loading state, and after a failed one the error with Try again`, async () => {
     let retries = 0
-    await show({ saved: undefined, draft: null, error: null })
+    await show({ saved: undefined, draft: null, failure: null })
     // Harness falls back to SAVED for `saved`; the screen waits on the draft.
     expect(has(`[data-e2e="priorities-loading"]`)).toBe(true)
     await act(() =>
-      render(<Harness draft={null} error={`Couldn't load.`} onRetry={() => retries++} />, root!)
+      render(<Harness draft={null} failure="unreachable" onRetry={() => retries++} />, root!)
     )
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(`Couldn't load.`)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readError)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).not.toContain(T.readRefused)
     await click($(`[data-e2e="priorities-read-error"] button`))
     expect(retries).toBe(1)
+  })
+
+  it(`says the server refused, never to check the connection, when the read was refused`, async () => {
+    await show({ draft: null, failure: `refused` })
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readRefused)
+    expect(document.body.textContent).not.toContain(`Check your connection`)
+  })
+
+  it(`says it cannot load the priorities from an older server that carries none`, async () => {
+    await show({ draft: null, unsupported: true })
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readError)
+  })
+
+  it(`shows the server's answer with no notice and no error`, async () => {
+    await show()
+    expect(has(`[data-e2e="priorities-copy"]`)).toBe(false)
+    expect(has(`[data-e2e="priorities-read-error"]`)).toBe(false)
+  })
+
+  it(`says online that it shows the device's copy`, async () => {
+    await show({ readAt: COPY_AT })
+    expect($(`[data-e2e="priorities-copy"]`)?.textContent).toContain(
+      `Not live: showing projects as of `,
+    )
+    expect(names()).toHaveLength(SAVED.order.length)
+  })
+
+  it(`says offline too that it shows the device's copy`, async () => {
+    await show({ readAt: COPY_AT, online: false })
+    expect(has(`[data-e2e="priorities-copy"]`)).toBe(true)
+  })
+
+  it(`shows the copy's notice, not the failure, when the server is down and a copy is shown`, async () => {
+    await show({ readAt: COPY_AT, failure: `unreachable` })
+    expect(has(`[data-e2e="priorities-copy"]`)).toBe(true)
+    expect(has(`[data-e2e="priorities-read-error"]`)).toBe(false)
   })
 
   it(`shows a new read in place of the old one`, async () => {

@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -65,6 +65,25 @@ const runPage = (id: string): EnginePage => ({
   offline: `[data-e2e=engine-run-offline]`,
 })
 
+/** All groups' verdict under its title, computed only over the server's answer. */
+const VERDICT = `[data-e2e=all-groups-verdict]`
+
+/** All groups and project `name`'s page, which say on a 502 that they show the device's copy. */
+const copyPages = (name: string): EnginePage[] => [
+  {
+    path: `/limits/groups`,
+    ready: `[data-e2e=all-groups-row]`,
+    loading: `[data-e2e=limits-loading]`,
+    offline: `[data-e2e=all-groups-offline]`,
+  },
+  {
+    path: `/projects/${name}`,
+    ready: `[data-e2e=project-lead-limit]`,
+    loading: `[data-e2e=project-loading]`,
+    offline: `[data-e2e=project-copy]`,
+  },
+]
+
 /** The run page's live line, "Working now. New notes appear as they come in." */
 const LIVE_LINE = `[data-e2e=engine-run-meaning]`
 
@@ -103,13 +122,33 @@ test.describe("the engine's pages on the device", () => {
       })
       expect(added.ok(), await added.text()).toBe(true)
       const pages = [...PAGES, runPage((await added.json() as { id: string }).id)]
+      // A project on an account of the admin's group: a row on All groups, and a project page.
+      const project = `e2e-${uuidV7().slice(-8)}`
+      const account = `e2e-${uuidV7().slice(-8)}`
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+        data: { name: project, account, login: email },
+      })
+      expect(checkout.ok(), await checkout.text()).toBe(true)
+      const copied = copyPages(project)
       await signIn(page, email, password)
       await expect(status(page)).toHaveText(`Online`)
+      const registered = await callOperation(page, appBase, `engine.project.add`, {
+        name: project,
+        account,
+      })
+      expect(registered.status(), await registered.text()).toBe(200)
       // One visit online, under the service worker, so the device keeps each page's copy.
       await page.evaluate(async () => {
         await navigator.serviceWorker.ready
       })
-      for (const { path, ready } of pages) await gotoApp(page, path, page.locator(ready).first())
+      for (const { path, ready, offline } of [...pages, ...copied]) {
+        await gotoApp(page, path, page.locator(ready).first())
+        await expect(page.locator(offline), `${path} is live online`).toHaveCount(0)
+        if (path === `/limits/groups`) {
+          await expect(page.locator(VERDICT), `the verdict over the server's answer`).toBeVisible()
+        }
+      }
+      await gotoApp(page, pages.at(-1)!.path, page.locator(pages.at(-1)!.ready).first())
       await expect(page.locator(LIVE_LINE), `the run is live online`).toBeVisible()
 
       // Every engine read waits, so whatever a reload shows came from the device.
@@ -135,7 +174,8 @@ test.describe("the engine's pages on the device", () => {
       }
 
       // Online, a proxy's 502 (as during a deploy) is a server that did not answer: Now, Projects,
-      // Runs and the run's page show their copy and say it is one (spy4x/ringmaster#530, #581).
+      // Runs, the run's page, All groups and a project's page show their copy and say it is one,
+      // and All groups draws no verdict from it (spy4x/ringmaster#530, #581, #791).
       const copies = [`/`, `/projects`]
       const badGateway = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
         if (route.request().method() !== `GET`) return await route.fallback()
@@ -144,10 +184,17 @@ test.describe("the engine's pages on the device", () => {
       await page.context().route(`**/api/engine/**`, badGateway)
       try {
         const shown = pages.filter((p) => copies.includes(p.path) || p.path.startsWith(`/runs`))
-        for (const { path, ready, offline } of shown) {
+        for (const { path, ready, offline } of [...copied, ...shown]) {
           await gotoApp(page, path, page.locator(ready).first())
           await expect(status(page), path).toHaveText(`Online`)
           await expect(page.locator(offline), path).toBeVisible()
+          await expect(page.locator(offline), path).toContainText(/^Not live: /)
+          if (copied.some((copy) => copy.path === path)) {
+            await expect(page.locator(offline), path).toContainText(/^Not live: showing .+ as of /)
+          }
+          if (path === `/limits/groups`) {
+            await expect(page.locator(VERDICT), `no verdict over a copy`).toHaveCount(0)
+          }
         }
         await expect(page.locator(LIVE_LINE), `a copy is not live`).toHaveCount(0)
       } finally {

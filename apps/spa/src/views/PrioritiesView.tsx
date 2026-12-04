@@ -44,8 +44,6 @@ export function PrioritiesView() {
   const read = engine?.priorities
   useEffect(() => page.read(read), [page, read])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
-  // A read from an older server carries no priorities: the page cannot edit what it cannot read.
-  const failed = projectsStore.error.value !== null || (engine !== null && read === undefined)
   return (
     <>
       <PrioritiesScreen
@@ -55,7 +53,10 @@ export function PrioritiesView() {
         pending={page.pending.value}
         conflict={page.conflict.value}
         message={page.message.value}
-        error={failed ? PRIORITIES_TEXT.readError : null}
+        failure={projectsStore.failure.value}
+        // A read from an older server carries no priorities: the page cannot edit what it cannot read.
+        unsupported={engine !== null && read === undefined}
+        readAt={projectsStore.readAt.value}
         onRetry={() => void projectsStore.refresh()}
         online={network.online.value}
         onMove={page.move}

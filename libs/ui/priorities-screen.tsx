@@ -33,7 +33,7 @@ import {
   projectLabel,
   type ShareMode,
 } from "@domain/engine"
-import { LINK } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, OfflinePage } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
 import { PRIORITIES_TEXT as T } from "./priorities-text.ts"
@@ -112,8 +112,15 @@ export interface PrioritiesScreenProps {
   conflict: boolean
   /** Why the last save failed, other than a 409, or `null`. */
   message: string | null
-  /** Why the last read failed, or `null`. */
-  error: string | null
+  /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
+  failure: `refused` | `unreachable` | null
+  /** The read came from an older server, which carries no priorities: the page cannot edit them. */
+  unsupported?: boolean
+  /**
+   * When the device's copy shown was taken (ISO): the page says it is a copy, online or not.
+   * `null` or left out: what it shows is the server's answer, or nothing.
+   */
+  readAt?: string | null
   onRetry: () => void
   /** Whether the browser has a network; offline the page can still edit but not save. */
   online: boolean
@@ -134,7 +141,14 @@ export interface PrioritiesScreenProps {
 
 /** The Priorities page; see the module's comment. */
 export function PrioritiesScreen(props: PrioritiesScreenProps): JSX.Element {
-  const { saved, draft, error, unsaved, online } = props
+  const { saved, draft, failure, unsaved, online, readAt = null } = props
+  // A refusal is the server's no; an older server's read is no connection fault either, but
+  // keeps the words it always had.
+  const error = failure === `refused`
+    ? T.readRefused
+    : failure !== null || props.unsupported
+    ? T.readError
+    : null
   return (
     <Stack gap="lg">
       <PageHeader title={T.title} subtitle={T.subtitle} titleDataE2E="page-title" />
@@ -145,6 +159,9 @@ export function PrioritiesScreen(props: PrioritiesScreenProps): JSX.Element {
             {T.offline}
           </p>
         )}
+      {readAt === null
+        ? null
+        : <OfflineCopy page={OfflinePage.Projects} at={readAt} dataE2E="priorities-copy" />}
       {props.conflict && unsaved > 0
         ? <Notice tone="warning" data-e2e="priorities-conflict">{T.conflict}</Notice>
         : null}

@@ -119,8 +119,11 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
   with "Try again", and the other groups still show. The Engine and Load hold groups come from the
-  projects read, so they wait for and fail with that read, as the lead limits do. With no project, it offers Add
-  project.
+  projects read, so they wait for and fail with that read, as the lead limits do. A refusal (401,
+  403 or 404) says "The server refused to show these limits." instead of to check the connection.
+  When the server cannot be reached and the device has a copy, the page shows it and warns, online
+  too, that it is one, with its time ("Not live: showing projects as of 14:00. …"). With no
+  project, it offers Add project.
 
 `j` and `k` move focus through the pause button, the ceiling's stepper, the load hold's "Change…",
 each group limit's edit button

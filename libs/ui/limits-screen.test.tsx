@@ -11,7 +11,9 @@ import { render } from "preact"
 import { act } from "preact/test-utils"
 import { type LoadLimits, type ProjectListRow, Provider, type SettingChanges } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import {
   CEILING_ID,
   groupLimitEdit,
@@ -81,6 +83,8 @@ afterEach(async () => {
 })
 
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+/** When the device's copy shown in the copy states was taken. */
+const COPY_AT = `2026-11-29T07:00:00.000Z`
 
 interface Calls {
   saved: number[]
@@ -109,6 +113,7 @@ const newCalls = (): Calls => ({
 async function mount(
   props: Partial<LimitsScreenProps> = {},
   calls: Calls = newCalls(),
+  translator = ENGLISH,
 ): Promise<Calls> {
   if (!root) {
     root = document.createElement(`div`)
@@ -116,42 +121,44 @@ async function mount(
   }
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <LimitsScreen
-          groupLimits={[PERSONAL]}
-          onGroupLimit={(_group, next) => {
-            calls.saved.push(next)
-            return Promise.resolve(null)
-          }}
-          projects={PROJECTS}
-          projectsError={null}
-          onRetryProjects={() => calls.retried.projects++}
-          leadLimitOf={() => ({ value: null, message: null })}
-          onLeadLimit={(name, next) => calls.limits.push([name, next])}
-          engine={{ pause: null, ceiling: 4 }}
-          pauseMessage={null}
-          onPause={(reason, until) => {
-            calls.pauses.push(reason)
-            calls.ends.push(until)
-            return Promise.resolve()
-          }}
-          ceilingState={{ value: null, message: null }}
-          onCeiling={(next) => calls.ceilings.push(next)}
-          onLoadLimits={(next) => {
-            calls.loads.push(next)
-            return Promise.resolve(null)
-          }}
-          liveMessageOf={() => null}
-          onLive={(name, live) => {
-            calls.lives.push([name, live])
-            return Promise.resolve()
-          }}
-          online
-          projectHref={(name) => `/projects/${name}`}
-          navigate={() => {}}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <LimitsScreen
+            groupLimits={[PERSONAL]}
+            onGroupLimit={(_group, next) => {
+              calls.saved.push(next)
+              return Promise.resolve(null)
+            }}
+            projects={PROJECTS}
+            projectsFailure={null}
+            onRetryProjects={() => calls.retried.projects++}
+            leadLimitOf={() => ({ value: null, message: null })}
+            onLeadLimit={(name, next) => calls.limits.push([name, next])}
+            engine={{ pause: null, ceiling: 4 }}
+            pauseMessage={null}
+            onPause={(reason, until) => {
+              calls.pauses.push(reason)
+              calls.ends.push(until)
+              return Promise.resolve()
+            }}
+            ceilingState={{ value: null, message: null }}
+            onCeiling={(next) => calls.ceilings.push(next)}
+            onLoadLimits={(next) => {
+              calls.loads.push(next)
+              return Promise.resolve(null)
+            }}
+            liveMessageOf={() => null}
+            onLive={(name, live) => {
+              calls.lives.push([name, live])
+              return Promise.resolve()
+            }}
+            online
+            projectHref={(name) => `/projects/${name}`}
+            navigate={() => {}}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -1353,7 +1360,7 @@ describe(`The Limits page's other states`, () => {
       groupLimits: undefined,
       projects: null,
       engine: null,
-      projectsError: `HTTP 502`,
+      projectsFailure: `unreachable`,
     })
     // The engine and load hold groups come from the projects read, so they show its error too.
     for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
@@ -1372,6 +1379,65 @@ describe(`The Limits page's other states`, () => {
         expect.arrayContaining([`mx-0`, `max-w-none`, `self-stretch`, `text-start`]),
       )
     }
+  })
+
+  it(`says in each group the server refused, never to check the connection`, async () => {
+    await mount({
+      groupLimits: undefined,
+      projects: null,
+      engine: null,
+      projectsFailure: `refused`,
+    })
+    for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
+      expect(text(group)).toContain(LIMITS_TEXT.projectsRefused)
+    }
+    expect(document.body.textContent).not.toContain(`Check your connection`)
+  })
+
+  it(`says the server refused over the limits shown`, async () => {
+    await mount({ projectsFailure: `refused` })
+    expect(text(`limits-leads`)).toContain(LIMITS_TEXT.projectsRefused)
+    expect(document.body.textContent).not.toContain(`Check your connection`)
+    expect(one(`limits-copy`)).toBeNull()
+  })
+
+  it(`says the connection failed over the limits shown`, async () => {
+    await mount({ projectsFailure: `unreachable` })
+    expect(text(`limits-leads`)).toContain(LIMITS_TEXT.projectsError)
+  })
+
+  it(`shows the server's answer with no notice and no error`, async () => {
+    await mount()
+    expect(one(`limits-copy`)).toBeNull()
+    expect(one(`limits-error`)).toBeNull()
+  })
+
+  it(`says online that it shows the device's copy, with the time it was taken`, async () => {
+    await mount({ readAt: COPY_AT })
+    expect(text(`limits-copy`)).toBe(
+      `Not live: showing projects as of ${
+        formats.time(COPY_AT)
+      }. Live updates resume once the server answers.`,
+    )
+    expect(all(`limits-row`).length).toBeGreaterThan(0)
+  })
+
+  it(`says offline too that it shows the device's copy`, async () => {
+    await mount({ readAt: COPY_AT, online: false })
+    expect(one(`limits-copy`)).not.toBeNull()
+  })
+
+  it(`shows the copy's notice, not the failure, when the server is down and a copy is shown`, async () => {
+    await mount({ readAt: COPY_AT, projectsFailure: `unreachable` })
+    expect(one(`limits-copy`)).not.toBeNull()
+    expect(one(`limits-error`)).toBeNull()
+  })
+
+  it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
+    await mount({ readAt: COPY_AT }, newCalls(), ARABIC)
+    expect(text(`limits-copy`)).toBe(
+      ARABIC.t(`OfflineCopy.projects`, { time: formats.time(COPY_AT) }),
+    )
   })
 })
 

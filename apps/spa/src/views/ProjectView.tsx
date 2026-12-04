@@ -177,7 +177,8 @@ export function ProjectView({ name }: { name: string }) {
     <ProjectScreen
       project={project}
       overview={overview}
-      error={mine ? store.error.value : null}
+      failure={mine ? store.failure.value : null}
+      readAt={mine ? store.readAt.value : null}
       notFound={mine && store.notFound.value}
       onRetry={() => void store.refresh()}
       online={online}

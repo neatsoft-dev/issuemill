@@ -153,6 +153,7 @@ export const LIMITS_TEXT = {
   viewProject: `View project`,
   viewProjectLabel: (name: string) => `View ${name}`,
   projectsError: `Couldn't load projects. Check your connection, then try again.`,
+  projectsRefused: `The server refused to show these limits. Sign in again, or try again later.`,
   emptyTitle: `No projects yet`,
   emptyBody: `Add a project, then set how many runs the lead starts in it.`,
   addProject: PROJECT_TEXT.addProject,

@@ -56,7 +56,10 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   how many could not be stopped, that those keep going, and how to try again.
 
 The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error
-with "Try again". An address with a name that has no page, or that is not a name a project can have
+with "Try again". A refusal (401 or 403) says the server refused, not to check the connection. When
+the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows the
+device's copy and warns, online too, that it is one, with its time ("Not live: showing projects as
+of 14:00. …"). An address with a name that has no page, or that is not a name a project can have
 (letters, digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" with a link to
 Add project.
 

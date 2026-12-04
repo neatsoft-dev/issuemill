@@ -178,6 +178,8 @@ afterEach(async () => {
 })
 
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+/** When the device's copy shown in the copy states was taken. */
+const COPY_AT = `2026-11-29T07:00:00.000Z`
 
 interface Calls {
   limits: number[]
@@ -208,7 +210,7 @@ async function mount(
           <ProjectScreen
             project="shop"
             overview={overview()}
-            error={null}
+            failure={null}
             notFound={false}
             onRetry={() => calls.retried++}
             online
@@ -890,8 +892,8 @@ describe(`A project's other states`, () => {
     expect(one(`project-loading`)?.children.length).toBe(1)
   })
 
-  it(`gives each section its own error with Try again when the read failed`, async () => {
-    const calls = await mount({ overview: null, error: `HTTP 502` })
+  it(`gives each section its own error with Try again when the server could not be reached`, async () => {
+    const calls = await mount({ overview: null, failure: `unreachable` })
     const errors = all(`project-error`)
     expect(errors.map((e) => e.querySelector(`[role="alert"]`)?.textContent)).toEqual([
       `Couldn't load the lead limit. Check your connection, then try again.`,
@@ -908,5 +910,64 @@ describe(`A project's other states`, () => {
     await mount({ overview: null, online: false })
     expect(document.body.textContent).toContain(PROJECT_TEXT.offlineEmpty)
     expect(all(`project-error`).length).toBe(0)
+  })
+
+  it(`says in each section the server refused, never to check the connection`, async () => {
+    await mount({ overview: null, failure: `refused` })
+    const errors = all(`project-error`).map((e) => e.querySelector(`[role="alert"]`)?.textContent)
+    expect(errors).toEqual([
+      PROJECT_TEXT.refused(`the lead limit`),
+      PROJECT_TEXT.refused(`the runs going now`),
+      PROJECT_TEXT.refused(`the queue`),
+      PROJECT_TEXT.refused(`the recent runs`),
+    ])
+    expect(document.body.textContent).not.toContain(`Check your connection`)
+  })
+
+  it(`says the server refused over the project shown`, async () => {
+    await mount({ failure: `refused` })
+    expect(text(`project-error`)).toContain(PROJECT_TEXT.refused(`shop`))
+    expect(document.body.textContent).not.toContain(`Check your connection`)
+    expect(one(`project-copy`)).toBeNull()
+  })
+
+  it(`says the connection failed over the project shown`, async () => {
+    await mount({ failure: `unreachable` })
+    expect(text(`project-error`)).toContain(PROJECT_TEXT.error(`shop`))
+  })
+
+  it(`shows the server's answer with no notice and no error`, async () => {
+    await mount()
+    expect(one(`project-copy`)).toBeNull()
+    expect(one(`project-error`)).toBeNull()
+    expect(one(`project-lead-limit`)).not.toBeNull()
+  })
+
+  it(`says online that it shows the device's copy, with the time it was taken`, async () => {
+    await mount({ readAt: COPY_AT })
+    expect(text(`project-copy`)).toBe(
+      `Not live: showing projects as of ${
+        formats.time(COPY_AT)
+      }. Live updates resume once the server answers.`,
+    )
+    expect(one(`project-lead-limit`)).not.toBeNull()
+  })
+
+  it(`says offline too that it shows the device's copy`, async () => {
+    await mount({ readAt: COPY_AT, online: false })
+    expect(one(`project-copy`)).not.toBeNull()
+  })
+
+  it(`shows the copy's notice, not the failure, when the server is down and a copy is shown`, async () => {
+    await mount({ readAt: COPY_AT, failure: `unreachable` })
+    expect(one(`project-copy`)).not.toBeNull()
+    expect(one(`project-error`)).toBeNull()
+  })
+
+  it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
+    await mount({ readAt: COPY_AT }, ARABIC)
+    expect(text(`project-copy`)).toBe(
+      ARABIC.t(`OfflineCopy.projects`, { time: formats.time(COPY_AT) }),
+    )
   })
 })

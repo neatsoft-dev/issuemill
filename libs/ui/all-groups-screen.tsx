@@ -41,12 +41,15 @@ export interface AllGroupsRead {
 export interface AllGroupsScreenProps {
   /** The last read, or `null` while none has arrived. */
   read: AllGroupsRead | null
-  /** Why the last read failed, or `null`. */
-  error: string | null
+  /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
+  failure: `refused` | `unreachable` | null
   onRetry: () => void
-  /** Whether the browser has a network; offline the page says what it shows is a copy. */
+  /** Whether the browser has a network; offline with nothing read, the page says so. */
   online: boolean
-  /** When the server sent the read shown (ISO), or `null`. */
+  /**
+   * When the device's copy shown was taken (ISO): the page says it is a copy, online or not, and
+   * gives no verdict. `null`: the read shown is the server's answer, or none.
+   */
   readAt: string | null
   /** Opens Limits with `group` chosen (`null`: an account of no group, Limits as it is). */
   onOpen: (group: string | null) => void
@@ -94,7 +97,7 @@ export function sections(read: AllGroupsRead): Section[] {
 
 /** The All groups page; see the module's comment. */
 export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
-  const { read, error, online, readAt, onOpen, singleKeys = true } = props
+  const { read, failure, online, readAt, onOpen, singleKeys = true } = props
   const list = read ? sections(read) : []
   const rows = list.flatMap((section) => section.accounts.map(() => section.group?.id ?? null))
   const cursor = useRowCursor({
@@ -102,22 +105,30 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
     onOpen: (index) => onOpen(rows[index]),
     enabled: singleKeys,
   })
-  // The verdict only over a fresh, whole read: never while loading, after a failure or offline.
-  const verdict = read !== null && error === null && online && read.accounts.length > 0
-    ? heldAccounts(read)
-    : null
+  // The verdict only over the server's whole answer: never while loading, after a failure,
+  // offline, or over the device's copy, whose numbers may be old.
+  const live = failure === null && readAt === null && online
+  const verdict = read !== null && live && read.accounts.length > 0 ? heldAccounts(read) : null
+  const readError = failure === null ? null : (
+    <ReadError message={failure === `refused` ? T.refused : T.error} onRetry={props.onRetry} />
+  )
+  // Over a read shown: the notice that it is the device's copy, else the last read's failure.
+  const problem = readAt !== null
+    ? <OfflineCopy page={OfflinePage.Groups} at={readAt} dataE2E="all-groups-offline" />
+    : readError
   let body: JSX.Element
   if (read === null) {
     body = !online
       ? <p class="text-sm text-muted" data-e2e="all-groups-offline-empty">{T.offlineEmpty}</p>
-      : error !== null
-      ? <ReadError message={T.error} onRetry={props.onRetry} />
-      : <Loading rows={4} label={T.loading} />
+      : readError ?? <Loading rows={4} label={T.loading} />
   } else if (list.length === 0) {
     body = (
-      <div data-e2e="all-groups-no-group">
-        <EmptyState title={T.inNoGroupTitle} headingLevel={2} description={T.inNoGroupBody} />
-      </div>
+      <>
+        {problem}
+        <div data-e2e="all-groups-no-group">
+          <EmptyState title={T.inNoGroupTitle} headingLevel={2} description={T.inNoGroupBody} />
+        </div>
+      </>
     )
   } else {
     // Each section's first row in the cursor's order: the rows of every section before it.
@@ -127,11 +138,7 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
     )
     body = (
       <>
-        {!online && readAt !== null
-          ? <OfflineCopy page={OfflinePage.Groups} at={readAt} dataE2E="all-groups-offline" />
-          : error !== null
-          ? <ReadError message={T.error} onRetry={props.onRetry} />
-          : null}
+        {problem}
         {list.map((section, i) => (
           <GroupSection
             key={section.group?.id ?? `none`}

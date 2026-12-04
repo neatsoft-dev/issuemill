@@ -21,8 +21,9 @@ The admin app has no All groups page: its counterpart waits for the owner's word
 - **The title "All groups" and the verdict under it:** "Nothing is held", or "2 of 5 accounts
   held". An account counts as held when it has no sign-in on this machine, its agent refused it at
   its usage limit and the hold is still in force, or its group is at its daily limit or has none
-  set. The verdict shows only over a fresh read: never while the page loads, after a failed read,
-  offline, or when the read lists no account.
+  set. The verdict shows only over the server's answer: never while the page loads, after a failed
+  read, offline, over the device's copy (whose numbers may be old), or when the read lists no
+  account.
 - **One section per group**, in the API's order (by name), each a group the person is a member
   of, with an account or not:
   - "Spent today" against the group's daily limit, the bar Now and Spend draw (red while the group
@@ -50,10 +51,13 @@ group: "loose, no group: open limits"), and its hold and number lines describe i
 through every row of every section, stopping at the ends, and Enter opens the highlighted one; they
 do nothing while single-key shortcuts are off.
 
-The page shows nothing for 300 ms, then skeletons. A failed read says "Couldn't load groups. Check
-your connection, then try again." with "Try again", over the groups already shown if any. Offline
-the page warns that it shows the device's copy and its time ("Not live: showing groups as of
-14:00. …"); with no copy it says "You're offline. Groups show here once you're back online."
+The page shows nothing for 300 ms, then skeletons. When the server cannot be reached (no network,
+or a proxy's 502 during a deploy), the page shows the device's copy and warns, online too, that it
+is one, with its time ("Not live: showing groups as of 14:00. …"); offline with no copy it says
+"You're offline. Groups show here once you're back online." With no copy, a failed read says
+"Couldn't load groups. Check your connection, then try again." with "Try again", over the groups
+already shown if any; a refusal (401, 403 or 404) says "The server refused to show these groups.
+Sign in again, or try again later." instead.
 
 ## How it reads
 

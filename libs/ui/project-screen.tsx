@@ -45,7 +45,14 @@ import {
   queueStatus,
   runStatus,
 } from "./engine-overview-text.ts"
-import { EngineStatus, InlineLinks, IssueLink, LINK } from "./engine-parts.tsx"
+import {
+  EngineStatus,
+  InlineLinks,
+  IssueLink,
+  LINK,
+  OfflineCopy,
+  OfflinePage,
+} from "./engine-parts.tsx"
 import {
   type CursorProps,
   type CursorRow,
@@ -113,8 +120,13 @@ export interface ProjectScreenProps {
   project: string
   /** The project's last read, or `null` while none has arrived. Kept while offline. */
   overview: EngineOverview | null
-  /** Why the last read failed, or `null`. */
-  error: string | null
+  /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
+  failure: `refused` | `unreachable` | null
+  /**
+   * When the device's copy shown was taken (ISO): the page says it is a copy, online or not.
+   * `null` or left out: the overview shown is the server's answer, or none.
+   */
+  readAt?: string | null
   /** No project of this name has a page. */
   notFound: boolean
   /** Reads the project again. */
@@ -153,7 +165,7 @@ export interface ProjectScreenProps {
 
 /** A project's page; see the module's comment. */
 export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
-  const { project, overview, error, notFound, online, navigate } = props
+  const { project, overview, failure, notFound, online, navigate } = props
   const back = { href: RINGMASTER_PATHS.projects, label: T.back }
   if (notFound) {
     return (
@@ -216,8 +228,8 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
         ? <ProjectBody {...props} overview={overview} />
         : !online
         ? <EmptyState title={T.offlineEmpty} />
-        : error !== null
-        ? <SectionErrors onRetry={props.onRetry} />
+        : failure !== null
+        ? <SectionErrors failure={failure} onRetry={props.onRetry} />
         : <Loading />}
       {props.stopConfirm && running.length > 0
         ? (
@@ -281,28 +293,37 @@ function Loading(): JSX.Element {
 }
 
 /** The read failed with nothing to show: each section's area says so, with Try again. */
-function SectionErrors({ onRetry }: { onRetry: () => void }): JSX.Element {
+function SectionErrors(
+  { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
+): JSX.Element {
   const { leadLimit, running, queue, recent } = T.sections
   return (
     <>
       {[leadLimit, running, queue, recent].map((what) => (
-        <ReadError key={what} what={what} onRetry={onRetry} />
+        <ReadError key={what} what={what} failure={failure} onRetry={onRetry} />
       ))}
     </>
   )
 }
 
-function ReadError({ what, onRetry }: { what: string; onRetry: () => void }): JSX.Element {
+/** The read of `what` failed: a refusal's words or the connection's, and Try again. */
+function ReadError(
+  { what, failure, onRetry }: {
+    what: string
+    failure: `refused` | `unreachable`
+    onRetry: () => void
+  },
+): JSX.Element {
   return (
     <div class="flex flex-col items-start gap-3" data-e2e="project-error">
-      <ErrorState message={T.error(what)} />
+      <ErrorState message={failure === `refused` ? T.refused(what) : T.error(what)} />
       <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
     </div>
   )
 }
 
 function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): JSX.Element {
-  const { project, overview, error, online, runHref, navigate, onOpenUrl, singleKeys = true } =
+  const { project, overview, failure, online, runHref, navigate, onOpenUrl, singleKeys = true } =
     props
   const t = useAppText()
   const now = Date.parse(overview.now)
@@ -360,8 +381,10 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
 
   return (
     <>
-      {error !== null && online
-        ? <ReadError what={projectLabel(project)} onRetry={props.onRetry} />
+      {props.readAt
+        ? <OfflineCopy page={OfflinePage.Projects} at={props.readAt} dataE2E="project-copy" />
+        : failure !== null && online
+        ? <ReadError what={projectLabel(project)} failure={failure} onRetry={props.onRetry} />
         : null}
       <LeadLimit {...props} overview={overview} stepper={stepper} />
       <Account {...props} overview={overview} />
