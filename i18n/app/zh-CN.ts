@@ -1851,7 +1851,6 @@ export default {
   "DecisionDock.position": "第 {index} 项，共 {total} 项",
   "DecisionDock.previous": "上一项",
   "DecisionDock.next": "下一项",
-  "DecisionDock.collapse": "收起",
   "DecisionDock.newDecision": "{project} 有一项新决定待处理。",
   "DecisionDock.newQuestion": "{project} 有一个新问题。",
   "DecisionDock.answeredElsewhere": "已在别处回复。",

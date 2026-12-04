@@ -2326,7 +2326,6 @@ export default {
   "DecisionDock.position": "{index} из {total}",
   "DecisionDock.previous": "Предыдущий",
   "DecisionDock.next": "Следующий",
-  "DecisionDock.collapse": "Свернуть",
   "DecisionDock.newDecision": "Новое решение от {project}.",
   "DecisionDock.newQuestion": "Новый вопрос от {project}.",
   "DecisionDock.answeredElsewhere": "Уже отвечено в другом месте.",

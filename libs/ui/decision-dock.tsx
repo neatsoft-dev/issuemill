@@ -15,10 +15,9 @@ import { useEffect, useRef, useState } from "preact/hooks"
 import { Dock } from "@spy4x/preact-ui/dock"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { hotkeyClickBinding, useHotkeys } from "@spy4x/preact-ui/hotkeys"
-import { Button } from "@spy4x/preact-ui/button"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
-import { IconArrowDown, IconArrowUp, IconChevronDown } from "@spy4x/preact-icons"
+import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
 import { waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
@@ -276,7 +275,8 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
         open={open}
         onOpenChange={onOpenChange}
         label={t.t(`DecisionDock.title`)}
-        count={list.length}
+        // No badge for 0: "All answered." already says it, and a 0 badge carries no meaning.
+        count={list.length > 0 ? list.length : undefined}
         labels={{ toggle: (_label, count) => t.t(`DecisionDock.toggle`, { count }) }}
         onFocusWithinChange={setInside}
         header={row === null ? undefined : (
@@ -315,19 +315,6 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
                 </MoveButton>
               </>
             )}
-            <Button
-              variant="ghost"
-              aria-label={t.t(`DecisionDock.collapse`)}
-              title={t.t(`DecisionDock.collapse`)}
-              class="min-h-11 min-w-11 px-2 sm:min-h-9 sm:min-w-9"
-              onClick={() => {
-                onOpenChange(false)
-                root.current?.querySelector<HTMLElement>(`[data-e2e=dock-toggle]`)?.focus()
-              }}
-              data-e2e="decision-dock-collapse"
-            >
-              <IconChevronDown class="size-4" aria-hidden="true" />
-            </Button>
           </div>
         )}
       >

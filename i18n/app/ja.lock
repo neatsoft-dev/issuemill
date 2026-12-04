@@ -281,7 +281,6 @@ ConfirmSignUpScreen.unknown	b6b0c203ede3c12c
 ConfirmSignUpScreen.unknownColon	76a71d075ec143ba
 DecisionDock.allAnswered	0f9ca7b4c355ac4a
 DecisionDock.answeredElsewhere	f7198aca6572f30a
-DecisionDock.collapse	be6eb1fc3b05bf9d
 DecisionDock.issue	4404a0cc16be2e91
 DecisionDock.newDecision	620fd2440eff3a60
 DecisionDock.newQuestion	9850d2c6db5e2dd8

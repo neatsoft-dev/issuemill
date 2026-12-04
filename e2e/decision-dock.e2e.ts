@@ -1,4 +1,4 @@
-import type { APIRequestContext, Locator } from "@playwright/test"
+import type { APIRequestContext, Locator, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
@@ -46,7 +46,136 @@ async function dockCount(toggle: Locator): Promise<number> {
   return count
 }
 
+/**
+ * Other specs on this stack open asks too, so the page reads only the asks whose title holds
+ * `tag`: its own `fetch` filters the overview (a `page.route` fetch is refused as another user).
+ */
+async function keepOnlyAsks(page: Page, tag: string): Promise<void> {
+  await page.addInitScript((kept) => {
+    const send = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      const response = await send(input, init)
+      const url = input instanceof Request ? input.url : String(input)
+      if (!response.ok || new URL(url, location.href).pathname !== `/api/engine/overview`) {
+        return response
+      }
+      const overview = await response.json()
+      overview.waiting.rows = overview.waiting.rows.filter((row: { title: string }) =>
+        row.title.includes(kept)
+      )
+      return Response.json(overview, { status: response.status, headers: response.headers })
+    }
+  }, tag)
+}
+
+/**
+ * Fails when `control` shares any column of pixels with the open dock, or a click on `control`
+ * would miss. Only the left and right edges count: whether the two also meet vertically depends
+ * on the page's length and the window's height, and a control above the dock today sits under it
+ * once the page scrolls.
+ */
+async function expectClear(control: Locator, panel: Locator, what: string): Promise<void> {
+  await control.scrollIntoViewIfNeeded()
+  const a = await control.boundingBox()
+  const b = await panel.boundingBox()
+  expect(a, `${what} has a box`).not.toBeNull()
+  expect(b, `the dock has a box`).not.toBeNull()
+  const overlap = a!.x < b!.x + b!.width && b!.x < a!.x + a!.width
+  expect(overlap, `${what} ${JSON.stringify(a)} shares columns with the dock ${JSON.stringify(b)}`)
+    .toBe(false)
+  // A trial click fails when another element, such as the dock, would take the click.
+  await control.click({ trial: true, timeout: 5_000 })
+}
+
+/** Opens a run named `name` in the mirror; answers its id. */
+async function openRun(request: APIRequestContext, name: string): Promise<string> {
+  const run = await request.post(`${appBase}/api/test/engine-run`, { data: { name } })
+  expect(run.ok(), await run.text()).toBe(true)
+  return ((await run.json()) as { id: string }).id
+}
+
 test.describe("the decision dock", () => {
+  test("at 1440 px the open dock leaves page controls clear, has one collapse control and no 0 badge", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-decision-dock-clear-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpAdmin(request, email)
+      const here = await openRun(request, `e2e-here-${tag}`)
+      const other = await openRun(request, `e2e-other-${tag}`)
+      const options = [{ label: `Yes ${tag}`, detail: `` }, { label: `No`, detail: `` }]
+      asks.push(
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Clear here ${tag}?`,
+          options,
+          runId: here,
+          minutesAgo: 30,
+        }),
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Clear other ${tag}?`,
+          options,
+          runId: other,
+          minutesAgo: 20,
+        }),
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await keepOnlyAsks(page, tag)
+      await signIn(page, email, password)
+      const toggle = page.locator("[data-e2e=dock-toggle]")
+      // The toggle's parent is the dock's panel: the box that floats over the page.
+      const panel = toggle.locator(`..`)
+      const dock = page.locator("[data-e2e=decision-dock]")
+      const question = dock.getByRole(`heading`, { level: 2 })
+
+      // A run's page answers its own ask; the dock holds the other run's.
+      const answer = page.locator("[data-e2e=engine-run-answer]")
+      await gotoApp(page, `/runs/${here}`, answer)
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
+      await expect(question).toHaveText(`Clear other ${tag}?`)
+      await expectClear(answer, panel, `the run's Answer button`)
+      await expectClear(
+        page.locator("[data-e2e=engine-run-needs-you]"),
+        panel,
+        `the run's Needs you section`,
+      )
+
+      const change = page.locator("[data-e2e=limits-load-change]")
+      await gotoApp(page, `/limits`, change)
+      await expect(page.locator("[data-e2e=dock-body]")).toBeVisible()
+      await expectClear(change, panel, `Limits' Change… button`)
+
+      // The toggle is the one collapse control: the header draws no second arrow.
+      await expect(page.locator("[data-e2e=decision-dock-collapse]")).toHaveCount(0)
+      await expect(panel.getByRole(`button`, { name: /collapse/i })).toHaveCount(0)
+
+      // After the dock's last answer, "All answered." stands with no "0" badge on the toggle.
+      await expect.poll(() => dockCount(toggle)).toBe(2)
+      await expect(question).toHaveText(`Clear here ${tag}?`)
+      // Focus first: the options gain their number keys when focus enters the dock, which
+      // remounts them, so a click from outside the dock is lost on the way.
+      await question.focus()
+      await dock.getByRole(`button`, { name: new RegExp(`Yes ${tag}`) }).click()
+      await expect(question).toHaveText(`Clear other ${tag}?`)
+      await dock.getByRole(`button`, { name: new RegExp(`Yes ${tag}`) }).click()
+      await expect(dock.locator("[data-e2e=now-answer-status]")).toHaveText(/^All answered\./, {
+        useInnerText: true,
+      })
+      await expect(toggle).toHaveText(`Needs your answer`)
+      await expect(toggle).not.toHaveAttribute(`aria-label`)
+    } finally {
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
   test("on Projects it answers the oldest decision with Undo, counts a new one over the socket, and Now has none", async ({ page, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
@@ -71,23 +200,7 @@ test.describe("the decision dock", () => {
         }),
       )
       await page.setViewportSize({ width: 1440, height: 900 })
-      // Other specs on this stack open asks too, so the page reads only this test's: its own
-      // `fetch` filters the overview (a `page.route` fetch is refused as another user).
-      await page.addInitScript((kept) => {
-        const send = globalThis.fetch
-        globalThis.fetch = async (input, init) => {
-          const response = await send(input, init)
-          const url = input instanceof Request ? input.url : String(input)
-          if (!response.ok || new URL(url, location.href).pathname !== `/api/engine/overview`) {
-            return response
-          }
-          const overview = await response.json()
-          overview.waiting.rows = overview.waiting.rows.filter((row: { title: string }) =>
-            row.title.includes(kept)
-          )
-          return Response.json(overview, { status: response.status, headers: response.headers })
-        }
-      }, tag)
+      await keepOnlyAsks(page, tag)
       await signIn(page, email, password)
       const dock = page.locator("[data-e2e=decision-dock]")
       const toggle = page.locator("[data-e2e=dock-toggle]")

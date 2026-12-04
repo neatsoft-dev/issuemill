@@ -2257,7 +2257,6 @@ export default {
   "DecisionDock.position": "{index} de {total}",
   "DecisionDock.previous": "Anterior",
   "DecisionDock.next": "Siguiente",
-  "DecisionDock.collapse": "Contraer",
   "DecisionDock.newDecision": "Nueva decisión de {project}.",
   "DecisionDock.newQuestion": "Nueva pregunta de {project}.",
   "DecisionDock.answeredElsewhere": "Ya se respondió en otro sitio.",

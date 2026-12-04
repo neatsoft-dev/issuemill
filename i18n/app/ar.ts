@@ -2391,7 +2391,6 @@ export default {
   "DecisionDock.position": "{index} من {total}",
   "DecisionDock.previous": "السابق",
   "DecisionDock.next": "التالي",
-  "DecisionDock.collapse": "طيّ",
   "DecisionDock.newDecision": "قرار جديد من {project}.",
   "DecisionDock.newQuestion": "سؤال جديد من {project}.",
   "DecisionDock.answeredElsewhere": "تم الرد عليه من مكان آخر.",

@@ -2020,7 +2020,6 @@ export default {
   "DecisionDock.position": "{index} / {total}",
   "DecisionDock.previous": "前へ",
   "DecisionDock.next": "次へ",
-  "DecisionDock.collapse": "折りたたむ",
   "DecisionDock.newDecision": "{project} から新しい判断依頼が届きました。",
   "DecisionDock.newQuestion": "{project} から新しい質問が届きました。",
   "DecisionDock.answeredElsewhere": "別の場所で回答済みです。",

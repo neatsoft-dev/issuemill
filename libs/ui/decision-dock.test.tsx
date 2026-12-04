@@ -92,7 +92,7 @@ interface Calls {
 
 type Props = Partial<Omit<DecisionDockProps, `open`>> & { open?: boolean }
 
-/** Holds `open` as the app does, so the toggle, Collapse and Escape change it. */
+/** Holds `open` as the app does, so the toggle and Escape change it. */
 function Host({ props, calls }: { props: Props; calls: Calls }) {
   const [open, setOpen] = useState(props.open ?? true)
   return (
@@ -334,6 +334,20 @@ describe(`answering in the dock`, () => {
     expect(document.activeElement).toBe(one(`outside`))
   })
 
+  it(`badges the toggle with the count, and shows no "0" badge beside "All answered."`, async () => {
+    const rows = [ask({ title: `First` }), ask({ title: `Second` })]
+    const dock = await mount({ rows })
+    expect(toggle().textContent).toBe(`Needs your answer2`)
+    expect(toggle().getAttribute(`aria-label`)).toBe(`Needs your answer: 2`)
+    await focus(question()!)
+    const offer = { text: `Answer saved.`, undo: true }
+    await dock.set({ rows: [], status: offer, answeredKey: waitingKey(rows[1]) })
+    expect(one(`now-answer-status`)!.textContent).toBe(`All answered.`)
+    // No badge: the toggle reads, and is named, just "Needs your answer".
+    expect(toggle().textContent).toBe(`Needs your answer`)
+    expect(toggle().getAttribute(`aria-label`)).toBeNull()
+  })
+
   it(`stays while the last answer saves, then says "All answered." with Undo`, async () => {
     const row = ask()
     const dock = await mount({ rows: [row] })
@@ -404,10 +418,16 @@ describe(`the dock's state and keys`, () => {
     expect(one(`dock-body`)).not.toBeNull()
   })
 
-  it(`collapses from its Collapse button and puts focus on the toggle`, async () => {
+  it(`has one collapse control, the toggle, which keeps focus after collapsing`, async () => {
     const dock = await mount()
-    await act(() => one(`decision-dock-collapse`)!.click())
+    // The header draws no second collapse button beside the toggle's own arrow.
+    expect(one(`decision-dock-collapse`)).toBeNull()
+    expect(document.querySelector(`[data-e2e=dock] [aria-label="Collapse"]`)).toBeNull()
+    expect(toggle().getAttribute(`aria-expanded`)).toBe(`true`)
+    await focus(toggle())
+    await act(() => toggle().click())
     expect(dock.calls.opened).toEqual([false])
+    expect(one(`dock-body`)).toBeNull()
     expect(document.activeElement).toBe(toggle())
   })
 })
