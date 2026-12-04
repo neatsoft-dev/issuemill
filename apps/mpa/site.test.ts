@@ -31,7 +31,7 @@ import { handler as theme } from "./routes/theme.js.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { handler as videoSitemap } from "./routes/video-sitemap.xml.ts"
 import { handler as video } from "./routes/video/[file].ts"
-import { DEMO_VIDEO } from "./demo-video.ts"
+import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO } from "./demo-video.ts"
 import type { WebsiteNumbers } from "./numbers.ts"
 import { PRICES } from "./services.ts"
 import { pageMiddleware } from "./middleware.ts"
@@ -283,16 +283,52 @@ describe("the public website", () => {
     )
   })
 
-  it("serves the demo video's files and poster from media/demo, the poster as WebP, and nothing else there", async () => {
-    for (const path of [DEMO_VIDEO.webm, DEMO_VIDEO.mp4, DEMO_VIDEO.poster]) {
-      const response = await handler(new Request(`${site}${path}`), info)
-      await response.body?.cancel()
-      expect({ path, status: response.status }).toEqual({ path, status: 200 })
+  it("lists the /how-it-works video in the video sitemap under the page's English headline and description", async () => {
+    const response = await handler(new Request(`${site}/video-sitemap.xml`), info)
+    const xml = await response.text()
+    const t = siteTranslator(`en`)
+    const entry = xml.slice(xml.indexOf(`<url><loc>${site}/how-it-works</loc>`))
+
+    expect(xml.match(/<url>/g)).toHaveLength(2)
+    expect(entry).toMatch(/^<url><loc>[^<]+<\/loc><video:video>/)
+    expect(entry).toContain(
+      `<video:thumbnail_loc>${site}${HOW_IT_WORKS_VIDEO.poster}</video:thumbnail_loc>`,
+    )
+    expect(entry).toContain(
+      `<video:content_loc>${site}${HOW_IT_WORKS_VIDEO.mp4}</video:content_loc>`,
+    )
+    expect(entry).toContain(
+      `<video:title>${t.t(`Hiw.h1`, { site: SITE_NAME })}</video:title>`,
+    )
+    expect(entry).toContain(
+      `<video:description>${t.t(`Hiw.description`)}</video:description>`,
+    )
+    expect(entry).toContain(`<video:duration>${HOW_IT_WORKS_VIDEO.seconds}</video:duration>`)
+    expect(entry).toContain(
+      `<video:publication_date>${HOW_IT_WORKS_VIDEO.uploadDate}</video:publication_date>`,
+    )
+  })
+
+  it("serves each screen demo's files and posters from its media folder, the posters as WebP, and nothing else there", async () => {
+    for (const video of [DEMO_VIDEO, HOW_IT_WORKS_VIDEO]) {
+      const small = `posterSmall` in video ? [video.posterSmall] : []
+      for (const path of [video.webm, video.mp4, video.poster, ...small]) {
+        const response = await handler(new Request(`${site}${path}`), info)
+        await response.body?.cancel()
+        expect({ path, status: response.status }).toEqual({ path, status: 200 })
+      }
+      const poster = await handler(new Request(`${site}${video.poster}`), info)
+      await poster.body?.cancel()
+      expect(poster.headers.get("content-type")).toBe("image/webp")
     }
-    const poster = await handler(new Request(`${site}${DEMO_VIDEO.poster}`), info)
-    await poster.body?.cancel()
-    expect(poster.headers.get("content-type")).toBe("image/webp")
-    for (const name of [`music.opus`, `captions.vtt`, `poster-640.webp`]) {
+    for (
+      const name of [
+        `music.opus`,
+        `captions.vtt`,
+        `poster-640.webp`,
+        `MUSIC.md`,
+      ]
+    ) {
       const response = await handler(new Request(`${site}/video/${name}`), info)
       await response.body?.cancel()
       expect({ name, status: response.status }).toEqual({ name, status: 404 })

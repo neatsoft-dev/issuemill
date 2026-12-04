@@ -824,6 +824,23 @@ export default {
   "Hiw.developers": "Technische Details für deinen Entwickler",
   "Hiw.compare": "Vergleiche es mit anderen Wegen, Code schreiben zu lassen",
   "Hiw.allSteps": "Jeder Schritt, wie {site} funktioniert",
+  "Hiw.videoTitle": "Der Ablauf in vier Schritten, im echten Panel",
+  "Hiw.video1": "Eine Titelkarte: „{site}. So funktioniert es: der Ablauf in vier Schritten.“",
+  "Hiw.video2":
+    "Schritt 1, ausgewählt: Ein Issue ist eine auf GitHub notierte Aufgabe. „Priorities“ listet deine Projekte in der Reihenfolge, in der du sie erledigt haben willst. Das Projekt shop steht ganz oben und ist der heutige Fokus, also kommt sein Issue „Alert when a category nears its budget“ als Nächstes dran.",
+  "Hiw.video3":
+    "Schritt 2, bearbeitet: „Now“ zeigt den Lauf, einen KI-Agenten an einem Issue. Seine Seite sagt, was der Agent gerade tut, und die Zeile ändert sich, während er arbeitet.",
+  "Hiw.video4":
+    "Eine Frage: Der Lauf hält an und wartet in „Now“ unter „Braucht dich“: Warnung bei 80 % oder bei 90 % des Budgets einer Kategorie? Nur hier greifst du ein.",
+  "Hiw.video5":
+    "Die Seite des Laufs zeigt die Frage mit jeder Option. Du wählst „At 80%“, und deine Antwort schickt den Lauf weiter.",
+  "Hiw.video6":
+    "Schritt 3, geprüft: Der Lauf legt die Änderung zur Prüfung vor, und ein zweiter Agent gibt sie frei, ohne dass etwas zu beheben bleibt.",
+  "Hiw.video7":
+    "Schritt 4, gemergt: Die automatischen Prüfungen sind grün, und die Änderung wird von selbst gemergt.",
+  "Hiw.video8":
+    "Am nächsten Morgen listet der Bericht, was über Nacht gemergt wurde. Die vier Schritte liefen von allein; du hast eine Frage beantwortet.",
+  "Hiw.video9": "Eine Abschlusskarte: „antonshubin.com“.",
   "HiwMissing.title": "Diesen Schritt gibt es nicht",
   "HiwMissing.description": "Unter dieser Adresse gibt es keine Seite zu diesem Schritt.",
   "HiwMissing.action": "Alle Schritte ansehen",

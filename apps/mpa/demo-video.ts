@@ -1,5 +1,6 @@
 /**
- * The demo video, as the website describes it: one source for the home page's player and its
+ * The website's screen demos, as the website describes them. The home page's demo video: one
+ * source for the home page's player and its
  * `aria-label`, the JSON-LD, the video sitemap and the transcript. `deno task demo-video`
  * (`media/demo/recipe/`) records the files and prints their length and sizes; a new recording
  * updates this module in the same change.
@@ -34,3 +35,40 @@ export const DEMO_VIDEO = {
 
 /** The video's length as ISO 8601, such as `PT45S`, for its JSON-LD. */
 export const DEMO_VIDEO_DURATION = `PT${DEMO_VIDEO.seconds}S`
+
+/**
+ * The video of `/how-it-works`, the loop in four steps (spy4x/ringmaster#654), in the shape of
+ * {@link DEMO_VIDEO}. `deno task demo-video:how-it-works` (`media/how-it-works/recipe/`) records
+ * the files into `media/how-it-works/` and prints their length and sizes. The page is translated,
+ * so its title and transcript are catalog keys of the `site` namespace, read in the page's language.
+ */
+export const HOW_IT_WORKS_VIDEO = {
+  webm: `/video/how-it-works.webm`,
+  mp4: `/video/how-it-works.mp4`,
+  /** The run's page once its change merged, without the pointer: the video's result. */
+  poster: `/video/how-it-works-poster.webp`,
+  /** The same poster 640 px wide, the `srcset`'s small file. */
+  posterSmall: `/video/how-it-works-poster-640.webp`,
+  width: 1280,
+  height: 800,
+  /** The length, rounded to whole seconds. */
+  seconds: 81,
+  /** The MP4's size. */
+  mp4Size: `2.2 MB`,
+  /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
+  uploadDate: `2026-12-04T23:44:00+07:00`,
+  /** What the clip shows, the player's name: a key. */
+  title: `Hiw.videoTitle`,
+  /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
+  transcript: [
+    `Hiw.video1`,
+    `Hiw.video2`,
+    `Hiw.video3`,
+    `Hiw.video4`,
+    `Hiw.video5`,
+    `Hiw.video6`,
+    `Hiw.video7`,
+    `Hiw.video8`,
+    `Hiw.video9`,
+  ],
+} as const

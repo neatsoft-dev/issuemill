@@ -1,5 +1,7 @@
 import { siteEnglishText } from "@ui/site-text.ts"
-import { DEMO_VIDEO } from "../demo-video.ts"
+import { SITE_NAME } from "../brand.ts"
+import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO } from "../demo-video.ts"
+import { HOW_IT_WORKS_PATH } from "../how-it-works-data.ts"
 import { define } from "../utils.ts"
 
 /** Escapes the five characters XML gives a meaning to. */
@@ -8,25 +10,42 @@ function xml(text: string): string {
 }
 
 /**
- * The demo video on the home page, so search engines index it, named by the home page's headline
- * and lead in English. It is a sitemap of its own because the page sitemap's builder writes plain
- * `loc` and `lastmod` entries only.
+ * Each page's video, with the catalog keys of the title and description it is listed under: the
+ * page's headline and its lead or description, in English.
+ */
+const VIDEOS = [
+  { path: `/`, video: DEMO_VIDEO, title: `Home.h1`, description: `Home.lead` },
+  {
+    path: HOW_IT_WORKS_PATH,
+    video: HOW_IT_WORKS_VIDEO,
+    title: `Hiw.h1`,
+    description: `Hiw.description`,
+  },
+] as const
+
+/**
+ * The website's videos, so search engines index them, each on its page. It is a sitemap of its own
+ * because the page sitemap's builder writes plain `loc` and `lastmod` entries only.
  */
 export const handler = define.handlers({
   GET(ctx) {
     const origin = ctx.state.webAppOrigin
     const t = siteEnglishText()
+    const text = (key: string) => xml(t.t(key, { site: SITE_NAME }))
+    const urls = VIDEOS.map(({ path, video, title, description }) =>
+      `  <url><loc>${origin}${path}</loc><video:video>` +
+      `<video:thumbnail_loc>${origin}${video.poster}</video:thumbnail_loc>` +
+      `<video:title>${text(title)}</video:title>` +
+      `<video:description>${text(description)}</video:description>` +
+      `<video:content_loc>${origin}${video.mp4}</video:content_loc>` +
+      `<video:duration>${video.seconds}</video:duration>` +
+      `<video:publication_date>${video.uploadDate}</video:publication_date>` +
+      `</video:video></url>\n`
+    )
     const body = `<?xml version="1.0" encoding="UTF-8"?>\n` +
       `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" ` +
       `xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n` +
-      `  <url><loc>${origin}/</loc><video:video>` +
-      `<video:thumbnail_loc>${origin}${DEMO_VIDEO.poster}</video:thumbnail_loc>` +
-      `<video:title>${xml(t.t(`Home.h1`))}</video:title>` +
-      `<video:description>${xml(t.t(`Home.lead`))}</video:description>` +
-      `<video:content_loc>${origin}${DEMO_VIDEO.mp4}</video:content_loc>` +
-      `<video:duration>${DEMO_VIDEO.seconds}</video:duration>` +
-      `<video:publication_date>${DEMO_VIDEO.uploadDate}</video:publication_date>` +
-      `</video:video></url>\n</urlset>\n`
+      `${urls.join(``)}</urlset>\n`
     return new Response(body, { headers: { "content-type": "application/xml; charset=utf-8" } })
   },
 })

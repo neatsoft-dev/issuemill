@@ -10,8 +10,11 @@ says how each is made, and when one is made again.
 - **Screen demos**, made by an agent with the global `demo-video` skill: the real SPA on seeded
   sample data, dark theme, 1280×800, captions burned in, calm CC0 music, no voice, 45 to 90
   seconds. They are committed to this repository and served by the website itself
-  (`apps/mpa/routes/video/[file].ts`). The home page's lives in `media/demo/` with its recipe in
-  `media/demo/recipe/` (`deno task demo-video`).
+  (`apps/mpa/routes/video/[file].ts`). Each lives in its own folder of `media/` with its recipe
+  in `recipe/` beside it: the home page's in `media/demo/` (`deno task demo-video`), the one on
+  `/how-it-works` in `media/how-it-works/` (`deno task demo-video:how-it-works`). A recipe holds
+  only its story and shots; the stack, the take and the encode are shared in
+  `media/demo/recipe/stage.ts`.
 - **Talking videos**, recorded by the owner: his face, his voice and his screen, never an avatar
   or a cloned voice. An agent cuts, captions and packages them with the global `talking-video`
   skill; the `weekly-content` skill has the recording kit, and a talking video can be that week's
@@ -30,7 +33,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 | Video | Page | Kind | Source | Screens it shows | Issue |
 | --- | --- | --- | --- | --- | --- |
 | One issue from queue to merge | `/` | Screen demo | `media/demo/recipe/` (`deno task demo-video`) | Now, Priorities, one run's page as it works, is reviewed and merges, the morning digest, Limits | [#653](https://github.com/spy4x/ringmaster/issues/653) |
-| The loop in four steps | `/how-it-works` | Screen demo | its recipe, once made | Priorities, Now, Needs you, a run, a digest | [#654](https://github.com/spy4x/ringmaster/issues/654) |
+| The loop in four steps | `/how-it-works` | Screen demo | `media/how-it-works/recipe/` (`deno task demo-video:how-it-works`) | Priorities, Now, Needs you, a run's page as it asks, is reviewed and merges, the morning digest | [#654](https://github.com/spy4x/ringmaster/issues/654) |
 | Code picks the next issue | `/how-it-works/queue` | Screen demo | its recipe, once made | Priorities, Now | [#656](https://github.com/spy4x/ringmaster/issues/656) |
 | The reviewer, and merge on green | `/how-it-works/reviewer` | Screen demo | its recipe, once made | A run's report, reviewer verdicts, merge | [#657](https://github.com/spy4x/ringmaster/issues/657) |
 | Daily limits and weekly pace | `/how-it-works/limits` | Screen demo | its recipe, once made | Limits, Spend | [#659](https://github.com/spy4x/ringmaster/issues/659) |

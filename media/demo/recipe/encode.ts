@@ -1,7 +1,8 @@
 /// <reference lib="deno.ns" />
 /**
  * Turns a raw take into a project's demo video: `demo.webm` (VP9 + Opus), `demo.mp4` (H.264 + AAC,
- * faststart), `poster.webp` and `poster-640.webp`, all in `out` (normally `media/demo/`).
+ * faststart), `poster.webp` and `poster-640.webp`, all in `out` (normally `media/demo/`). `name`
+ * and `posterName` rename them, for a second video whose files are served beside the first.
  *
  * It adds the title card and the end card, burns in the captions from `captions.vtt`, lays the
  * music from `music.opus` under the whole video (trimmed, faded in over 1 s and out over 2 s, and
@@ -69,6 +70,10 @@ export interface EncodeOptions {
   font?: string
   /** ffmpeg's `-threads` for each encode, such as 2 on a shared machine. Default: ffmpeg's own. */
   threads?: number
+  /** The videos' file name without its extension. Default `demo`: `demo.webm`, `demo.mp4`. */
+  name?: string
+  /** The posters' file name without `.webp`. Default `poster`: `poster.webp`, `poster-640.webp`. */
+  posterName?: string
 }
 
 /** What one run produced. */
@@ -202,6 +207,10 @@ export async function encodeDemo(options: EncodeOptions): Promise<EncodeSummary>
   const font = options.font ?? (await run([`fc-match`, `-f`, `%{file}`, `sans-serif:semibold`]))
   const captions = options.captions ?? `${out}/captions.vtt`
   const music = options.music ?? `${out}/music.opus`
+  const name = options.name ?? `demo`
+  const webmFile = `${out}/${name}.webm`
+  const mp4File = `${out}/${name}.mp4`
+  const posterFile = `${out}/${options.posterName ?? `poster`}`
   const list = take.endsWith(`.txt`) ? await fs.readText(take) : null
   if (take.endsWith(`.txt`) && list === null) throw new Error(`${take} is missing`)
   const takeSeconds = (list === null ? await duration(take) : listSeconds(list, take)) - trim
@@ -285,45 +294,45 @@ export async function encodeDemo(options: EncodeOptions): Promise<EncodeSummary>
     const budget = Math.max(1, total / 45) * BUDGET_BYTES_PER_45_SECONDS
     const bytes = { webm: 0, mp4: 0 }
     for (const crf of [36, 40, 44]) {
-      await encode(`${out}/demo.webm`, [
+      await encode(webmFile, [
         ...[`-c:v`, `libvpx-vp9`, `-b:v`, `0`, `-crf`, `${crf}`, `-row-mt`, `1`, `-deadline`],
         ...[`good`, `-cpu-used`, `2`, `-g`, `300`, `-c:a`, `libopus`, `-b:a`, `96k`],
       ])
-      bytes.webm = await size(`${out}/demo.webm`)
+      bytes.webm = await size(webmFile)
       if (bytes.webm <= budget) break
     }
     for (const crf of [26, 29, 32]) {
-      await encode(`${out}/demo.mp4`, [
+      await encode(mp4File, [
         ...[`-c:v`, `libx264`, `-preset`, `slow`, `-crf`, `${crf}`, `-pix_fmt`, `yuv420p`],
         ...[`-g`, `300`, `-c:a`, `aac`, `-b:a`, `128k`, `-movflags`, `+faststart`],
       ])
-      bytes.mp4 = await size(`${out}/demo.mp4`)
+      bytes.mp4 = await size(mp4File)
       if (bytes.mp4 <= budget) break
     }
 
     const sound = {
-      webm: await loudness([`-i`, `${out}/demo.webm`]),
-      mp4: await loudness([`-i`, `${out}/demo.mp4`]),
+      webm: await loudness([`-i`, webmFile]),
+      mp4: await loudness([`-i`, mp4File]),
     }
     const loud = Object.entries(sound).flatMap(([file, measured]) =>
-      loudnessProblems(measured).map((problem) => `demo.${file}: ${problem}`)
+      loudnessProblems(measured).map((problem) => `${name}.${file}: ${problem}`)
     )
     if (loud.length) {
-      await fs.remove(`${out}/demo.webm`)
-      await fs.remove(`${out}/demo.mp4`)
+      await fs.remove(webmFile)
+      await fs.remove(mp4File)
       throw new Error(`the mix is too loud, so both videos were deleted: ${loud.join(`; `)}`)
     }
 
     const ranges = {
-      webm: await colourRange(`${out}/demo.webm`),
-      mp4: await colourRange(`${out}/demo.mp4`),
+      webm: await colourRange(webmFile),
+      mp4: await colourRange(mp4File),
     }
     const wrong = Object.entries(ranges).flatMap(([file, range]) =>
-      rangeProblems(range).map((problem) => `demo.${file}: ${problem}`)
+      rangeProblems(range).map((problem) => `${name}.${file}: ${problem}`)
     )
     if (wrong.length) {
-      await fs.remove(`${out}/demo.webm`)
-      await fs.remove(`${out}/demo.mp4`)
+      await fs.remove(webmFile)
+      await fs.remove(mp4File)
       throw new Error(
         `browsers may not play this, so both videos were deleted: ${wrong.join(`; `)}`,
       )
@@ -348,10 +357,10 @@ export async function encodeDemo(options: EncodeOptions): Promise<EncodeSummary>
         ...[`-compression_level`, `6`, file],
       ])
     const quality = await pickPosterQuality(async (q) => {
-      await webp(q, `${out}/poster.webp`)
-      return size(`${out}/poster.webp`)
+      await webp(q, `${posterFile}.webp`)
+      return size(`${posterFile}.webp`)
     })
-    await webp(quality, `${out}/poster-640.webp`, [`-vf`, `scale=640:-2:flags=lanczos`])
+    await webp(quality, `${posterFile}-640.webp`, [`-vf`, `scale=640:-2:flags=lanczos`])
 
     const over = bytes.webm > budget || bytes.mp4 > budget ? ` (above the ${budget} B aim)` : ``
     console.log(

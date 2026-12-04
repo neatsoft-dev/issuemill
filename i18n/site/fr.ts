@@ -830,6 +830,23 @@ export default {
   "Hiw.developers": "Les détails techniques pour votre développeur",
   "Hiw.compare": "Le comparer à d’autres façons de faire écrire du code",
   "Hiw.allSteps": "Toutes les étapes du fonctionnement de {site}",
+  "Hiw.videoTitle": "La boucle en quatre étapes, dans le vrai panneau",
+  "Hiw.video1": "Un carton de titre : « {site}. Comment ça marche : la boucle en quatre étapes. »",
+  "Hiw.video2":
+    "Étape 1, choisie : une issue est une tâche écrite sur GitHub. « Priorities » liste vos projets dans l’ordre où vous voulez les voir terminés. Le projet shop est premier et c’est l’objectif du jour, donc son issue « Alert when a category nears its budget » passe ensuite.",
+  "Hiw.video3":
+    "Étape 2, traitée : « Now » montre l’exécution, un agent IA sur une issue. Sa page dit ce que fait l’agent, et la ligne change pendant qu’il travaille.",
+  "Hiw.video4":
+    "Une question : l’exécution s’arrête et attend sous « Vous attend », dans « Now » : alerter à 80 % ou à 90 % du budget d’une catégorie ? C’est le seul moment où vous intervenez.",
+  "Hiw.video5":
+    "La page de l’exécution montre la question avec chaque option. Vous choisissez « At 80% », et votre réponse relance l’exécution.",
+  "Hiw.video6":
+    "Étape 3, relue : l’exécution ouvre la modification pour relecture, et un second agent la valide sans rien à corriger.",
+  "Hiw.video7":
+    "Étape 4, fusionnée : les vérifications automatiques passent, et la modification est fusionnée toute seule.",
+  "Hiw.video8":
+    "Le lendemain matin, le résumé liste ce qui a été fusionné pendant la nuit. Les quatre étapes se sont déroulées seules ; vous avez répondu à une question.",
+  "Hiw.video9": "Un carton de fin : « antonshubin.com ».",
   "HiwMissing.title": "Cette étape n’existe pas",
   "HiwMissing.description": "Il n’y a pas de page sur cette étape à cette adresse.",
   "HiwMissing.action": "Voir toutes les étapes",

@@ -738,6 +738,19 @@ export default {
   "Hiw.developers": "给你的开发者看的技术细节",
   "Hiw.compare": "与其他写代码的方式比一比",
   "Hiw.allSteps": "{site} 工作原理的每一步",
+  "Hiw.videoTitle": "四步循环，在真实的面板里",
+  "Hiw.video1": "标题卡：“{site}。工作原理：四步循环。”",
+  "Hiw.video2":
+    "第 1 步，选定：issue 是写在 GitHub 上的一项任务。“Priorities”按你想完成的顺序列出你的项目。shop 项目排第一，也是今天的重点，所以它的 issue “Alert when a category nears its budget”排在下一个。",
+  "Hiw.video3":
+    "第 2 步，工作：“Now”列出这次运行，一个 AI 智能体处理一个 issue。运行的页面写着智能体此刻在做什么，这一行随着工作不断变化。",
+  "Hiw.video4":
+    "一个问题：运行停下来，在“Now”的“等你处理”里等你：在类别预算用到 80% 还是 90% 时提醒？这是你唯一需要介入的时候。",
+  "Hiw.video5": "运行的页面显示问题和每个选项。你选“At 80%”，你的回答让运行继续。",
+  "Hiw.video6": "第 3 步，审查：运行把改动提交审查，第二个智能体通过了它，没有需要修改的地方。",
+  "Hiw.video7": "第 4 步，合并：自动检查通过，改动自己合并。",
+  "Hiw.video8": "第二天早上，摘要列出夜里合并的内容。四个步骤自己完成；你只回答了一个问题。",
+  "Hiw.video9": "结束卡：“antonshubin.com”。",
   "HiwMissing.title": "没有这个步骤",
   "HiwMissing.description": "这个地址下没有介绍该步骤的页面。",
   "HiwMissing.action": "查看所有步骤",

@@ -81,7 +81,7 @@ Deno.test("keeps the server's env files and key files out of every build context
   }
 })
 
-Deno.test("lets in the demo video and the poster the video route serves, and keeps its raw take, music and recipe out", async () => {
+Deno.test("lets in each screen demo's videos and posters the video route serves, and keeps raw takes, music and recipes out", async () => {
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
   for (
     const [path, ignored] of [
@@ -93,13 +93,21 @@ Deno.test("lets in the demo video and the poster the video route serves, and kee
       ["media/demo/poster-640.webp", true],
       ["media/demo/captions.vtt", true],
       ["media/demo/recipe/record.ts", true],
+      ["media/how-it-works/how-it-works.webm", false],
+      ["media/how-it-works/how-it-works.mp4", false],
+      ["media/how-it-works/how-it-works-poster.webp", false],
+      ["media/how-it-works/how-it-works-poster-640.webp", false],
+      ["media/how-it-works/.take/take.mkv", true],
+      ["media/how-it-works/music.opus", true],
+      ["media/how-it-works/captions.vtt", true],
+      ["media/how-it-works/recipe/record.ts", true],
     ] as const
   ) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored })
   }
 })
 
-Deno.test("deploys the demo video and poster files the build context lets in", async () => {
+Deno.test("deploys each screen demo's video and poster files the build context lets in, the small poster /how-it-works asks for too", async () => {
   // The server builds the MPA image from what rsync copied; a file missing there is a 500 on `/`.
   const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
   for (
@@ -109,6 +117,11 @@ Deno.test("deploys the demo video and poster files the build context lets in", a
       "media/demo/demo.webm",
       "media/demo/demo.mp4",
       "media/demo/poster.webp",
+      "media/how-it-works/",
+      "media/how-it-works/how-it-works.webm",
+      "media/how-it-works/how-it-works.mp4",
+      "media/how-it-works/how-it-works-poster.webp",
+      "media/how-it-works/how-it-works-poster-640.webp",
     ]
   ) {
     expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })

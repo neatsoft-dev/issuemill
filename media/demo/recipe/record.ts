@@ -17,41 +17,41 @@
  *    whole stack.
  * 3. `encode.ts` adds the title and end cards, burns in the captions this run wrote to
  *    `captions.vtt`, lays the music under it, and writes the videos and posters.
+ *
+ * What every screen demo shares (the stack, the showcase, the recording page, the take and the
+ * encode) is in `stage.ts`; this file holds the story and its shots.
  */
-import { type Browser, chromium, type Locator, type Page, request } from "playwright"
-import postgres from "postgres"
-import {
-  cleanupShowcase,
-  configureShowcase,
-  expectOk,
-  RUNNING_ISSUE,
-  SHOWCASE_DIGEST,
-  signInOperator,
-  stageShowcase,
-} from "../../../e2e/fixtures/showcase.ts"
+import { expectOk, SHOWCASE_DIGEST } from "../../../e2e/fixtures/showcase.ts"
 import { nextMorning } from "../../../e2e/fixtures/next-morning.ts"
-import { CARD_SECONDS, encodeDemo } from "./encode.ts"
-import { moveLike, parkLike, type Point } from "./human-mouse.ts"
-import { sleep, Take } from "./take.ts"
+import { parkLike } from "./human-mouse.ts"
+import {
+  FRAME,
+  jumpTo,
+  LINGER_S,
+  makeVideo,
+  open,
+  pause,
+  pointAt,
+  pointBeside,
+  type Post,
+  quietShowcase,
+  say,
+  type Shoot,
+  shows,
+  type Staging,
+  TIME_ZONE,
+} from "./stage.ts"
 
-/** The browser's time zone, in which the digest is dated the morning after the merge. */
-const TIME_ZONE = `Europe/London`
-
-const OUT = new URL(`../`, import.meta.url).pathname.replace(/\/$/, ``)
-const TAKE = `${OUT}/.take`
-const RECIPE = new URL(`./`, import.meta.url).pathname
-const ROOT = new URL(`../../../`, import.meta.url).pathname
-
-/** Every frame is 2560×1600; the encoder scales it to 1280×800. */
-const FRAME = { width: 2560, height: 1600 }
-/** The pages are drawn at 960×600 CSS pixels, a third larger than 1280×800: readable when small. */
-const PAGE_VIEWPORT = { width: 960, height: 600 }
-
-const TITLE = `Issuemill`
-/** What the video shows, in a founder's words (spy4x/ringmaster#653). */
-const CLAIM = `Work done, checked and merged while you're away`
-/** The repository is private, so the end card names where the panel and its website live. */
-const END = `antonshubin.com`
+/** The video: `media/demo/`, its cards, and this script for `e2e:local`. */
+const VIDEO = {
+  out: new URL(`../`, import.meta.url).pathname.replace(/\/$/, ``),
+  script: `media/demo/recipe/record.ts`,
+  title: `Issuemill`,
+  /** What the video shows, in a founder's words (spy4x/ringmaster#653). */
+  claim: `Work done, checked and merged while you're away`,
+  /** The repository is private, so the end card names where the panel and its website live. */
+  end: `antonshubin.com`,
+}
 
 /**
  * The run the video follows, on shop: first in the showcase's priorities and today's focus,
@@ -91,189 +91,22 @@ const DIGEST = {
   ),
 }
 
-/** How long a page may take to answer on camera; the rest of the wait plays faster. */
-const ANSWER_S = 0.5
-
-const pause = (ms: number) => sleep(ms)
-
-/** Runs a command and returns its standard output; throws with its error output when it fails. */
-async function run(cmd: string[]): Promise<string> {
-  const result = await new Deno.Command(cmd[0], {
-    args: cmd.slice(1),
-    stdout: `piped`,
-    stderr: `piped`,
-  }).output()
-  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).trim()
-  if (!result.success) {
-    throw new Error(`${cmd.join(` `)} failed: ${text(result.stderr).slice(-2000)}`)
-  }
-  return text(result.stdout)
-}
-
-/** The decision dock's announcer, the first child of the dock's outermost element. */
-const DOCK_ANNOUNCE = `[data-e2e=decision-dock-announce]`
-
-/** Opens `url` and waits for `ready`, loading again when a cold dev server stalls. */
-async function open(page: Page, url: string, ready: string): Promise<void> {
-  for (let attempt = 1;; attempt++) {
-    try {
-      await page.goto(url, { timeout: 120_000 })
-      await page.locator(ready).first().waitFor({ timeout: 120_000 })
-      await page.waitForLoadState(`networkidle`, { timeout: 30_000 }).catch(() => {})
-      await page.evaluate(() => document.fonts.ready)
-      // The route announcer focuses the heading, whose focus ring would draw a box on camera.
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      // The collapsed "Needs your answer" dock sits where the captions go: hide it on camera.
-      const dock = page.locator(DOCK_ANNOUNCE)
-      await dock.waitFor({ state: `attached`, timeout: 10_000 }).catch(() => {})
-      await page.evaluate((selector) => {
-        const root = document.querySelector(selector)?.parentElement
-        root?.style.setProperty(`display`, `none`)
-      }, DOCK_ANNOUNCE)
-      return
-    } catch (error) {
-      if (attempt === 3) throw error
-    }
-  }
-}
-
-/** Scrolls the page at once so `target`'s top sits `gap` px below the viewport's top. */
-async function jumpTo(target: Locator, gap: number): Promise<void> {
-  await target.evaluate(
-    (el, gap) =>
-      scrollTo({ top: el.getBoundingClientRect().top + scrollY - gap, behavior: `instant` }),
-    gap,
-  )
-}
-
-/** Glides the pointer to `target`, `dx` px right of its left edge, as a person points at it. */
-async function pointAt(page: Page, pointer: Point, target: Locator, dx = 40): Promise<void> {
-  const box = await target.boundingBox()
-  if (!box) throw new Error(`the pointer's target has no box`)
-  await moveLike(page, pointer, {
-    x: Math.round(box.x + Math.min(dx, box.width - 8)),
-    y: Math.round(box.y + box.height / 2),
-  })
-}
-
-/**
- * Glides the pointer just outside `target`, to its left or right and level with its middle, so it
- * shows what a caption names without covering the words.
- */
-async function pointBeside(
-  page: Page,
-  pointer: Point,
-  target: Locator,
-  side: `left` | `right`,
-): Promise<void> {
-  const box = await target.boundingBox()
-  if (!box) throw new Error(`the pointer's target has no box`)
-  await moveLike(page, pointer, {
-    x: Math.round(side === `left` ? box.x - 28 : box.x + box.width + 16),
-    y: Math.round(box.y + box.height / 2),
-  })
-}
-
-/** A signed-in recording page: the page size, the dark theme, the drawn pointer. */
-async function recordingPage(
-  browser: Browser,
-  app: string,
-  userAgent: string,
-  start: Point,
-): Promise<Page> {
-  const signing = await browser.newContext({ baseURL: app, userAgent, colorScheme: `dark` })
-  const signInPage = await signing.newPage()
-  // A cold dev server compiles the app on this first load: minutes on a busy machine.
-  signInPage.setDefaultTimeout(300_000)
-  await signInOperator(signInPage)
-  await configureShowcase(signInPage, app)
-  const storageState = await signing.storageState()
-  await signing.close()
-
-  const context = await browser.newContext({
-    baseURL: app,
-    viewport: PAGE_VIEWPORT,
-    deviceScaleFactor: FRAME.width / PAGE_VIEWPORT.width,
-    colorScheme: `dark`,
-    reducedMotion: `reduce`,
-    locale: `en-GB`,
-    timezoneId: TIME_ZONE,
-    userAgent,
-    storageState,
-  })
-  // The click mark keeps its 64 px on the finished video at this page scale.
-  await context.addInitScript(
-    `window.__demoPointerOptions = ${JSON.stringify({ ...start, mark: 48 })}`,
-  )
-  await context.addInitScript({ path: `${RECIPE}pointer.js` })
-  await context.addInitScript({ path: `${RECIPE}keys.js` })
-  // The decision dock starts collapsed, so it covers nothing a caption talks about.
-  await context.addInitScript(() => localStorage.setItem(`ringmaster:decision-dock`, `closed`))
-  return await context.newPage()
-}
-
 /** What the flow changes on the stack while it records. */
 interface Stage {
   /** The id of the {@link STORY} run. */
   story: string
   /** Puts the morning digest in place of the last one and returns its id. */
   digest: () => Promise<string>
-  post: (path: string, data: unknown) => Promise<void>
-}
-
-/** Records the take into {@link TAKE}, on the stack at `E2E_APP_URL`. */
-async function recordTake(): Promise<void> {
-  const app = Deno.env.get(`E2E_APP_URL`)
-  if (!app) throw new Error(`--take runs inside deno task e2e:local, which sets E2E_APP_URL`)
-  await Deno.remove(TAKE, { recursive: true }).catch(() => {})
-  await Deno.mkdir(`${TAKE}/frames`, { recursive: true })
-  const api = await request.newContext({ baseURL: app })
-  const browser = await chromium.launch()
-  try {
-    await cleanupShowcase(api, app)
-    try {
-      const ids = await stageShowcase(api, app)
-      const post = async (path: string, data: unknown) =>
-        await expectOk(path, await api.post(`${app}/api/test/${path}`, { data }))
-      const stage = await stageStory(api, app, ids, post)
-      const agent = await browser.newPage()
-      const userAgent = (await agent.evaluate(() => navigator.userAgent)).replace(`Headless`, ``)
-      await agent.close()
-      const start = { x: 700, y: 300 }
-      const page = await recordingPage(browser, app, userAgent, start)
-      const take = new Take(`${TAKE}/frames`)
-      await recordFlow(take, page, start, stage)
-      await writeTake(take)
-      await Deno.writeTextFile(`${OUT}/captions.vtt`, take.vtt(CARD_SECONDS.title))
-      console.log(`take: ${take.seconds().toFixed(1)} s in ${take.shots.length} shots`)
-    } finally {
-      await cleanupShowcase(api, app)
-    }
-  } finally {
-    await browser.close()
-    await api.dispose()
-  }
+  post: Post
 }
 
 /**
  * Off camera: ends the showcase's other running runs, so Now shows one run at work, adds the
  * {@link STORY} run, and puts the morning digest with its merge in place of the showcase's.
  */
-async function stageStory(
-  api: Awaited<ReturnType<typeof request.newContext>>,
-  app: string,
-  ids: Map<string, string>,
-  post: Stage[`post`],
-): Promise<Stage> {
-  await ageFailedRun()
-  for (const [issue, pr] of [[RUNNING_ISSUE, 165], [`spy4x/seed#421`, 422]] as const) {
-    const repository = issue.split(`#`)[0]
-    await post(`engine-run/finish`, {
-      id: ids.get(issue),
-      status: `done`,
-      prs: [`https://github.com/${repository}/pull/${pr}`],
-    })
-  }
+async function stageStory(staging: Staging): Promise<Stage> {
+  const { api, app, post } = staging
+  await quietShowcase(staging)
   const response = await api.post(`${app}/api/test/engine-run`, { data: STORY })
   await expectOk(`engine-run`, response)
   const story = (await response.json() as { id: string }).id
@@ -292,41 +125,6 @@ async function stageStory(
   return { story, digest, post }
 }
 
-/** The showcase's failed run, which the video does not follow. */
-const FAILED_ISSUE = `spy4x/preact-components#210`
-
-/**
- * Moves the showcase's failed run back a day, so Now's red "failed" alarm (shown for runs that
- * started in the last day) does not open a video about work going right. The development routes
- * cannot change an ended run, so this writes to the stack's own throwaway database.
- */
-async function ageFailedRun(): Promise<void> {
-  const env = (name: string) => {
-    const value = Deno.env.get(name)
-    if (!value) throw new Error(`${name} is missing: --take runs inside deno task e2e:local`)
-    return value
-  }
-  const sql = postgres({
-    host: env(`DB_HOST`),
-    port: Number(env(`DB_PORT`)),
-    user: env(`DB_USER`),
-    password: env(`DB_PASS`),
-    database: env(`DB_NAME`),
-    max: 1,
-  })
-  try {
-    const moved = await sql`
-      UPDATE engine_runs SET started_at = started_at - INTERVAL '1 day',
-        ended_at = ended_at - INTERVAL '1 day'
-      WHERE issue = ${FAILED_ISSUE} RETURNING id`
-    if (moved.length !== 1) {
-      throw new Error(`expected one run on ${FAILED_ISSUE}, moved ${moved.length}`)
-    }
-  } finally {
-    await sql.end()
-  }
-}
-
 const NOW_TODAY = `[data-e2e=now-today]`
 const NOW_ROW = `[data-e2e=now-running-row]`
 const PRIORITY_ROW = `[data-e2e=priorities-row]`
@@ -337,30 +135,8 @@ const DIGEST_TEXT = `[data-e2e=digest-text]`
 const GROUPS = `[data-e2e=limits-groups]`
 const GROUP_SPENT = `[data-e2e=limits-group-spent]`
 
-/**
- * Seconds each caption stays up beyond its reading time, so a first-time viewer has time to look
- * at what it names, and the video runs about a minute.
- */
-const LINGER_S = 1.3
-
-/** Starts caption `text` once the one before has been up its reading time plus {@link LINGER_S}. */
-async function say(take: Take, text: string): Promise<void> {
-  await take.readPrevious(LINGER_S)
-  await take.caption(text)
-}
-
-/** Waits until the page shows `text` in `selector`, in a shot that plays in {@link ANSWER_S}. */
-async function shows(take: Take, page: Page, selector: string, text: string): Promise<void> {
-  await take.within(ANSWER_S, () =>
-    page.waitForFunction(
-      ([selector, text]) => document.querySelector(selector)?.textContent?.includes(text),
-      [selector, text],
-      { timeout: 30_000 },
-    ))
-}
-
 /** The flow on camera: Now, Priorities, the run working, reviewed and merged, the digest, Limits. */
-async function recordFlow(take: Take, page: Page, start: Point, stage: Stage): Promise<void> {
+async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): Promise<void> {
   const runPath = `/runs/${stage.story}`
   // Off camera: open every screen once, so a cold dev server compiles nothing on camera.
   for (const [path, ready] of [[`/priorities`, PRIORITY_ROW], [runPath, ACTIVITY]]) {
@@ -434,7 +210,7 @@ async function recordFlow(take: Take, page: Page, start: Point, stage: Stage): P
     // The poster: the merged run, without the pointer.
     await jumpTo(page.locator(`main`).first(), 0)
     await page.evaluate(`__demoPointerVisible(false)`)
-    await page.screenshot({ path: `${TAKE}/poster.png` })
+    await page.screenshot({ path: poster })
     await page.evaluate(`__demoPointerVisible(true)`)
 
     // 5. The morning digest, made after the merge so its window holds it.
@@ -467,54 +243,4 @@ async function recordFlow(take: Take, page: Page, start: Point, stage: Stage): P
   }
 }
 
-/**
- * Writes the take as one lossless 1280×800, 30 fps video, `take.mkv`, from one frame per slot,
- * and drops the frames.
- */
-async function writeTake(take: Take): Promise<void> {
-  const seq = `${TAKE}/seq`
-  await Deno.mkdir(seq)
-  for (const [i, file] of take.sequence().entries()) {
-    await Deno.link(file, `${seq}/${String(i).padStart(6, `0`)}.jpg`)
-  }
-  await run([
-    ...[`ffmpeg`, `-y`, `-hide_banner`, `-loglevel`, `error`, `-threads`, `2`],
-    ...[`-framerate`, `30`, `-i`, `${seq}/%06d.jpg`],
-    ...[`-vf`, `scale=1280:800:flags=lanczos:out_range=tv`],
-    ...[`-c:v`, `libx264`, `-qp`, `0`, `-preset`, `veryfast`, `-pix_fmt`, `yuv444p`],
-    `${TAKE}/take.mkv`,
-  ])
-  await Deno.remove(seq, { recursive: true })
-  await Deno.remove(`${TAKE}/frames`, { recursive: true })
-}
-
-/** Records the take on a stack of its own: `e2e:local` runs this file again with `--take`. */
-async function recordOnStack(): Promise<void> {
-  const { code } = await new Deno.Command(`bash`, {
-    args: [`${ROOT}infra/scripts/e2e-local.sh`],
-    cwd: ROOT,
-    env: { E2E_COMMAND: `deno run -A media/demo/recipe/record.ts --take` },
-  }).spawn().status
-  if (code !== 0) throw new Error(`the recording on its own stack exited with ${code}`)
-}
-
-/** Encodes the last take into `media/demo/`, with ffmpeg on two threads for a shared machine. */
-async function encode(): Promise<void> {
-  await encodeDemo({
-    take: `${TAKE}/take.mkv`,
-    out: OUT,
-    title: TITLE,
-    claim: CLAIM,
-    end: END,
-    poster: `${TAKE}/poster.png`,
-    threads: 2,
-  })
-}
-
-if (import.meta.main) {
-  if (Deno.args.includes(`--take`)) await recordTake()
-  else {
-    if (!Deno.args.includes(`--encode`)) await recordOnStack()
-    await encode()
-  }
-}
+if (import.meta.main) await makeVideo(VIDEO, stageStory, recordFlow)

@@ -819,6 +819,23 @@ export default {
   "Hiw.developers": "Detalhes técnicos para o seu desenvolvedor",
   "Hiw.compare": "Compare com outras formas de ter código escrito",
   "Hiw.allSteps": "Todos os passos de como o {site} funciona",
+  "Hiw.videoTitle": "O ciclo em quatro passos, no painel de verdade",
+  "Hiw.video1": "Um cartão de título: “{site}. Como funciona: o ciclo em quatro passos.”",
+  "Hiw.video2":
+    "Passo 1, escolhida: uma issue é uma tarefa escrita no GitHub. “Priorities” lista seus projetos na ordem em que você quer vê-los prontos. O projeto shop vem primeiro e é o foco de hoje, então a issue dele “Alert when a category nears its budget” é a próxima.",
+  "Hiw.video3":
+    "Passo 2, trabalhada: “Now” mostra a execução, um agente de IA em uma issue. A página dela diz o que o agente está fazendo, e a linha muda enquanto ele trabalha.",
+  "Hiw.video4":
+    "Uma pergunta: a execução para e espera em “Precisa de você”, na tela “Now”: alertar em 80% ou em 90% do orçamento de uma categoria? É a única hora em que você entra.",
+  "Hiw.video5":
+    "A página da execução mostra a pergunta com cada opção. Você escolhe “At 80%”, e sua resposta faz a execução seguir.",
+  "Hiw.video6":
+    "Passo 3, revisada: a execução abre a mudança para revisão, e um segundo agente a aprova sem nada para corrigir.",
+  "Hiw.video7":
+    "Passo 4, mesclada: as verificações automáticas passam, e a mudança é mesclada sozinha.",
+  "Hiw.video8":
+    "Na manhã seguinte, o resumo lista o que foi mesclado durante a noite. Os quatro passos rodaram sozinhos; você respondeu uma pergunta.",
+  "Hiw.video9": "Um cartão final: “antonshubin.com”.",
   "HiwMissing.title": "Esse passo não existe",
   "HiwMissing.description": "Não há nenhuma página sobre esse passo neste endereço.",
   "HiwMissing.action": "Ver todos os passos",

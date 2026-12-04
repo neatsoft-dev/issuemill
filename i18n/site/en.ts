@@ -790,6 +790,22 @@ export default {
   "Hiw.developers": "Technical details for your developer",
   "Hiw.compare": "Compare it with other ways to get code written",
   "Hiw.allSteps": "Every step of how {site} works",
+  "Hiw.videoTitle": "The loop in four steps, in the real panel",
+  "Hiw.video1": "A title card: “{site}. How it works: the loop in four steps.”",
+  "Hiw.video2":
+    "Step 1, picked: an issue is a task written down on GitHub. Priorities lists your projects in the order you want them done. The shop project is first and today's focus, so its issue “Alert when a category nears its budget” goes next.",
+  "Hiw.video3":
+    "Step 2, worked: Now lists the run, one AI agent on one issue. Its page says what the agent is doing, and the line changes as it works.",
+  "Hiw.video4":
+    "A question: the run stops and waits under “Needs you” on Now: alert at 80% or at 90% of a category's budget? This is the only time you step in.",
+  "Hiw.video5":
+    "The run's page shows the question with each option. You pick “At 80%”, and your answer sends the run on.",
+  "Hiw.video6":
+    "Step 3, reviewed: the run opens the change for review, and a second agent passes it with nothing left to fix.",
+  "Hiw.video7": "Step 4, merged: the automatic checks pass, and the change merges by itself.",
+  "Hiw.video8":
+    "Next morning, the digest lists what merged overnight. The four steps ran on their own; you answered one question.",
+  "Hiw.video9": "An end card: “antonshubin.com”.",
   "HiwMissing.title": "No such step",
   "HiwMissing.description": "There is no page about this step at this address.",
   "HiwMissing.action": "See every step",

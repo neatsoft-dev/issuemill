@@ -12,6 +12,7 @@ import { DemoVideo, type DemoVideoPoster, type DemoVideoSource } from "@spy4x/pr
 import { useFormat } from "@spy4x/preact-ui/format"
 import { OnThisPage } from "@spy4x/preact-ui/on-this-page"
 import { TldrBox } from "@spy4x/preact-ui/tldr-box"
+import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import { breadcrumbListJsonLd } from "@spy4x/platform/universal/seo"
 import { contactPath, type ContactService } from "../contact-path.ts"
 import { localePath } from "../languages.ts"
@@ -210,15 +211,17 @@ function PageVideo({ video, from }: { video: InnerVideo; from: string }): JSX.El
   const { t } = useSite()
   return (
     <figure class="flex flex-col gap-3" data-e2e="inner-video">
-      <DemoVideo
-        poster={video.poster}
-        sources={video.sources}
-        title={video.title}
-        data-umami-event="video"
-        data-umami-event-from={from}
-      />
+      <WindowFrame variant="plain">
+        <DemoVideo
+          poster={video.poster}
+          sources={video.sources}
+          title={video.title}
+          data-umami-event="video"
+          data-umami-event-from={from}
+        />
+      </WindowFrame>
       <details class="text-sm">
-        <summary class="cursor-pointer py-2 font-medium">{t.t(`InnerPage.transcript`)}</summary>
+        <summary class="cursor-pointer py-3 font-medium">{t.t(`InnerPage.transcript`)}</summary>
         <ol class="flex list-decimal flex-col gap-1 ps-6 text-muted">
           {video.transcript.map((line) => <li key={line}>{line}</li>)}
         </ol>
@@ -281,6 +284,20 @@ export interface InnerPageGraph {
   kind?: InnerPageKind
   /** Nodes only this page has, such as a glossary's `DefinedTermSet` or a service's `Service`. */
   extra?: readonly unknown[]
+  /** The page's video, described as a `VideoObject` with the page's description. */
+  video?: InnerVideoGraph
+}
+
+/** A page's video for its structured data: paths from the site's root, text in its language. */
+export interface InnerVideoGraph {
+  name: string
+  poster: string
+  mp4: string
+  uploadDate: string
+  seconds: number
+  width: number
+  height: number
+  transcript: readonly string[]
 }
 
 /**
@@ -314,5 +331,25 @@ export function innerPageJsonLd(page: InnerPageGraph): unknown[] {
       ),
     ]),
     ...(page.extra ?? []),
+    ...(page.video ? [videoObject(page, url, page.video)] : []),
   ]
+}
+
+/** The page's video as a `VideoObject`, about the software, described by the page. */
+function videoObject(page: InnerPageGraph, url: string, video: InnerVideoGraph): unknown {
+  return {
+    "@type": `VideoObject`,
+    "@id": `${url}#video`,
+    name: video.name,
+    description: page.description,
+    inLanguage: page.language,
+    thumbnailUrl: `${page.origin}${video.poster}`,
+    contentUrl: `${page.origin}${video.mp4}`,
+    uploadDate: video.uploadDate,
+    duration: `PT${video.seconds}S`,
+    width: video.width,
+    height: video.height,
+    transcript: video.transcript.join(` `),
+    about: { "@id": softwareId(page.origin) },
+  }
 }

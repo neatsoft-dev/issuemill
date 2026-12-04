@@ -1,7 +1,7 @@
 /**
  * The staged operator, projects and lead runs that the website's pictures show: the screenshots
- * (`apps/mpa/screenshots/capture.ts`), the loops (`apps/mpa/screenshots/loops.ts`) and the demo
- * video (`media/demo/recipe/record.ts`). They run on a stack of their own (`deno task e2e:local`
+ * (`apps/mpa/screenshots/capture.ts`), the loops (`apps/mpa/screenshots/loops.ts`) and the screen
+ * demos (`media/demo/recipe/stage.ts`). They run on a stack of their own (`deno task e2e:local`
  * with `E2E_COMMAND`), never against real data.
  *
  * One operator, `operator@example.com`, signs up through the real sign-up path with a password
@@ -57,7 +57,7 @@ export interface ShowcaseAsk {
   minutesAgo: number
 }
 
-/** The run still going, whose activity line the demo video changes. */
+/** The showcase's run on ringmaster, still going. */
 export const RUNNING_ISSUE = `acme/ringmaster#164`
 /** The finished run with a report, the reviewer's verdict and a merged pull request. */
 export const REPORTED_ISSUE = `acme/shop#88`

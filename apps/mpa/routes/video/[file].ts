@@ -2,6 +2,7 @@ import { HttpError } from "@spy4x/preact-server"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { serveFile } from "@spy4x/server/static"
 import { fromFileUrl } from "@std/path"
+import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO } from "../../demo-video.ts"
 import { FEATURE_LOOPS } from "../../feature-loops.ts"
 import { define } from "../../utils.ts"
 
@@ -18,18 +19,24 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
 }
 
 /**
- * `media/demo/` at the repository root: Issuemill's demo video, which the home page plays, and
- * its poster (`demo-video.ts`). Their one copy stays there (`.dockerignore` lets in only these
- * three files).
+ * A folder of screen demos at the repository root (`demo-video.ts`): `media/demo/` holds the home
+ * page's video and its poster, `media/how-it-works/` the `/how-it-works` page's. Their one copy
+ * stays there (`.dockerignore` lets in only the files listed in {@link VIDEO_FILES}).
  */
-const DEMO = await folder([`../../../../media/demo/`, `../../../../../media/demo/`], `media/demo/`)
+const media = (name: string) =>
+  folder([`../../../../media/${name}/`, `../../../../../media/${name}/`], `media/${name}/`)
+const DEMO = await media(`demo`)
+const HOW_IT_WORKS = await media(`how-it-works`)
 
 /** `media/video/` in this app: the feature loops and their posters (`feature-loops.ts`). */
 const LOOPS = await folder([`../../media/video/`, `../../../media/video/`], `media/video/`)
 
 /** The files this route serves, by name, and their folder; any other name is a 404. */
 export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries([
-  ...[`demo.webm`, `demo.mp4`, `poster.webp`].map((name) => [name, DEMO]),
+  ...([[DEMO_VIDEO, DEMO], [HOW_IT_WORKS_VIDEO, HOW_IT_WORKS]] as const).flatMap(([video, dir]) =>
+    [video.webm, video.mp4, video.poster, ...(`posterSmall` in video ? [video.posterSmall] : [])]
+      .map((path) => [path.slice(`/video/`.length), dir])
+  ),
   ...FEATURE_LOOPS.flatMap((loop) =>
     [loop.webm, loop.mp4, loop.poster].map((path) => [path.slice(`/video/`.length), LOOPS])
   ),
@@ -42,7 +49,7 @@ export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries([
 const CACHE_CONTROL = `public, max-age=604800, must-revalidate`
 
 /**
- * The website's videos and the demo's poster. The server's static files (`@spy4x/preact-server`) ignore `Range`, and
+ * The website's videos and their posters. The server's static files (`@spy4x/preact-server`) ignore `Range`, and
  * Safari plays a video only from a server that answers byte ranges with 206; `serveFile` does, with
  * `ETag` and `If-None-Match`.
  */

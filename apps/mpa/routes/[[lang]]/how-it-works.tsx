@@ -3,6 +3,8 @@ import { IconArrowRight } from "@spy4x/preact-icons"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { termLinks } from "../../components/term-links.tsx"
+import { HOW_IT_WORKS_VIDEO } from "../../demo-video.ts"
+import { innerVideo, videoGraph } from "../../page-video.ts"
 import {
   HOW_IT_WORKS_PATH,
   HOW_IT_WORKS_STEPS,
@@ -45,6 +47,7 @@ export default define.page(function HowItWorks({ state }) {
       ...howItWorksHead(t),
       updated: HOW_IT_WORKS_UPDATED,
       trail: [{ name: t.t(`Hiw.crumb`) }],
+      video: videoGraph(HOW_IT_WORKS_VIDEO, t.t(`Hiw.h1`, values), t),
     }),
   }
   return (
@@ -55,6 +58,7 @@ export default define.page(function HowItWorks({ state }) {
         lead={rich(`Hiw.lead`, terms, values)}
         updated={HOW_IT_WORKS_UPDATED}
         from="how-it-works"
+        video={innerVideo(HOW_IT_WORKS_VIDEO, t)}
         inShort={[
           t.t(`Hiw.short1`),
           t.t(`Hiw.short2`),

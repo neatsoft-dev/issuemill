@@ -1,11 +1,16 @@
 import { expect } from "@std/expect"
 import { createFormatters } from "@spy4x/time/format"
 import { describe, it } from "@std/testing/bdd"
+import { h } from "preact"
+import { renderToString } from "preact-render-to-string"
+import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import HowItWorks, { DEVELOPERS_PATH } from "./routes/[[lang]]/how-it-works.tsx"
 import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
 import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_STEPS, topicPath, TOPICS } from "./how-it-works-data.ts"
 import { glossaryPath } from "./glossary.ts"
 import { SITE_PAGES } from "./pages.ts"
+import { HOW_IT_WORKS_VIDEO } from "./demo-video.ts"
+import { innerVideo } from "./page-video.ts"
 import { SITE_NAME } from "./brand.ts"
 import { websiteNumbers } from "./numbers.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
@@ -58,6 +63,61 @@ describe(`How it works`, () => {
     expect(found).toContain(`WebPage`)
     expect(found).toContain(`BreadcrumbList`)
     expect(found).not.toContain(`FAQPage`)
+  })
+
+  for (const language of SITE_LANGUAGES) {
+    it(`draws its video with the poster, both files and the transcript in ${language}`, async () => {
+      const t = siteTranslator(language)
+      const body = main((await get(localePath(language, HOW_IT_WORKS_PATH))).html)
+      const figure = body.slice(body.indexOf(`data-e2e="inner-video"`))
+      expect(figure).toContain(`src="${HOW_IT_WORKS_VIDEO.poster}`)
+      // The server draws a link to the first file only; the player loads both once it plays.
+      expect(figure).toContain(`href="${HOW_IT_WORKS_VIDEO.webm}"`)
+      expect(innerVideo(HOW_IT_WORKS_VIDEO, t).sources.map(({ src }) => src)).toEqual([
+        HOW_IT_WORKS_VIDEO.webm,
+        HOW_IT_WORKS_VIDEO.mp4,
+      ])
+      for (const key of HOW_IT_WORKS_VIDEO.transcript) {
+        expect(unescape(figure)).toContain(t.t(key, { site: SITE_NAME }))
+      }
+    })
+  }
+
+  it(`draws its video in the plain window frame, as the home page does`, async () => {
+    // The frame's own markup around a marker: what comes before the marker opens the frame.
+    const [frameOpens] = renderToString(h(WindowFrame, { variant: `plain` }, h(`i`, null))).split(
+      `<i></i>`,
+    )
+    const body = main((await get(HOW_IT_WORKS_PATH)).html)
+    const figure = body.slice(body.indexOf(`data-e2e="inner-video"`))
+    expect(figure).toContain(`${frameOpens}<a`)
+  })
+
+  it(`offers the 640 px poster to narrow screens`, async () => {
+    const body = main((await get(HOW_IT_WORKS_PATH)).html)
+    const figure = body.slice(body.indexOf(`data-e2e="inner-video"`))
+    // Each file may carry the build's `?__v=` stamp.
+    const srcset = figure.match(/srcset="([^"]+)"/)?.[1].replace(/\?__v=[^ ]+/g, ``)
+    expect(srcset).toBe(
+      `${HOW_IT_WORKS_VIDEO.posterSmall} 640w, ${HOW_IT_WORKS_VIDEO.poster} 1280w`,
+    )
+  })
+
+  it(`describes its video as a VideoObject in the page's language, with its files and length`, async () => {
+    const t = siteTranslator(`es`)
+    const graph = jsonLdGraph((await get(localePath(`es`, HOW_IT_WORKS_PATH))).html)
+    const video = graph.find((node) => node[`@type`] === `VideoObject`)
+    expect(video).toMatchObject({
+      name: t.t(`Hiw.h1`, { site: SITE_NAME }),
+      description: t.t(`Hiw.description`),
+      inLanguage: `es`,
+      thumbnailUrl: expect.stringMatching(new RegExp(`${HOW_IT_WORKS_VIDEO.poster}$`)),
+      contentUrl: expect.stringMatching(new RegExp(`${HOW_IT_WORKS_VIDEO.mp4}$`)),
+      uploadDate: HOW_IT_WORKS_VIDEO.uploadDate,
+      duration: `PT${HOW_IT_WORKS_VIDEO.seconds}S`,
+      transcript: HOW_IT_WORKS_VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME }))
+        .join(` `),
+    })
   })
 
   it(`is listed among the site's pages with each of its topics`, () => {
