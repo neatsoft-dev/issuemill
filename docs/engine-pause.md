@@ -81,10 +81,14 @@ line). A pass with a live project then stops with `paused: <reason>` as its deci
 What this pause still does: merge on green keeps merging gate-passed PRs whose checks are green,
 and drops `[WIP]` from their titles first, because a merge spends no budget. Everything that starts
 work waits until you resume: lead runs, pipeline restarts, merges of main into a branch and the
-red-main step
-([engine-queue.md](engine-queue.md#merge-on-green)). The engine tells its own pause from yours by
-the reason text (`isFailurePause` in `libs/server/engine-runs/failure-pause.ts`). Any pause you set
-stops merges too.
+red-main step ([engine-queue.md](engine-queue.md#merge-on-green)). The engine tells its own pause
+from yours by the reason text (`isFailurePause` in `libs/server/engine-runs/failure-pause.ts`). Any
+pause you set stops merges too.
+
+Any pause, yours or the engine's own, also holds releases: no bump PR opens and no release tag is
+pushed, because a published version cannot be taken back. Each pass logs
+`dispatcher: release steps wait: the engine is paused: <reason>`
+([engine-queue.md](engine-queue.md#the-releases-bump-pr)).
 
 ## Who reads it
 

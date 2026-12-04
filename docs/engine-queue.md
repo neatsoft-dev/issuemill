@@ -881,14 +881,15 @@ not do, because each step there starts a run after the merge.
 Each pass of the dispatcher, after the merges and outside the tick's transaction, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
-start guard ([when a pass runs](#when-a-pass-runs)): while the old engine may run or a fresh
-deploy marker is there, both wait, with one line `dispatcher: release steps wait: <why>`, and
-touch no row. Of the `queued` rows whose issue's project is live, the oldest of each
-repository opens, by `created_at` and then `id`, unless a release of that repository is in
-`bump-pr`, `checks`, `tag-build` or `publish`; repositories go one after another, in name order.
-A `failed` row of the repository holds it too, until it is resolved ([a stopped
-release](#a-stopped-release)). Each part is saved as soon as it is done, every save only while the
-row is still `queued`, so a rerun never repeats it:
+pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While any pause holds,
+the owner's or the engine's own ([engine-pause.md](engine-pause.md#the-engine-pauses-itself)),
+or the old engine may run, or a fresh deploy marker is there, both wait, with one line
+`dispatcher: release steps wait: <why>`, and touch no row. Of the `queued` rows whose issue's
+project is live, the oldest of each repository opens, by `created_at` and then `id`, unless a
+release of that repository is in `bump-pr`, `checks`, `tag-build` or `publish`; repositories go
+one after another, in name order. A `failed` row of the repository holds it too, until it is
+resolved ([a stopped release](#a-stopped-release)). Each part is saved as soon as it is done,
+every save only while the row is still `queued`, so a rerun never repeats it:
 
 | The row                                              | What the pass does                                                                        |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -996,9 +997,9 @@ ends fails after 3 hours, and a version JSR never shows after 30 minutes.
 ### A stopped release
 
 A `failed` row holds its repository's next release until it is resolved. Each pass of the
-dispatcher, first among the release steps and behind the same start guard, reads the `failed` rows
-of live projects, oldest first, and resolves one (`stage = 'resolved'`, guarded by `stage =
-'failed'`) with the line `the failed release of <repo> no longer holds it: <why>`:
+dispatcher, first among the release steps and behind the same pause and start guard, reads the
+`failed` rows of live projects, oldest first, and resolves one (`stage = 'resolved'`, guarded by
+`stage = 'failed'`) with the line `the failed release of <repo> no longer holds it: <why>`:
 
 | The failed row                                              | What the pass does                                              |
 | ----------------------------------------------------------- | --------------------------------------------------------------- |

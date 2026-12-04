@@ -46,6 +46,7 @@ import {
 } from "@server/engine-queue/usage-reader.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { readEvents } from "@server/engine-runs/stream.ts"
@@ -412,7 +413,9 @@ async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<s
   const log: string[] = []
   await freshUsage(sql, at)
   await startingPass(tickDeps(sql, at), { ...deps, now: () => at }, (text) => log.push(text))
-  expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+  // A paused pass logs why its release steps wait after the tick's line.
+  const rest = log.filter((line) => !line.startsWith(`dispatcher: release steps wait: `))
+  expect(rest.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
   return log
 }
 
@@ -2089,5 +2092,63 @@ Deno.test(`a pass runs no release step while a deploy runs and logs why`, async 
     )
     expect(calls).toBe(0)
     expect(log).toContain(`dispatcher: release steps wait: a deploy is running`)
+  })
+})
+
+/** Runs one pass with a live project and the given pause row; returns the bump calls and log. */
+async function passWithPause(
+  sql: postgres.Sql,
+  reason: string,
+  until: Date | null,
+): Promise<{ calls: number; log: string[] }> {
+  await livePursekin(sql)
+  await freshUsage(sql, NOW)
+  await sql`INSERT INTO engine_pause (reason, until) VALUES (${reason}, ${until})`
+  const { deps } = starter(sql, () => Promise.resolve())
+  const log: string[] = []
+  let calls = 0
+  const bumps = () => {
+    calls++
+    return Promise.resolve([])
+  }
+  await startingPass(
+    tickDeps(sql, NOW),
+    { ...deps, now: () => NOW },
+    (text) => log.push(text),
+    undefined,
+    undefined,
+    undefined,
+    null,
+    bumps,
+  )
+  return { calls, log }
+}
+
+Deno.test(`a pass runs no release step while the owner's pause holds and logs why`, async () => {
+  await withSchema(async (sql) => {
+    const { calls, log } = await passWithPause(sql, `owner away`, null)
+    expect(calls).toBe(0)
+    expect(log).toContain(`dispatcher: release steps wait: the engine is paused: owner away`)
+  })
+})
+
+Deno.test(`a pass runs no release step during the engine's failure pause`, async () => {
+  await withSchema(async (sql) => {
+    const reason = failurePauseReason(`run-7`)
+    const { calls, log } = await passWithPause(sql, reason, null)
+    expect(calls).toBe(0)
+    expect(log).toContain(`dispatcher: release steps wait: the engine is paused: ${reason}`)
+  })
+})
+
+Deno.test(`a pass runs the release steps once a pause's end has passed`, async () => {
+  await withSchema(async (sql) => {
+    const { calls, log } = await passWithPause(
+      sql,
+      `owner away`,
+      new Date(NOW.getTime() - 60_000),
+    )
+    expect(calls).toBe(1)
+    expect(log.some((line) => line.includes(`release steps wait`))).toBe(false)
   })
 })

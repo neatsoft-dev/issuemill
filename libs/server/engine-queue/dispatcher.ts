@@ -241,8 +241,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release that may
  * open one (`release-bump.ts`), outside the tick's transaction, since the checks, the bump and
  * their pushes take minutes; without it no release moves. Both release steps wait, with one logged
- * line, while the start guard refuses ({@link releaseWait}): the old engine may run or a deploy
- * rewrites the live code.
+ * line, while any pause is in force or the start guard refuses ({@link releaseWait}): the old
+ * engine may run or a deploy rewrites the live code.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -274,7 +274,7 @@ export async function startingPass(
     now: deps.now,
     log,
   })
-  const wait = await releaseWait(deps.sql, starter)
+  const wait = await releaseWait(deps.sql, starter, deps.now())
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
   else {
     const bumped = await bumps().catch((error) => [
@@ -287,15 +287,27 @@ export async function startingPass(
 }
 
 /**
- * Why the release steps wait this pass, or `null` when they may run: the start guard (`guard`,
- * `starter.ts`), read only with a live project, since only a live project's releases move, and
- * in shadow mode the old engine runs on purpose. An unreadable project list waits too.
+ * Why the release steps wait this pass, or `null` when they may run, read only with a live
+ * project, since only a live project's releases move, and in shadow mode the old engine runs on
+ * purpose: any pause in force at `now`, the owner's or the engine's own failure pause, since a
+ * release cannot be undone, then the start guard (`guard`, `starter.ts`). An unreadable project
+ * list or pause waits too.
  */
-async function releaseWait(sql: postgres.Sql, starter: StarterDeps): Promise<string | null> {
+async function releaseWait(
+  sql: postgres.Sql,
+  starter: StarterDeps,
+  now: Date,
+): Promise<string | null> {
   try {
     if ((await liveProjects(sql)).size === 0) return null
   } catch (error) {
     return `the live projects could not be read: ${error instanceof Error ? error.message : error}`
+  }
+  try {
+    const paused = await readOwnPause(sql, now)
+    if (paused) return `the engine is paused: ${paused}`
+  } catch (error) {
+    return `the pause could not be read: ${error instanceof Error ? error.message : error}`
   }
   return await guard({
     oldEngineState: () => starter.oldEngineState(),
