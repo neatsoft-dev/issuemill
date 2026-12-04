@@ -2101,7 +2101,7 @@ async function passWithPause(
   reason: string,
   until: Date | null,
 ): Promise<{ calls: number; log: string[] }> {
-  await livePursekin(sql)
+  await liveShop(sql)
   await freshUsage(sql, NOW)
   await sql`INSERT INTO engine_pause (reason, until) VALUES (${reason}, ${until})`
   const { deps } = starter(sql, () => Promise.resolve())
