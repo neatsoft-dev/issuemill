@@ -244,7 +244,7 @@
     },
     "engine:update": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -R -W --allow-run=git,gh,deno ./infra/scripts/engine-update.ts",
-      "description": "Deploys origin/main to the live instance once, when it is ahead of the deployed commit, green and the main checkout is clean (docs/homelab-engine-jobs.md)"
+      "description": "Deploys origin/main to the live instance once, when it is ahead of the deployed commit, green and its own clone is clean (docs/homelab-engine-jobs.md)"
     },
     "website:numbers": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=apps/mpa/numbers.json -W=apps/mpa/numbers.json ./infra/scripts/website-numbers.ts",

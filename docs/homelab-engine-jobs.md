@@ -295,19 +295,33 @@ asked meanwhile wait, and the next start answers them.
 ## The engine update
 
 A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
-merges changes how it runs within minutes. Each pass, `deno task engine:update`:
+merges changes how it runs within minutes.
 
-1. fetches `origin/main` into the main checkout, `ringmaster` in `ENGINE_CODE_ROOT` (read from
-   the installation's `infra/envs/.env`), and picks the
+The update works in a clone of its own, `~/.local/share/ringmaster-next/checkout`
+(`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/ringmaster`,
+where sessions and the owner work. No session or editor should open the clone. A file left in the
+main checkout, or a branch switch there, no longer stops a deploy, as it did for four days in
+[#866](https://github.com/spy4x/ringmaster/issues/866). The first pass makes the clone with
+`git clone` over SSH; a clone that fails fails the pass. Each pass copies the age key,
+`.age/key.txt`, from the main checkout (`ringmaster` in `ENGINE_CODE_ROOT`, read from the
+installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
+follows, and then runs `deno task env:decrypt` there, so `engine:push` finds the clone's env file
+before its first deploy; with no key there, the clone keeps the one it has. The `.age/` folder is gitignored, so the
+copy leaves the clone clean. The state file below does not depend on the checkout, so the first
+pass in a new clone does not redeploy the deployed commit.
+
+Each pass, `deno task engine:update`:
+
+1. fetches `origin/main` into the clone and picks the
    commit to deploy: `origin/main`'s, unless its checks are not green yet and an older commit
    between it and the deployed one is green. Then it picks the newest such green commit with no
    red commit between it and the deployed one; a red commit before any green one is the pick, so
    the pass deploys nothing past it. A commit older than the deployed one is never picked. When
    the deployed commit is not among main's newest 20 on GitHub, the pick is `origin/main`'s;
 2. deploys nothing when that commit is the one deployed already, or failed to deploy twice;
-3. deploys nothing when the checkout is not on `main`, has uncommitted or untracked changes, or
+3. deploys nothing when the clone is not on `main`, has uncommitted or untracked changes, or
    cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
-4. else fast-forwards the checkout, runs `deno task env:decrypt` and `deno task deploy`, which
+4. else fast-forwards the clone, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
 
 Lead runs live in their own units and survive the deploy, so a pass never waits for them. The unit
@@ -331,8 +345,8 @@ commit sends one urgent push, `ringmaster-next: deploy failed`, through `engine:
 ([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
 sooner, delete the state file.
 
-A checkout left off `main` (a detached head after `git checkout origin/main`, or another branch)
-goes back to `main` by itself when it is clean and `origin/main` contains its head: the pass runs
+A clone left off `main` (a detached head after `git checkout origin/main`, or another branch, put
+there by hand since no session should work in it) goes back to `main` by itself when it is clean and `origin/main` contains its head: the pass runs
 `git checkout --quiet main`, logs it as an `engine-update step`, and goes on in the same pass. One
 with local changes, or with a head `main` lacks, waits for a person, as below.
 
@@ -360,8 +374,8 @@ push that fails goes out on the next failure. Any pass that runs ends the streak
 file; deleting it by hand starts a new streak, which pushes again an hour on. A reported failure
 therefore shows the unit as succeeded; its JSON line still says `"success":false`.
 
-The deploy needs the age key in place and SSH to `spy4x@localhost` with a key and no agent, as the
-unit has none.
+The deploy needs the age key in the main checkout, and SSH with a key and no agent, as the unit has
+none, to GitHub for the clone and to `spy4x@localhost` for the deploy.
 
 Install or refresh it:
 

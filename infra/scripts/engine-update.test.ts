@@ -2,7 +2,8 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
+import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
 import {
   DEPLOY_MARKER_MAX_MS,
   type DeployMarker,
@@ -26,6 +27,7 @@ import {
   stoppedDeploys,
   UpdateAct,
   type UpdateDeps,
+  updateDeps,
   updatePass,
   updatePaths,
   type UpdateState,
@@ -151,16 +153,29 @@ const no = (code = 1, stderr = ``): RunCommandResult => ({
   stderr,
 })
 
+/** The update's own clone, and the main checkout's age key it copies, on the fake host. */
+const CLONE = `/h/clone`
+const MAIN_KEY = `/code/ringmaster/.age/key.txt`
+const CLONE_KEY = `${CLONE}/.age/key.txt`
+const CLONE_COMMAND = `git clone --quiet git@github.com:spy4x/ringmaster.git ${CLONE}`
+
+/** A disk on which the clone exists already. */
+const cloned = (files: Record<string, string> = {}) =>
+  memoryFileSystem({ [`${CLONE}/.git/HEAD`]: `ref: refs/heads/main\n`, ...files })
+
 /**
  * A host whose git, gh, deploy and push are fakes; `answers` overrides a command by its argv. Each
- * marker write or removal is recorded in `markers` with how many commands had run by then.
+ * marker write or removal is recorded in `markers` with how many commands had run by then; each
+ * command's own working folder, when it names one, in `cwds` by its argv.
  */
 function host(
   answers: Record<string, RunCommandResult> = {},
   commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [] }],
   state: UpdateState = { deployed: OLD, tried: OLD, failures: 0 },
+  fs: MemoryFileSystem = cloned(),
 ) {
   const ran: string[] = []
+  const cwds = new Map<string, string>()
   const written: UpdateState[] = []
   const markers: { op: `write` | `remove`; marker?: DeployMarker; after: number }[] = []
   const lines: string[] = []
@@ -172,9 +187,13 @@ function host(
   }
   let current = state
   const deps: UpdateDeps = {
-    run(argv) {
+    checkout: CLONE,
+    key: MAIN_KEY,
+    fs,
+    run(argv, _ms, cwd) {
       const key = argv.join(` `)
       ran.push(key)
+      if (cwd !== undefined) cwds.set(key, cwd)
       // A push's argv ends in its body, so a push is answered by its first three words.
       const command = argv.slice(0, 3).join(` `)
       return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
@@ -202,7 +221,7 @@ function host(
     log: (line) => lines.push(line),
     now: () => clock.now,
   }
-  return { deps, ran, written, clock, markers, lines }
+  return { deps, ran, cwds, written, clock, markers, lines, fs }
 }
 
 const DEPLOY_STEPS = [
@@ -797,13 +816,18 @@ Deno.test(`a state file written before the hold existed reads as is`, async () =
   expect(await readUpdateState(fs, `/s/bad-held.json`)).toEqual(NOTHING_DEPLOYED)
 })
 
-Deno.test(`the checkout defaults under the code root, the state and marker under HOME, unless named`, () => {
-  const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
+const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
+
+Deno.test(`the checkout is the update's own clone under HOME, not the main checkout in the code root`, () => {
   expect(updatePaths(env({ HOME: `/h`, ENGINE_CODE_ROOT: `/srv/code` }))).toEqual({
-    checkout: `/srv/code/ringmaster`,
+    checkout: `/h/.local/share/ringmaster-next/checkout`,
+    key: `/srv/code/ringmaster/.age/key.txt`,
     state: `/h/.local/state/ringmaster-next/engine-update.json`,
     marker: `/h/.local/state/ringmaster-next/deploying`,
   })
+})
+
+Deno.test(`ENGINE_UPDATE_CHECKOUT, ENGINE_UPDATE_STATE and ENGINE_UPDATE_MARKER name their paths`, () => {
   expect(
     updatePaths(env({
       HOME: `/h`,
@@ -811,9 +835,139 @@ Deno.test(`the checkout defaults under the code root, the state and marker under
       ENGINE_UPDATE_STATE: `/s.json`,
       ENGINE_UPDATE_MARKER: `/m`,
     })),
-  ).toEqual({ checkout: `/c`, state: `/s.json`, marker: `/m` })
-  expect(() => updatePaths(env({ HOME: `/h` }))).toThrow(`ENGINE_CODE_ROOT`)
-  expect(() => updatePaths(env({ ENGINE_CODE_ROOT: `/srv/code` }))).toThrow(`HOME`)
+  ).toEqual({ checkout: `/c`, key: null, state: `/s.json`, marker: `/m` })
+})
+
+Deno.test(`a pass with no HOME and no ENGINE_UPDATE_CHECKOUT has no checkout and says HOME is missing`, () => {
+  expect(() =>
+    updatePaths(env({
+      ENGINE_CODE_ROOT: `/srv/code`,
+      ENGINE_UPDATE_STATE: `/s.json`,
+      ENGINE_UPDATE_MARKER: `/m`,
+    }))
+  ).toThrow(`Missing environment variable: HOME`)
+})
+
+Deno.test(`a pass with no clone clones the repository once, from its parent folder, then gathers in the clone`, async () => {
+  const { deps, ran, cwds } = host({}, undefined, undefined, memoryFileSystem())
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(ran.filter((key) => key.startsWith(`git clone`))).toEqual([CLONE_COMMAND])
+  expect(ran[0]).toBe(CLONE_COMMAND)
+  expect(ran[1]).toBe(`git fetch --quiet origin main`)
+  // Every command but the clone runs in the clone, where `run` runs a command that names no folder.
+  expect([...cwds]).toEqual([[CLONE_COMMAND, `/h`]])
+})
+
+Deno.test(`a pass with its clone in place clones nothing`, async () => {
+  const { deps, ran } = host()
+  await updatePass(deps)
+  expect(ran.some((key) => key.startsWith(`git clone`))).toBe(false)
+})
+
+Deno.test(`a clone that fails fails the pass, records the error and deploys nothing`, async () => {
+  const { deps, ran, written, markers } = host(
+    { [CLONE_COMMAND]: no(128, `Permission denied (publickey).`) },
+    undefined,
+    undefined,
+    memoryFileSystem(),
+  )
+  expect(await updatePass(deps)).toEqual({
+    success: false,
+    error: `git clone failed: Permission denied (publickey).`,
+  })
+  expect(ran).toEqual([CLONE_COMMAND])
+  expect(markers).toEqual([])
+  expect(written.at(-1)?.held?.reason).toBe(SkipReason.Error)
+})
+
+Deno.test(`the main checkout's age key reaches the clone, mode 0600, when the clone lacks it or has another`, async () => {
+  for (const before of [null, `# rotated away\nAGE-SECRET-KEY-OLD\n`]) {
+    const fs = cloned({ [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n` })
+    if (before !== null) {
+      await fs.mkdirp(`${CLONE}/.age`)
+      await fs.writeText(CLONE_KEY, before, { mode: 0o644 })
+    }
+    const { deps, ran } = host({}, undefined, undefined, fs)
+    expect((await updatePass(deps)).success).toBe(true)
+    expect(fs.files.get(CLONE_KEY)).toBe(`AGE-SECRET-KEY-NEW\n`)
+    expect(fs.modes.get(CLONE_KEY)).toBe(0o600)
+    // The clone's env file, which engine:push reads, decrypted with it before anything else.
+    expect(ran[0]).toBe(`deno task env:decrypt`)
+  }
+})
+
+Deno.test(`an age key the clone has already is not written again and decrypts nothing early`, async () => {
+  const fs = cloned({ [MAIN_KEY]: `AGE-SECRET-KEY-SAME\n`, [CLONE_KEY]: `AGE-SECRET-KEY-SAME\n` })
+  const { deps, ran } = host({}, undefined, undefined, fs)
+  expect((await updatePass(deps)).success).toBe(true)
+  expect(fs.calls.filter(({ op }) => op !== `exists` && op !== `readText`)).toEqual([])
+  expect(ran[0]).toBe(`git fetch --quiet origin main`)
+})
+
+Deno.test(`a copied age key that does not decrypt fails the pass before it gathers`, async () => {
+  const fs = cloned({ [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n` })
+  const { deps, ran, markers } = host(
+    { "deno task env:decrypt": no(1, `no identity matched`) },
+    undefined,
+    undefined,
+    fs,
+  )
+  expect(await updatePass(deps)).toEqual({
+    success: false,
+    error: `deno task env:decrypt failed: no identity matched`,
+  })
+  expect(ran).toEqual([`deno task env:decrypt`])
+  expect(markers).toEqual([])
+})
+
+Deno.test(`a main checkout with no age key leaves the clone's key as it is and the pass goes on`, async () => {
+  const fs = cloned({ [CLONE_KEY]: `AGE-SECRET-KEY-KEPT\n` })
+  const { deps, ran } = host({}, undefined, undefined, fs)
+  expect((await updatePass(deps)).success).toBe(true)
+  expect(fs.files.get(CLONE_KEY)).toBe(`AGE-SECRET-KEY-KEPT\n`)
+  expect(ran).toContain(`deno task deploy`)
+})
+
+Deno.test(`every command of a pass runs in the update's own clone, never in the main checkout`, async () => {
+  const paths = {
+    checkout: CLONE,
+    key: MAIN_KEY,
+    state: `/h/state.json`,
+    marker: `/h/deploying`,
+  }
+  const fs = memoryFileSystem({
+    [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n`,
+    [paths.state]: JSON.stringify({ deployed: OLD, tried: OLD, failures: 0 }),
+  })
+  const seen: [string, string | undefined][] = []
+  const answers: Record<string, string> = {
+    "git rev-parse --verify --quiet origin/main^{commit}": `${NEW}\n`,
+    "git remote get-url origin": `git@github.com:spy4x/ringmaster.git\n`,
+    "git symbolic-ref --quiet --short HEAD": `main\n`,
+  }
+  const exec = (argv: readonly string[], options: RunCommandOptions = {}) => {
+    const key = argv.join(` `)
+    seen.push([key, options.cwd])
+    return Promise.resolve(ok(answers[key] ?? ``))
+  }
+  const deps: UpdateDeps = {
+    ...updateDeps(paths, exec, fs),
+    github: { mainCommits: () => Promise.resolve([{ oid: NEW, state: `SUCCESS`, contexts: [] }]) },
+  }
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(seen.map(([key]) => key)).toEqual([
+    CLONE_COMMAND,
+    `deno task env:decrypt`,
+    `git fetch --quiet origin main`,
+    `git rev-parse --verify --quiet origin/main^{commit}`,
+    `git remote get-url origin`,
+    `git symbolic-ref --quiet --short HEAD`,
+    `git status --porcelain`,
+    `git merge-base --is-ancestor HEAD ${NEW}`,
+    ...DEPLOY_STEPS,
+  ])
+  expect(seen.filter(([, cwd]) => cwd !== CLONE)).toEqual([[CLONE_COMMAND, `/h`]])
+  expect(fs.files.get(CLONE_KEY)).toBe(`AGE-SECRET-KEY-NEW\n`)
 })
 
 Deno.test(`the engine:update task may run git, gh and deno and no other program`, async () => {

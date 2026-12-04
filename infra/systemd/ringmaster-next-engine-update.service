@@ -1,6 +1,6 @@
 # One pass of the engine update (docs/homelab-engine-jobs.md, "The engine update"): when
-# origin/main of spy4x/ringmaster is ahead of the deployed commit, green and the main checkout
-# is clean, fast-forwards the checkout and runs `deno task deploy`, which reloads the units.
+# origin/main of spy4x/ringmaster is ahead of the deployed commit, green and the update's own clone
+# is clean, fast-forwards the clone and runs `deno task deploy`, which reloads the units.
 # Started by the timer of the same name. A oneshot unit never runs twice at once, so two deploys
 # never overlap.
 [Unit]
@@ -14,10 +14,13 @@ OnFailure=ringmaster-next-engine-update-failed.service
 Type=oneshot
 # deno, git, gh, and ssh and rsync for the deploy; gitleaks for engine:push.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
-# The main checkout is `ringmaster` in ENGINE_CODE_ROOT, from the installation's infra/envs/.env.
+# The update's own clone, which the pass makes on its first run; no session works in it. The age
+# key comes from the main checkout, `ringmaster` in ENGINE_CODE_ROOT of the installation's
+# infra/envs/.env.
+Environment=ENGINE_UPDATE_CHECKOUT=%h/.local/share/ringmaster-next/checkout
 Environment=ENGINE_UPDATE_STATE=%h/.local/state/ringmaster-next/engine-update.json
 # For the one push after two failed deploys: engine:push reads infra/envs/.env.prod of the
-# checkout, and the pass itself the installation's infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
+# clone, and the pass itself the installation's infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
 # gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
 # keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub

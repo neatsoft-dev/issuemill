@@ -23,7 +23,8 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | Env file           | `infra/envs/.env`, decrypted from `infra/envs/.env.prod.age`             |
 
 The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
-owner's password manager. Seed's own env files in `infra/envs/` stay encrypted with Seed's key.
+owner's password manager; the engine update copies it into its own clone when it changes
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). Seed's own env files in `infra/envs/` stay encrypted with Seed's key.
 
 ## How a person reaches it
 

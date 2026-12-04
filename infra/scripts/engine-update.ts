@@ -1,9 +1,10 @@
 /**
  * `deno task engine:update`: one pass of the engine update (docs/homelab-engine-jobs.md, "The
- * engine update"). It brings `origin/main` of this repository to the live instance: when main is
- * ahead of the commit the state file records as deployed, its checks are green and the main
- * checkout is clean, it fast-forwards the checkout, decrypts the env files and runs `deno task
- * deploy`, which reloads the units itself. While main's newest checks are not green, it deploys
+ * engine update"). It brings `origin/main` of this repository to the live instance from a clone of
+ * its own, which it makes on its first run and gives the main checkout's age key each pass
+ * ({@link prepareCheckout}): when main is ahead of the commit the state file records as deployed,
+ * its checks are green and the clone is clean, it fast-forwards the clone, decrypts the env files
+ * and runs `deno task deploy`, which reloads the units itself. While main's newest checks are not green, it deploys
  * the newest green commit between it and the deployed one instead ({@link pickTarget}). A clean
  * checkout left off main, whose head main contains, goes back to main first. Every decision is
  * {@link decide}'s, from facts the pass gathers; the rest only runs commands, each with a
@@ -15,6 +16,7 @@
  *
  * @module
  */
+import { dirname } from "@std/path"
 import { type } from "arktype"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
@@ -56,6 +58,7 @@ export const MAX_FAILURES = 2
 
 /** How long each command may take before it is killed. */
 const DEADLINE_MS = {
+  clone: 10 * 60_000,
   fetch: 2 * 60_000,
   git: 30_000,
   decrypt: 2 * 60_000,
@@ -304,8 +307,14 @@ export type PassResult = { success: true; output: string } | { success: false; e
 
 /** What one pass needs from the machine. */
 export interface UpdateDeps {
-  /** Runs `argv` in the main checkout and kills it after `ms`. */
-  run(argv: string[], ms: number): Promise<RunCommandResult>
+  /** The update's own clone of {@link REPO}, which no session works in ({@link updatePaths}). */
+  checkout: string
+  /** The main checkout's age key, copied into the clone; `null` when there is none to copy. */
+  key: string | null
+  /** Where the clone and the age keys are. */
+  fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `rename` | `remove` | `mkdirp`>
+  /** Runs `argv` in `cwd`, by default the clone, and kills it after `ms`. */
+  run(argv: string[], ms: number, cwd?: string): Promise<RunCommandResult>
   github: Pick<GitHub, `mainCommits`>
   readState(): Promise<UpdateState>
   writeState(state: UpdateState): Promise<void>
@@ -385,6 +394,51 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
   }
 }
 
+/** Where {@link prepareCheckout} clones {@link REPO} from, over SSH as the unit fetches. */
+const CLONE_URL = `git@github.com:${REPO}.git`
+
+/** Where `env:decrypt` (`@spy4x/server/env-age64`) reads the age key, inside a checkout. */
+const AGE_KEY = `.age/key.txt`
+
+/** Logs one step of a pass. */
+const logStep = (deps: UpdateDeps, step: string, success: boolean) =>
+  deps.log(JSON.stringify({ msg: `engine-update step`, step, success }))
+
+/**
+ * Makes the update's own clone when it has none, then copies the main checkout's age key into it
+ * when the two differ, so `env:decrypt` works there and a rotated key follows, and decrypts the
+ * env files with it. A missing main checkout or key leaves the clone's key as it is. The key is
+ * written to a new file, mode 0600, and renamed over the old one, so it never lies open; its
+ * content is never logged. Throws, naming the command, when the clone or the decrypt fails.
+ */
+async function prepareCheckout(deps: UpdateDeps): Promise<void> {
+  const { checkout, fs } = deps
+  if (!(await fs.exists(`${checkout}/.git`))) {
+    // The clone runs beside its folder, which does not exist yet.
+    const parent = dirname(checkout)
+    await fs.mkdirp(parent)
+    const argv = [`git`, `clone`, `--quiet`, CLONE_URL, checkout]
+    const result = await deps.run(argv, DEADLINE_MS.clone, parent)
+    logStep(deps, `git clone`, result.success)
+    if (!result.success) throw new Error(`git clone failed: ${said(result)}`)
+  }
+  const key = deps.key && await fs.readText(deps.key)
+  const target = `${checkout}/${AGE_KEY}`
+  if (!key || key === await fs.readText(target)) return
+  const temp = `${target}.new`
+  await fs.mkdirp(dirname(target), { mode: 0o700 })
+  // A file left by a pass that was killed would keep its bits: start from none.
+  await fs.remove(temp)
+  await fs.writeText(temp, key, { mode: 0o600 })
+  await fs.rename(temp, target)
+  logStep(deps, `copy the age key`, true)
+  // `engine:push` reads the clone's env file, which a new clone or a new key has not decrypted.
+  const argv = [`deno`, `task`, `env:decrypt`]
+  const result = await deps.run(argv, DEADLINE_MS.decrypt)
+  logStep(deps, argv.join(` `), result.success)
+  if (!result.success) throw new Error(`deno task env:decrypt failed: ${said(result)}`)
+}
+
 /** Fast-forwards to `commit`, decrypts and deploys; answers why it failed, or `null`. */
 async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> {
   const steps: [argv: string[], ms: number][] = [
@@ -395,7 +449,7 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> 
   for (const [argv, ms] of steps) {
     const result = await deps.run(argv, ms)
     const step = argv.slice(0, 3).join(` `)
-    deps.log(JSON.stringify({ msg: `engine-update step`, step, success: result.success }))
+    logStep(deps, step, result.success)
     if (!result.success) return `${step}: ${said(result)}`
   }
   return null
@@ -405,9 +459,7 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> 
 async function switchToMain(deps: UpdateDeps): Promise<void> {
   const argv = [`git`, `checkout`, `--quiet`, `main`]
   const result = await deps.run(argv, DEADLINE_MS.git)
-  deps.log(
-    JSON.stringify({ msg: `engine-update step`, step: argv.join(` `), success: result.success }),
-  )
+  logStep(deps, argv.join(` `), result.success)
   if (!result.success) throw new Error(`git checkout failed: ${said(result)}`)
 }
 
@@ -461,6 +513,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
   let state: UpdateState | null = null
   try {
     state = await deps.readState()
+    await prepareCheckout(deps)
     let action = decide(await gather(deps, state))
     if (action.act === UpdateAct.Switch) {
       await switchToMain(deps)
@@ -509,21 +562,56 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
   }
 }
 
+/** The files and folders one pass works with ({@link updatePaths}). */
+export interface UpdatePaths {
+  checkout: string
+  key: string | null
+  state: string
+  marker: string
+}
+
 /**
- * Where the main checkout (`ringmaster` in `ENGINE_CODE_ROOT`), the state file and the deploy
- * marker (under `HOME`) are, unless the environment names them. The dispatcher reads the marker only at its `HOME` default (`deployMarkerPath`), so
- * `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the live engine.
+ * Where the update's own clone, the state file and the deploy marker (all under `HOME`) are,
+ * unless the environment names them. The clone is never the main checkout (`ringmaster` in
+ * `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there stopped every deploy
+ * (#866). The main checkout is only where the age key comes from, `null` without
+ * `ENGINE_CODE_ROOT`. The dispatcher reads the marker only at its `HOME` default
+ * (`deployMarkerPath`), so `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the
+ * live engine.
  */
-export function updatePaths(env: EnvReader): { checkout: string; state: string; marker: string } {
+export function updatePaths(env: EnvReader): UpdatePaths {
   const home = env.get(`HOME`)
   const root = env.get(`ENGINE_CODE_ROOT`)
-  const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) || (root && `${root}/ringmaster`)
+  const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) ||
+    (home && `${home}/.local/share/ringmaster-next/checkout`)
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/.local/state/ringmaster-next/engine-update.json`)
   const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))
-  if (!checkout) throw new Error(`Missing environment variable: ENGINE_CODE_ROOT`)
-  if (!state || !marker) throw new Error(`Missing environment variable: HOME`)
-  return { checkout, state, marker }
+  if (!checkout || !state || !marker) throw new Error(`Missing environment variable: HOME`)
+  return { checkout, key: root ? `${root}/ringmaster/${AGE_KEY}` : null, state, marker }
+}
+
+/** What a pass needs from this host: `exec` runs each command, `fs` reads and writes files. */
+export function updateDeps(
+  paths: UpdatePaths,
+  exec: typeof runCommand = runCommand,
+  fs: FileSystemPort = runtimeFileSystem,
+): UpdateDeps {
+  return {
+    checkout: paths.checkout,
+    key: paths.key,
+    fs,
+    run: (argv, ms, cwd = paths.checkout) => exec(argv, { cwd, signal: AbortSignal.timeout(ms) }),
+    github: ghCli((argv, { signal }) => exec(argv, { cwd: paths.checkout, signal })),
+    readState: () => readUpdateState(fs, paths.state),
+    writeState: async (state) => {
+      await atomicWriteJson(fs, paths.state, state, { pid: processId() ?? 0, sequence: 0 })
+    },
+    writeMarker: (marker) => writeDeployMarker(fs, paths.marker, marker, processId() ?? 0),
+    removeMarker: () => removeDeployMarker(fs, paths.marker),
+    log: (line) => console.log(line),
+    now: Date.now,
+  }
 }
 
 /** The state file at `path`; a missing or unreadable one means nothing deployed yet. */
@@ -548,25 +636,7 @@ export function exitCode(result: PassResult): number {
 export async function main(env: EnvReader = processEnv): Promise<number> {
   let result: PassResult
   try {
-    const paths = updatePaths(env)
-    const run = (argv: string[], ms: number) =>
-      runCommand(argv, { cwd: paths.checkout, signal: AbortSignal.timeout(ms) })
-    result = await updatePass({
-      run,
-      github: ghCli((argv, { signal }) => runCommand(argv, { cwd: paths.checkout, signal })),
-      readState: () => readUpdateState(runtimeFileSystem, paths.state),
-      writeState: async (state) => {
-        await atomicWriteJson(runtimeFileSystem, paths.state, state, {
-          pid: processId() ?? 0,
-          sequence: 0,
-        })
-      },
-      writeMarker: (marker) =>
-        writeDeployMarker(runtimeFileSystem, paths.marker, marker, processId() ?? 0),
-      removeMarker: () => removeDeployMarker(runtimeFileSystem, paths.marker),
-      log: (line) => console.log(line),
-      now: Date.now,
-    })
+    result = await updatePass(updateDeps(updatePaths(env)))
   } catch (error) {
     result = { success: false, error: error instanceof Error ? error.message : String(error) }
   }
