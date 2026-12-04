@@ -1,5 +1,6 @@
 import type postgres from "postgres"
-import { accountOf, type AccountStats, projectOf } from "@domain/engine"
+import { accountOf, type AccountStats } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { stringList } from "./json.ts"
 
@@ -79,7 +80,7 @@ export function accountStats(
     names.map((name) => [name, { today: new Set<string>(), week: new Set<string>() }]),
   )
   for (const run of runs) {
-    const name = run.account ?? accountOf(accounts, projectOf(run.issue, run.cwd))
+    const name = run.account ?? accountOf(accounts, codeProject(run.issue, run.cwd))
     const row = name === null ? undefined : stats.get(name)
     if (name === null || row === undefined) continue
     const micros = Number(run.micros ?? 0)

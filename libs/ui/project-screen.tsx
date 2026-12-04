@@ -36,7 +36,6 @@ import {
   githubHref,
   issueUrl,
   projectLabel,
-  projectRepo,
 } from "@domain/engine"
 import {
   centsMicros,
@@ -179,7 +178,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
     )
   }
   const running = overview?.running ?? []
-  const repo = githubHref(`https://github.com/${projectRepo(project)}`)
+  const repo = overview?.repo ? githubHref(`https://github.com/${overview.repo}`) : null
   const menu = [
     online && running.length > 0
       ? (

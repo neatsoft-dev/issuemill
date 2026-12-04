@@ -10,10 +10,9 @@ Description=Issuemill (next): push that the engine update cannot run
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/apps/ringmaster-next
 # sh and its tools, deno, and gitleaks for engine:push.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network; these win.
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-ExecStart=-/bin/sh %h/apps/ringmaster-next/infra/scripts/engine-update-failed.sh failed
+ExecStart=-/bin/sh %Y/../scripts/engine-update-failed.sh failed
 TimeoutStartSec=2min

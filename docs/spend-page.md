@@ -22,7 +22,8 @@ From the top:
 
 1. **The month picker.** It changes only the sections below the figures. `[` and `]` step a month
    back and forward, `t` comes back to this month. A month is the engine's calendar month in
-   `Asia/Ho_Chi_Minh`, as every engine day is. Its name follows the app's locale, as the page's
+   `ENGINE_TIME_ZONE`, as every engine day is; the read answers the zone as `timeZone`, and until
+   it arrives the browser's zone stands in. Its name follows the app's locale, as the page's
    dates do.
 2. **The figures, as of now, whatever the month.** "Spent today", "$42 of $300": the lead's runs
    that started on today's engine day against the sum of the daily limits of the groups that own a

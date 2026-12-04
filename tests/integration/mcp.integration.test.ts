@@ -14,6 +14,7 @@ import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
+import "@server/engine-settings/testing.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { applyMigrations } from "./migrations.ts"
 
@@ -167,7 +168,7 @@ async function seedEngine(sql: postgres.Sql) {
     result: {
       summary: "Tests red",
       needs_owner: "Pick a fix",
-      prs: ["https://github.com/spy4x/shop/pull/9"],
+      prs: ["https://github.com/acme/shop/pull/9"],
       decision: { question: "Which fix?", context: "Two ways", options: DECISION_OPTIONS },
     },
   })
@@ -570,7 +571,7 @@ Deno.test("get_run answers one run with its timeline and parsed result", async (
     expect(detail.result).toEqual({
       summary: "Tests red",
       needsOwner: "Pick a fix",
-      prs: ["https://github.com/spy4x/shop/pull/9"],
+      prs: ["https://github.com/acme/shop/pull/9"],
       decision: { question: "Which fix?", context: "Two ways", options: DECISION_OPTIONS },
     })
     expect(detail.events).toEqual([
@@ -598,7 +599,7 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
     expect(queue.open[0].waitsOn).toEqual(["spy4x/seed#1"])
     expect(queue.open[0].blockers).toEqual([{ issue: "spy4x/seed#1", title: "Login" }])
     expect(queue.open[1].blockers).toEqual([])
-    expect(queue.open[1].prs).toEqual(["https://github.com/spy4x/shop/pull/9"])
+    expect(queue.open[1].prs).toEqual(["https://github.com/acme/shop/pull/9"])
     expect((await tool(secret, "queue", { project: "seed" })).counts).toEqual({ blocked: 1 })
   })
 })

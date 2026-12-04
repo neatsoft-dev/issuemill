@@ -1874,8 +1874,8 @@ CREATE TABLE engine_session_prs (
 
 -- The dashboard's views, with the old names and columns, giving the same values as SQLite does on
 -- the same rows (`deno task engine:compare` checks it). Where the two engines differ:
---   - SQLite's date(x, 'localtime') uses the machine's zone. The homelab's is Asia/Ho_Chi_Minh
---     (UTC+7, no daylight saving); `engine_local_day` names it, so every session gives one day.
+--   - SQLite's date(x, 'localtime') uses the machine's zone. `engine_local_day` uses the engine's,
+--     ENGINE_TIME_ZONE as engine_time_zone holds it, so every session gives one day.
 --   - SQLite's LIKE ignores ASCII case, so these views use ILIKE.
 --   - SQLite sorts NULL first, so a descending order here says NULLS LAST.
 --   - julianday() and round() are reproduced bit for bit by `engine_julianday` and `engine_round`.
@@ -1905,10 +1905,18 @@ BEGIN
     2::NUMERIC ^ (shift + 1)) / 10::NUMERIC ^ digits)::FLOAT8;
 END $$;
 
--- SQLite's date(at, 'localtime') on the homelab.
+-- ENGINE_TIME_ZONE, which the API stores at its start (`recordTimeZone`); one row at most. Its own
+-- table, since the mirror replaces every row of engine_meta with the old engine's.
+CREATE TABLE engine_time_zone (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    zone TEXT NOT NULL
+);
+
+-- SQLite's date(at, 'localtime'), in the engine's zone: engine_time_zone's, else UTC. Called, and
+-- the table read, once per row: the subquery keeps Postgres from folding it into the query.
 CREATE FUNCTION engine_local_day(at TIMESTAMPTZ) RETURNS TEXT
 LANGUAGE sql STABLE STRICT PARALLEL SAFE
-RETURN to_char(at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD');
+RETURN to_char(at AT TIME ZONE COALESCE((SELECT zone FROM engine_time_zone), 'UTC'), 'YYYY-MM-DD');
 
 -- Replaced after `queue_projects` below by one that reads the new engine's `runs` too.
 CREATE VIEW v_session_kind AS

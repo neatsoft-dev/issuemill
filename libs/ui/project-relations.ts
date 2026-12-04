@@ -93,7 +93,7 @@ export function queueRelations(
 
   const ref = (issue: string) => {
     if (!issueUrl(issue)) return issue
-    const repo = projectOf(issue, ``)
+    const repo = projectOf(issue, ``, ``)
     return repo === project ? issueNumber(issue) : `${repo}${issueNumber(issue)}`
   }
   const node = (id: string, issue: string, title: string | null): GraphNode => ({

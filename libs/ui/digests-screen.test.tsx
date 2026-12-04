@@ -306,28 +306,29 @@ describe(`a digest's page`, () => {
   })
 
   it(`links an owner's pull request address once, with the address as its text`, async () => {
-    const text = `Merged https://github.com/spy4x/x/pull/1.`
+    const text = `Merged https://github.com/acme/x/pull/1.`
     await draw(<DigestScreen {...pageProps({ digest: page(2, { text }) })} />)
     const links = [...one(`digest-text`)!.querySelectorAll(`a`)]
     expect(links.map((a) => [a.getAttribute(`href`), a.textContent])).toEqual([
-      [`https://github.com/spy4x/x/pull/1`, `https://github.com/spy4x/x/pull/1`],
+      [`https://github.com/acme/x/pull/1`, `https://github.com/acme/x/pull/1`],
     ])
     expect(one(`digest-text`)?.textContent).toBe(text)
   })
 })
 
 describe(`digestSegments`, () => {
-  it(`links GitHub issues and the owner's PRs only, keeping every other character as text`, () => {
+  it(`links GitHub issues and pull requests only, keeping every other character as text`, () => {
     expect(
       digestSegments(
         `a https://github.com/other/repo/issues/7 b https://github.com/other/repo/pull/8 ` +
-          `c https://github.com/spy4x/seed/pull/9/files d https://github.com.evil/spy4x/x/pull/1`,
+          `c https://github.com/acme/seed/pull/9/files d https://github.com.evil/acme/x/pull/1`,
       ),
     ).toEqual([
       `a `,
       { href: `https://github.com/other/repo/issues/7` },
-      ` b https://github.com/other/repo/pull/8 c https://github.com/spy4x/seed/pull/9/files d ` +
-      `https://github.com.evil/spy4x/x/pull/1`,
+      ` b `,
+      { href: `https://github.com/other/repo/pull/8` },
+      ` c https://github.com/acme/seed/pull/9/files d https://github.com.evil/acme/x/pull/1`,
     ])
   })
 

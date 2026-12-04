@@ -1,6 +1,13 @@
 import { TEST_INSTALL } from "./testing.ts"
 import { expect } from "@std/expect"
-import { checkoutOf, isOwnRef, ownerRepo, readInstall } from "./install.ts"
+import {
+  checkoutOf,
+  engineTimeZone,
+  isOwnRef,
+  ownerRepo,
+  readInstall,
+  readTimeZone,
+} from "./install.ts"
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 const BASE = { ENGINE_OWNER: `acme`, ENGINE_CODE_ROOT: `/home/u/sync/code` }
@@ -11,21 +18,35 @@ Deno.test(`reads the owner, the tooling repositories and the folders`, () => {
     ENGINE_TOOLING_REPOS: `acme/dotfiles, acme/ringmaster,,acme/dotfiles`,
     ENGINE_CODE_ROOT: `/home/u/sync/code/`,
     ENGINE_MEMORY_DIR: `/srv/notes/`,
+    ENGINE_TIME_ZONE: ` Europe/Berlin `,
   }))).toEqual({
     owner: `acme`,
     toolingRepos: [`acme/dotfiles`, `acme/ringmaster`],
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/srv/notes`,
+    timeZone: `Europe/Berlin`,
   })
 })
 
-Deno.test(`no tooling repositories and the memory checkout in the code root by default`, () => {
+Deno.test(`no tooling repositories, the memory checkout in the code root and UTC days by default`, () => {
   expect(readInstall(env(BASE))).toEqual({
     owner: `acme`,
     toolingRepos: [],
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/home/u/sync/code/memory`,
+    timeZone: `UTC`,
   })
+  expect(readTimeZone(env({ ENGINE_TIME_ZONE: `  ` }))).toBe(`UTC`)
+})
+
+Deno.test(`a time zone the runtime does not know stops the read, naming the variable`, () => {
+  for (const zone of [`Mars/Base`, `+07:00`, `UTC+7`, `Europe/Berlin\nX`]) {
+    expect(() => readInstall(env({ ...BASE, ENGINE_TIME_ZONE: zone }))).toThrow(`ENGINE_TIME_ZONE`)
+  }
+})
+
+Deno.test(`the engine's zone is the installation's, as the tests set it`, () => {
+  expect(engineTimeZone()).toBe(TEST_INSTALL.timeZone)
 })
 
 Deno.test(`a missing or malformed setting stops the read, naming the variable`, () => {

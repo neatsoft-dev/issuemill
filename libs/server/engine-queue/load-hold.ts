@@ -33,8 +33,6 @@ export { DEFAULT_CI_PENDING, DEFAULT_FINISH_CAP, DEFAULT_PRESSURE_PERCENT }
 export const PRESSURE_FILE = `/sys/fs/cgroup/user.slice/cpu.pressure`
 /** Woodpecker's queue, whose `stats.pending_count` is the CI backlog. */
 export const CI_QUEUE_URL = `https://ci.antonshubin.com/api/queue/info`
-/** The account tokens file, under the home folder. */
-export const ACCOUNTS_FILE = `sync/code/homelab/.env.accounts`
 /** How long Woodpecker may take: the call runs inside the tick's transaction. */
 export const CI_TIMEOUT_MS = 5_000
 
@@ -171,8 +169,8 @@ export interface SignalHost {
   /** A file's text, `null` when it does not exist. */
   readText: (path: string) => Promise<string | null>
   fetch: typeof fetch
-  /** The home folder, or `undefined` when the environment names none. */
-  home: string | undefined
+  /** The account tokens file (`ENGINE_ACCOUNTS_FILE`), or `undefined` when none is known. */
+  accountsFile: string | undefined
   /**
    * Runs `gh` with `args` and answers what it printed; `null` without one, so the open pull
    * requests are never read and every pending workflow counts.
@@ -307,9 +305,9 @@ async function supersededCount(host: SignalHost, token: string, tasks: unknown[]
  * malformed queue answer. The token goes nowhere but the `Authorization` header.
  */
 async function ciPending(host: SignalHost): Promise<number | null> {
-  if (!host.home) return null
+  if (!host.accountsFile) return null
   try {
-    const token = ciTokenOf(await host.readText(`${host.home}/${ACCOUNTS_FILE}`))
+    const token = ciTokenOf(await host.readText(host.accountsFile))
     if (!token) return null
     const info = QueueInfo(await woodpecker(host, token, CI_QUEUE_URL))
     if (info instanceof type.errors) return null

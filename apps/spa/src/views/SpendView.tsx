@@ -4,7 +4,6 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { currentPeriod, type Period, periodOf, PeriodUnit } from "@spy4x/time/period"
 import { Redirect, useLocation } from "wouter-preact"
-import { ENGINE_TIME_ZONE } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { SpendScreen } from "@ui/spend-screen.tsx"
@@ -18,18 +17,18 @@ const network = createOnlineStatus()
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
 /**
- * The month `month` names, or the engine's current month when it names none: an address with a
- * month that does not exist shows the current one.
+ * The month `month` names, or the current month in `timeZone`, the engine's, when it names none:
+ * an address with a month that does not exist shows the current one.
  */
-export function spendPeriod(month: string, now: Date): Period {
+export function spendPeriod(month: string, now: Date, timeZone: string): Period {
   return MONTH.test(month)
     ? periodOf(PeriodUnit.Month, `${month}-01`, {})
-    : currentPeriod(PeriodUnit.Month, { now, timeZone: ENGINE_TIME_ZONE })
+    : currentPeriod(PeriodUnit.Month, { now, timeZone })
 }
 
 /** The address's `month` for `period`: empty for the current month, so `/spend` stays plain. */
-export function monthParam(period: Period, now: Date): string {
-  const current = currentPeriod(PeriodUnit.Month, { now, timeZone: ENGINE_TIME_ZONE })
+export function monthParam(period: Period, now: Date, timeZone: string): string {
+  const current = currentPeriod(PeriodUnit.Month, { now, timeZone })
   return period.from === current.from ? `` : period.from.slice(0, 7)
 }
 
@@ -52,7 +51,9 @@ export function SpendView() {
     },
   })
   const now = new Date()
-  const period = spendPeriod(String(month.value ?? ``), now)
+  // The engine's zone comes with its spend; before the first read, its default, UTC, stands in.
+  const timeZone = store.spend.value?.timeZone ?? `UTC`
+  const period = spendPeriod(String(month.value ?? ``), now, timeZone)
   useEffect(
     () => operator ? store.open({ from: period.from, to: period.to }) : undefined,
     [operator, period.from],
@@ -65,9 +66,9 @@ export function SpendView() {
       error={store.error.value}
       online={network.online.value}
       period={period}
-      onPeriodChange={(next) => month.value = monthParam(next, new Date())}
+      onPeriodChange={(next) => month.value = monthParam(next, new Date(), timeZone)}
       now={now}
-      timeZone={ENGINE_TIME_ZONE}
+      timeZone={timeZone}
       onRetry={() => void store.refresh()}
       singleKeys={singleKeys.on.value}
       navigate={navigate}

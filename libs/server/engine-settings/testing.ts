@@ -6,12 +6,16 @@
  */
 import { type Install, setInstall } from "./install.ts"
 
-/** A neutral installation: the login `acme`, its two tooling repositories and `/home/u/sync/code`. */
+/**
+ * A neutral installation: the login `acme`, its two tooling repositories and `/home/u/sync/code`.
+ * Its days are in UTC+7 with no daylight saving, so a test sees an engine day differ from UTC's.
+ */
 export const TEST_INSTALL: Install = {
   owner: `acme`,
   toolingRepos: [`acme/dotfiles`, `acme/ringmaster`],
   codeRoot: `/home/u/sync/code`,
   memoryDir: `/home/u/sync/code/memory`,
+  timeZone: `Asia/Ho_Chi_Minh`,
 }
 
 setInstall(TEST_INSTALL)

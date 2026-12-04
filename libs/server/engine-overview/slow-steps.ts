@@ -1,5 +1,6 @@
 import type postgres from "postgres"
-import { MAX_TOOL, projectOfSlug, RANKED_SHOWN, type SlowStep, stepRun } from "@domain/engine"
+import { MAX_TOOL, RANKED_SHOWN, type SlowStep, stepRun } from "@domain/engine"
+import { slugProject } from "@server/engine-settings/install.ts"
 import { acrossSpan, before, type Span } from "./since.ts"
 
 /** A `v_slow_steps` row without its `summary`, which holds the call's input. */
@@ -17,7 +18,7 @@ export interface StepRecord {
 export function toSlowStep(row: StepRecord, known: readonly string[]): SlowStep {
   return {
     tool: row.tool,
-    project: projectOfSlug(row.project, known),
+    project: slugProject(row.project, known),
     run: stepRun(row.runId, row.runIssue),
     sec: row.sec,
     failed: row.isError !== 0,

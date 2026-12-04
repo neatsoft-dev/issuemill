@@ -5,7 +5,6 @@
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
-import { PROJECT_OWNER } from "@domain/engine"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
 import { ProjectAddScreen, type ProjectAddScreenProps } from "./project-add-screen.tsx"
@@ -356,7 +355,7 @@ describe("ProjectAddScreen", () => {
       [{ kind: "exists", name: "shop" }, "shop is already a project. Nothing changed."],
       [
         { kind: "no_checkout", name: "shop" },
-        `There's no checkout of ${PROJECT_OWNER}/shop on this machine. Check the name, or clone the repository first.`,
+        "There's no checkout of shop on this machine. Check the name, or clone the repository first.",
       ],
     ] as const
     for (const [error, message] of cases) {

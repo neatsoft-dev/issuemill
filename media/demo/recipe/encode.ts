@@ -21,7 +21,7 @@
  *   out: `media/demo`,
  *   title: `oko`,
  *   claim: `One page for every service, with its uptime`,
- *   end: `github.com/spy4x/oko`,
+ *   end: `github.com/acme/oko`,
  * })
  * ```
  */

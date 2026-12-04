@@ -1,9 +1,8 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import {
@@ -63,7 +62,7 @@ const oldRun = (issue: string, startedAt: Date) => ({
 
 Deno.test(`the report compares the views, the day's spend and the queue, each with a verdict`, async () => {
   await withEngineSchema(async (sql) => {
-    Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+    Deno.env.set(`TZ`, TEST_INSTALL.timeZone)
     const db = createOldEngine()
     insertSample(db)
     insertSample(db, VIEW_ROWS)
@@ -132,7 +131,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
 
 Deno.test(`an old start the new engine skipped as watching is explained; another skip is not`, async () => {
   await withEngineSchema(async (sql) => {
-    Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+    Deno.env.set(`TZ`, TEST_INSTALL.timeZone)
     const db = createOldEngine()
     insertRow(db, `runs`, oldRun(`acme/shop#1`, at(`05:03`)))
     insertRow(db, `runs`, oldRun(`acme/shop#2`, at(`05:03`)))
@@ -816,7 +815,7 @@ const oldRelease = (id: number, stage: string, updatedAt: Date, createdAt = at(`
 
 /** The queue line of an old start at 05:03, after a pass at 05:00 skipped it for `release`. */
 async function startAfterRelease(sql: postgres.Sql, release: ReturnType<typeof oldRelease>) {
-  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  Deno.env.set(`TZ`, TEST_INSTALL.timeZone)
   const db = createOldEngine()
   insertRow(db, `runs`, oldRun(RELEASED, at(`05:03`)))
   insertRow(db, `releases`, release)

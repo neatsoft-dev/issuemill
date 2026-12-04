@@ -9,15 +9,14 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/apps/ringmaster-next
 # The database credentials come from infra/envs/.env, which `deno task engine:retro` loads; these
 # win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host. The
 # retro's brief is this repository's own (libs/server/engine-lessons/retro-brief.md). The run's
 # unit gets this PATH, and `claude` is in %h/.local/bin.
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-Environment=ENGINE_BRIEFS_DIR=%h/apps/ringmaster-next/libs/server/engine-lessons
-ExecStart=%h/.deno/bin/deno task engine:retro
+Environment=ENGINE_BRIEFS_DIR=%Y/../../libs/server/engine-lessons
+ExecStart=%h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:retro
 # Long enough for the expiry, the stops and the start of the run's unit, not for the run.
 TimeoutStartSec=2min
 Nice=10

@@ -20,7 +20,9 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
 linked units and restarts the dispatcher and the chat starter when each runs, so a changed unit or new engine code needs no
-step by hand. Install a job by hand once, or after a deploy that brings a new unit. Each command is
+step by hand. A unit names no folder of its own: `%Y` is the real folder of its linked file, the
+installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
+from wherever the installation is. Install a job by hand once, or after a deploy that brings a new unit. Each command is
 safe to run again.
 
 ## GitHub sign-in after a reboot
@@ -151,7 +153,7 @@ that did not fail or hit the usage limit started in the last 20 hours), starts o
 deadline. The job itself only starts the run, so its unit allows 2 minutes.
 
 The brief's template is this repository's `libs/server/engine-lessons/retro-brief.md`
-(`ENGINE_BRIEFS_DIR=%h/apps/ringmaster-next/libs/server/engine-lessons` in the unit).
+(`ENGINE_BRIEFS_DIR=%Y/../../libs/server/engine-lessons` in the unit).
 
 Install or refresh it:
 
@@ -292,7 +294,8 @@ asked meanwhile wait, and the next start answers them.
 A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
 merges changes how it runs within minutes. Each pass, `deno task engine:update`:
 
-1. fetches `origin/main` into the main checkout, `~/sync/code/ringmaster`, and picks the
+1. fetches `origin/main` into the main checkout, `ringmaster` in `ENGINE_CODE_ROOT` (read from
+   the installation's `infra/envs/.env`), and picks the
    commit to deploy: `origin/main`'s, unless its checks are not green yet and an older commit
    between it and the deployed one is green. Then it picks the newest such green commit with no
    red commit between it and the deployed one; a red commit before any green one is the pick, so

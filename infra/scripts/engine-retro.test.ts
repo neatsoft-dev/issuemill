@@ -39,7 +39,8 @@ Deno.test(`the retro unit only starts the run, with claude on its PATH`, async (
 
 Deno.test(`the retro unit reads this repository's brief, which names only tasks defined here`, async () => {
   const unit = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-retro.service`)
-  const dir = unit.match(/^Environment=ENGINE_BRIEFS_DIR=%h\/apps\/ringmaster-next\/(.+)$/m)?.[1]
+  // %Y is the unit file's real folder, the installation's infra/systemd.
+  const dir = unit.match(/^Environment=ENGINE_BRIEFS_DIR=%Y\/\.\.\/\.\.\/(.+)$/m)?.[1]
   expect(dir).toBe(`libs/server/engine-lessons`)
   const brief = await Deno.readTextFile(`${dir}/${RETRO_TEMPLATE}`)
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as { tasks: Record<string, unknown> }

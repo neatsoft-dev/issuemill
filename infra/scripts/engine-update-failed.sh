@@ -56,7 +56,8 @@ fi
 if [ $((now - since)) -lt $hour ] || [ "$pushed" = pushed ]; then exit 0; fi
 
 # A push that fails leaves the stamp unmarked, so the next failed pass tries again.
-if deno task engine:push --urgent --title "ringmaster-next: update cannot run" \
+# The installation's own tasks: this script lives in its infra/scripts.
+if deno task --config="$(dirname "$0")/../../deno.jsonc" engine:push --urgent --title "ringmaster-next: update cannot run" \
   "The engine update unit has failed every pass for an hour without reporting, so the update script likely cannot load and main is not deployed. Read why: journalctl --user -u ringmaster-next-engine-update -n 50 --no-pager"; then
   write_stamp "$since" pushed
 fi

@@ -15,7 +15,7 @@ function values(unit: string, key: string): string[] {
 
 /** `deno task <name> --urgent`, as a unit's command line names it, or null. */
 function urgentTask(line: string): string | null {
-  return line.match(/deno task ([\w:-]+) --urgent /)?.[1] ?? null
+  return line.match(/deno task (?:--\S+ )*([\w:-]+) --urgent /)?.[1] ?? null
 }
 
 async function taskNames(): Promise<string[]> {
@@ -78,7 +78,9 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[task].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
+  // A `$(…)` inside a flag holds spaces, so a word runs on until the substitution closes.
+  const words = config.tasks[task].command.replace(/--env-file=\$\(.*?\) /, ``)
+    .match(/(?:\$\([^)]*\)|\S)+/g) ?? []
   return {
     flags: words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`)),
     script: words.at(-1),
@@ -91,7 +93,7 @@ Deno.test(`the engine:dispatch task may start runs, read usage, the account toke
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com`,
-    `-R=$HOME/sync/code/homelab/.env.accounts,$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying`,
+    `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying`,
     `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker`,
   ])

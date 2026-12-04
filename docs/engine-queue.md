@@ -1520,7 +1520,7 @@ are the known order, the mirrored weights (else
 mirror holds no mode or wait. So the first set sends those as `expected`. Focus order does not
 count when comparing. A `value` equal to the priorities now writes nothing, whatever `expected`
 says. A change writes the policy row and every project's row in one transaction: a focus turned on
-ends at the next engine-local midnight (UTC+7, as `engine_local_day`), one already on keeps its
+ends at the next engine-local midnight (in `ENGINE_TIME_ZONE`, as `engine_local_day`), one already on keeps its
 end, one off is `NULL`. It also writes an `audit_events` row of kind `engine.priorities_set` with
 `{ old, new }` in `details`, and an engine change notification. Two sets at once take one lock.
 

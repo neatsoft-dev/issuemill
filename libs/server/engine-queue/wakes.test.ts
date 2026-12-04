@@ -2,7 +2,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
-import { ACCOUNTS_FILE } from "./load-hold.ts"
+const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { item } from "./testing/inputs.ts"
 import {
@@ -46,13 +46,13 @@ function hostOf(
   const host: ConditionHost = {
     readText: (path) =>
       Promise.resolve(
-        path === `/home/me/${ACCOUNTS_FILE}` ? `WOODPECKER_CI_TOKEN=${TOKEN}\n` : null,
+        path === ACCOUNTS ? `WOODPECKER_CI_TOKEN=${TOKEN}\n` : null,
       ),
     fetch: (input, init) => {
       calls.push({ url: String(input), init })
       return Promise.resolve(answer(String(input)))
     },
-    home: `/home/me`,
+    accountsFile: ACCOUNTS,
     ...over,
   }
   return { calls, host, reads: hostConditions(host) }
@@ -165,9 +165,9 @@ Deno.test(`a pipeline address on another host is unreadable and gets no token`, 
   expect(calls).toEqual([])
 })
 
-Deno.test(`without a home folder or a token a pipeline is unreadable and nothing is asked`, async () => {
+Deno.test(`without an accounts file or a token a pipeline is unreadable and nothing is asked`, async () => {
   const answer = () => json({ status: `success` })
-  const homeless = hostOf(answer, { home: undefined })
+  const homeless = hostOf(answer, { accountsFile: undefined })
   expect(await homeless.reads.pipelineStatus(PIPELINE)).toBe(null)
   const tokenless = hostOf(answer, { readText: () => Promise.resolve(`OTHER=1\n`) })
   expect(await tokenless.reads.pipelineStatus(PIPELINE)).toBe(null)
@@ -309,9 +309,9 @@ Deno.test(`a malformed pipelines hold is unreadable and asks nothing`, async () 
   expect(calls).toEqual([])
 })
 
-Deno.test(`without a home folder or a token a pipelines hold is unreadable and nothing is asked`, async () => {
+Deno.test(`without an accounts file or a token a pipelines hold is unreadable and nothing is asked`, async () => {
   const answer = woodpeckerOf([[green(103), green(102), green(101)]])
-  const homeless = hostOf(answer, { home: undefined })
+  const homeless = hostOf(answer, { accountsFile: undefined })
   const tokenless = hostOf(answer, { readText: () => Promise.resolve(`OTHER=1\n`) })
   const unreadable = hostOf(answer, { readText: () => Promise.reject(new Error(`denied`)) })
   for (const { reads } of [homeless, tokenless, unreadable]) {
@@ -392,7 +392,7 @@ Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no 
 
 Deno.test(`without a token a tag's pipeline is not looked up`, async () => {
   const { calls, host } = hostOf(tagsOf([{ number: 51, ref: `refs/tags/v1.5.1` }]), {
-    home: undefined,
+    accountsFile: undefined,
   })
   expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
   expect(calls).toEqual([])

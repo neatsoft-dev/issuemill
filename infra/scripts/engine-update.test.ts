@@ -700,14 +700,16 @@ Deno.test(`the engine:update task may run git, gh and deno and no other program`
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const flags = config.tasks[`engine:update`].command.split(` `).filter((word) =>
-    word.startsWith(`-`)
+  const words = config.tasks[`engine:update`].command.replace(/--env-file=\$\(.*?\) /, ``).split(
+    ` `,
   )
+  const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
 })
 
 const UNIT = `infra/systemd/ringmaster-next-engine-update.service`
-const HANDLER = `/bin/sh %h/apps/ringmaster-next/infra/scripts/engine-update-failed.sh`
+// %Y is the unit file's real folder, so the handler is the installation's own copy.
+const HANDLER = `/bin/sh %Y/../scripts/engine-update-failed.sh`
 
 /** The values of `key` in a unit file, in order. */
 function values(unit: string, key: string): string[] {

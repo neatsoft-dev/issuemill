@@ -305,7 +305,7 @@ Deno.test(`a closed decision, an open action and a GitHub question's mirror do n
       table: `engine_asks`,
       issue: ref,
       kind: `question`,
-      source: `github:question:https://github.com/spy4x/shop/issues/13`,
+      source: `github:question:https://github.com/acme/shop/issues/13`,
     })
     await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
     const fake = githubWith([ref])

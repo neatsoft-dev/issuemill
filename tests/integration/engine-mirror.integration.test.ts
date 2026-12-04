@@ -1,5 +1,5 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
@@ -13,12 +13,7 @@ import {
   OLD_ENGINE_TABLES,
   TRANSCRIPT_TABLES,
 } from "@server/engine-mirror/tables.ts"
-import {
-  compareTables,
-  compareViews,
-  ENGINE_TIME_ZONE,
-  ENGINE_VIEWS,
-} from "@server/engine-mirror/compare.ts"
+import { compareTables, compareViews, ENGINE_VIEWS } from "@server/engine-mirror/compare.ts"
 import {
   createOldEngine,
   insertRow,
@@ -575,7 +570,7 @@ Deno.test("25,000 events and a 1 MB value mirror in seconds, twice", async () =>
 
 /** A database with every sample row, mirrored, with SQLite's days in the servers' zone. */
 async function mirroredViews(sql: postgres.Sql): Promise<DatabaseSync> {
-  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  Deno.env.set(`TZ`, TEST_INSTALL.timeZone)
   const db = createOldEngine()
   insertSample(db)
   insertSample(db, VIEW_ROWS)
@@ -634,7 +629,7 @@ Deno.test("every view gives the same rows in SQLite and in Postgres", async () =
 
 Deno.test("v_goal counts each day's lead run outcomes as the old engine does", async () => {
   await withSchema(async (sql) => {
-    Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+    Deno.env.set(`TZ`, TEST_INSTALL.timeZone)
     const db = createOldEngine()
     insertSample(db, OUTCOME_ROWS)
     await pass(db, sql)

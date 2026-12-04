@@ -13,7 +13,6 @@ import { type } from "arktype"
 import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { ENGINE_TIME_ZONE } from "../../libs/server/engine-mirror/compare.ts"
 import { type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/github.ts"
 import { byDue } from "../../libs/server/engine-queue/plan.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
@@ -159,7 +158,7 @@ export async function dueMilestone(exec: Exec): Promise<string | undefined> {
 /** Opens this week's refresh issue, or updates the oldest open one; see the module's comment. */
 export async function main(deps: IssueDeps): Promise<Result> {
   try {
-    const monday = mondayOf(deps.now(), ENGINE_TIME_ZONE)
+    const monday = mondayOf(deps.now(), install().timeZone)
     const [open, milestone] = await Promise.all([
       openRefreshIssues(deps.exec),
       dueMilestone(deps.exec),

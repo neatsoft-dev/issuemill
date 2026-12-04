@@ -338,7 +338,7 @@ Deno.test(`All groups' read without a group gives a member nothing of a group th
         max_turns, started_at, ended_at, status, issue, estimate_micros, account, result)
       VALUES (${uuidV7()}, 'lead acme/clientapp#1', 3, 'opus', 'medium', '/home/u/sync/code',
         10800, 100000000, 99999, ${NOW}, ${NOW}, 2, 'acme/clientapp#1', 9000000, 'client',
-        ${sql.json({ prs: [`https://github.com/spy4x/clientapp/pull/1`] })})`
+        ${sql.json({ prs: [`https://github.com/acme/clientapp/pull/1`] })})`
     const member = await person(sql, UserRole.OPERATOR)
     await joinEngineGroup(sql, member)
     // As `GET /api/engine/projects` with no `?group=` reads it (apps/api/index.ts).
@@ -377,8 +377,8 @@ Deno.test(`a run of another group's account never counts in this group's numbers
     // One done run each, today: `neatsoft` in this group, `client` in the other, at $1 and $9.
     for (
       const [account, ref, micros, pr] of [
-        [`neatsoft`, `acme/shop#1`, 1_000_000, `https://github.com/spy4x/shop/pull/1`],
-        [`client`, `acme/clientapp#1`, 9_000_000, `https://github.com/spy4x/clientapp/pull/1`],
+        [`neatsoft`, `acme/shop#1`, 1_000_000, `https://github.com/acme/shop/pull/1`],
+        [`client`, `acme/clientapp#1`, 9_000_000, `https://github.com/acme/clientapp/pull/1`],
       ] as const
     ) {
       await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
@@ -392,7 +392,7 @@ Deno.test(`a run of another group's account never counts in this group's numbers
         budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros, result)
       VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/u/sync/code', 'acme/clientapp#2',
         10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000,
-        ${sql.json({ prs: [`https://github.com/spy4x/clientapp/pull/2`] })})`
+        ${sql.json({ prs: [`https://github.com/acme/clientapp/pull/2`] })})`
     const stats = async (group: string) => {
       const scope = await readSelectedScope(app, admin, UserRole.ADMIN, group)
       const read = await readProjectList(app, NOW, scope!.rows, scope!.choices)

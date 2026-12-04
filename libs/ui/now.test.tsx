@@ -68,6 +68,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
     project: null,
+    repo: null,
     projects: [`shop`, `ringmaster`],
     empty: false,
     banner: {

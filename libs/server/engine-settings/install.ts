@@ -1,12 +1,14 @@
 /**
  * The installation's own settings (docs/engine-settings.md, "Installation settings"): whose GitHub
- * items the engine trusts, which repositories hold its tooling, and the folder that holds the
- * main checkouts. Each comes from the environment, so nothing of one person is written into the
+ * items the engine trusts, which repositories hold its tooling, the folder that holds the main
+ * checkouts, and the time zone of its days. Each comes from the environment, so nothing of one person is written into the
  * code. An engine command reads them once at its start ({@link install}), and a missing or wrong
  * value stops it there with a message naming the variable.
  *
  * @module
  */
+import type postgres from "postgres"
+import { projectOf, projectOfSlug } from "@domain/engine"
 import { processEnv } from "@spy4x/platform/server/process"
 import type { EnvReader } from "@spy4x/platform/server/process"
 
@@ -24,12 +26,33 @@ export interface Install {
   codeRoot: string
   /** `ENGINE_MEMORY_DIR`: the owner's memory checkout; `memory` in the code root when empty. */
   memoryDir: string
+  /** `ENGINE_TIME_ZONE`: the IANA zone whose calendar days the engine counts in; `UTC` when empty. */
+  timeZone: string
+}
+
+/**
+ * `ENGINE_TIME_ZONE` in `env`: an IANA zone name, `UTC` when empty. Throws, naming the variable,
+ * when the runtime does not know the zone.
+ */
+export function readTimeZone(env: EnvReader): string {
+  const zone = env.get(`ENGINE_TIME_ZONE`)?.trim() || `UTC`
+  const wrong = new Error(`ENGINE_TIME_ZONE must be an IANA time zone name, such as Europe/Berlin`)
+  // A name only: Postgres reads an offset such as `+07:00` the POSIX way, east and west swapped.
+  if (!ZONE.test(zone)) throw wrong
+  try {
+    new Intl.DateTimeFormat(`en`, { timeZone: zone })
+  } catch {
+    throw wrong
+  }
+  return zone
 }
 
 /** A GitHub login: letters, digits and single inner hyphens, at most 39 characters. */
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/
 /** A GitHub repository, `owner/name`. */
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/[A-Za-z0-9_.-]{1,100}$/
+/** An IANA zone name, such as `UTC`, `Europe/Berlin` or `Etc/GMT-7`. */
+const ZONE = /^[A-Za-z][\w-]*(?:\/[\w+-]+)*$/
 /** An absolute path on one line, with no `..` part. */
 const ABSOLUTE = /^\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\n\r\0]*$/
 
@@ -57,7 +80,8 @@ export function readInstall(env: EnvReader): Install {
   const memoryDir = (env.get(`ENGINE_MEMORY_DIR`)?.trim() || `${codeRoot}/memory`)
     .replace(/(.)\/+$/, `$1`)
   if (!ABSOLUTE.test(memoryDir)) throw new Error(`ENGINE_MEMORY_DIR must be absolute`)
-  return { owner, toolingRepos: [...new Set(toolingRepos)], codeRoot, memoryDir }
+  const timeZone = readTimeZone(env)
+  return { owner, toolingRepos: [...new Set(toolingRepos)], codeRoot, memoryDir, timeZone }
 }
 
 let current: Install | null = null
@@ -77,6 +101,27 @@ export function setInstall(value: Install): void {
   current = value
 }
 
+/**
+ * The zone of the engine's days: the installation's once read or set, else `ENGINE_TIME_ZONE` of
+ * the process alone, so a page that counts days works without the other settings.
+ */
+export function engineTimeZone(): string {
+  return current?.timeZone ?? readTimeZone(processEnv)
+}
+
+/**
+ * Stores {@link engineTimeZone} in `engine_time_zone`, which `engine_local_day` reads, so the views
+ * count the same days as the code. Writes only a changed value.
+ */
+export async function recordTimeZone(sql: postgres.Sql): Promise<void> {
+  const zone = engineTimeZone()
+  await sql`
+    INSERT INTO engine_time_zone (zone) VALUES (${zone})
+    ON CONFLICT (id) DO UPDATE SET zone = EXCLUDED.zone
+    WHERE engine_time_zone.zone IS DISTINCT FROM EXCLUDED.zone
+  `
+}
+
 /** The repository name of `owner/repo`, or the whole text without a slash. */
 const nameOf = (repo: string): string => repo.slice(repo.indexOf(`/`) + 1)
 
@@ -88,6 +133,16 @@ export function checkoutOf(repo: string): string {
 /** The registered repository of `project`: `<owner>/<project>`. */
 export function ownerRepo(project: string): string {
   return `${install().owner}/${project}`
+}
+
+/** The project of a run with `issue` in `cwd` ({@link projectOf}), under this code root. */
+export function codeProject(issue: string | null, cwd: string): string {
+  return projectOf(issue, cwd, install().codeRoot)
+}
+
+/** The project of a session's folder slug ({@link projectOfSlug}), under this code root. */
+export function slugProject(slug: string | null, known: readonly string[]): string {
+  return projectOfSlug(slug, known, install().codeRoot)
 }
 
 /** Escapes `text` for a regular expression. */

@@ -9,7 +9,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { projectOf } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink, type AskInput, AskInputType, askPush, recordAsk } from "./ask.ts"
 
@@ -64,7 +64,7 @@ export function askArgs(args: readonly string[], runId: string | null, cwd: stri
   }
   const issue = flags.get(`issue`)?.at(-1) ?? null
   const ask = AskInputType({
-    project: projectOf(issue, cwd),
+    project: codeProject(issue, cwd),
     source: `ask:${runId ?? `session`}`,
     kind: flags.get(`kind`)?.at(-1) ?? ``,
     question: words.join(` `).trim(),

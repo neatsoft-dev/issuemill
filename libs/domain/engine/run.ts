@@ -79,6 +79,8 @@ export interface EngineRunPage {
   title: string | null
   /** The short project name ({@link projectOf}). */
   project: string
+  /** The project's repository, `<owner>/<project>` with the installation's owner. */
+  repo: string
   status: string
   /** The run's last words while it works, at most 300 characters. */
   activity: string | null

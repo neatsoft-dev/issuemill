@@ -29,12 +29,6 @@ export const ENGINE_VIEWS: readonly string[] = [
 ]
 
 /**
- * The zone SQLite's `date(x, 'localtime')` must use for its days to match `engine_local_day` in
- * the migration. The caller sets it as the process's `TZ` before reading SQLite.
- */
-export { ENGINE_TIME_ZONE } from "@domain/engine"
-
-/**
  * Columns whose numbers may differ in their last bits: SQLite sums doubles with compensation and
  * Postgres without, so a sum of dollar amounts can end a few units apart in the 16th digit.
  */

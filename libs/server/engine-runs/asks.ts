@@ -5,7 +5,8 @@
  * @module
  */
 import type postgres from "postgres"
-import { type DecisionOption, projectOf, readRunResult } from "@domain/engine"
+import { type DecisionOption, readRunResult } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { type AskKind, askPush, clipQuestion, recordAsk } from "@server/engine-asks/ask.ts"
 import type { PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
@@ -36,7 +37,7 @@ const filled = (text: string | null | undefined) => text?.trim() ? text : null
  */
 export function runAsks(run: Run): RunAsk[] {
   const base = {
-    project: projectOf(run.issue, run.cwd),
+    project: codeProject(run.issue, run.cwd),
     issue: run.issue,
     runId: run.id,
     source: `run:${run.id}`,

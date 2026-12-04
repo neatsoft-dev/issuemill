@@ -8,6 +8,7 @@ import type postgres from "postgres"
 import type { EngineAcrossProjects, EngineOverview, ProjectAccount } from "@domain/engine"
 import { readProjectReview } from "@server/engine-review/settings.ts"
 import { readOfferedAccounts } from "@server/engine-settings/account.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import {
   type GroupScope,
   inScope,
@@ -90,6 +91,7 @@ async function readCards(
   return {
     now: now.toISOString(),
     project,
+    repo: project === null ? null : ownerRepo(project),
     projects,
     empty: !anyRun && banner.lastImport === null,
     banner,

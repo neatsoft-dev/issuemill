@@ -172,12 +172,11 @@ export const clearEnvSpawner: CommandSpawner = (command, options) =>
 const ACCOUNTS_MAX_BYTES = 64 * 1024
 
 /**
- * The account tokens file the ntfy server and the owner's real topic come from:
- * `ENGINE_ACCOUNTS_FILE`, or `~/sync/code/homelab/.env.accounts`.
+ * The account tokens file the ntfy server, the owner's real topic and the Woodpecker token come
+ * from: `ENGINE_ACCOUNTS_FILE`, or `infra/envs/.env.accounts` in this installation.
  */
 export function accountsFile(env: EnvReader): string {
-  const home = env.get(`HOME`) ?? ``
-  return env.get(`ENGINE_ACCOUNTS_FILE`) || `${home}/sync/code/homelab/.env.accounts`
+  return env.get(`ENGINE_ACCOUNTS_FILE`)?.trim() || `${ROOT}/infra/envs/.env.accounts`
 }
 
 /** The engine's {@link SecretScan} on this host: `gitleaks`, with its text in the runs folder. */

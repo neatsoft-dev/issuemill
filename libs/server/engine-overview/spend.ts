@@ -1,5 +1,6 @@
 import type postgres from "postgres"
-import { projectOfSlug, type ProjectSpend, SPEND_SHOWN } from "@domain/engine"
+import { type ProjectSpend, SPEND_SHOWN } from "@domain/engine"
+import { slugProject } from "@server/engine-settings/install.ts"
 import { acrossSpan, before, type Span } from "./since.ts"
 
 /** The sessions of one folder slug: their cost and their count. */
@@ -21,7 +22,7 @@ export function spendByProject(
 ): Map<string, ProjectSpend> {
   const sums = new Map<string, ProjectSpend>()
   for (const row of rows) {
-    const project = projectOfSlug(row.project, known)
+    const project = slugProject(row.project, known)
     const sum = sums.get(project) ?? { project, micros: 0, sessions: 0 }
     sum.micros += row.micros
     sum.sessions += row.sessions

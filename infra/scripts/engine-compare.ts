@@ -17,11 +17,8 @@ import {
   processEnv,
   writeStderr,
 } from "@spy4x/platform/server/process"
-import {
-  compareTables,
-  compareViews,
-  ENGINE_TIME_ZONE,
-} from "../../libs/server/engine-mirror/compare.ts"
+import { compareTables, compareViews } from "../../libs/server/engine-mirror/compare.ts"
+import { readTimeZone } from "../../libs/server/engine-settings/install.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
 
@@ -31,8 +28,8 @@ export async function main(
   args: readonly string[] = processArgs(),
 ): Promise<number> {
   const tables = args.includes(`--tables`)
-  // SQLite's date(x, 'localtime') reads the process's zone: the host's, as the views assume.
-  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  // SQLite's date(x, 'localtime') reads the process's zone: the engine's, as the views count days.
+  Deno.env.set(`TZ`, readTimeZone(env))
   const sql = createSqlFromEnv(postgresEnv(env))
   if (!sql) {
     writeStderr(`Missing environment variable: DB_HOST\n`)

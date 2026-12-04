@@ -68,7 +68,7 @@ const STORY = {
   minutes: 0,
   activity: `Reading the issue and the email templates.`,
 }
-const STORY_PR = `https://github.com/spy4x/shop/pull/103`
+const STORY_PR = `https://github.com/acme/shop/pull/103`
 /** What the lead reports while its page is on camera: its line "Now", then its notes. */
 const WORKING = [
   `Writing the email: each category's total for the month, and the change from last month.`,

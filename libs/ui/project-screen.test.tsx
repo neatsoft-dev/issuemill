@@ -16,7 +16,6 @@ import type {
   RunningRun,
   WaitingRow,
 } from "@domain/engine"
-import { PROJECT_OWNER } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
@@ -100,6 +99,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
     project: `shop`,
+    repo: `acme/shop`,
     projects: [`shop`, `ringmaster`],
     empty: false,
     banner: {
@@ -291,7 +291,7 @@ describe(`A project's header`, () => {
     const calls = await mount()
     await openMenu()
     await click(one(`project-github`))
-    expect(calls.opened).toEqual([`https://github.com/${PROJECT_OWNER}/shop`])
+    expect(calls.opened).toEqual([`https://github.com/acme/shop`])
     await openMenu()
     await click(one(`project-stop-all`))
     expect(calls.confirm).toEqual([true])

@@ -11,7 +11,6 @@ import {
   quote,
   RedKind,
 } from "./ci-flake.ts"
-import { ACCOUNTS_FILE } from "./load-hold.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
 import actionsRed from "./testing/ci/actions-red.json" with { type: "json" }
 import circleRed from "./testing/ci/circleci-red.json" with { type: "json" }
@@ -360,10 +359,12 @@ function host(answer: (url: string) => Response, token: string | null = TOKEN) {
   return {
     calls,
     ci: hostCiPipelines({
-      home: `/home/me`,
+      accountsFile: `/opt/ringmaster/infra/envs/.env.accounts`,
       readText: (path) =>
         Promise.resolve(
-          path === `/home/me/${ACCOUNTS_FILE}` && token ? `WOODPECKER_CI_TOKEN=${token}\n` : null,
+          path === `/opt/ringmaster/infra/envs/.env.accounts` && token
+            ? `WOODPECKER_CI_TOKEN=${token}\n`
+            : null,
         ),
       fetch: (input, init) => {
         calls.push({ url: String(input), init })

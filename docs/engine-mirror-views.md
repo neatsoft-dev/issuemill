@@ -125,7 +125,8 @@ Three functions give SQLite's results:
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.
 - `engine_round(x, digits)`: SQLite's `ROUND`, half away from zero on the exact binary value, so
   61.65 seconds rounds to 61.6 as in SQLite.
-- `engine_local_day(at)`: SQLite's `date(at, 'localtime')` on the host, in `Asia/Ho_Chi_Minh`.
+- `engine_local_day(at)`: SQLite's `date(at, 'localtime')` on the host, in the engine's zone:
+  `ENGINE_TIME_ZONE`, which the API stores in `engine_time_zone` at its start; UTC without it.
 
 The migration's header lists the other differences it covers: `LIKE` ignores case, `NULL` sorts
 first, and text ties sort by bytes.

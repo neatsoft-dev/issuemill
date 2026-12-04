@@ -45,7 +45,8 @@ and its file are untouched either way.
 
 ### The checkouts for "Add project"
 
-The same pass records the checkouts under `~/sync/code` (`ENGINE_CODE_ROOT` in the unit) for "Add
+The same pass records the checkouts under `ENGINE_CODE_ROOT` (from the installation's
+`infra/envs/.env`, which the unit hands to the task) for "Add
 project" ([engine-mirror.md](engine-mirror.md#checkouts)). The API runs in a container that cannot
 see that folder, and the folder is not mounted into it: the API reads the list the mirror wrote.
 

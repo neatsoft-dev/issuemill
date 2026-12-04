@@ -770,6 +770,8 @@ services:
       - ENGINE_TOOLING_REPOS=${ENGINE_TOOLING_REPOS:-}
       - ENGINE_CODE_ROOT=${ENGINE_CODE_ROOT:-}
       - ENGINE_MEMORY_DIR=${ENGINE_MEMORY_DIR:-}
+      # The zone of the engine's days, stored at the API's start for the views; empty means UTC.
+      - ENGINE_TIME_ZONE=${ENGINE_TIME_ZONE:-}
       # The SPA (docs/apps.md, "Without the SPA"): `false` closes sign-up and every other
       # account route on every host but the admin host. On unless `false`.
       - SPA=${SPA:-}

@@ -106,14 +106,15 @@ Deno.test(`a streak of 60 minutes sends one urgent push and marks the stamp push
     expect(await failedSince(host, 60)).toBe(0)
     const pushes = await host.pushes()
     expect(pushes).toHaveLength(1)
-    expect(pushes[0].slice(0, 5)).toEqual([
+    expect(pushes[0].slice(0, 6)).toEqual([
       `task`,
+      `--config=infra/scripts/../../deno.jsonc`,
       `engine:push`,
       `--urgent`,
       `--title`,
       `ringmaster-next: update cannot run`,
     ])
-    expect(pushes[0][5]).toContain(
+    expect(pushes[0][6]).toContain(
       `journalctl --user -u ringmaster-next-engine-update -n 50 --no-pager`,
     )
     expect(await host.readStamp()).toBe(`${T0}\npushed\n`)

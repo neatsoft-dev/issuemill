@@ -1,7 +1,7 @@
 /**
  * The small pieces the dashboard and a run's page share: links to GitHub, a status mark and the
  * run's own text. Every text a run wrote renders through {@link AgentText}; only an issue
- * reference and the owner's PR addresses become links.
+ * reference and GitHub PR addresses become links.
  *
  * @module
  */
@@ -204,7 +204,7 @@ export function AgentText(
   )
 }
 
-/** A pull request: a link when it is one of the owner's PRs, else its address as plain text. */
+/** A pull request: a link when it is a GitHub PR address, else its address as plain text. */
 export function PrLink({ url }: { url: string }): JSX.Element {
   const link = prLink(url)
   return link

@@ -57,6 +57,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
   return {
     now: NOW,
     project: null,
+    repo: null,
     projects: [`ringmaster`],
     empty: false,
     banner: {

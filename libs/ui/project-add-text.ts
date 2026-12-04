@@ -4,8 +4,6 @@
  *
  * @module
  */
-import { PROJECT_OWNER } from "@domain/engine"
-
 export const PROJECT_ADD_TEXT = {
   title: `Add project`,
   back: `Projects`,
@@ -69,7 +67,7 @@ export function projectAddMessage({ kind, name }: ProjectAddError): string {
     case `exists`:
       return `${name} is already a project. Nothing changed.`
     case `no_checkout`:
-      return `There's no checkout of ${PROJECT_OWNER}/${name} on this machine. Check the name, or clone the repository first.`
+      return `There's no checkout of ${name} on this machine. Check the name, or clone the repository first.`
     case `offline`:
       return PROJECT_ADD_TEXT.offline
     case `failed`:

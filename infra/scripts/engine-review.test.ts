@@ -27,7 +27,9 @@ Deno.test(`the review unit only starts the runs, with claude and deno on its PAT
   const unit = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-review.service`)
   expect(unit).toMatch(/^TimeoutStartSec=30min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:%h\/\.deno\/bin:/m)
-  expect(unit).toMatch(/^ExecStart=%h\/\.deno\/bin\/deno task engine:review$/m)
+  expect(unit).toMatch(
+    /^ExecStart=%h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:review$/m,
+  )
 })
 
 Deno.test(`the review timer runs at 07:00 and catches up a missed day`, async () => {

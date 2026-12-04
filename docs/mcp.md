@@ -87,7 +87,7 @@ or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 | `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, as `micros`, `totalMicros` and `today.micros`, millionths of a dollar |
 
 Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in
-`Asia/Ho_Chi_Minh`, as the old dashboard counts it; `spend` covers today when given no day, and
+the engine's zone (`ENGINE_TIME_ZONE`, which `spend` answers as `zone`); `spend` covers today when given no day, and
 `until` defaults to today. A run's project is the one the engine records when the run starts: the
 repository name of its issue, such as `shop`; for a run without an issue, the repository folder
 it worked in under `/srv/code` (a worktree counts as its repository), `workspace` for

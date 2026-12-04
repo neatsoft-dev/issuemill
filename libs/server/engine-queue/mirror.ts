@@ -12,7 +12,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
-import { ownerRepo } from "@server/engine-settings/install.ts"
+import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { stringList } from "@server/engine-overview/json.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import {
@@ -283,17 +283,10 @@ const IDLE_HOLD = `idle_hold:`
 
 /**
  * A run's project as the old engine names it: its column, else its issue's repository name, else
- * the folder after `sync/code` (or `sync/code/worktrees`) in its working folder.
+ * the folder under the code root (or its `worktrees`) in its working folder ({@link codeProject}).
  */
 export function runProject(project: string | null, issue: string | null, cwd: string): string {
-  if (project) return project
-  const repo = issue?.match(/^[\w.-]+\/([\w.-]+)#\d+$/)?.[1]
-  if (repo) return repo
-  const parts = cwd.split(`/`).filter(Boolean)
-  const at = parts.findIndex((part, i) => part === `sync` && parts[i + 1] === `code`)
-  if (at === -1) return `other`
-  const rest = parts.slice(at + 2)
-  return (rest[0] === `worktrees` ? rest[1] : rest[0]) ?? `workspace`
+  return project || codeProject(issue, cwd)
 }
 
 /** The ceiling `value` sets: a whole number from 1, else none. */
@@ -355,7 +348,7 @@ export async function readPaused(sql: postgres.Sql): Promise<string | null> {
 }
 
 /**
- * What both engines' runs that started on `now`'s engine day (the homelab's day) have spent, in
+ * What both engines' runs that started on `now`'s engine day (in `ENGINE_TIME_ZONE`) have spent, in
  * millionths of a dollar: the old `todayMicros`, plus the new engine's runs, each at its cost or,
  * without one, at its estimate.
  */

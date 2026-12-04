@@ -8,9 +8,13 @@
 
 import { expect } from "@std/expect"
 
-/** What must not appear: a private project's name, the owner's folders or his login. */
+/**
+ * What must not appear: a private project's name, the owner's folders (his home, and his synced
+ * code folder however a shell, a script or a systemd unit spells home) or his login, alone or in a
+ * GitHub address.
+ */
 const PRIVATE =
-  /pursekin|financy(?!-extraction-inventory\.md)|homelab(?![\w-]*\.md)|ai-memory|\/home\/spy4x|~\/sync|(?<![@\w/.-])spy4x(?![\w-])/gi
+  /pursekin|financy(?!-extraction-inventory\.md)|homelab(?![\w-]*\.md)|ai-memory|\/home\/spy4x|(?:~|\$home|\$\{home\}|%h)\/sync|github\.com\/spy4x\/|(?<![@\w/.-])spy4x(?![\w-])/gi
 
 /**
  * Where the login may appear: the shared libraries' package scope and the public repositories
@@ -19,60 +23,44 @@ const PRIVATE =
 const PUBLIC_LOGIN =
   /(?<![\w-])spy4x\\?\/(?:seed|template|preact-components|ts-libs|platform|ringmaster|ringmaster-next|ringmaster-prototype)(?![\w-])/gi
 
-/** Files and folders the check skips, each with why it may name the owner. */
-export const ALLOWED: readonly { path: RegExp; why: string }[] = [
+/** A place the check skips: a file by `path`, or only its lines that match `line`. */
+export interface Allowed {
+  path: RegExp
+  line?: RegExp
+  why: string
+}
+
+/** What the check skips, each with why it may name the owner. */
+export const ALLOWED: readonly Allowed[] = [
   {
     path: /^apps\/mpa\//,
     why: `the public website, about its maker, is out of this check's scope`,
   },
   { path: /^i18n\/site\//, why: `the website's translations, out of scope with the website` },
-  { path: /^\.seed\//, why: `Seed's sync records name Seed's own paths` },
   { path: /\.age$/, why: `the encrypted env files hold the owner's own values` },
-  {
-    path: /^(?:LICENSE|LICENSES\/)/,
-    why: `the licence and Seed's notice name the copyright holder`,
-  },
-  { path: /(?:^|\/)CHANGELOG[^/]*$/, why: `a changelog records history as it happened` },
-  { path: /^README\.md$/, why: `the README names the copyright holder and links his repositories` },
   {
     path:
       /^docs\/(?:homelab[^/]*|archive\/[^/]+|decisions\/[^/]+|financy-extraction-inventory)\.md$/,
     why:
       `docs about the owner's own install, past decisions and Seed's origin describe them as they are`,
   },
-  {
-    path:
-      /^libs\/server\/db\/(?:migrations\/|schema\.sql$)|^infra\/scripts\/rename-ringmaster\.sql$/,
-    why:
-      `applied migrations are history; the time zone in engine_local_day waits (#647, "Not done")`,
-  },
-  {
-    path:
-      /^libs\/domain\/engine\/(?:project\.ts|\+lib\.test\.ts)$|^libs\/server\/engine-mirror\/read\.ts$|^libs\/server\/engine-queue\/mirror\.ts$|^apps\/api\/routes\/dev\.ts$|^libs\/ui\/engine-run-screen\.tsx$/,
-    why: `the SPA's project owner and its ~/sync/code label wait (#647, "Not done")`,
-  },
-  {
-    path:
-      /^infra\/scripts\/(?:engine-run|engine-tick|engine-push\.test|engine-dispatch\.test)\.ts$|^libs\/server\/engine-queue\/load-hold\.ts$/,
-    why: `the accounts file's default path waits for the clean-install step (#647, "Not done")`,
-  },
+  { path: /^libs\/server\/db\/migrations\//, why: `applied migrations are history` },
   {
     path: /^\.github\/workflows\/cla\.yml$/,
+    line: /login != 'spy4x'|naming their commits `spy4x`/,
     why: `the maintainer signs no CLA for his own pull requests`,
   },
   {
     path: /^infra\/scripts\/heavy\.sh$/,
+    line: /^h=\$\{HEAVY_SH:-\$HOME\/sync\//,
     why: `falls back to the owner's shared lock script; HEAVY_SH overrides it`,
   },
+  {
+    path: /^docs\/products\.md$/,
+    line: /github\.com\/spy4x\/ledger\b/,
+    why: `Seed's own doc, taken as Seed ships it, names the product it was written from`,
+  },
   { path: /^libs\/server\/blog\/seed-posts\//, why: `published posts quote code as it was` },
-  {
-    path: /^infra\/systemd\//,
-    why: `the owner's units; a clean install's units are a later step (#647, "Not done")`,
-  },
-  {
-    path: /^deno\.jsonc$/,
-    why: `the accounts file's read permission waits for the clean-install step (#647, "Not done")`,
-  },
   { path: /^tests\/private-names\.test\.ts$/, why: `this check names what it looks for` },
 ]
 
@@ -83,21 +71,30 @@ async function tracked(): Promise<string[]> {
   return new TextDecoder().decode(out.stdout).split(`\0`).filter(Boolean)
 }
 
-/** Each `path:line: match` in `text` that names the owner outside {@link PUBLIC_LOGIN}. */
-export function findings(path: string, text: string): string[] {
+/**
+ * Each `path:line: match` in `text` that names the owner outside {@link PUBLIC_LOGIN}, except on a
+ * line an `allowed` entry for `path` skips.
+ */
+export function findings(path: string, text: string, allowed: readonly Allowed[] = []): string[] {
+  const rules = allowed.filter((rule) => rule.path.test(path))
   return text.split(`\n`).flatMap((line, i) =>
-    [...line.replace(PUBLIC_LOGIN, ``).matchAll(PRIVATE)].map((m) => `${path}:${i + 1}: ${m[0]}`)
+    rules.some((rule) => !rule.line || rule.line.test(line))
+      ? []
+      : [...line.replace(PUBLIC_LOGIN, ``).matchAll(PRIVATE)].map((m) =>
+        `${path}:${i + 1}: ${m[0]}`
+      )
   )
 }
 
 Deno.test(`no tracked file names the owner's projects, folders or login`, async () => {
-  const files = (await tracked()).filter((path) => !ALLOWED.some(({ path: p }) => p.test(path)))
+  const whole = ALLOWED.filter((rule) => !rule.line)
+  const files = (await tracked()).filter((path) => !whole.some((rule) => rule.path.test(path)))
   expect(files.length).toBeGreaterThan(100)
   const found: string[] = []
   for (const path of files) {
     const bytes = await Deno.readFile(path).catch(() => null)
     if (bytes === null || bytes.includes(0)) continue
-    found.push(...findings(path, new TextDecoder().decode(bytes)))
+    found.push(...findings(path, new TextDecoder().decode(bytes), ALLOWED))
   }
   expect(found).toEqual([])
 })
@@ -108,4 +105,27 @@ Deno.test(`the check finds the home folder and the login, and passes a public re
     `a.ts:1: spy4x`,
   ])
   expect(findings(`a.ts`, `import "@spy4x/platform"; see spy4x/seed#12`)).toEqual([])
+})
+
+Deno.test(`the check finds the code folder however home is spelled, and a GitHub address`, () => {
+  const text = [
+    `cd $HOME/sync/code`,
+    "`${home}/sync/code`",
+    `WorkingDirectory=%h/sync/code`,
+    `https://github.com/spy4x/oko/pull/1`,
+  ].join(`\n`)
+  expect(findings(`a.ts`, text)).toEqual([
+    `a.ts:1: $HOME/sync`,
+    `a.ts:2: \${home}/sync`,
+    `a.ts:3: %h/sync`,
+    `a.ts:4: github.com/spy4x/`,
+  ])
+})
+
+Deno.test(`a line entry skips only its lines, and only in its file`, () => {
+  const allowed = [{ path: /^b\.sh$/, line: /^h=/, why: `x` }]
+  expect(findings(`b.sh`, `h=$HOME/sync/x\ncd $HOME/sync`, allowed)).toEqual([
+    `b.sh:2: $HOME/sync`,
+  ])
+  expect(findings(`c.sh`, `h=$HOME/sync/x`, allowed)).toEqual([`c.sh:1: $HOME/sync`])
 })

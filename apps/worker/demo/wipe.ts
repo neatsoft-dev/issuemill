@@ -8,7 +8,8 @@ import type postgres from "postgres"
  * who left and the send log, because the website's sign-up is real too (the seed replaces only its
  * own fake rows on domains reserved for examples), and the queue of stored files to delete, which
  * the wipe fills with every attachment's object and profile picture so the nightly clean-up empties
- * the file store too. Every other table in the schema is emptied, a new one included, so a table
+ * the file store too, and the engine's time zone, a setting the API stores only at its start.
+ * Every other table in the schema is emptied, a new one included, so a table
  * added later needs no change here unless it must survive the wipe (docs/demo.md). A kept table
  * must not reference an emptied one: `TRUNCATE ... CASCADE` would empty it too.
  */
@@ -26,6 +27,7 @@ export const KEPT_TABLES: readonly string[] = [
   `subscriber_unsubscribes`,
   `subscriber_sends`,
   `file_deletions`,
+  `engine_time_zone`,
 ]
 
 /** How long the wipe waits for a lock before it gives up, instead of stalling the worker. */

@@ -529,6 +529,7 @@ Deno.test("the wipe empties every table but the kept ones, keeps the blog, its o
   await withSchema(async (sql) => {
     await seedDemo(new AppDbBase({ sql }), sql, OPTIONS)
     await sql`INSERT INTO backup_status (target, succeeded_at) VALUES ('database', now())`
+    await sql`INSERT INTO engine_time_zone (zone) VALUES ('Asia/Ho_Chi_Minh')`
     const [{ before }] = await sql<{ before: number }[]>`SELECT max(id) AS before FROM users`
     // The website's real posts, loaded from their files.
     const seedPosts = await readSeedPosts(denoFileSystem)

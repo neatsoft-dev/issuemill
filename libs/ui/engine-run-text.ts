@@ -22,7 +22,7 @@ export function statusLine(
 }
 
 /**
- * The run's first pull request that is the owner's (`prLink`), once the run has ended: the page's
+ * The run's first GitHub pull request (`prLink`), once the run has ended: the page's
  * primary action and its `p` key. `null` while the run goes, and when it opened none.
  */
 export function runPrHref(

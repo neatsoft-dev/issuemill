@@ -200,7 +200,7 @@ Deno.test(`a Spend line with another budget is unexplained, a run running or not
 Deno.test(`a waiting or failure line or a done issue whose queue row changed later is explained`, () => {
   const old = [`Since x`, `Waiting`, `- acme/a#1 (waits on acme/a#9): "x"`]
   const failure = [`Failures`, `- tick acme/a#2 failed: "y"`, `- blocked acme/a#3: "z"`]
-  const done = [`Achievements`, `- acme/a#4 title`, `  https://github.com/spy4x/a/pull/5`]
+  const done = [`Achievements`, `- acme/a#4 title`, `  https://github.com/acme/a/pull/5`]
   const changed = [`acme/a#1`, `acme/a#2`, `acme/a#3`, `acme/a#4`]
   expect(lines([...old, ...failure], [`Since x`, ...done], changed).map((l) => l.at(-1)))
     .toEqual([true, true, true, true, true])

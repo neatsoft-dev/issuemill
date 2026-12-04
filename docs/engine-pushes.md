@@ -16,10 +16,12 @@ the host's account tokens file with `NTFY_URL`, `NTFY_TOPIC` and, when the serve
 | ---------------------- | ----------------------------------- | -------------------------------------------------- |
 | `ENGINE_NTFY_TOPIC`    |                                     | The engine's own topic. No push without it         |
 | `ENGINE_PUSHES_LIVE`   | `false`                             | `true` on the live instance only                   |
-| `ENGINE_ACCOUNTS_FILE` | the owner's own file                | Where the server, the token and the real topic are |
+| `ENGINE_ACCOUNTS_FILE` | `infra/envs/.env.accounts`          | Where the server, the token and the real topic are |
 
 They go in `infra/envs/.env`, which the units' commands read too. Of the account tokens file, only
-the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read; the token is never printed.
+the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read; the token is never printed. The
+`engine:tick` and `engine:dispatch` tasks may read `infra/envs/.env.accounts` and, when
+`ENGINE_ACCOUNTS_FILE` is set in the task's environment, that file too.
 
 **The guard.** It keeps any instance but the live one off the owner's real topic. No request is
 made, and the command says why, when:

@@ -9,6 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import {
   DEFAULT_SHARE_MODE,
   DEFAULT_WAIT_HOURS,
@@ -22,6 +23,7 @@ import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
+import { engineTimeZone } from "./install.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetPrioritiesOutcome =
@@ -35,14 +37,12 @@ export const PRIORITIES_ENTITY = `engine`
 /** Any number, so two sets run one after the other. */
 const PRIORITIES_LOCK = 4_900_326
 
-/** The engine's day is the host's, UTC+7 with no daylight saving (`engine_local_day`). */
-const ENGINE_OFFSET_MS = 7 * 3_600_000
-const DAY_MS = 86_400_000
-
-/** The first engine-local midnight after `now`: when a "Focus today" turned on at `now` ends. */
-export function nextEngineMidnight(now: Date): Date {
-  const day = Math.floor((now.getTime() + ENGINE_OFFSET_MS) / DAY_MS)
-  return new Date((day + 1) * DAY_MS - ENGINE_OFFSET_MS)
+/**
+ * The first midnight after `now` in the engine's zone (`ENGINE_TIME_ZONE`, as `engine_local_day`
+ * counts days): when a "Focus today" turned on at `now` ends.
+ */
+export function nextEngineMidnight(now: Date, tz = engineTimeZone()): Date {
+  return zonedDateTime(addDays(isoDateInTz(now, tz), 1, tz), `00:00`, tz)
 }
 
 /** The priorities in force with each focused project's end, which a set keeps. */

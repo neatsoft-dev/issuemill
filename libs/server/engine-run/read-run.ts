@@ -8,7 +8,6 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import {
   type EngineRunPage,
-  projectOf,
   type RunEvent,
   type RunLesson,
   type RunLink,
@@ -16,6 +15,7 @@ import {
   type RunMode,
   TIMELINE_KINDS,
 } from "@domain/engine"
+import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/mirror.ts"
@@ -77,6 +77,7 @@ export function toRunPage(
   now: Date,
 ): EngineRunPage {
   const startedAt = row.startedAt.toISOString()
+  const project = codeProject(row.issue, row.cwd)
   return {
     now: now.toISOString(),
     id: row.id,
@@ -85,7 +86,8 @@ export function toRunPage(
     model: row.model,
     issue: row.issue,
     title: row.title,
-    project: projectOf(row.issue, row.cwd),
+    project,
+    repo: ownerRepo(project),
     status: row.status,
     activity: row.activity,
     startedAt,

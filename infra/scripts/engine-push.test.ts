@@ -18,10 +18,9 @@ Deno.test(`the engine:push task may run gitleaks and no other program`, async ()
   ])
 })
 
-Deno.test(`the real topic comes from the homelab's account tokens file unless one is named`, () => {
-  expect(accountsFile(env({ HOME: `/home/me` }))).toBe(`/home/me/sync/code/homelab/.env.accounts`)
+Deno.test(`the real topic comes from the installation's account tokens file unless one is named`, () => {
+  const own = new URL(`../envs/.env.accounts`, import.meta.url).pathname
+  expect(accountsFile(env({ HOME: `/home/me` }))).toBe(own)
   expect(accountsFile(env({ HOME: `/h`, ENGINE_ACCOUNTS_FILE: `/x/acc` }))).toBe(`/x/acc`)
-  expect(accountsFile(env({ HOME: `/h`, ENGINE_ACCOUNTS_FILE: `` }))).toBe(
-    `/h/sync/code/homelab/.env.accounts`,
-  )
+  expect(accountsFile(env({ HOME: `/h`, ENGINE_ACCOUNTS_FILE: `  ` }))).toBe(own)
 })

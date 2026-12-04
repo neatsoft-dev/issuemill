@@ -11,6 +11,7 @@
  * daily limit go in through the operations the panel itself calls ({@link configureShowcase}).
  */
 import type { APIRequestContext, Page } from "playwright"
+import { processEnv } from "@spy4x/platform/server/process"
 import { callOperation, signIn } from "./app.ts"
 import { signUpWithCode } from "./sign-up.ts"
 
@@ -20,8 +21,11 @@ const PASSWORD = `Sd-${crypto.getRandomValues(new Uint32Array(4)).join(``)}`
 /** An administrator, who may change the engine's settings, as the owner is. */
 const OPERATOR_ROLE = 4
 
-/** The engine's day, which "today" on Now, Limits and Spend counts in (`ENGINE_TIME_ZONE`). */
-const ENGINE_TIME_ZONE = `Asia/Ho_Chi_Minh`
+/**
+ * The engine's zone, which "today" on Now, Limits and Spend counts in: the stack's
+ * `ENGINE_TIME_ZONE`, UTC when empty, as the API reads it.
+ */
+const ENGINE_TIME_ZONE = processEnv.get(`ENGINE_TIME_ZONE`)?.trim() || `UTC`
 
 /** One lead run, as `POST /api/test/engine-run` takes it (apps/api/routes/dev.ts). */
 export interface ShowcaseRun {
@@ -144,7 +148,7 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
       `description columns of the five banks in the issue, shows a preview, and skips rows ` +
       `already imported. Tests cover each bank's sample file. The PR merged after one review ` +
       `round.`,
-    prs: [`https://github.com/spy4x/shop/pull/89`],
+    prs: [`https://github.com/acme/shop/pull/89`],
     notes: [
       `Read the issue and the five sample statements.`,
       `Opened PR #89: CSV import with a preview on the Transactions page.`,
@@ -215,7 +219,7 @@ export const SHOWCASE_DIGEST = {
   done: 4,
   text: [
     `Merged overnight`,
-    `- shop#88 Import bank statements from CSV: https://github.com/spy4x/shop/pull/89`,
+    `- shop#88 Import bank statements from CSV: https://github.com/acme/shop/pull/89`,
     `- seed#412 Offline search across notes: https://github.com/spy4x/seed/pull/413`,
     `- ts-libs#97 Retry with backoff in the HTTP client: https://github.com/spy4x/ts-libs/pull/98`,
     `- seed#415 Sign in with a passkey: https://github.com/spy4x/seed/pull/416`,
@@ -249,7 +253,7 @@ function finished(
     costMicros: Math.round(usd * 1_000_000),
     startedMinutesAgo,
     minutes,
-    ...(pr ? { prs: [`https://github.com/spy4x/${project}/pull/${pr}`] } : {}),
+    ...(pr ? { prs: [`https://github.com/acme/${project}/pull/${pr}`] } : {}),
   }
 }
 

@@ -9,7 +9,7 @@
  */
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { ENGINE_TIME_ZONE } from "../../libs/server/engine-mirror/compare.ts"
+import { engineTimeZone } from "../../libs/server/engine-settings/install.ts"
 import { readReportInputs } from "../../libs/server/engine-queue/shadow-report-cli.ts"
 import { main as parityCli, readViews } from "../../libs/server/engine-parity/cli.ts"
 import { readLoadHolds } from "../../libs/server/engine-parity/read-holds.ts"
@@ -30,8 +30,8 @@ export const PERMISSIONS = [
 
 /** Prints the report for `args` and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
-  // SQLite's date(x, 'localtime') reads the process's zone: the host's, as the views assume.
-  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  // SQLite's date(x, 'localtime') reads the process's zone: the engine's, as the views count days.
+  Deno.env.set(`TZ`, engineTimeZone())
   const sql = createSqlFromEnv(postgresEnv(processEnv))
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))

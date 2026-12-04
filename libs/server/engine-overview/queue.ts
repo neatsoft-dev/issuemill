@@ -20,7 +20,7 @@ export async function readQueue(
   project: string | null = null,
   shown: number | null = QUEUE_SHOWN,
 ): Promise<EngineQueue> {
-  const mine = (issue: string) => project === null || projectOf(issue, ``) === project
+  const mine = (issue: string) => project === null || projectOf(issue, ``, ``) === project
   const counts = (await sql<{ issue: string; status: string }[]>`
     SELECT issue, status FROM engine_queue ORDER BY status, issue`).filter((row) => mine(row.issue))
     .reduce<Map<string, number>>(

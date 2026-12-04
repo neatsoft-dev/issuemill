@@ -11,6 +11,7 @@ import { AccountName, ProjectName, RepositoryName, RunMode } from "@domain/engin
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { install } from "@server/engine-settings/install.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
@@ -86,7 +87,7 @@ export interface DevRouteDeps {
  * $1.25, to the mirrored engine tables, and announces the change in the same transaction the way a
  * mirror pass does. The dashboard's e2e spec sees it arrive without a reload. It answers `{ id }`.
  * With an `activity` line the run is still going. The website's screenshots (`apps/mpa/screenshots`)
- * vary the rest: `project` (its folder under `sync/code`, `seed` by default), `issue` and its queue
+ * vary the rest: `project` (its folder in the code root, `seed` by default), `issue` and its queue
  * `title`, `status`, `model`, `costMicros`, `startedMinutesAgo`, `minutes` (how long it ran), and
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
  * blocked, a "Needs you" row on Now; with `blockedBy` (`{ issue, title? }`, at most 5, and an
@@ -118,7 +119,7 @@ export interface DevRouteDeps {
  * and `summary` stores its summary. It answers `{ id }`.
  * `POST /engine-digests/clear` deletes every digest, so the digest e2e spec can show the empty list.
  *
- * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
+ * `POST /engine-checkout` with `{ name }` records a checkout of `<owner>/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
  * a sign-in for that Claude account in `engine_accounts`, as the dispatcher does when it finds the
  * account's token file, and announces the change. With `login` too, an account in no group yet
@@ -237,7 +238,7 @@ export function createDevRoute(deps: DevRouteDeps) {
             budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros, activity,
             result)
           VALUES (${id}, ${run.name}, 3, ${run.model ?? `opus`}, 'medium',
-            ${`/home/e2e/sync/code/${run.project ?? `seed`}`}, ${run.issue ?? null}, 600, 5000000,
+            ${`${install().codeRoot}/${run.project ?? `seed`}`}, ${run.issue ?? null}, 600, 5000000,
             50, '[]', NOW() - make_interval(mins => ${ago}),
             ${status === `running` ? null : tx`NOW() - make_interval(mins => ${endedAgo})`},
             ${status}, ${run.costMicros ?? 1250000}, ${activity},
@@ -284,7 +285,7 @@ export function createDevRoute(deps: DevRouteDeps) {
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
             max_turns, allow, started_at, status)
           VALUES (${id}, ${validation.data.name}, ${RunMode.Write}, 'opus', 'medium',
-            '/home/e2e/sync/code/seed', 3600, 5000000, 50, ARRAY[]::text[], NOW(),
+            ${`${install().codeRoot}/seed`}, 3600, 5000000, 50, ARRAY[]::text[], NOW(),
             ${RunStatus.Running})`
       })
       return c.json({ id })
@@ -403,7 +404,7 @@ export function createDevRoute(deps: DevRouteDeps) {
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
             max_turns, allow, started_at, ended_at, status, cost_micros, result)
           SELECT t.id, ${`chat-${turnId.slice(-8)}`}, ${RunMode.Read}, 'opus', 'medium',
-            '/home/e2e/sync/code', 600, 1000000, 20, ARRAY[]::text[],
+            ${install().codeRoot}, 600, 1000000, 20, ARRAY[]::text[],
             NOW() - interval '2 minutes', NOW(), ${RunStatus.Done}, ${costMicros},
             ${tx.json({ summary })}
           FROM chat_turns t WHERE t.id = ${turnId} AND t.run_id IS NULL

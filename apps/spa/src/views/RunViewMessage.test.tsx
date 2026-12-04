@@ -49,6 +49,7 @@ const RUNNING: EngineRunPage = {
   issue: `spy4x/seed#2`,
   title: `Fix the sync`,
   project: `seed`,
+  repo: `spy4x/seed`,
   status: `running`,
   activity: `Claiming #2.`,
   startedAt: `2026-11-11T21:00:00.000Z`,

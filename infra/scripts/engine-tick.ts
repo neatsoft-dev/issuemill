@@ -28,14 +28,14 @@ import {
 } from "../../libs/server/engine-queue/wakes.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { hostScan } from "./engine-run.ts"
+import { accountsFile, hostScan } from "./engine-run.ts"
 
 /** The `engine:tick` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
   `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io`,
-  `-R=$HOME/sync/code/homelab/.env.accounts`,
+  `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE")`,
   `-W=$HOME/.local/state/ringmaster-next/runs`,
   `--allow-run=gh,/usr/bin/cat,gitleaks`,
 ] as const
@@ -61,16 +61,16 @@ export const hostSignals = (): LoadSignals =>
     readPressure: () => readPressure(),
     readText: (path) => runtimeFileSystem.readText(path),
     fetch: (input, init) => fetch(input, init),
-    home: processEnv.get(`HOME`),
+    accountsFile: accountsFile(processEnv),
     // `gh` exits non-zero when GitHub cannot find one repository, with the others still printed.
     gh: async (args, signal) => (await runCommand([`gh`, ...args], { signal })).stdout,
   })
 
-/** This host's files, `fetch` and home folder, for the reads of JSR and Woodpecker. */
+/** This host's files, `fetch` and account tokens file, for the reads of JSR and Woodpecker. */
 const conditionHost = (): ConditionHost => ({
   readText: (path) => runtimeFileSystem.readText(path),
   fetch: (input, init) => fetch(input, init),
-  home: processEnv.get(`HOME`),
+  accountsFile: accountsFile(processEnv),
 })
 
 /** This host's reads of JSR and Woodpecker, for the tick and the dispatcher. */
@@ -87,7 +87,7 @@ export const hostCiReads = (): CiPipelines =>
   hostCiPipelines({
     readText: (path) => runtimeFileSystem.readText(path),
     fetch: (input, init) => fetch(input, init),
-    home: processEnv.get(`HOME`),
+    accountsFile: accountsFile(processEnv),
   })
 
 /** Runs one tick and answers its exit code. */

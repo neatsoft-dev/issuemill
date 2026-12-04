@@ -30,7 +30,6 @@ import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
 import { isoDateInTz } from "@spy4x/time/tz"
 import {
-  ENGINE_TIME_ZONE,
   type EngineSpend,
   heldGroups,
   MICROS_PER_USD,
@@ -292,7 +291,7 @@ function KeyFigures(
  * today's engine day and the lead's runs already cost something today.
  */
 function awaitingImport(spend: EngineSpend): boolean {
-  const today = isoDateInTz(new Date(spend.now), ENGINE_TIME_ZONE)
+  const today = isoDateInTz(new Date(spend.now), spend.timeZone)
   return spend.todayMicros > 0 && spend.range.from <= today && today <= spend.range.to
 }
 

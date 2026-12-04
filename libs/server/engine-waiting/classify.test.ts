@@ -20,7 +20,7 @@ const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
 const issue = (number: number, labels: string[], author = `acme`): WaitingIssue => ({
   number,
   title: `Issue ${number}`,
-  url: `https://github.com/spy4x/shop/issues/${number}`,
+  url: `https://github.com/acme/shop/issues/${number}`,
   author: { login: author },
   labels: labels.map((name) => ({ name })),
   createdAt: minutesAgo(600),
@@ -30,7 +30,7 @@ const issue = (number: number, labels: string[], author = `acme`): WaitingIssue 
 const pr = (number: number, over: Partial<WaitingPull> = {}): WaitingPull => ({
   number,
   title: `PR ${number}`,
-  url: `https://github.com/spy4x/shop/pull/${number}`,
+  url: `https://github.com/acme/shop/pull/${number}`,
   author: { login: `acme` },
   createdAt: minutesAgo(600),
   updatedAt: minutesAgo(120),

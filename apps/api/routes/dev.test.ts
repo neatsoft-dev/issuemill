@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import "@server/engine-settings/testing.ts"
 import { createDevRoute, type DevRouteDeps } from "./dev.ts"
 
 /** The development route with the free plan answer and `isDev` given; nothing else is reached. */
@@ -138,7 +139,7 @@ Deno.test("the engine run route keeps its finished $1.25 seed run when only a na
   expect(run).toMatchObject({
     name: `"e2e run"`,
     model: `"opus"`,
-    cwd: `"/home/e2e/sync/code/seed"`,
+    cwd: `"/home/u/sync/code/seed"`,
     issue: `null`,
     started_at: `NOW() - make_interval(mins => 0)`,
     ended_at: `NOW() - make_interval(mins => 0)`,
@@ -173,7 +174,7 @@ Deno.test("the engine run route writes the project, issue, status, model, cost a
   expect(status).toBe(200)
   expect(insertedRun(queries)).toMatchObject({
     model: `"sonnet"`,
-    cwd: `"/home/e2e/sync/code/shop"`,
+    cwd: `"/home/u/sync/code/shop"`,
     issue: `"acme/shop#12"`,
     started_at: `NOW() - make_interval(mins => 90)`,
     ended_at: `NOW() - make_interval(mins => 65)`,
@@ -183,7 +184,7 @@ Deno.test("the engine run route writes the project, issue, status, model, cost a
 })
 
 Deno.test("the engine run route stores the summary and pull requests as the run's report", async () => {
-  const prs = [`https://github.com/spy4x/shop/pull/90`]
+  const prs = [`https://github.com/acme/shop/pull/90`]
   const { queries } = await postEngineRun({ name: "lead", summary: "Imported the CSV.", prs })
   // Through `tx.json`, so Postgres stores an object, not a JSON string that reads as no report.
   expect(JSON.parse(insertedRun(queries).result)).toEqual({
@@ -453,8 +454,9 @@ Deno.test("the new engine's run route adds a run that is still going", async () 
   expect(status).toBe(200)
   const [insert] = queries
   expect(insert.text).toMatch(/^INSERT INTO runs \(/)
-  // Its name, RunMode.Write and RunStatus.Running, so the run's page offers Stop.
-  expect(insert.values.slice(1)).toEqual(["e2e run", 2, 1])
+  // Its name, RunMode.Write, a folder of the code root and RunStatus.Running, so the run's page
+  // offers Stop.
+  expect(insert.values.slice(1)).toEqual(["e2e run", 2, "/home/u/sync/code/seed", 1])
 })
 
 Deno.test("the chat answer route refuses outside development", async () => {
@@ -497,10 +499,12 @@ Deno.test("the chat answer route answers the turn with a done read-only run of i
   const [run, tool, link] = queries
   expect(run.text).toMatch(/^INSERT INTO runs \(/)
   expect(run.text).toContain(`FROM chat_turns t WHERE t.id = $`)
-  // RunMode.Read, RunStatus.Done, the cost and the answer in the keys `parseReport` reads.
+  // RunMode.Read, the code root, RunStatus.Done, the cost and the answer in the keys `parseReport`
+  // reads.
   expect(run.values).toEqual([
     `chat-00000001`,
     1,
+    `/home/u/sync/code`,
     2,
     420000,
     { json: { summary: "It waited on CI." } },

@@ -8,10 +8,9 @@ Description=Issuemill (next): push that the engine dispatcher stopped
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/apps/ringmaster-next
 # deno, and gitleaks for engine:push.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network; these win.
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-ExecStart=-%h/.deno/bin/deno task engine:push --urgent --title "ringmaster-next: dispatcher stopped" "The engine dispatcher crashed 5 times in 10 minutes, so systemd stopped restarting it and no run starts. Read why: journalctl --user -u ringmaster-next-engine-dispatcher -n 50 --no-pager. Start it again: systemctl --user reset-failed ringmaster-next-engine-dispatcher && systemctl --user start ringmaster-next-engine-dispatcher"
+ExecStart=-%h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "ringmaster-next: dispatcher stopped" "The engine dispatcher crashed 5 times in 10 minutes, so systemd stopped restarting it and no run starts. Read why: journalctl --user -u ringmaster-next-engine-dispatcher -n 50 --no-pager. Start it again: systemctl --user reset-failed ringmaster-next-engine-dispatcher && systemctl --user start ringmaster-next-engine-dispatcher"
 TimeoutStartSec=2min

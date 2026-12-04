@@ -26,10 +26,10 @@ import {
   OTHER,
   PROJECT_GROUP_SET_EVENT,
   type ProjectGroupChange,
-  projectOf,
   reachedLimit,
   WORKSPACE,
 } from "@domain/engine"
+import { codeProject } from "./install.ts"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
@@ -373,7 +373,7 @@ export async function readGroupSpendToday(
   const accounts = await readAccountGroups(sql)
   const spend = new Map<string, number>()
   for (const run of runs) {
-    const group = owners.get(projectOf(run.issue, run.cwd))?.group.id ??
+    const group = owners.get(codeProject(run.issue, run.cwd))?.group.id ??
       (run.account === null ? undefined : accounts.get(run.account)?.id)
     if (group === undefined || run.micros === null) continue
     spend.set(group, (spend.get(group) ?? 0) + Number(run.micros))

@@ -31,6 +31,6 @@ message or log carries them, and the SPA drops them on sign-out.
 ## The text
 
 The text renders as escaped text on its own lines. Only an address
-`https://github.com/<owner>/<repo>/issues/<n>`, or a pull request of the owner's
-(`https://github.com/spy4x/<repo>/pull/<n>`), becomes a link, with the address as its text
+`https://github.com/<owner>/<repo>/issues/<n>`, or of a pull request
+(`https://github.com/<owner>/<repo>/pull/<n>`), becomes a link, with the address as its text
 (`libs/ui/digests-screen.tsx`, `digestSegments`).

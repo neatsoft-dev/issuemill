@@ -1,5 +1,6 @@
 import type postgres from "postgres"
 import { type EngineProjectList, projectOf } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { readActivePause } from "@server/engine-queue/own-settings.ts"
 import { liveProjects } from "@server/engine-queue/store.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -34,7 +35,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
       SELECT issue, cwd FROM engine_runs WHERE status = 'running'
       UNION ALL
       SELECT issue, cwd FROM runs WHERE status = ${RunStatus.Running}`
-  ) tally(running, projectOf(run.issue, run.cwd))
+  ) tally(running, codeProject(run.issue, run.cwd))
   return running
 }
 
@@ -71,7 +72,7 @@ export async function readProjectList(
     for (
       const item of await db<{ issue: string }[]>`
         SELECT issue FROM engine_queue WHERE status = 'queued'`
-    ) tally(queued, projectOf(item.issue, ``))
+    ) tally(queued, projectOf(item.issue, ``, ``))
     const limits = new Map(
       (await db<{ project: string; maxLeads: number }[]>`
         SELECT project, max_leads AS "maxLeads" FROM v_lead_limits`)

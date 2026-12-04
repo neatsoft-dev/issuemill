@@ -8,13 +8,13 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/apps/ringmaster-next
 # The database credentials come from infra/envs/.env, which `deno task engine:mirror` loads; these
 # win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442 ENGINE_SQLITE_PATH=%h/.local/state/agent-run/runs.sqlite
-# The checkouts "Add project" accepts: each <root>/<name> whose .git/config names spy4x/<name>.
-Environment=ENGINE_CODE_ROOT=%h/sync/code
-ExecStart=%h/.deno/bin/deno task engine:mirror
+# %Y is this file's real folder, the installation's infra/systemd. `--env-file` hands the task's
+# own command ENGINE_CODE_ROOT, the folder of the checkouts "Add project" accepts, for its read
+# permission.
+ExecStart=%h/.deno/bin/deno task --env-file=%Y/../envs/.env --config=%Y/../../deno.jsonc engine:mirror
 TimeoutStartSec=3min
 Nice=10

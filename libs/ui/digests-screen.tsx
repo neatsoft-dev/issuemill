@@ -3,7 +3,7 @@
  * newest first, 30 at a time with "Show more", and one digest's page with its whole text. `j`/`k`
  * and Enter move through the list's rows and open one; on a digest's page `[` opens the older
  * digest and `]` the newer. The text is agent text: it stays escaped text on its own lines, and only
- * an address of a GitHub issue or one of the owner's pull requests becomes a link.
+ * an address of a GitHub issue or pull request becomes a link.
  *
  * @module
  */
@@ -276,7 +276,7 @@ const GITHUB_ADDRESS = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(issues|pul
 
 /**
  * `text` cut into plain text and links: an address becomes a link only when the shared helpers
- * take it, `issueUrl` for an issue and `prLink` (the owner's PRs only) for a pull request, and
+ * take it, `issueUrl` for an issue and `prLink` for a pull request, and
  * its text is the address as written. Anything else stays text. Linear in the text's length.
  */
 export function digestSegments(text: string): (string | { href: string })[] {

@@ -27,7 +27,7 @@ import {
   type RunRow,
   type RunSpend,
 } from "./read.ts"
-import { ENGINE_TIME_ZONE } from "./compare.ts"
+import { engineTimeZone } from "@server/engine-settings/install.ts"
 
 /** One row of `needs_me`: an open ask, or a blocked queue item without one. */
 export interface NeedsMeRow {
@@ -157,7 +157,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     `items, blocked first, then by rank. Optional project.`,
   needs_me: `What waits on the owner, oldest first: open asks, and blocked queue items no ` +
     `open ask of their run covers, without the ones answered on Now. Optional project.`,
-  spend: `What runs cost, by local day and by project (Asia/Ho_Chi_Minh), from since to until ` +
+  spend:
+    `What runs cost, by local day (in the engine's zone) and by project, from since to until ` +
     `(YYYY-MM-DD, both included, default today, at most ${SPEND_DAYS_MAX} days), and today's ` +
     `total. In micros, millionths of a US dollar.`,
 }
@@ -219,7 +220,7 @@ export async function callTool(
         ? spend.totalMicros
         : (await reader.spend(today, today)).totalMicros
       return {
-        zone: ENGINE_TIME_ZONE,
+        zone: engineTimeZone(),
         today: { day: today, micros: todayMicros },
         since,
         until,

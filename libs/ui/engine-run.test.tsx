@@ -68,6 +68,7 @@ function page(over: Partial<EngineRunPage> = {}): EngineRunPage {
     issue: `spy4x/seed#2`,
     title: `Fix the sync`,
     project: `seed`,
+    repo: `spy4x/seed`,
     status: `running`,
     activity: `Claiming #2.`,
     startedAt: `2026-11-11T21:00:00.000Z`,
@@ -313,20 +314,20 @@ describe(`EngineRunScreen`, () => {
     ])
   })
 
-  it(`offers Open pull request only once the run ended with an owner's PR, the first of them`, () => {
+  it(`offers Open pull request only once the run ended with a GitHub PR, the first of them`, () => {
     const prs = [
       `javascript:alert(1)`,
-      `https://github.com/spy4x/seed/pull/3`,
-      `https://github.com/spy4x/seed/pull/4`,
+      `https://github.com/acme/seed/pull/3`,
+      `https://github.com/acme/seed/pull/4`,
     ]
     const action = (over: Partial<EngineRunPage>) =>
       html({ run: page(over) }).match(/<a[^>]*data-e2e="engine-run-open-pr"[^>]*>/)?.[0] ?? null
     const ended = { status: `done`, endedAt: NOW }
     expect(action({ ...ended, report: { ...REPORT, prs } }))
-      .toContain(`href="https://github.com/spy4x/seed/pull/3"`)
+      .toContain(`href="https://github.com/acme/seed/pull/3"`)
     expect(action({ report: { ...REPORT, prs } })).toBeNull()
     expect(action({ ...ended, report: { ...REPORT } })).toBeNull()
-    expect(action({ ...ended, report: { ...REPORT, prs: [`https://github.com/x/y/pull/1`] } }))
+    expect(action({ ...ended, report: { ...REPORT, prs: [`https://gitlab.com/x/y/pull/1`] } }))
       .toBeNull()
   })
 
@@ -344,19 +345,20 @@ describe(`EngineRunScreen`, () => {
     expect(markup).not.toContain(`(closed)`)
   })
 
-  it(`shows a planning run's queue order and the relations it proposed`, () => {
+  it(`shows a planning run's queue order and the relations it proposed, its own repo's by number`, () => {
     const markup = text(html({
       run: page({
         mode: 4,
         issue: null,
+        repo: `acme/seed`,
         status: `done`,
         endedAt: NOW,
         report: {
           ...REPORT,
-          order: [`spy4x/seed#7`, `spy4x/ts-libs#4`],
+          order: [`acme/seed#7`, `acme/ts-libs#4`],
           relations: [{
-            from: `spy4x/seed#7`,
-            to: `spy4x/seed#2`,
+            from: `acme/seed#7`,
+            to: `acme/seed#2`,
             kind: `blocked_by`,
             reason: `x`,
           }],

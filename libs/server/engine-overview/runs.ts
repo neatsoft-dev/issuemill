@@ -4,7 +4,6 @@ import {
   type EngineRun,
   MAX_NOW_NOTE,
   nowNote,
-  projectOf,
   runHeading,
   type RunListPage,
   runListPage,
@@ -14,6 +13,7 @@ import {
   type RunPageRequest,
   RUNS_SHOWN,
 } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { createFormatters, type FormatSettings } from "@spy4x/time/format"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { isoTime } from "./days.ts"
@@ -45,7 +45,7 @@ export function toEngineRun(row: RunRecord, stats: RunStats | undefined): Engine
   return {
     id: row.id,
     name: row.name,
-    project: projectOf(row.issue, row.cwd),
+    project: codeProject(row.issue, row.cwd),
     mode: row.mode,
     title: row.title,
     parent: row.parent,
@@ -90,7 +90,7 @@ export async function readRunFacts(
   return rows.map((row) => ({
     id: row.id,
     issue: row.issue,
-    project: projectOf(row.issue, row.cwd),
+    project: codeProject(row.issue, row.cwd),
     status: row.status,
     startedAt: row.startedAt.toISOString(),
     costMicros: Number(row.costMicros ?? 0),
@@ -118,7 +118,7 @@ export async function readNewRunFacts(sql: postgres.Sql): Promise<RunFact[]> {
   return rows.map((row) => ({
     id: row.id,
     issue: row.issue,
-    project: projectOf(row.issue, row.cwd),
+    project: codeProject(row.issue, row.cwd),
     status: STATUS_NAMES[row.status],
     startedAt: row.startedAt.toISOString(),
     costMicros: Number(row.costMicros),
@@ -183,7 +183,7 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
     mode: row.mode,
     issue: row.issue,
     title: row.title,
-    project: projectOf(row.issue, row.cwd),
+    project: codeProject(row.issue, row.cwd),
     status: row.status,
     startedAt: row.startedAt.toISOString(),
     endedAt: isoTime(row.endedAt),
@@ -238,7 +238,7 @@ export async function readRunning(
     WHERE r.status = ${RunStatus.Running}
     ORDER BY "startedAt" DESC, id DESC`
   return rows
-    .filter((row) => project === null || projectOf(row.issue, row.cwd) === project)
+    .filter((row) => project === null || codeProject(row.issue, row.cwd) === project)
     .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))
 }
 

@@ -204,6 +204,13 @@ or malformed value stops it there with a message that names the variable.
 | `ENGINE_TOOLING_REPOS` | no       | Repositories of tooling and flow fixes, `owner/repo`, comma-separated                    |
 | `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts (`<root>/<repo name>`) and the lead runs       |
 | `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |
+| `ENGINE_TIME_ZONE`     | no       | The IANA zone of the engine's calendar days, such as `Europe/Berlin`; UTC when empty      |
+
+The engine's day (today's spend, the daily limits, "Focus today", the Spend page's months and the
+views' `engine_local_day`) is a calendar day in `ENGINE_TIME_ZONE`. The API stores the zone in
+`engine_time_zone` at its start, so the views count the same days as the code; a zone the runtime
+does not know stops the API and every engine command at its start. Only a name is taken: Postgres
+reads an offset such as `+07:00` with east and west swapped.
 
 The owner also owns every registered repository, `<owner>/<project>`. The gate sweep counts a
 review result only in a comment by `ENGINE_OWNER`: a bot that posts under another login is not

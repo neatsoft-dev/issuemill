@@ -1,5 +1,5 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -30,7 +30,7 @@ import { applyMigrations } from "./migrations.ts"
 const T0 = new Date(`2026-12-02T00:00:00.000Z`)
 const HOUR = 3_600_000
 const HOME = `/home/u`
-const SEED = `${HOME}/sync/code/seed`
+const SEED = `${TEST_INSTALL.codeRoot}/seed`
 const RUNS_DIR = `/state/runs`
 const BRIEF = `# Improve this product\n`
 
@@ -133,7 +133,7 @@ Deno.test(`the last review counts only review runs in that checkout that did not
     const { lastReview } = reviewReads(sql, () => T0)
     expect(await lastReview(SEED)).toBeNull()
     await run(sql, { name: `retro`, at: new Date(T0.getTime() - HOUR) })
-    await run(sql, { cwd: `${HOME}/sync/code/ledger`, at: new Date(T0.getTime() - HOUR) })
+    await run(sql, { cwd: `${TEST_INSTALL.codeRoot}/ledger`, at: new Date(T0.getTime() - HOUR) })
     await run(sql, { at: new Date(T0.getTime() - 2 * HOUR), status: RunStatus.Failed })
     await run(sql, { at: new Date(T0.getTime() - 3 * HOUR), status: RunStatus.Limited })
     expect(await lastReview(SEED)).toBeNull()

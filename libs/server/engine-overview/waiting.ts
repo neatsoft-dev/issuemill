@@ -150,7 +150,7 @@ export function waitingRows(
   for (const item of blocked) {
     if (item.runId !== null && asked.has(item.runId)) continue
     rows.push({
-      project: projectOf(item.issue, ``),
+      project: projectOf(item.issue, ``, ``),
       kind: `blocked`,
       title: item.title,
       url: null,
@@ -221,7 +221,7 @@ export async function readWaiting(
     ORDER BY "updatedAt", issue`
     .then((rows) =>
       rows.flatMap(({ project: column, own, ...row }) => {
-        const name = own ? column : projectOf(row.issue, ``)
+        const name = own ? column : projectOf(row.issue, ``, ``)
         return live.has(name) === own && mine(name) ? [row] : []
       })
     )

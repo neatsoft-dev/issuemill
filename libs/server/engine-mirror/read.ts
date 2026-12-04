@@ -8,30 +8,8 @@
  * @module
  */
 import type postgres from "postgres"
-import { type Decision, readRunResult, type RunMode } from "@domain/engine"
-import { ENGINE_TIME_ZONE } from "./compare.ts"
-
-/** The name for work in `~/sync/code` itself, outside any repository. */
-export const WORKSPACE = `workspace`
-
-/** The name for a session outside `~/sync/code`. */
-export const OTHER = `other`
-
-/**
- * The short project name of a run, as the old engine names it: the repository of its issue
- * (`spy4x/pursekin#12` → `pursekin`), else the folder under `sync/code/` in `cwd`, where a worktree
- * under `worktrees/<repo>/` counts as `<repo>`.
- */
-export function projectOf(issue: string | null, cwd: string): string {
-  const repo = issue?.match(/^[\w.-]+\/([\w.-]+)#\d+$/)?.[1]
-  if (repo) return repo
-  const parts = cwd.split(`/`).filter(Boolean)
-  const at = parts.findIndex((part, i) => part === `sync` && parts[i + 1] === `code`)
-  if (at === -1) return OTHER
-  const rest = parts.slice(at + 2)
-  if (rest[0] === `worktrees`) return rest[1] ?? WORKSPACE
-  return rest[0] ?? WORKSPACE
-}
+import { type Decision, OTHER, readRunResult, type RunMode } from "@domain/engine"
+import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
 
 const text = (value: string | null | undefined) => value?.trim() ? value : null
 
@@ -107,7 +85,7 @@ interface RunRecord {
 const runRow = (row: RunRecord): RunRow => ({
   id: row.id,
   name: row.name,
-  project: row.project ?? projectOf(row.issue, row.cwd),
+  project: row.project ?? codeProject(row.issue, row.cwd),
   mode: row.mode,
   issue: row.issue,
   title: row.title,
@@ -192,7 +170,7 @@ export async function getRun(sql: postgres.Sql, id: string): Promise<RunDetail |
   }
 }
 
-/** The local day, `YYYY-MM-DD` in {@link ENGINE_TIME_ZONE}, of `now`, as `engine_local_day`. */
+/** The local day, `YYYY-MM-DD` in {@link engineTimeZone}, of `now`, as `engine_local_day`. */
 export async function localDayOf(sql: postgres.Sql, now: Date): Promise<string> {
   const [{ day }] = await sql<{ day: string }[]>`SELECT engine_local_day(${now}) AS day`
   return day
@@ -216,7 +194,7 @@ export interface RunSpend {
 /**
  * The cost of the runs that started on the local days from `since` to `until` (`YYYY-MM-DD`, both
  * included), by day and by project, days oldest first and projects costliest first. A day is
- * local midnight to local midnight in {@link ENGINE_TIME_ZONE}, as the old dashboard's
+ * local midnight to local midnight in {@link engineTimeZone}, as the old dashboard's
  * today's spend and `engine_local_day` count it; a run without a cost counts as 0.
  */
 export async function readRunSpend(
@@ -228,8 +206,8 @@ export async function readRunSpend(
     SELECT engine_local_day(started_at) AS day, project, count(*)::int AS runs,
       COALESCE(sum(cost_micros), 0)::text AS micros
     FROM engine_runs
-    WHERE started_at >= (${since}::date)::timestamp AT TIME ZONE ${ENGINE_TIME_ZONE}
-      AND started_at < (${until}::date + 1)::timestamp AT TIME ZONE ${ENGINE_TIME_ZONE}
+    WHERE started_at >= (${since}::date)::timestamp AT TIME ZONE ${engineTimeZone()}
+      AND started_at < (${until}::date + 1)::timestamp AT TIME ZONE ${engineTimeZone()}
     GROUP BY 1, 2
   `
   const days = new Map<string, SpendRow>()

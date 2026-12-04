@@ -63,6 +63,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
     project: null,
+    repo: null,
     projects: [],
     empty: false,
     banner: {
@@ -413,7 +414,7 @@ describe(`EngineOverviewScreen's cards across projects`, () => {
       /Bash .*seed · run #301 .*1 h 15 min OK/,
     )
     expect(text(card(markup, `engine-slow-steps`))).toMatch(
-      /Agent .*Outside ~\/sync\/code · own session .*45 sec Failed/,
+      /Agent .*Outside the code folder · own session .*45 sec Failed/,
     )
     expect(text(card(markup, `engine-outcomes`))).toMatch(/Done .*3 75% .*Out of time .*1 25%/)
   })

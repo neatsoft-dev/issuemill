@@ -2,7 +2,7 @@
  * One run's page (docs/engine-run-page.md): its status and figures, its report, its timeline and
  * its facts, read from the old engine's mirror. A section or a fact with nothing to show is left
  * out. Every text the run wrote is untrusted and renders through `AgentText`; only issue
- * references and the owner's PR addresses become links.
+ * references and GitHub PR addresses become links.
  *
  * @module
  */
@@ -948,7 +948,7 @@ function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
   const r = run.report
   const t = useAppText()
   // An issue of another repository than the planned one is named with its repository.
-  const own = `spy4x/${run.project}#0`
+  const own = `${run.repo}#0`
   return (
     <>
       {r?.order.length

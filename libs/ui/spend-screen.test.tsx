@@ -25,6 +25,7 @@ const DAYS = [`2026-11-01`, `2026-11-02`, `2026-11-03`]
 
 const SPEND: EngineSpend = {
   now: NOW,
+  timeZone: `Asia/Ho_Chi_Minh`,
   range: { from: NOVEMBER.from, to: NOVEMBER.to },
   empty: false,
   todayMicros: 42_000_000,
@@ -342,6 +343,13 @@ describe(`Spend's month`, () => {
     // 18:00 UTC on 30 November is already 1 December in Asia/Ho_Chi_Minh.
     await mount({ spend: nothing({ now: `2026-11-30T18:00:00.000Z` }) })
     expect(text(`spend-nothing`)).toBe(`Nothing was spent in November 2026.`)
+  })
+
+  it(`counts today in the zone the engine names, so a UTC engine still holds 30 November`, async () => {
+    await mount({ spend: nothing({ now: `2026-11-30T18:00:00.000Z`, timeZone: `UTC` }) })
+    expect(text(`spend-nothing`)).toBe(
+      `Spend for November 2026 shows once its sessions are imported.`,
+    )
   })
 
   it(`steps months with [ and ], comes back with t, and binds nothing with single keys off`, async () => {

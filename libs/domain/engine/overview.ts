@@ -18,6 +18,11 @@ export interface EngineOverview {
    * pause, the group limits' sum, today's spend, the stalls and the last import stay the engine's.
    */
   project: string | null
+  /**
+   * The project's GitHub repository, `<owner>/<name>` with the installation's owner, as its page
+   * links it; `null` on the overview of all projects.
+   */
+  repo: string | null
   /** The projects that have a page, most runs first ({@link projectNames}). */
   projects: string[]
   /** True when the mirror holds no run of any project and no imported session yet. */

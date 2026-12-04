@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { type GroupRef, projectOf } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import {
   type EngineGroupSummary,
@@ -65,11 +66,11 @@ export function sectionsOf(facts: GroupFacts): GroupSection[] {
         (account === null ? `` : facts.accounts.get(account)?.id ?? ``),
     ) ?? none
   for (const run of facts.runs) {
-    const section = sectionOf(projectOf(run.issue, run.cwd), run.account)
+    const section = sectionOf(codeProject(run.issue, run.cwd), run.account)
     section.runs++
     section.windowMicros += run.costMicros ?? 0
   }
-  for (const item of facts.done) sectionOf(projectOf(item.issue, ``), null).merged++
+  for (const item of facts.done) sectionOf(projectOf(item.issue, ``, ``), null).merged++
   return [...named.values(), ...none.runs + none.merged > 0 ? [none] : []]
 }
 

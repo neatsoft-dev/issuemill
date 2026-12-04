@@ -75,6 +75,7 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
       issue: `acme/ringmaster#49`,
       title: `Rebuild 15`,
       project: `ringmaster`,
+      repo: `acme/ringmaster`,
       status: `running`,
       activity: `Claiming #49.`,
       startedAt: `2026-11-11T20:52:52.552Z`,

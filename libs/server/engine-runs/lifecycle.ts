@@ -32,12 +32,12 @@ import {
   DEFAULT_ACCOUNT,
   type FollowUpCause,
   noSignIn,
-  projectOf,
   Provider,
   PROVIDER_NAMES,
   RunMode,
   runPlacement,
 } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readRunAccount } from "@server/engine-settings/groups.ts"
 import {
@@ -245,7 +245,7 @@ function pathWith(dir: string, path = ``): string {
  * to is refused.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
-  const signIn = await readRunAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
+  const signIn = await readRunAccount(deps.sql, codeProject(input.issue ?? null, input.cwd))
   if (signIn.problem !== null) return fail(signIn.problem)
   const { account, provider } = runPlacement(
     input.mode,

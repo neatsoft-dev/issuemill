@@ -26,7 +26,9 @@ async function ghUnits(): Promise<{ name: string; text: string }[]> {
   for await (const entry of Deno.readDir(`infra/systemd`)) {
     if (!entry.name.endsWith(`.service`)) continue
     const text = await Deno.readTextFile(`infra/systemd/${entry.name}`)
-    const tasks = values(text, `ExecStart`).map((line) => line.match(/deno task ([\w:-]+)/)?.[1])
+    const tasks = values(text, `ExecStart`).map((line) =>
+      line.match(/deno task (?:--\S+ )*([\w:-]+)/)?.[1]
+    )
     if (tasks.some((task) => task && runsGh(config.tasks[task].command))) {
       units.push({ name: entry.name, text })
     }

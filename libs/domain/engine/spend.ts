@@ -4,12 +4,6 @@ import { addDays } from "@spy4x/time/tz"
 import type { GroupLimit } from "./budget.ts"
 import type { EngineDaily, EngineKpis, ProjectSpend, SlowStep, TimeLost } from "./overview.ts"
 
-/**
- * The zone whose calendar days the engine counts in, the host's: `engine_local_day` in the
- * migrations, and the months the Spend page steps through.
- */
-export const ENGINE_TIME_ZONE = `Asia/Ho_Chi_Minh`
-
 /** The longest range `GET /api/engine/spend` reads, in days: two months and a little more. */
 export const SPEND_RANGE_DAYS_MAX = 62
 
@@ -21,6 +15,8 @@ export const SPEND_RANGE_DAYS_MAX = 62
 export interface EngineSpend {
   /** The moment it was read. */
   now: string
+  /** The IANA zone the engine counts its days in (`ENGINE_TIME_ZONE`), so the page steps its months. */
+  timeZone: string
   /** The range asked for, or the current month when none was: inclusive engine days. */
   range: DateRange
   /** True when the mirror holds no run and no imported session yet. */

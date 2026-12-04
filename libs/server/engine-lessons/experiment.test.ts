@@ -13,7 +13,7 @@ import {
 } from "./experiment.ts"
 
 const MEMORY = `/home/u/sync/code/memory`
-const URL = `https://github.com/spy4x/memory/pull/7`
+const URL = `https://github.com/acme/memory/pull/7`
 const NOW = new Date(2026, 10, 19, 0, 16)
 
 interface World {

@@ -26,10 +26,11 @@ Deno.test(`the engine:chat task reaches only Postgres, writes only the runs fold
 
 Deno.test(`the chat unit runs the loop with claude on its PATH and this host's database`, async () => {
   const unit = await Deno.readTextFile(UNIT)
-  expect(unit).toMatch(/^ExecStart=%h\/\.deno\/bin\/deno task engine:chat$/m)
+  expect(unit).toMatch(
+    /^ExecStart=%h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:chat$/m,
+  )
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:/m)
   expect(unit).toMatch(/^Environment=DB_HOST=127\.0\.0\.1 DB_PORT=5442$/m)
-  expect(unit).toMatch(/^WorkingDirectory=%h\/apps\/ringmaster-next$/m)
 })
 
 Deno.test(`the chat unit restarts after a crash and stops the loop with one SIGTERM`, async () => {

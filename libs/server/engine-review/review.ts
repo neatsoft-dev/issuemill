@@ -10,12 +10,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { projectOf, RunMode } from "@domain/engine"
+import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
-import { checkoutOf } from "@server/engine-settings/install.ts"
+import { checkoutOf, codeProject } from "@server/engine-settings/install.ts"
 import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { retroStop } from "@server/engine-lessons/retro.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
@@ -130,7 +130,7 @@ export function reviewReads(
   return {
     ownPause: () => readOwnPause(sql, now()),
     groupHold: async (cwd) => {
-      const { account } = await readRunAccount(sql, projectOf(null, cwd))
+      const { account } = await readRunAccount(sql, codeProject(null, cwd))
       return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
     lastReview: async (cwd) => {

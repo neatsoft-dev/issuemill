@@ -2,7 +2,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
-  ACCOUNTS_FILE,
   CI_QUEUE_URL,
   CI_TIMEOUT_MS,
   ciLimitOf,
@@ -26,7 +25,7 @@ import {
 
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 const TOKEN = `sample-ci-token`
-const ACCOUNTS = `/home/me/${ACCOUNTS_FILE}`
+const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
 
 Deno.test(`the pressure limit is 40 unset or invalid, 0 is off, and it stops at 100`, () => {
   expect(pressureLimitOf(undefined)).toBe(40)
@@ -192,7 +191,7 @@ Deno.test(`a limit of 0 reads no signal and holds nothing`, async () => {
 function host(
   answer: () => Promise<Response>,
   files: Record<string, string> = { [ACCOUNTS]: `NTFY_TOKEN=x\nWOODPECKER_CI_TOKEN=${TOKEN}\n` },
-  home: string | undefined = `/home/me`,
+  accountsFile: string | null = ACCOUNTS,
 ) {
   const requests: { url: string; init?: RequestInit }[] = []
   const fake: SignalHost = {
@@ -202,7 +201,7 @@ function host(
       requests.push({ url: String(url), init })
       return answer()
     },
-    home,
+    accountsFile: accountsFile ?? undefined,
     gh: null,
   }
   return { fake, requests }
@@ -221,14 +220,14 @@ Deno.test(`the backlog is asked of Woodpecker with the token and a deadline`, as
   expect(CI_TIMEOUT_MS).toBe(5_000)
 })
 
-Deno.test(`no token, no home or an unreadable tokens file asks Woodpecker nothing`, async () => {
+Deno.test(`no token, no accounts file or an unreadable tokens file asks Woodpecker nothing`, async () => {
   const answer = json({ stats: { pending_count: 7, running_count: 1 } })
   for (
     const { fake, requests } of [
       host(answer, {}),
       host(answer, { [ACCOUNTS]: `NTFY_TOKEN=x\n` }),
       host(answer, { [ACCOUNTS]: `WOODPECKER_CI_TOKEN=   \n` }),
-      host(answer, undefined, ``),
+      host(answer, undefined, null),
     ]
   ) {
     expect(await machineSignals(fake).ciPending()).toBe(null)
@@ -276,11 +275,11 @@ Deno.test(`the pressure signal reads its file, and a missing file is unreadable`
   expect(await machineSignals(host(none, {}).fake).pressure()).toBe(null)
 })
 
-Deno.test(`without a home folder the tokens file is not looked for`, async () => {
+Deno.test(`without an accounts file nothing is read for the token`, async () => {
   const { fake, requests } = host(
     json({ stats: { pending_count: 7, running_count: 1 } }),
     undefined,
-    ``,
+    null,
   )
   const reads: string[] = []
   const counting = {

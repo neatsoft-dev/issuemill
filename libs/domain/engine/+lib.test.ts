@@ -140,62 +140,75 @@ describe(`needsYou`, () => {
 })
 
 describe(`projectOf`, () => {
+  const root = `/srv/code`
+
   it(`takes the repository of the issue first`, () => {
-    expect(projectOf(`acme/shop#12`, `/home/u/sync/code/seed`)).toBe(`shop`)
+    expect(projectOf(`acme/shop#12`, `/srv/code/seed`, root)).toBe(`shop`)
   })
 
-  it(`takes the folder under sync/code, and the repo of a worktree`, () => {
-    expect(projectOf(null, `/home/u/sync/code/seed/apps`)).toBe(`seed`)
-    expect(projectOf(null, `/home/u/sync/code/worktrees/mig/feat/x`)).toBe(`mig`)
+  it(`takes the folder under the code root, and the repo of a worktree`, () => {
+    expect(projectOf(null, `/srv/code/seed/apps`, root)).toBe(`seed`)
+    expect(projectOf(null, `/srv/code/worktrees/mig/feat/x`, root)).toBe(`mig`)
+    expect(projectOf(null, `/srv/code/seed`, `/srv/code/`)).toBe(`seed`)
   })
 
-  it(`names sync/code itself the workspace and anything outside it other`, () => {
-    expect(projectOf(null, `/home/u/sync/code`)).toBe(WORKSPACE)
-    expect(projectOf(`not an issue`, `/tmp/x`)).toBe(OTHER)
+  it(`names the code root itself the workspace and anything outside it other`, () => {
+    expect(projectOf(null, `/srv/code`, root)).toBe(WORKSPACE)
+    expect(projectOf(`not an issue`, `/tmp/x`, root)).toBe(OTHER)
+  })
+
+  it(`reads a folder of another code root, or one whose name only starts like it, as other`, () => {
+    expect(projectOf(null, `/home/u/sync/code/seed`, root)).toBe(OTHER)
+    expect(projectOf(null, `/srv/codex/seed`, root)).toBe(OTHER)
+    expect(projectOf(null, `/srv/code/seed`, ``)).toBe(OTHER)
   })
 
   it(`labels the workspace and other for the screen`, () => {
     expect(projectLabel(WORKSPACE)).toBe(`Other sessions`)
-    expect(projectLabel(OTHER)).toBe(`Outside ~/sync/code`)
+    expect(projectLabel(OTHER)).toBe(`Outside the code folder`)
     expect(projectLabel(`seed`)).toBe(`seed`)
   })
 })
 
 describe(`projectOfSlug`, () => {
   const known = [`ringmaster`, `ringmaster-next`, `dot.files`]
+  const root = `/home/u/my_code`
 
   it(`takes the longest known name the slug's rest starts with, so a dash in a name stays`, () => {
-    expect(projectOfSlug(`-home-u-sync-code-ringmaster-next-apps`, known)).toBe(`ringmaster-next`)
-    expect(projectOfSlug(`-home-u-sync-code-ringmaster-src`, known)).toBe(`ringmaster`)
-    expect(projectOfSlug(`-home-u-sync-code-worktrees-ringmaster-next-feat-x`, known))
+    expect(projectOfSlug(`-home-u-my-code-ringmaster-next-apps`, known, root))
+      .toBe(`ringmaster-next`)
+    expect(projectOfSlug(`-home-u-my-code-ringmaster-src`, known, root)).toBe(`ringmaster`)
+    expect(projectOfSlug(`-home-u-my-code-worktrees-ringmaster-next-feat-x`, known, root))
       .toBe(`ringmaster-next`)
   })
 
   it(`matches a known name with a dot by its dashed slug`, () => {
-    expect(projectOfSlug(`-home-u-sync-code-dot-files`, known)).toBe(`dot.files`)
+    expect(projectOfSlug(`-home-u-my-code-dot-files`, known, root)).toBe(`dot.files`)
   })
 
   it(`falls back to the rest up to its first dash when no known name fits`, () => {
-    expect(projectOfSlug(`-home-u-sync-code-seed-apps-spa`, known)).toBe(`seed`)
+    expect(projectOfSlug(`-home-u-my-code-seed-apps-spa`, known, root)).toBe(`seed`)
   })
 
-  it(`names sync/code itself the workspace, and no slug or one outside it other`, () => {
-    expect(projectOfSlug(`-home-u-sync-code`, known)).toBe(WORKSPACE)
-    expect(projectOfSlug(`-tmp-x`, known)).toBe(OTHER)
-    expect(projectOfSlug(null, known)).toBe(OTHER)
+  it(`names the code root itself the workspace, and no slug or one outside it other`, () => {
+    expect(projectOfSlug(`-home-u-my-code`, known, root)).toBe(WORKSPACE)
+    expect(projectOfSlug(`-home-u-sync-code-seed`, known, root)).toBe(OTHER)
+    expect(projectOfSlug(`-home-u-my-codex-seed`, known, root)).toBe(OTHER)
+    expect(projectOfSlug(`-tmp-x`, known, root)).toBe(OTHER)
+    expect(projectOfSlug(null, known, root)).toBe(OTHER)
   })
 })
 
 describe(`projectNames`, () => {
   it(`lists projects with runs by run count, then the rest by name, without workspace or other`, () => {
     const runs = [
-      { issue: `spy4x/seed#1`, cwd: `/x` },
-      { issue: null, cwd: `/home/u/sync/code/shop` },
-      { issue: null, cwd: `/home/u/sync/code/shop` },
-      { issue: null, cwd: `/home/u/sync/code` },
+      { issue: `acme/seed#1`, cwd: `/x` },
+      { issue: null, cwd: `/srv/code/shop` },
+      { issue: null, cwd: `/srv/code/shop` },
+      { issue: null, cwd: `/srv/code` },
       { issue: null, cwd: `/tmp` },
     ]
-    expect(projectNames(runs, [`acme/mig#2`, `spy4x/seed#3`], [`zond`, `caldav`]))
+    expect(projectNames(runs, [`acme/mig#2`, `acme/seed#3`], [`zond`, `caldav`], `/srv/code`))
       .toEqual([`shop`, `seed`, `caldav`, `mig`, `zond`])
   })
 })
@@ -290,12 +303,14 @@ describe(`links`, () => {
     }
   })
 
-  it(`labels only the owner's pull requests as repo#n`, () => {
-    expect(prLink(`https://github.com/spy4x/seed/pull/9`)).toEqual({
-      href: `https://github.com/spy4x/seed/pull/9`,
+  it(`labels a GitHub pull request of any owner as repo#n, and nothing else`, () => {
+    expect(prLink(`https://github.com/acme/seed/pull/9`)).toEqual({
+      href: `https://github.com/acme/seed/pull/9`,
       label: `seed#9`,
     })
-    expect(prLink(`https://github.com/other/seed/pull/9`)).toBeNull()
+    expect(prLink(`https://github.com/other/shop/pull/3`)?.label).toBe(`shop#3`)
+    expect(prLink(`https://github.com/acme/seed/issues/9`)).toBeNull()
+    expect(prLink(`https://evil.test/acme/seed/pull/9`)).toBeNull()
   })
 })
 

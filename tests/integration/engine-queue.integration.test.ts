@@ -1600,7 +1600,7 @@ function gatePassed(fake: FakeGh, head = HEAD): FakeGh {
   fake.search = [{ number: 5, repository: { nameWithOwner: `acme/rostok` }, url: `x` }]
   fake.gateViews.set(GATE_PR, {
     title: `feat: thing`,
-    url: `https://github.com/spy4x/rostok/pull/5`,
+    url: `https://github.com/acme/rostok/pull/5`,
     author: { login: `acme` },
     headRefOid: head,
     comments: [{

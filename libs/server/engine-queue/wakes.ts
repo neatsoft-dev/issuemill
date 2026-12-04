@@ -18,7 +18,7 @@ import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
-import { ACCOUNTS_FILE, CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
+import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
 import {
   JSR_REF,
@@ -168,9 +168,9 @@ async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promi
   }
 }
 
-/** The Woodpecker token in the accounts file, or `null` without a home folder or a token. */
+/** The Woodpecker token in the accounts file, or `null` without the file or a token. */
 export async function tokenOf(host: ConditionHost): Promise<string | null> {
-  return host.home ? ciTokenOf(await host.readText(`${host.home}/${ACCOUNTS_FILE}`)) : null
+  return host.accountsFile ? ciTokenOf(await host.readText(host.accountsFile)) : null
 }
 
 /**
@@ -283,7 +283,7 @@ export async function tagPipeline(
 }
 
 /** What {@link hostConditions} reads through: the load signals' host. */
-export type ConditionHost = Pick<SignalHost, `readText` | `fetch` | `home`>
+export type ConditionHost = Pick<SignalHost, `readText` | `fetch` | `accountsFile`>
 
 /** This machine's condition reads, through `host`. */
 export const hostConditions = (host: ConditionHost): ConditionReads => ({

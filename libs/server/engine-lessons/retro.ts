@@ -7,7 +7,8 @@
  * @module
  */
 import type postgres from "postgres"
-import { projectOf, RunMode } from "@domain/engine"
+import { RunMode } from "@domain/engine"
+import { codeProject } from "@server/engine-settings/install.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
@@ -122,7 +123,7 @@ export function retroReads(
     ownPause: () => readOwnPause(sql, now()),
     groupHold: async (cwd) => {
       // A run the start would refuse for its account is not held here: the start says why.
-      const { account } = await readRunAccount(sql, projectOf(null, cwd))
+      const { account } = await readRunAccount(sql, codeProject(null, cwd))
       return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
     lastRetro: async () => {

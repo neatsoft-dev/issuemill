@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import { isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
-import { DAILY_DAYS, type EngineDaily, projectOfSlug } from "@domain/engine"
-import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
+import { DAILY_DAYS, type EngineDaily } from "@domain/engine"
+import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
 import { localDays } from "./days.ts"
 
 /** One `v_daily_spend` sum, in micros. */
@@ -47,11 +47,11 @@ export function projectDailySeries(
   sessions: readonly SessionSpend[],
   project: string,
   known: readonly string[],
-  tz = ENGINE_TIME_ZONE,
+  tz = engineTimeZone(),
 ): EngineDaily {
   const kinds = new Map<string, number[]>()
   for (const session of sessions) {
-    if (projectOfSlug(session.project, known) !== project) continue
+    if (slugProject(session.project, known) !== project) continue
     const index = days.indexOf(isoDateInTz(session.startedAt, tz))
     if (index < 0) continue
     const series = kinds.get(session.kind) ?? days.map(() => 0)
@@ -77,7 +77,7 @@ export async function readDaily(
       SELECT project, kind, started_at AS "startedAt",
         COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros
       FROM v_sessions
-      WHERE started_at >= ${zonedDateTime(days[0], `00:00`, ENGINE_TIME_ZONE)}
+      WHERE started_at >= ${zonedDateTime(days[0], `00:00`, engineTimeZone())}
       ORDER BY started_at, id`
     const spend = sessions.map((row) => ({ ...row, micros: Number(row.micros) }))
     return projectDailySeries(days, spend, project, known)

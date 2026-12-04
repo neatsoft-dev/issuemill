@@ -33,7 +33,7 @@ never holds a project, repository or issue name.
 
 | Field                                | What it counts                                                                                   | Source                                                       |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| `period.from`, `period.to`           | The engine day (`engine_local_day`, Asia/Ho_Chi_Minh) of the first and the last run started      | `started_at` of `engine_runs` and `runs`                     |
+| `period.from`, `period.to`           | The engine day (`engine_local_day`, `ENGINE_TIME_ZONE`) of the first and the last run started      | `started_at` of `engine_runs` and `runs`                     |
 | `period.days`                        | Days from `from` to `to`, both counted                                                           | the two dates                                                |
 | `runs.total`                         | Lead runs that ended; running ones are left out                                                  | `engine_runs` with no parent and `mode = 3`, `runs` with `mode = 3` |
 | `runs.done`                          | Finished their issue                                                                             | status `done`                                                |

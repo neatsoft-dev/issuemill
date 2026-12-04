@@ -1,5 +1,6 @@
 import type postgres from "postgres"
 import { projectNames } from "@domain/engine"
+import { install } from "@server/engine-settings/install.ts"
 
 /**
  * The projects that have a page ({@link projectNames}): from the runs, the queue, the lead limits
@@ -13,5 +14,10 @@ export async function readProjectNames(sql: postgres.Sql): Promise<string[]> {
   const registered = await sql<{ name: string }[]>`
     SELECT project AS name FROM v_lead_limits UNION SELECT name FROM engine_projects
     UNION SELECT name FROM projects_added`
-  return projectNames(runs, queue.map((row) => row.issue), registered.map((row) => row.name))
+  return projectNames(
+    runs,
+    queue.map((row) => row.issue),
+    registered.map((row) => row.name),
+    install().codeRoot,
+  )
 }

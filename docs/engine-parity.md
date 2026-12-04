@@ -48,8 +48,8 @@ The views cover all time, not only the chosen day.
 ## Costs
 
 `v_daily_spend` of that date on both sides, side by side per kind of session: sessions and dollars.
-The view's day is the host's local day (Asia/Ho_Chi_Minh, UTC+7), so the row for `2026-11-16`
-covers 17:00 UTC of the 15th to 17:00 UTC of the 16th. A kind one side lacks shows as `–`.
+The view's day is the engine's (`ENGINE_TIME_ZONE`): in UTC+7 the row for `2026-11-16` covers
+17:00 UTC of the 15th to 17:00 UTC of the 16th. A kind one side lacks shows as `–`.
 
 ## Queue
 
@@ -130,7 +130,7 @@ The ntfy pushes the old engine sent that UTC day (`engine_pushes`) against those
 would have sent from the same facts, built with the new engine's own push code:
 
 - each run that ended that day: its answer's alert, injection and good-news pushes. Good news stops
-  at 3 per engine day (Asia/Ho_Chi_Minh), counted from that engine day's start, so runs that ended
+  at 3 per engine day (`ENGINE_TIME_ZONE`), counted from that engine day's start, so runs that ended
   the evening before (UTC) count too;
 - each `over100` event: the run's over-$100 warning;
 - each `decision` ask: the `<project>: decision needed` push;

@@ -9,7 +9,7 @@ import type { DateRange } from "@spy4x/time/date"
 import { currentPeriod, PeriodUnit } from "@spy4x/time/period"
 import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import { type EngineSpend, rangeDays } from "@domain/engine"
-import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
+import { engineTimeZone } from "@server/engine-settings/install.ts"
 import { readBanner } from "./banner.ts"
 import { readDailyIn } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
@@ -20,7 +20,7 @@ import type { Span } from "./since.ts"
 import { readTimeLostIn } from "./time-lost.ts"
 
 /** The engine month that holds `now`, from its 1st to its last day. */
-export function currentMonth(now: Date, tz = ENGINE_TIME_ZONE): DateRange {
+export function currentMonth(now: Date, tz = engineTimeZone()): DateRange {
   const { from, to } = currentPeriod(PeriodUnit.Month, { now, timeZone: tz })
   return { from, to }
 }
@@ -29,14 +29,14 @@ export function currentMonth(now: Date, tz = ENGINE_TIME_ZONE): DateRange {
  * The days of `range` the page charts: none after today's engine day, since nothing was spent
  * there yet, and none at all for a range that starts after today.
  */
-export function shownDays(range: DateRange, now: Date, tz = ENGINE_TIME_ZONE): string[] {
+export function shownDays(range: DateRange, now: Date, tz = engineTimeZone()): string[] {
   const today = isoDateInTz(now, tz)
   if (range.from > today) return []
   return rangeDays({ from: range.from, to: range.to < today ? range.to : today })
 }
 
 /** From the first instant of the first of `days` to the first instant after the last. */
-export function daysSpan(days: readonly string[], tz = ENGINE_TIME_ZONE): Span {
+export function daysSpan(days: readonly string[], tz = engineTimeZone()): Span {
   return {
     since: zonedDateTime(days[0], `00:00`, tz),
     until: zonedDateTime(addDays(days.at(-1)!, 1, tz), `00:00`, tz),
@@ -66,6 +66,7 @@ export async function readEngineSpend(
     const known = span === null ? [] : await readProjectNames(db)
     return {
       now: now.toISOString(),
+      timeZone: engineTimeZone(),
       range,
       empty: !anyRun && banner.lastImport === null,
       todayMicros,
