@@ -293,7 +293,12 @@ rules appended to your system prompt define it.
   you start and avoid what they describe.
 - Stuck on a decision → the `wave` skill's `needs-decision` comment, then end with `blocked` and
   fill `decision` (below), so the owner can answer it on the dashboard.
-- CI expected to take more than about 20 minutes, or your session compacted twice → stop where
+- Never wait in this run on CI: a pending PR check, a tag's build or publish, or a deploy pipeline.
+  A pending PR check ends the run `parked` with `merge` (above); right after you push a release
+  tag or a push starts a deploy pipeline, end `parked` with a `watch` entry for that pipeline
+  (below). A run that polls CI holds a lead slot and pays tokens on every poll, while the tick
+  reads the result in code. This replaces the `git-flow` skill's foreground `ci-wait.sh` wait.
+- Your session compacted twice → stop where
   you are, note it, and end with `parked`, saying exactly where the work stands (branch, PR, what
   is left), and put the full handoff the `wave` skill describes ("The handoff") in `handoff`. A
   later tick resumes the issue first, with that handoff in its brief.
@@ -361,7 +366,7 @@ Fill the result schema:
   merge cuts it instead, then does `after`.
   Otherwise leave `merge` out.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline that no PR in `merge` carries (a
-  release tag's build), one entry per pipeline: `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
+  release tag's build, a deploy pipeline), one entry per pipeline: `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
   The tick reads it every tick; once it passes, a short run does `after` (check what it published,
   deploy, close the issue), and a failed one comes back with its failed steps. Never end a run
   only to check that pipeline again later. Otherwise leave `watch` out.
