@@ -117,7 +117,7 @@ DB_HOST=127.0.0.1 DB_PORT=5442 \
 
 | Variable                        | What it does                                                           |
 | ------------------------------- | ---------------------------------------------------------------------- |
-| `ENGINE_SQLITE_PATH`            | The old engine's file. Required: the pass stops without it.            |
+| `ENGINE_SQLITE_PATH`            | The old engine's file. Required: the pass stops without it. No file there (an installation with no old engine): the copy is skipped with an `engine-mirror skipped` line, and the checkouts are still recorded. |
 | `ENGINE_CODE_ROOT`              | The folder of the checkouts. Unset, the checkouts step is skipped.     |
 | `DB_HOST`, `DB_PORT`            | Where Postgres listens. They win over the [env file](development.md#env-files)'s. |
 | `DB_USER`, `DB_PASS`, `DB_NAME` | The database login, read from the [env file](development.md#env-files) when not set.          |

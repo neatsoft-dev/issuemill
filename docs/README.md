@@ -5,6 +5,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 
 ## Get started
 
+- [Install Issuemill](install.md): from a clean Linux machine to the first run.
 - [Start with Issuemill](start-with-issuemill.md): what a visitor can do today, while sign-ups
   are closed; the website's first guide.
 - [Get started](get-started.md): run Seed on your machine in four commands.

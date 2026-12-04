@@ -1,30 +1,35 @@
 # Issuemill
 
-Issuemill rebuilt on [Seed](https://github.com/spy4x/seed): a realtime panel over the owner's
-agent runs on this machine. Only the owner will sign in (closing sign-up is
-[ringmaster-prototype#64](https://github.com/spy4x/ringmaster-prototype/issues/64)). It is private, and it runs next to the old
-instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype), which keeps running until the
-handover.
+Issuemill runs AI coding agents (Claude Code) on your GitHub issues, on your own Linux machine.
+It picks the next issue by priority, starts a lead run that opens a PR for it, has a second agent
+review every change against written rules, and caps the spend with a daily limit per group of
+Claude accounts. A realtime panel shows what runs, what waits on you and what it cost.
+
+It is for a developer who owns their repositories and wants agents working through the backlog
+while they watch, steer and merge. One person signs in: sign-up is closed.
 
 ## Status
 
-This instance's engine starts the runs; the old instance's engine is off. Each project is live or
-in shadow mode, set by its "Live" switch on Limits
-([engine-projects.md](docs/engine-projects.md#set-a-project-live)). For a live project, the
-engine's queue picks the next issue and starts its lead run, under the group limits and lead limits
-set here ([engine-queue.md](docs/engine-queue.md)). For a project in shadow mode, it only records
-what it would start. The old instance's data stays as a copy that no longer changes
-([engine-mirror.md](docs/engine-mirror.md)), so its earlier runs still show.
+In daily use on the owner's machine, and installable by others from [docs/install.md](docs/install.md).
+The source is private for now and opens under AGPL-3.0.
 
-- **Now**: today's spend against the group limits, what waits on the owner, and every project.
+## Install
+
+[docs/install.md](docs/install.md): from a clean Linux machine to the first run, one command or
+click per step. You need Docker with Compose, Deno, Claude Code and `gh`. The owner's own
+installation, with a domain and backups, is an example of a finished one:
+[docs/homelab.md](docs/homelab.md).
+
+What the app shows:
+
+- **Now**: today's spend against the group limits, what waits on you, and every project.
 - **Projects**: the list, a page per project with its lead limit, and adding a project.
-- **Runs**: the old engine's runs with search and filters, and a page per run followed live. The
-  new engine's runs show on Now while they run.
-- **Spend** and **Limits**: the cost by month, and changing each group's daily limit, the lead
-  limits and each project's live switch.
+- **Runs**: the recorded runs with search and filters, and a page per run followed live. The runs
+  going now show on Now.
+- **Spend** and **Limits**: the cost by month, each group's daily limit, the lead limits and each
+  project's live switch. A project starts in shadow mode, where the engine only records what it
+  would start ([engine-projects.md](docs/engine-projects.md#set-a-project-live)).
 - **MCP server**: read-only tools over the same data ([mcp.md](docs/mcp.md)).
-
-The plan and its steps: [spy4x/ringmaster-prototype#21](https://github.com/spy4x/ringmaster-prototype/issues/21).
 
 ## Commands
 
@@ -38,6 +43,7 @@ deno task test libs/ui/notes.test.tsx # one test file, with its group's grants
 
 [docs/development.md](docs/development.md) lists every task. [AGENTS.md](AGENTS.md) holds the rules
 for working here, and [docs/products.md](docs/products.md) how Seed's later changes arrive.
+Issuemill is built on [Seed](https://github.com/spy4x/seed).
 
 ## Pushes
 

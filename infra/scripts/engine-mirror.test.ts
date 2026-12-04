@@ -7,7 +7,7 @@ import {
   createOldEngine,
   insertSample,
 } from "../../libs/server/engine-mirror/testing/old-engine.ts"
-import { engineSqlitePath, main, mirrorCheckouts, openEngineSqlite } from "./engine-mirror.ts"
+import { engineSqlitePath, main, mirrorCheckouts, openEngineSqlite, pass } from "./engine-mirror.ts"
 
 /** A Postgres stand-in that accepts every statement and holds nothing. */
 function emptyPostgres(): postgres.Sql {
@@ -92,6 +92,18 @@ Deno.test("a code root that does not exist fails the checkouts and writes nothin
   try {
     const env = { get: (name: string) => name === `ENGINE_CODE_ROOT` ? `${dir}/gone` : undefined }
     expect(await mirrorCheckouts(env, untouchedPostgres)).toBe(false)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test("an installation with no old engine file skips the copy and exits with 0", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    const env = {
+      get: (name: string) => name === `ENGINE_SQLITE_PATH` ? `${dir}/runs.sqlite` : undefined,
+    }
+    expect(await pass(env, untouchedPostgres)).toBe(0)
   } finally {
     await Deno.remove(dir, { recursive: true })
   }

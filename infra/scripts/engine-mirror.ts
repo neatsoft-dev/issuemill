@@ -71,28 +71,51 @@ export async function mirrorCheckouts(
   }
 }
 
-/** One pass, then the checkouts; answers the exit code: 1 when either failed. */
-export async function main(env: EnvReader = processEnv): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(env))
-  if (!sql) {
-    writeStderr(`Missing environment variable: DB_HOST\n`)
-    return 1
-  }
+/**
+ * One pass, then the checkouts; answers the exit code: 1 when either failed. An installation with
+ * no old engine has no file at `ENGINE_SQLITE_PATH`: the copy is skipped, saying so, and the
+ * checkouts are still recorded, since "Add project" needs them.
+ */
+export async function pass(
+  env: EnvReader,
+  sql: postgres.Sql,
+  files: CheckoutFiles = runtimeFileSystem,
+): Promise<number> {
   let source: DatabaseSync | undefined
   try {
-    source = openEngineSqlite(engineSqlitePath(env))
+    const path = engineSqlitePath(env)
+    if (!(await files.exists(path))) {
+      console.log(
+        JSON.stringify({ msg: `engine-mirror skipped`, reason: `no old engine at ${path}` }),
+      )
+      return await mirrorCheckouts(env, sql, files) ? 0 : 1
+    }
+    source = openEngineSqlite(path)
     const result = await mirrorEngine(source, sql)
     for (const line of result.output) console.log(JSON.stringify({ msg: `engine-mirror`, ...line }))
     if (!result.success) {
       writeStderr(`${JSON.stringify({ msg: `engine-mirror failed`, error: result.error })}\n`)
     }
-    const checkouts = await mirrorCheckouts(env, sql)
+    const checkouts = await mirrorCheckouts(env, sql, files)
     return result.success && checkouts ? 0 : 1
   } catch (error) {
     writeStderr(`${JSON.stringify({ msg: `engine-mirror failed`, error: String(error) })}\n`)
     return 1
   } finally {
     source?.close()
+  }
+}
+
+/** The task's entry point: {@link pass} against the Postgres the `DB_*` variables name. */
+export async function main(env: EnvReader = processEnv): Promise<number> {
+  const sql = createSqlFromEnv(postgresEnv(env))
+  if (!sql) {
+    writeStderr(`Missing environment variable: DB_HOST\n`)
+    return 1
+  }
+  try {
+    return await pass(env, sql)
+  } finally {
     await sql.end({ timeout: 5 })
   }
 }
