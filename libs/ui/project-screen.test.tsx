@@ -541,6 +541,27 @@ describe(`The account`, () => {
     expect(radio(`client`)?.checked).toBe(true)
   })
 
+  it(`leaves as much space under the no-sign-in notice as above it`, async () => {
+    await mount({
+      overview: overview({
+        account: {
+          name: `client`,
+          signedIn: false,
+          offered: [`neatsoft`, `personal`],
+          group: GROUP,
+          problem: null,
+          groups: [],
+        },
+      }),
+    })
+    // Above: the lead limit ends in its message slot, empty here, which adds its block's 8 px gap
+    // to the page's 24 px. Below: the account block's 8 px gap plus the notice's own 24 px.
+    const limit = one(`project-lead-limit`)
+    expect(limit?.lastElementChild?.id).toMatch(/-message$/)
+    expect(limit?.lastElementChild?.textContent).toBe(``)
+    expect(one(`project-no-sign-in`)?.className.split(` `)).toContain(`mb-6`)
+  })
+
   it(`shows the account being saved, and why a change was refused`, async () => {
     const message =
       `The account changed since you opened this page. It's now neatsoft. Nothing was saved.`

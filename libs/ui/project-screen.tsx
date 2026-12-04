@@ -66,6 +66,12 @@ import { type QueueRelations, queueRelations } from "./project-relations.ts"
 /** A link alone on its line: the house touch target (ui-layout rule 8). */
 const TAP = `min-h-11 sm:min-h-9`
 
+/**
+ * Under an account notice: with its block's `gap-2` it makes 32 px, the same as the space above it
+ * (the lead limit's empty message slot's `gap-2` plus the page's `gap-6`).
+ */
+const NOTICE_SPACE = `mb-6`
+
 /** The Runs page filtered to `project`'s runs, as its `project` address parameter reads it. */
 const runsOf = (project: string): string =>
   `${RINGMASTER_PATHS.runs}?project=${encodeURIComponent(project)}`
@@ -640,7 +646,12 @@ function Account(
     const inert = !online || onGroup === undefined
     return (
       <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
-        <Notice tone="danger" title={T.noGroupTitle} data-e2e="project-no-group">
+        <Notice
+          tone="danger"
+          title={T.noGroupTitle}
+          class={NOTICE_SPACE}
+          data-e2e="project-no-group"
+        >
           {T.noGroupBody}
         </Notice>
         <AccountRow>
@@ -692,20 +703,26 @@ function Account(
     : [...account.offered, account.name].sort()
   return (
     <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
-      {account.signedIn
-        ? null
-        : (
-          <Notice tone="danger" title={T.noSignInTitle(account.name)} data-e2e="project-no-sign-in">
-            <span dir="auto">{T.noSignInBody(account.name)}</span>
-          </Notice>
-        )}
-      {account.problem === null || !account.signedIn
-        ? null
-        : (
-          <Notice tone="danger" title={T.notStartingTitle} data-e2e="project-account-problem">
-            <span dir="auto">{account.problem}</span>
-          </Notice>
-        )}
+      {account.signedIn ? null : (
+        <Notice
+          tone="danger"
+          title={T.noSignInTitle(account.name)}
+          class={NOTICE_SPACE}
+          data-e2e="project-no-sign-in"
+        >
+          <span dir="auto">{T.noSignInBody(account.name)}</span>
+        </Notice>
+      )}
+      {account.problem === null || !account.signedIn ? null : (
+        <Notice
+          tone="danger"
+          title={T.notStartingTitle}
+          class={NOTICE_SPACE}
+          data-e2e="project-account-problem"
+        >
+          <span dir="auto">{account.problem}</span>
+        </Notice>
+      )}
       <AccountRow>
         <RadioChips
           legend={T.account}

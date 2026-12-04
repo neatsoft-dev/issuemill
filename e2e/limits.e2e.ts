@@ -405,7 +405,7 @@ test.describe("the Limits page", () => {
     }
   })
 
-  test("an account's long project list wraps only between names at 390 px, never inside one", async ({ page, request }) => {
+  test("an account's long project list wraps between names at 390 px, not inside a name that fits", async ({ page, request }) => {
     test.setTimeout(150_000)
     const email = `e2e-limits-names-${uuidV7().slice(-8)}@example.com`
     // An account of this admin's group, so another spec's group never holds it.
@@ -449,7 +449,7 @@ test.describe("the Limits page", () => {
     }
   })
 
-  test("an account in no group says so, and the admin assigns it to their group from its row", async ({ page, request }) => {
+  test("an account in no group says so, its menu sits under its lines at 390 px, its reset time shows on focus, and the admin assigns it to their group from its row", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-limits-group-${uuidV7().slice(-8)}@example.com`
     // A sign-in the dispatcher found, which no group owns yet.
@@ -460,6 +460,11 @@ test.describe("the Limits page", () => {
         data: { name: `e2e-${uuidV7().slice(-8)}`, account },
       })
       expect(checkout.ok(), await checkout.text()).toBe(true)
+      // A usage reading, so the row has a pace line with a reset time.
+      const usage = await request.post(`${appBase}/api/test/engine-usage`, {
+        data: { account, session: 10, weekly: 40, weeklyResetsInHours: 30 },
+      })
+      expect(usage.ok(), await usage.text()).toBe(true)
       await signIn(page, email, password)
       // Tall enough that no row sits under the phone's fixed tab bar (axe-core's target-size): an
       // administrator sees every unassigned account, each with its two numbers lines.
@@ -473,6 +478,25 @@ test.describe("the Limits page", () => {
 
       const trigger = page.locator(`[data-e2e=limits-account-assign-${account}]`)
       await expect(trigger).toHaveAccessibleName(`Assign to group: ${account}`)
+      // At 390 px the menu sits under the account's lines, never beside its "7 days" line.
+      const stats = await row.locator("[data-e2e=limits-account-stats]").last().boundingBox()
+      const menu = await trigger.boundingBox()
+      expect(menu!.y).toBeGreaterThanOrEqual(stats!.y + stats!.height)
+      await row.screenshot({ path: test.info().outputPath(`limits-account-assign-390.png`) })
+
+      // The reset time is a button: keyboard focus shows its exact time in a tooltip.
+      const reset = row.locator("[data-e2e=limits-account-pace] button")
+      const tip = reset.getByRole("tooltip")
+      await expect(tip).toBeHidden()
+      // A finger's target, and its hidden tooltip never makes the page scroll sideways.
+      expect((await reset.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
+      await reset.focus()
+      await expect(reset).toBeFocused()
+      await expect(tip).toBeVisible()
+      await expect(tip).toHaveText(/\d/)
+      await row.screenshot({ path: test.info().outputPath(`limits-reset-tooltip-390.png`) })
+      await reset.blur()
       await trigger.click()
       // Other specs' accounts of no group have menus too: count only the one that opened.
       const choices = page.locator("[data-e2e=limits-account-assign-group]").filter({
@@ -487,6 +511,54 @@ test.describe("the Limits page", () => {
       // The trigger is gone, so focus moves to the line that replaced it, not to the page.
       await expect(row.locator("[data-e2e=limits-account-group]")).toBeFocused()
       await expect(trigger).toHaveCount(0)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("an Arabic page with an account on pace and one whose week reset does not scroll sideways at 390 or 360 px", async ({ browser, request }) => {
+    test.setTimeout(90_000)
+    const email = `e2e-limits-ar-${uuidV7().slice(-8)}@example.com`
+    const onPace = `e2e-${uuidV7().slice(-8)}`
+    const reset = `e2e-${uuidV7().slice(-8)}`
+    try {
+      await signUpAdmin(request, email)
+      // Accounts in no group, which an administrator sees. Pace lines: "On pace · week resets in
+      // 3 days", and, once the page's clock is two hours ahead, "Week reset 1 hour ago".
+      for (
+        const [account, weekly, weeklyResetsInHours] of [[onPace, 80, 72], [reset, 10, 1]] as const
+      ) {
+        const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+          data: { name: `e2e-${uuidV7().slice(-8)}`, account },
+        })
+        expect(checkout.ok(), await checkout.text()).toBe(true)
+        const usage = await request.post(`${appBase}/api/test/engine-usage`, {
+          data: { account, session: 10, weekly, weeklyResetsInHours },
+        })
+        expect(usage.ok(), await usage.text()).toBe(true)
+      }
+      const context = await browser.newContext({ locale: `ar-EG` })
+      try {
+        await context.addInitScript(() => localStorage.setItem("language", "ar"))
+        const page = await context.newPage()
+        await page.clock.setFixedTime(Date.now() + 2 * 60 * 60 * 1000)
+        await signIn(page, email, password)
+        await page.setViewportSize({ width: 390, height: 3600 })
+        const pace = (account: string) =>
+          page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
+            .locator("[data-e2e=limits-account-pace]")
+        await gotoApp(page, `/limits`, pace(reset))
+        await expect(page.locator("html")).toHaveAttribute("dir", "rtl")
+        await expect(pace(onPace)).toHaveAttribute("data-state", "on")
+        await expect(pace(reset)).toHaveAttribute("data-state", "reset")
+        expect(await overflow(page), `Arabic Limits scrolls sideways at 390 px`)
+          .toBeLessThanOrEqual(0)
+        await page.setViewportSize({ width: 360, height: 3600 })
+        expect(await overflow(page), `Arabic Limits scrolls sideways at 360 px`)
+          .toBeLessThanOrEqual(0)
+      } finally {
+        await context.close()
+      }
     } finally {
       await cleanup(request, email)
     }

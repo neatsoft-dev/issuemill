@@ -404,7 +404,7 @@ describe(`The accounts`, () => {
     )
   })
 
-  it(`names each account's group, and offers an unassigned one the groups to assign it to`, async () => {
+  it(`names each account's group, and offers an unassigned one its groups on a line of their own on a phone`, async () => {
     const assigned: [string, string][] = []
     const groups = [
       { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` },
@@ -428,6 +428,10 @@ describe(`The accounts`, () => {
     expect(one(`limits-account-assign-neatsoft`)).toBeNull()
     const trigger = one(`limits-account-assign-fresh`)
     expect(trigger?.getAttribute(`aria-label`)).toBe(`Assign to group: fresh`)
+    // On a phone the menu sits on its own line under the account, not beside its stats lines.
+    const action = trigger?.closest(`dd`)?.className.split(` `) ?? []
+    expect(action).toContain(`col-start-1`)
+    expect(action).toContain(`sm:col-start-2`)
     await click(trigger)
     const items = all(`limits-account-assign-group`)
     expect(items.map((item) => item.textContent)).toEqual([`Personal`, `Client`])
@@ -554,7 +558,7 @@ describe(`The accounts`, () => {
         line.textContent
       )
 
-    it(`shows today's and 7 days' runs, merged PRs and spend, against the group's limit`, async () => {
+    it(`shows today's and 7 days' runs, merged PRs and spend, against the group's limit, each line in its own direction`, async () => {
       await mount({
         accounts: [account],
         groupLimits: [{ ...GROUP, limitUsd: 50, todayMicros: 9_000_000 }],
@@ -563,6 +567,12 @@ describe(`The accounts`, () => {
         `Today: 3 runs · 1 merged PR · $4.20 of the group's $50`,
         `7 days: 12 runs · 5 merged PRs · $31.00`,
       ])
+      // Each line keeps its own direction, so an Arabic page does not move "7" to the far end.
+      expect(
+        [...document.querySelectorAll(`[data-e2e="limits-account-stats"]`)].map((line) =>
+          line.getAttribute(`dir`)
+        ),
+      ).toEqual([`auto`, `auto`])
     })
 
     it(`says "1 run" and "1 merged PR", and no group's limit when its group has none`, async () => {
@@ -595,7 +605,12 @@ describe(`The accounts`, () => {
       hold: null,
     }
     const pace = () => document.querySelector<HTMLElement>(`[data-e2e="limits-account-pace"]`)
-    const text = () => (pace()?.textContent ?? ``).replace(/\s+/g, ` `)
+    // The line as it reads, without the reset's tooltip, which shows only on hover or focus.
+    const text = () => {
+      const line = pace()?.cloneNode(true) as HTMLElement | undefined
+      line?.querySelector(`[role="tooltip"]`)?.remove()
+      return (line?.textContent ?? ``).replace(/\s+/g, ` `)
+    }
 
     it(`says how much of the week is left and when it resets while the account is behind pace`, async () => {
       using _time = new FakeTime(NOW)
@@ -607,7 +622,20 @@ describe(`The accounts`, () => {
       )
       const time = pace()?.querySelector(`time`)
       expect(time?.getAttribute(`dateTime`)).toBe(at(30))
-      expect(time?.getAttribute(`title`)).toBe(formats.exact(at(30)))
+      expect(time?.hasAttribute(`title`)).toBe(false)
+    })
+
+    it(`puts the reset time in a button whose tooltip, on keyboard focus, gives the exact reset`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: { resetsAt: at(30), left: 62, pace: 2 } }] })
+      const button = pace()?.querySelector(`time`)?.closest(`button`)
+      expect(button?.getAttribute(`aria-label`)).toBe(`in 30 hours`)
+      await act(() => (button as HTMLElement | null | undefined)?.focus())
+      expect(document.activeElement === button).toBe(true)
+      const tip = document.getElementById(button?.getAttribute(`aria-describedby`) ?? ``)
+      expect(tip?.getAttribute(`role`)).toBe(`tooltip`)
+      expect(tip?.hidden).toBe(false)
+      expect(tip?.textContent).toBe(formats.exact(at(30)))
     })
 
     it(`says the account is on pace and when its week resets, with nothing standing out`, async () => {
@@ -658,8 +686,8 @@ describe(`The accounts`, () => {
         expect(pace()?.className).not.toMatch(/wrap-anywhere|text-left|text-right/)
         const time = pace()?.querySelector(`time`)
         expect(time?.getAttribute(`dir`)).toBe(`auto`)
-        expect(time?.parentElement?.className).toContain(`whitespace-nowrap`)
-        expect(time?.parentElement?.textContent).toBe(`resets in 30 hours`)
+        // "resets" and the time stay together; the tooltip after them shows only on hover or focus.
+        expect(time?.closest(`.whitespace-nowrap`)?.textContent).toMatch(/^resets in 30 hours/)
       } finally {
         document.documentElement.dir = ``
       }

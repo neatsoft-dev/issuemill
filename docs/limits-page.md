@@ -84,12 +84,13 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   dated ahead) says "No recent run reported its usage." with no warning, unless it has no
   sign-in: then only the danger line shows. Under the usage, a muted line gives its weekly pace
   from the stored reading of any age, as the ranking reads it ([The ranking](engine-queue.md#the-ranking)):
-  "Behind pace: 62% of the week left · resets in 30 hours" (hours up to two days, then days),
+  "Behind pace: 62% of the week left · resets in 30 hours" (hours up to two days, then days; the
+  time is a button whose tooltip gives the exact reset on hover, keyboard focus or a tap),
   "On pace · week resets in 3 days", or,
   once the reset has passed, "Week reset 3 hours ago · no run has read it since"; no line while the
   reset is unknown or more than a week ahead. An account its agent refused at its usage limit shows
   a warning line "Refused at its usage limit. Its projects wait until <time>." Its
-  projects wrap between names, never inside one
+  projects wrap between names, and inside a name only when it is wider than the row
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which

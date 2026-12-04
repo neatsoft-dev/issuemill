@@ -32,6 +32,7 @@ import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
+import { Tooltip } from "@spy4x/preact-ui/tooltip"
 import {
   type AccountUsage,
   type AccountWeek,
@@ -694,6 +695,26 @@ function GroupLimitList(
 }
 
 /**
+ * The reset time's button: a 44 px tap target on a phone (36 px from `sm`), with negative margins
+ * so the muted line keeps its height. The focus ring sits on the time itself rather than on that
+ * taller box.
+ */
+const RESET_TRIGGER =
+  `min-h-11 -my-4 items-center sm:min-h-9 sm:-my-3 focus-visible:ring-0 focus-visible:ring-offset-0`
+
+/**
+ * Where the hidden tooltip sits, since it still takes up room and can make the page scroll
+ * sideways. A page scrolls only toward its end: right on an English page, left on an Arabic one.
+ * So the tooltip opens from the time's end toward its start, not centred on it, and on a
+ * right-to-left page from the time's start toward its end. The page's direction decides, not the
+ * line's: an Arabic page's English pace line runs left to right, where `end-0` alone would grow the
+ * tooltip to the left, off the page; `start-0` grows it to the right, where the page cannot scroll.
+ * Shown, the tooltip still slides into view.
+ */
+const RESET_TIP =
+  `start-auto end-0 translate-x-0 [&:dir(rtl)]:translate-x-0 [[dir=rtl]_&]:start-0 [[dir=rtl]_&]:end-auto`
+
+/**
  * An account's weekly pace, one muted line from `week` as the overview carries it, worked out at
  * render with no timer, in hours up to two days and days after them, through
  * `Intl.RelativeTimeFormat` ("in 30 hours": the house `When` reads "a moment ago" for a future
@@ -701,7 +722,8 @@ function GroupLimitList(
  * prefers it, "On pace · week resets in 3 days" on or ahead of pace, and "Week reset 3 hours ago ·
  * no run has read it since" once the reset has passed. Nothing without `week`. Only "Behind pace"
  * stands out, in the text colour: no warning tone, since pace stops nothing. The time keeps on one
- * line and shows the exact reset on hover.
+ * line and is a button whose tooltip shows the exact reset on hover, on keyboard focus and on a
+ * tap.
  */
 export function AccountPaceLine(
   { week }: { week: AccountWeek | null | undefined },
@@ -712,14 +734,27 @@ export function AccountPaceLine(
   const state = hours <= 0 ? `reset` : week.pace > 0 ? `behind` : `on`
   // Hours up to two days, as "tomorrow" could mean 25 or 47 hours to the reset; days after.
   const relative = new Intl.RelativeTimeFormat(format.locale, { numeric: `auto` })
+  const when = Math.abs(hours) < 48
+    ? relative.format(Math.round(hours), `hour`)
+    : relative.format(Math.round(hours / 24), `day`)
   const time = (lead: string) => (
     <span class="whitespace-nowrap">
       {`${lead} `}
-      <time dir="auto" dateTime={week.resetsAt} title={format.exact(week.resetsAt)}>
-        {Math.abs(hours) < 48
-          ? relative.format(Math.round(hours), `hour`)
-          : relative.format(Math.round(hours / 24), `day`)}
-      </time>
+      <Tooltip
+        ariaLabel={when}
+        content={format.exact(week.resetsAt)}
+        focusable
+        class={RESET_TRIGGER}
+        contentClass={RESET_TIP}
+      >
+        <time
+          class="rounded-sm group-focus-visible:ring-2 group-focus-visible:ring-focus"
+          dir="auto"
+          dateTime={week.resetsAt}
+        >
+          {when}
+        </time>
+      </Tooltip>
     </span>
   )
   return (
@@ -757,7 +792,11 @@ export function AccountStatsLines(
   const limit = groupLimits.find((group) => group.id === account.group?.id)
   const today = centsMicros(stats.spendTodayMicros)
   const line = (text: string) => (
-    <span class="text-xs text-muted tabular-nums wrap-anywhere" data-e2e="limits-account-stats">
+    <span
+      class="text-xs text-muted tabular-nums wrap-anywhere"
+      dir="auto"
+      data-e2e="limits-account-stats"
+    >
       {text}
     </span>
   )
@@ -931,6 +970,7 @@ function AccountList(
                     )
                 )
                 : undefined}
+              stack
               dataE2E="limits-account-row"
             />
           )
