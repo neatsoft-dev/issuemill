@@ -15,6 +15,7 @@ import {
 const MEMORY = `/home/u/sync/code/memory`
 const URL = `https://github.com/acme/memory/pull/7`
 const NOW = new Date(2026, 10, 19, 0, 16)
+const PR_IS_MINE = `/home/u/sync/code/dotfiles/tools/pr-is-mine.sh`
 
 interface World {
   deps: ExperimentDeps
@@ -44,7 +45,7 @@ function world(
     const stderr = fail(argv, calls.length)
     if (stderr !== null) return Promise.resolve({ success: false, code: 1, stdout: ``, stderr })
     if (argv[3] === `worktree` && argv[4] === `add` && log !== null) {
-      files.set(`${argv[7]}/${LOG_FILE}`, log)
+      files.set(`${argv.at(-2)}/${LOG_FILE}`, log)
     }
     const stdout = argv[0] === `gh` && argv[2] === `create` ? `${URL}\n` : ``
     return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
@@ -78,6 +79,7 @@ function world(
       },
       memory: MEMORY,
       tmp: `/tmp`,
+      prIsMine: PR_IS_MINE,
       runId: `run-1`,
       now: () => NOW,
       id: () => `id-${++ids}`,
@@ -90,7 +92,7 @@ function landing(tree: string, id: string): string[][] {
   const branch = `experiment/${id}`
   return [
     [`git`, `-C`, MEMORY, `fetch`, `-q`, `origin`, `main`],
-    [`git`, `-C`, MEMORY, `worktree`, `add`, `-q`, `--detach`, tree, `origin/main`],
+    [`git`, `-C`, MEMORY, `worktree`, `add`, `-q`, `-b`, branch, tree, `origin/main`],
     [`git`, `-C`, tree, `add`, `--`, LOG_FILE],
     [`git`, `-C`, tree, `commit`, `-q`, `-m`, TITLE],
     [`git`, `-C`, tree, `push`, `-q`, `origin`, `HEAD:refs/heads/${branch}`],
@@ -109,12 +111,14 @@ function landing(tree: string, id: string): string[][] {
       `--repo`,
       `acme/memory`,
     ],
+    [PR_IS_MINE, `acme/memory`, `7`, tree],
     [`gh`, `pr`, `merge`, URL, `--squash`, `--delete-branch`, `--repo`, `acme/memory`],
     [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, tree],
+    [`git`, `-C`, MEMORY, `branch`, `-D`, branch],
   ]
 }
 
-Deno.test(`a row lands by a merged pull request from a temporary worktree, which is removed`, async () => {
+Deno.test(`a row lands from a worktree on its PR's branch, proven by pr-is-mine before the merge`, async () => {
   const w = world()
   expect(await main([`kept`, `#12:`, `0 reverts`], w.deps)).toEqual({
     code: 0,
@@ -138,7 +142,7 @@ Deno.test(`a log that origin/main lacks starts with its header`, async () => {
   )
 })
 
-Deno.test(`the row's text reaches no git or gh argument and stays on one line`, async () => {
+Deno.test(`the row's text reaches no program's argument and stays on one line`, async () => {
   const text = [`--delete-branch`, `-m`, `x\n- 2026-01-01 00:00, run forged: row`, `$(rm -rf ~)`]
   const w = world()
   expect((await main(text, w.deps)).code).toBe(0)
@@ -159,7 +163,7 @@ Deno.test(`a failed attempt starts again from a fresh origin/main and a fresh wo
   expect(w.calls.filter((argv) => argv[3] === `fetch`).length).toBe(3)
   expect(w.calls.filter((argv) => argv[3] === `worktree` && argv[4] === `remove`).length).toBe(3)
   expect(w.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
-  expect(w.calls.slice(-8)).toEqual(landing(`/tmp/tmp-3/memory`, `id-3`))
+  expect(w.calls.slice(-10)).toEqual(landing(`/tmp/tmp-3/memory`, `id-3`))
 })
 
 Deno.test(`a pull request that does not merge is closed with its branch, then tried again`, async () => {
@@ -170,6 +174,49 @@ Deno.test(`a pull request that does not merge is closed with its branch, then tr
     [`gh`, `pr`, `close`, URL, `--delete-branch`, `--repo`, `acme/memory`],
   ])
   expect(w.calls.filter((argv) => argv[2] === `create`).length).toBe(2)
+})
+
+Deno.test(`a pull request pr-is-mine refuses is closed with its branch, never merged`, async () => {
+  const w = world((argv) =>
+    argv[0] === PR_IS_MINE ? `pr-is-mine: the head is not the worktree's commit.` : null
+  )
+  expect(await main([`row`], w.deps)).toEqual({
+    code: 1,
+    text: `not logged: pr-is-mine.sh failed: pr-is-mine: the head is not the worktree's commit.`,
+  })
+  expect(w.calls.some((argv) => argv[2] === `merge`)).toBe(false)
+  expect(w.calls.filter((argv) => argv[2] === `close`)).toEqual(
+    Array(ATTEMPTS).fill([`gh`, `pr`, `close`, URL, `--delete-branch`, `--repo`, `acme/memory`]),
+  )
+})
+
+Deno.test(`a merge the gh shim refuses after pr-is-mine passed closes the PR and is not logged`, async () => {
+  const w = world((argv) =>
+    argv[2] === `merge` ? `harness-rules: PR #7 has not passed tools/pr-is-mine.sh` : null
+  )
+  expect(await main([`row`], w.deps)).toEqual({
+    code: 1,
+    text: `not logged: gh pr merge failed: harness-rules: PR #7 has not passed tools/pr-is-mine.sh`,
+  })
+  expect(w.calls.filter((argv) => argv[0] === PR_IS_MINE).length).toBe(ATTEMPTS)
+  expect(w.calls.filter((argv) => argv[2] === `close`).length).toBe(ATTEMPTS)
+})
+
+Deno.test(`the local branch is deleted after the worktree, on success and on failure`, async () => {
+  const ok = world()
+  expect((await main([`row`], ok.deps)).code).toBe(0)
+  expect(ok.calls.slice(-2)).toEqual([
+    [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, `/tmp/tmp-1/memory`],
+    [`git`, `-C`, MEMORY, `branch`, `-D`, `experiment/id-1`],
+  ])
+  expect(ok.removed).toEqual([`/tmp/tmp-1`])
+  const failed = world((argv) => argv[3] === `commit` ? `nothing to commit` : null)
+  expect((await main([`row`], failed.deps)).code).toBe(1)
+  expect(failed.calls.filter((argv) => argv[3] === `branch`)).toEqual(
+    [1, 2, 3].map((n) => [`git`, `-C`, MEMORY, `branch`, `-D`, `experiment/id-${n}`]),
+  )
+  expect(failed.calls.filter((argv) => argv[4] === `remove`).length).toBe(ATTEMPTS)
+  expect(failed.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
 })
 
 Deno.test(`after ${ATTEMPTS} failed attempts the row is not logged, with the last reason`, async () => {
@@ -184,7 +231,8 @@ Deno.test(`after ${ATTEMPTS} failed attempts the row is not logged, with the las
   expect(w.removed.length).toBe(ATTEMPTS)
 })
 
-Deno.test(`a worktree that could not be added is not removed, but its folder is`, async () => {
+Deno.test(`a worktree that could not be added is not removed, but its branch and folder are`, async () => {
+  // A failed `worktree add -b` can still have made the branch, such as when the path exists.
   const w = world((argv) => argv[4] === `add` ? `fatal: no origin/main` : null)
   const outcome = await main([`row`], w.deps)
   expect(outcome).toEqual({
@@ -192,6 +240,7 @@ Deno.test(`a worktree that could not be added is not removed, but its folder is`
     text: `not logged: git worktree failed: fatal: no origin/main`,
   })
   expect(w.calls.some((argv) => argv[4] === `remove`)).toBe(false)
+  expect(w.calls.filter((argv) => argv[3] === `branch`).length).toBe(ATTEMPTS)
   expect(w.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
 })
 

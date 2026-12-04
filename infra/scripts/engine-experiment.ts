@@ -1,9 +1,10 @@
 /**
  * `deno task engine:experiment <row>`: lands one row in the background lead's experiment log in
  * the owner's memory repository by pull request, from a temporary worktree (docs/engine-lessons.md). Wires the
- * command to `git`, `gh` and the files of this host: the memory checkout is `ENGINE_MEMORY_DIR` or
- * `ENGINE_MEMORY_DIR`, the temporary folder goes in `TMPDIR` or `/tmp`. Prints one line and
- * exits with the command's code. It runs no program but `git` and `gh`.
+ * command to `git`, `gh`, `pr-is-mine.sh` and the files of this host: the memory checkout is
+ * `ENGINE_MEMORY_DIR`, the temporary folder goes in `TMPDIR` or `/tmp`, and `pr-is-mine.sh` is
+ * `PR_IS_MINE_SH` or dotfiles' copy under `HOME`. Prints one line and exits with the command's
+ * code. It runs no program but `git`, `gh` and that script.
  *
  * @module
  */
@@ -17,8 +18,31 @@ import {
 } from "../../libs/server/engine-lessons/experiment.ts"
 import { memoryDir } from "../../libs/server/engine-report/memory.ts"
 
-/** The `engine:experiment` task's permissions; `tests` in this folder hold the task to them. */
-export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh`] as const
+/** Where the owner's dotfiles keep `pr-is-mine.sh`, under `HOME`; `PR_IS_MINE_SH` overrides it. */
+export const PR_IS_MINE_IN_HOME = `sync/code/dotfiles/tools/pr-is-mine.sh`
+
+/**
+ * The `engine:experiment` task's permissions; `tests` in this folder hold the task to them. The
+ * task's shell picks the same `pr-is-mine.sh` that {@link prIsMineScript} picks, so Deno may run
+ * that one file and no other.
+ */
+export const PERMISSIONS = [
+  `--no-prompt`,
+  `-E`,
+  `-R`,
+  `-W`,
+  `--allow-run=git,gh,$(test -n "$PR_IS_MINE_SH" && echo $PR_IS_MINE_SH || ` +
+  `echo $HOME/${PR_IS_MINE_IN_HOME})`,
+] as const
+
+/** `pr-is-mine.sh`: `PR_IS_MINE_SH`, or dotfiles' copy under `HOME`; throws without either. */
+export function prIsMineScript(env: { get(name: string): string | undefined }): string {
+  const set = env.get(`PR_IS_MINE_SH`)
+  if (set) return set
+  const home = env.get(`HOME`)
+  if (!home) throw new Error(`set PR_IS_MINE_SH or HOME to find pr-is-mine.sh`)
+  return `${home}/${PR_IS_MINE_IN_HOME}`
+}
 
 /** The temporary folder's parent: `TMPDIR`, or `/tmp`; throws when it is not absolute. */
 export function tmpParent(env: { get(name: string): string | undefined }): string {
@@ -47,6 +71,7 @@ export async function main(args: string[]): Promise<number> {
       files,
       memory: memoryDir(),
       tmp: tmpParent(processEnv),
+      prIsMine: prIsMineScript(processEnv),
       runId: processEnv.get(`ENGINE_RUN_ID`) ?? null,
       now: () => new Date(),
       id: uuidV7,

@@ -1,13 +1,14 @@
 /**
  * `engine:experiment <row>`: adds one row to the background lead's experiment log in
  * the owner's memory repository (docs/engine-lessons.md). The row is committed in a temporary worktree cut from
- * `origin/main` and lands by a pull request that is merged at once, so the main checkout's
- * uncommitted changes and local commits neither stop the row nor travel with it, and the main
- * checkout's files and branches are never touched.
+ * `origin/main` on its own new branch and lands by a pull request that `pr-is-mine.sh` proves ours
+ * and that is then merged at once, so the main checkout's uncommitted changes and local commits
+ * neither stop the row nor travel with it, and the main checkout's files and current branch are
+ * never touched.
  *
  * Every program runs from an argument list through the injected {@link Exec}, never a shell. The
- * row's text reaches only the log file: no argument of `git` or `gh` holds it, so it cannot become
- * a flag.
+ * row's text reaches only the log file: no argument of `git`, `gh` or `pr-is-mine.sh` holds it, so
+ * it cannot become a flag.
  *
  * @module
  */
@@ -54,6 +55,11 @@ export interface ExperimentDeps {
   memory: string
   /** The folder the temporary worktree's parent is made in. */
   tmp: string
+  /**
+   * The absolute path of dotfiles' `tools/pr-is-mine.sh`, which must pass before the merge: the
+   * harness's `gh` shim merges only a pull request whose head it recorded.
+   */
+  prIsMine: string
   /** The run that logs the row, or null outside a run. */
   runId: string | null
   now(): Date
@@ -79,30 +85,38 @@ export function experimentRow(text: string, runId: string | null, now: Date): st
   return `- ${localStamp(now)}, run ${runId ?? `none`}: ${text.replace(/\s+/g, ` `).trim()}\n`
 }
 
-/** Runs one step; its trimmed stdout, or a throw naming the step and git's or gh's reason. */
+/** Runs one step; its trimmed stdout, or a throw naming the step and the program's reason. */
 async function step(deps: ExperimentDeps, argv: string[]): Promise<string> {
   const out = await deps.exec(argv, { signal: AbortSignal.timeout(STEP_TIMEOUT_MS) })
   if (!out.success) {
-    const name = argv[0] === `git` ? `git ${argv[3]}` : `${argv[0]} ${argv[1]} ${argv[2]}`
+    const name = argv[0] === `git`
+      ? `git ${argv[3]}`
+      : argv[0] === `gh`
+      ? `gh ${argv[1]} ${argv[2]}`
+      : basename(argv[0])
     throw new Error(`${name} failed: ${out.stderr.trim().replace(/\s+/g, ` `).slice(0, 300)}`)
   }
   return out.stdout.trim()
 }
 
 /**
- * One attempt: fetch `origin/main`, cut a detached worktree from it in a new temporary folder,
- * append the row, commit only the log, push the commit to a new branch, open its pull request and
- * merge it. A pull request that does not merge is closed with its branch. The worktree and its
- * folder are removed whatever happens. Answers the merged pull request's URL; a failed step throws.
+ * One attempt: fetch `origin/main`, cut a worktree from it on a new `experiment/<id>` branch in a
+ * new temporary folder, append the row, commit only the log, push the branch, open its pull
+ * request, prove it ours with `pr-is-mine.sh` and merge it. A pull request that is refused or does
+ * not merge is closed with its branch. The worktree, the local branch and the folder are removed
+ * whatever happens. Answers the merged pull request's URL; a failed step throws.
  */
 async function land(deps: ExperimentDeps, row: string): Promise<string> {
   const git = (dir: string, ...args: string[]) => step(deps, [`git`, `-C`, dir, ...args])
   await git(deps.memory, `fetch`, `-q`, `origin`, `main`)
   const folder = await deps.files.makeTempDir(deps.tmp)
   const tree = `${folder}/memory`
+  const branch = `experiment/${deps.id()}`
+  const quietly = (argv: string[]) =>
+    deps.exec(argv, { signal: AbortSignal.timeout(STEP_TIMEOUT_MS) }).catch(() => null)
   let added = false
   try {
-    await git(deps.memory, `worktree`, `add`, `-q`, `--detach`, tree, `origin/main`)
+    await git(deps.memory, `worktree`, `add`, `-q`, `-b`, branch, tree, `origin/main`)
     added = true
     const file = `${tree}/${LOG_FILE}`
     if (!await deps.files.exists(file)) {
@@ -112,9 +126,9 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
     await deps.files.appendText(file, row)
     await git(tree, `add`, `--`, LOG_FILE)
     await git(tree, `commit`, `-q`, `-m`, TITLE)
-    const branch = `experiment/${deps.id()}`
     await git(tree, `push`, `-q`, `origin`, `HEAD:refs/heads/${branch}`)
-    const gh = (...args: string[]) => step(deps, [`gh`, ...args, `--repo`, memoryRepo(deps.memory)])
+    const repo = memoryRepo(deps.memory)
+    const gh = (...args: string[]) => step(deps, [`gh`, ...args, `--repo`, repo])
     const url = await gh(
       `pr`,
       `create`,
@@ -128,6 +142,7 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
       `<!-- agent -->\nOne row for \`${LOG_FILE}\`, from \`engine:experiment\`.`,
     )
     try {
+      await step(deps, [deps.prIsMine, repo, url.slice(url.lastIndexOf(`/`) + 1), tree])
       await gh(`pr`, `merge`, url, `--squash`, `--delete-branch`)
     } catch (error) {
       await gh(`pr`, `close`, url, `--delete-branch`).catch(() => null)
@@ -135,11 +150,9 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
     }
     return url
   } finally {
-    if (added) {
-      await deps.exec([`git`, `-C`, deps.memory, `worktree`, `remove`, `--force`, tree], {
-        signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
-      }).catch(() => null)
-    }
+    if (added) await quietly([`git`, `-C`, deps.memory, `worktree`, `remove`, `--force`, tree])
+    // Also after a failed `worktree add -b`, which can leave the new branch behind.
+    await quietly([`git`, `-C`, deps.memory, `branch`, `-D`, branch])
     await deps.files.removeTree(folder).catch(() => null)
   }
 }

@@ -56,6 +56,12 @@ export const ALLOWED: readonly Allowed[] = [
     why: `falls back to the owner's shared lock script; HEAVY_SH overrides it`,
   },
   {
+    path: /^deno\.jsonc$/,
+    line:
+      /\|\| echo \$HOME\/sync\/code\/dotfiles\/tools\/pr-is-mine\.sh\) \.\/infra\/scripts\/engine-experiment\.ts"/,
+    why: `engine:experiment may run the owner's pr-is-mine.sh; PR_IS_MINE_SH overrides it`,
+  },
+  {
     path: /^docs\/products\.md$/,
     line: /github\.com\/spy4x\/ledger\b/,
     why: `Seed's own doc, taken as Seed ships it, names the product it was written from`,

@@ -150,19 +150,22 @@ deno task engine:experiment "Retro 2026-11-19, kept: #12, 0 reverts"
 The retro logs each decision as one row of `experiments/background-lead.md` in <owner>/memory:
 `- <local date time>, run <ENGINE_RUN_ID or none>: <text>`, the text folded onto one line. One
 attempt fetches `origin/main` into the memory checkout (`ENGINE_MEMORY_DIR`, or
-`/srv/code/memory`), cuts a detached worktree from it in a new folder under `TMPDIR` (or
-`/tmp`), appends the row, commits only that file, pushes the commit to a new `experiment/<id>`
-branch, opens its pull request and merges it. A pull request that does not merge is closed with its
-branch. The worktree and its folder are removed whatever happens.
+`/srv/code/memory`), cuts a worktree from it on a new `experiment/<id>` branch in a new folder
+under `TMPDIR` (or `/tmp`), appends the row, commits only that file, pushes the branch, opens its
+pull request, proves it ours with dotfiles' `tools/pr-is-mine.sh` (`PR_IS_MINE_SH`, or the
+owner's dotfiles copy under `HOME`) and merges it: the harness's `gh` merges only a pull request
+that script passed at its head. A pull request that is refused or does not merge is closed with
+its branch. The worktree, its local branch and its folder are removed whatever happens.
 
-The main checkout lends its objects and remote only: its files, branches and uncommitted changes are
-never touched, so the owner's work in progress neither stops the row nor travels with it. A failed
+The main checkout lends its objects and remote only: its files, current branch and uncommitted
+changes are never touched, so the owner's work in progress neither stops the row nor travels with it. A failed
 attempt starts again from a fresh `origin/main`, 3 attempts in all. A row that did not land exits
 with 1 and prints `not logged: <reason>`; an empty row exits with 2 and runs nothing; a landed row
 prints `logged: <pull request URL>`.
 
-`git` and `gh` run from argument lists, never a shell, and the row's text goes only into the file:
-no argument holds it, so it cannot become a flag. The task may run only `git` and `gh`.
+`git`, `gh` and the script run from argument lists, never a shell, and the row's text goes only
+into the file: no argument holds it, so it cannot become a flag. The task may run only `git`, `gh`
+and that one script.
 
 ## The table
 
