@@ -300,6 +300,19 @@ test("on a 1440 × 900 screen the hero's words and the video beside them stay in
   await expect(page.locator("[data-e2e=home-video]")).toBeInViewport()
 })
 
+for (const [path, row] of [["/", "home-offers"], ["/pricing", "pricing-offers"]]) {
+  test(`on a 1440 × 900 screen the offer titles on ${path} start at the same height`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(path)
+    const titles = page.locator(`[data-e2e=${row}] h3`)
+
+    await expect(titles).not.toHaveCount(0)
+    const tops = await titles.evaluateAll((all) => all.map((h) => h.getBoundingClientRect().top))
+    const first = tops[0]
+    for (const top of tops) expect(Math.abs(top - first)).toBeLessThanOrEqual(1)
+  })
+}
+
 test("a phone visitor without JavaScript sees the Now screen under How it works, within the screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
