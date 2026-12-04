@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
 const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
@@ -15,6 +16,8 @@ import {
   MAX_WATCH_MS,
   mergeRunOf,
   PIPELINE_PAGES,
+  pipelineAddress,
+  pipelineUrl,
   settleWatches,
   tagPipeline,
   type Wake,
@@ -26,8 +29,8 @@ import {
 
 const REF = `jsr:@spy4x/platform@1.2.3`
 const META = `https://jsr.io/@spy4x/platform/meta.json`
-const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
-const API = `https://ci.antonshubin.com/api/repos/7/pipelines/41`
+const PIPELINE = `https://ci.example.com/repos/7/pipeline/41`
+const API = `https://ci.example.com/api/repos/7/pipelines/41`
 const TOKEN = `test-token`
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const NO_MERGE_RUNS = { mergeAfter: [], mergeStopped: [] }
@@ -154,10 +157,11 @@ Deno.test(`a pipeline address on another host is unreadable and gets no token`, 
   const { calls, reads } = hostOf(() => json({ status: `success` }))
   for (
     const url of [
-      `https://ci.example.com/repos/7/pipeline/41`,
-      `http://ci.antonshubin.com/repos/7/pipeline/41`,
-      `https://ci.antonshubin.com.example.com/repos/7/pipeline/41`,
-      `https://ci.antonshubin.com/repos/7/pipeline/41x`,
+      `https://ci.example.org/repos/7/pipeline/41`,
+      `https://ciXexample.com/repos/7/pipeline/41`,
+      `http://ci.example.com/repos/7/pipeline/41`,
+      `https://ci.example.com.example.com/repos/7/pipeline/41`,
+      `https://ci.example.com/repos/7/pipeline/41x`,
     ]
   ) {
     expect(await reads.pipelineStatus(url)).toBe(null)
@@ -199,8 +203,8 @@ Deno.test(`a pipeline answer past the size limit is cut off and is unreadable`, 
 
 /** Three green `pull_request_metadata` pipelines of acme/seed numbered above 100. */
 const HOLD = `pipelines acme/seed pull_request_metadata 3 after 100`
-const LOOKUP = `https://ci.antonshubin.com/api/repos/lookup/acme/seed`
-const page = (n: number) => `https://ci.antonshubin.com/api/repos/15/pipelines?perPage=50&page=${n}`
+const LOOKUP = `https://ci.example.com/api/repos/lookup/acme/seed`
+const page = (n: number) => `https://ci.example.com/api/repos/15/pipelines?perPage=50&page=${n}`
 
 interface Listed {
   number: number
@@ -348,7 +352,7 @@ Deno.test(`a Woodpecker answer past the size limit leaves a pipelines hold unrea
   expect(seen.cancelled).toBe(true)
 })
 
-const TAGS = `https://ci.antonshubin.com/api/repos/15/pipelines?perPage=50&event=tag`
+const TAGS = `https://ci.example.com/api/repos/15/pipelines?perPage=50&event=tag`
 /** A Woodpecker that knows acme/seed as repository 15 and lists `tags` as its tag pipelines. */
 const tagsOf = (tags: unknown) => (url: string) =>
   url === LOOKUP ? json({ id: 15 }) : url === TAGS ? json(tags) : json([], 404)
@@ -361,7 +365,7 @@ Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`
   ]
   const { calls, host } = hostOf(tagsOf(listed))
   expect(await tagPipeline(host, `acme/seed`, `v1.5.1`))
-    .toBe(`https://ci.antonshubin.com/repos/15/pipeline/51`)
+    .toBe(`https://ci.example.com/repos/15/pipeline/51`)
   expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS])
   for (const call of calls) {
     expect(call.init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
@@ -372,7 +376,7 @@ Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`
 Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeline lookup`, async () => {
   const { calls, host } = hostOf(() => json([], 404))
   expect(await tagPipeline(host, `acme/a b?`, `v1.0.0`)).toBe(null)
-  expect(calls[0].url).toBe(`https://ci.antonshubin.com/api/repos/lookup/acme/a%20b%3F`)
+  expect(calls[0].url).toBe(`https://ci.example.com/api/repos/lookup/acme/a%20b%3F`)
 })
 
 Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no pipeline`, async () => {
@@ -387,6 +391,21 @@ Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no 
   ]
   for (const answer of answers) {
     expect(await tagPipeline(hostOf(answer).host, `acme/seed`, `v1.5.1`)).toBe(null)
+  }
+})
+
+Deno.test(`without a Woodpecker no pipeline address is recognised and nothing is asked`, async () => {
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    const { calls, host, reads } = hostOf(() => json({ status: `success` }))
+    expect(pipelineUrl().test(PIPELINE)).toBe(false)
+    expect(pipelineAddress(PIPELINE)).toBe(null)
+    expect(await reads.pipelineStatus(PIPELINE)).toBe(null)
+    expect(await reads.pipelinesMet(HOLD)).toBe(null)
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
+    expect(calls).toEqual([])
+  } finally {
+    setInstall(TEST_INSTALL)
   }
 })
 

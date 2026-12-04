@@ -16,7 +16,11 @@ import {
   OWNER_PLACE,
   readHarness,
   SHIPPED_HARNESS_DIR,
+  WOODPECKER_PLACE,
 } from "./harness.ts"
+import { LEAD_BRIEF_FILE } from "@server/engine-queue/starter.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { RUN } from "./testing/sample.ts"
 
 const FLAG = `/state/runs/id/stop`
@@ -177,6 +181,18 @@ Deno.test(`the install place in a brief is filled with the installation's folder
 Deno.test(`the owner and memory places are filled from the installation's settings`, () => {
   const filled = fillInstall(`${OWNER_PLACE}/ringmaster and ${MEMORY_PLACE}`, `/opt/ringmaster`)
   expect(filled).toBe(`acme/ringmaster and acme/memory`)
+})
+
+Deno.test(`the lead brief's watch address names the installation's Woodpecker, or a stand-in without one`, async () => {
+  const brief = await Deno.readTextFile(LEAD_BRIEF_FILE)
+  expect(brief).toContain(`"${WOODPECKER_PLACE}/repos/<id>/pipeline/<n>"`)
+  expect(fillInstall(brief)).toContain(`"https://ci.example.com/repos/<id>/pipeline/<n>"`)
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    expect(fillInstall(brief)).toContain(`"https://<your Woodpecker>/repos/<id>/pipeline/<n>"`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })
 
 Deno.test(`no shipped brief or harness file names a path of one machine or its owner`, async () => {

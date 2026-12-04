@@ -727,7 +727,7 @@ its `pull_request` webhook, so nothing
 would ever start its pipeline. Ten minutes after the owner's gate comment on that head, merge on
 green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
 `redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
-`ci.antonshubin.com`, it takes the newest failed delivery of an `opened`, `synchronize` or
+the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), it takes the newest failed delivery of an `opened`, `synchronize` or
 `reopened` event whose payload names the PR at that head, reading at most 10 payloads, and
 redelivers that one. A hook's URL, which holds the Woodpecker token, never leaves `gh`: the hook
 list prints only ids and a payload read only the PR number and head, and no error text of these
@@ -760,7 +760,7 @@ A gate-passed PR whose checks all finished with one failed is judged by where it
 - **Every red check is a GitHub Actions job** (its link is `github.com/<repo>/actions/runs/<id>`):
   the failed jobs of each run are re-run once per head, with `gh run rerun <id> --failed`, no log
   read. A head red again after that, or a rerun GitHub refused, gets a lead run.
-- **Every red check is a pipeline on the engine's own Woodpecker** (`ci.antonshubin.com`): the
+- **Every red check is a pipeline on the engine's own Woodpecker** (`ENGINE_WOODPECKER_URL`; without it none is): the
   table below.
 - **Anything else**, CircleCI or a mix of CIs: a lead run, since the engine cannot restart it.
 
@@ -808,7 +808,8 @@ works on the item holds it. A held head writes no row, so a later sweep tries ag
 queue's hold does not apply, since a live project has none, and neither does the tooling hold,
 which never holds work that finishes a merge. Test names and step names in that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
-token from the accounts file goes only into the `Authorization` header to `ci.antonshubin.com`.
+token from the accounts file goes only into the `Authorization` header to the installation's
+Woodpecker (`ENGINE_WOODPECKER_URL`).
 
 ### Worktree sweep
 
@@ -977,11 +978,11 @@ the old engine's `watchTagBuild`, `confirmPublish` and `announce`), so the tags 
 are watched while the next bump waits behind them. It waits out the old engine or a deploy as the
 bump does. Every save is guarded by the row still being in the stage it was read in. Woodpecker
 and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
-`ci.antonshubin.com`, and each answer has a deadline and is cut at 4 MiB.
+`ENGINE_WOODPECKER_URL`, none is sent without it, and each answer has a deadline and is cut at 4 MiB.
 
 | `tag-build`, the row                               | What the pass does                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| No `pipeline`                                      | Looks the repository up (`repos/lookup/<owner>/<repo>`) and lists its 50 newest tag pipelines; the one whose `ref` is `refs/tags/<tag>` is saved as `pipeline = https://ci.antonshubin.com/repos/<id>/pipeline/<n>` and judged in the same pass |
+| No `pipeline`                                      | Looks the repository up (`repos/lookup/<owner>/<repo>`) and lists its 50 newest tag pipelines; the one whose `ref` is `refs/tags/<tag>` is saved as `pipeline = <ENGINE_WOODPECKER_URL>/repos/<id>/pipeline/<n>` and judged in the same pass |
 | Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, a wait                                   |
 | The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
 | `pending` or `running`                             | No line, a wait                                                                        |
@@ -1207,7 +1208,7 @@ log line (the sweep), the run stays closed, and the lease brings the item back.
 A run's answer is written by a model, so each field is capped before it is stored: a handoff and a
 reason at 65,536 characters, `waits_on` at 20 different references of at most 240 characters, and
 `merge` and `watch` at 20 entries each. A `watch` entry is kept only when its address is
-a pipeline on the engine's own Woodpecker server (`https://ci.antonshubin.com/repos/<id>/pipeline/<n>`),
+a pipeline on the engine's own Woodpecker server (`<ENGINE_WOODPECKER_URL>/repos/<id>/pipeline/<n>`; none without the setting),
 the only host its token is sent to, and its `after` holds something; the address is rebuilt from its
 id and number, and each entry starts its 3-hour clock (`pendingSince`) at the settle. Every other end
 clears the watches. One handoff costs at most 20 `gh` calls per tick for its pending checks.
@@ -1220,9 +1221,10 @@ and nothing else; `git` pushes a dead run's unpushed work and a [pin bump](#pin-
 which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
 the account tokens file, the lead brief, the runs folder `~/.local/state/ringmaster-next/runs` (a
 dead run's event log) and the pins folder `~/.local/state/ringmaster-next/pins`, writes only those
-two folders, and reaches only `ci.antonshubin.com` and `jsr.io`; the commands it runs are not held
+two folders, and reaches only Postgres, the ntfy server, `jsr.io` and the host of
+`ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`); the commands it runs are not held
 to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
-runs folder fails its starts. The Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or
+runs folder fails its starts. The Woodpecker token goes only to `ENGINE_WOODPECKER_URL`. SIGTERM or
 SIGINT stops it after the current pass.
 
 ### Answers posted on GitHub

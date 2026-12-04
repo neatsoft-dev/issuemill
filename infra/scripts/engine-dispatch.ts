@@ -16,7 +16,7 @@
  * bump PR is closed or its version is on JSR (`release-stop.ts`), and
  * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
  * the ntfy server: the host of `ENGINE_NTFY_URL`, which the task appends to its network permission
- * (`engine-ntfy-host.ts`), or else `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the
+ * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`), or else `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the
  * owner's accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
  * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}). Once a day, before a pass,

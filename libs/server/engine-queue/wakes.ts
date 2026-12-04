@@ -16,6 +16,7 @@ import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
+import { escape, install } from "@server/engine-settings/install.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
 import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
@@ -39,18 +40,28 @@ export const ANSWER_MAX_BYTES = 4 * 1024 * 1024
 /** How long a watched pipeline may stay pending or unreadable before its watch stops: 3 hours. */
 export const MAX_WATCH_MS = 3 * 60 * 60 * 1000
 
-/** The only Woodpecker server the token is ever sent to. */
-const WOODPECKER = `https://ci.antonshubin.com`
-/** A watched pipeline's address: group 1 is the repository's id, group 2 the pipeline's number. */
-export const PIPELINE_URL = /^https:\/\/ci\.antonshubin\.com\/repos\/(\d+)\/pipeline\/(\d+)(?:\/|$)/
+/** A pattern that matches no text. */
+const NOTHING = /(?!)/
 
 /**
- * The address of the pipeline `url` names on {@link WOODPECKER}, rebuilt from its repository id and
- * number so nothing after them is kept; `null` for an address on any other host.
+ * A pipeline's address on the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), the only server
+ * the token is ever sent to: group 1 is the repository's id, group 2 the pipeline's number. Without
+ * a Woodpecker it matches nothing, so no address is watched, read or restarted.
+ */
+export function pipelineUrl(): RegExp {
+  const origin = install().woodpeckerUrl
+  if (!origin) return NOTHING
+  return new RegExp(`^${escape(origin)}/repos/(\\d+)/pipeline/(\\d+)(?:/|$)`)
+}
+
+/**
+ * The address of the pipeline `url` names on the installation's Woodpecker ({@link pipelineUrl}),
+ * rebuilt from its repository id and number so nothing after them is kept; `null` for an address on
+ * any other host, and for every address without a Woodpecker.
  */
 export function pipelineAddress(url: string): string | null {
-  const [, id, number] = PIPELINE_URL.exec(url) ?? []
-  return id ? `${WOODPECKER}/repos/${id}/pipeline/${number}` : null
+  const [, id, number] = pipelineUrl().exec(url) ?? []
+  return id ? `${install().woodpeckerUrl}/repos/${id}/pipeline/${number}` : null
 }
 /** Woodpecker pipeline states that are not final yet. */
 export const RUNNING = [`pending`, `running`]
@@ -168,15 +179,20 @@ async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promi
   }
 }
 
-/** The Woodpecker token in the accounts file, or `null` without the file or a token. */
+/**
+ * The Woodpecker token in the accounts file, or `null` without the file or a token, and without a
+ * Woodpecker (`ENGINE_WOODPECKER_URL`), so no read of Woodpecker starts.
+ */
 export async function tokenOf(host: ConditionHost): Promise<string | null> {
-  return host.accountsFile ? ciTokenOf(await host.readText(host.accountsFile)) : null
+  if (!install().woodpeckerUrl || !host.accountsFile) return null
+  return ciTokenOf(await host.readText(host.accountsFile))
 }
 
 /**
  * What Woodpecker's API answers at `path`, `null` on a non-2xx answer. The token goes nowhere but
- * the `Authorization` header to {@link WOODPECKER}. Throws on a network error, a timeout after
- * {@link CI_TIMEOUT_MS}, a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
+ * the `Authorization` header to the installation's Woodpecker. Throws without one
+ * ({@link tokenOf} gives no token then), on a network error, a timeout after {@link CI_TIMEOUT_MS},
+ * a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
  */
 export async function woodpecker(
   host: ConditionHost,
@@ -184,7 +200,9 @@ export async function woodpecker(
   path: string,
   method = `GET`,
 ): Promise<unknown> {
-  const response = await host.fetch(`${WOODPECKER}/api/${path}`, {
+  const origin = install().woodpeckerUrl
+  if (!origin) throw new Error(`no Woodpecker is set (ENGINE_WOODPECKER_URL)`)
+  const response = await host.fetch(`${origin}/api/${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}` },
     redirect: `error`,
@@ -203,7 +221,7 @@ export async function woodpecker(
  * of another shape.
  */
 async function pipelineStatus(host: ConditionHost, url: string): Promise<string | null> {
-  const [, id, number] = PIPELINE_URL.exec(url) ?? []
+  const [, id, number] = pipelineUrl().exec(url) ?? []
   if (!id) return null
   try {
     const token = await tokenOf(host)
@@ -276,7 +294,9 @@ export async function tagPipeline(
     )
     if (list instanceof type.errors) return null
     const pipeline = list.find(({ ref }) => ref === `refs/tags/${tag}`)
-    return pipeline ? `${WOODPECKER}/repos/${found.id}/pipeline/${pipeline.number}` : null
+    return pipeline
+      ? `${install().woodpeckerUrl}/repos/${found.id}/pipeline/${pipeline.number}`
+      : null
   } catch {
     return null
   }

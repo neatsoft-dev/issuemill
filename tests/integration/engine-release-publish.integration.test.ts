@@ -27,7 +27,7 @@ const LATER = new Date(`2026-11-29T05:10:00.000Z`)
 const UI = `spy4x/preact-components`
 const PR = `${UI}#7`
 const ISSUE = `acme/ringmaster-next#9`
-const PIPELINE = `https://ci.antonshubin.com/repos/15/pipeline/51`
+const PIPELINE = `https://ci.example.com/repos/15/pipeline/51`
 const JSR = `jsr:@spy4x/preact-ui@1.5.0`
 const RECIPE = {
   bump: [`deno`, `task`, `release:bump`, `{version}`],

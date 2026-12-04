@@ -19,7 +19,7 @@ import { PUBLISH_MS, WATCH_MS } from "./release-stop.ts"
 
 const REPO = `spy4x/preact-components`
 const ISSUE = `acme/ringmaster-next#9`
-const PIPELINE = `https://ci.antonshubin.com/repos/15/pipeline/51`
+const PIPELINE = `https://ci.example.com/repos/15/pipeline/51`
 const BODY = `<!-- agent -->\nReleased ${REPO} 1.4.3 in code: ` +
   `https://github.com/${REPO}/pull/7, tag v1.4.3.`
 /** The time of every pass; a release entered its stage then, unless a test says otherwise. */
@@ -220,7 +220,7 @@ Deno.test(`a release that left tag-build meanwhile says so`, async () => {
 })
 
 Deno.test(`a saved pipeline on another host or a malformed tag fails the release and reads nothing`, async () => {
-  for (const over of [{ pipeline: `https://ci.example.com/repos/1/pipeline/2` }, { tag: `-x y` }]) {
+  for (const over of [{ pipeline: `https://ci.example.org/repos/1/pipeline/2` }, { tag: `-x y` }]) {
     const { ports, saves, reads } = portsOf()
     await watchTagBuild(ports, release(over))
     expect(reads).toEqual([])

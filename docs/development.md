@@ -208,8 +208,8 @@ after `env:decrypt`.
 An env file made before [#798](https://github.com/spy4x/ringmaster/pull/798) lacks the
 installation's settings: every engine command stops, and the engine pages fail, with an error that
 names the missing one. Copy `ENGINE_OWNER` and `ENGINE_CODE_ROOT` from `infra/envs/.env.example`
-into it, with your own values; `ENGINE_TIME_ZONE`, `ENGINE_ACCOUNTS_FILE` and `ENGINE_MEMORY_DIR`
-may stay empty ([the installation](engine-runs.md#the-installation)).
+into it, with your own values; `ENGINE_TIME_ZONE`, `ENGINE_ACCOUNTS_FILE`, `ENGINE_MEMORY_DIR` and
+`ENGINE_WOODPECKER_URL` may stay empty ([the installation](engine-runs.md#the-installation)).
 
 ## Mailing list issues
 

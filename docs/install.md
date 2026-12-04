@@ -68,6 +68,7 @@ echo issuemill | deno task init
 | `ENGINE_CODE_ROOT`            | an absolute folder for the checkouts, such as `/home/you/code`                     |
 | `ENGINE_TOOLING_REPOS`        | empty, or your `owner/repo` repositories of tooling fixes, comma-separated         |
 | `ENGINE_TIME_ZONE`            | your IANA zone, such as `Europe/Berlin`; UTC when empty                            |
+| `ENGINE_WOODPECKER_URL`       | empty, or your Woodpecker CI's https origin, such as `https://ci.example.com`      |
 
 Every engine setting is explained in [engine-runs.md](engine-runs.md#the-installation).
 

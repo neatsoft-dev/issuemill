@@ -412,11 +412,14 @@ export interface MainCommit {
 }
 
 /**
- * The `--jq` filter that prints the id of each webhook of a repository that posts to the owner's
- * Woodpecker server. Only ids leave `gh`: a hook's URL holds the Woodpecker token.
+ * The `--jq` filter that prints the id of each webhook of a repository that posts to the Woodpecker
+ * at `origin` (`ENGINE_WOODPECKER_URL`). Only ids leave `gh`: a hook's URL holds the Woodpecker
+ * token. `origin` goes into a jq string unescaped: `readWoodpeckerUrl` admits only a bare https
+ * origin as `URL` serialises it, which holds no quote, backslash or `\(`, so it never ends the
+ * string or interpolates.
  */
-export const WOODPECKER_HOOKS_JQ =
-  `.[] | select((.config.url // "") | startswith("https://ci.antonshubin.com/")) | .id`
+export const woodpeckerHooksJq = (origin: string): string =>
+  `.[] | select((.config.url // "") | startswith("${origin}/")) | .id`
 
 /** The `--jq` filter that prints the pull request a delivery's payload names: number and head. */
 export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\(.head.sha)"`
@@ -677,7 +680,7 @@ export interface GitHub {
   /**
    * Asks GitHub to send Woodpecker again the newest failed `pull_request` delivery that names the
    * pull request `ref` at `head`, from a webhook of `ref`'s own repository that posts to the
-   * owner's Woodpecker server. Reads at most {@link MAX_DELIVERY_READS} payloads and sends at most
+   * installation's Woodpecker (`ENGINE_WOODPECKER_URL`); without one, none is read. Reads at most {@link MAX_DELIVERY_READS} payloads and sends at most
    * one redelivery. A hook's URL, which holds the Woodpecker token, never leaves `gh`: the hook
    * list prints only ids and a payload read only the PR number and head. Throws, without `gh`'s
    * error text, when a read fails.
@@ -1256,6 +1259,13 @@ export function ghCli(exec: Exec): GitHub {
     },
     async redeliverPull(ref, head) {
       const [repo, n] = parts(ref)
+      const nothing = {
+        kind: Redelivered.Nothing,
+        why: `no failed delivery of a Woodpecker webhook names it`,
+      } as const
+      // Without a Woodpecker no webhook can post to it: GitHub's hooks are not read.
+      const origin = install().woodpeckerUrl
+      if (!origin) return nothing
       // Paths only: `gh`'s error text could quote a delivery, so none of it is kept.
       const text = async (args: string[]) => {
         const out = await exec([`gh`, `api`, ...args], {
@@ -1264,7 +1274,7 @@ export function ghCli(exec: Exec): GitHub {
         if (!out.success) throw new Error(`gh api ${args[0]} failed`)
         return out.stdout
       }
-      const hooks = (await text([`repos/${repo}/hooks`, `--jq`, WOODPECKER_HOOKS_JQ]))
+      const hooks = (await text([`repos/${repo}/hooks`, `--jq`, woodpeckerHooksJq(origin)]))
         .split(`\n`).filter((id) => /^\d+$/.test(id))
       let reads = MAX_DELIVERY_READS
       for (const hook of hooks) {
@@ -1298,10 +1308,7 @@ export function ghCli(exec: Exec): GitHub {
             : { kind: Redelivered.Refused, why: `GitHub refused to redeliver ${id}` }
         }
       }
-      return {
-        kind: Redelivered.Nothing,
-        why: `no failed delivery of a Woodpecker webhook names it`,
-      }
+      return nothing
     },
   }
 }

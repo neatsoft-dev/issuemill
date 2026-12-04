@@ -361,7 +361,7 @@ Fill the result schema:
   merge cuts it instead, then does `after`.
   Otherwise leave `merge` out.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline that no PR in `merge` carries (a
-  release tag's build), one entry per pipeline: `{ "pipeline": "https://ci.antonshubin.com/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
+  release tag's build), one entry per pipeline: `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
   The tick reads it every tick; once it passes, a short run does `after` (check what it published,
   deploy, close the issue), and a failed one comes back with its failed steps. Never end a run
   only to check that pipeline again later. Otherwise leave `watch` out.

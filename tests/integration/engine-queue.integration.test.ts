@@ -3122,7 +3122,7 @@ Deno.test(`a hold that cannot be recorded leaves none of the pass's rows`, async
 })
 
 const JSR = `jsr:@spy4x/platform@1.2.3`
-const WATCHED = `https://ci.antonshubin.com/repos/7/pipeline/41`
+const WATCHED = `https://ci.example.com/repos/7/pipeline/41`
 const OWNER_STOP = `is blocked in Woodpecker, which only the owner can move on`
 const watch = (over: { pendingSince?: string } = {}) => [
   { pipeline: WATCHED, after: `publish`, ...over },
@@ -4553,7 +4553,7 @@ Deno.test(`a live project's red main is recorded from GitHub and the shadow tick
     await redMain(sql, SHOP, 7)
     const fake = github(P1(1))
     fake.issues.set(SEED, [])
-    const url = `https://ci.antonshubin.com/repos/19/pipeline/12/1`
+    const url = `https://ci.example.com/repos/19/pipeline/12/1`
     const red = {
       oid: `a`.repeat(40),
       state: `FAILURE`,

@@ -27,7 +27,7 @@ import {
 import { readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { type RedMain, redMainTitle } from "./red-main.ts"
 import { liveProjects } from "./store.ts"
-import { PIPELINE_URL } from "./wakes.ts"
+import { pipelineUrl } from "./wakes.ts"
 
 /** What starts every line this step logs. */
 const SOURCE = `red-main`
@@ -52,7 +52,7 @@ export interface RedRead {
   commit: string
   /** The oldest commit of the red run the deciding commit ends, newest first. */
   firstRed: string
-  /** The failed Woodpecker push pipeline's number on the owner's server, else 0. */
+  /** The failed Woodpecker push pipeline's number on the installation's server, else 0. */
   pipeline: number
   /** The failed check's address: the Woodpecker push pipeline's first, or `null`. */
   url: string | null
@@ -77,13 +77,13 @@ const plainLink = (url: string | null): string | null =>
 
 /**
  * The address of the check of `commit` that `pick` keeps: a Woodpecker push pipeline's on the
- * owner's server first, as the old engine read it, else the first other check's with a plain link
+ * installation's server (`ENGINE_WOODPECKER_URL`) first, as the old engine read it, else the first other check's with a plain link
  * (GitHub Actions, CircleCI, another Woodpecker); `null` when none has one.
  */
 function pushUrl(commit: MainCommit, pick: (state: string) => boolean): string | null {
   const picked = commit.contexts.filter(({ state }) => pick(state))
   const woodpecker = picked.find(({ context, targetUrl }) =>
-    context.startsWith(PUSH_CONTEXT) && targetUrl && PIPELINE_URL.test(targetUrl)
+    context.startsWith(PUSH_CONTEXT) && targetUrl && pipelineUrl().test(targetUrl)
   )
   if (woodpecker) return woodpecker.targetUrl
   for (const { targetUrl } of picked) {
@@ -121,7 +121,7 @@ export function readMain(main: MainRead): MainCall {
   const url = pushUrl(commit, (s) => RED_CHECK.includes(s))
   const failed = commit.contexts.filter(({ state }) => RED_CHECK.includes(state))
     .map((c) => c.context)
-  const woodpecker = url ? PIPELINE_URL.exec(url) : null
+  const woodpecker = url ? pipelineUrl().exec(url) : null
   const pipeline = woodpecker ? Number(woodpecker[2]) : 0
   return { kind: `red`, red: { commit: commit.oid, firstRed, pipeline, url, failed } }
 }

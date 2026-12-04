@@ -20,8 +20,9 @@ import {
   TITLED_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
-  WOODPECKER_HOOKS_JQ,
+  woodpeckerHooksJq,
 } from "../github.ts"
+import { install } from "@server/engine-settings/install.ts"
 
 /** An issue as `gh issue view` answers it, with the URL `gh` adds. */
 export type View = Issue & {
@@ -267,7 +268,7 @@ export function fakeGh(): FakeGh {
 
 /**
  * The answer to a webhook call `redeliverPull` sends, or `null` for any other call. The hook list
- * applies {@link WOODPECKER_HOOKS_JQ} and a delivery read {@link DELIVERY_PULL_JQ}, as `gh` would;
+ * applies {@link woodpeckerHooksJq} of the installation's Woodpecker and a delivery read {@link DELIVERY_PULL_JQ}, as `gh` would;
  * any other filter fails. A repository in `failing` fails every hook call.
  */
 function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
@@ -280,8 +281,11 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   if (fake.failing.has(repo)) return failed(`HTTP 502`)
   const hooks = fake.hooks.get(repo) ?? []
   if (!hookId) {
-    if (args[2] !== `--jq` || args[3] !== WOODPECKER_HOOKS_JQ) return failed(`unknown filter`)
-    const ids = hooks.filter((hook) => hook.url.startsWith(`https://ci.antonshubin.com/`))
+    const origin = install().woodpeckerUrl
+    if (!origin || args[2] !== `--jq` || args[3] !== woodpeckerHooksJq(origin)) {
+      return failed(`unknown filter`)
+    }
+    const ids = hooks.filter((hook) => hook.url.startsWith(`${origin}/`))
       .map((hook) => `${hook.id}\n`)
     return done(ids.join(``))
   }

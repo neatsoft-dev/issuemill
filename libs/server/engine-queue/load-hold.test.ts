@@ -1,8 +1,8 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import {
-  CI_QUEUE_URL,
   CI_TIMEOUT_MS,
   ciLimitOf,
   ciOtherLimitOf,
@@ -26,6 +26,8 @@ import {
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 const TOKEN = `sample-ci-token`
 const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
+/** Woodpecker's queue on the test installation's server (`TEST_INSTALL.woodpeckerUrl`). */
+const CI_QUEUE_URL = `https://ci.example.com/api/queue/info`
 
 Deno.test(`the pressure limit is 40 unset or invalid, 0 is off, and it stops at 100`, () => {
   expect(pressureLimitOf(undefined)).toBe(40)
@@ -235,6 +237,26 @@ Deno.test(`no token, no accounts file or an unreadable tokens file asks Woodpeck
   }
 })
 
+Deno.test(`without a Woodpecker the backlog is unread and only the CPU pressure holds a pass`, async () => {
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    const { fake, requests } = host(json({ stats: { pending_count: 99, running_count: 0 } }), {
+      [ACCOUNTS]: `WOODPECKER_CI_TOKEN=${TOKEN}\n`,
+      [PRESSURE_FILE]: `some avg10=0.00 avg60=12.50 avg300=0.00 total=1\n`,
+    })
+    expect(await machineSignals(fake).ciPending()).toBe(null)
+    expect(await heldBy(LIMITS, machineSignals(fake))).toBe(null)
+    expect(requests).toEqual([])
+    const pressed = host(json({}), {
+      [PRESSURE_FILE]: `some avg10=0.00 avg60=55.00 avg300=0.00 total=1\n`,
+    })
+    expect((await heldBy(LIMITS, machineSignals(pressed.fake)))?.signal).toBe(`cpu-pressure`)
+    expect(pressed.requests).toEqual([])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
 Deno.test(`the token is the whole value of its own line`, () => {
   expect(ciTokenOf(`A=1\nWOODPECKER_CI_TOKEN= abc \nB=2`)).toBe(`abc`)
   expect(ciTokenOf(`# WOODPECKER_CI_TOKEN=abc`)).toBe(null)
@@ -383,7 +405,7 @@ Deno.test(`the backlog asks Woodpecker once per repository and GitHub once in al
   expect(await machineSignals(fake).ciPending()).toBe(1)
   expect(urls).toEqual([
     CI_QUEUE_URL,
-    `https://ci.antonshubin.com/api/repos/3/pipelines?per_page=50`,
+    `https://ci.example.com/api/repos/3/pipelines?per_page=50`,
   ])
   expect(queries).toHaveLength(1)
   expect(queries[0].slice(0, 3)).toEqual([`api`, `graphql`, `-f`])

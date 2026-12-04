@@ -584,7 +584,7 @@ Deno.test(`main's commits are read newest first, a commit without checks as no s
 
 Deno.test(`main's commits carry their commit statuses, and a check run is left out`, async () => {
   const { fake, github } = setup()
-  const url = `https://ci.antonshubin.com/repos/19/pipeline/1202/1`
+  const url = `https://ci.example.com/repos/19/pipeline/1202/1`
   const rollup = {
     state: `FAILURE`,
     contexts: {

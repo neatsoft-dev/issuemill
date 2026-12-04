@@ -7,15 +7,24 @@ import { PERMISSIONS, readPressure } from "./engine-tick.ts"
 
 const PRESSURE = `some avg10=0.00 avg60=12.50 avg300=0.00 total=1\n`
 
+/**
+ * The permission flags in `command`, without its env files' flags, the inner one of the host
+ * substitution's included. A `$(…)` inside a flag holds spaces, so a word runs on until the
+ * substitution closes.
+ */
+const flagsOf = (command: string): string[] =>
+  (command.replace(/--env-file=\$\(.*?\) /g, ``).match(/(?:\$\([^)]*\)|\S)+/g) ?? [])
+    .filter((word) => word.startsWith(`-`))
+
 Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks and no other program`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  // A `$(…)` inside a flag holds spaces, so a word runs on until the substitution closes.
-  const words = config.tasks[`engine:tick`].command.replace(/--env-file=\$\(.*?\) /, ``)
-    .match(/(?:\$\([^)]*\)|\S)+/g) ?? []
-  const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
-  expect(flags).toEqual([...PERMISSIONS])
+  const flags = flagsOf(config.tasks[`engine:tick`].command)
+  expect(flags).toEqual(flagsOf(PERMISSIONS.join(` `)))
+  expect(flags).toContain(
+    `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`,
+  )
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
     `--allow-run=gh,/usr/bin/cat,gitleaks`,
   ])

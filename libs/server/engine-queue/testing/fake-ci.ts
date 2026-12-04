@@ -5,6 +5,7 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
+import { install } from "@server/engine-settings/install.ts"
 import type { CiPipelines, Pipeline, PipelineRef } from "../ci-flake.ts"
 import {
   type LeadRoom,
@@ -18,9 +19,9 @@ import {
 import type { BriefItem } from "../starter.ts"
 import { inputs } from "./inputs.ts"
 
-/** A pipeline address on the owner's Woodpecker server, for a check's `targetUrl`. */
+/** A pipeline address on the installation's Woodpecker server, for a check's `targetUrl`. */
 export const pipelineUrl = (number: number, id = 3) =>
-  `https://ci.antonshubin.com/repos/${id}/pipeline/${number}`
+  `${install().woodpeckerUrl}/repos/${id}/pipeline/${number}`
 
 /** A pipeline with one workflow whose steps are `steps`, each `[name, state, id?, type?]`. */
 export function pipelineOf(

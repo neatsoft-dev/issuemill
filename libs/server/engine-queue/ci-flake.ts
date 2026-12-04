@@ -13,7 +13,7 @@
  * @module
  */
 import { type } from "arktype"
-import { type ConditionHost, PIPELINE_URL, pipelineAddress, tokenOf, woodpecker } from "./wakes.ts"
+import { type ConditionHost, pipelineAddress, pipelineUrl, tokenOf, woodpecker } from "./wakes.ts"
 
 /** The passing faults a restart can cure. */
 export type CiFault = `network` | `timeout` | `registry` | `lighthouse`
@@ -183,15 +183,18 @@ export const Pipeline = type({
 export type Pipeline = typeof Pipeline.infer
 type Step = NonNullable<NonNullable<Pipeline[`workflows`]>[number][`children`]>[number]
 
-/** A pipeline on the owner's Woodpecker server: its repository's id and its number. */
+/** A pipeline on the installation's Woodpecker server: its repository's id and its number. */
 export interface PipelineRef {
   id: string
   number: string
 }
 
-/** The pipeline `url` names on the owner's Woodpecker server, or `null` for any other address. */
+/**
+ * The pipeline `url` names on the installation's Woodpecker server, or `null` for any other address
+ * and for every address without one (`pipelineUrl`).
+ */
 export function pipelineRef(url: string): PipelineRef | null {
-  const [, id, number] = PIPELINE_URL.exec(url) ?? []
+  const [, id, number] = pipelineUrl().exec(url) ?? []
   return id ? { id, number } : null
 }
 
@@ -316,7 +319,8 @@ export function actionsRun(url: string, repo: string): string | null {
  * Reads the checks behind `urls`, a PR's red checks in `repo`, and decides. When every one is a
  * GitHub Actions job of `repo`, their runs' failed jobs are re-run, without a log read: a second red
  * on the same head goes to a lead run (`merge-green.ts`). A mix of GitHub Actions and another CI
- * goes to a lead run. Otherwise each must be a pipeline on the owner's Woodpecker: a check that is
+ * goes to a lead run. Otherwise each must be a pipeline on the installation's Woodpecker
+ * (`ENGINE_WOODPECKER_URL`): a check that is
  * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
  * log all go to a lead run. So does a pipeline whose failed steps are all {@link DETERMINISTIC},
  * without a log read, and any log that shows no passing fault, whose failing tests the reason

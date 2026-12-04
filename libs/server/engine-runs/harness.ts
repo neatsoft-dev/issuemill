@@ -30,6 +30,15 @@ export const OWNER_PLACE = `{{owner}}`
 /** The place in a brief that names the owner's memory repository, `<owner>/<memory folder name>`. */
 export const MEMORY_PLACE = `{{memory}}`
 
+/**
+ * The place in a brief that names the installation's Woodpecker, `ENGINE_WOODPECKER_URL`, or
+ * {@link NO_WOODPECKER} without one.
+ */
+export const WOODPECKER_PLACE = `{{woodpecker}}`
+
+/** What fills {@link WOODPECKER_PLACE} on an installation without a Woodpecker. */
+export const NO_WOODPECKER = `https://<your Woodpecker>`
+
 /** `ENGINE_HARNESS`: `shipped`, `machine`, or an absolute path on one line. */
 export const HarnessSetting = type(`'shipped' | 'machine'`).or(/^\/[^\n\r\0]*$/)
 
@@ -140,13 +149,15 @@ export function harnessArgs(mode: RunMode, harness: Harness | null): string[] {
 
 /**
  * `brief` with every {@link INSTALL_PLACE} filled with the installation's folder `dir`, every
- * {@link OWNER_PLACE} with the trusted login and every {@link MEMORY_PLACE} with the memory
- * repository, both from the installation's settings (`install.ts`).
+ * {@link OWNER_PLACE} with the trusted login, every {@link MEMORY_PLACE} with the memory
+ * repository and every {@link WOODPECKER_PLACE} with the Woodpecker's address, all from the
+ * installation's settings (`install.ts`).
  */
 export function fillInstall(brief: string, dir = INSTALL_DIR): string {
-  const { owner, memoryDir } = install()
+  const { owner, memoryDir, woodpeckerUrl } = install()
   return brief
     .replaceAll(INSTALL_PLACE, dir)
     .replaceAll(OWNER_PLACE, owner)
     .replaceAll(MEMORY_PLACE, ownerRepo(basename(memoryDir)))
+    .replaceAll(WOODPECKER_PLACE, woodpeckerUrl ?? NO_WOODPECKER)
 }

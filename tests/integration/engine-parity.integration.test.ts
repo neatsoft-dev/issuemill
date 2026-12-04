@@ -168,7 +168,7 @@ Deno.test(`an old start the new engine skipped as watching is explained; another
 })
 
 const PARKED_ISSUE = `acme/shop#1`
-const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
+const PIPELINE = `https://ci.example.com/repos/7/pipeline/41`
 
 /** What the fake GitHub and the mirror show the shadow tick at one pass. */
 interface ParkedPass {

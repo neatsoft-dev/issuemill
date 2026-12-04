@@ -19,8 +19,8 @@ const REPO = `spy4x/seed`
 const RED_SHA = `a`.repeat(40)
 const OLDER_RED = `b`.repeat(40)
 const GREEN_SHA = `c`.repeat(40)
-const PIPELINE = `https://ci.antonshubin.com/repos/19/pipeline/1203/1`
-const GREEN_PIPELINE = `https://ci.antonshubin.com/repos/19/pipeline/1204/1`
+const PIPELINE = `https://ci.example.com/repos/19/pipeline/1203/1`
+const GREEN_PIPELINE = `https://ci.example.com/repos/19/pipeline/1204/1`
 
 const redCommit = (oid = RED_SHA, url = PIPELINE): MainCommit => ({
   oid,

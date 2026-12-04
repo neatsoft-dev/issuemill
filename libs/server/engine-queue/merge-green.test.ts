@@ -1,9 +1,10 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
-import { DELIVERY_PULL_JQ, ghCli, type MainCommit, WOODPECKER_HOOKS_JQ } from "./github.ts"
+import { DELIVERY_PULL_JQ, ghCli, type MainCommit, woodpeckerHooksJq } from "./github.ts"
 import { gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
@@ -650,7 +651,7 @@ Deno.test(`a huge rollup with one red check is judged on one short line`, async 
 
 // A head with no checks (docs/engine-queue.md, "A head with no checks").
 
-const WOODPECKER_HOOK = `https://ci.antonshubin.com/api/hook?access_token=<REDACTED:TOKEN>`
+const WOODPECKER_HOOK = `https://ci.example.com/api/hook?access_token=<REDACTED:TOKEN>`
 /** A delivery id past 2^53, which a JSON number would round. */
 const LOST = `12345678901234567891`
 
@@ -711,6 +712,24 @@ Deno.test(`a gate-passed head with no checks past the wait gets its lost webhook
   expect(second.log).toEqual([`${LOST_HELD}; its webhook was redelivered once at aaaaaaa already`])
 })
 
+Deno.test(`without a Woodpecker a head with no checks reads no webhook and redelivers nothing`, async () => {
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    const { fake, log } = await run(
+      [listed()],
+      lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]),
+    )
+    expect(hookCalls(fake)).toEqual([])
+    expect(fake.redelivered).toEqual([])
+    expect(log).toEqual([
+      `${LOST_HELD}; no webhook to redeliver at aaaaaaa: ` +
+      `no failed delivery of a Woodpecker webhook names it`,
+    ])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
 Deno.test(`a head with checks never has its webhook redelivered`, async () => {
   const { fake, log } = await run([candidate()], (fake) => {
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])(fake)
@@ -753,7 +772,7 @@ Deno.test(`only a Woodpecker webhook of the PR's own repository is redelivered`,
     `api`,
     `repos/${REPO}/hooks`,
     `--jq`,
-    WOODPECKER_HOOKS_JQ,
+    woodpeckerHooksJq(`https://ci.example.com`),
   ]])
 })
 

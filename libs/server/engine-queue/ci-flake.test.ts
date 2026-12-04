@@ -151,9 +151,9 @@ Deno.test(`Woodpecker's log answer decodes to its lines, and any other answer to
   expect(logLines({ error: `x` })).toEqual([])
 })
 
-Deno.test(`only a pipeline on the owner's Woodpecker server has a reference`, () => {
+Deno.test(`only a pipeline on the installation's Woodpecker server has a reference`, () => {
   expect(pipelineRef(URL)).toEqual(REF)
-  expect(pipelineRef(`https://ci.example.com/repos/3/pipeline/41`)).toBeNull()
+  expect(pipelineRef(`https://ci.example.org/repos/3/pipeline/41`)).toBeNull()
   expect(pipelineRef(``)).toBeNull()
 })
 
@@ -198,7 +198,7 @@ const timed = (seconds: number, timeout?: number, status = `killed`) => ({
   finished: STARTED + seconds,
   ...(timeout === undefined ? {} : { timeout }),
 })
-const LIMIT_REASON = `https://ci.antonshubin.com/repos/3/pipeline/41 ran past its 60-minute ` +
+const LIMIT_REASON = `https://ci.example.com/repos/3/pipeline/41 ran past its 60-minute ` +
   `time limit, so it was not restarted`
 
 Deno.test(`a killed pipeline that stopped before its time limit is canceled`, async () => {
@@ -378,7 +378,7 @@ Deno.test(`a restart is one POST with the token in its Authorization header only
   const { calls, ci } = host(() => Response.json({ number: 42 }))
   expect(await ci.restart(REF)).toBe(true)
   expect(calls.map(({ url, init }) => [url, init?.method, init?.headers, init?.redirect])).toEqual([
-    [`https://ci.antonshubin.com/api/repos/3/pipelines/41`, `POST`, {
+    [`https://ci.example.com/api/repos/3/pipelines/41`, `POST`, {
       Authorization: `Bearer ${TOKEN}`,
     }, `error`],
   ])
@@ -399,10 +399,10 @@ Deno.test(`without a token nothing is sent and nothing can be read`, async () =>
 Deno.test(`a step log is read from its address and decoded`, async () => {
   const { calls, ci } = host(() => Response.json([encode(`ECONNRESET`)]))
   expect(await ci.stepLog(REF, 7)).toEqual([`ECONNRESET`])
-  expect(calls[0].url).toBe(`https://ci.antonshubin.com/api/repos/3/logs/41/7`)
+  expect(calls[0].url).toBe(`https://ci.example.com/api/repos/3/logs/41/7`)
 })
 
-const API = `https://ci.antonshubin.com/api/repos/3`
+const API = `https://ci.example.com/api/repos/3`
 
 Deno.test(`a pipeline read carries its repository's time limit`, async () => {
   const pipeline = { status: `killed`, started: 1, finished: 2 }

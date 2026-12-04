@@ -22,7 +22,7 @@ import type { GitHub } from "./github.ts"
 import { holdOnIdleStreak } from "./idle-hold.ts"
 import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
 import { issueRefs, projectOf, TEXT_MAX, waitRefs } from "./refs.ts"
-import { PIPELINE_URL, pipelineAddress, type PipelineWatch } from "./wakes.ts"
+import { pipelineAddress, pipelineUrl, type PipelineWatch } from "./wakes.ts"
 
 /** The most merges kept from one run's answer. */
 export const RUN_MERGES_MAX = 20
@@ -60,9 +60,14 @@ export const RUN_WATCHES_MAX = 20
 
 /**
  * A `watch` entry the queue keeps, as the old `parseWatches`: a pipeline on the engine's own
- * Woodpecker server, the only host its token is sent to, and steps with something in them.
+ * Woodpecker server (`ENGINE_WOODPECKER_URL`), the only host its token is sent to, and steps with
+ * something in them. The address is matched when a run's answer is read, not when this module
+ * loads, so the installation's settings are read by then; without a Woodpecker none is kept.
  */
-const RunWatch = type({ pipeline: type(PIPELINE_URL).atMostLength(PR_MAX), after: /\S/ })
+const RunWatch = type({
+  pipeline: type(`string`).atMostLength(PR_MAX).narrow((url) => pipelineUrl().test(url)),
+  after: /\S/,
+})
 
 /**
  * The `watch` entries of a run's answer that {@link RunWatch} accepts, at most

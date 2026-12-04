@@ -1,7 +1,8 @@
 /**
  * The old engine's load hold (`loadStop` and `finishCapped` in `src/agent-run.ts`, its limits in
  * `src/limits.ts`): a pass is held while the user's processes wait for the CPU or CI has a backlog.
- * A held pass lets only finishing runs through, up to a cap. An unreadable signal never holds.
+ * A held pass lets only finishing runs through, up to a cap. An unreadable signal never holds, and
+ * an installation without a Woodpecker (`ENGINE_WOODPECKER_URL`) never reads the CI backlog.
  * The CI backlog leaves out the workflows of superseded pipelines: a pull request whose head moved
  * on or that closed, or a default branch that moved on (docs/engine-queue.md, "One pass").
  *
@@ -9,6 +10,7 @@
  */
 import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { type } from "arktype"
+import { install } from "@server/engine-settings/install.ts"
 import {
   DEFAULT_CI_PENDING,
   DEFAULT_FINISH_CAP,
@@ -31,8 +33,6 @@ export { DEFAULT_CI_PENDING, DEFAULT_FINISH_CAP, DEFAULT_PRESSURE_PERCENT }
 
 /** The CPU pressure of the user's own processes, where the lead's runs live (cgroup v2). */
 export const PRESSURE_FILE = `/sys/fs/cgroup/user.slice/cpu.pressure`
-/** Woodpecker's queue, whose `stats.pending_count` is the CI backlog. */
-export const CI_QUEUE_URL = `https://ci.antonshubin.com/api/queue/info`
 /** How long Woodpecker may take: the call runs inside the tick's transaction. */
 export const CI_TIMEOUT_MS = 5_000
 
@@ -116,8 +116,6 @@ const QueueInfo = type({
   "pending?": `unknown[] | null`,
 })
 
-/** The only Woodpecker server the token is ever sent to. */
-const WOODPECKER = `https://ci.antonshubin.com`
 /** The longest Woodpecker answer read, in bytes; a longer one counts as a failed read. */
 export const CI_ANSWER_MAX_BYTES = 4 * 1024 * 1024
 /** How many of a repository's newest pipelines are read to find its pending ones' commits. */
@@ -255,12 +253,13 @@ async function woodpecker(host: SignalHost, token: string, url: string): Promise
  */
 async function readPipelines(
   host: SignalHost,
+  origin: string,
   token: string,
   id: number,
 ): Promise<Map<number, PendingPipeline>> {
   const found = new Map<number, PendingPipeline>()
   try {
-    const url = `${WOODPECKER}/api/repos/${id}/pipelines?per_page=${PIPELINES_READ}`
+    const url = `${origin}/api/repos/${id}/pipelines?per_page=${PIPELINES_READ}`
     const page = await woodpecker(host, token, url)
     for (const entry of Array.isArray(page) ? page : []) {
       const pipeline = ListedPipeline(entry)
@@ -279,7 +278,12 @@ async function readPipelines(
  * their heads, run side by side. A workflow whose pipeline, repository or heads cannot be read
  * counts, so a failed read gives the whole backlog, as before.
  */
-async function supersededCount(host: SignalHost, token: string, tasks: unknown[]): Promise<number> {
+async function supersededCount(
+  host: SignalHost,
+  origin: string,
+  token: string,
+  tasks: unknown[],
+): Promise<number> {
   const pending = tasks.flatMap((task) => {
     const checked = QueueTask(task)
     return checked instanceof type.errors || !REPO_NAME.test(checked.labels.repo) ? [] : [checked]
@@ -289,7 +293,7 @@ async function supersededCount(host: SignalHost, token: string, tasks: unknown[]
   const repos = [...new Set(pending.map((task) => task.labels.repo))]
   const gh = host.gh
   const [lists, heads] = await Promise.all([
-    Promise.all(ids.map(async (id) => [id, await readPipelines(host, token, id)] as const)),
+    Promise.all(ids.map(async (id) => [id, await readPipelines(host, origin, token, id)] as const)),
     readHeads(gh, repos).catch(() => new Map<string, Heads>()),
   ])
   const pipelines = new Map(lists)
@@ -301,17 +305,19 @@ async function supersededCount(host: SignalHost, token: string, tasks: unknown[]
 
 /**
  * Woodpecker's live backlog: its pending workflows less those of superseded pipelines
- * ({@link supersededCount}). `null` on a missing token, a network error, a timeout, a non-2xx or a
- * malformed queue answer. The token goes nowhere but the `Authorization` header.
+ * ({@link supersededCount}). `null`, which never holds a pass, without a Woodpecker
+ * (`ENGINE_WOODPECKER_URL`) or a token, and on a network error, a timeout, a non-2xx or a
+ * malformed queue answer. The token goes nowhere but the `Authorization` header to that server.
  */
 async function ciPending(host: SignalHost): Promise<number | null> {
-  if (!host.accountsFile) return null
+  const origin = install().woodpeckerUrl
+  if (!origin || !host.accountsFile) return null
   try {
     const token = ciTokenOf(await host.readText(host.accountsFile))
     if (!token) return null
-    const info = QueueInfo(await woodpecker(host, token, CI_QUEUE_URL))
+    const info = QueueInfo(await woodpecker(host, token, `${origin}/api/queue/info`))
     if (info instanceof type.errors) return null
-    const stale = await supersededCount(host, token, info.pending ?? []).catch(() => 0)
+    const stale = await supersededCount(host, origin, token, info.pending ?? []).catch(() => 0)
     return Math.max(0, info.stats.pending_count - stale)
   } catch {
     return null

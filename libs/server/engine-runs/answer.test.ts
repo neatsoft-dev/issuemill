@@ -44,7 +44,7 @@ Deno.test(`a decision past the limits the readers keep is refused like any bad f
 
 Deno.test(`an answer keeps its watch entries, even one the queue will drop`, () => {
   const watch = [
-    { pipeline: `https://ci.antonshubin.com/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `https://ci.example.com/repos/7/pipeline/41`, after: `deploy` },
     { pipeline: `https://evil.example/repos/7/pipeline/41`, after: `x` },
   ]
   const outcome = toOutcome(event({ structured_output: { ...ANSWER, watch } }))!

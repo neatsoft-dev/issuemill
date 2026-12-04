@@ -681,7 +681,7 @@ Deno.test(`a parked run's watches on the engine's Woodpecker are stored with the
   await withSchema(async (sql) => {
     const id = uuidV7()
     await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
-    const pipeline = `https://ci.antonshubin.com/repos/7/pipeline/41`
+    const pipeline = `https://ci.example.com/repos/7/pipeline/41`
     await settleOf(sql, id, RunStatus.Parked, {
       summary: `Parked`,
       watch: [

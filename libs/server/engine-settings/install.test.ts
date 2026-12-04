@@ -19,13 +19,51 @@ Deno.test(`reads the owner, the tooling repositories and the folders`, () => {
     ENGINE_CODE_ROOT: `/home/u/sync/code/`,
     ENGINE_MEMORY_DIR: `/srv/notes/`,
     ENGINE_TIME_ZONE: ` Europe/Berlin `,
+    ENGINE_WOODPECKER_URL: ` https://ci.example.com `,
   }))).toEqual({
     owner: `acme`,
     toolingRepos: [`acme/dotfiles`, `acme/ringmaster`],
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/srv/notes`,
     timeZone: `Europe/Berlin`,
+    woodpeckerUrl: `https://ci.example.com`,
   })
+})
+
+const woodpecker = (value: string) =>
+  readInstall(env({ ...BASE, ENGINE_WOODPECKER_URL: value })).woodpeckerUrl
+
+Deno.test(`an unset or blank Woodpecker address turns Woodpecker off`, () => {
+  expect(readInstall(env(BASE)).woodpeckerUrl).toBe(null)
+  expect(woodpecker(``)).toBe(null)
+  expect(woodpecker(`   `)).toBe(null)
+})
+
+Deno.test(`a Woodpecker address loses its trailing slashes`, () => {
+  expect(woodpecker(`https://ci.example.com/`)).toBe(`https://ci.example.com`)
+  expect(woodpecker(`https://ci.example.com//`)).toBe(`https://ci.example.com`)
+})
+
+Deno.test(`a Woodpecker address keeps its port`, () => {
+  expect(woodpecker(`https://ci.example.com:8443`)).toBe(`https://ci.example.com:8443`)
+})
+
+Deno.test(`a Woodpecker address that is no https origin stops the read, naming the variable`, () => {
+  for (
+    const value of [
+      `http://ci.example.com`,
+      `https://ci.example.com/woodpecker`,
+      `https://ci.example.com?x=1`,
+      `https://ci.example.com#top`,
+      `https://user:secret@ci.example.com`,
+      `https://user@ci.example.com`,
+      `https://ci"x.example.com`,
+      `ci.example.com`,
+      `not a url`,
+    ]
+  ) {
+    expect(() => woodpecker(value)).toThrow(`ENGINE_WOODPECKER_URL`)
+  }
 })
 
 Deno.test(`no tooling repositories, the memory checkout in the code root and UTC days by default`, () => {
@@ -35,6 +73,7 @@ Deno.test(`no tooling repositories, the memory checkout in the code root and UTC
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/home/u/sync/code/memory`,
     timeZone: `UTC`,
+    woodpeckerUrl: null,
   })
   expect(readTimeZone(env({ ENGINE_TIME_ZONE: `  ` }))).toBe(`UTC`)
 })

@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import {
   emptyPark,
@@ -15,7 +16,7 @@ import {
 const NOW = new Date(`2026-11-17T12:00:00.000Z`)
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
 const HEAD = `a`.repeat(40)
-const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/42`
+const PIPELINE = `https://ci.example.com/repos/7/pipeline/42`
 
 /** A run that parked with nothing done and ended 10 minutes ago, with `over` laid over it. */
 const park = (over: Partial<EndedRun> = {}): EndedRun => ({
@@ -93,11 +94,21 @@ Deno.test(`a park watching a pipeline is not empty; a bad watch still is`, () =>
   for (
     const watch of [
       [{ pipeline: PIPELINE, after: `  ` }],
-      [{ pipeline: `https://ci.example.com/repos/7/pipeline/42`, after: `merge it` }],
+      [{ pipeline: `https://ci.example.org/repos/7/pipeline/42`, after: `merge it` }],
       [{ pipeline: PIPELINE }],
     ]
   ) {
     expect(emptyPark(park({ result: { watch } }))).toBe(true)
+  }
+})
+
+Deno.test(`without a Woodpecker a park watching a pipeline is empty`, () => {
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    const watch = [{ pipeline: PIPELINE, after: `merge it` }]
+    expect(emptyPark(park({ result: { watch } }))).toBe(true)
+  } finally {
+    setInstall(TEST_INSTALL)
   }
 })
 

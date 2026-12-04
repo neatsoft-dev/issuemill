@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { QueueStatus } from "./queue.ts"
@@ -282,7 +283,7 @@ Deno.test(`a merge entry outside acme, or without a full commit, is dropped`, ()
   expect(parseMerges(`acme/seed#8`)).toEqual([])
 })
 
-const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
+const PIPELINE = `https://ci.example.com/repos/7/pipeline/41`
 const WATCH = { pipeline: PIPELINE, after: `deploy` }
 
 Deno.test(`a parked run stores its pipeline watches; another end stores none`, () => {
@@ -294,10 +295,19 @@ Deno.test(`a parked run stores its pipeline watches; another end stores none`, (
 Deno.test(`a watch address on any other host is dropped`, () => {
   expect(parseWatches([
     { pipeline: `https://evil.example/repos/7/pipeline/41`, after: `deploy` },
-    { pipeline: `https://ci.antonshubin.com.evil.example/repos/7/pipeline/41`, after: `deploy` },
-    { pipeline: `http://ci.antonshubin.com/repos/7/pipeline/41`, after: `deploy` },
-    { pipeline: `https://user@ci.antonshubin.com/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `https://ci.example.com.evil.example/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `http://ci.example.com/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `https://user@ci.example.com/repos/7/pipeline/41`, after: `deploy` },
   ])).toEqual([])
+})
+
+Deno.test(`without a Woodpecker no watch is kept`, () => {
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    expect(parseWatches([WATCH])).toEqual([])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })
 
 Deno.test(`a watch keeps only its pipeline's address and needs steps`, () => {

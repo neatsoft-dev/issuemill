@@ -74,19 +74,19 @@ Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throw
 })
 
 /**
- * The command that appends the host of `ENGINE_NTFY_URL` to the dispatcher's network permission
- * (`engine-ntfy-host.ts`), with the env file the task itself reads.
+ * The command that appends the hosts of `ENGINE_NTFY_URL` and `ENGINE_WOODPECKER_URL` to the
+ * engine tasks' network permission (`engine-net-hosts.ts`), with the env file the task itself reads.
  */
-const NTFY_HOST =
-  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL ./infra/scripts/engine-ntfy-host.ts)`
+const NET_HOSTS =
+  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`
 
-/** The permission flags of `task`, without the env file's flag; {@link NTFY_HOST} is shortened. */
+/** The permission flags of `task`, without the env file's flag; {@link NET_HOSTS} is shortened. */
 async function flagsOf(task: string): Promise<{ flags: string[]; script: string | undefined }> {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
   // A `$(…)` inside a flag holds spaces, so a word runs on until the substitution closes.
-  const words = config.tasks[task].command.replace(NTFY_HOST, `<ENGINE_NTFY_URL-host>`)
+  const words = config.tasks[task].command.replace(NET_HOSTS, `<net-hosts>`)
     .replace(/--env-file=\$\(.*?\) /, ``).match(/(?:\$\([^)]*\)|\S)+/g) ?? []
   return {
     flags: words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`)),
@@ -94,12 +94,12 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes to the owner's ntfy server and to the host of ENGINE_NTFY_URL, ping its watchdog, remove a dead run's containers, and reach nothing else`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes to the owner's ntfy server and to the host of ENGINE_NTFY_URL, reach the host of ENGINE_WOODPECKER_URL, ping its watchdog, remove a dead run's containers, and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com<ENGINE_NTFY_URL-host>`,
+    `-N=$DB_HOST:$DB_PORT,jsr.io,ntfy-cloud.antonshubin.com<net-hosts>`,
     `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying`,
     `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker`,
@@ -117,9 +117,12 @@ Deno.test(`the engine:dispatch task may read every brief the starter reads`, asy
 
 Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks, write only the runs folder, and run no other program`, async () => {
   const { flags, script } = await flagsOf(`engine:tick`)
-  expect(flags).toEqual([...PERMISSIONS])
+  expect(flags).toEqual(PERMISSIONS.map((flag) => flag.replace(NET_HOSTS, `<net-hosts>`)))
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
     `--allow-run=gh,/usr/bin/cat,gitleaks`,
+  ])
+  expect(flags.filter((flag) => flag.startsWith(`-N`))).toEqual([
+    `-N=$DB_HOST:$DB_PORT,jsr.io<net-hosts>`,
   ])
   expect(flags.filter((flag) => flag.startsWith(`-W`))).toEqual([
     `-W=$HOME/.local/state/ringmaster-next/runs`,

@@ -60,7 +60,7 @@ describe(`readRunResult`, () => {
       handoff: `h`,
       waits_on: [`spy4x/seed#1`],
       merge: [{ pr: `spy4x/seed#2`, head: `abc` }],
-      watch: [{ pipeline: `https://ci.antonshubin.com/repos/1/pipeline/2`, after: `deploy` }],
+      watch: [{ pipeline: `https://ci.example.com/repos/1/pipeline/2`, after: `deploy` }],
       decision: DECISION,
       order: [`spy4x/seed#3`],
       relations: [{ from: `a`, to: `b`, kind: `blocked_by`, reason: `r` }],

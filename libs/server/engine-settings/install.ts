@@ -1,8 +1,8 @@
 /**
- * The installation's own settings (docs/engine-settings.md, "Installation settings"): whose GitHub
+ * The installation's own settings (docs/engine-runs.md, "The installation"): whose GitHub
  * items the engine trusts, which repositories hold its tooling, the folder that holds the main
- * checkouts, and the time zone of its days. Each comes from the environment, so nothing of one person is written into the
- * code. An engine command reads them once at its start ({@link install}), and a missing or wrong
+ * checkouts, the time zone of its days and its Woodpecker server. Each comes from the
+ * environment, so nothing of one person is written into the code. An engine command reads them once at its start ({@link install}), and a missing or wrong
  * value stops it there with a message naming the variable.
  *
  * @module
@@ -28,6 +28,37 @@ export interface Install {
   memoryDir: string
   /** `ENGINE_TIME_ZONE`: the IANA zone whose calendar days the engine counts in; `UTC` when empty. */
   timeZone: string
+  /**
+   * `ENGINE_WOODPECKER_URL`: the https origin of the installation's Woodpecker, such as
+   * `https://ci.example.com`, the only server its token is sent to; `null` when empty, which turns
+   * the Woodpecker-only parts off (the CI backlog, pipeline watches, restarts, webhook resends).
+   */
+  woodpeckerUrl: string | null
+}
+
+/**
+ * `ENGINE_WOODPECKER_URL` in `env`: an https origin without its trailing slashes, `null` when
+ * empty. Throws, naming the variable, on anything else (plain http, a path, a query, a fragment,
+ * user info, a host with anything but letters, digits, dots and dashes), because the Woodpecker
+ * token is sent there.
+ */
+export function readWoodpeckerUrl(env: EnvReader): string | null {
+  const value = (env.get(`ENGINE_WOODPECKER_URL`) ?? ``).trim().replace(/\/+$/, ``)
+  if (value === ``) return null
+  const wrong = new Error(
+    `ENGINE_WOODPECKER_URL must be an https origin, such as https://ci.example.com`,
+  )
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw wrong
+  }
+  const bare = url.protocol === `https:` && url.username === `` && url.password === `` &&
+    url.pathname === `/` && url.search === `` && url.hash === `` && !/[?#]/.test(value) &&
+    HOST.test(url.host)
+  if (!bare) throw wrong
+  return url.origin
 }
 
 /**
@@ -53,12 +84,18 @@ const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/[A-Za-z0-9_.-]{1,100}$/
 /** An IANA zone name, such as `UTC`, `Europe/Berlin` or `Etc/GMT-7`. */
 const ZONE = /^[A-Za-z][\w-]*(?:\/[\w+-]+)*$/
+/**
+ * A host as `URL` writes it, with its port: letters, digits, dots and dashes only, so the origin
+ * can go into a regular expression, a jq string and a network permission as it is.
+ */
+const HOST = /^[a-z0-9.-]+(?::\d{1,5})?$/
 /** An absolute path on one line, with no `..` part. */
 const ABSOLUTE = /^\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\n\r\0]*$/
 
 /**
  * The settings in `env`. Throws, naming the variable, when `ENGINE_OWNER` or `ENGINE_CODE_ROOT` is
- * missing or any setting is malformed. `ENGINE_TOOLING_REPOS` and `ENGINE_MEMORY_DIR` may be empty.
+ * missing or any setting is malformed. `ENGINE_TOOLING_REPOS`, `ENGINE_MEMORY_DIR` and
+ * `ENGINE_WOODPECKER_URL` may be empty.
  */
 export function readInstall(env: EnvReader): Install {
   const owner = env.get(`ENGINE_OWNER`)?.trim() ?? ``
@@ -81,7 +118,15 @@ export function readInstall(env: EnvReader): Install {
     .replace(/(.)\/+$/, `$1`)
   if (!ABSOLUTE.test(memoryDir)) throw new Error(`ENGINE_MEMORY_DIR must be absolute`)
   const timeZone = readTimeZone(env)
-  return { owner, toolingRepos: [...new Set(toolingRepos)], codeRoot, memoryDir, timeZone }
+  const woodpeckerUrl = readWoodpeckerUrl(env)
+  return {
+    owner,
+    toolingRepos: [...new Set(toolingRepos)],
+    codeRoot,
+    memoryDir,
+    timeZone,
+    woodpeckerUrl,
+  }
 }
 
 let current: Install | null = null
@@ -146,7 +191,7 @@ export function slugProject(slug: string | null, known: readonly string[]): stri
 }
 
 /** Escapes `text` for a regular expression. */
-const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
+export const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 
 /** Whether `ref` (`owner/repo#n`, `owner/repo` or `owner/repo@…`) is in one of the owner's repositories. */
 export function isOwnRef(ref: string): boolean {

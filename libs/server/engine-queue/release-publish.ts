@@ -15,8 +15,8 @@
  * fails it past `WATCH_MS` in `tag-build` or `PUBLISH_MS` in `publish` (`release-stop.ts`).
  *
  * Woodpecker's and JSR's answers are untrusted and read through `wakes.ts`: each is cut at
- * `ANSWER_MAX_BYTES`, has a deadline and checked by arktype, and the token goes only to
- * `ci.antonshubin.com`. GitHub's issue view is checked by arktype in `github.ts`.
+ * `ANSWER_MAX_BYTES`, has a deadline and checked by arktype, and the token goes only to the
+ * installation's Woodpecker (`ENGINE_WOODPECKER_URL`). GitHub's issue view is checked by arktype in `github.ts`.
  *
  * @module
  */

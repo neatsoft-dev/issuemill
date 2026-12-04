@@ -10,6 +10,7 @@ import { type } from "arktype"
 import { accountOf } from "@domain/engine"
 import { isOwnRef } from "@server/engine-settings/install.ts"
 import type { Inputs } from "./mirror.ts"
+import { pipelineUrl } from "./wakes.ts"
 
 /** The hold after one empty park; each further empty park in a row doubles it. */
 export const EMPTY_PARK_HOLD_MS = 3600_000
@@ -27,9 +28,12 @@ const Merge = type({
   pr: type(/^([\w.-]+\/[\w.-]+)#(\d+)$/).narrow((ref) => isOwnRef(ref)),
   head: /^[0-9a-f]{40}$/,
 })
-/** A `watch` entry the old `parseWatches` keeps: a pipeline on the owner's Woodpecker server. */
+/**
+ * A `watch` entry the old `parseWatches` keeps: a pipeline on the installation's Woodpecker
+ * (`ENGINE_WOODPECKER_URL`, {@link pipelineUrl}); without one, no entry.
+ */
 const Watch = type({
-  pipeline: /^https:\/\/ci\.antonshubin\.com\/repos\/(\d+)\/pipeline\/(\d+)(?:\/|$)/,
+  pipeline: type(`string`).narrow((url) => pipelineUrl().test(url)),
   after: type(`string`).narrow((after) => after.trim() !== ``),
 })
 

@@ -1,7 +1,9 @@
 /**
  * `deno task engine:tick`: one shadow tick of the new engine (docs/engine-queue.md). Wires the tick
- * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure, Woodpecker's
- * backlog and pipelines, and JSR's package versions. Prints one JSON line and exits with the
+ * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure, the backlog and
+ * pipelines of the installation's Woodpecker (`ENGINE_WOODPECKER_URL`, whose host, with that of
+ * `ENGINE_NTFY_URL`, `engine-net-hosts.ts` adds to the network permission), and JSR's package
+ * versions. Prints one JSON line and exits with the
  * tick's code. It runs `gh`, `/usr/bin/cat`, which reads the pressure file because Deno opens a
  * file under `/sys` only with `--allow-all`, and `gitleaks`, which scans each owner's answer before
  * it is posted (`answer-comments.ts`) from a file in the runs folder, the one folder it may write.
@@ -34,7 +36,7 @@ import { accountsFile, hostScan } from "./engine-run.ts"
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
-  `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io`,
+  `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`,
   `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE")`,
   `-W=$HOME/.local/state/ringmaster-next/runs`,
   `--allow-run=gh,/usr/bin/cat,gitleaks`,
