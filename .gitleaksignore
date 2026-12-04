@@ -1,33 +1,7 @@
-# Reviewed gitleaks findings in past commits (docs/woodpecker-ci-setup.md, "secrets"). Each line is
-# the fingerprint `gitleaks git . --redact` prints; the comment above it says why it is no secret.
+# Reviewed gitleaks findings outside test files, in pushed commits (docs/woodpecker-ci-setup.md,
+# "secrets"). Each line is the fingerprint `gitleaks git . --redact` prints; the comment above it
+# says why it is no secret. Fake values in test files go in .gitleaks.toml instead.
 
-# Test fixtures: fake UUIDs, passwords, peppers and HMAC secrets that only tests use.
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:apps/api/cqrs/session-gate.test.ts:generic-api-key:120
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:apps/api/routes/api-tokens.test.ts:generic-api-key:27
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:tests/integration/api-tokens.integration.test.ts:generic-api-key:703
-2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:apps/api/routes/subscribers.test.ts:generic-api-key:35
-bed73ab989a58e7935ec92501e68c9602d026633:apps/api/routes/subscribers.test.ts:generic-api-key:35
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:apps/api/routes/subscribers.test.ts:generic-api-key:35
-2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:tests/integration/subscribers.integration.test.ts:generic-api-key:34
-bed73ab989a58e7935ec92501e68c9602d026633:tests/integration/subscribers.integration.test.ts:generic-api-key:34
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:tests/integration/subscribers.integration.test.ts:generic-api-key:34
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:libs/server/notifications/notification-cursor.test.ts:generic-api-key:8
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:libs/ui/admin-audit-screen.test.tsx:generic-api-key:361
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:tests/db-reset-main.test.ts:generic-api-key:40
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:tests/integration/auth.integration.test.ts:generic-api-key:546
-# Test fixture: the sample WebSocket key of RFC 6455.
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:apps/api/services/socket-route.test.ts:generic-api-key:85
-# Test fixture: a made-up IndexNow key.
-2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:apps/mpa/app.test.ts:generic-api-key:695
-13f4811251755c10e8bf709b8336f67a126fe4af:apps/mpa/app.test.ts:generic-api-key:695
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:apps/mpa/app.test.ts:generic-api-key:710
-2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:apps/mpa/config.test.ts:generic-api-key:88
-13f4811251755c10e8bf709b8336f67a126fe4af:apps/mpa/config.test.ts:generic-api-key:88
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:apps/mpa/config.test.ts:generic-api-key:88
-# Not a value: an import line the LinkedIn client-id rule mistakes for one.
-2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:tests/integration/blog-auto-post.integration.test.ts:linkedin-client-id:37
-bed73ab989a58e7935ec92501e68c9602d026633:tests/integration/blog-auto-post.integration.test.ts:linkedin-client-id:37
-314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:tests/integration/blog-auto-post.integration.test.ts:linkedin-client-id:37
 # .env.example placeholder: a commented-out example key.
 2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:infra/envs/.env.example:generic-api-key:42
 bed73ab989a58e7935ec92501e68c9602d026633:infra/envs/.env.example:generic-api-key:42
@@ -35,15 +9,3 @@ bed73ab989a58e7935ec92501e68c9602d026633:infra/envs/.env.example:generic-api-key
 # Ciphertext: the production env, encrypted line by line with age64 (global rules, "Hard rule: no
 # secrets"). The rule matches the encrypted text, which reveals nothing without the age key.
 48748127f0f218268695d3993ffbca52d35b6d9d:infra/envs/.env.prod.age:generic-api-key:42
-
-# PR #564: a fake `curl -u admin:s1cret` command in the lesson-masking test, which checks it is masked.
-ca61387fffa6cdc55bc2d905243607feee8debdc:libs/server/engine-lessons/lessons.test.ts:curl-auth-user:84
-4295bab4d020fe238188f9243ec8d25b0e384d4c:libs/server/engine-lessons/lessons.test.ts:curl-auth-user:72
-
-# PR #634: a fake `curl -H 'Authorization: Bearer …'` command in the facts test, which checks it is masked.
-cc9f17cdb04a1c95021526dc7dd4c856194c85b9:libs/server/engine-queue/facts.test.ts:curl-auth-header:325
-# The same fake command as cc9f17cd above, in #634's squash commit on main.
-663c9034d6cd437c377426247f8c9e0d46ce8b6f:libs/server/engine-queue/facts.test.ts:curl-auth-header:346
-
-# A fake bearer token in a Codex tool-line test (#716); the test now uses a plain command.
-d48a3e427827ead234b9429d219abc4d96d5e67d:libs/server/engine-runs/codex.test.ts:curl-auth-header:70

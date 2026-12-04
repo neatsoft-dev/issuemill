@@ -81,10 +81,15 @@ the host with it.
   fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because only the
   clone step holds this private repository's GitHub login. The log shows each finding with its
   value redacted. Run it locally with `gitleaks git . --redact` (every branch) or
-  `gitleaks git . --redact --log-opts=origin/main..HEAD` (only your branch's commits). To allow a false
-  positive, end its line with a `gitleaks:allow` comment; a finding in a commit that is already
-  pushed goes into `.gitleaksignore` instead, as the fingerprint gitleaks prints, under a `#`
-  comment that says why it is no secret. A real secret is revoked first: removing it from the
+  `gitleaks git . --redact --log-opts=origin/main..HEAD` (only your branch's commits). A fake
+  secret in a test file (`*.test.ts`, `*.test.tsx`) passes when its value contains `fake` (any
+  case) or the run `0123456789`; any other fake test value gets an anchored regex in
+  `.gitleaks.toml`, which allows a value only in test files and holds whatever the commit hash.
+  To allow another false positive, end its line with a `gitleaks:allow` comment; a finding outside
+  test files in a commit that is already pushed goes into `.gitleaksignore` instead, as the
+  fingerprint gitleaks prints, under a `#` comment that says why it is no secret. A fingerprint
+  names its commit, and a squash merge makes a new one, so code a pull request squash-merges
+  also needs the squash commit's entry. A real secret is revoked first: removing it from the
   history does not help once it is public.
 - `integration` runs `deno task test:integration --parallel`, four test files at a time, against a throw-away `postgres:18.6-alpine`
   service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
