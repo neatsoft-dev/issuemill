@@ -2404,7 +2404,9 @@ CREATE TABLE queue_projects (
     -- The checks a PR's head must have green by name before merge on green merges it.
     required_checks TEXT[] NOT NULL DEFAULT '{}',
     -- Whether a head with no checks at all may merge: the project has no CI.
-    merge_without_ci BOOLEAN NOT NULL DEFAULT FALSE
+    merge_without_ci BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Whether merge on green merges the project's green PRs at all; off on a new project.
+    merge_on_green BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations

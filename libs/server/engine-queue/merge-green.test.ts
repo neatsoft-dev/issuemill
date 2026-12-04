@@ -93,14 +93,17 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   redFix: null,
   live: true,
   builtFor: null,
-  checks: NO_RULE,
+  checks: MERGING,
   failurePause: null,
   ...over,
 })
 
+/** The rule of a project with no required check whose merging on green is on. */
+const MERGING: CheckRule = { ...NO_RULE, merging: true }
+
 /** The rule of this repository: two Woodpecker checks by name. */
 const [CI, BROWSER] = [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]
-const WOODPECKER_RULE: CheckRule = { required: [CI, BROWSER], withoutCi: false }
+const WOODPECKER_RULE: CheckRule = { required: [CI, BROWSER], withoutCi: false, merging: true }
 
 /** A {@link candidate} of a project that lists its required checks. */
 const listed = (over: Partial<MergeCandidate> = {}) =>
@@ -359,7 +362,8 @@ Deno.test(`on a live red main the fix PR merges on green and another PR is held 
   const fix = `spy4x/rostok#1`
   const own = [{ repo: REPO, pipeline: 9, issue: fix }]
   const other = { ...found, pr: `spy4x/rostok#6`, item: `spy4x/rostok#2` }
-  const prs = mergeCandidates([found, other], inputs(), LIVE, [], [], own)
+  const rules = new Map([[`rostok`, MERGING]])
+  const prs = mergeCandidates([found, other], inputs(), LIVE, [], [], own, rules)
   const { log, writes } = await run(prs, (fake) => {
     fake.mainCommits.set(REPO, [commit(`FAILURE`)])
     fake.mergeViews.set(other.pr, view())
@@ -533,13 +537,13 @@ Deno.test(`a head with no checks on a project with no CI rule is held plainly, w
 })
 
 Deno.test(`a head with no checks merges when its project allows merging without CI`, () => {
-  const pr = candidate({ checks: { required: [], withoutCi: true } })
+  const pr = candidate({ checks: { required: [], withoutCi: true, merging: true } })
   expect(verdict(pr, view({ statusCheckRollup: [] }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Merge })
 })
 
 Deno.test(`a project that allows merging without CI still waits for a check that reports`, () => {
-  const pr = candidate({ checks: { required: [], withoutCi: true } })
+  const pr = candidate({ checks: { required: [], withoutCi: true, merging: true } })
   expect(verdict(pr, view({ statusCheckRollup: [check(`ci`, null)] }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Hold, why: `1 check(s) are not green`, checks: true })
 })
@@ -1442,6 +1446,18 @@ Deno.test(`a red PR of a project in shadow mode only says what would happen`, as
   for (const { ci, heads, leads, writes } of [restart, lead]) {
     expect([ci.restarts, leads.started, writes, [...heads.rows]]).toEqual([[], [], [], []])
   }
+})
+
+Deno.test(`a green PR of a project whose merging on green is off stays open, held for the person`, async () => {
+  const { log, writes } = await run([candidate({ checks: NO_RULE })])
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: merging on green is off for this project`])
+})
+
+Deno.test(`a green PR merges once its project's merging on green is switched on`, async () => {
+  const { log, writes } = await run([candidate({ checks: { ...NO_RULE, merging: true } })])
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([`merge-green: ${PR} merged at aaaaaaa`])
 })
 
 Deno.test(`a green PR of a project in shadow mode would merge and writes nothing`, async () => {

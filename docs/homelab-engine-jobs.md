@@ -428,6 +428,7 @@ These take `--project <name or owner/repo>` too:
 | `live`       | `on`, or `off` for shadow mode    |
 | `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
 | `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
+| `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |

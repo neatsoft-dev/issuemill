@@ -33,7 +33,7 @@ const settings = (): EngineSettings => ({
       name: `ringmaster-next`,
       repo: `spy4x/ringmaster-next`,
       live: true,
-      checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false },
+      checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: true },
       stop: null,
       leadLimit: 2,
       account: `personal`,
@@ -42,7 +42,7 @@ const settings = (): EngineSettings => ({
       name: `seed`,
       repo: `spy4x/seed`,
       live: false,
-      checks: { required: [], withoutCi: true },
+      checks: { required: [], withoutCi: true, merging: false },
       stop: null,
       leadLimit: 1,
       account: `work`,
@@ -217,8 +217,9 @@ Deno.test(`checks sets a project's required checks, comma-separated, and keeps i
     [`setProjectChecks`, `ringmaster-next`, {
       required: [`ci/circleci: test-linux`, `ci`],
       withoutCi: false,
+      merging: true,
     }],
-    [`setProjectChecks`, `seed`, { required: [], withoutCi: true }],
+    [`setProjectChecks`, `seed`, { required: [], withoutCi: true, merging: false }],
   ])
 })
 
@@ -228,13 +229,25 @@ Deno.test(`merge-without-ci switches a project's CI switch and keeps its require
   expect(calls[0].args.slice(0, 2)).toEqual([`ringmaster-next`, {
     required: [`ci/woodpecker/pr/ci`],
     withoutCi: true,
+    merging: true,
   }])
+})
+
+Deno.test(`merge-on-green switches a project's merging and keeps the rest of its rule`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set merge-on-green on --project seed`, store)).code).toBe(0)
+  expect((await run(`set merge-on-green off --project ringmaster-next`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { required: [], withoutCi: true, merging: true }],
+    [`ringmaster-next`, { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: false }],
+  ])
 })
 
 Deno.test(`a check rule the API's body refuses exits 1 without calling a setter`, async () => {
   for (
     const line of [
       `set merge-without-ci maybe --project seed`,
+      `set merge-on-green maybe --project seed`,
       `set checks ci,,browser --project seed`,
       `set checks ${`x`.repeat(201)} --project seed`,
       `set checks ${Array.from({ length: 21 }, (_, n) => `c${n}`).join(`,`)} --project seed`,

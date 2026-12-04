@@ -123,10 +123,21 @@ export interface CheckRule {
   required: readonly string[]
   /** Whether a head with no checks at all may merge: the project has no CI. */
   withoutCi: boolean
+  /**
+   * Whether merge on green merges the project's green PRs at all. Off on a new project, so its
+   * first gate-passed PR waits for the person ({@link MERGING_OFF}).
+   */
+  merging: boolean
 }
 
-/** The rule of a project without a row, or with nothing set: no required check, no merge without CI. */
-export const NO_RULE: CheckRule = { required: [], withoutCi: false }
+/**
+ * The rule of a project without a row, or with nothing set: no required check, no merge without
+ * CI, and no merge on green.
+ */
+export const NO_RULE: CheckRule = { required: [], withoutCi: false, merging: false }
+
+/** Why a green PR of a project whose merging on green is off stays open for the person. */
+export const MERGING_OFF = `merging on green is off for this project`
 
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
@@ -685,7 +696,8 @@ async function holdChecks(pr: MergeCandidate, why: string, line: string, deps: M
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
- * ({@link issuesHold}), and merged at its head even when that lacks main's newest commits. A live
+ * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
+ * even when that lacks main's newest commits. A live
  * head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them hold
  * it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}), goes
  * to {@link settleStuck}; any other failed merge only holds it. During the engine's failure pause
@@ -725,6 +737,7 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor)
   const why = await issuesHold(deps.github, pr.pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
+  if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   if (!pr.live) return [`${pr.pr} would merge at ${head}`]
   const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   if (error !== null) {

@@ -197,6 +197,7 @@ Deno.test(`the migration keeps this repository's two Woodpecker checks, in shado
       new Map([[`ringmaster`, {
         required: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
         withoutCi: false,
+        merging: false,
       }]]),
     )
     expect([...await liveProjects(world.sql)]).toEqual([])
@@ -211,12 +212,21 @@ Deno.test(`an administrator sets a project's required checks and merge without C
       name: `dotfiles`,
       required: [`ci`],
       withoutCi: false,
-      previous: { required: [], withoutCi: false },
+      merging: false,
+      previous: { required: [], withoutCi: false, merging: false },
     })
     const none = await world.call(`engine.project.checks`, checks(`dotfiles`, [], true))
-    expect((await none.json()).previous).toEqual({ required: [`ci`], withoutCi: false })
+    expect((await none.json()).previous).toEqual({
+      required: [`ci`],
+      withoutCi: false,
+      merging: false,
+    })
 
-    expect((await checkRules(world.sql)).get(`dotfiles`)).toEqual({ required: [], withoutCi: true })
+    expect((await checkRules(world.sql)).get(`dotfiles`)).toEqual({
+      required: [],
+      withoutCi: true,
+      merging: false,
+    })
     expect([...await liveProjects(world.sql)]).toEqual([])
     const row = (old: unknown, next: unknown) => ({
       actor_user_id: world.admin,
@@ -225,8 +235,16 @@ Deno.test(`an administrator sets a project's required checks and merge without C
       details: { project: `dotfiles`, old, new: next },
     })
     expect(await audits(world.sql, PROJECT_CHECKS_SET_EVENT)).toEqual([
-      row({ required: [], withoutCi: false }, { required: [`ci`], withoutCi: false }),
-      row({ required: [`ci`], withoutCi: false }, { required: [], withoutCi: true }),
+      row({ required: [], withoutCi: false, merging: false }, {
+        required: [`ci`],
+        withoutCi: false,
+        merging: false,
+      }),
+      row({ required: [`ci`], withoutCi: false, merging: false }, {
+        required: [],
+        withoutCi: true,
+        merging: false,
+      }),
     ])
     expect(await world.notices()).toHaveLength(2)
   })

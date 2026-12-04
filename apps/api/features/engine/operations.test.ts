@@ -353,12 +353,13 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     },
     setProjectChecks: (
       name: string,
-      rule: { required: string[]; withoutCi: boolean },
+      rule: { required: string[]; withoutCi: boolean; merging?: boolean },
       actor: Audit,
     ) => {
       checkSets.push([name, rule, actor])
       if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
-      const change = { name, ...rule, previous: { required: [], withoutCi: false } }
+      const previous = { required: [], withoutCi: false, merging: false }
+      const change = { name, merging: false, ...rule, previous }
       return Promise.resolve({ outcome: `set` as const, change })
     },
     setProjectStop: (
@@ -1719,14 +1720,25 @@ describe(`engine.project.checks over POST /api/call`, () => {
         name: `seed`,
         required: [`ci/woodpecker/pr/ci`],
         withoutCi: false,
-        previous: { required: [], withoutCi: false },
+        merging: false,
+        previous: { required: [], withoutCi: false, merging: false },
       },
     })
     expect(checkSets.map(([name, rule]) => [name, rule])).toEqual([
       [`seed`, { required: [`ci/woodpecker/pr/ci`], withoutCi: false }],
     ])
+    expect(Object.keys(checkSets[0][1])).not.toContain(`merging`)
     expect(checkSets[0][2].userId).toBe(USER)
     expect(checkSets[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`switches a project's merge on green when the payload names it`, async () => {
+    const { call, checkSets } = harness()
+    const body = json({ name: `seed`, required: [], withoutCi: false, merging: true })
+    expect((await call(`engine.project.checks`, body)).status).toBe(200)
+    expect(checkSets.map(([name, rule]) => [name, rule])).toEqual([
+      [`seed`, { required: [], withoutCi: false, merging: true }],
+    ])
   })
 
   it(`answers 404 to a project without a page, and to a name no project may have, asking the store only for a valid name`, async () => {
@@ -1755,6 +1767,7 @@ describe(`engine.project.checks over POST /api/call`, () => {
         withoutCi: false,
       }),
       json({ name: `seed`, required: [], withoutCi: `yes` }),
+      json({ name: `seed`, required: [], withoutCi: false, merging: `on` }),
       json({ name: `seed`, required: [] }),
       json({ name: `seed`, required: [], withoutCi: true, live: true }),
       `null`,

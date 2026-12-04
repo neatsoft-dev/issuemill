@@ -1,0 +1,190 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { CEILING_SET_EVENT, GROUP_LIMIT_SET_EVENT } from "@domain/engine"
+import { readCeiling } from "@server/engine-settings/ceiling.ts"
+import { readProjectChecks, setProjectChecks } from "@server/engine-settings/checks.ts"
+import {
+  FIRST_CEILING,
+  FIRST_GROUP_LIMIT_USD,
+  setAccountGroup,
+} from "@server/engine-settings/groups.ts"
+import { engineGroup } from "./engine-groups.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
+
+/**
+ * A safe first night (spy4x/ringmaster#645), on a real Postgres: a fresh installation's first
+ * group gets a low daily limit and the engine one lead run at a time, a new project does not merge
+ * on green, and the migration keeps an installation that runs already as it was. Needs `DB_HOST`,
+ * `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing
+ * rather than skipping.
+ */
+
+const MIGRATION = `t_2026_12_03_220223_queue_projects_merge_on_green.sql`
+/** The person the settings are set as: user 1, the owner of the first group a test makes. */
+const ACTOR = { userId: 1, requestId: null }
+
+/**
+ * Runs `body` on a fresh schema with every migration applied, or those before {@link MIGRATION}
+ * when `before`: `sql` as the scripts connect, `app` as the API does (camel).
+ */
+async function withSchema(
+  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
+  before = false,
+): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_first_night_test_${uuidV7().replaceAll(`-`, ``)}`
+  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
+  const sql = postgres({ ...settings, max: 4, ...options })
+  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    const names = migrationNames()
+    await applyMigrations(sql, before ? names.slice(0, names.indexOf(MIGRATION)) : names)
+    await body(sql, app)
+  } finally {
+    await app.end({ timeout: 5 })
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A live group with no daily limit, as a person makes one. */
+async function bareGroup(sql: postgres.Sql, name: string): Promise<string> {
+  const id = uuidV7()
+  await sql`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id),
+      owner AS (INSERT INTO users (id) SELECT id FROM auth_user RETURNING id)
+    INSERT INTO groups (id, name, owner_user_id, created_by_user_id)
+    SELECT ${id}, ${name}, id, id FROM owner`
+  return id
+}
+
+/** The audit rows of the fresh installation's defaults, oldest first. */
+async function defaultsAudit(sql: postgres.Sql) {
+  return await sql<{ kind: string; details: unknown }[]>`
+    SELECT event_kind AS kind, details FROM audit_events
+      WHERE event_kind IN (${GROUP_LIMIT_SET_EVENT}, ${CEILING_SET_EVENT})
+      ORDER BY created_at, event_kind DESC`
+}
+
+/** Every group's daily limit, by group. */
+async function limits(sql: postgres.Sql) {
+  const rows = await sql<{ group: string; usd: number }[]>`
+    SELECT group_id AS "group", usd FROM group_daily_limits`
+  return new Map(rows.map((row) => [row.group, Number(row.usd)]))
+}
+
+Deno.test(`a fresh installation's first account in a group sets a $10 limit and one run at a time`, async () => {
+  await withSchema(async (sql, app) => {
+    await sql`INSERT INTO engine_accounts (account) VALUES ('first'), ('second')`
+    const group = await bareGroup(sql, `Mine`)
+    const other = await bareGroup(sql, `Client`)
+    expect(await readCeiling(sql)).toBe(0)
+
+    const first = await setAccountGroup(app, `first`, group, null, ACTOR, null)
+    expect(first.outcome).toBe(`set`)
+    expect(await limits(sql)).toEqual(new Map([[group, FIRST_GROUP_LIMIT_USD]]))
+    expect(FIRST_GROUP_LIMIT_USD).toBe(10)
+    expect(await readCeiling(sql)).toBe(FIRST_CEILING)
+    expect(FIRST_CEILING).toBe(1)
+    expect(await defaultsAudit(sql)).toEqual([
+      { kind: GROUP_LIMIT_SET_EVENT, details: { group, old: 0, new: 10 } },
+      { kind: CEILING_SET_EVENT, details: { old: 0, new: 1 } },
+    ])
+
+    // The second account, in another group, finds an installation set up already.
+    expect((await setAccountGroup(app, `second`, other, null, ACTOR, null)).outcome).toBe(`set`)
+    expect(await limits(sql)).toEqual(new Map([[group, FIRST_GROUP_LIMIT_USD]]))
+    expect(await readCeiling(sql)).toBe(FIRST_CEILING)
+    expect(await defaultsAudit(sql)).toHaveLength(2)
+  })
+})
+
+Deno.test(`the first account keeps a limit and a ceiling the owner set before it`, async () => {
+  await withSchema(async (sql, app) => {
+    await sql`INSERT INTO engine_accounts (account) VALUES ('first')`
+    const group = await engineGroup(sql)
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (4, 1)`
+    expect((await setAccountGroup(app, `first`, group, null, ACTOR, null)).outcome).toBe(`set`)
+    expect(await limits(sql)).toEqual(new Map([[group, 1000]]))
+    expect(await readCeiling(sql)).toBe(4)
+    expect(await defaultsAudit(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a new project does not merge on green until its switch is on, and a rule without it keeps it`, async () => {
+  await withSchema(async (sql, app) => {
+    await bareGroup(sql, `Mine`)
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('seed', 'spy4x/seed', now(), 0)`
+    expect(await readProjectChecks(app, `seed`)).toEqual({
+      required: [],
+      withoutCi: false,
+      merging: false,
+    })
+    const on = await setProjectChecks(app, `seed`, {
+      required: [],
+      withoutCi: false,
+      merging: true,
+    }, ACTOR)
+    expect(on.outcome).toBe(`set`)
+    const kept = await setProjectChecks(app, `seed`, { required: [`ci`], withoutCi: false }, ACTOR)
+    expect(kept.outcome).toBe(`set`)
+    expect(await readProjectChecks(app, `seed`)).toEqual({
+      required: [`ci`],
+      withoutCi: false,
+      merging: true,
+    })
+    const [audit] = await sql<{ details: { new: { merging: boolean } } }[]>`
+      SELECT details FROM audit_events WHERE event_kind = 'project.checks_set'
+        ORDER BY created_at DESC LIMIT 1`
+    expect(audit.details.new.merging).toBe(true)
+  })
+})
+
+Deno.test(`the migration keeps merging on for every project of a running installation, and its limits`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('seed', 'spy4x/seed', now(), 0), ('rostok', 'spy4x/rostok', now(), 1)`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('pursekin', 'spy4x/pursekin')`
+    await sql`INSERT INTO queue_projects (project, updated_at, shadow, merge_without_ci)
+      VALUES ('rostok', now(), FALSE, TRUE)`
+    const group = await engineGroup(sql)
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (3, 1)`
+
+    await applyMigrations(sql, [MIGRATION])
+
+    const rows = await sql<{ project: string; merging: boolean; shadow: boolean; ci: boolean }[]>`
+      SELECT project, merge_on_green AS merging, shadow, merge_without_ci AS ci
+        FROM queue_projects ORDER BY project`
+    expect(rows.every((row) => row.merging)).toBe(true)
+    expect(rows.map((row) => row.project)).toEqual(
+      expect.arrayContaining([`pursekin`, `rostok`, `seed`]),
+    )
+    expect(rows.find((row) => row.project === `rostok`)).toEqual({
+      project: `rostok`,
+      merging: true,
+      shadow: false,
+      ci: true,
+    })
+    expect(rows.find((row) => row.project === `seed`)?.shadow).toBe(true)
+    expect(await limits(sql)).toEqual(new Map([[group, 1000]]))
+    expect(await readCeiling(sql)).toBe(3)
+  }, true)
+})
+
+Deno.test(`the migration leaves merging off on a database with no project yet`, async () => {
+  await withSchema(async (sql) => {
+    await applyMigrations(sql, [MIGRATION])
+    const rows = await sql<{ merging: boolean }[]>`
+      SELECT merge_on_green AS merging FROM queue_projects`
+    expect(rows.every((row) => !row.merging)).toBe(true)
+    expect(await readCeiling(sql)).toBe(0)
+  }, true)
+})

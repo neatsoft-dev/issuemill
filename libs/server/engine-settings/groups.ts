@@ -12,6 +12,7 @@ import {
   ACCOUNT_GROUP_SET_EVENT,
   type AccountGroupChange,
   accountOutsideGroup,
+  CEILING_SET_EVENT,
   DEFAULT_ACCOUNT,
   GROUP_LIMIT_SET_EVENT,
   type GroupChoice,
@@ -35,6 +36,7 @@ import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
+import { CEILING_ENTITY, readCeiling } from "./ceiling.ts"
 
 export { type GroupScope, inScope }
 
@@ -52,6 +54,46 @@ export const GROUP_ENTITY = `engine_group`
 
 /** The first key of the lock every group write takes, so moves of accounts and projects queue. */
 const GROUP_LOCK = 4_900_375
+
+/** The daily limit, in whole dollars, of the first group on a fresh installation. */
+export const FIRST_GROUP_LIMIT_USD = 10
+
+/** The lead ceiling a fresh installation starts with: one lead run at a time. */
+export const FIRST_CEILING = 1
+
+/**
+ * A fresh installation's careful defaults (docs/engine-budget.md, "A fresh installation"), set in
+ * the caller's transaction when the first account joins a group, before its `account_groups` row
+ * is written. That comes before any project can be added, since a project runs on an account of a
+ * group. `group` gets a daily limit of {@link FIRST_GROUP_LIMIT_USD} unless it has one, and the
+ * lead ceiling becomes {@link FIRST_CEILING} while none is set, each with its own audit row, as if
+ * `actor` had set it. Once any account is in a group it does nothing, so an installation that runs
+ * already keeps its limits and ceiling.
+ */
+async function firstRunDefaults(db: postgres.Sql, group: string, actor: ProjectActor) {
+  const [grouped] = await db`SELECT 1 FROM account_groups LIMIT 1`
+  if (grouped) return
+  const audit = (kind: string, entity: string, details: Record<string, string | number>) =>
+    db`
+      INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
+      VALUES (${kind}, ${actor.userId}, ${actor.requestId}, ${entity}, ${db.json(details)})`
+  const limit = await db`
+    INSERT INTO group_daily_limits (group_id, usd, updated_by)
+    VALUES (${group}, ${FIRST_GROUP_LIMIT_USD}, ${actor.userId})
+    ON CONFLICT (group_id) DO NOTHING
+    RETURNING usd`
+  if (limit.length > 0) {
+    await audit(GROUP_LIMIT_SET_EVENT, GROUP_ENTITY, { group, old: 0, new: FIRST_GROUP_LIMIT_USD })
+  }
+  if ((await readCeiling(db)) !== 0) return
+  const ceiling = await db`
+    INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (${FIRST_CEILING}, ${actor.userId})
+    ON CONFLICT (id) DO NOTHING
+    RETURNING max_leads`
+  if (ceiling.length > 0) {
+    await audit(CEILING_SET_EVENT, CEILING_ENTITY, { old: 0, new: FIRST_CEILING })
+  }
+}
 
 /** What person `userId` of role `role` may see: their live groups, and the unassigned if admin. */
 export async function readGroupScope(
@@ -180,7 +222,8 @@ export type SetAccountGroupOutcome =
  * account is neither on the host nor in a group, the group is not live, or `scope` sees neither
  * the group nor the account's group now. `unchanged`: it is in `group` already. `changed`: its
  * group now is not `expected`. `in_use`: a project still runs on it, which the database refuses
- * too. None of those writes anything.
+ * too. None of those writes anything. The first account in any group also sets a fresh
+ * installation's defaults ({@link firstRunDefaults}).
  */
 export async function setAccountGroup(
   sql: postgres.Sql,
@@ -205,6 +248,7 @@ export async function setAccountGroup(
     if (previous !== expected) return { outcome: `changed`, current: previous }
     const [used] = await db`SELECT 1 FROM project_accounts WHERE account = ${account} LIMIT 1`
     if (used) return { outcome: `in_use` }
+    await firstRunDefaults(db, group, actor)
     await db`
       INSERT INTO account_groups (account, group_id, updated_by)
       VALUES (${account}, ${group}, ${actor.userId})
@@ -532,7 +576,9 @@ export type MoveAccountOutcome =
  * statement, so the projects' rows are taken out, the account moved, and the rows put back with the
  * new group; no other session sees the step between. `not_found`: the account is neither on the
  * host nor in a group. `group_not_found`: the group is not live. `unchanged`: it is in `group`
- * already. None of those writes anything. For the operator on the host, who sees every group.
+ * already. None of those writes anything. The first account in any group also sets a fresh
+ * installation's defaults ({@link firstRunDefaults}). For the operator on the host, who sees every
+ * group.
  */
 export async function moveAccountWithProjects(
   sql: postgres.Sql,
@@ -555,6 +601,7 @@ export async function moveAccountWithProjects(
     const change = { account, group, previous, projects }
     if (previous === group) return { outcome: `unchanged`, change }
     await db`DELETE FROM project_accounts WHERE account = ${account}`
+    await firstRunDefaults(db, group, actor)
     await db`
       INSERT INTO account_groups (account, group_id, updated_by)
       VALUES (${account}, ${group}, ${actor.userId})

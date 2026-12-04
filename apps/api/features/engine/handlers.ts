@@ -165,10 +165,13 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<SetAccountOutcome>
-  /** Sets a project's required checks and whether it may merge without CI, with its audit row. */
+  /**
+   * Sets a project's required checks, whether it may merge without CI and, when `merging` is
+   * given, whether it merges on green at all, with its audit row.
+   */
   setProjectChecks(
     name: string,
-    rule: { required: string[]; withoutCi: boolean },
+    rule: { required: string[]; withoutCi: boolean; merging?: boolean },
     actor: AnswerActor,
   ): Promise<SetProjectChecksOutcome>
   /** Moves project `name` to `group` on `account` when its group is `expected` now. */
@@ -689,8 +692,9 @@ export function createEngineProjectLiveHandler(
 }
 
 /**
- * `engine.project.checks`: sets the checks project `name`'s pull requests need green, and whether
- * a head with no checks may merge, with `{ name, required, withoutCi }`, and answers the
+ * `engine.project.checks`: sets the checks project `name`'s pull requests need green, whether a
+ * head with no checks may merge and, with `merging`, whether merge on green merges there at all,
+ * with `{ name, required, withoutCi, merging? }`, and answers the
  * `ProjectChecksChange` (docs/engine-projects.md, "Set a project's checks"). A name that is not a
  * `ProjectName`, or that no project with a page has, is `PROJECT_NOT_FOUND`; a payload that is no
  * object, or whose other keys are no `ProjectChecksBody`, is `PROJECT_CHECKS_INVALID`. The same
@@ -709,7 +713,11 @@ export function createEngineProjectChecksHandler(
     await memberScope(dependencies, data, name)
     const body = ProjectChecksBody(rest)
     if (body instanceof type.errors) throw new EngineError(`PROJECT_CHECKS_INVALID`)
-    const rule = { required: [...body.required], withoutCi: body.withoutCi }
+    const rule = {
+      required: [...body.required],
+      withoutCi: body.withoutCi,
+      ...(body.merging === undefined ? {} : { merging: body.merging }),
+    }
     const result = await dependencies.setProjectChecks(name, rule, actor)
     if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
     return result.change

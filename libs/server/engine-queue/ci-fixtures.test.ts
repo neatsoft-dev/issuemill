@@ -84,7 +84,7 @@ for (
 }
 
 Deno.test(`a green head still waits for a required check it does not have`, () => {
-  const rule = { required: [`ci/woodpecker/pr/ci-browser`], withoutCi: false }
+  const rule = { required: [`ci/woodpecker/pr/ci-browser`], withoutCi: false, merging: true }
   expect(judge(woodpeckerGreen, rule)).toEqual({
     act: MergeAct.Hold,
     why: `ci/woodpecker/pr/ci-browser not green`,
@@ -93,7 +93,7 @@ Deno.test(`a green head still waits for a required check it does not have`, () =
 })
 
 Deno.test(`a CircleCI head merges with its check run and its statuses listed as required`, () => {
-  const rule = { required: [`ci`, `ci/circleci: test-linux`], withoutCi: false }
+  const rule = { required: [`ci`, `ci/circleci: test-linux`], withoutCi: false, merging: true }
   expect(judge(circleciGreen, rule)).toEqual({ act: MergeAct.Merge })
 })
 
@@ -134,7 +134,8 @@ Deno.test(`a Woodpecker head with pending pipelines waits`, () => {
 
 Deno.test(`a head with no checks holds plainly, or merges when its project has no CI`, () => {
   expect(judge(actionsNone)).toEqual({ act: MergeAct.Hold, why: NO_CI })
-  expect(judge(actionsNone, { required: [], withoutCi: true })).toEqual({ act: MergeAct.Merge })
+  expect(judge(actionsNone, { required: [], withoutCi: true, merging: true }))
+    .toEqual({ act: MergeAct.Merge })
 })
 
 /** The main read of `ghCli` over one recorded answer. */

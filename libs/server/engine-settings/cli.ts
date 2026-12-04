@@ -146,9 +146,10 @@ export interface SettingsStore {
     live: boolean,
     actor: ProjectActor,
   ): Promise<SetProjectLiveOutcome>
+  /** Sets a project's check rule; a rule without `merging` keeps the project's switch. */
   setProjectChecks(
     project: string,
-    rule: ProjectChecks,
+    rule: Omit<ProjectChecks, `merging`> & { merging?: boolean },
     actor: ProjectActor,
   ): Promise<SetProjectChecksOutcome>
   setProjectStop(
@@ -442,6 +443,7 @@ export const SETTINGS: Record<string, Setting> = {
     required: value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
   })),
   "merge-without-ci": projectChecks(({ value, rule }) => ({ ...rule, withoutCi: onOff(value) })),
+  "merge-on-green": projectChecks(({ value, rule }) => ({ ...rule, merging: onOff(value) })),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {

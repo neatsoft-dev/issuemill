@@ -392,8 +392,8 @@ Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothin
 /** Sets pursekin off shadow mode, with room for one lead. */
 async function livePursekin(sql: postgres.Sql) {
   await project(sql, `spy4x/pursekin`, 1)
-  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-    VALUES ('pursekin', FALSE, ${NOW})`
+  await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+    VALUES ('pursekin', FALSE, TRUE, ${NOW})`
 }
 
 /** A tick on `sql` at `at`, reading the one open issue of {@link pursekinGh}. */

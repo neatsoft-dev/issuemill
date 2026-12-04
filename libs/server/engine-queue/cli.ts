@@ -8,7 +8,8 @@ import type { LoadHold } from "./load-hold.ts"
 import type { MergeCandidate, RoomState } from "./merge-green.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import type { FocusState } from "./plan.ts"
-import { tick, type TickDeps } from "./tick.ts"
+import { readOnlyGitHub } from "./read-only.ts"
+import { dryTick, tick, type TickDeps } from "./tick.ts"
 
 /** The exit code and the JSON body the script prints. */
 export interface Outcome {
@@ -79,13 +80,37 @@ export async function runTick(
 }
 
 /**
- * `engine:tick`: runs one tick and records it, starting nothing. It takes no argument: one answers
- * exit code 2 and runs nothing. A tick another one holds back answers 0 with `skipped`; a failure
- * (Postgres or `gh` away) answers 1.
+ * Runs one {@link dryTick} with a GitHub that refuses writes and answers what the tick would
+ * decide now, keeping nothing.
+ */
+async function runDry(deps: TickDeps): Promise<Outcome> {
+  try {
+    const result = await dryTick({ ...deps, github: readOnlyGitHub(deps.github) })
+    if (!result) {
+      return { code: 0, body: { success: true, output: { skipped: `another tick runs` } } }
+    }
+    const output = {
+      dryRun: true,
+      decisions: result.decisions.map((d) => ({ ...d, kind: KINDS[d.kind] })),
+      queue: result.lines,
+    }
+    return { code: 0, body: { success: true, output } }
+  } catch (error) {
+    return { code: 1, body: { success: false, error: (error as Error).message } }
+  }
+}
+
+/**
+ * `engine:tick`: runs one tick and records it, starting nothing. `--dry-run` instead prints what
+ * the tick would decide now and why, by the tick's own code, writing nothing to the database or
+ * GitHub. Any other argument answers exit code 2 and runs nothing. A tick another one holds back
+ * answers 0 with `skipped`; a failure (Postgres or `gh` away) answers 1.
  */
 export async function main(args: readonly string[], deps: TickDeps): Promise<Outcome> {
+  if (args.length === 1 && args[0] === `--dry-run`) return await runDry(deps)
   if (args.length > 0) {
-    return { code: 2, body: { success: false, error: `engine:tick takes no argument` } }
+    const error = `engine:tick takes no argument but --dry-run`
+    return { code: 2, body: { success: false, error } }
   }
   return (await runTick(deps)).outcome
 }

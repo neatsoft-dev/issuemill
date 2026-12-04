@@ -319,6 +319,43 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
+  return await onePass(deps, false)
+}
+
+/** The steps before a dry pass's transaction, which it skips: none of them ran. */
+const NOT_READ: WaitingOutcome = {
+  read: false,
+  repos: 0,
+  rows: 0,
+  opened: 0,
+  closed: 0,
+  stale: 0,
+  errors: [],
+}
+
+/** Thrown at the end of a dry pass, so its transaction rolls back and keeps none of its writes. */
+class DryPass extends Error {
+  constructor(readonly result: TickResult) {
+    super(`a dry pass keeps nothing`)
+  }
+}
+
+/**
+ * What one {@link tick} would decide now, decided by the tick's own code, with nothing kept: the
+ * pass's transaction rolls back at its end, so no decision, queue row or claim stays, and no
+ * change notice is sent. It skips the steps before the transaction, which write outside it or on
+ * GitHub (the "Waiting on you" read, the gate sweep, the owner's answers and notes, the
+ * `needs-decision` removal), and runs no pin bump, so a pending answer or a newly gate-passed PR
+ * shows only on the next real pass. `deps.github` must refuse writes (`readOnlyGitHub`): a write
+ * the pass would make throws, and the dry pass with it. Answers `null` when another tick holds the
+ * lock.
+ */
+export async function dryTick(deps: TickDeps): Promise<TickResult | null> {
+  return await onePass({ ...deps, pins: undefined }, true)
+}
+
+/** One pass of {@link tick}, or of {@link dryTick} when `dry`. */
+async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null> {
   const now = deps.now()
   const tickId = uuidV7()
   const parkedEvents: ParkedEvent[] = []
@@ -327,14 +364,18 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const decide: Decide = (decision) => decisions.push({ rank: null, waitsOn: [], ...decision })
   const stop = (reason: string) =>
     decide({ kind: DecisionKind.Stopped, reason, project: null, issue: null })
-  const waiting = await checkWaiting(deps, now)
-  const swept = await sweepGates(deps, now)
+  const waiting = dry ? NOT_READ : await checkWaiting(deps, now)
+  const swept = dry ? { found: [], lines: [] } : await sweepGates(deps, now)
   lines.push(...swept.lines)
-  lines.push(...await postAnswers(sqlCommentStore(deps.sql), deps.github, deps.scan))
-  lines.push(...await fileNotes(sqlNoteStore(deps.sql), deps.github, deps.scan))
-  const answers = await readyAnswers(deps.sql, deps.github)
+  if (!dry) {
+    lines.push(...await postAnswers(sqlCommentStore(deps.sql), deps.github, deps.scan))
+    lines.push(...await fileNotes(sqlNoteStore(deps.sql), deps.github, deps.scan))
+  }
+  const answers = dry
+    ? { ready: new Set<string>(), lines: [] }
+    : await readyAnswers(deps.sql, deps.github)
   lines.push(...answers.lines)
-  return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
+  const run = deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     // Before the rows are read and the stops, so a paused pass frees an expired claim too.
     for (const issue of await expireClaims(tx, now)) lines.push(`lease expired: ${issue}`)
@@ -474,8 +515,15 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       now,
       overlap,
     }
-    return { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold }
-  }) as TickResult | null
+    const result = { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold }
+    if (dry) throw new DryPass(result)
+    return result
+  }) as Promise<TickResult | null>
+  if (!dry) return await run
+  return await run.catch((error) => {
+    if (error instanceof DryPass) return error.result
+    throw error
+  })
 }
 
 /**

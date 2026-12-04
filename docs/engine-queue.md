@@ -482,6 +482,17 @@ ignores the rest, the session line too (Claude Code 2.1.331 prints none). No wee
 failed read. It tries at most once every 6 minutes, also after a failure. A failed read or write
 is one `dispatcher: usage not refreshed` line, keeps the stored reading and never skips the poll.
 
+### Dry run
+
+`deno task engine:tick --dry-run` prints what a pass would decide now, and why, keeping nothing:
+`{ "dryRun": true, "decisions": [...], "queue": [...] }`. It is the tick's own pass (`dryTick` in
+`tick.ts`), so it cannot disagree with a real one. Its transaction rolls back at the end, so no
+decision, queue row, claim or change notice stays, and its GitHub port refuses every write
+(`readOnlyGitHub` in `read-only.ts`): a pass that would write fails with `a dry run writes
+nothing to GitHub: <method>` instead. It skips the steps that run before the transaction and
+write outside it (the "Waiting on you" read, the gate sweep, the owner's answers and notes) and
+the pin bump, so what those would add shows only on the next real pass.
+
 ### Accounts
 
 Each live project's account is held on its own, and the other accounts' projects go on. No
@@ -581,6 +592,17 @@ gets no restart and no lead run, and a conflicting PR gets no merge of main. Its
 lead run, since the pause stops the pass. A pause the owner sets still stops every merge. A PR
 of a project in shadow mode is read and judged like any other, but writes nothing: its line says
 what would happen (`would merge`, `would restart`, `would start a lead run`, `would merge main`).
+
+Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
+its first green PRs wait for the person to look. While it is off, a green, gate-passed PR that
+would merge stays open, with the line `<repo>#<n> held: merging on green is off for this project`.
+Everything before the merge still happens: `[WIP]` is dropped, a red pipeline is restarted, a
+lead run is started for a red or stuck PR, and main is merged into a conflicting one. A release's
+bump PR is not held by it ([The release's merge and tag](#the-releases-merge-and-tag)). The
+switch is set with `engine:settings set merge-on-green on --project <name>` or the `merging` key
+of `engine.project.checks` ([Set a project's checks](engine-projects.md#set-a-projects-checks)).
+The migration `t_2026_12_03_220223_queue_projects_merge_on_green.sql` turned it on for every
+project that existed then, so they merge as before.
 
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses

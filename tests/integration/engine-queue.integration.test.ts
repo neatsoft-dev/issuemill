@@ -1061,7 +1061,26 @@ Deno.test(`a tick another tick holds back writes nothing`, async () => {
   })
 })
 
-Deno.test(`the command takes no argument and prints its decisions by name`, async () => {
+Deno.test(`the dry run prints the tick's decisions and keeps nothing, in the database or on GitHub`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, PURSEKIN, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    const dry = await main([`--dry-run`], deps(sql, fake))
+    expect(dry.code).toBe(0)
+    expect(fake.calls.filter((argv) => !isRead(argv))).toEqual([])
+    expect(await decisions(sql)).toEqual([])
+    expect(await items(sql)).toEqual([])
+    const real = await main([], deps(sql, fake))
+    const printed = (outcome: typeof real) =>
+      outcome.body.success ? (outcome.body.output as { decisions: unknown[] }).decisions : null
+    expect(dry.body).toMatchObject({ success: true, output: { dryRun: true } })
+    expect(printed(dry)).toEqual(printed(real))
+    expect(printed(real)).toMatchObject([{ kind: `would_start`, issue: `${PURSEKIN}#1` }])
+    expect((await decisions(sql)).length).toBeGreaterThan(0)
+  })
+})
+
+Deno.test(`the command refuses any argument but --dry-run and prints its decisions by name`, async () => {
   await withSchema(async (sql) => {
     await project(sql, PURSEKIN, 1)
     const fake = github(issue(1, [`p1-critical`]))

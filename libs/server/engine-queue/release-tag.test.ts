@@ -361,6 +361,7 @@ Deno.test(`a bump PR whose checks are unfinished, missing or required and not gr
     const required: CheckRule = {
       required: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
       withoutCi: false,
+      merging: false,
     }
     const cases: [CheckRule, unknown, string][] = [
       [NO_RULE, [{ name: `ci`, state: `PENDING` }], `1 check(s) are not green`],
@@ -385,7 +386,7 @@ Deno.test(`a bump PR with no checks merges when its project allows merging witho
   withRig(async (r) => {
     r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))
     r.gh.squashes.set(PR, r.squash)
-    await r.merge({ checks: { required: [], withoutCi: true } })
+    await r.merge({ checks: { required: [], withoutCi: true, merging: false } })
     expect(r.merges().length).toBe(1)
   }))
 

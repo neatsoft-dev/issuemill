@@ -392,12 +392,14 @@ export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
  * without a row has none here, and merge on green gives it `NO_RULE`.
  */
 export async function checkRules(sql: postgres.Sql): Promise<Map<string, CheckRule>> {
-  const rows = await sql<{ project: string; required: string[]; withoutCi: boolean }[]>`
-    SELECT project, required_checks AS required, merge_without_ci AS "withoutCi"
+  const rows = await sql<({ project: string } & CheckRule)[]>`
+    SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
+           merge_on_green AS merging
       FROM queue_projects`
   return new Map(rows.map((row) => [row.project, {
     required: row.required,
     withoutCi: row.withoutCi,
+    merging: row.merging,
   }]))
 }
 

@@ -168,18 +168,22 @@ export const CheckName = type(`string`).atLeastLength(1).atMostLength(CHECK_NAME
  * The payload of `engine.project.checks` without its `name` (docs/engine-projects.md, "Set a
  * project's checks"): `required` are the checks a pull request's head must have green by name
  * before merge on green merges it, at most {@link REQUIRED_CHECKS_MAX}; `withoutCi` lets a head
- * with no checks at all merge, for a project with no CI. Any other key is refused.
+ * with no checks at all merge, for a project with no CI; `merging`, when sent, switches merge on
+ * green for the project, and when left out keeps the switch as it is. Any other key is refused.
  */
 export const ProjectChecksBody = type({
   "+": `reject`,
   required: CheckName.array().atMostLength(REQUIRED_CHECKS_MAX),
   withoutCi: `boolean`,
+  "merging?": `boolean`,
 })
 
 /** A project's check rule (docs/engine-queue.md, "Merge on green"). */
 export interface ProjectChecks {
   required: string[]
   withoutCi: boolean
+  /** Whether merge on green merges its green, gate-passed PRs; off on a new project. */
+  merging: boolean
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */

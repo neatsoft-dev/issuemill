@@ -188,7 +188,7 @@
     },
     "engine:tick": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io -R=$HOME/sync/code/homelab/.env.accounts -W=$HOME/.local/state/ringmaster-next/runs --allow-run=gh,/usr/bin/cat,gitleaks ./infra/scripts/engine-tick.ts",
-      "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing (docs/engine-queue.md)"
+      "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing; --dry-run prints them and keeps nothing (docs/engine-queue.md)"
     },
     "engine:dispatch": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com -R=$HOME/sync/code/homelab/.env.accounts,$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying -W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker ./infra/scripts/engine-dispatch.ts",

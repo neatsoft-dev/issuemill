@@ -236,11 +236,14 @@ returns every pass to the old engine's settings at the next tick; runs already g
 
 Merge on green merges a PR only when its head's checks pass the project's rule
 ([engine-queue.md](engine-queue.md#required-checks)): the checks that must be green by name, and
-whether a head with no checks at all may merge because the project has no CI. No page sets it yet;
-the settings CLI (`checks`, `merge-without-ci`, [homelab-engine-jobs.md](homelab-engine-jobs.md))
+whether a head with no checks at all may merge because the project has no CI. It also holds the
+project's merge switch, `merging`: whether merge on green merges at all, off on a new project
+([engine-queue.md](engine-queue.md#merge-on-green)). No page sets it yet; the settings CLI
+(`checks`, `merge-without-ci`, `merge-on-green`, [homelab-engine-jobs.md](homelab-engine-jobs.md))
 and the command `engine.project.checks` do, with
-`{ "name": "dotfiles", "required": ["ci/woodpecker/pr/ci"], "withoutCi": false }`. The list
-replaces the one there; an empty list lists nothing. It has no `expected`, as `live` has none:
+`{ "name": "dotfiles", "required": ["ci/woodpecker/pr/ci"], "withoutCi": false, "merging": true }`.
+The list replaces the one there; an empty list lists nothing. A payload without `merging` keeps
+the switch as it is. It has no `expected`, as `live` has none:
 setting the same rule twice is safe. Access, the idempotency key and the same-origin check are as
 for the live switch. The answers, in order:
 
@@ -248,8 +251,8 @@ for the live switch. The answers, in order:
 | ------ | ------------------------ | ------------------------------------------------------------------------------------------ |
 | 400    | `PROJECT_CHECKS_INVALID` | The payload is not an object.                                                              |
 | 404    |                          | `name` is no project name, or no project with a page has it: "Project not found".          |
-| 400    | `PROJECT_CHECKS_INVALID` | Besides `name`, the payload is not exactly `{ required, withoutCi }`: at most 20 names of 1 to 200 characters, trimmed, with no control character, and `withoutCi` true or false. |
-| 200    |                          | `{ name, required, withoutCi, previous }`: the rule now and the one before.                |
+| 400    | `PROJECT_CHECKS_INVALID` | Besides `name`, the payload is not exactly `{ required, withoutCi }` with an optional `merging`: at most 20 names of 1 to 200 characters, trimmed, with no control character, and `withoutCi` and `merging` true or false. |
+| 200    |                          | `{ name, required, withoutCi, merging, previous }`: the rule now and the one before.       |
 
 A name listed twice is kept once. The same rule again answers 200 with `previous` equal to it and
 writes nothing. A change writes, in one transaction, the project's `queue_projects` row (a new row
