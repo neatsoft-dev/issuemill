@@ -10,8 +10,11 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 **You need:**
 
 - a shell on the owner's workstation, where the instance runs ([Issuemill on the homelab](homelab.md));
-- the engine mirror's timer installed first, since all three read the mirror's tables
-  ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
+- the engine mirror's timer installed first, for the dispatcher, the daily report, the daily retro
+  and the daily product review, which read the mirror's `engine_*` tables
+  ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror)). The retro and the review
+  read `engine_runs` for a group's spend today. The numbers issue, the chat starter and the engine
+  update read none of them;
 - `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and
   its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
