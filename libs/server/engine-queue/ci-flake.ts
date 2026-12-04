@@ -157,9 +157,17 @@ export function classifyLog(lines: readonly string[]): LogReading {
 /** Woodpecker step states that count as failed. */
 const RED = [`failure`, `error`, `killed`]
 
-/** The part of a Woodpecker pipeline read: its workflows and their steps. */
+/**
+ * The part of a Woodpecker pipeline read: its run times, its workflows and their steps, plus its
+ * repository's time limit, which {@link CiPipelines.pipeline} adds from a second read.
+ */
 export const Pipeline = type({
   status: `string`,
+  /** When it started and finished, in Unix seconds; 0 or absent when it did not. */
+  "started?": `number`,
+  "finished?": `number`,
+  /** The repository's time limit, in minutes; absent when the repository could not be read. */
+  "timeout?": `number`,
   "workflows?": type({
     name: `string`,
     state: `string`,
@@ -187,9 +195,15 @@ export function pipelineRef(url: string): PipelineRef | null {
   return id ? { id, number } : null
 }
 
+/** The part of a Woodpecker repository read: its time limit in minutes. */
+const Repo = type({ timeout: `number.integer > 0` })
+
 /** What merge on green reads from Woodpecker, and its one write. */
 export interface CiPipelines {
-  /** The pipeline, or `null` when it cannot be read. */
+  /**
+   * The pipeline with its repository's `timeout`, or `null` when it cannot be read. A repository
+   * that cannot be read leaves `timeout` out.
+   */
   pipeline(ref: PipelineRef): Promise<Pipeline | null>
   /** The newest lines of one step's log ({@link logLines}), or `null` when it cannot be read. */
   stepLog(ref: PipelineRef, step: number): Promise<string[] | null>
@@ -214,7 +228,9 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
   return {
     async pipeline({ id, number }) {
       const read = Pipeline(await call(`repos/${id}/pipelines/${number}`))
-      return read instanceof type.errors ? null : read
+      if (read instanceof type.errors) return null
+      const repo = Repo(await call(`repos/${id}`))
+      return repo instanceof type.errors ? read : { ...read, timeout: repo.timeout }
     },
     async stepLog({ id, number }, step) {
       const answer = await call(`repos/${id}/logs/${number}/${step}`)
@@ -235,12 +251,27 @@ function redSteps(pipeline: Pipeline): Step[] {
     .filter((step) => step.type !== `service` && RED.includes(step.state))
 }
 
+/** Woodpecker's pipeline states for a stopped run: a cancel, or its time limit. */
+const STOPPED = [`killed`, `canceled`]
+
+/**
+ * Whether `pipeline` ran into its repository's time limit. Woodpecker 3.21 ends such a pipeline
+ * exactly like a cancel (`killed`, its running step `killed` with error `Canceled`), so only its
+ * run time against the limit tells them apart. An unknown limit or run time is no timeout.
+ */
+function timedOut(pipeline: Pipeline): boolean {
+  const { status, started = 0, finished = 0, timeout = 0 } = pipeline
+  return STOPPED.includes(status) && started > 0 && finished > 0 && timeout > 0 &&
+    finished - started >= timeout * 60
+}
+
 /**
  * Whether `pipeline` was canceled rather than failed: Woodpecker ended it `killed` or `canceled`
- * (a newer push, a person or the server stopped it) and no step in it failed or errored.
+ * (a person, an agent, a newer push or the CI server itself stopped it, as when its agent dies),
+ * no step in it failed or errored, and it did not run into its time limit ({@link timedOut}).
  */
 function canceledRun(pipeline: Pipeline): boolean {
-  return [`killed`, `canceled`].includes(pipeline.status) &&
+  return STOPPED.includes(pipeline.status) && !timedOut(pipeline) &&
     redSteps(pipeline).every((step) => step.state === `killed`)
 }
 
@@ -253,7 +284,7 @@ export enum RedKind {
   /** Every red check is a GitHub Actions job of the PR's repository: re-run these runs' failed jobs. */
   Rerun,
   /**
-   * Every red pipeline was canceled, by a person, an agent, a newer push or the server: nothing
+   * Every red pipeline was canceled, by a person, an agent, a newer push or the CI server: nothing
    * to restart, so the PR waits like one whose checks did not finish.
    */
   Canceled,
@@ -289,10 +320,12 @@ export function actionsRun(url: string, repo: string): string | null {
  * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
  * log all go to a lead run. So does a pipeline whose failed steps are all {@link DETERMINISTIC},
  * without a log read, and any log that shows no passing fault, whose failing tests the reason
- * quotes. Only when every log ends on a passing fault is it a restart. A pipeline that was canceled
- * with no failed step ({@link canceledRun}) is never restarted and needs no log read: someone
- * stopped it on purpose, often a lead folding the PR into a merge train, and a restart would take a
- * CI slot from work that ships. When every red pipeline was canceled, the call is
+ * quotes. Only when every log ends on a passing fault is it a restart. A pipeline that ran into its
+ * time limit ({@link timedOut}) goes to a lead run at once, without a log read or a restart, since
+ * a restart would use another full CI slot. A pipeline that was canceled with no failed step
+ * ({@link canceledRun}) is never restarted and needs no log read: a person, an agent, a newer push
+ * or the CI server stopped it, often a lead folding the PR into a merge train, and a restart would
+ * take a CI slot from work that ships. When every red pipeline was canceled, the call is
  * {@link RedKind.Canceled}; beside failed ones, only the failed ones are judged.
  */
 export async function judgeRed(
@@ -314,6 +347,11 @@ export async function judgeRed(
     const pipeline = await ci.pipeline(ref)
     const where = pipelineAddress(url)
     if (!pipeline) return lead(`Woodpecker could not read ${where}`)
+    if (timedOut(pipeline)) {
+      return lead(
+        `${where} ran past its ${pipeline.timeout}-minute time limit, so it was not restarted`,
+      )
+    }
     if (canceledRun(pipeline)) continue
     const steps = redSteps(pipeline)
     if (steps.length === 0) return lead(`${where} lists no failed step`)

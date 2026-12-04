@@ -764,6 +764,7 @@ pipeline, its failed steps are read, service containers left out:
 | What the pipelines show                                                              | Result                                 |
 | ------------------------------------------------------------------------------------ | -------------------------------------- |
 | A pipeline unread                                                                    | A lead run                             |
+| A pipeline ended `killed` or `canceled` that ran its repository's whole time limit   | A lead run, no log read, no restart    |
 | A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Never restarted, no log read           |
 | Every red pipeline was canceled                                                      | Held, as checks that did not finish    |
 | Any other pipeline with no failed step listed                                        | A lead run                             |
@@ -775,8 +776,12 @@ pipeline, its failed steps are read, service containers left out:
 A passing fault is a dropped connection, a timeout, a registry error or a Lighthouse performance
 score, in the last 50 lines of the log; a failed test, a type error, a refused connection or a wrong
 package checksum anywhere in the log is a real failure and wins. A canceled pipeline is never a
-passing fault: a person, an agent, a newer push or the server stopped it on purpose, often a lead
-folding the PR into a merge train, and a restart would take a CI slot from work that ships. A PR
+passing fault: a person, an agent, a newer push or the CI server itself (as when its agent dies)
+stopped it, often a lead folding the PR into a merge train, and a restart would take a CI slot
+from work that ships. Woodpecker 3.21 ends a pipeline that hits its time limit the same way as a
+cancel: `killed`, its running step `killed` with error `Canceled`. So the engine reads the
+repository's time limit too, and a pipeline that ran at least that long counts as timed out: a lead
+run takes it, since a restart would use another full CI slot. A PR
 whose red pipelines were all canceled waits like one whose checks are still running, and after 2
 hours a stuck lead run takes it. `ci_red_heads` holds one row per
 PR, head and act, so a head is restarted once and gets one lead run, two after a failed one: the

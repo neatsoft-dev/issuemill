@@ -189,6 +189,87 @@ Deno.test(`a canceled pipeline with no failed step is never restarted and reads 
   expect(ci.logReads).toEqual([])
 })
 
+// Pipeline 2 of Woodpecker repository 20: it ran 3623 s against a 60-minute limit and ended exactly
+// like a cancel, `killed` with its running step `killed`.
+const STARTED = 1794630212
+const timed = (seconds: number, timeout?: number, status = `killed`) => ({
+  ...pipelineOf([[`e2e-full`, `killed`, 7], [`postgres`, `killed`, 8, `service`]], status),
+  started: STARTED,
+  finished: STARTED + seconds,
+  ...(timeout === undefined ? {} : { timeout }),
+})
+const LIMIT_REASON = `https://ci.antonshubin.com/repos/3/pipeline/41 ran past its 60-minute ` +
+  `time limit, so it was not restarted`
+
+Deno.test(`a killed pipeline that stopped before its time limit is canceled`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, timed(3599, 60))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  ci.pipelines.set(`3/41`, timed(3623, Number.MAX_SAFE_INTEGER))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+})
+
+Deno.test(`a killed pipeline that ran its full time limit goes to a lead unread and unrestarted`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, timed(3600, 60))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Lead, reason: LIMIT_REASON })
+  ci.pipelines.set(`3/41`, timed(3623, 60))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Lead, reason: LIMIT_REASON })
+  expect(ci.logReads).toEqual([])
+  expect(ci.restarts).toEqual([])
+})
+
+Deno.test(`a canceled pipeline that ran its full time limit goes to a lead`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, timed(3623, 60, `canceled`))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Lead, reason: LIMIT_REASON })
+})
+
+Deno.test(`a killed pipeline with no run time, or one ending before it started, is canceled`, async () => {
+  const ci = fakeCi()
+  for (
+    const pipeline of [
+      { ...CANCELED, timeout: 60 },
+      { ...timed(3623, 60), started: 0 },
+      { ...timed(3623, 60), finished: 0 },
+      timed(-3623, 60),
+    ]
+  ) {
+    ci.pipelines.set(`3/41`, pipeline)
+    expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  }
+})
+
+Deno.test(`a killed pipeline whose repository's time limit is unknown is canceled`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, timed(3623))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+})
+
+Deno.test(`a timed-out pipeline next to a canceled one goes to a lead`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, timed(3623, 60))
+  ci.pipelines.set(`3/42`, CANCELED)
+  const call = await judgeRed(ci, REPO, [pipelineUrl(42), URL])
+  expect(call).toEqual({ kind: RedKind.Lead, reason: LIMIT_REASON })
+})
+
+Deno.test(`a failed pipeline that ran its full time limit is judged by its logs as before`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, {
+    ...pipelineOf([[`test`, `failure`, 7]]),
+    started: STARTED,
+    finished: STARTED + 3623,
+    timeout: 60,
+  })
+  ci.logs.set(`3/41/7`, [`error sending request for url`])
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`network`],
+  })
+})
+
 Deno.test(`a killed pipeline with a failed step is judged as a failure`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7], [`e2e`, `killed`, 8]], `killed`))
@@ -273,7 +354,7 @@ for (
 
 // This machine's Woodpecker.
 
-function host(answer: () => Response, token: string | null = TOKEN) {
+function host(answer: (url: string) => Response, token: string | null = TOKEN) {
   const calls: { url: string; init?: RequestInit }[] = []
   return {
     calls,
@@ -285,7 +366,7 @@ function host(answer: () => Response, token: string | null = TOKEN) {
         ),
       fetch: (input, init) => {
         calls.push({ url: String(input), init })
-        return Promise.resolve(answer())
+        return Promise.resolve(answer(String(input)))
       },
     }),
   }
@@ -317,6 +398,37 @@ Deno.test(`a step log is read from its address and decoded`, async () => {
   const { calls, ci } = host(() => Response.json([encode(`ECONNRESET`)]))
   expect(await ci.stepLog(REF, 7)).toEqual([`ECONNRESET`])
   expect(calls[0].url).toBe(`https://ci.antonshubin.com/api/repos/3/logs/41/7`)
+})
+
+const API = `https://ci.antonshubin.com/api/repos/3`
+
+Deno.test(`a pipeline read carries its repository's time limit`, async () => {
+  const pipeline = { status: `killed`, started: 1, finished: 2 }
+  const { calls, ci } = host((url) => Response.json(url === API ? { timeout: 90 } : pipeline))
+  expect(await ci.pipeline(REF)).toEqual({ ...pipeline, timeout: 90 })
+  expect(calls.map(({ url }) => url)).toEqual([`${API}/pipelines/41`, API])
+})
+
+Deno.test(`a repository that cannot be read, or has no positive whole time limit, leaves it out`, async () => {
+  const pipeline = { status: `killed`, started: 1, finished: 2 }
+  for (
+    const repo of [
+      new Response(`no`, { status: 500 }),
+      Response.json({ timeout: 0 }),
+      Response.json({ timeout: -5 }),
+      Response.json({ timeout: 1.5 }),
+      Response.json({ timeout: `90` }),
+    ]
+  ) {
+    const { ci } = host((url) => url === API ? repo : Response.json(pipeline))
+    expect(await ci.pipeline(REF)).toEqual(pipeline)
+  }
+})
+
+Deno.test(`a pipeline that cannot be read skips the repository read`, async () => {
+  const { calls, ci } = host(() => new Response(`no`, { status: 500 }))
+  expect(await ci.pipeline(REF)).toBeNull()
+  expect(calls.length).toBe(1)
 })
 
 Deno.test(`a pipeline of another shape cannot be read`, async () => {
