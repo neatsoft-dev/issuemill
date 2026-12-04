@@ -1,8 +1,8 @@
 /**
  * The Claude account a project runs on (docs/engine-projects.md, "Set the account"): a profile
  * name with a token file `~/.config/claude-<name>/token` on the engine's host, the file
- * `claude-as <name> --setup` writes. Only the name travels; the token never leaves the host's file
- * and the run's own process.
+ * `claude-as <name> --setup` writes, or an Anthropic API key in `~/.config/claude-<name>/api-key`.
+ * Only the name travels; the sign-in never leaves the host's file and the run's own process.
  *
  * @module
  */

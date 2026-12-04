@@ -104,12 +104,13 @@ the mirrored limits, so the shadow tick keeps comparing with the old engine hone
 Each project runs on one Claude account: a profile name such as `personal`, `neatsoft` or a
 client's, lowercase letters, digits and dashes, up to 40. Its sign-in is the token file
 `~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
-(dotfiles `docs/claude-accounts.md`). Only the name is stored, in `project_accounts`, with the
+(dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
+`~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). Only the name is stored, in `project_accounts`, with the
 project's group ([Groups](#groups)); a project without a row belongs to no group and runs nothing,
 never on another account. How a run uses the token: [engine-runs.md](engine-runs.md#accounts).
 
-The accounts on offer are the ones of the project's group whose token file the dispatcher last
-found non-empty, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
+The accounts on offer are the ones of the project's group whose sign-in the dispatcher last
+found, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
 The project's page names the group and shows the account as chips, one per account on offer, and applies a pick at once with a toast and
 Undo; the chips stay focusable while it saves, and a pick made then is ignored. Add project asks for
 one, picks it for you only when the host has one, and says so with Try again when the accounts could

@@ -6,11 +6,11 @@ one agent's CLI lives in one `Agent` (`libs/server/engine-runs/agent.ts`): its c
 sign-in, what its stream says, and its limits. The supervisor, the ingest and `finish` reach the
 CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 
-| Provider    | `provider` | Sign-in on the host                       | Handed to the child as    |
-| ----------- | ---------- | ----------------------------------------- | ------------------------- |
-| Claude Code | 1          | `~/.config/claude-<name>/token`           | `CLAUDE_CODE_OAUTH_TOKEN` |
-| Codex       | 2          | `~/.config/codex-<name>/auth.json` exists | `CODEX_HOME=<that folder>` |
-| Antigravity | 3          | the one `~/.config/agy-<name>/` folder    | nothing: the OS keyring    |
+| Provider    | `provider` | Sign-in on the host                              | Handed to the child as                           |
+| ----------- | ---------- | ------------------------------------------------ | ------------------------------------------------ |
+| Claude Code | 1          | `~/.config/claude-<name>/token` or `.../api-key` | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` |
+| Codex       | 2          | `~/.config/codex-<name>/auth.json` exists        | `CODEX_HOME=<that folder>`                       |
+| Antigravity | 3          | the one `~/.config/agy-<name>/` folder           | nothing: the OS keyring                          |
 
 `engine_accounts.provider` records each account's agent, and `runs.provider` each run's; both
 default to Claude Code.

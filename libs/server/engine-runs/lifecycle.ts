@@ -402,7 +402,9 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
  * extras ({@link readRunEnv}), the locale, the run's id, the agent's sign-in and its own variables
  * for the run's `paths` (`Agent.runEnv`). Nothing else of
  * the engine's environment reaches the child, so neither an API key nor another account's sign-in
- * the host may hold (`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`) ever does. An agent
+ * the host may hold (`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`) ever does: the only
+ * `ANTHROPIC_API_KEY` a child gets is its own Claude account's, from that account's `api-key`
+ * file, never one from the engine's environment. An agent
  * other than Claude Code also gets the gh shim first on `PATH` ({@link ghShimEnv}): Claude Code
  * loads the owner's `harness-rules` mod, which puts the shim there itself; the others load no mod.
  */

@@ -517,22 +517,55 @@ Deno.test(`a planted token reaches only claude's environment: no row, file, log,
     await finish(w.deps, id)
     // The positive control: the token did reach claude.
     expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
-    const tables = await sql<{ name: string }[]>`
-      SELECT table_name AS name FROM information_schema.tables
-       WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
-    expect(tables.length).toBeGreaterThan(10)
-    const rows: unknown[] = []
-    for (const { name } of tables) rows.push(await sql`SELECT * FROM ${sql(name)}`)
-    const files = [...w.files.files.values()].map((bytes) => new TextDecoder().decode(bytes))
-    const seen = JSON.stringify({
-      rows,
-      files,
-      logged: w.logged,
-      units: w.runner.started,
-      argv: w.execs,
-    })
+    const seen = await everythingKept(sql, w)
     expect(seen).toContain(id)
     expect(seen).not.toContain(TOKENS.personal)
+  })
+})
+
+/** Every row of every table, every file, log line, unit and argv the run left, as one JSON text. */
+async function everythingKept(sql: postgres.Sql, w: World): Promise<string> {
+  const tables = await sql<{ name: string }[]>`
+    SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
+  expect(tables.length).toBeGreaterThan(10)
+  const rows: unknown[] = []
+  for (const { name } of tables) rows.push(await sql`SELECT * FROM ${sql(name)}`)
+  const files = [...w.files.files.values()].map((bytes) => new TextDecoder().decode(bytes))
+  return JSON.stringify({ rows, files, logged: w.logged, units: w.runner.started, argv: w.execs })
+}
+
+/** A fake Anthropic API key, never a real one. */
+const API_KEY = `sk-ant-api03-fake-key-5d1e`
+
+Deno.test(`an API-key account's key reaches claude only as ANTHROPIC_API_KEY: no row, file, log, unit or argument holds it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.tokens.set(`personal`, API_KEY)
+    w.claude.run = (events) => {
+      w.files.append(events, `${spendLine(`msg_1`, 100)}\n${resultLine()}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    await finish(w.deps, id)
+    expect(w.childEnvs[0].ANTHROPIC_API_KEY).toBe(API_KEY)
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    const seen = await everythingKept(sql, w)
+    expect(seen).toContain(id)
+    expect(seen).not.toContain(API_KEY)
+  })
+})
+
+Deno.test(`an ANTHROPIC_API_KEY in the engine's environment never reaches a token account's claude`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.env.set(`ANTHROPIC_API_KEY`, API_KEY)
+    const id = await started(w)
+    await supervise(w.deps, id)
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
+    expect(w.childEnvs[0].ANTHROPIC_API_KEY).toBeUndefined()
   })
 })
 

@@ -138,7 +138,7 @@ export const hostFiles: RunFilesPort & {
 }
 
 /**
- * {@link AccountFilesPort} over `node:fs`: the Claude accounts' token files, and the Codex
+ * {@link AccountFilesPort} over `node:fs`: the Claude accounts' sign-in files, and the Codex
  * accounts' folders, whose `auth.json` is only ever listed, never read.
  */
 export const hostAccountFiles: AccountFilesPort = {

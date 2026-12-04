@@ -44,6 +44,12 @@ Deno.test(`the Claude agent hands its token over in CLAUDE_CODE_OAUTH_TOKEN only
   expect(claudeAgent.signInEnv(`fake-token`)).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: `fake-token` })
 })
 
+Deno.test(`the Claude agent hands an API key over in ANTHROPIC_API_KEY only`, () => {
+  expect(claudeAgent.signInEnv(`sk-ant-api03-fake-key`)).toEqual({
+    ANTHROPIC_API_KEY: `sk-ant-api03-fake-key`,
+  })
+})
+
 Deno.test(`the Claude agent reads its stream's refusal at the usage limit`, () => {
   expect(claudeAgent.readRefusal(LIMIT_REFUSAL_EVENTS)).not.toBeNull()
   expect(claudeAgent.readEvents([`{not json`], RUN).outcome).toBeNull()

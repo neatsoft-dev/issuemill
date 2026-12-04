@@ -146,12 +146,20 @@ A run signs in as its project's Claude account ([engine-projects.md](engine-proj
 project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
 which only a lost database tie allows ([Groups](engine-projects.md#groups)). It also refuses a run
-whose account has no non-empty token file `~/.config/claude-<name>/token` (at most 4 KiB): it
-answers `No sign-in for account <name>` and leaves no row, file or unit. The supervisor reads the
-file again when `claude` starts and passes it only as `CLAUDE_CODE_OAUTH_TOKEN` in the child's
-environment, whose other variables "Variables" lists: no command line, prompt, event, log,
-row or API answer holds it. A file removed in between fails the run with that error event. A run
-never falls back to the machine's default login or to another account.
+whose account has no sign-in: it answers `No sign-in for account <name>` and leaves no row, file or
+unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`: `token`,
+the subscription's setup token, or `api-key`, an Anthropic API key (it starts with `sk-ant-api`).
+An account holding both files, an `api-key` that is no API key, or a key in `token` has no sign-in.
+The supervisor reads the file again when `claude` starts and passes a token only as
+`CLAUDE_CODE_OAUTH_TOKEN` and a key only as `ANTHROPIC_API_KEY` in the child's environment, whose
+other variables "Variables" lists: no command line, prompt, event, log, row or API answer holds
+it. A file removed in between fails the run with that error event. A run never falls back to the
+machine's default login or to another account.
+
+To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
+600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
+cost. It has no subscription windows, so the Limits page shows no reading for it and its weekly
+pace reads 0 ([engine-queue.md](engine-queue.md#the-ranking)).
 
 An account signed in to Codex runs `codex exec` instead, and one signed in to Antigravity runs
 `agy -p`. A read or planning run always runs

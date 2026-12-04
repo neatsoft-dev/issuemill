@@ -7,7 +7,12 @@
  * @module
  */
 import { type OfferedAccount, Provider } from "@domain/engine"
-import { type AccountFilesPort, readAccountToken, signedInAccounts } from "./account-token.ts"
+import {
+  type AccountFilesPort,
+  ANTHROPIC_API_KEY_PREFIX,
+  readClaudeSignIn,
+  signedInAccounts,
+} from "./account-token.ts"
 import { accountsUnder } from "./account-token.ts"
 import {
   agyArgs,
@@ -92,14 +97,20 @@ export interface Agent {
   readLimits?(files: LimitFiles, signIn: string, events: string): Promise<UsageReading | null>
 }
 
-/** Claude Code: `claude -p` with a `stream-json` stream, signed in by a setup token. */
+/**
+ * Claude Code: `claude -p` with a `stream-json` stream, signed in by a subscription's setup token
+ * in `CLAUDE_CODE_OAUTH_TOKEN` or an Anthropic API key in `ANTHROPIC_API_KEY`, never both.
+ */
 export const claudeAgent: Agent = {
   provider: Provider.Claude,
   args: (run, paths, harness) => claudeArgs(run, paths.stopFlag, paths.messages, harness),
   runFiles: () => [],
-  readSignIn: readAccountToken,
+  readSignIn: readClaudeSignIn,
   signedInAccounts,
-  signInEnv: (token) => ({ CLAUDE_CODE_OAUTH_TOKEN: token }),
+  signInEnv: (signIn): Record<string, string> =>
+    signIn.startsWith(ANTHROPIC_API_KEY_PREFIX)
+      ? { ANTHROPIC_API_KEY: signIn }
+      : { CLAUDE_CODE_OAUTH_TOKEN: signIn },
   readEvents: (lines) => readEvents(lines),
   readRefusal,
   reportsCost: true,
