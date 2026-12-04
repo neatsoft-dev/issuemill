@@ -32,6 +32,8 @@ import {
 import type { ConnectionStatus } from "./frame.tsx"
 import { centsMicros, runName, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
+import { isolate } from "@spy4x/preact-ui/bdi"
+import { Rich } from "@spy4x/preact-ui/i18n"
 import { useAppText } from "./i18n.ts"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
@@ -39,7 +41,6 @@ import {
   firstLine,
   LIVE_AGAIN_MS,
   NEEDS_YOU_SHOWN,
-  NOW_TEXT as T,
   type NowAlarm,
   nowAlarms,
   nowBanners,
@@ -120,6 +121,7 @@ interface OpenAsk {
  */
 export function NowScreen(props: NowScreenProps): JSX.Element {
   const { overview, failure, online, answering, singleKeys = true } = props
+  const t = useAppText()
   const rows = overview?.waiting.rows ?? []
   const queue = unanswered(rows)
   const [open, setOpen] = useState<OpenAsk | null>(null)
@@ -154,7 +156,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
   const answerNext = overview !== null && overview.projects.length > 0 && queue.length > 0
     ? (
       <PageAction
-        label={T.answerNext}
+        label={t.t(`Now.answerNext`)}
         Icon={IconChatBubble}
         onClick={() => openAsk(queue[0])}
         hotkey={singleKeys ? `a` : undefined}
@@ -166,8 +168,8 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
     <Stack gap="lg">
       <div ref={header}>
         <PageHeader
-          title={T.title}
-          subtitle={T.subtitle}
+          title={t.t(`Now.title`)}
+          subtitle={t.t(`Now.subtitle`)}
           titleDataE2E="now-title"
           action={answerNext}
         />
@@ -184,7 +186,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
         : !online
         ? (
           <Card data-e2e="now-offline-empty">
-            <EmptyState inset title={T.offlineEmpty} />
+            <EmptyState inset title={t.t(`Now.offlineEmpty`)} />
           </Card>
         )
         : failure !== null
@@ -267,6 +269,7 @@ function Connection(
   { overview, online, connection, readAt = null }: NowScreenProps,
 ): JSX.Element | null {
   const format = useFormat()
+  const t = useAppText()
   const down = online && (connection === `reconnecting` || connection === `closed`)
   const wasDown = useRef(false)
   const [back, setBack] = useState(false)
@@ -287,12 +290,16 @@ function Connection(
   if (copyAt !== null) {
     return (
       <Notice tone="warning" data-e2e="now-offline">
-        {T.offline(unbroken(format.time(copyAt)))}
+        {t.t(`Now.offline`, { time: unbroken(format.time(copyAt)) })}
       </Notice>
     )
   }
-  if (down) return <Notice tone="warning" data-e2e="now-reconnecting">{T.reconnecting}</Notice>
-  if (back) return <Notice tone="success" live data-e2e="now-live-again">{T.liveAgain}</Notice>
+  if (down) {
+    return <Notice tone="warning" data-e2e="now-reconnecting">{t.t(`Now.reconnecting`)}</Notice>
+  }
+  if (back) {
+    return <Notice tone="success" live data-e2e="now-live-again">{t.t(`Now.liveAgain`)}</Notice>
+  }
   return null
 }
 
@@ -326,13 +333,14 @@ function SkeletonSection({ rows }: { rows: number }): JSX.Element {
  * "Today" meter, then Running now and Needs you as rows.
  */
 function Loading(): JSX.Element {
+  const t = useAppText()
   const [shown, setShown] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
     return () => clearTimeout(timer)
   }, [])
   return (
-    <div role="status" aria-label={T.loading} data-e2e="now-loading">
+    <div role="status" aria-label={t.t(`Now.loading`)} data-e2e="now-loading">
       {shown
         ? (
           <div class="flex flex-col gap-6" aria-hidden="true">
@@ -361,9 +369,10 @@ function Loading(): JSX.Element {
 function SectionErrors(
   { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
 ): JSX.Element {
+  const t = useAppText()
   const messages = failure === `refused`
-    ? [T.refused]
-    : [T.todaySection, T.runningSection, T.needsYouSection].map(T.error)
+    ? [t.t(`Now.refused`)]
+    : [t.t(`Now.errorToday`), t.t(`Now.errorRunning`), t.t(`Now.errorNeedsYou`)]
   return (
     <>
       {messages.map((message) => (
@@ -371,7 +380,7 @@ function SectionErrors(
           key={message}
           message={message}
           onRetry={onRetry}
-          retryLabel={T.retry}
+          retryLabel={t.t(`Now.retry`)}
           dataE2E="now-error"
         />
       ))}
@@ -457,11 +466,11 @@ function NowBody(
         <Card>
           <EmptyState
             inset
-            title={T.noProjectsTitle}
-            description={T.noProjectsBody}
+            title={t.t(`Now.noProjectsTitle`)}
+            description={t.t(`Now.noProjectsBody`)}
             action={
               <Button href={ADD_PROJECT_PATH} navigate={navigate} class={TAP}>
-                {T.addProject}
+                {t.t(`Now.addProject`)}
               </Button>
             }
           />
@@ -482,9 +491,9 @@ function NowBody(
       {failure !== null && online
         ? (
           <ReadFailure
-            message={failure === `refused` ? T.refused : T.error(T.title)}
+            message={failure === `refused` ? t.t(`Now.refused`) : t.t(`Now.errorPage`)}
             onRetry={props.onRetry}
-            retryLabel={T.retry}
+            retryLabel={t.t(`Now.retry`)}
             dataE2E="now-error"
           />
         )
@@ -498,19 +507,28 @@ function NowBody(
             {banners.map((banner) =>
               banner.kind === `paused`
                 ? (
-                  <Notice key="paused" tone="warning" title={T.paused} data-e2e="now-paused">
+                  <Notice
+                    key="paused"
+                    tone="warning"
+                    title={t.t(`Now.paused`)}
+                    data-e2e="now-paused"
+                  >
                     <AlarmBody>
                       <span class="whitespace-pre-wrap wrap-anywhere" dir="auto">
                         {banner.reason}
                       </span>
                       {banner.until === null
-                        ? <span>{T.pausedBody}</span>
+                        ? <span>{t.t(`Now.pausedBody`)}</span>
                         : (
-                          <span dir="auto" data-e2e="now-paused-until">
-                            {`${T.resumesAt} `}
-                            <time dateTime={banner.until}>
-                              {pauseEndLabel(format, banner.until, overview.now)}
-                            </time>.
+                          <span data-e2e="now-paused-until">
+                            <Rich
+                              parts={t.parts(`Now.resumesAt`, {
+                                time: pauseEndLabel(format, banner.until, overview.now),
+                              })}
+                              tags={{
+                                value: (text) => <time dateTime={banner.until!}>{text}</time>,
+                              }}
+                            />
                           </span>
                         )}
                     </AlarmBody>
@@ -523,8 +541,8 @@ function NowBody(
                     data-e2e="now-banner"
                   >
                     {banner.kind === `stale`
-                      ? T.stale(unbroken(format.time(banner.checkedAt)))
-                      : T.unread(banner.repo)}
+                      ? t.t(`Now.stale`, { time: unbroken(format.time(banner.checkedAt)) })
+                      : t.t(`Now.unread`, { repo: banner.repo })}
                   </Notice>
                 )
             )}
@@ -533,8 +551,8 @@ function NowBody(
         : null}
       <Section
         title={overview.running.length > 0
-          ? T.runningTitle(overview.running.length)
-          : T.runningEmptyTitle}
+          ? t.t(`Now.runningTitle`, { count: overview.running.length })
+          : t.t(`Now.runningEmptyTitle`)}
         data-e2e="now-running"
       >
         {overview.running.length > 0
@@ -558,7 +576,9 @@ function NowBody(
       {waiting.length > 0
         ? (
           <Section
-            title={openCount > 0 ? T.needsYouTitle(openCount) : t.t(`AnswerPanel.answeredTitle`)}
+            title={openCount > 0
+              ? t.t(`Now.needsYouTitle`, { count: openCount })
+              : t.t(`AnswerPanel.answeredTitle`)}
             data-e2e="now-needs-you"
           >
             <Card class="divide-y divide-subtle overflow-hidden">
@@ -592,7 +612,7 @@ function NowBody(
                   onClick={() => setExpanded(true)}
                   data-e2e="now-show-more"
                 >
-                  {T.showMore(remaining)}
+                  {t.t(`Now.showMore`, { count: remaining })}
                 </Button>
               )
               : null}
@@ -609,7 +629,8 @@ function alarmKey(alarm: NowAlarm): string {
 
 /** The first line, always: "Nothing needs you. 2 runs working." or "3 things need you · 2 running". */
 function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
-  return <p class="text-lg font-semibold" data-e2e="now-first-line">{firstLine(overview)}</p>
+  const t = useAppText()
+  return <p class="text-lg font-semibold" data-e2e="now-first-line">{firstLine(overview, t)}</p>
 }
 
 /**
@@ -620,10 +641,14 @@ function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
 function Today(
   { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
 ): JSX.Element {
+  const t = useAppText()
   const { merged7, cost7Micros } = overview.kpis
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
   const merged = merged7 > 0 && cost7Micros > 0
-    ? perHundred(merged7, cost7Micros, centsMicros)
+    ? {
+      value: perHundred(merged7, cost7Micros).value,
+      sub: t.t(`Now.mergedFor`, { count: merged7, cost: centsMicros(cost7Micros) }),
+    }
     : null
   return (
     <div
@@ -639,7 +664,7 @@ function Today(
       {merged
         ? (
           <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
-            <span class="font-medium">{T.merged7}</span>
+            <span class="font-medium">{t.t(`Now.merged7`)}</span>
             <span>
               <span class="font-semibold">{merged.value}</span> · {merged.sub}
             </span>
@@ -659,7 +684,7 @@ function Today(
           class={`${LINK} ${TAP} inline-flex items-center`}
           data-e2e="now-digests"
         >
-          {T.digests}
+          {t.t(`Now.digests`)}
         </Link>
       </p>
     </div>
@@ -683,11 +708,13 @@ function Alarm(
     return (
       <Notice
         tone="danger"
-        title={T.groupHeld(alarm.name, usd(alarm.limitUsd))}
-        action={action(RINGMASTER_PATHS.limits, T.openLimits)}
+        // The name isolated: an English page's translator leaves its values as they are, and a
+        // name in a right-to-left script would turn the sentence around.
+        title={t.t(`Now.groupHeld`, { group: isolate(alarm.name), limit: usd(alarm.limitUsd) })}
+        action={action(RINGMASTER_PATHS.limits, t.t(`Now.openLimits`))}
         data-e2e="now-held"
       >
-        {T.groupHeldBody}
+        {t.t(`Now.groupHeldBody`)}
       </Notice>
     )
   }
@@ -696,11 +723,11 @@ function Alarm(
   return (
     <Notice
       tone="danger"
-      title={T.runFailed(name)}
-      action={action(runHref(alarm.id), T.openRun)}
+      title={t.t(`Now.runFailed`, { name })}
+      action={action(runHref(alarm.id), t.t(`Now.openRun`))}
       data-e2e="now-alarm"
     >
-      {failedBody(alarm)}
+      {failedBody(alarm, t)}
     </Notice>
   )
 }
@@ -713,14 +740,15 @@ function AlarmBody({ children }: { children: ComponentChildren }): JSX.Element {
 function NothingRunning(
   { anyLeadLimit, navigate }: { anyLeadLimit: boolean; navigate?: Navigate },
 ): JSX.Element {
+  const t = useAppText()
   if (anyLeadLimit) {
-    return <p class="text-muted" data-e2e="now-nothing-running">{T.nothingRunning}</p>
+    return <p class="text-muted" data-e2e="now-nothing-running">{t.t(`Now.nothingRunning`)}</p>
   }
   return (
     <Card>
       <EmptyState
         inset
-        description={T.allLimitsZero}
+        description={t.t(`Now.allLimitsZero`)}
         action={
           <Button
             variant="secondary"
@@ -728,7 +756,7 @@ function NothingRunning(
             navigate={navigate}
             class={TAP}
           >
-            {T.openProjects}
+            {t.t(`Now.openProjects`)}
           </Button>
         }
       />

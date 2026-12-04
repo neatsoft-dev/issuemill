@@ -2565,4 +2565,98 @@ export default {
   "WaitingKind.noGreenCheck": "Aucun check vert",
   "WaitingKind.outside": "Auteur externe",
   "WaitingKind.blocked": "Bloquée",
+  "Now.title": "Maintenant",
+  "Now.subtitle": "Ce qui tourne maintenant et ce qui vous attend",
+  "Now.loading": "Chargement de Maintenant",
+  "Now.retry": "Réessayer",
+  "Now.errorToday":
+    "Impossible de charger les dépenses du jour. Vérifiez votre connexion, puis réessayez.",
+  "Now.errorRunning":
+    "Impossible de charger les exécutions en cours. Vérifiez votre connexion, puis réessayez.",
+  "Now.errorNeedsYou":
+    "Impossible de charger ce qui vous attend. Vérifiez votre connexion, puis réessayez.",
+  "Now.errorPage": "Impossible de charger Maintenant. Vérifiez votre connexion, puis réessayez.",
+  "Now.refused":
+    "Le serveur a refusé d’afficher Maintenant. Reconnectez-vous ou réessayez plus tard.",
+  "Now.nothingNeedsYou": "Rien ne vous attend.",
+  "Now.nothingNeedsYouRunning": {
+    "one": "Rien ne vous attend. {count} exécution en cours.",
+    "many": "Rien ne vous attend. {count} exécutions en cours.",
+    "other": "Rien ne vous attend. {count} exécutions en cours.",
+  },
+  "Now.needsYou": {
+    "one": "{count} élément vous attend",
+    "many": "{count} éléments vous attendent",
+    "other": "{count} éléments vous attendent",
+  },
+  "Now.needsYouRunning": {
+    "one": "{needs} · {count} en cours",
+    "many": "{needs} · {count} en cours",
+    "other": "{needs} · {count} en cours",
+  },
+  "Now.merged7": "Fusionnées pour 100 $, 7 jours",
+  "Now.mergedFor": {
+    "one": "{count} issue pour {cost}",
+    "many": "{count} issues pour {cost}",
+    "other": "{count} issues pour {cost}",
+  },
+  "Now.digests": "Résumés quotidiens",
+  "Now.runFailed": "{name} a échoué",
+  "Now.failedBody": "{what} {done}",
+  "Now.failedFailed": "N’a pas pu terminer l’issue.",
+  "Now.failedTimeout": "A dépassé sa limite de temps et a été arrêtée.",
+  "Now.failedBudget": "A atteint son plafond de dépenses et a été arrêtée.",
+  "Now.failedTurns": "A utilisé tous ses tours et a été arrêtée.",
+  "Now.failedCounted":
+    "Comptée comme tentative échouée. Après deux tentatives échouées, l’issue est bloquée.",
+  "Now.failedBlocked":
+    "Comptée comme tentative échouée, l’issue est donc bloquée. Elle attend dans « Vous attend ».",
+  "Now.failedNoIssue": "Elle ne portait sur aucune issue, donc aucune tentative n’a été comptée.",
+  "Now.openRun": "Ouvrir l’exécution",
+  "Now.groupHeld": "{group} a atteint sa limite quotidienne de {limit}",
+  "Now.groupHeldBody":
+    "Ses exécutions en cours se terminent, mais ses projets ne lancent rien de nouveau avant minuit, à l’horloge du moteur.",
+  "Now.openLimits": "Ouvrir Limites",
+  "Now.paused": "Le lead est en pause",
+  "Now.pausedBody": "Aucune nouvelle exécution ne démarre tant qu’il est en pause.",
+  "Now.resumesAt": "Reprise à <value>{time}</value>.",
+  "Now.stale":
+    "Dernière vérification de GitHub à {time}. Le lead s’est peut-être arrêté, cette liste n’est donc peut-être plus à jour.",
+  "Now.unread": "Impossible de lire GitHub pour {repo}. Certains éléments peuvent manquer.",
+  "Now.runningTitle": {
+    "one": "En cours · {count}",
+    "many": "En cours · {count}",
+    "other": "En cours · {count}",
+  },
+  "Now.runningEmptyTitle": "En cours",
+  "Now.nowNote": "En ce moment : {note}",
+  "Now.needsYouTitle": {
+    "one": "Vous attend · {count}",
+    "many": "Vous attend · {count}",
+    "other": "Vous attend · {count}",
+  },
+  "Now.answerNext": "Répondre au suivant",
+  "Now.pushed": "Notifié à {time}",
+  "Now.showMore": {
+    "one": "Afficher {count} de plus",
+    "many": "Afficher {count} de plus",
+    "other": "Afficher {count} de plus",
+  },
+  "Now.nothingRunning": "Rien ne tourne. Le lead vérifie la file toutes les 30 minutes.",
+  "Now.allLimitsZero":
+    "Rien ne tourne. La limite de leads de chaque projet est 0, le lead ne lance donc aucune exécution.",
+  "Now.openProjects": "Ouvrir les projets",
+  "Now.noProjectsTitle": "Aucun projet pour l’instant",
+  "Now.noProjectsBody": "Ajoutez un projet pour que le lead puisse travailler sur ses issues.",
+  "Now.addProject": "Ajouter un projet",
+  "Now.offline":
+    "Pas en direct : vous voyez ce qui tournait à {time}. Le direct reprend dès que le serveur répond.",
+  "Now.offlineEmpty":
+    "Vous êtes hors ligne. Maintenant s’affichera ici dès que vous serez de nouveau en ligne.",
+  "Now.reconnecting": "Direct en pause. Reconnexion…",
+  "Now.liveAgain": "De nouveau en direct.",
+  "SpentToday.label": "Dépensé aujourd’hui",
+  "SpentToday.value": "{used} sur {limit}",
+  "SpentToday.barLabel": "Dépensé aujourd’hui : {used} sur {limit} de limites de groupe",
+  "SpentToday.limits": "Limites de groupe {amount}",
 } satisfies Catalog

@@ -64,7 +64,7 @@ import {
   waitingTarget,
 } from "./engine-rows.tsx"
 import { useAppText } from "./i18n.ts"
-import { NOW_TEXT, SKELETON_DELAY_MS } from "./now-text.ts"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import { PROJECTS_TEXT } from "./projects-screen.tsx"
 import { LEAD_LIMIT_MAX, PROJECT_TEXT as T, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
@@ -395,7 +395,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
       {overview.running.length > 0
         ? (
           <Section
-            title={NOW_TEXT.runningTitle(overview.running.length)}
+            title={t.t(`Now.runningTitle`, { count: overview.running.length })}
             data-e2e="project-running"
           >
             <Card class="divide-y divide-subtle overflow-hidden">
@@ -418,7 +418,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
         ? (
           <Section
             title={unanswered > 0
-              ? NOW_TEXT.needsYouTitle(unanswered)
+              ? t.t(`Now.needsYouTitle`, { count: unanswered })
               : t.t(`AnswerPanel.answeredTitle`)}
             data-e2e="project-needs-you"
           >

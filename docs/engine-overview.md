@@ -28,7 +28,8 @@ Seed's own `/overview` page is unchanged.
 ### Now
 
 Now answers one question: what runs now, and what needs the owner. Top to bottom
-(`libs/ui/now-screen.tsx`, its words in `libs/ui/now-text.ts`):
+(`libs/ui/now-screen.tsx`, its words under `Now.*` in the `i18n/app` catalogs, translated into
+every app language; durations stay English until #539):
 
 1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you." (the
    "Running now" section says why nothing runs) or "3 things need you · 2 running". The count is `needsYouCount`

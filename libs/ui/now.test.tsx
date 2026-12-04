@@ -18,10 +18,10 @@ import {
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { age, firstLine, NOW_TEXT } from "./now-text.ts"
+import { age, failedBody, firstLine } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -233,10 +233,10 @@ describe(`Now's first line`, () => {
     await mount({ overview: overview({ running: [] }) })
     expect(one(`now-first-line`)?.textContent).toBe(`Nothing needs you.`)
     expect(pageText().split(`Nothing is running.`).length - 1).toBe(1)
-    expect(one(`now-nothing-running`)?.textContent).toBe(NOW_TEXT.nothingRunning)
+    expect(one(`now-nothing-running`)?.textContent).toBe(ENGLISH.t(`Now.nothingRunning`))
     await mount({ overview: overview({ running: [], anyLeadLimit: false }) })
     expect(pageText().split(`Nothing is running.`).length - 1).toBe(1)
-    expect(pageText()).toContain(NOW_TEXT.allLimitsZero)
+    expect(pageText()).toContain(ENGLISH.t(`Now.allLimitsZero`))
   })
 
   it(`counts the things that need you, the same number the list and the rail show`, async () => {
@@ -246,8 +246,9 @@ describe(`Now's first line`, () => {
     expect(one(`now-first-line`)?.textContent).toBe(`3 things need you · 1 running`)
     expect(all(`now-needs-row`).length).toBe(needsYouCount(data))
     expect(pageText()).toContain(`Needs you · 3`)
-    expect(firstLine(overview({ running: [], waiting: { ...data.waiting, rows: [rows[0]] } })))
-      .toBe(`1 thing needs you`)
+    expect(
+      firstLine(overview({ running: [], waiting: { ...data.waiting, rows: [rows[0]] } }), ENGLISH),
+    ).toBe(`1 thing needs you`)
   })
 
   it(`counts each held group in the first line and the rail, but not in Needs you's title`, async () => {
@@ -259,7 +260,7 @@ describe(`Now's first line`, () => {
     expect(needsYouCount(data)).toBe(3)
     expect(one(`now-first-line`)?.textContent).toBe(`3 things need you · 1 running`)
     expect(pageText()).toContain(`Needs you · 1`)
-    expect(firstLine(overview({ banner: { ...data.banner, held: [NEATSOFT] } })))
+    expect(firstLine(overview({ banner: { ...data.banner, held: [NEATSOFT] } }), ENGLISH))
       .toBe(`1 thing needs you · 1 running`)
   })
 
@@ -289,9 +290,8 @@ describe(`Now's alarms`, () => {
       overview: overview({ banner: { ...overview().banner, held: [NEATSOFT] } }),
     })
     const [alarm] = all(`now-held`)
-    // Isolated whole, the name inside too, so an Arabic page keeps the English order.
-    expect(alarm.textContent).toContain(`⁨⁨NeatSoft⁩ reached its $200 daily limit⁩`)
-    expect(alarm.textContent).toContain(NOW_TEXT.groupHeldBody)
+    expect(alarm.textContent).toContain(`⁨NeatSoft⁩ reached its $200 daily limit`)
+    expect(alarm.textContent).toContain(ENGLISH.t(`Now.groupHeldBody`))
     const action = alarm.querySelector(`a`)!
     expect(action.textContent).toBe(`Open Limits`)
     expect(action.getAttribute(`href`)).toBe(`/limits`)
@@ -371,11 +371,13 @@ describe(`Now's alarms`, () => {
       return one(`now-alarm`)?.textContent ?? ``
     }
     const counted = await body(`acme/ringmaster#95`, [{ ...blocked, status: `queued` }])
-    expect(counted).toContain(`Used all its turns and was stopped. ${NOW_TEXT.failedCounted}`)
+    expect(counted).toContain(
+      `Used all its turns and was stopped. ${ENGLISH.t(`Now.failedCounted`)}`,
+    )
     expect(await body(`acme/ringmaster#95`, [{ ...blocked, issue: `acme/ringmaster#9` }]))
-      .toContain(NOW_TEXT.failedCounted)
-    expect(await body(`acme/ringmaster#95`, [blocked])).toContain(NOW_TEXT.failedBlocked)
-    expect(await body(null, [blocked])).toContain(NOW_TEXT.failedNoIssue)
+      .toContain(ENGLISH.t(`Now.failedCounted`))
+    expect(await body(`acme/ringmaster#95`, [blocked])).toContain(ENGLISH.t(`Now.failedBlocked`))
+    expect(await body(null, [blocked])).toContain(ENGLISH.t(`Now.failedNoIssue`))
   })
 
   it(`shows the lead's pause as a warning, not a red alarm, since this page cannot resume it`, async () => {
@@ -389,7 +391,7 @@ describe(`Now's alarms`, () => {
     expect(alarm.querySelectorAll(`a, button`).length).toBe(0)
     expect(alarm.className).toContain(`warning`)
     expect(alarm.className).not.toContain(`danger`)
-    expect(alarm.textContent).toContain(NOW_TEXT.pausedBody)
+    expect(alarm.textContent).toContain(ENGLISH.t(`Now.pausedBody`))
   })
 
   it(`shows no pause banner while the lead runs`, async () => {
@@ -407,7 +409,7 @@ describe(`Now's alarms`, () => {
     expect(text(`now-paused-until`)).toBe(`Resumes at 18:30.`)
     expect(one(`now-paused-until`)?.querySelector(`time`)?.getAttribute(`datetime`))
       .toBe(`2026-11-12T18:30:00.000Z`)
-    expect(one(`now-paused`)?.textContent).not.toContain(NOW_TEXT.pausedBody)
+    expect(one(`now-paused`)?.textContent).not.toContain(ENGLISH.t(`Now.pausedBody`))
     await paused(`2026-11-13T09:00:00.000Z`)
     expect(text(`now-paused-until`)).toBe(
       `Resumes at ${formats.dateTime(`2026-11-13T09:00:00.000Z`)}.`,
@@ -511,15 +513,26 @@ describe(`Now's rows`, () => {
     expect(all(`now-running-row`)[0].textContent).toContain(`$0.42`)
   })
 
-  it(`writes Spent today as Spend does: "$42 of $200", isolated, no percentage, named aloud`, async () => {
+  it(`writes Spent today as Spend does: "$42 of $200", no percentage, named aloud`, async () => {
     await mount()
     const today = one(`now-today`)!
     expect(today.textContent).toContain(`Spent today`)
-    // Isolated, so a right-to-left page reads the sum whole and in order.
-    expect(today.textContent).toContain(`⁨$42 of $200⁩`)
+    expect(today.textContent).toContain(`$42 of $200`)
     expect(today.textContent).not.toContain(`%`)
     expect(today.querySelector(`[role="progressbar"]`)?.getAttribute(`aria-label`)).toBe(
-      `Spent today, ⁨$42 of $200⁩ group limits`,
+      `Spent today, $42 of $200 group limits`,
+    )
+  })
+
+  it(`keeps each sum of Spent today whole in Arabic, the translator isolating it`, async () => {
+    await mount({}, ARABIC)
+    const today = one(`now-today`)!
+    expect(today.textContent).toContain(
+      ARABIC.t(`SpentToday.value`, { used: `$42`, limit: `$200` }),
+    )
+    expect(today.textContent).toContain(`⁨$42⁩`)
+    expect(today.querySelector(`[role="progressbar"]`)?.getAttribute(`aria-label`)).toBe(
+      ARABIC.t(`SpentToday.barLabel`, { used: `$42`, limit: `$200` }),
     )
   })
 
@@ -545,7 +558,7 @@ describe(`Now's rows`, () => {
       }),
     })
     const today = one(`now-today`)!
-    expect(today.textContent).toContain(`⁨$212 of $200⁩`)
+    expect(today.textContent).toContain(`$212 of $200`)
     expect(today.textContent).not.toContain(`over`)
     expect(today.textContent).not.toContain(`left`)
     expect(barFill()).toContain(`bg-primary`)
@@ -678,13 +691,13 @@ describe(`Now's empty states`, () => {
 
   it(`says the lead checks the queue when nothing runs and some lead limit is above 0`, async () => {
     await mount({ overview: overview({ running: [] }) })
-    expect(one(`now-nothing-running`)?.textContent).toBe(NOW_TEXT.nothingRunning)
+    expect(one(`now-nothing-running`)?.textContent).toBe(ENGLISH.t(`Now.nothingRunning`))
     expect(pageText()).not.toContain(`Open projects`)
   })
 
   it(`says every lead limit is 0, with Open projects, when nothing can run`, async () => {
     await mount({ overview: overview({ running: [], anyLeadLimit: false }) })
-    expect(pageText()).toContain(NOW_TEXT.allLimitsZero)
+    expect(pageText()).toContain(ENGLISH.t(`Now.allLimitsZero`))
     const open = [...document.querySelectorAll(`a`)].find((a) => a.textContent === `Open projects`)
     expect(open?.getAttribute(`href`)).toBe(`/projects`)
   })
@@ -692,7 +705,7 @@ describe(`Now's empty states`, () => {
   it(`hides Needs you when nothing needs you; the first line says so`, async () => {
     await mount()
     expect(one(`now-needs-you`)?.outerHTML ?? null).toBeNull()
-    expect(one(`now-first-line`)?.textContent).toContain(NOW_TEXT.nothingNeedsYou)
+    expect(one(`now-first-line`)?.textContent).toContain(ENGLISH.t(`Now.nothingNeedsYou`))
   })
 })
 
@@ -729,7 +742,7 @@ describe(`Now while loading, failing and offline`, () => {
     const calls = await mount({ overview: null, failure: `refused` })
     const errors = all(`now-error`)
     expect(errors.map((e) => e.querySelector(`[role="alert"]`)?.textContent)).toEqual([
-      NOW_TEXT.refused,
+      ENGLISH.t(`Now.refused`),
     ])
     expect(pageText()).not.toContain(`Check your connection`)
     await act(() => (errors[0].querySelector(`button`) as unknown as HTMLElement).click())
@@ -799,7 +812,7 @@ describe(`Now while loading, failing and offline`, () => {
 
   it(`says it is offline when it has nothing to show, in a solid card`, async () => {
     await mount({ overview: null, online: false, connection: `closed`, failure: `unreachable` })
-    expect(one(`now-offline-empty`)?.textContent).toContain(NOW_TEXT.offlineEmpty)
+    expect(one(`now-offline-empty`)?.textContent).toContain(ENGLISH.t(`Now.offlineEmpty`))
     expect(document.body.innerHTML).not.toContain(`border-dashed`)
     expect(all(`now-error`).length).toBe(0)
   })
@@ -949,5 +962,193 @@ describe(`Now's keys`, () => {
     await press(`j`, `KeyJ`)
     await press(`o`, `KeyO`)
     expect([highlighted(), calls.opened.length]).toEqual([-1, 0])
+  })
+})
+
+describe(`Now in another language`, () => {
+  const failedRun = { id: RUN_ID, issue: `acme/ringmaster#95`, costMicros: 3_000_000 }
+  /**
+   * A loaded Now with every part it can show: a held group and a failed run, a timed pause, a stale
+   * check and an unread repository, a running row with its note, and more "Needs you" rows than
+   * fit, one of them pushed.
+   */
+  const loaded = () =>
+    overview({
+      banner: {
+        ...overview().banner,
+        held: [NEATSOFT],
+        paused: `night`,
+        pausedUntil: `2026-11-12T18:30:00.000Z`,
+        runs: [{ ...failedRun, status: `timeout`, startedAt: ago(60) }],
+      },
+      waiting: {
+        rows: Array.from(
+          { length: 12 },
+          (_, i) => waitingRow({ title: `Item ${i + 1}`, since: ago(200 - i), pushedAt: ago(30) }),
+        ),
+        checkedAt: ago(16),
+        failures: [{ repo: `acme/shop`, at: ago(3), error: `502` }],
+      },
+    })
+  /** Each state Now can be in, as the props that put it there, in the order they are mounted. */
+  const STATES: [string, Partial<NowScreenProps>][] = [
+    [`loaded`, { overview: loaded() }],
+    [`a pause with no end, and a refusal over the page`, {
+      overview: overview({ banner: { ...overview().banner, paused: `night` } }),
+      failure: `refused`,
+    }],
+    [`a failed read over the page`, { failure: `unreachable` }],
+    [`nothing running`, { overview: overview({ running: [] }) }],
+    [`every lead limit 0`, { overview: overview({ running: [], anyLeadLimit: false }) }],
+    [`no projects`, { overview: overview({ projects: [], running: [] }) }],
+    [`offline with a copy`, { online: false, connection: `closed` }],
+    [`offline with nothing`, { overview: null, online: false, connection: `closed` }],
+    [`loading`, { overview: null }],
+    [`unreachable`, { overview: null, failure: `unreachable` }],
+    [`refused`, { overview: null, failure: `refused` }],
+    [`reconnecting`, { connection: `reconnecting` }],
+    [`live again`, { connection: `open` }],
+  ]
+  /** What Now shows as it is: names, titles, the repository, durations and money. */
+  const DATA = [
+    `NeatSoft`,
+    `night`,
+    `acme/shop`,
+    `#95`,
+    `#104`,
+    `shop`,
+    `ringmaster`,
+    `running tests`,
+    running().title!,
+    /\bItem \d+\b/g,
+    // A brand name, kept in every language (i18n/TRANSLATING.md).
+    /\bGitHub\b/g,
+    // Durations stay English until spy4x/ringmaster#539.
+    /\b\d+ (sec|min|h|d)\b/g,
+  ]
+
+  for (const [name, translator] of [[`en-XA`, PSEUDO], [`Arabic`, ARABIC]] as const) {
+    it(`leaves no English word in ${name} in any state, data and durations aside`, async () => {
+      const left: Record<string, string[]> = {}
+      for (const [state, props] of STATES) {
+        await mount(props, translator)
+        const more = one(`now-show-more`) as unknown as HTMLElement | null
+        // Before Show more, so its own words are checked; the rows it reveals are the same.
+        left[state] = englishLeft(document.body, DATA)
+        if (more) await act(() => more.click())
+      }
+      expect(left).toEqual(Object.fromEntries(STATES.map(([state]) => [state, []])))
+      // Every part the loaded state promises was drawn, so the check above saw it.
+      await mount(STATES[0][1], translator)
+      expect([
+        all(`now-held`).length,
+        all(`now-alarm`).length,
+        all(`now-paused-until`).length,
+        all(`now-banner`).length,
+        all(`now-show-more`).length,
+        all(`now-merged`).length,
+      ]).toEqual([1, 1, 1, 2, 1, 1])
+    })
+  }
+
+  const firstLines = (translator: typeof ENGLISH) =>
+    [0, 1, 3].flatMap((needs) =>
+      [0, 1, 3].map((runs) =>
+        firstLine(
+          overview({
+            running: Array.from({ length: runs }, (_, i) => running({ id: `${RUN_ID}${i}` })),
+            waiting: {
+              rows: Array.from({ length: needs }, (_, i) => waitingRow({ since: ago(100 - i) })),
+              checkedAt: ago(3),
+              failures: [],
+            },
+          }),
+          translator,
+        )
+      )
+    )
+
+  it(`words the first line by each count, needing you and running, in English`, () => {
+    expect(firstLines(ENGLISH)).toEqual([
+      `Nothing needs you.`,
+      `Nothing needs you. 1 run working.`,
+      `Nothing needs you. 3 runs working.`,
+      `1 thing needs you`,
+      `1 thing needs you · 1 running`,
+      `1 thing needs you · 3 running`,
+      `3 things need you`,
+      `3 things need you · 1 running`,
+      `3 things need you · 3 running`,
+    ])
+  })
+
+  it(`words the first line by each count in Arabic, with its one and few forms`, () => {
+    const needs = (count: number) => ARABIC.t(`Now.needsYou`, { count })
+    expect(firstLines(ARABIC)).toEqual([
+      ARABIC.t(`Now.nothingNeedsYou`),
+      ARABIC.t(`Now.nothingNeedsYouRunning`, { count: 1 }),
+      ARABIC.t(`Now.nothingNeedsYouRunning`, { count: 3 }),
+      needs(1),
+      ARABIC.t(`Now.needsYouRunning`, { needs: needs(1), count: 1 }),
+      ARABIC.t(`Now.needsYouRunning`, { needs: needs(1), count: 3 }),
+      needs(3),
+      ARABIC.t(`Now.needsYouRunning`, { needs: needs(3), count: 1 }),
+      ARABIC.t(`Now.needsYouRunning`, { needs: needs(3), count: 3 }),
+    ])
+    // One and few are different words in Arabic, and neither is English.
+    expect(needs(1)).toBe(`أمر واحد يحتاج إليك`)
+    expect(needs(3)).toContain(`أمور تحتاج إليك`)
+  })
+
+  it(`says what the system did after a failed run in each branch, in English and Arabic`, () => {
+    const alarm = (issue: string | null, blocked: boolean, status = `turns`) => ({
+      kind: `failed` as const,
+      id: RUN_ID,
+      issue,
+      status,
+      startedAt: ago(60),
+      blocked,
+    })
+    const cases = [
+      alarm(`acme/ringmaster#95`, false),
+      alarm(`acme/ringmaster#95`, true),
+      alarm(null, false),
+      alarm(null, false, `unknown`),
+    ]
+    const what = `Used all its turns and was stopped.`
+    expect(cases.map((c) => failedBody(c, ENGLISH))).toEqual([
+      `${what} Counted as a failed attempt. Two failed attempts block the issue.`,
+      `${what} Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,
+      `${what} It worked on no issue, so no attempt was counted.`,
+      `Couldn't finish the issue. It worked on no issue, so no attempt was counted.`,
+    ])
+    const body = (what: string, done: string) =>
+      ARABIC.t(`Now.failedBody`, { what: ARABIC.t(what), done: ARABIC.t(done) })
+    expect(cases.map((c) => failedBody(c, ARABIC))).toEqual([
+      body(`Now.failedTurns`, `Now.failedCounted`),
+      body(`Now.failedTurns`, `Now.failedBlocked`),
+      body(`Now.failedTurns`, `Now.failedNoIssue`),
+      body(`Now.failedFailed`, `Now.failedNoIssue`),
+    ])
+  })
+
+  it(`writes the section titles and Show more by their counts in Arabic`, async () => {
+    const rows = Array.from({ length: 13 }, (_, i) => waitingRow({ since: ago(200 - i) }))
+    await mount(
+      { overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) },
+      ARABIC,
+    )
+    expect(one(`now-running`)?.querySelector(`h2`)?.textContent).toBe(
+      ARABIC.t(`Now.runningTitle`, { count: 1 }),
+    )
+    expect(one(`now-needs-you`)?.querySelector(`h2`)?.textContent).toBe(
+      ARABIC.t(`Now.needsYouTitle`, { count: 13 }),
+    )
+    expect(one(`now-show-more`)?.textContent).toBe(ARABIC.t(`Now.showMore`, { count: 3 }))
+  })
+
+  it(`isolates a held group's name inside the English sentence, so any script keeps its order`, async () => {
+    await mount({ overview: overview({ banner: { ...overview().banner, held: [NEATSOFT] } }) })
+    expect(one(`now-held`)?.textContent).toContain(`⁨NeatSoft⁩ reached its $200 daily limit`)
   })
 })

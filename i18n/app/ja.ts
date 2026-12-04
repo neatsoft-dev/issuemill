@@ -2260,4 +2260,82 @@ export default {
   "WaitingKind.noGreenCheck": "成功したチェックなし",
   "WaitingKind.outside": "外部の作成者",
   "WaitingKind.blocked": "ブロック中",
+  "Now.title": "現在",
+  "Now.subtitle": "いま実行中のものと、対応が必要なこと",
+  "Now.loading": "「現在」を読み込み中",
+  "Now.retry": "再試行",
+  "Now.errorToday":
+    "今日の支出を読み込めませんでした。接続を確認してから、もう一度お試しください。",
+  "Now.errorRunning":
+    "進行中の実行を読み込めませんでした。接続を確認してから、もう一度お試しください。",
+  "Now.errorNeedsYou":
+    "対応が必要なことを読み込めませんでした。接続を確認してから、もう一度お試しください。",
+  "Now.errorPage": "「現在」を読み込めませんでした。接続を確認してから、もう一度お試しください。",
+  "Now.refused":
+    "サーバーが「現在」の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Now.nothingNeedsYou": "対応が必要なことはありません。",
+  "Now.nothingNeedsYouRunning": {
+    "other": "対応が必要なことはありません。{count}件の実行が進行中です。",
+  },
+  "Now.needsYou": {
+    "other": "対応が必要なこと {count} 件",
+  },
+  "Now.needsYouRunning": {
+    "other": "{needs} · 実行中 {count} 件",
+  },
+  "Now.merged7": "$100 あたりのマージ数（7日間）",
+  "Now.mergedFor": {
+    "other": "{cost} で {count} 件の Issue",
+  },
+  "Now.digests": "日次ダイジェスト",
+  "Now.runFailed": "{name}が失敗しました",
+  "Now.failedBody": "{what}{done}",
+  "Now.failedFailed": "Issue を完了できませんでした。",
+  "Now.failedTimeout": "制限時間を超えたため停止しました。",
+  "Now.failedBudget": "支出上限に達したため停止しました。",
+  "Now.failedTurns": "ターンをすべて使い切ったため停止しました。",
+  "Now.failedCounted": "失敗した試行として数えました。2回失敗すると Issue はブロックされます。",
+  "Now.failedBlocked":
+    "失敗した試行として数えたため、Issue はブロックされました。「対応が必要なこと」で待機しています。",
+  "Now.failedNoIssue": "Issue のない実行だったため、試行には数えていません。",
+  "Now.openRun": "実行を開く",
+  "Now.groupHeld": "{group}が1日の上限 {limit} に達しました",
+  "Now.groupHeldBody":
+    "進行中の実行はそのまま完了しますが、プロジェクトはエンジンの時計で深夜0時まで新しい実行を始めません。",
+  "Now.openLimits": "上限を開く",
+  "Now.paused": "リードは一時停止中です",
+  "Now.pausedBody": "一時停止中は新しい実行を始めません。",
+  "Now.resumesAt": "<value>{time}</value>に再開します。",
+  "Now.stale":
+    "GitHub の最終確認は{time}です。リードが停止している可能性があるため、この一覧は最新でないかもしれません。",
+  "Now.unread": "{repo}の GitHub を読み込めませんでした。一部の項目が欠けている可能性があります。",
+  "Now.runningTitle": {
+    "other": "実行中 · {count}",
+  },
+  "Now.runningEmptyTitle": "実行中",
+  "Now.nowNote": "現在：{note}",
+  "Now.needsYouTitle": {
+    "other": "対応が必要なこと · {count}",
+  },
+  "Now.answerNext": "次に回答",
+  "Now.pushed": "{time}に通知済み",
+  "Now.showMore": {
+    "other": "さらに{count}件を表示",
+  },
+  "Now.nothingRunning": "実行中のものはありません。リードは30分ごとにキューを確認します。",
+  "Now.allLimitsZero":
+    "実行中のものはありません。すべてのプロジェクトのリード上限が0のため、リードは実行を始めません。",
+  "Now.openProjects": "プロジェクトを開く",
+  "Now.noProjectsTitle": "プロジェクトはまだありません",
+  "Now.noProjectsBody": "プロジェクトを追加すると、リードがその Issue に取り組めるようになります。",
+  "Now.addProject": "プロジェクトを追加",
+  "Now.offline":
+    "ライブ更新は停止中です。{time}時点の実行状況を表示しています。サーバーが応答すると、ライブ更新が再開します。",
+  "Now.offlineEmpty": "オフラインです。オンラインに戻ると、ここに「現在」が表示されます。",
+  "Now.reconnecting": "ライブ更新を一時停止中です。再接続しています…",
+  "Now.liveAgain": "ライブ更新が再開しました。",
+  "SpentToday.label": "今日の支出",
+  "SpentToday.value": "{used} / {limit}",
+  "SpentToday.barLabel": "今日の支出：グループ上限の合計 {limit} のうち {used}",
+  "SpentToday.limits": "グループ上限 {amount}",
 } satisfies Catalog

@@ -2446,4 +2446,90 @@ export default {
   "WaitingKind.noGreenCheck": "Kein grüner Check",
   "WaitingKind.outside": "Externe Person",
   "WaitingKind.blocked": "Blockiert",
+  "Now.title": "Jetzt",
+  "Now.subtitle": "Was gerade läuft und was dich braucht",
+  "Now.loading": "„Jetzt“ wird geladen …",
+  "Now.retry": "Erneut versuchen",
+  "Now.errorToday":
+    "Die heutigen Ausgaben konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Now.errorRunning":
+    "Die aktuellen Läufe konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Now.errorNeedsYou":
+    "Was dich braucht, konnte nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Now.errorPage":
+    "„Jetzt“ konnte nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Now.refused":
+    "Der Server hat „Jetzt“ abgelehnt. Melde dich erneut an oder versuche es später noch einmal.",
+  "Now.nothingNeedsYou": "Nichts braucht dich.",
+  "Now.nothingNeedsYouRunning": {
+    "one": "Nichts braucht dich. {count} Lauf ist aktiv.",
+    "other": "Nichts braucht dich. {count} Läufe sind aktiv.",
+  },
+  "Now.needsYou": {
+    "one": "{count} Sache braucht dich",
+    "other": "{count} Sachen brauchen dich",
+  },
+  "Now.needsYouRunning": {
+    "one": "{needs} · {count} aktiv",
+    "other": "{needs} · {count} aktiv",
+  },
+  "Now.merged7": "Gemergt pro $100, 7 Tage",
+  "Now.mergedFor": {
+    "one": "{count} Issue für {cost}",
+    "other": "{count} Issues für {cost}",
+  },
+  "Now.digests": "Tägliche Berichte",
+  "Now.runFailed": "{name} fehlgeschlagen",
+  "Now.failedBody": "{what} {done}",
+  "Now.failedFailed": "Konnte das Issue nicht abschließen.",
+  "Now.failedTimeout": "Hat sein Zeitlimit überschritten und wurde gestoppt.",
+  "Now.failedBudget": "Hat sein Ausgabenlimit erreicht und wurde gestoppt.",
+  "Now.failedTurns": "Hat alle seine Züge verbraucht und wurde gestoppt.",
+  "Now.failedCounted": "Als Fehlversuch gezählt. Nach zwei Fehlversuchen wird das Issue blockiert.",
+  "Now.failedBlocked":
+    "Als Fehlversuch gezählt, daher ist das Issue jetzt blockiert. Es wartet unter „Braucht dich“.",
+  "Now.failedNoIssue": "Der Lauf hatte kein Issue, daher wurde kein Versuch gezählt.",
+  "Now.openRun": "Lauf öffnen",
+  "Now.groupHeld": "{group} hat das Tageslimit von {limit} erreicht",
+  "Now.groupHeldBody":
+    "Ihre laufenden Läufe werden fertig; ihre Projekte starten bis Mitternacht nach der Uhr der Engine nichts Neues.",
+  "Now.openLimits": "Limits öffnen",
+  "Now.paused": "Der Lead ist pausiert",
+  "Now.pausedBody": "Solange er pausiert ist, startet kein neuer Lauf.",
+  "Now.resumesAt": "Geht um <value>{time}</value> weiter.",
+  "Now.stale":
+    "Zuletzt um {time} bei GitHub nachgesehen. Der Lead ist vielleicht gestoppt, also ist diese Liste eventuell nicht aktuell.",
+  "Now.unread": "GitHub konnte für {repo} nicht gelesen werden. Einträge daraus fehlen eventuell.",
+  "Now.runningTitle": {
+    "one": "Läuft gerade · {count}",
+    "other": "Läuft gerade · {count}",
+  },
+  "Now.runningEmptyTitle": "Läuft gerade",
+  "Now.nowNote": "Gerade: {note}",
+  "Now.needsYouTitle": {
+    "one": "Braucht dich · {count}",
+    "other": "Braucht dich · {count}",
+  },
+  "Now.answerNext": "Nächste beantworten",
+  "Now.pushed": "Benachrichtigt um {time}",
+  "Now.showMore": {
+    "one": "{count} weiteren anzeigen",
+    "other": "{count} weitere anzeigen",
+  },
+  "Now.nothingRunning": "Nichts läuft. Der Lead prüft die Warteschlange alle 30 Minuten.",
+  "Now.allLimitsZero":
+    "Nichts läuft. Das Lead-Limit jedes Projekts ist 0, daher startet der Lead keine Läufe.",
+  "Now.openProjects": "Projekte öffnen",
+  "Now.noProjectsTitle": "Noch keine Projekte",
+  "Now.noProjectsBody": "Füge ein Projekt hinzu, damit der Lead an seinen Issues arbeiten kann.",
+  "Now.addProject": "Projekt hinzufügen",
+  "Now.offline":
+    "Nicht live: Du siehst, was um {time} lief. Sobald der Server antwortet, geht es live weiter.",
+  "Now.offlineEmpty": "Du bist offline. „Jetzt“ erscheint hier, sobald du wieder online bist.",
+  "Now.reconnecting": "Live-Updates pausiert. Verbindung wird wiederhergestellt …",
+  "Now.liveAgain": "Wieder live.",
+  "SpentToday.label": "Heute ausgegeben",
+  "SpentToday.value": "{used} von {limit}",
+  "SpentToday.barLabel": "Heute ausgegeben: {used} von {limit} Gruppenlimits",
+  "SpentToday.limits": "Gruppenlimits {amount}",
 } satisfies Catalog

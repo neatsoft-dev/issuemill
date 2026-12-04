@@ -1,13 +1,12 @@
 /**
- * Now's words, from the SPA overhaul's spec (spy4x/ringmaster-prototype#58), and the rules that pick which
- * alarms and banners Now shows. The words here are English only until spy4x/ringmaster#823; the
- * answer flow's words (the panel, its Undo and an answered row) are in the `i18n/app` catalogs,
- * under `AnswerPanel.*`.
+ * The rules that pick which alarms and banners Now shows, from the SPA overhaul's spec
+ * (spy4x/ringmaster-prototype#58), and the sentences Now builds from several messages. Every word
+ * Now shows is in the `i18n/app` catalogs: Now's own under `Now.*`, the answer flow's (the panel,
+ * its Undo and an answered row) under `AnswerPanel.*`.
  *
  * @module
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { isolate } from "@spy4x/preact-ui/bdi"
 import type { Formatters } from "@spy4x/time/format"
 import {
   type EngineOverview,
@@ -16,7 +15,6 @@ import {
   needsYouCount,
   type WaitingAnswer,
 } from "@domain/engine"
-import { plural } from "./engine-overview-text.ts"
 
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
@@ -47,17 +45,16 @@ export function age(ms: number): string {
 /**
  * Now's first line: whether anything needs the owner, and how many runs are going. With nothing
  * running it leaves that out, since the "Running now" section already says so, with its reason.
+ * Each count picks its own plural form from the catalog.
  */
-export function firstLine(overview: EngineOverview): string {
+export function firstLine(overview: EngineOverview, t: Translator<string>): string {
   const needs = needsYouCount(overview)
-  const running = overview.running.length
+  const count = overview.running.length
   if (needs === 0) {
-    return running === 0
-      ? NOW_TEXT.nothingNeedsYou
-      : `${NOW_TEXT.nothingNeedsYou} ${plural(running, `run`)} working.`
+    return count === 0 ? t.t(`Now.nothingNeedsYou`) : t.t(`Now.nothingNeedsYouRunning`, { count })
   }
-  const things = `${plural(needs, `thing`)} ${needs === 1 ? `needs` : `need`} you`
-  return running === 0 ? things : `${things} · ${running} running`
+  const things = t.t(`Now.needsYou`, { count: needs })
+  return count === 0 ? things : t.t(`Now.needsYouRunning`, { needs: things, count })
 }
 
 /** One alarm: something the owner can act on, and the one action for it. */
@@ -136,12 +133,12 @@ export function nowBanners(overview: EngineOverview): NowBanner[] {
   ]
 }
 
-/** What happened to a failed run, by its status, as the run statuses table words it. */
+/** The catalog key of what happened to a failed run, by its status, as the run statuses table words it. */
 export const FAILED_WHAT: Record<string, string> = {
-  failed: `Couldn't finish the issue.`,
-  timeout: `Ran past its time limit and was stopped.`,
-  budget: `Reached its spending cap and was stopped.`,
-  turns: `Used all its turns and was stopped.`,
+  failed: `Now.failedFailed`,
+  timeout: `Now.failedTimeout`,
+  budget: `Now.failedBudget`,
+  turns: `Now.failedTurns`,
 }
 
 /**
@@ -149,14 +146,17 @@ export const FAILED_WHAT: Record<string, string> = {
  * The failure counts against its issue, which is blocked after two; a run with no issue counts
  * against none.
  */
-export function failedBody(alarm: Extract<NowAlarm, { kind: `failed` }>): string {
+export function failedBody(
+  alarm: Extract<NowAlarm, { kind: `failed` }>,
+  t: Translator<string>,
+): string {
   const what = FAILED_WHAT[alarm.status] ?? FAILED_WHAT.failed
   const done = alarm.issue === null
-    ? NOW_TEXT.failedNoIssue
+    ? `Now.failedNoIssue`
     : alarm.blocked
-    ? NOW_TEXT.failedBlocked
-    : NOW_TEXT.failedCounted
-  return `${what} ${done}`
+    ? `Now.failedBlocked`
+    : `Now.failedCounted`
+  return t.t(`Now.failedBody`, { what: t.t(what), done: t.t(done) })
 }
 
 /** How many characters of a typed answer an answered row shows before "…". */
@@ -196,57 +196,3 @@ export function savedTitle(kind: string, answer: WaitingAnswer, t: Translator<st
     ? t.t(`AnswerPanel.markedDone`)
     : t.t(`AnswerPanel.answerSaved`)
 }
-
-/** Every fixed string of Now. */
-export const NOW_TEXT = {
-  title: `Now`,
-  subtitle: `What runs now and what needs you`,
-  loading: `Loading Now`,
-  retry: `Try again`,
-  error: (what: string) => `Couldn't load ${what}. Check your connection, then try again.`,
-  refused: `The server refused to show Now. Sign in again, or try again later.`,
-  merged7: `Merged per $100, 7 days`,
-  /** The Today strip's last item: the link to the daily digests' history. */
-  digests: `Daily digests`,
-  runFailed: (name: string) => `${name} failed`,
-  failedCounted: `Counted as a failed attempt. Two failed attempts block the issue.`,
-  failedBlocked: `Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,
-  failedNoIssue: `It worked on no issue, so no attempt was counted.`,
-  openRun: `Open run`,
-  // The sentence is isolated whole, so an Arabic page keeps it in English order, and the group's
-  // name inside it too, so a name in any script cannot turn it around.
-  groupHeld: (group: string, limit: string) =>
-    isolate(`${isolate(group)} reached its ${limit} daily limit`),
-  groupHeldBody:
-    `Its runs already going finish; its projects start nothing new until midnight on the engine's clock.`,
-  openLimits: `Open Limits`,
-  paused: `The lead is paused`,
-  pausedBody: `No new run starts while it is paused.`,
-  resumesAt: `Resumes at`,
-  stale: (time: string) =>
-    `Last checked GitHub at ${time}. The lead may have stopped, so this list may be out of date.`,
-  unread: (repo: string) => `Couldn't read GitHub for ${repo}. Its items may be missing.`,
-  runningTitle: (count: number) => `Running now · ${count}`,
-  runningEmptyTitle: `Running now`,
-  todaySection: `today's spend`,
-  runningSection: `the runs going now`,
-  nowNote: (note: string) => `Now: ${note}`,
-  needsYouTitle: (count: number) => `Needs you · ${count}`,
-  answerNext: `Answer next`,
-  needsYouSection: `what needs you`,
-  pushed: (time: string) => `Pushed ${time}`,
-  showMore: (count: number) => `Show ${count} more`,
-  nothingRunning: `Nothing is running. The lead checks the queue every 30 minutes.`,
-  allLimitsZero: `Nothing is running. Every project's lead limit is 0, so the lead starts no runs.`,
-  openProjects: `Open projects`,
-  nothingNeedsYou: `Nothing needs you.`,
-  noProjectsTitle: `No projects yet`,
-  noProjectsBody: `Add a project so the lead can work on its issues.`,
-  addProject: `Add project`,
-  /** Over the device's copy, offline or online when the server did not answer: never "offline". */
-  offline: (time: string) =>
-    `Not live: showing what was running at ${time}. Live updates resume once the server answers.`,
-  offlineEmpty: `You're offline. Now shows here once you're back online.`,
-  reconnecting: `Live updates paused. Reconnecting…`,
-  liveAgain: `Live again.`,
-} as const

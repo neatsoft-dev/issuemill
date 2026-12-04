@@ -19,7 +19,6 @@ import {
   issueNumber,
   queueStatus,
   type StatusLabel,
-  TEXT,
   usd,
   usdMicros,
   waitingBadge,
@@ -170,45 +169,41 @@ export function SpentToday(
     dataE2E?: string
   },
 ): JSX.Element {
+  const t = useAppText()
   const used = usdMicros(usedMicros)
   const limits = usd(limitsUsd)
   if (limitsUsd <= 0) {
     return (
       // The amount right after its label: alone at the far edge it reads as loosely tied.
       <p class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
-        <span class="font-medium">{SPENT_TODAY.label}</span>
+        <span class="font-medium">{t.t(`SpentToday.label`)}</span>
         <span class="tabular-nums">{isolate(used)}</span>
       </p>
     )
   }
+  // The translator isolates each sum in a right-to-left language, so "$2.50" and "$300" read whole.
+  const sums = { used, limit: limits }
   return (
     <div class="flex min-w-0 flex-col gap-1">
       <p class="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
-        <span class="font-medium">{SPENT_TODAY.label}</span>
-        <span class="tabular-nums">{SPENT_TODAY.value(used, limits)}</span>
+        <span class="font-medium">{t.t(`SpentToday.label`)}</span>
+        <span class="tabular-nums">{t.t(`SpentToday.value`, sums)}</span>
       </p>
       {/* The bar's name carries the whole figure: its own value is in micros, read as a share. */}
       <Progress
-        ariaLabel={SPENT_TODAY.barLabel(used, limits)}
+        ariaLabel={t.t(`SpentToday.barLabel`, sums)}
         value={Math.min(usedMicros, usdToMicros(limitsUsd))}
         max={usdToMicros(limitsUsd)}
         showValue={false}
         tone={spendTone(heldGroups)}
       />
-      {dataE2E === undefined
-        ? null
-        : <p class="text-sm text-muted" data-e2e={dataE2E}>{TEXT.limitsLine(limits)}</p>}
+      {dataE2E === undefined ? null : (
+        <p class="text-sm text-muted" data-e2e={dataE2E}>
+          {t.t(`SpentToday.limits`, { amount: limits })}
+        </p>
+      )}
     </div>
   )
-}
-
-/** The words of {@link SpentToday}. */
-export const SPENT_TODAY = {
-  label: `Spent today`,
-  // Isolated, so an Arabic page still reads "$2.50 of $300" whole and in order.
-  value: (used: string, limit: string) => isolate(`${used} of ${limit}`),
-  barLabel: (used: string, limit: string) =>
-    `Spent today, ${isolate(`${used} of ${limit}`)} group limits`,
 }
 
 /** Links after a label, comma-separated: "PRs seed#160, seed#161". */

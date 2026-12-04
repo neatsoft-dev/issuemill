@@ -12,7 +12,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import type { NowAnswer } from "./now-answer-panel.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { NOW_TEXT, savedTitle } from "./now-text.ts"
+import { savedTitle } from "./now-text.ts"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 
@@ -191,7 +191,7 @@ async function press(key: string, code: string, target?: Element, altKey = false
 describe(`Now's Answer next`, () => {
   it(`opens the oldest unanswered ask with a, its question focused, and none when nothing waits`, async () => {
     await mount([ask(1, { answer: answer() }), ask(2), ask(3)])
-    expect(one(`now-answer-next`)?.textContent).toContain(NOW_TEXT.answerNext)
+    expect(one(`now-answer-next`)?.textContent).toContain(en(`Now.answerNext`))
     await press(`a`, `KeyA`, document.body)
     expect(question()).toBe(`Question 2?`)
     expect(document.activeElement?.textContent).toBe(`Question 2?`)

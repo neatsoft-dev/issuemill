@@ -13,7 +13,7 @@ import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/
 import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
 import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
-import { age, answeredLine, NOW_TEXT as T } from "./now-text.ts"
+import { age, answeredLine } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
 /** A whole-row link: the house row with a visible focus ring. */
@@ -98,7 +98,7 @@ export function RunRow(
           ? <span class="line-clamp-2 wrap-anywhere sm:hidden" dir="auto">{title}</span>
           : null}
         <span class={`text-sm text-muted wrap-anywhere ${run.note ? `` : `sm:hidden`}`}>
-          {run.note ? <span dir="auto">{T.nowNote(run.note)}</span> : null}
+          {run.note ? <span dir="auto">{t.t(`Now.nowNote`, { note: run.note })}</span> : null}
           <span class="sm:hidden">{run.note ? ` · ` : ``}{figures}</span>
         </span>
       </Link>
@@ -148,7 +148,9 @@ export function WaitingLine(
     row.answer !== null
       ? answeredLine(row.kind, row.answer, format.time(row.answer.at), t)
       : age(now - Date.parse(row.since)),
-    row.answer === null && row.pushedAt ? T.pushed(format.time(row.pushedAt)) : null,
+    row.answer === null && row.pushedAt
+      ? t.t(`Now.pushed`, { time: format.time(row.pushedAt) })
+      : null,
   ].filter(Boolean).join(` · `)
   const body = (
     <>
