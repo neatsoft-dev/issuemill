@@ -26,7 +26,9 @@ import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { getRun } from "../../libs/server/engine-runs/store.ts"
 import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { hostEngineDeps, hostPusher } from "./engine-run.ts"
+import { readUpdateState, stoppedDeploys, updatePaths } from "./engine-update.ts"
 
 /**
  * The `engine:report` task's permissions; `tests` in this folder hold the task to them. The network
@@ -62,6 +64,11 @@ export async function main(args: string[]): Promise<number> {
         return idleWorktrees({ exec, home, now: () => new Date(), repos: () => sweptRepos(sql) })
       },
       groups: (since, now, done) => readGroupSections(sql, since, now, done),
+      deploys: async () => {
+        const state = await readUpdateState(runtimeFileSystem, updatePaths(processEnv).state)
+        const stopped = stoppedDeploys(state, Date.now())
+        return stopped && { since: new Date(stopped.since), why: stopped.why }
+      },
       env: processEnv,
       push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),

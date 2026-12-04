@@ -68,8 +68,11 @@ The row is stored before the push. When it cannot be stored, the push still goes
 
 ## What the report says
 
-It starts with the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how
-the window's runs ended:
+While the engine update has deployed nothing for an hour or more, it opens with that, as `Deploys
+stopped since 2026-11-30 13:37 UTC: the checkout is on a detached head, not main`, read from the
+update's state file ([homelab-engine-jobs.md](homelab-engine-jobs.md), "The engine update"). Then
+it gives the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how the
+window's runs ended:
 
 - `Outcomes: 3 done, 12 handed to merge, 1 parked with work left, 0 waiting, 0 blocked`, always.
   It counts top-level lead runs only, and any other status counts in none. A run is **handed** when

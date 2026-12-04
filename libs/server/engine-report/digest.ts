@@ -132,6 +132,8 @@ export interface Digest {
   parkedAtDeadline: string[]
   /** The memory checkout's state; `null` when git could not read it, missing when not read. */
   memory?: MemoryState | null
+  /** Since when and why the engine update deploys nothing; `null` or missing while it deploys. */
+  deploys?: { since: Date; why: string } | null
   /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
   worktrees?: string[]
   /**
@@ -463,8 +465,10 @@ function runs(d: Digest): string[] {
  * of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
+  const minute = (at: Date) => `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
   return [
-    `Since ${d.since.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`,
+    ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
+    `Since ${minute(d.since)}`,
     ...outcomes(d),
     ``,
     ...achievements(d),

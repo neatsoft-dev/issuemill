@@ -253,6 +253,18 @@ Deno.test(`a group reader that fails leaves the report whole, without group sect
   }
 })
 
+Deno.test(`stopped deploys open the report, and a reader that fails leaves them out`, async () => {
+  const w = world({}, QUIET)
+  const since = new Date(Date.UTC(2026, 10, 30, 13, 37))
+  w.deps.deploys = () => Promise.resolve({ since, why: `the checkout is dirty` })
+  const outcome = await main([], w.deps)
+  expect(outcome.text.split(`\n`)[0]).toBe(
+    `Deploys stopped since 2026-11-30 13:37 UTC: the checkout is dirty`,
+  )
+  w.deps.deploys = () => Promise.reject(new Error(`unreadable`))
+  expect((await main([], w.deps)).text).not.toContain(`Deploys stopped`)
+})
+
 Deno.test(`the memory checkout's state reaches the report's obstacles`, async () => {
   const w = world({}, QUIET)
   w.deps.memory = () => Promise.resolve({ dirty: 2, behind: 0 })

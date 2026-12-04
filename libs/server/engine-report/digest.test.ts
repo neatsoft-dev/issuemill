@@ -20,6 +20,14 @@ Deno.test(`a day with every section gives the old engine's text`, () => {
   expect(digestText(FULL)).toBe(FULL_TEXT)
 })
 
+Deno.test(`while deploys are stopped the report opens with when and why`, () => {
+  const deploys = { since: new Date(Date.UTC(2026, 10, 30, 13, 37)), why: `the checkout is dirty` }
+  expect(digestText({ ...QUIET, deploys })).toBe(
+    `Deploys stopped since 2026-11-30 13:37 UTC: the checkout is dirty\n${QUIET_TEXT}`,
+  )
+  expect(digestText({ ...QUIET, deploys: null })).toBe(QUIET_TEXT)
+})
+
 Deno.test(`an empty day says none, the loop is running and gh could not be read`, () => {
   expect(digestText(QUIET)).toBe(QUIET_TEXT)
 })

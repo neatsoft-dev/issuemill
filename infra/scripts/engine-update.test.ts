@@ -19,9 +19,11 @@ import {
   PERMISSIONS,
   pickTarget,
   readUpdateState,
+  REPEAT_MS,
   REPO,
   REPORTED_FAILURE,
   SkipReason,
+  stoppedDeploys,
   UpdateAct,
   type UpdateDeps,
   updatePass,
@@ -39,6 +41,7 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
   originUrl: `git@github.com:spy4x/ringmaster.git`,
   branch: `main`,
   dirty: false,
+  inMain: true,
   fastForward: true,
   checks: { state: `SUCCESS` },
   state: { deployed: OLD, tried: OLD, failures: 0 },
@@ -72,10 +75,19 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
       { originUrl: `git@github.com:spy4x/ringmaster-prototype.git` },
       [Origin, `the checkout's origin is not spy4x/ringmaster`],
     ],
-    [`another branch`, { branch: `feat/x` }, [Branch, `the checkout is on feat/x, not main`]],
     [
-      `a detached head`,
-      { branch: null },
+      `another branch off main`,
+      { branch: `feat/x`, inMain: false },
+      [Branch, `the checkout is on feat/x, not main`],
+    ],
+    [
+      `a detached head off main`,
+      { branch: null, inMain: false },
+      [Branch, `the checkout is on a detached head, not main`],
+    ],
+    [
+      `a dirty detached head`,
+      { branch: null, dirty: true },
       [Branch, `the checkout is on a detached head, not main`],
     ],
     [`dirty`, { dirty: true }, [Dirty, `the checkout has uncommitted or untracked changes`]],
@@ -105,6 +117,15 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
       ? { act: UpdateAct.Deploy, commit: NEW }
       : { act: UpdateAct.Skip, reason: skip[0], why: skip[1] }
     expect({ name, action: decide(facts(over)) }).toEqual({ name, action: expected })
+  }
+})
+
+Deno.test(`decide switches a clean checkout off main back to main when its head is in main`, () => {
+  for (const branch of [null, `feat/x`]) {
+    expect(decide(facts({ branch }))).toEqual({ act: UpdateAct.Switch })
+    // Main deployed already: nothing to bring, so the checkout is left as it is.
+    const deployed = { deployed: NEW, tried: NEW, failures: 0 }
+    expect(decide(facts({ branch, state: deployed })).act).toBe(UpdateAct.Skip)
   }
 })
 
@@ -259,6 +280,65 @@ Deno.test(`a pass with red checks or a dirty checkout deploys nothing, writes no
     expect(markers).toEqual([])
     expect(written.map(({ held }) => held?.reason)).toEqual([reasons[i]])
   }
+})
+
+const BRANCH_READ = `git symbolic-ref --quiet --short HEAD`
+const CHECKOUT_MAIN = `git checkout --quiet main`
+
+/** A host whose checkout is on a detached head until `git checkout main` runs. */
+function detached(answers: Record<string, RunCommandResult> = {}) {
+  const fake = host({ [BRANCH_READ]: no(1), ...answers })
+  const run = fake.deps.run
+  fake.deps.run = (argv, ms) =>
+    argv.join(` `) === BRANCH_READ && fake.ran.includes(CHECKOUT_MAIN)
+      ? (fake.ran.push(BRANCH_READ), Promise.resolve(ok(`main\n`)))
+      : run(argv, ms)
+  return fake
+}
+
+Deno.test(`a clean detached checkout whose head is in main goes back to main and deploys in the same pass`, async () => {
+  const { deps, ran, written, lines } = detached()
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(ran.filter((key) => key === CHECKOUT_MAIN)).toHaveLength(1)
+  expect(ran.indexOf(CHECKOUT_MAIN)).toBeLessThan(ran.indexOf(DEPLOY_STEPS[0]))
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
+  expect(lines.map((line) => JSON.parse(line))).toContainEqual({
+    msg: `engine-update step`,
+    step: CHECKOUT_MAIN,
+    success: true,
+  })
+})
+
+Deno.test(`a detached checkout with local changes stays where it is and deploys nothing`, async () => {
+  const { deps, ran, written } = detached({ "git status --porcelain": ok(` M deno.jsonc\n`) })
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checkout is on a detached head, not main`,
+  })
+  expect(ran).not.toContain(CHECKOUT_MAIN)
+  expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
+  expect(written.map(({ held }) => held?.reason)).toEqual([SkipReason.Branch])
+})
+
+Deno.test(`a detached head whose commit is not in main stays where it is and deploys nothing`, async () => {
+  const { deps, ran, written } = detached({ [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1) })
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checkout is on a detached head, not main`,
+  })
+  expect(ran).not.toContain(CHECKOUT_MAIN)
+  expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
+  expect(written.map(({ held }) => held?.reason)).toEqual([SkipReason.Branch])
+})
+
+Deno.test(`a checkout that fails to go back to main fails the pass and deploys nothing`, async () => {
+  const { deps, ran } = detached({ [CHECKOUT_MAIN]: no(1, `error: pathspec 'main'`) })
+  expect(await updatePass(deps)).toEqual({
+    success: false,
+    error: `git checkout failed: error: pathspec 'main'`,
+  })
+  expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
 })
 
 /** Commits between the deployed `OLD` and the newest, `NEW`: `MID` is older than `LATE`. */
@@ -477,7 +557,41 @@ Deno.test(`a hold of 60 minutes pushes once, not urgent, and records the push`, 
   expect(pushes[0]).toContain(`since 2026-11-27T12:00:00.000Z`)
   expect(pushes[0]).toContain(`journalctl --user -u ringmaster-next-engine-update.service`)
   expect(ran.some((key) => key.includes(`--urgent`))).toBe(false)
-  expect(written).toEqual([holding(dirtySince(T0, true))])
+  expect(written).toEqual([holding({ ...dirtySince(T0, true), pushedAt: T0 + HOLD_MS })])
+})
+
+Deno.test(`a stuck update pushes again once every 24 hours after its first push`, async () => {
+  const first = { ...dirtySince(T0, true), pushedAt: T0 + HOLD_MS }
+  const { deps, ran, clock } = host(DIRTY, undefined, holding(first))
+  clock.now = T0 + HOLD_MS + REPEAT_MS - MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toEqual([])
+  clock.now = T0 + HOLD_MS + REPEAT_MS
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect(stuckPushes(ran)[0]).toContain(`since 2026-11-27T12:00:00.000Z`)
+  expect((await deps.readState()).held).toEqual({ ...first, pushedAt: clock.now })
+  clock.now += REPEAT_MS - MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  clock.now += MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(2)
+})
+
+Deno.test(`deploys count as stopped once a hold has lasted an hour, and never without a hold`, () => {
+  const held = dirtySince(T0)
+  expect(stoppedDeploys(holding(held), T0 + HOLD_MS - MIN)).toBeNull()
+  expect(stoppedDeploys(holding(held), T0 + HOLD_MS)).toEqual({ since: T0, why: DIRTY_WHY })
+  expect(stoppedDeploys(holding(null), T0 + REPEAT_MS)).toBeNull()
+  expect(stoppedDeploys({ deployed: OLD, tried: OLD, failures: 0 }, T0 + REPEAT_MS)).toBeNull()
+})
+
+Deno.test(`a hold pushed before the repeat existed pushes again a day after its first push was due`, async () => {
+  const { deps, ran, clock } = host(DIRTY, undefined, holding(dirtySince(T0, true)))
+  clock.now = T0 + HOLD_MS + REPEAT_MS
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
 })
 
 Deno.test(`a hold pushed already pushes nothing three hours on`, async () => {
@@ -488,7 +602,11 @@ Deno.test(`a hold pushed already pushes nothing three hours on`, async () => {
 })
 
 Deno.test(`a new reason starts a new hold, which pushes an hour later`, async () => {
-  const branch = { "git symbolic-ref --quiet --short HEAD": ok(`feat/x\n`) }
+  // A branch whose head is not in main, so the pass cannot put it back on main.
+  const branch = {
+    "git symbolic-ref --quiet --short HEAD": ok(`feat/x\n`),
+    [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1),
+  }
   const { deps, ran, written, clock } = host(branch, undefined, holding(dirtySince(T0, true)))
   clock.now = T0 + 180 * MIN
   await updatePass(deps)
@@ -535,6 +653,7 @@ Deno.test(`a hold is one reason, however its text changes as main moves`, async 
     why: `the checks of ccccccc still run`,
     since: T0,
     pushed: true,
+    pushedAt: T0 + HOLD_MS,
   })
 })
 
@@ -570,6 +689,7 @@ Deno.test(`a pass that fails for an hour pushes once and still fails`, async () 
     why: `git fetch failed: no network`,
     since: T0,
     pushed: true,
+    pushedAt: T0 + HOLD_MS,
   })
 })
 

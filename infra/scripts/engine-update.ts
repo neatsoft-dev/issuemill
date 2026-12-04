@@ -4,11 +4,13 @@
  * ahead of the commit the state file records as deployed, its checks are green and the main
  * checkout is clean, it fast-forwards the checkout, decrypts the env files and runs `deno task
  * deploy`, which reloads the units itself. While main's newest checks are not green, it deploys
- * the newest green commit between it and the deployed one instead ({@link pickTarget}). Every decision is {@link decide}'s, from facts the pass
- * gathers; the rest only runs commands, each with a deadline. A pass that deploys nothing, or
- * fails, records why in the state file; when one reason holds for an hour while main is ahead,
- * or a failing pass, which cannot tell, fails for an hour, the pass pushes once
- * ({@link afterSkip}). Prints one JSON line and exits with {@link REPORTED_FAILURE} when a command
+ * the newest green commit between it and the deployed one instead ({@link pickTarget}). A clean
+ * checkout left off main, whose head main contains, goes back to main first. Every decision is
+ * {@link decide}'s, from facts the pass gathers; the rest only runs commands, each with a
+ * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
+ * holds for an hour while main is ahead, or a failing pass, which cannot tell, fails for an hour,
+ * the pass pushes, then again once a day while it holds ({@link afterSkip}), and the daily report
+ * opens with it ({@link stoppedDeploys}). Prints one JSON line and exits with {@link REPORTED_FAILURE} when a command
  * failed; a script that cannot load exits 1, and its unit's OnFailure= handler pushes for it.
  *
  * @module
@@ -77,12 +79,16 @@ export enum SkipReason {
   Error,
 }
 
-/** How long one skip reason may hold while main is ahead before the pass pushes, once. */
+/** How long one skip reason may hold while main is ahead before the pass pushes first. */
 export const HOLD_MS = 60 * 60_000
 
+/** How long after each push of a hold that still holds the pass pushes again. */
+export const REPEAT_MS = 24 * 60 * 60_000
+
 /**
- * What the state file records. `held` is the skip reason that holds now and since when; it is
- * optional, so a file written before it existed still reads as is.
+ * What the state file records. `held` is the skip reason that holds now and since when, and
+ * when its last push went out; `held` and `pushedAt` are optional, so a file written before
+ * them still reads as is.
  */
 const UpdateState = type({
   deployed: type(COMMIT).or(`null`),
@@ -93,6 +99,7 @@ const UpdateState = type({
     why: `string`,
     since: `number.integer >= 0`,
     pushed: `boolean`,
+    "pushedAt?": `number.integer >= 0`,
   }).or(`null`),
 })
 export type UpdateState = typeof UpdateState.infer
@@ -155,6 +162,11 @@ export interface Facts {
   branch: string | null
   /** Whether `git status` lists any change, untracked files included. */
   dirty: boolean
+  /**
+   * Whether the checkout's head is an ancestor of `origin/main`'s commit; asked only off main,
+   * `true` on it.
+   */
+  inMain: boolean
   /** Whether the checkout's head is an ancestor of `target`. */
   fastForward: boolean
   checks: ChecksRead
@@ -165,11 +177,14 @@ export interface Facts {
 export enum UpdateAct {
   Skip = 1,
   Deploy,
+  /** Put the checkout back on main, then gather and decide again. */
+  Switch,
 }
 
 export type UpdateAction =
   | { act: UpdateAct.Skip; reason: SkipReason; why: string }
   | { act: UpdateAct.Deploy; commit: string }
+  | { act: UpdateAct.Switch }
 
 const skip = (reason: SkipReason, why: string): UpdateAction => ({
   act: UpdateAct.Skip,
@@ -204,6 +219,9 @@ export function decide(facts: Facts): UpdateAction {
     return skip(SkipReason.Origin, `the checkout's origin is not ${REPO}`)
   }
   if (facts.branch !== `main`) {
+    // An agent's `git checkout origin/main` leaves a clean detached head that main contains:
+    // switching back loses nothing. Local changes, or commits main lacks, wait for a person.
+    if (!facts.dirty && facts.inMain) return { act: UpdateAct.Switch }
     return skip(
       SkipReason.Branch,
       `the checkout is on ${facts.branch ?? `a detached head`}, not main`,
@@ -225,8 +243,9 @@ const QUIET: readonly SkipReason[] = [SkipReason.Deployed, SkipReason.FailedTwic
 /**
  * The state after a pass skipped for `reason`, and whether to push. A new reason starts a hold
  * at `now`; the same reason keeps its start, compared by key so a moving main stays one hold,
- * and pushes once it has held {@link HOLD_MS}, unless it was pushed already. A quiet reason
- * clears the hold. Answers `state` itself when nothing changed. Pure.
+ * and pushes once it has held {@link HOLD_MS}, then again {@link REPEAT_MS} after each push. A
+ * hold pushed before `pushedAt` existed counts its push at `since` plus {@link HOLD_MS}. A quiet
+ * reason clears the hold. Answers `state` itself when nothing changed. Pure.
  */
 export function afterSkip(
   state: UpdateState,
@@ -241,9 +260,24 @@ export function afterSkip(
   if (!held || held.reason !== reason) {
     return { state: { ...state, held: { reason, why, since: now, pushed: false } }, push: false }
   }
-  const push = !held.pushed && now - held.since >= HOLD_MS
+  const push = held.pushed
+    ? now - (held.pushedAt ?? held.since + HOLD_MS) >= REPEAT_MS
+    : now - held.since >= HOLD_MS
   if (!push && held.why === why) return { state, push }
   return { state: { ...state, held: { ...held, why } }, push }
+}
+
+/**
+ * Since when and why deploys are stopped: the hold of `state` once it has lasted
+ * {@link HOLD_MS}, as its first push does; `null` without one. Pure.
+ */
+export function stoppedDeploys(
+  state: UpdateState,
+  now: number,
+): { since: number; why: string } | null {
+  const held = state.held ?? null
+  if (!held || now - held.since < HOLD_MS) return null
+  return { since: held.since, why: held.why }
 }
 
 /**
@@ -329,11 +363,22 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
   if (!ancestor.success && ancestor.code !== 1) {
     throw new Error(`git merge-base failed: ${said(ancestor)}`)
   }
+  const branch = branchRead.success ? branchRead.stdout.trim() : null
+  let inMain = true
+  if (branch !== `main`) {
+    const read = await deps.run(
+      [`git`, `merge-base`, `--is-ancestor`, `HEAD`, origin],
+      DEADLINE_MS.git,
+    )
+    if (!read.success && read.code !== 1) throw new Error(`git merge-base failed: ${said(read)}`)
+    inMain = read.success
+  }
   return {
     target,
     originUrl,
-    branch: branchRead.success ? branchRead.stdout.trim() : null,
+    branch,
     dirty,
+    inMain,
     fastForward: ancestor.success,
     checks: picked.checks,
     state,
@@ -354,6 +399,16 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> 
     if (!result.success) return `${step}: ${said(result)}`
   }
   return null
+}
+
+/** Puts the checkout back on main and logs the step; throws, naming the command, when it fails. */
+async function switchToMain(deps: UpdateDeps): Promise<void> {
+  const argv = [`git`, `checkout`, `--quiet`, `main`]
+  const result = await deps.run(argv, DEADLINE_MS.git)
+  deps.log(
+    JSON.stringify({ msg: `engine-update step`, step: argv.join(` `), success: result.success }),
+  )
+  if (!result.success) throw new Error(`git checkout failed: ${said(result)}`)
 }
 
 /** Where a push sends the reader to learn why. */
@@ -392,7 +447,7 @@ async function recordSkip(
     const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
       READ_WHY
     if (await push(deps, [], `ringmaster-next: update stuck`, body)) {
-      after = { ...after, held: { ...after.held, pushed: true } }
+      after = { ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } }
     }
   }
   if (after !== state) await deps.writeState(after)
@@ -406,7 +461,14 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
   let state: UpdateState | null = null
   try {
     state = await deps.readState()
-    const action = decide(await gather(deps, state))
+    let action = decide(await gather(deps, state))
+    if (action.act === UpdateAct.Switch) {
+      await switchToMain(deps)
+      action = decide(await gather(deps, state))
+      if (action.act === UpdateAct.Switch) {
+        throw new Error(`git checkout left the checkout off main`)
+      }
+    }
     if (action.act === UpdateAct.Skip) {
       await recordSkip(deps, state, action.reason, action.why)
       return { success: true, output: `deployed nothing: ${action.why}` }

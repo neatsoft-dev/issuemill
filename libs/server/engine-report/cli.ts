@@ -31,6 +31,11 @@ export interface ReportCliDeps {
   obstacles(): Promise<Obstacle[] | null>
   /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
   memory?(): Promise<MemoryState | null>
+  /**
+   * Since when and why the engine update deploys nothing (`stoppedDeploys`), or `null`; left
+   * out, or when it fails, the report says nothing of it.
+   */
+  deploys?(): Promise<Digest[`deploys`]>
   /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
   worktrees?(): Promise<string[]>
   /**
@@ -121,7 +126,15 @@ export async function main(
     // The group sections are extra to the old engine's report: one that fails leaves them out.
     const groups = await Promise.resolve().then(() => deps.groups?.(since, now, read.done))
       .catch(() => undefined)
-    facts = { ...read, obstacles, memory, worktrees, ...groups ? { groups } : {} }
+    const deploys = await Promise.resolve().then(() => deps.deploys?.()).catch(() => undefined)
+    facts = {
+      ...read,
+      obstacles,
+      memory,
+      worktrees,
+      ...groups ? { groups } : {},
+      ...deploys ? { deploys } : {},
+    }
     text = digestText(facts)
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
