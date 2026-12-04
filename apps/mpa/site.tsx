@@ -3,7 +3,6 @@ import { Head } from "@spy4x/preact-server"
 import type { PublicContactLink } from "@domain/contact-links"
 import type { Language } from "@domain/identity"
 import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
-import { IconGitHub } from "@spy4x/preact-icons"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { FormatContext } from "@spy4x/preact-ui/format"
@@ -12,7 +11,6 @@ import { LanguagePicker } from "@spy4x/preact-ui/language-picker"
 import { OnThisPage, type OnThisPageLink } from "@spy4x/preact-ui/on-this-page"
 import { SEOHead } from "@spy4x/preact-system/seo-head"
 import { SiteFooter, type SiteFooterGroup } from "@spy4x/preact-system/site-footer"
-import { isCurrentLink, SiteHeader } from "@spy4x/preact-system/site-header"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { breadcrumbListJsonLd } from "@spy4x/platform/universal/seo"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
@@ -35,7 +33,7 @@ import {
   SITE_LANGUAGES,
 } from "./languages.ts"
 import { useSite } from "./use-site.tsx"
-import LanguageMenu from "./islands/language-menu.tsx"
+import SiteHeaderBar from "./islands/site-header.tsx"
 import type { State } from "./utils.ts"
 
 export { AUTHOR_URL, REPOSITORY_URL, SITE_ICON, SITE_NAME }
@@ -265,85 +263,23 @@ export function SiteFrame(
       >
         {t.t(`SiteFrame.skip`)}
       </a>
-      <SiteHeader
-        class="lg:sticky lg:top-0 lg:z-20"
-        brand={
-          <a
-            href={href(`/`)}
-            class="flex items-center rounded-control max-sm:min-h-11"
-            data-e2e="site-brand"
-          >
-            <BrandMark Icon={SITE_ICON} name={SITE_NAME} />
-          </a>
-        }
-        // No `links`: with them the header draws a phone menu whose button is below 44 px. The
-        // header's controls fit a 390 px phone instead, each at least 44 px tall there; the text
-        // links wait for `lg`, since the footer links them all too.
-        actions={
-          <div class="flex items-center gap-1 sm:gap-3">
-            <nav
-              aria-label={t.t(`SiteNav.label`)}
-              class="flex items-center gap-1 max-lg:hidden sm:gap-3"
-            >
-              {[
-                {
-                  label: t.t(`SiteNav.howItWorks`),
-                  href: href(`/how-it-works`),
-                  e2e: `site-how-it-works`,
-                },
-                { label: t.t(`SiteNav.pricing`), href: href(`/pricing`), e2e: `site-pricing` },
-                {
-                  label: t.t(`SiteNav.developers`),
-                  href: href(`/developers`),
-                  e2e: `site-developers`,
-                },
-                ...(blog
-                  ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH), e2e: `site-blog` }]
-                  : []),
-              ].map((link) => (
-                <Button
-                  key={link.href}
-                  href={link.href}
-                  variant="ghost"
-                  aria-current={isCurrentLink(link.href, href(path)) ? `page` : undefined}
-                  // The current page's link keeps the hover fill, so sighted visitors see it too.
-                  class="aria-[current=page]:bg-hover"
-                  data-e2e={link.e2e}
-                >
-                  {link.label}
-                </Button>
-              ))}
-            </nav>
-            <div data-e2e="site-header-languages">
-              <LanguageMenu
-                current={language}
-                hrefs={Object.fromEntries(SITE_LANGUAGES.map((tag) => [tag, languageHref(tag)]))}
-                label={t.t(`LanguagePicker.label`)}
-              />
-            </div>
-            {stage.source && (
-              <Button
-                href={stage.source}
-                variant="icon"
-                size="none"
-                aria-label={t.t(`SiteNav.github`)}
-                title={t.t(`SiteNav.github`)}
-                class="size-11 sm:size-9"
-                data-e2e="site-github"
-              >
-                <IconGitHub class="size-5" aria-hidden="true" />
-              </Button>
-            )}
-            <Button
-              href={href(CONTACT_PATH)}
-              aria-current={isCurrentLink(href(CONTACT_PATH), href(path)) ? `page` : undefined}
-              class="max-sm:min-h-11"
-              data-e2e="site-contact"
-            >
-              {t.t(`SiteNav.contact`)}
-            </Button>
-          </div>
-        }
+      <SiteHeaderBar
+        home={href(`/`)}
+        links={[
+          { label: t.t(`SiteNav.howItWorks`), href: href(`/how-it-works`) },
+          { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
+          { label: t.t(`SiteNav.developers`), href: href(`/developers`) },
+          ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
+        ]}
+        currentPath={href(path)}
+        languages={{
+          current: language,
+          hrefs: Object.fromEntries(SITE_LANGUAGES.map((tag) => [tag, languageHref(tag)])),
+          label: t.t(`LanguagePicker.label`),
+        }}
+        source={stage.source ? { href: stage.source, label: t.t(`SiteNav.github`) } : undefined}
+        contact={{ href: href(CONTACT_PATH), label: t.t(`SiteNav.contact`) }}
+        labels={{ nav: t.t(`SiteNav.label`), menu: t.t(`SiteHeader.menu`) }}
       />
       <main id="main" tabIndex={-1} class="outline-none">
         <FormatContext.Provider value={siteFormat(language)}>{children}</FormatContext.Provider>

@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
 
 // The public website is plain links: a visitor needs no script to get through it.
 test.use({ javaScriptEnabled: false })
@@ -63,7 +64,7 @@ test.describe("with JavaScript", () => {
 
   test("at 1440 px a press on Watch how it works plays the video, its top edge below the sticky header", async ({ page }) => {
     await page.goto("/")
-    // The header's language menu is an island too: its button says whether it is open once awake.
+    // The header is an island too: its language menu's button says whether it is open once awake.
     await expect(page.locator("[data-e2e=language-menu]").first()).toHaveAttribute(
       "aria-expanded",
       "false",
@@ -123,31 +124,171 @@ test("on a 390 px phone Write to me is in the first screen, before any scrolling
   await expect(page.locator("[data-e2e=home-contact]")).toBeInViewport()
 })
 
-test("on a 390 px phone the header has no menu and every control in it is at least 44 px", async ({ page }) => {
+for (const path of ["/", "/ar"]) {
+  for (const width of [390, 360]) {
+    test(`on a ${width} px phone ${path} shows the header's menu button, and every control in the header is at least 44 px and inside the screen`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto(path)
+
+      const header = page.getByRole("banner")
+      await expect(header.locator("[data-e2e=site-header-menu-button]")).toBeVisible()
+      await expect(header.locator("[data-e2e=site-contact]")).toBeVisible()
+      const targets = await header.locator("a, button, summary").filter({ visible: true })
+        .evaluateAll((elements) =>
+          elements.map((element) => {
+            const box = element.getBoundingClientRect()
+            const name = element.textContent?.trim() || element.getAttribute("aria-label")
+            return {
+              name,
+              width: Math.round(box.width),
+              height: Math.round(box.height),
+              left: box.left,
+              right: box.right,
+            }
+          })
+        )
+      expect(targets.length).toBeGreaterThanOrEqual(3)
+      for (const target of targets) {
+        expect(target.width, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
+        expect(target.height, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
+        expect(target.left, JSON.stringify(target)).toBeGreaterThanOrEqual(0)
+        expect(target.right, JSON.stringify(target)).toBeLessThanOrEqual(width)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+    })
+  }
+}
+
+test("a phone visitor without JavaScript opens the header's menu, finds How it works, Pricing and Developers, and follows Pricing", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
+  const panel = page.locator("[data-e2e=site-header-panel]")
+  await expect(panel).toBeHidden()
 
-  const header = page.getByRole("banner")
-  await expect(header.locator("[data-e2e=site-header-menu-button]")).toHaveCount(0)
-  await expect(header.locator("[data-e2e=site-contact]")).toBeVisible()
-  const targets = await header.locator("a, button, summary").filter({ visible: true }).evaluateAll(
-    (elements) =>
-      elements.map((element) => {
-        const box = element.getBoundingClientRect()
-        const name = element.textContent?.trim() || element.getAttribute("aria-label")
-        return {
-          name,
-          width: Math.round(box.width),
-          height: Math.round(box.height),
-          right: box.right,
-        }
-      }),
-  )
-  expect(targets.length).toBeGreaterThanOrEqual(2)
-  for (const target of targets) {
-    expect(target.width, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
-    expect(target.height, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
-    expect(target.right, JSON.stringify(target)).toBeLessThanOrEqual(390)
+  await page.locator("[data-e2e=site-header-menu-button]").click()
+
+  const menu = panel.getByRole("navigation", { name: "Main navigation" })
+  // The blog's link follows them once a post is live.
+  await expect(menu.getByRole("link")).toContainText(["How it works", "Pricing", "Developers"])
+  for (const link of await menu.getByRole("link").all()) {
+    const box = (await link.boundingBox())!
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+  }
+  await menu.getByRole("link", { name: "Pricing" }).click()
+  await expect(page).toHaveURL("/pricing")
+})
+
+test("on a 390 px phone the header stays at the top of the screen after scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/how-it-works")
+
+  await page.mouse.wheel(0, 1500)
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000)
+  const header = (await page.getByRole("banner").boundingBox())!
+  expect(header.y).toBe(0)
+  await expect(page.locator("[data-e2e=site-header-menu-button]")).toBeInViewport()
+})
+
+test("on a 390 px phone Shift+Tab up the pricing page never leaves focus hidden under the sticky header", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/pricing")
+  await page.getByRole("contentinfo").getByRole("link").first().focus()
+
+  const header = (await page.getByRole("banner").boundingBox())!
+  for (let step = 0; step < 25; step++) {
+    await page.keyboard.press("Shift+Tab")
+    const focused = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement
+      const box = element.getBoundingClientRect()
+      return { inMain: !!element.closest("main"), top: box.top, text: element.textContent?.trim() }
+    })
+    if (focused.inMain) {
+      expect(focused.top, JSON.stringify(focused)).toBeGreaterThanOrEqual(header.height - 1)
+    }
+  }
+})
+
+test("on a 360 px phone Write to me stays on one line", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.goto("/")
+
+  const contact = (await page.locator("[data-e2e=site-contact]").boundingBox())!
+  expect(contact.height).toBeLessThanOrEqual(44)
+})
+
+test("on a 390 px phone a keyboard user sees the focus ring on a footer link and a language link", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+  const footer = page.getByRole("contentinfo")
+
+  for (
+    const link of [
+      footer.getByRole("link", { name: "Pricing" }),
+      footer.locator("[data-e2e=site-languages] a").first(),
+    ]
+  ) {
+    // Tab away and back, so the browser shows focus as a keyboard user's.
+    await link.focus()
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Shift+Tab")
+    await expect(link).toBeFocused()
+    const ring = await link.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { outline: style.outlineStyle, width: style.outlineWidth, shadow: style.boxShadow }
+    })
+    const outlined = ring.outline !== "none" && parseFloat(ring.width) >= 2
+    expect(outlined || ring.shadow !== "none", JSON.stringify(ring)).toBe(true)
+  }
+})
+
+test.describe("the phone menu with JavaScript", () => {
+  test.use({ javaScriptEnabled: true })
+
+  /** Opens `path` at 390 px and waits until the header's island has woken. */
+  async function openWoken(page: Page, path: string): Promise<void> {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(path)
+    // The language menu wakes with the header: its button then says whether it is open.
+    await expect(page.locator("[data-e2e=site-header-languages] [data-e2e=language-menu]"))
+      .toHaveAttribute("aria-expanded", "false")
+  }
+
+  test("a keyboard user opens the phone menu, closes it with Escape and is back on its button", async ({ page }) => {
+    await openWoken(page, "/")
+    const button = page.locator("[data-e2e=site-header-menu-button]")
+    const panel = page.locator("[data-e2e=site-header-panel]")
+
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await expect(panel).toBeVisible()
+    await expect(button).toHaveAttribute("aria-expanded", "true")
+    await page.keyboard.press("Tab")
+    await expect(panel.getByRole("link", { name: "How it works" })).toBeFocused()
+    await page.keyboard.press("Escape")
+
+    await expect(panel).toBeHidden()
+    await expect(button).toBeFocused()
+    await expect(button).toHaveAttribute("aria-expanded", "false")
+  })
+
+  for (const path of ["/", "/ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      test(`the open phone menu on ${path} has no accessibility violations in the ${colorScheme} theme`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme })
+        await openWoken(page, path)
+        if (colorScheme === "dark") await expect(page.locator("html")).toHaveClass(/\bdark\b/)
+        else await expect(page.locator("html")).not.toHaveClass(/\bdark\b/)
+        await page.locator("[data-e2e=site-header-menu-button]").click()
+        await expect(page.locator("[data-e2e=site-header-panel]")).toBeVisible()
+
+        const { violations } = await new AxeBuilder({ page }).include("header").analyze()
+        expect(violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(" ")}`)))
+          .toEqual([])
+      })
+    }
   }
 })
 

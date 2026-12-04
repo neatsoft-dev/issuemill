@@ -577,19 +577,23 @@ describe("the public website", () => {
     expect(body.slice(body.indexOf("</main>")).match(/<footer\b/g)).toHaveLength(1)
   })
 
-  it("draws no phone menu, no sign-in and, while the source is closed, no source link in the header, with how it works, pricing, developers and blog as text links hidden below lg and the contact page as its button", async () => {
+  it("draws a sticky header with how it works, pricing, developers and blog both in the row and in the phone menu, no sign-in, no source link while the source is closed, and the contact page as its button", async () => {
     for (const app of [handler, withBlog]) {
       const { html } = await page("/", app)
       const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
       const contact = header.match(/<a\b[^>]*data-e2e="site-contact"[^>]*>/)?.[0]
+      const panel = header.slice(header.indexOf(`data-e2e="site-header-panel"`))
 
-      expect(header).not.toContain("site-header-menu-button")
-      expect(header).not.toContain("site-header-panel")
+      expect(header).toMatch(/^<header class="[^"]*(?<!:)sticky top-0 z-20/)
+      expect(header).toContain(`data-e2e="site-header-menu-button"`)
+      expect(header).toContain(`aria-label="Menu"`)
       expect(header).not.toContain(`data-e2e="site-github"`)
       expect(header).not.toContain(`data-e2e="site-sign-in"`)
       expect(header).not.toMatch(/href="[^"]*sign-in/)
       expect(hrefOf(contact)).toBe("/contact")
       expect(contact).toContain("max-sm:min-h-11")
+      // Two named <nav>s: the row from lg up, and the phone menu's copy below it.
+      expect(header.match(/<nav aria-label="Main navigation"/g)).toHaveLength(2)
       for (
         const [name, path] of [
           ["How it works", "/how-it-works"],
@@ -597,16 +601,22 @@ describe("the public website", () => {
           ["Developers", "/developers"],
         ]
       ) {
-        expect(linkNamed(header, name)).toContain("aria-[current=page]:bg-hover")
         expect(hrefOf(linkNamed(header, name))).toBe(path)
+        expect(hrefOf(linkNamed(panel, name))).toBe(path)
       }
-      // The text links sit in one named <nav>, which is hidden below lg.
-      expect(header).toMatch(/<nav aria-label="Main navigation" class="[^"]*max-lg:hidden/)
-      const blog = linkNamed(header, "Blog")
-      if (app === withBlog) {
-        expect(hrefOf(blog)).toBe("/blog")
-      } else expect(blog).toBeUndefined()
+      for (const nav of [header, panel]) {
+        const blog = linkNamed(nav, "Blog")
+        if (app === withBlog) expect(hrefOf(blog)).toBe("/blog")
+        else expect(blog).toBeUndefined()
+      }
     }
+  })
+
+  it("names the phone menu's button in the page's language", async () => {
+    const { html } = await page("/de")
+    const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
+
+    expect(header).toContain(`aria-label="Menü"`)
   })
 
   it("marks the header link of the page you are on as current, and only that one", async () => {

@@ -20,6 +20,13 @@
   position: relative;
 }
 
+/* The header is sticky at every width (about 80 px tall on a phone). Without this padding the
+   browser scrolls a control that Tab or Shift+Tab reaches, or an anchor's target, to the very top,
+   under the header, where its focus ring cannot be seen. */
+html {
+  scroll-padding-top: 6rem;
+}
+
 /* A figure's result line pinned to the bottom of the screen (QueueOrder) would hide the control
    that Tab just moved to, since the browser scrolls it only to the bottom edge. Reserving the
    line's height keeps the focused control above it. */
