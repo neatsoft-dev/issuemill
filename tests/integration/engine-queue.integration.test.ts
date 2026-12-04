@@ -1528,6 +1528,50 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
   })
 })
 
+Deno.test(`a waiting item whose own issue closed is dropped, so it holds no tooling work`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 5)
+    await planned(sql)
+    const tooling = issue(2, [`p1-tooling`])
+    const fake = github(issue(1, [], `Now`), tooling)
+    fake.milestones.set(SHOP, [{
+      number: 1,
+      title: `Now`,
+      due_on: null,
+      open_issues: 1,
+      closed_issues: 0,
+    }])
+    fake.blockedBy.set(`${SHOP}#1`, [
+      { number: 4, state: `open`, repository_url: `https://api.github.com/repos/acme/seed` },
+    ])
+    fake.views.set(`acme/seed#4`, fake.view(issue(4, [`manual`]), `acme/seed`))
+    await tick(deps(sql, fake))
+    await sql`DELETE FROM tick_decisions`
+    await tick(deps(sql, fake))
+    const perIssue = async () =>
+      (await decisions(sql)).filter((d) => d.issue).map((d) => [d.kind, d.issue, d.reason])
+    expect(await perIssue()).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `tooling waits while acme/shop#1 is open`],
+    ])
+    // The milestone issue closes while what it waited on stays open.
+    fake.issues.set(SHOP, [tooling])
+    fake.views.set(`${SHOP}#1`, { ...fake.view(issue(1, [], `Now`), SHOP), state: `CLOSED` })
+    await sql`DELETE FROM tick_decisions`
+    const closed = await tick(deps(sql, fake))
+    expect(closed?.lines).toContain(`dropped ${SHOP}#1: its issue is closed`)
+    expect((await items(sql))[0]).toMatchObject({
+      issue: `${SHOP}#1`,
+      status: QueueStatus.Dropped,
+      reason: `closed`,
+      waits_on: [],
+    })
+    expect((await perIssue()).map(([kind, ref]) => [kind, ref])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#2`],
+    ])
+  })
+})
+
 Deno.test(`a waiting item is queued again when what it waits on closes or its issue changes, and the blocker state is recorded`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)

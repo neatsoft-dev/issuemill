@@ -225,7 +225,12 @@ The rest runs in one transaction; another tick running at the same time makes th
    GraphQL call (at most 100, the blockers first by the lowest ranks; the rest count as open until
    a later tick) and records it in `issue_links`, for each recorded link to that issue of either
    kind and for each waiting item's own, so the report and the run page read it with no GitHub
-   call of their own. Then each waiting item whose issue changed on
+   call of their own. Then each waiting item whose own issue is closed is dropped as `closed`, with
+   what it waited on and its handoff: its repository's open issues were just read (fewer than
+   1,000, so the list is whole) and do not hold it, and no parked run stored merges for it. Without
+   this a closed milestone issue that waited on an open one stayed `waiting` and held its project's
+   tooling work (reason `tooling waits while <issue> is open`). Then each waiting item whose issue
+   changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
    queued again. A blocker GitHub cannot find counts as open. When the call fails, the pass logs

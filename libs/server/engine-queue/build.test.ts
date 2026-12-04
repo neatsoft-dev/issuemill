@@ -4,6 +4,7 @@ import { expect } from "@std/expect"
 import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
+  dropClosedWaiting,
   queueBlockers,
   refreshBlockers,
   replan,
@@ -13,7 +14,7 @@ import {
   syncExclusive,
   waitOnBlockers,
 } from "./build.ts"
-import { ghCli } from "./github.ts"
+import { ghCli, ISSUES_MAX } from "./github.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { item } from "./testing/inputs.ts"
@@ -550,4 +551,51 @@ Deno.test(`a focus item replan puts in waiting gets its blocker in another repos
     rank: 0,
     status: QueueStatus.Queued,
   })
+})
+
+Deno.test(`a waiting item whose own issue is closed is dropped, with its waits and handoff`, () => {
+  const waiting = (ref: string, rank: number, over: Partial<QueueItem> = {}) =>
+    item(ref, {
+      status: QueueStatus.Waiting,
+      reason: `blocked by acme/seed#9`,
+      waitsOn: [`acme/seed#9`],
+      handoff: `half done`,
+      rank,
+      ...over,
+    })
+  const rows = rowsOf(
+    waiting(`acme/seed#1`, 4),
+    // Closed: the list of its repository's open issues does not hold it.
+    waiting(`acme/seed#2`, 3),
+    waiting(`acme/SEED#3`, 2),
+    // Kept: its repository was not read, a parked run stored merges, or it is not waiting.
+    waiting(`acme/oko#4`, 1),
+    waiting(`acme/seed#5`, 5, { merges: [{ pr: `acme/seed#50` }] } as Partial<QueueItem>),
+    item(`acme/seed#6`),
+  )
+  const lists = [{ repo: `acme/seed`, issues: [issue(1), issue(9)] }]
+  expect(dropClosedWaiting(rows, lists)).toEqual([
+    `dropped acme/SEED#3: its issue is closed`,
+    `dropped acme/seed#2: its issue is closed`,
+  ])
+  for (const ref of [`acme/seed#2`, `acme/SEED#3`]) {
+    expect(rows.items.get(ref)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `closed`,
+      waitsOn: [],
+      handoff: null,
+    })
+  }
+  expect([...rows.changed].sort()).toEqual([`acme/SEED#3`, `acme/seed#2`])
+  for (const ref of [`acme/seed#1`, `acme/oko#4`, `acme/seed#5`]) {
+    expect(rows.items.get(ref)).toMatchObject({ status: QueueStatus.Waiting, handoff: `half done` })
+  }
+  expect(rows.items.get(`acme/seed#6`)!.status).toBe(QueueStatus.Queued)
+})
+
+Deno.test(`a list of open issues that may be cut drops no waiting item`, () => {
+  const rows = rowsOf(item(`acme/seed#${ISSUES_MAX + 5}`, { status: QueueStatus.Waiting }))
+  const full = Array.from({ length: ISSUES_MAX }, (_, i) => issue(i + 1))
+  expect(dropClosedWaiting(rows, [{ repo: `acme/seed`, issues: full }])).toEqual([])
+  expect(rows.items.get(`acme/seed#${ISSUES_MAX + 5}`)!.status).toBe(QueueStatus.Waiting)
 })

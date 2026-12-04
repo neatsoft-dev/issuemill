@@ -529,9 +529,12 @@ export interface IssueClosure {
 /** The `--jq` filter that prints an issue's state and the reason it closed, on one line. */
 export const CLOSURE_JQ = `.state+" "+(.state_reason//"")`
 
+/** The most open issues {@link GitHub.listIssues} reads: a list this long may be cut short. */
+export const ISSUES_MAX = 1000
+
 /** The issue reads the queue and the tick need. */
 export interface GitHub {
-  /** A repository's open issues, at most 1000. */
+  /** A repository's open issues, at most {@link ISSUES_MAX}. */
   listIssues(repo: string): Promise<Issue[]>
   /** A repository's open milestones, at most 100. */
   listMilestones(repo: string): Promise<Milestone[]>
@@ -732,7 +735,18 @@ export function ghCli(exec: Exec): GitHub {
   return {
     listIssues: (repo) =>
       gh(
-        [`issue`, `list`, `-R`, repo, `--state`, `open`, `--limit`, `1000`, `--json`, ISSUE_FIELDS],
+        [
+          `issue`,
+          `list`,
+          `-R`,
+          repo,
+          `--state`,
+          `open`,
+          `--limit`,
+          String(ISSUES_MAX),
+          `--json`,
+          ISSUE_FIELDS,
+        ],
         Issue.array(),
       ),
     listMilestones: (repo) =>
