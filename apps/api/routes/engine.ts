@@ -26,7 +26,7 @@ import {
   SpendQuery,
   spendRange,
 } from "@domain/engine"
-import { canOpenAdmin, type UserRole } from "@domain/identity"
+import { canOpenAdmin, type Language, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
 import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
@@ -122,9 +122,10 @@ export interface EngineRouteDependencies {
   projects(now: Date, viewer: EngineViewer, group: string | null): Promise<EngineProjectList | null>
   /**
    * Reads one page of the Runs page's list: the runs `request` keeps, after its position, with the
-   * menus' counts and choices. `format` writes the title line the search matches.
+   * menus' counts and choices. `format` writes the title line the search matches, and the search
+   * matches the words of `language` besides the English ones.
    */
-  runs(request: RunPageRequest, format: FormatSettings): Promise<RunListPage>
+  runs(request: RunPageRequest, format: FormatSettings, language: Language): Promise<RunListPage>
   /** Signs and verifies the Runs list's cursors. */
   runCursor: RunListCursor
   /** Reads the Spend page as of `now`, its range sections over `range` (`null`: this month). */
@@ -250,6 +251,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const { nextKey, ...page } = await dependencies.runs(
         { ...runPageRequest(query), after },
         { timeZone: query.tz, locale: query.locale, hourCycle: query.hour },
+        query.lang ?? `en`,
       )
       const next = nextKey === null ? null : await dependencies.runCursor.encode(userId, nextKey)
       return c.json({ ...page, next } satisfies EngineRunList)

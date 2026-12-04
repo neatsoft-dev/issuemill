@@ -25,10 +25,14 @@ import { READ_KEYS } from "./read-keys.ts"
 /** The API path of the Runs page's list. */
 export const ENGINE_RUNS_PATH = `/api/engine/runs`
 
-/** What the list shows: the page's filters, and the reader's format the search's titles use. */
+/**
+ * What the list shows: the page's filters, the reader's format the search's titles use, and the
+ * interface language the page shows, whose words the search matches besides the English ones.
+ */
 export interface RunsQuery {
   filters: RunFilters
   format: { locale: string; timeZone: string; hourCycle?: HourCycle }
+  language: string
 }
 
 /** One read of the list: the query, how many runs, and the cursor it starts after. */
@@ -63,6 +67,7 @@ export function runsReadPath(ask: RunsAsk, now: number): string {
   params.set(`tz`, format.timeZone)
   params.set(`locale`, format.locale)
   if (format.hourCycle) params.set(`hour`, format.hourCycle)
+  params.set(`lang`, ask.query.language)
   params.set(`limit`, String(ask.limit))
   if (ask.cursor !== null) params.set(`cursor`, ask.cursor)
   return `${ENGINE_RUNS_PATH}?${params}`
@@ -109,7 +114,11 @@ export function createEngineRunsStore(
   // When the device's copy shown was taken (ISO); `null` while the runs shown are fresh, or none.
   const readAt = signal<string | null>(null)
   const more = signal<RunsMore>(`idle`)
-  let query: RunsQuery = { filters: NO_FILTERS, format: { locale: `en-GB`, timeZone: `UTC` } }
+  let query: RunsQuery = {
+    filters: NO_FILTERS,
+    format: { locale: `en-GB`, timeZone: `UTC` },
+    language: `en`,
+  }
   let opened = 0
   let reads = 0
   let reading = false

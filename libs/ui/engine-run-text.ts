@@ -6,8 +6,8 @@
  * @module
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { issueUrl, prLink, type RunMode, type RunStop } from "@domain/engine"
-import { issueNumber, runName, runStatus } from "./engine-overview-text.ts"
+import { issueUrl, prLink, type RunStop } from "@domain/engine"
+import { issueNumber, runStatus } from "./engine-overview-text.ts"
 
 /**
  * What the status means, the spec's one line under the badge; an unknown status has none. A done
@@ -40,21 +40,9 @@ export function runPrHref(
 export const runIssueHref = (run: { issue: string | null }): string | null =>
   run.issue ? issueUrl(run.issue) : null
 
-// The Runs page lists the domain's English title line, which the server's search matches: in
-// English only until spy4x/ringmaster#600.
-export { runHeading } from "@domain/engine"
-
-/**
- * The page's `h1`: "#132 Its title", or "Run on #132" without a title, or for a run with no issue
- * "Lead run, <when>" in the person's language.
- */
-export function runTitle(
-  run: { issue: string | null; title: string | null; mode: RunMode },
-  when: string,
-  t: Translator<string>,
-): string {
-  return run.issue && run.title ? `${issueNumber(run.issue)} ${run.title}` : runName(run, when, t)
-}
+// The page's `h1` and the Runs page's rows share the domain's title line, which the server's
+// search matches in the reader's language.
+export { runTitle } from "@domain/engine"
 
 /**
  * The `i18n/app` key of each of the old engine's own events; a note is the run's words and reads

@@ -29,7 +29,6 @@ import appAr from "@i18n/app/ar.ts"
 import {
   endedLine,
   eventTitle,
-  runHeading,
   runTitle,
   statusLine,
   stopAsked,
@@ -502,8 +501,8 @@ describe(`run page text`, () => {
   })
 
   it(`falls back to the run's name when its issue has no title`, () => {
-    expect(runHeading({ issue: `spy4x/seed#2`, title: null, mode: 2 }, `x`)).toBe(`Run on #2`)
-    expect(runHeading({ issue: null, title: null, mode: 4 }, `x`)).toBe(`Planning run, x`)
+    expect(runTitle({ issue: `spy4x/seed#2`, title: null, mode: 2 }, `x`, EN)).toBe(`Run on #2`)
+    expect(runTitle({ issue: null, title: null, mode: 4 }, `x`, EN)).toBe(`Planning run, x`)
   })
 })
 

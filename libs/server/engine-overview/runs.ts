@@ -4,7 +4,6 @@ import {
   type EngineRun,
   MAX_NOW_NOTE,
   nowNote,
-  runHeading,
   type RunListPage,
   runListPage,
   type RunListRow,
@@ -12,8 +11,11 @@ import {
   type RunningRun,
   type RunPageRequest,
   RUNS_SHOWN,
+  runTitle,
 } from "@domain/engine"
+import type { Language } from "@domain/identity"
 import { codeProject } from "@server/engine-settings/install.ts"
+import { translatorFor } from "@server/telegram/words.ts"
 import { createFormatters, type FormatSettings } from "@spy4x/time/format"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { isoTime } from "./days.ts"
@@ -200,15 +202,36 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
  *
  * @param format The reader's region format, time zone and clock, for the "Lead run, 12 Nov 14:32"
  * title line the search matches; what is missing is `en-GB`, UTC and the region's clock.
+ * @param language The page's interface language: the search matches its title line, status and
+ * kind words besides the English ones.
  */
 export async function readRunPage(
   sql: postgres.Sql,
   request: RunPageRequest,
   format: FormatSettings,
+  language: Language = `en`,
 ): Promise<RunListPage> {
+  return runPage(await readRunList(sql), request, format, language)
+}
+
+/** {@link readRunPage} over runs already read. */
+export function runPage(
+  runs: readonly RunListRow[],
+  request: RunPageRequest,
+  format: FormatSettings,
+  language: Language = `en`,
+): RunListPage {
   const formatters = createFormatters(format, { device: { locale: `en-GB`, timeZone: `UTC` } })
   const when = (at: string) => `${formatters.dayMonth(at)} ${formatters.time(at)}`
-  return runListPage(await readRunList(sql), request, (run) => runHeading(run, when(run.startedAt)))
+  const t = translatorFor(language)
+  const english = translatorFor(`en`)
+  // The English title line is searched too, so an English phrase finds the run in every language.
+  const title = (run: RunListRow) => {
+    const at = when(run.startedAt)
+    const own = runTitle(run, at, t)
+    return language === `en` ? own : `${own} ${runTitle(run, at, english)}`
+  }
+  return runListPage(runs, request, title, t)
 }
 
 /**

@@ -15,10 +15,11 @@ import {
   NO_FILTERS,
   periodStart,
   type RunFilters,
-  runHeading,
   runListPage,
   type RunListRow,
+  runTitle,
 } from "@domain/engine"
+import { useAppText } from "./i18n.ts"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
@@ -110,12 +111,18 @@ function Harness(
   const [limit, setLimit] = useState(pageSize)
   const when = (at: string) => `${formats.dayMonth(at)} ${formats.time(at)}`
   const now = Date.parse(NOW)
-  const { runs, nextKey, ...rest } = runListPage(all, {
-    filters,
-    since: periodStart(filters.period, now, new Date(now).setUTCHours(0, 0, 0, 0)),
-    limit,
-    after: null,
-  }, (one) => runHeading(one, when(one.startedAt)))
+  const t = useAppText()
+  const { runs, nextKey, ...rest } = runListPage(
+    all,
+    {
+      filters,
+      since: periodStart(filters.period, now, new Date(now).setUTCHours(0, 0, 0, 0)),
+      limit,
+      after: null,
+    },
+    (one) => runTitle(one, when(one.startedAt), t),
+    t,
+  )
   return (
     <RunsScreen
       runs={runs}
@@ -358,6 +365,15 @@ describe(`Runs' search and filters`, () => {
     const kinds = await options(`filter-kind`)
     expect(kinds.some((item) => item?.includes(ARABIC.t(`RunName.lead`)))).toBe(true)
     expect(kinds.some((item) => item?.includes(`Lead run`))).toBe(false)
+  })
+
+  it(`names a run with no issue in Arabic and finds it by the Arabic status word`, async () => {
+    await mount({}, ARABIC)
+    expect(titles()[3]).toContain(ARABIC.t(`RunName.lead`))
+    expect(titles()[3]).not.toContain(`Lead run`)
+    await type(ARABIC.t(`RunStatus.timeout`))
+    expect(titles()).toHaveLength(1)
+    expect(titles()[0]).toContain(ARABIC.t(`RunName.lead`))
   })
 
   it(`says no run matches and clears every filter with one button`, async () => {

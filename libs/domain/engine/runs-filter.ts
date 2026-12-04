@@ -6,11 +6,13 @@
  * @module
  */
 import { type } from "arktype"
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import { searchEntries, type SearchEntry } from "@spy4x/platform/universal/text"
+import { LANGUAGES } from "../identity/preferences.ts"
 import type { EngineRunList, RunListRow } from "./overview.ts"
 import { projectLabel } from "./project.ts"
 import { RunMode } from "./run-mode.ts"
-import { MODE_NAMES, RUN_STATUSES, runStatusWords } from "./run-words.ts"
+import { MODE_NAMES, modeName, RUN_STATUSES, runStatusText, runStatusWords } from "./run-words.ts"
 
 /** How far back the page looks. */
 export type RunPeriod = `today` | `7d` | `30d` | `all`
@@ -68,12 +70,13 @@ export interface RunEntry extends SearchEntry {
 /**
  * A run's search entry. The label is its title line and project; the aliases are its issue as
  * `#104`, `104`, `shop#104` and `<owner>/shop#104`, its status as stored and as shown ("timeout",
- * "Out of time"), and its kind.
+ * "Out of time"), and its kind; with `t`, also its status and its kind's name in `t`'s language.
  *
  * @param run The run.
  * @param title The run's title line ("#104 Its title", or "Lead run, 12 Nov 14:32").
+ * @param t The reader's language, whose words find the run besides the English ones.
  */
-export function runEntry(run: RunListRow, title: string): RunEntry {
+export function runEntry(run: RunListRow, title: string, t?: Translator<string>): RunEntry {
   const number = run.issue?.split(`#`)[1]
   const kind = KINDS.find((candidate) => candidate.mode === run.mode)
   return {
@@ -84,6 +87,7 @@ export function runEntry(run: RunListRow, title: string): RunEntry {
       run.status,
       runStatusWords(run.status),
       ...(kind ? [kind.value, kindLabel(kind), ...kind.aliases] : []),
+      ...(t ? [runStatusText(run.status, t), ...(kind ? [modeName(kind.mode, t)] : [])] : []),
     ],
   }
 }
@@ -245,7 +249,9 @@ function isLocale(tag: string): boolean {
  * The query of `GET /api/engine/runs`, as the address carries it: each a string. `status` is a
  * comma-separated list; `since` an ISO time (the SPA works it out from the period, so "today" is the
  * reader's own midnight); `tz`, `locale` and `hour` the reader's time zone, region format and clock,
- * used only to write the "Lead run, 12 Nov 14:32" title line the search matches; `limit` a whole
+ * used only to write the "Lead run, 12 Nov 14:32" title line the search matches; `lang` the
+ * interface language the page shows, one of `LANGUAGES`, whose title line, status and kind words
+ * the search matches besides the English ones (absent: English only); `limit` a whole
  * number from 1, cut to {@link RUN_PAGE_MAX}. A status, project or kind no run has is no error: it
  * finds nothing, as the page did before. Any other key is ignored.
  */
@@ -258,6 +264,7 @@ export const RunListQuery = type({
   "tz?": type(`0 < string <= 64`).narrow(isTimeZone),
   "locale?": type(`0 < string <= 64`).narrow(isLocale),
   "hour?": `'h12' | 'h23'`,
+  "lang?": type.enumerated(...LANGUAGES),
   "cursor?": `0 < string <= 1000`,
   "limit?": /^[1-9][0-9]{0,5}$/,
 })
@@ -302,16 +309,18 @@ export type RunListPage = Omit<EngineRunList, `next`> & { nextKey: RunKey | null
  * @param runs Every run.
  * @param request The filters, the period's start, the size and the position.
  * @param title A run's title line, as the reader sees it; called only for a search.
+ * @param t The reader's language, whose status and kind words the search matches ({@link runEntry}).
  */
 export function runListPage(
   runs: readonly RunListRow[],
   request: RunPageRequest,
   title: (run: RunListRow) => string,
+  t?: Translator<string>,
 ): RunListPage {
   const { filters, since, limit, after } = request
   const hits = filters.q.trim() === ``
     ? null
-    : searchHits(filters.q, runs.map((run) => runEntry(run, title(run))))
+    : searchHits(filters.q, runs.map((run) => runEntry(run, title(run), t)))
   const scope = { hits, since }
   const kept = filterRuns(runs, filters, scope)
   const found = after === null ? 0 : kept.findIndex((run) => compareRunKeys(after, runKey(run)) < 0)

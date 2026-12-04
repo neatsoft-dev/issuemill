@@ -163,8 +163,8 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(group === OTHER_GROUP ? null : projectList)
     },
-    runs: (request, format) => {
-      calls.push([`runs`, request, format])
+    runs: (request, format, language) => {
+      calls.push([`runs`, request, format, language])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(runListPage(list, request, (one) => one.title ?? one.name))
     },
@@ -389,12 +389,12 @@ describe(`engine routes`, () => {
     expect(limited).toHaveLength(1)
   })
 
-  it(`passes the search, the filters, the period's start and the reader's format to the read`, async () => {
+  it(`passes the search, the filters, the period's start, the reader's format and language to the read`, async () => {
     const { app, calls } = buildApp(operator)
     const since = `2026-11-11T17:00:00.000Z`
     await getRuns(
       app,
-      `?q=%23104&status=failed&project=seed&kind=plan&since=${since}&tz=Asia%2FHo_Chi_Minh&locale=ar&hour=h12&limit=20`,
+      `?q=%23104&status=failed&project=seed&kind=plan&since=${since}&tz=Asia%2FHo_Chi_Minh&locale=ar&hour=h12&lang=ar&limit=20`,
     )
 
     expect(calls).toEqual([[
@@ -406,7 +406,15 @@ describe(`engine routes`, () => {
         after: null,
       },
       { timeZone: `Asia/Ho_Chi_Minh`, locale: `ar`, hourCycle: `h12` },
+      `ar`,
     ]])
+  })
+
+  it(`reads in English when the query names no language`, async () => {
+    const { app, calls } = buildApp(operator)
+    await getRuns(app)
+
+    expect((calls[0] as unknown[])[3]).toBe(`en`)
   })
 
   it(`reads 50 runs by default and cuts a larger limit to 500`, async () => {
@@ -440,6 +448,9 @@ describe(`engine routes`, () => {
         `?tz=Mars%2FOlympus`,
         `?locale=not%20a%20tag!`,
         `?hour=h11`,
+        `?lang=xx`,
+        `?lang=%3Cb%3E`,
+        `?lang=`,
         `?limit=0`,
         `?limit=ten`,
       ]

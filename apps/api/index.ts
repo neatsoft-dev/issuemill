@@ -307,7 +307,7 @@ app.route(
       const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
       return scope && readProjectList(sql, now, scope.rows, scope.choices)
     },
-    runs: (request, format) => readRunPage(sql, request, format),
+    runs: (request, format, language) => readRunPage(sql, request, format, language),
     runCursor: runListCursor,
     run: (id, now) => readEngineRun(sql, id, now),
     spend: (now, range) => readEngineSpend(sql, now, range),

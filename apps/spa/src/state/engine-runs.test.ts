@@ -15,7 +15,7 @@ const row = (n: number) =>
   ({ id: `01a1cd00-0000-7000-8000-${String(n).padStart(12, `0`)}`, status: `done` }) as RunListRow
 const RUN = row(10)
 const FORMAT = { locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh` }
-const QUERY: RunsQuery = { filters: NO_FILTERS, format: FORMAT }
+const QUERY: RunsQuery = { filters: NO_FILTERS, format: FORMAT, language: `en` }
 
 /** A list of `runs`, with `next` when more are left. */
 const list = (runs: RunListRow[], next: string | null = null): EngineRunList => ({
@@ -244,26 +244,33 @@ describe(`engine runs store`, () => {
 describe(`runsReadPath`, () => {
   const NOW = Date.parse(`2026-11-12T10:00:00.000Z`)
   const ask = (filters = NO_FILTERS, cursor: string | null = null): RunsAsk => ({
-    query: { filters, format: { ...FORMAT, hourCycle: `h23` } },
+    query: { filters, format: { ...FORMAT, hourCycle: `h23` }, language: `en` },
     limit: 50,
     cursor,
   })
   const params = (path: string) => Object.fromEntries(new URL(path, `http://x`).searchParams)
 
-  it(`sends only the reader's format and the size for no filters`, () => {
+  it(`sends only the reader's format, the language and the size for no filters`, () => {
     expect(params(runsReadPath(ask(), NOW))).toEqual({
       tz: `Asia/Ho_Chi_Minh`,
       locale: `en-GB`,
       hour: `h23`,
+      lang: `en`,
       limit: `50`,
     })
     // A reader with no clock of their own sends none, and the server takes the region's.
-    const noClock = { ...ask(), query: { filters: NO_FILTERS, format: FORMAT } }
+    const noClock = { ...ask(), query: { filters: NO_FILTERS, format: FORMAT, language: `en` } }
     expect(params(runsReadPath(noClock, NOW))).toEqual({
       tz: `Asia/Ho_Chi_Minh`,
       locale: `en-GB`,
+      lang: `en`,
       limit: `50`,
     })
+  })
+
+  it(`sends the language the page shows, so the search matches its words`, () => {
+    const arabic = { ...ask(), query: { ...ask().query, language: `ar` } }
+    expect(params(runsReadPath(arabic, NOW)).lang).toBe(`ar`)
   })
 
   it(`sends every filter, the period as its start, and the cursor`, () => {

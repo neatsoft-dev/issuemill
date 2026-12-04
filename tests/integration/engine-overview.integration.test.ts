@@ -624,6 +624,18 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       })
     expect((await search(`Read run, 12 Nov 04:00`, `Asia/Ho_Chi_Minh`)).runs[0]?.id).toBe(folder)
     expect((await search(`Read run, 11 Nov 21:00`, `UTC`)).runs[0]?.id).toBe(folder)
+    // In Arabic, by the Arabic title line the page shows.
+    const arabic = await readRunPage(
+      app,
+      {
+        ...request,
+        limit: 50,
+        filters: { ...NO_FILTERS, q: `تشغيل قراءة، 12 Nov 04:00` },
+      },
+      { locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh`, hourCycle: `h23` },
+      `ar`,
+    )
+    expect(arabic.runs[0]?.id).toBe(folder)
   })
 })
 

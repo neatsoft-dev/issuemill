@@ -2,6 +2,9 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type } from "arktype"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import en from "@i18n/app/en.ts"
+import ar from "@i18n/app/ar.ts"
 import type { RunListRow } from "./overview.ts"
 import {
   filterRuns,
@@ -69,6 +72,13 @@ describe(`runEntry`, () => {
   it(`gives a run with no issue no issue aliases`, () => {
     expect(runEntry(run(`a`), `Lead run, 12 Nov 10:00`).aliases)
       .toEqual([`done`, `Done`, `lead`, `Lead run`])
+  })
+
+  it(`adds the status and the kind's name in the reader's language after the English ones`, () => {
+    const t = createTranslator({ language: `ar`, catalogs: [{ source: en, translation: ar }] })
+    expect(runEntry(run(`a`, { status: `running` }), `x`, t).aliases)
+      .toEqual([`running`, `Running`, `lead`, `Lead run`, `قيد التنفيذ`, `تشغيل القائد`])
+    expect(runEntry(run(`a`, { status: `weird` }), `x`, t).aliases).toContain(`weird`)
   })
 })
 
@@ -330,6 +340,11 @@ describe(`RunListQuery`, () => {
 
   it(`cuts a larger limit to the most a page holds`, () => {
     expect(parse({ limit: `999999` })?.limit).toBe(RUN_PAGE_MAX)
+  })
+
+  it(`takes an interface language it ships and refuses any other`, () => {
+    expect(RunListQuery({ lang: `pt-BR` })).toEqual({ lang: `pt-BR` })
+    for (const lang of [`xx`, `<b>`, ``, `EN`]) expect(parse({ lang })).toBeNull()
   })
 
   it(`refuses a limit that is no whole number from 1`, () => {

@@ -32,7 +32,7 @@ import {
 } from "@domain/engine"
 import { EngineStatus, OfflineCopy, OfflinePage, ROW_LINK } from "./engine-parts.tsx"
 import { duration, modeName, runStatus, usdMicros } from "./engine-overview-text.ts"
-import { runHeading } from "./engine-run-text.ts"
+import { runTitle } from "./engine-run-text.ts"
 import { useAppText } from "./i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
@@ -302,7 +302,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
             class={ROW_LINK}
             data-e2e="runs-row-link"
           >
-            <bdi>{runHeading(run, when(run.startedAt))}</bdi>
+            <bdi>{runTitle(run, when(run.startedAt), t)}</bdi>
           </Link>
           {/* One line on a phone: the project truncates, and the start stays on the run's page. */}
           <span

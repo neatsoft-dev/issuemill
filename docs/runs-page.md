@@ -26,8 +26,9 @@ focus moves to the first new row after a press. The count above the list is the 
 keep.
 
 The search finds a run by its title and project, its issue as `#104`, `104`, `shop#104` or
-`<owner>/shop#104`, its status and its kind. It forgives one typo and a query typed on the other
-keyboard layout (`згкыулшт` finds shop). The filters are status (several at once), project, kind
+`<owner>/shop#104`, its status and its kind. The title line, the status and the kind match in the
+language the page shows, and in English in every language. It forgives one typo and a query typed
+on the other keyboard layout (`згкыулшт` finds shop). The filters are status (several at once), project, kind
 (lead, planning, read, write) and period (today, 7 days, 30 days, all). Each choice shows how
 many runs it would leave, counted among the runs the other filters keep. "Today" starts at the
 reader's local midnight.
@@ -65,6 +66,7 @@ The keys match the physical key, so they work on a Cyrillic layout too. The pale
 | `tz`      | The reader's time zone, for the titles the search matches              |
 | `locale`  | The reader's region format, for the same titles                        |
 | `hour`    | The reader's clock, `h12` or `h23`, for the same titles                |
+| `lang`    | The page's interface language (`en`, `ar`, …), whose words also match |
 | `cursor`  | The `next` of the previous page                                        |
 | `limit`   | Rows per page: 50 by default, cut to 500                               |
 

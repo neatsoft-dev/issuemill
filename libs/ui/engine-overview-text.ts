@@ -10,7 +10,14 @@
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
 import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
-import { FAILED_STATUSES, issueNumber, MICROS_PER_USD, RunMode } from "@domain/engine"
+import {
+  FAILED_STATUSES,
+  issueNumber,
+  MICROS_PER_USD,
+  modeName,
+  type RunMode,
+  runName,
+} from "@domain/engine"
 
 const wholeUsd = new Intl.NumberFormat(`en-US`, {
   style: `currency`,
@@ -79,32 +86,9 @@ export const count = (value: number): string => countFormat.format(value)
 export const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`
 
-// The domain keeps the English words too (`MODE_NAMES`, `RUN_STATUS_WORDS`): the server's search
-// matches them, in English only until spy4x/ringmaster#600.
-export { issueNumber }
-
-/** The `i18n/app` key of each run mode's name. */
-const MODE_KEYS: Record<RunMode, string> = {
-  [RunMode.Read]: `RunName.read`,
-  [RunMode.Write]: `RunName.write`,
-  [RunMode.Lead]: `RunName.lead`,
-  [RunMode.Plan]: `RunName.plan`,
-}
-
-/** "Lead run": a run mode's name, a lead's when it has none, "Agent run" for an unknown one. */
-export const modeName = (mode: RunMode | undefined, t: Translator<string>): string =>
-  t.t(MODE_KEYS[mode ?? RunMode.Lead] ?? `RunName.agent`)
-
-/** "Run on #132", or for a run with no issue "Lead run, <when>". */
-export function runName(
-  run: { issue: string | null; mode?: RunMode },
-  when: string,
-  t: Translator<string>,
-): string {
-  return run.issue
-    ? t.t(`RunName.onIssue`, { issue: issueNumber(run.issue) })
-    : t.t(`RunName.at`, { name: modeName(run.mode, t), when })
-}
+// A run's names live in the domain, because the server's search matches them in the reader's
+// language (spy4x/ringmaster#600).
+export { issueNumber, modeName, runName }
 
 /** "Run on #12, <when>": the start time tells two runs of one issue apart. */
 export function runNameAt(

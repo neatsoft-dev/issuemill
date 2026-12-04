@@ -8,6 +8,7 @@ import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { PERIODS, RunsScreen } from "@ui/runs-screen.tsx"
 import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { languages } from "../i18n.ts"
 import { engineRunsStore as store, type RunsQuery } from "../state/engine-runs.ts"
 import { preferencesState } from "../state/preferences.ts"
 import { sessionState } from "../state/session.ts"
@@ -75,6 +76,7 @@ export function RunsView() {
   const query: RunsQuery = {
     filters,
     format: { locale: format.locale, timeZone: format.timeZone, hourCycle: format.hourCycle },
+    language: languages.translator.value.language,
   }
   const key = JSON.stringify(query)
   const filtered = hasFilters(filters)
