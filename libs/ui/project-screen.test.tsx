@@ -630,7 +630,7 @@ describe(`The daily review`, () => {
     expect(text(`project-review-state`)).toBe(`Off`)
     expect(text(`project-review-toggle`)).toBe(`Turn on`)
     expect(text(`project-review`)).toContain(
-      `Every morning, one read-only run reads shop's signals and files at most three improvement issues.`,
+      `Each morning an agent reads shop's numbers and files at most three issues.`,
     )
     expect(text(`project-review`)).toContain(`needs Seed's self-improving feature`)
     expect(await submitReview()).toBe(true)
@@ -677,6 +677,33 @@ describe(`The daily review`, () => {
   it(`is left out on a read with no review state`, async () => {
     await mount({ overview: overview({ review: null }) })
     expect(one(`project-review`)).toBeNull()
+  })
+
+  it(`is left out on a read from an older engine that sends no review field`, async () => {
+    const read = overview({ review: true }) as Partial<EngineOverview>
+    delete read.review
+    await mount({ overview: read as EngineOverview })
+    expect(one(`project-review`)).toBeNull()
+  })
+
+  it(`names its button with what it turns on, not only "Turn on"`, async () => {
+    await mount({ review: { pending: false, message: null }, onReview: () => {} })
+    const button = one(`project-review-toggle`)
+    const name = (button?.getAttribute(`aria-labelledby`) ?? ``).split(` `)
+      .map((id) => document.getElementById(id)?.textContent?.trim()).join(` `)
+    expect(name).toBe(`Daily review Turn on`)
+    expect(button?.getAttribute(`aria-describedby`)).not.toContain(`project-review-label`)
+  })
+
+  it(`moves focus to the refusal under the button once a change is refused`, async () => {
+    await mount({ review: { pending: false, message: null }, onReview: () => {} })
+    ;(one(`project-review-toggle`) as HTMLButtonElement | null)?.focus()
+    expect(document.activeElement).toBe(one(`project-review-toggle`))
+    await mount({
+      review: { pending: false, message: `Nothing was saved.` },
+      onReview: () => {},
+    })
+    expect(document.activeElement).toBe(one(`review-message`))
   })
 })
 

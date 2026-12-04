@@ -536,19 +536,20 @@ function LeadLimit(
  * "Daily review  On  [Turn off]" laid out like the lead limit, with what the review does under it.
  * The button flips the switch through a form, so a pending change is busy and refuses a second
  * press. Offline the button is inert and says why; a refused change shows the API's words under it.
- * Not destructive, so no confirmation. Nothing on the overview of all projects.
+ * Not destructive, so no confirmation. Nothing on the overview of all projects. A `Button`, not
+ * `ToggleSwitch`: the switch has no busy state, and disabling it while pending would drop focus.
+ * A read with no review state, or from an older engine without the field, hides the row.
  */
 function Review(
   { project, overview, online, review: state, onReview }: ProjectScreenProps & {
     overview: EngineOverview
   },
 ): JSX.Element | null {
-  if (overview.review === null) return null
+  if (typeof overview.review !== `boolean`) return null
   const on = overview.review
   const pending = state?.pending ?? false
   const message = state?.message ?? null
   const described = [
-    `${REVIEW_ID}-label`,
     `${REVIEW_ID}-state`,
     `${REVIEW_ID}-help`,
     online ? null : `${REVIEW_ID}-offline`,
@@ -573,6 +574,8 @@ function Review(
               class={TAP}
               disabled={!online || onReview === undefined}
               busy={pending}
+              id={`${REVIEW_ID}-toggle`}
+              aria-labelledby={`${REVIEW_ID}-label ${REVIEW_ID}-toggle`}
               aria-describedby={described}
               data-e2e="project-review-toggle"
             >
@@ -591,7 +594,7 @@ function Review(
             </p>
           )}
         <div id={`${REVIEW_ID}-message`}>
-          <ErrorState message={message} dataE2E="review-message" />
+          <ErrorState focusOnAppear message={message} dataE2E="review-message" />
         </div>
       </ScreenForm>
     </div>
