@@ -17,7 +17,8 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | Directory          | `/home/spy4x/apps/ringmaster-next`, outside Syncthing                    |
 | The SPA and API    | `https://ringmaster.antonshubin.com`                                     |
 | The admin app      | `https://ringmaster-admin.antonshubin.com`                               |
-| Profiles           | `admin,files`                                                            |
+| The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
+| Profiles           | `admin,files,mpa`                                                        |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
 | Env file           | `infra/envs/.env.prod`, committed as `.env.prod.age`                     |
 
@@ -40,8 +41,16 @@ or the VPN. The path of a request:
 
 Seed's own sign-in is the only gate: sign-up is by invitation only ([The operator](#the-operator)).
 
+The website runs here too, for `issuemill.com` and `www.issuemill.com`. The `mpa` profile serves
+it, and this Traefik sends `www` to the apex with a permanent redirect (`MPA_REDIRECT_RULE`).
+Visitors cannot reach it yet: [spy4x/homelab#260](https://github.com/spy4x/homelab/issues/260)
+adds its DNS records, its Pangolin resources and its uptime check. Until then, links to the website
+from the SPA, the admin app and the newsletter mails lead nowhere. Its visits count in the owner's
+Umami, `https://stats.antonshubin.com`, as the website "Issuemill" (`MPA_UMAMI_ORIGIN` and
+`MPA_UMAMI_WEBSITE_ID`, [Analytics](analytics.md)).
+
 All of it is declared in the `homelab` repository: `servers/portable/configs/newt/blueprint.yaml`
-(the Pangolin resources, with SSO off for these two), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
+(the Pangolin resources, with SSO off for the SPA and the admin app), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
 (the SNI routes) and `servers/home/configs/gatus.yml` (the uptime checks).
 `servers/portable/configs/newt/README.md` lists the steps outside that repository.
 
