@@ -63,6 +63,10 @@ export const RETRO_ALLOW = [
   `Bash(systemctl --user list-timers:*)`,
   `Bash(systemctl --user status:*)`,
   `Bash(journalctl --user:*)`,
+  // Exact commands, no `:*`: `git log --output=<file>` writes any file.
+  `Bash(git log -1 --format='%H %cI %s')`,
+  `Bash(git status --short)`,
+  `Bash(git branch --show-current)`,
   `Bash(gh issue list:*)`,
   `Bash(gh issue view:*)`,
   `Bash(gh issue create:*)`,

@@ -138,6 +138,26 @@ Deno.test(`the retro run may close an issue whose target was met`, () => {
   expect(RETRO_ALLOW).toContain(`Bash(gh issue close:*)`)
 })
 
+const GIT_READS = [
+  `git log -1 --format='%H %cI %s'`,
+  `git status --short`,
+  `git branch --show-current`,
+]
+
+Deno.test(`the retro run may read the live checkout's commit, status and branch, exactly`, () => {
+  // A `:*` wildcard would let `git log --output=<file>` write any file.
+  expect(RETRO_ALLOW.filter((tool) => tool.startsWith(`Bash(git `))).toEqual(
+    GIT_READS.map((command) => `Bash(${command})`),
+  )
+})
+
+Deno.test(`the shipped retro brief names each git read and forbids loops`, async () => {
+  const shipped = await Deno.readTextFile(new URL(`./${RETRO_TEMPLATE}`, import.meta.url))
+  const { brief } = await starts({ files: { [`/old/src/${RETRO_TEMPLATE}`]: shipped } })
+  for (const command of GIT_READS) expect(brief).toContain(command)
+  expect(brief).toContain(`no \`for\` or \`while\` loop`)
+})
+
 Deno.test(`the old engine's unit, active or unreadable, stops the retro`, async () => {
   await stopsWith({ oldState: `active\n` }, `${OLD_ENGINE_UNIT} is "active"`)
   await stopsWith(

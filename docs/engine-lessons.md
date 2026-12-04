@@ -124,7 +124,8 @@ The daily retro, in this order:
 4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/ringmaster-next`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
-   the read-only query, `systemctl --user` and `journalctl --user` reads, `gh` issue and pull
+   the read-only query, `systemctl --user` and `journalctl --user` reads, the live checkout's
+   commit, branch and local changes (three exact `git` commands, no wildcard), `gh` issue and pull
    request reads, `gh issue create`, `comment` and `close`, `gitleaks stdin`, and the three engine
    tasks. It cannot write a file, so the brief scans an issue body on standard input and posts it
    the same way (`--body-file -`): Claude Code refuses a `--body` with newlines.

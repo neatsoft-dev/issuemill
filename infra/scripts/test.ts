@@ -64,6 +64,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-runs/chat-starter.test.ts`,
       `libs/server/engine-runs/harness.test.ts`,
+      `libs/server/engine-lessons/retro.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
@@ -76,6 +77,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read=libs/server/engine-queue/plan-brief.md`],
     paths: [`libs/server/engine-queue/starter.test.ts`],
+  },
+  // The retro's test renders the shipped retro brief from its file.
+  {
+    flags: [`--allow-read=libs/server/engine-lessons/retro-brief.md`],
+    paths: [`libs/server/engine-lessons/retro.test.ts`],
   },
   // The chat starter's test renders both chat briefs from their files.
   {

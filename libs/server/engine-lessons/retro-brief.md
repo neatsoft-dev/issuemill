@@ -18,9 +18,15 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `journalctl --user -u ringmaster-next-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
 limiting the output with `-n` and `--since`.
 
+The start folder is the live engine's checkout. Read the commit it runs with
+`git log -1 --format='%H %cI %s'`, its branch with `git branch --show-current` and any local
+change with `git status --short`, in the start folder, as written
+here: `git -C` and any git write are refused.
+
 Every command you run is a single command, started from `{{install}}`: a command
 this brief names, a `gh issue` or `gh pr` read, `gh search`, or one under "Commands" below. No
-`cd`, no `;`, `&&` or `$(…)`, and no pipe into `grep`, `awk`, `cut` or `head`: those are refused.
+`cd`, no `;`, `&&` or `$(…)`, no pipe into `grep`, `awk`, `cut` or `head`, no `awk`,
+and no `for` or `while` loop: those are refused. Run `gh issue view` once per issue.
 Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--since`,
 `--limit`) instead.
 
