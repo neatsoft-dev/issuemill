@@ -108,6 +108,12 @@ $heavy sh -c '
     { deno task "$part" 2>&1; echo $? >"$logs/$part.status"; } | tee "$logs/$part.log"
   done
 ' sh "$logs" $parts
+# The loop's own code is tee's, so 75 comes from the limiter: it ran no part, and none is red.
+if [ $? -eq 75 ]; then
+  echo "Push refused: no heavy.sh slot came free within HEAVY_MAX_WAIT" \
+    "(${HEAVY_MAX_WAIT:-1800} s), so the check did not run. Push again later." >&2
+  exit 75
+fi
 red=
 for part in $parts; do
   [ "$(cat "$logs/$part.status" 2>/dev/null)" = 0 ] || red="$red $part"

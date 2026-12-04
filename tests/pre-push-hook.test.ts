@@ -34,8 +34,10 @@ fi
 exit "$FAKE_DENO_STATUS"
 `
 
-// The limiter heavy.sh runs when HEAVY_SH names it: logs one line per slot.
+// The limiter heavy.sh runs when HEAVY_SH names it: logs one line per slot. With FAKE_HEAVY_EXIT
+// set, it exits with that code without running the command, as the real one does with 75.
 const FAKE_HEAVY = `#!/bin/sh
+[ -n "$FAKE_HEAVY_EXIT" ] && exit "$FAKE_HEAVY_EXIT"
 echo slot >> "$FAKE_HEAVY_LOG"
 export FAKE_HEAVY_SLOT=1
 exec "$@"
@@ -74,6 +76,8 @@ interface Repo {
   staleLock(): void
   /** From now on only `deno task <task>` fails, printing `output`; the other tasks pass. */
   red(task: string, output: string): void
+  /** Makes the fake limiter exit with `code` from now on, without running the check. */
+  limiterExits(code: number): void
   /** How many heavy.sh slots the pushes took. */
   slots(): Promise<number>
   /** The sha the bare remote holds for a branch, or `` when it has none. */
@@ -94,6 +98,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     await Deno.writeTextFile(heavyLog, ``)
     let installStatus = 0
     let red = { task: ``, output: `` }
+    let limiterExit = ``
 
     const run = async (cwd: string, args: string[], checkStatus = 0, editDuringCheck = ``) => {
       const { code, stdout, stderr } = await new Deno.Command(`git`, {
@@ -118,6 +123,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           FAKE_DENO_RED_OUTPUT: red.output,
           HEAVY_SH: `${dir}/bin/heavy`,
           FAKE_HEAVY_LOG: heavyLog,
+          FAKE_HEAVY_EXIT: limiterExit,
         },
       }).output()
       const decoder = new TextDecoder()
@@ -153,6 +159,9 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
       },
       red: (task, output) => {
         red = { task, output }
+      },
+      limiterExits: (code) => {
+        limiterExit = String(code)
       },
       slots: async () => (await Deno.readTextFile(heavyLog)).split(`\n`).filter(Boolean).length,
       remoteSha: async (branch) =>
@@ -208,6 +217,31 @@ Deno.test(`a red check refuses the push and the branch never reaches the remote`
       `Push refused: check is red in: ${FULL_CHECK.map((line) => line.split(` `)[1]).join(` `)}.`,
     )
     expect(await repo.calls()).toEqual(FULL_CHECK)
+    expect(await repo.remoteSha(`feature`)).toBe(``)
+  }))
+
+// Blaming every part sent agents rerunning a 10-20 minute check for a failure that never was (#804).
+Deno.test(`no free heavy.sh slot refuses the push without naming a part red`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    repo.limiterExits(75)
+    const push = await repo.git([`push`, `origin`, `feature`], 0)
+    expect(push.code).not.toBe(0)
+    expect(push.output).toContain(`Push refused: no heavy.sh slot came free`)
+    expect(push.output).not.toContain(`red in:`)
+    expect(push.output).not.toMatch(/^sed:/m)
+    expect(push.output).not.toContain(`can't read`)
+    expect(await repo.calls()).toEqual([])
+    expect(await repo.remoteSha(`feature`)).toBe(``)
+  }))
+
+Deno.test(`parts that leave no exit code are counted red, as when the limiter ran nothing`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    repo.limiterExits(0)
+    const push = await repo.git([`push`, `origin`, `feature`], 0)
+    expect(push.code).not.toBe(0)
+    expect(push.output).toContain(`Push refused: check is red in: ${PARTS.join(` `)}.`)
     expect(await repo.remoteSha(`feature`)).toBe(``)
   }))
 

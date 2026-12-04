@@ -120,6 +120,8 @@ then each task `check:all` depends on, one after another, in CI's locale (`en_US
 working tree, not on the pushed commit, all in one `heavy.sh` slot when the machine has one
 (above). It refuses the push when any fails, so a stale `deno.lock` stops here instead of in CI,
 and ends its output with the red tasks and their failure lines, such as a failed test's name.
+When no `heavy.sh` slot comes free within `HEAVY_MAX_WAIT`, it refuses the push with exit 75,
+names no task red, and asks you to push again later: the check did not run.
 `deno task check:all` runs those tasks in parallel and stops the rest when one fails, so its
 output may name no failure. A push that changes only internal Markdown runs `deno task fmt:check`
 instead: root `*.md`, any
