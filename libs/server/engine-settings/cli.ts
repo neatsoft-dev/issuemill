@@ -4,7 +4,7 @@
  * - no arguments reads every engine setting the Limits and Priorities pages show;
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--until <time>]` changes one
  *   setting through its setter in this folder, as the owner, with the value it has just read as
- *   `expected`;
+ *   `expected` (`live`, `checks`, `merge-without-ci` and `merge-on-green` take none);
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
  *

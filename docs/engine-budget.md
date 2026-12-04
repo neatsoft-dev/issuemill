@@ -58,7 +58,7 @@ Limits says nothing runs in it until a limit is set. The code is `setGroupLimit`
 An installation with no Claude account in any group yet starts carefully. When the first account
 joins a group (`engine:settings group move-account`, or `engine.account.group` from Limits), the
 same transaction gives that group a daily limit of $10 unless it has one, and sets the lead
-ceiling to one run at a time unless one is set ([Set the lead ceiling](engine-projects.md#set-the-lead-ceiling)).
+ceiling to one lead run at a time unless one is set ([Set the lead ceiling](engine-projects.md#set-the-lead-ceiling)).
 Each gets its own `audit_events` row, as if the person had set it, and Limits shows both. Raise
 them there or with `engine:settings set group-limit` and `set ceiling` once the first night went
 well. An installation that has an account in a group already never gets these defaults, so one

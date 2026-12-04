@@ -487,7 +487,7 @@ is one `dispatcher: usage not refreshed` line, keeps the stored reading and neve
 
 `deno task engine:tick --dry-run` prints what a pass would decide now, and why, keeping nothing:
 `{ "dryRun": true, "decisions": [...], "queue": [...] }`. It is the tick's own pass (`dryTick` in
-`tick.ts`), so it cannot disagree with a real one. Its transaction rolls back at the end, so no
+`tick.ts`), so it runs the same decision code as a real one. Its transaction rolls back at the end, so no
 decision, queue row, claim or change notice stays, and its GitHub port refuses every write
 (`readOnlyGitHub` in `read-only.ts`): a pass that would write fails with `a dry run writes
 nothing to GitHub: <method>` instead. It skips the steps that run before the transaction and

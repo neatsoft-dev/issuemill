@@ -5,8 +5,9 @@ to this repo. Every doc is listed in [docs/README.md](docs/README.md).
 
 ## This repository
 
-Issuemill rebuilt on Seed: a realtime panel over the owner's agent runs on this machine. Only the
-owner signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) keeps
+Issuemill rebuilt on Seed: it runs AI coding agents (Claude Code) on your GitHub issues, on your
+own Linux machine, and a realtime panel shows what runs, what waits on you and what it cost. One
+person signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) keeps
 running until the handover.
 
 The SPA shows Issuemill's pages only (Now, Projects, Runs, Spend, Limits, All groups, Priorities and the daily digests); Seed's notes, tags, groups,
@@ -47,8 +48,9 @@ Merge a pull request only when its title has no `[WIP]` and both `ci/woodpecker/
 head commit, because this private repository has no branch protection: GitHub does not block a
 merge, whatever the checks say. A `[WIP]` title runs only `check` (`ci/woodpecker/pr/wip`), so
 look for both statuses by name: right after the title loses `[WIP]`, `gh pr checks --watch` sees
-only the green `wip` status and exits at once. The tick's merge in code holds the same line
-([spy4x/ringmaster-prototype#320](https://github.com/spy4x/ringmaster-prototype/pull/320)).
+only the green `wip` status and exits at once. The tick's merge in code reads the checks it needs
+from each project's `queue_projects.required_checks`, set with `engine:settings set checks`; this
+repository's row lists the same two ([Required checks](docs/engine-queue.md#required-checks)).
 
 ## Three layers of UI
 

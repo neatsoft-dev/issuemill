@@ -409,14 +409,16 @@ deno task engine:settings group move-account neatsoft NeatSoft
 deno task engine:settings set group-limit 100 --group NeatSoft
 ```
 
-`set <name> <value>` reads the setting, then calls its setter with that value as `expected`, as
-the owner: the oldest administrator who is neither blocked nor deleted, the one
-`operator:create` made ([The operator](homelab.md#the-operator)). The row, the audit row and the
-change notice are the ones a set from the page writes, and the value is checked by the same rules
-with the same messages. A value that changed between the read and the set is refused, as on the
-page. A refusal, an unknown setting or project and a bad value print `"success":false` with the
-reason and exit 1, writing nothing. `set budget` is refused the same way: there is no engine-wide
-budget, and the message points to `set group-limit`.
+`set <name> <value>` reads the settings, then calls the setting's setter as the owner: the oldest
+administrator who is neither blocked nor deleted, the one `operator:create` made
+([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
+ones a set from the page writes, and the value is checked by the same rules with the same
+messages. Every setter but four also gets the value just read as `expected`, so a value that
+changed between the read and the set is refused, as on the page. `live`, `checks`,
+`merge-without-ci` and `merge-on-green` take no `expected`: they write the new value whatever the
+setting holds. A refusal, an unknown setting or project and a bad value print `"success":false`
+with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
+engine-wide budget, and the message points to `set group-limit`.
 
 | Setting                                                                     | Value                                                   |
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |

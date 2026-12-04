@@ -97,8 +97,9 @@ export interface UsageRefresherDeps {
  * reading of it is younger than {@link USAGE_READ_EVERY_MS} (a run's or this one's), it reads that
  * account's weekly usage through the default login and stores it, at most once per
  * {@link USAGE_READ_EVERY_MS}: the last attempt is remembered, failed ones too. A time ahead of the
- * clock counts as old. Rejects when the read or the database fails, and then stores nothing new; a
- * failed reading that goes stale holds that account's projects (`accountStop` in stops.ts). No
+ * clock counts as old. Rejects when the read or the database fails, and then stores nothing new;
+ * the old reading stays and goes stale, which holds no project: `accountStop` in stops.ts checks
+ * only the sign-in and a refusal hold. No
  * other account is ever read here: its setup token prints only the cost summary
  * ({@link TOKEN_USAGE_OUTPUT}), so its reading comes from its runs alone.
  */
