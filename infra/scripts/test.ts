@@ -92,6 +92,7 @@ export const GROUPS: TestGroup[] = [
     paths: [`libs/server/engine-runs/harness.test.ts`],
   },
   // Fresh reads its build id from DENO_DEPLOYMENT_ID, GITHUB_SHA or CI_COMMIT_SHA when it loads.
+  // The stage test reads apps/mpa/routes to build the website from its route files.
   {
     flags: [
       `--allow-env=DENO_DEPLOYMENT_ID,GITHUB_SHA,CI_COMMIT_SHA`,

@@ -1,10 +1,13 @@
 // What a page test needs to render website pages behind the real middleware, layout and wrapper,
 // and to read the parts of the HTML it checks. Imported only by `*.test.ts` files.
-import { App } from "@spy4x/preact-server"
+import { App, fsRoutes } from "@spy4x/preact-server"
 import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
 import { pageMiddleware } from "./middleware.ts"
+import { SITE_PAGES } from "./pages.ts"
 import type { State } from "./utils.ts"
+import { walk } from "@std/fs"
+import { fromFileUrl, relative, toFileUrl } from "@std/path"
 
 /** The website's configuration in a test: no API, a fixed origin. */
 export const TEST_CONFIG = {
@@ -52,6 +55,51 @@ export function pageApp(routes: readonly TestRoute[], { newsletter = false } = {
   const handler = app.handler()
   return async (path: string) => {
     const response = await handler(new Request(`${TEST_CONFIG.webAppOrigin}${path}`), info)
+    return { status: response.status, headers: response.headers, html: await response.text() }
+  }
+}
+
+const ROUTES = fromFileUrl(new URL(`./routes/`, import.meta.url))
+
+/**
+ * Every route file under `routes/` but its tests and `skip` (paths relative to `routes/`), keyed
+ * `./routes/<file>` and loaded on demand, as `import.meta.glob` hands them to the server.
+ */
+async function routeFiles(skip: readonly string[]) {
+  const files: Parameters<typeof fsRoutes<State>>[1] = {}
+  for await (const { path } of walk(ROUTES, { exts: [`.ts`, `.tsx`], skip: [/\.test\./] })) {
+    const file = relative(ROUTES, path)
+    if (!skip.includes(file)) files[`./routes/${file}`] = () => import(toFileUrl(path).href)
+  }
+  return files
+}
+
+/**
+ * The whole website as the server builds it from its route files, behind the test's middleware
+ * (no API; the newsletter on or off), without the route files in `skip`, and a function that
+ * fetches one address from it. A page of `SITE_PAGES` that answers 404 throws an error naming it:
+ * either its route file is missing from the app, or its handler found no page.
+ */
+export async function siteApp(
+  { newsletter = false, skip = [] }: { newsletter?: boolean; skip?: readonly string[] } = {},
+) {
+  const app = new App<State>().use(
+    pageMiddleware(
+      TEST_CONFIG,
+      () => Promise.reject(new Error(`called the API`)),
+      () => newsletter,
+    ),
+  )
+  await fsRoutes(app, await routeFiles(skip))
+  const handler = app.handler()
+  return async (path: string) => {
+    const response = await handler(new Request(`${TEST_CONFIG.webAppOrigin}${path}`), info)
+    if (response.status === 404 && SITE_PAGES.some((page) => page.path === path)) {
+      throw new Error(
+        `${path} is in SITE_PAGES but answers 404: its route file is missing from the test's app, ` +
+          `or its handler found no page`,
+      )
+    }
     return { status: response.status, headers: response.headers, html: await response.text() }
   }
 }

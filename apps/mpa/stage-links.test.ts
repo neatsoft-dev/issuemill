@@ -1,89 +1,33 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { App } from "@spy4x/preact-server"
 import { renderMarkdown } from "@spy4x/platform/universal/markdown"
 import { h } from "preact"
 import { renderToString } from "preact-render-to-string"
-import AppWrapper from "./routes/_app.tsx"
-import Layout from "./routes/_layout.tsx"
-import Home from "./routes/index.tsx"
-import Pricing from "./routes/[[lang]]/pricing.tsx"
-import HowItWorks from "./routes/[[lang]]/how-it-works.tsx"
-import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
-import Compare from "./routes/[[lang]]/compare.tsx"
-import { handler as comparison } from "./routes/[[lang]]/compare/[slug].tsx"
-import { handler as service } from "./routes/[[lang]]/services/[slug].tsx"
-import Developers from "./routes/[[lang]]/developers.tsx"
-import Security from "./routes/[[lang]]/security.tsx"
-import About from "./routes/[[lang]]/about.tsx"
-import Privacy from "./routes/[[lang]]/privacy.tsx"
-import Terms from "./routes/[[lang]]/terms.tsx"
-import DocsIndex from "./routes/[[lang]]/docs/index.tsx"
-import { handler as doc } from "./routes/[[lang]]/docs/[slug].tsx"
-import { Changelog, handler as changelog } from "./routes/[[lang]]/changelog.tsx"
-import { feedItemLink, handler as changelogFeed } from "./routes/changelog.xml.ts"
-import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
-import { handler as contact } from "./routes/[[lang]]/contact.tsx"
-import Glossary from "./routes/[[lang]]/glossary.tsx"
+import { Changelog } from "./routes/[[lang]]/changelog.tsx"
+import { feedItemLink } from "./routes/changelog.xml.ts"
 import { REPOSITORY_URL } from "./brand.ts"
 import { type ChangelogEntry, changelogHistoryUrl, changeMonth, groupByMonth } from "./changelog.ts"
 import { SITE_STAGE, stageActions } from "./config.ts"
 import { docEditUrl, DOCS_PATH, PUBLISHED_DOCS, rewriteDocLinks } from "./docs-site.ts"
-import { pageMiddleware } from "./middleware.ts"
 import { SITE_PAGES } from "./pages.ts"
+import { siteApp, TEST_CONFIG } from "./page-test-kit.ts"
 import { newsletterOffAction } from "./subscribers.tsx"
 import { SiteLanguage } from "./use-site.tsx"
-import type { State } from "./utils.ts"
 
 // Issue #702: while the source is private, no page links into it, since a visitor would land on
 // GitHub's 404. At the `source` stage every one of those links comes back.
 
-const site = `https://www.example.com`
-const config = {
-  apiUrl: `http://api:8000`,
-  webAppOrigin: site,
-  apiOrigin: `https://app.example.com`,
-}
-const info = {
-  remoteAddr: { transport: `tcp`, hostname: `192.0.2.7`, port: 4000 },
-  completed: Promise.resolve(),
-} as Deno.ServeHandlerInfo<Deno.NetAddr>
-const neverCalled = () => Promise.reject(new Error(`the website called the API`))
-const view = (component: unknown) => component as Parameters<App<State>["appWrapper"]>[0]
-
-/** The website's public pages behind its middleware, with the newsletter on or off. */
-function siteWith(newsletter: boolean) {
-  return new App<State>()
-    .use(pageMiddleware(config, neverCalled, () => newsletter))
-    .appWrapper(view(AppWrapper))
-    .layout(`*`, view(Layout))
-    .route(`/`, { component: view(Home) })
-    .route(`/pricing`, { component: view(Pricing) })
-    .route(`/how-it-works`, { component: view(HowItWorks) })
-    .get(`/how-it-works/:slug`, topic.GET!)
-    .route(`/compare`, { component: view(Compare) })
-    .route(`/glossary`, { component: view(Glossary) })
-    .get(`/compare/:slug`, comparison.GET!)
-    .get(`/services/:slug`, service.GET!)
-    .route(`/developers`, { component: view(Developers) })
-    .route(`/security`, { component: view(Security) })
-    .route(`/about`, { component: view(About) })
-    .route(`/privacy`, { component: view(Privacy) })
-    .route(`/terms`, { component: view(Terms) })
-    .route(`/docs`, { component: view(DocsIndex) })
-    .get(`/docs/:slug`, doc.GET!)
-    .get(`/changelog`, changelog.GET!)
-    .get(`/changelog.xml`, changelogFeed.GET!)
-    .get(`/subscribe`, subscribe.GET!)
-    .get(`/contact`, contact.GET!)
-    .handler()
-}
+const site = TEST_CONFIG.webAppOrigin
 
 /** The page at `path`, which must answer 200, or 503 for `/subscribe` with the newsletter off. */
-async function body(app: ReturnType<typeof siteWith>, path: string, status = 200): Promise<string> {
-  const response = await app(new Request(`${site}${path}`), info)
-  expect(response.status, path).toBe(status)
-  return await response.text()
+async function body(
+  app: Awaited<ReturnType<typeof siteApp>>,
+  path: string,
+  status = 200,
+): Promise<string> {
+  const { status: actual, html } = await app(path)
+  expect(actual, path).toBe(status)
+  return html
 }
 
 const entry = (number?: number): ChangelogEntry => ({
@@ -123,7 +67,7 @@ describe(`while the source is private`, () => {
 
   it(`links no page of the website, the newsletter-off page and the feed included, into the repository`, async () => {
     for (const newsletter of [true, false]) {
-      const app = siteWith(newsletter)
+      const app = await siteApp({ newsletter })
       for (const path of [...SITE_PAGES.map(({ path }) => path), `/changelog.xml`]) {
         const status = !newsletter && path === `/subscribe` ? 503 : 200
         expect(await body(app, path, status), `${path}, newsletter ${newsletter}`)
@@ -132,20 +76,29 @@ describe(`while the source is private`, () => {
     }
   })
 
+  it(`names a page of the sitemap that no route file in the test's website serves`, async () => {
+    const app = await siteApp({ skip: [`[[lang]]/about.tsx`] })
+
+    await expect(app(`/about`)).rejects.toThrow(
+      `/about is in SITE_PAGES but answers 404`,
+    )
+  })
+
   it(`keeps the words of a guide's link to a repository file, without the link`, async () => {
     expect(LINKING_GUIDES.length).toBeGreaterThan(0)
     const html = rewriteDocLinks(`<p><a href="handoff.md#traps">the traps</a></p>`, (path) => path)
 
     expect(html).toBe(`<p>the traps</p>`)
+    const app = await siteApp()
     for (const { slug } of LINKING_GUIDES) {
-      expect(await body(siteWith(false), `${DOCS_PATH}/${slug}`), slug)
+      expect(await body(app, `${DOCS_PATH}/${slug}`), slug)
         .not.toContain(`data-doc-external`)
     }
   })
 
   it(`draws no edit link under a guide`, async () => {
     const [guide] = LINKING_GUIDES
-    expect(await body(siteWith(false), `${DOCS_PATH}/${guide.slug}`)).not.toContain(
+    expect(await body(await siteApp(), `${DOCS_PATH}/${guide.slug}`)).not.toContain(
       `data-e2e="doc-edit"`,
     )
     expect(docEditUrl(guide.file)).toBeUndefined()
@@ -167,7 +120,7 @@ describe(`while the source is private`, () => {
 
   it(`sends the newsletter-off page's reader to the contact page, in the page's language`, async () => {
     expect(newsletterOffAction()).toMatchObject({ href: `/contact`, github: false })
-    const html = await body(siteWith(false), `/subscribe`, 503)
+    const html = await body(await siteApp(), `/subscribe`, 503)
     const button = html.match(/<a [^>]*data-e2e="newsletter-off-contact"[^>]*>/)?.[0]
 
     expect(button).toContain(`href="/contact"`)
