@@ -24,6 +24,12 @@ Deno.test(`an empty day says none, the loop is running and gh could not be read`
   expect(digestText(QUIET)).toBe(QUIET_TEXT)
 })
 
+Deno.test(`with no group limit the spend line names no "of $0" budget`, () => {
+  const text = digestText({ ...FULL, limitsUsd: 0 })
+  expect(text).toContain(`\nSpend: $29.75 today, $37.09 in the window, at API prices.\n`)
+  expect(text).not.toContain(`today of`)
+})
+
 Deno.test(`good news alone fills the achievements without a none line`, () => {
   const text = digestText({ ...FULL, done: [] })
   expect(text).toContain(`Achievements\n- run ${FULL.runs[1].id} wrote "Budgets ship today"\n`)

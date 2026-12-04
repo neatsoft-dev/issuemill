@@ -213,8 +213,14 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
   )
 }
 
-/** Today's spend against the sum of the groups' daily limits; each group stops at its own. */
+/**
+ * Today's spend against the sum of the groups' daily limits; each group stops at its own. With no
+ * group limit the sum is 0, so it shows only the amount: "of $0" and a bar would read as a blown
+ * budget.
+ */
 function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
+  const spent = usdMicros(overview.todayMicros)
+  const limitsUsd = overview.banner.limitsUsd
   return (
     <WidgetCard
       title={TEXT.todayTitle}
@@ -223,17 +229,21 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
       loadingLabel={TEXT.loading}
       dataE2E="engine-today"
     >
-      <Progress
-        id="engine-today-spent"
-        label={TEXT.spent}
-        value={overview.todayMicros}
-        max={usdToMicros(overview.banner.limitsUsd)}
-        showValue={false}
-        tone={spendTone(heldGroups(overview.banner).length)}
-      />
-      <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
-        {TEXT.spentOf(usdMicros(overview.todayMicros), usd(overview.banner.limitsUsd))}
-      </p>
+      {limitsUsd <= 0 ? <p class="text-sm tabular-nums" data-e2e="engine-today-usd">{spent}</p> : (
+        <>
+          <Progress
+            id="engine-today-spent"
+            label={TEXT.spent}
+            value={overview.todayMicros}
+            max={usdToMicros(limitsUsd)}
+            showValue={false}
+            tone={spendTone(heldGroups(overview.banner).length)}
+          />
+          <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
+            {TEXT.spentOf(spent, usd(limitsUsd))}
+          </p>
+        </>
+      )}
     </WidgetCard>
   )
 }
@@ -350,8 +360,9 @@ function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
             ...Object.values(kinds).flat().map((micros) => micros / MICROS_PER_USD),
           ),
         ]}
-        referenceValue={limits}
-        referenceLabel={TEXT.limitsLine(usd(limits))}
+        // With no group limit the sum is 0: a "Group limits $0" line would read as a blown budget.
+        referenceValue={limits > 0 ? limits : undefined}
+        referenceLabel={limits > 0 ? TEXT.limitsLine(usd(limits)) : undefined}
         ariaLabel={overview.project === null
           ? TEXT.dailyLabel
           : TEXT.dailyLabelOf(projectLabel(overview.project))}

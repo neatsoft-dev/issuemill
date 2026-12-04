@@ -105,7 +105,10 @@ interface Entry {
 
 const ISSUE = /[\w.-]+\/[\w.-]+#\d+/
 const RUN_ID = /\brun ([0-9a-f-]{36}) wrote /
-const SPEND = /^Spend: (\S+) today of (\S+), (\S+) in the window, at API prices\.$/
+/** A `Spend:` line; with no group limit the new engine writes no " of $0" budget. */
+const SPEND = /^Spend: (\S+) today(?: of (\S+))?, (\S+) in the window, at API prices\.$/
+/** The budget of a {@link SPEND} match: no budget is the old engine's `$0`. */
+const budget = (match: RegExpExecArray) => match[2] ?? `$0`
 const GOAL = /^Merged issues per \$100, /
 const LESSON = /^- [\w.-]+ \(\d+ open/
 const ACHIEVEMENT = /^- ([\w.-]+\/[\w.-]+#\d+) /
@@ -199,7 +202,9 @@ const unexplained = (cause: string) => ({ explained: false, cause })
 /** Why the two sides' `Spend:` lines differ, when both have one and neither matched. */
 function spendCause(old: string, now: string, running: boolean) {
   const [a, b] = [SPEND.exec(old), SPEND.exec(now)]
-  if (!a || !b || a[2] !== b[2]) return unexplained(`the spend lines differ in more than amounts`)
+  if (!a || !b || budget(a) !== budget(b)) {
+    return unexplained(`the spend lines differ in more than amounts`)
+  }
   if (a[3] === b[3]) return explained(`today's spend is read as it is now`)
   return running
     ? explained(`today's spend is read now, and a run was running, so its cost grew`)

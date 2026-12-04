@@ -211,9 +211,37 @@ describe(`EngineOverviewScreen`, () => {
     expect(text(html(overview()))).toContain(`Spent $13 of $200`)
   })
 
+  it(`draws today's spend as a bar against the group limits' sum`, () => {
+    const today = card(html(overview()), `engine-today`)
+    expect(today).toContain(`id="engine-today-spent"`)
+    expect(text(today)).toContain(`$13 of $200`)
+  })
+
+  it(`shows only today's spend, with no "of $0" and no bar, with no group limit`, () => {
+    const banner = { ...overview().banner, limitsUsd: 0 }
+    const today = card(html(overview({ banner })), `engine-today`)
+    expect(today).toContain(`data-e2e="engine-today-usd">$13</p>`)
+    expect(text(today)).not.toContain(` of `)
+    expect(today).not.toContain(`id="engine-today-spent"`)
+    expect(today).not.toContain(`progress`)
+  })
+
   it(`plots spend per day in dollars on the group limits' scale`, () => {
     // $10 and $12.50 in micros, on the 0–$240 scale a $200 sum of limits sets.
     expect(card(html(overview()), `engine-daily`)).toContain(`d="M0.0,958.3 L1000.0,947.9"`)
+  })
+
+  it(`draws the group limits' sum as a line on the daily chart`, () => {
+    const daily = card(html(overview()), `engine-daily`)
+    expect(daily).toContain(`data-chart-reference`)
+    expect(text(daily)).toContain(`Group limits $200`)
+  })
+
+  it(`draws no group limits line on the daily chart with no group limit`, () => {
+    const banner = { ...overview().banner, limitsUsd: 0 }
+    const daily = card(html(overview({ banner })), `engine-daily`)
+    expect(daily).not.toContain(`data-chart-reference`)
+    expect(text(daily)).not.toContain(`Group limits`)
   })
 
   it(`shows the key figures with merged per $100 and a dash when nothing merged`, () => {

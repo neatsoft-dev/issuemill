@@ -154,6 +154,7 @@ test.describe("Spend", () => {
       await gotoApp(page, `/spend`, figures)
       await expect(figures).toContainText("$42 of $200")
       await expect(page.locator("[data-e2e=spend-group-limits]")).toHaveText("Group limits $200")
+      await expect(page.locator("[data-e2e=spend-daily] [data-chart-reference]")).toHaveCount(1)
       await expect(figures).toContainText("8 issues for $250")
       const chart = page.locator("[data-e2e=spend-daily] [aria-label^='Spend per day in']")
       await expect(chart).toHaveAttribute(
@@ -202,6 +203,39 @@ test.describe("Spend", () => {
             await page.screenshot({ path: test.info().outputPath(`spend-390.png`), fullPage: true })
           }
         }
+      }
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("with no group limit shows today's spend alone and draws no limit line on the chart", async ({ page, request }) => {
+    const email = `e2e-spend-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.route("**/api/engine/spend?*", (route) => serveSpend(route, 0))
+      const figures = page.locator("[data-e2e=spend-figures]")
+      await gotoApp(page, `/spend`, figures)
+      await expect(figures).toContainText("Spent today")
+      await expect(figures).toContainText("$42")
+      await expect(figures).not.toContainText(" of ")
+      await expect(page.locator("[data-e2e=spend-group-limits]")).toHaveCount(0)
+      const daily = page.locator("[data-e2e=spend-daily]")
+      await expect(daily.locator("svg path").first()).toBeVisible()
+      await expect(daily.locator("[data-chart-reference]")).toHaveCount(0)
+      await expect(daily).not.toContainText("Group limits")
+      for (const width of [390, 360]) {
+        await page.setViewportSize({ width, height: 2400 })
+        const overflow = await page.evaluate(() =>
+          document.documentElement.scrollWidth - document.documentElement.clientWidth
+        )
+        expect(overflow, `/spend with no limit scrolls sideways at ${width} px`)
+          .toBeLessThanOrEqual(0)
+        await page.screenshot({
+          path: test.info().outputPath(`spend-no-limit-${width}.png`),
+          fullPage: true,
+        })
       }
     } finally {
       await cleanup(request, email)

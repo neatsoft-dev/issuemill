@@ -303,8 +303,10 @@ function achievements(d: Digest): string[] {
 /** Spend against the group limits' sum, the goal metric, and how the done issues count. */
 function spend(d: Digest): string[] {
   const windowMicros = d.runs.reduce((sum, run) => sum + (run.costMicros ?? 0), 0)
+  // With no group limit the sum is 0: "of $0" would read as a blown budget.
+  const budget = d.limitsUsd > 0 ? ` of $${d.limitsUsd}` : ``
   const out = [
-    `Spend: ${dollars(d.todayMicros)} today of $${d.limitsUsd}, ${
+    `Spend: ${dollars(d.todayMicros)} today${budget}, ${
       dollars(windowMicros)
     } in the window, at API prices.`,
     goalText(`this window`, d.done.length, windowMicros),

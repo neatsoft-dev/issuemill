@@ -405,8 +405,9 @@ function Daily(
             ),
           ),
         ]}
-        referenceValue={limits}
-        referenceLabel={TEXT.limitsLine(usd(limits))}
+        // With no group limit the sum is 0: a "Group limits $0" line would read as a blown budget.
+        referenceValue={limits > 0 ? limits : undefined}
+        referenceLabel={limits > 0 ? TEXT.limitsLine(usd(limits)) : undefined}
         ariaLabel={SPEND_TEXT.dailyLabel(month)}
         dataTable={false}
         height={220}

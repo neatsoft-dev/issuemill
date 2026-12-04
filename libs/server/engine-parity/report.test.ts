@@ -25,8 +25,11 @@ const lines = (old: string[], now: string[], changed: string[] = []) =>
     line.explained,
   ])
 
-const SPEND = (today: string, window: string, budget = `$1000`) =>
-  `Spend: ${today} today of ${budget}, ${window} in the window, at API prices.`
+/** A `Spend:` line; a `null` budget is the new engine's line with no group limit. */
+const SPEND = (today: string, window: string, budget: string | null = `$1000`) =>
+  `Spend: ${today} today${
+    budget === null ? `` : ` of ${budget}`
+  }, ${window} in the window, at API prices.`
 
 Deno.test(`the same lines in another order match, and a line one side has twice is one difference`, () => {
   const old = [`Since x`, ``, `Waiting`, `- acme/a#1: "a"`, `- acme/a#2: "b"`, `- acme/a#2: "b"`]
@@ -192,6 +195,33 @@ Deno.test(`a Spend line with another budget is unexplained, a run running or not
     lines([`Since x`, SPEND(`$1.00`, `$5.00`), ...run], [
       `Since x`,
       SPEND(`$1.00`, `$5.00`, `$200`),
+      ...run,
+    ]).map((l) => l.at(-1)),
+  ).toEqual([false, false])
+})
+
+Deno.test(`a new Spend line with no budget has the old line's "of $0" budget`, () => {
+  expect(
+    lines([`Since x`, SPEND(`$1.00`, `$5.00`, `$0`)], [`Since x`, SPEND(`$9.00`, `$5.00`, null)]),
+  ).toEqual([
+    [`new`, `spend`, SPEND(`$9.00`, `$5.00`, null), true],
+    [`old`, `spend`, SPEND(`$1.00`, `$5.00`, `$0`), true],
+  ])
+})
+
+Deno.test(`two Spend lines with no budget compare by their amounts`, () => {
+  expect(
+    lines([`Since x`, SPEND(`$1.00`, `$5.00`, null)], [`Since x`, SPEND(`$9.00`, `$5.00`, null)])
+      .map((l) => l.at(-1)),
+  ).toEqual([true, true])
+})
+
+Deno.test(`a new Spend line with no budget against an old "of $200" is unexplained`, () => {
+  const run = [`Runs`, `- lead (running) $1.00`]
+  expect(
+    lines([`Since x`, SPEND(`$1.00`, `$5.00`, `$200`), ...run], [
+      `Since x`,
+      SPEND(`$1.00`, `$5.00`, null),
       ...run,
     ]).map((l) => l.at(-1)),
   ).toEqual([false, false])

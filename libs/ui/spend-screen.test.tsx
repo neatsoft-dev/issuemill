@@ -278,6 +278,18 @@ describe(`Spend's month`, () => {
     ])
   })
 
+  it(`draws the group limits' sum as a line on the daily chart`, async () => {
+    await mount()
+    expect(one(`spend-daily`)!.querySelector(`[data-chart-reference]`)).not.toBeNull()
+    expect(text(`spend-daily`)).toContain(`Group limits $200`)
+  })
+
+  it(`draws no group limits line on the daily chart with no group limit`, async () => {
+    await mount({ spend: { ...SPEND, limitsUsd: 0 } })
+    expect(one(`spend-daily`)!.querySelector(`[data-chart-reference]`)).toBeNull()
+    expect(text(`spend-daily`)).not.toContain(`Group limits`)
+  })
+
   it(`plots each day's micros as dollars on the group limits' scale`, async () => {
     await mount()
     // Interactive's $1, $2 and $3, on the 0–$240 scale a $200 sum of limits sets.
