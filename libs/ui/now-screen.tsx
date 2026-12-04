@@ -11,7 +11,6 @@ import { useEffect, useRef, useState } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
@@ -21,7 +20,7 @@ import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
 import { Link } from "@spy4x/preact-ui/link"
-import { LINK, SpentToday } from "./engine-parts.tsx"
+import { LINK, ReadFailure, SpentToday, unbroken } from "./engine-parts.tsx"
 import {
   type EngineOverview,
   heldGroups,
@@ -286,7 +285,11 @@ function Connection(
   // Offline before the copy's read answers, the overview's own time stands in for the copy's.
   const copyAt = overview === null ? null : readAt ?? (online ? null : overview.now)
   if (copyAt !== null) {
-    return <Notice tone="warning" data-e2e="now-offline">{T.offline(format.time(copyAt))}</Notice>
+    return (
+      <Notice tone="warning" data-e2e="now-offline">
+        {T.offline(unbroken(format.time(copyAt)))}
+      </Notice>
+    )
   }
   if (down) return <Notice tone="warning" data-e2e="now-reconnecting">{T.reconnecting}</Notice>
   if (back) return <Notice tone="success" live data-e2e="now-live-again">{T.liveAgain}</Notice>
@@ -364,10 +367,13 @@ function SectionErrors(
   return (
     <>
       {messages.map((message) => (
-        <div key={message} class="flex flex-col items-start gap-3" data-e2e="now-error">
-          <ErrorState message={message} />
-          <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
-        </div>
+        <ReadFailure
+          key={message}
+          message={message}
+          onRetry={onRetry}
+          retryLabel={T.retry}
+          dataE2E="now-error"
+        />
       ))}
     </>
   )
@@ -475,10 +481,12 @@ function NowBody(
       </div>
       {failure !== null && online
         ? (
-          <div class="flex flex-col items-start gap-3" data-e2e="now-error">
-            <ErrorState message={failure === `refused` ? T.refused : T.error(T.title)} />
-            <Button variant="secondary" onClick={props.onRetry} class={TAP}>{T.retry}</Button>
-          </div>
+          <ReadFailure
+            message={failure === `refused` ? T.refused : T.error(T.title)}
+            onRetry={props.onRetry}
+            retryLabel={T.retry}
+            dataE2E="now-error"
+          />
         )
         : null}
       {alarms.length > 0 || banners.length > 0
@@ -515,7 +523,7 @@ function NowBody(
                     data-e2e="now-banner"
                   >
                     {banner.kind === `stale`
-                      ? T.stale(format.time(banner.checkedAt))
+                      ? T.stale(unbroken(format.time(banner.checkedAt)))
                       : T.unread(banner.repo)}
                   </Notice>
                 )

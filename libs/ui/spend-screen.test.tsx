@@ -14,6 +14,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
 import { type Period, PeriodUnit } from "@spy4x/time/period"
+import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
 import { parseBudget } from "./budget-field.tsx"
 import { ARABIC, ENGLISH } from "./i18n-testing.ts"
@@ -153,6 +154,8 @@ describe(`Spend's figures`, () => {
     expect(text(`spend-figures`)).toContain(`Spent today`)
     expect(text(`spend-figures`)).toContain(`$42 of $200`)
     expect(text(`spend-figures`)).not.toContain(`%`)
+    // With a limit the figure keeps the far edge, above the bar's end.
+    expect(one(`spend-figures`)!.querySelector(`p`)!.className).toContain(`justify-between`)
   })
 
   it(`keeps the bar neutral past the group limits' sum while no group is held, with no "over"`, async () => {
@@ -162,9 +165,16 @@ describe(`Spend's figures`, () => {
     expect(fill()).toContain(`bg-primary`)
   })
 
-  it(`writes only "Spent today $20" with no group limit: no "of $0", no bar, no sum line`, async () => {
+  it(`writes only "Spent today $20" with no group limit, the amount by its label: no "of $0", no bar, no sum line`, async () => {
     await mount({ spend: { ...SPEND, todayMicros: 20_000_000, limitsUsd: 0 } })
     expect(text(`spend-figures`)).toContain(`Spent today⁨$20⁩`)
+    // The amount sits right after its label, not pushed to the column's far edge.
+    const row = one(`spend-figures`)!.querySelector(`p`)!
+    expect(row.textContent).toBe(`Spent today⁨$20⁩`)
+    expect(row.className.split(` `)).not.toContain(`justify-between`)
+    expect(row.className.split(` `)).toEqual(
+      expect.arrayContaining([`flex-wrap`, `items-baseline`, `gap-x-2`]),
+    )
     expect(text(`spend-figures`)).not.toContain(` of `)
     expect(one(`spend-figures`)?.querySelector(`[role="progressbar"]`)).toBeNull()
     expect(one(`spend-group-limits`)).toBeNull()
@@ -444,6 +454,21 @@ describe(`Spend's states`, () => {
     const notice = text(`spend-offline`)
     expect(notice).toBe(ARABIC.t(`OfflineCopy.spend`, { time: `05:00` }))
     expect(notice).not.toContain(`Not live`)
+  })
+
+  it(`keeps a 12-hour time and its AM whole in the offline and stale notices`, async () => {
+    const us = createFormatters({ locale: `en-US`, timeZone: `UTC` })
+    await mount({ online: false }, us)
+    expect(text(`spend-offline`)).toContain(`as of 5:00${NO_BREAK_SPACE}AM.`)
+    await act(() => render(null, root!))
+    await mount({ spend: { ...SPEND, lastImport: `2026-11-12T04:44:59.000Z` } }, us)
+    expect(text(`spend-stale`)).toContain(`4:44${NO_BREAK_SPACE}AM.`)
+    await act(() => render(null, root!))
+    // Arabic's time keeps its digits and its "ص" together, in the sentence's order.
+    await mount({ online: false }, arabic, ARABIC)
+    expect(text(`spend-offline`)).toBe(
+      ARABIC.t(`OfflineCopy.spend`, { time: `٥:٠٠${NO_BREAK_SPACE}ص` }),
+    )
   })
 })
 

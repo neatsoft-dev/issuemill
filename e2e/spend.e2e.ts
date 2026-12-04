@@ -225,6 +225,15 @@ test.describe("Spend", () => {
       await expect(daily.locator("svg path").first()).toBeVisible()
       await expect(daily.locator("[data-chart-reference]")).toHaveCount(0)
       await expect(daily).not.toContainText("Group limits")
+      // On a wide screen the amount still sits right after its label, not at the column's far edge.
+      await page.setViewportSize({ width: 1440, height: 2400 })
+      const row = figures.locator("p", { hasText: "Spent today" }).first()
+      const [label, amount] = await Promise.all(
+        [0, 1].map((n) => row.locator(":scope > span").nth(n).boundingBox()),
+      )
+      expect(label && amount, `Spent today's label or amount is not laid out`).toBeTruthy()
+      expect(amount!.x - (label!.x + label!.width), `Spent today's amount drifts from its label`)
+        .toBeLessThanOrEqual(24)
       for (const width of [390, 360]) {
         await page.setViewportSize({ width, height: 2400 })
         const overflow = await page.evaluate(() =>

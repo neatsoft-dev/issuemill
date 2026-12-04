@@ -482,6 +482,10 @@ describe(`Runs' states`, () => {
     await mount({ runs: null, failure: `refused` })
     expect(one(`runs-error`)?.textContent).toContain(RUNS_TEXT.refused)
     expect(one(`runs-error`)?.textContent).not.toContain(`Check your connection`)
+    // The box spans the column, its text at the start edge, so Try again lines up under it.
+    expect(one(`runs-error`)?.querySelector(`[role="alert"]`)?.className.split(` `)).toEqual(
+      expect.arrayContaining([`mx-0`, `max-w-none`, `self-stretch`, `text-start`]),
+    )
   })
 
   it(`says no run exists yet, with no filter bar`, async () => {

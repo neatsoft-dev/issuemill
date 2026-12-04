@@ -52,6 +52,7 @@ import {
   LINK,
   OfflineCopy,
   OfflinePage,
+  ReadFailure,
 } from "./engine-parts.tsx"
 import {
   type CursorProps,
@@ -315,10 +316,12 @@ function ReadError(
   },
 ): JSX.Element {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="project-error">
-      <ErrorState message={failure === `refused` ? T.refused(what) : T.error(what)} />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
-    </div>
+    <ReadFailure
+      message={failure === `refused` ? T.refused(what) : T.error(what)}
+      onRetry={onRetry}
+      retryLabel={T.retry}
+      dataE2E="project-error"
+    />
   )
 }
 

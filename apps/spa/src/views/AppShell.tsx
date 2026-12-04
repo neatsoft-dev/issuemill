@@ -20,6 +20,7 @@ import { signOut } from "../state/auth.ts"
 import { groupsStore } from "../state/groups.ts"
 import { needsYouCount, waitingKey } from "@domain/engine"
 import { needsYouStore } from "../state/engine-overview.ts"
+import { engineProjectsStore } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
 import { newNoteStore } from "../state/new-note.ts"
 import {
@@ -257,8 +258,13 @@ export function AppShell(
     openShortcuts: () => shortcutsOpen.value = true,
     overviewPage: overviewPageActions.value,
     benchmarkPage: benchmarkPageActions.value,
+    // A refused projects read hides Add project on the page, so `c` offers it neither.
     projectsPage: location === RINGMASTER_PATHS.projects
-      ? { addProject: () => navigate(PROJECT_NEW_PATH) }
+      ? {
+        addProject: engineProjectsStore.failure.value === `refused`
+          ? null
+          : () => navigate(PROJECT_NEW_PATH),
+      }
       : null,
     nowPage: Boolean(nowPageActions.value),
     answerNext: dockActions.value?.answerNext ?? null,

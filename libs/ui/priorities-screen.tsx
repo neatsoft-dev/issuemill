@@ -15,7 +15,6 @@ import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
@@ -33,7 +32,7 @@ import {
   projectLabel,
   type ShareMode,
 } from "@domain/engine"
-import { LINK, OfflineCopy, OfflinePage } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
 import { PRIORITIES_TEXT as T } from "./priorities-text.ts"
@@ -471,9 +470,11 @@ function ReadError(
   { message, onRetry }: { message: string; onRetry: () => void },
 ): JSX.Element {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="priorities-read-error">
-      <ErrorState message={message} class="mx-0 max-w-none self-stretch text-start" />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
-    </div>
+    <ReadFailure
+      message={message}
+      onRetry={onRetry}
+      retryLabel={T.retry}
+      dataE2E="priorities-read-error"
+    />
   )
 }

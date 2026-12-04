@@ -294,6 +294,34 @@ describe(`Projects' states`, () => {
     expect(one(`projects-error`)?.textContent).not.toContain(`Check your connection`)
   })
 
+  it(`offers no Add project after a refusal, before any rows or over them, the box lined up with Try again`, async () => {
+    await mount({ projects: null, failure: `refused` })
+    expect(one(`projects-error`)?.querySelector(`button`)?.textContent).toBe(PROJECTS_TEXT.retry)
+    expect(one(`projects-error`)?.querySelector(`[role="alert"]`)?.className).toContain(
+      `text-start`,
+    )
+    expect(one(`project-add-open`)).toBeNull()
+    await act(() => render(null, root!))
+    await mount({ failure: `refused` })
+    expect(rows()).toHaveLength(4)
+    expect(one(`projects-error`)?.textContent).toContain(PROJECTS_TEXT.refused)
+    expect(one(`project-add-open`)).toBeNull()
+    await act(() => render(null, root!))
+    await mount({ projects: [], failure: `refused` })
+    expect(one(`projects-empty`)).not.toBeNull()
+    expect(one(`projects-empty-add`)).toBeNull()
+    expect(one(`project-add-open`)).toBeNull()
+  })
+
+  it(`keeps Add project when the server could not be reached`, async () => {
+    await mount({ projects: null, failure: `unreachable` })
+    expect(one(`projects-error`)?.querySelector(`button`)?.textContent).toBe(PROJECTS_TEXT.retry)
+    expect(one(`project-add-open`)).not.toBeNull()
+    await act(() => render(null, root!))
+    await mount({ projects: [], failure: `unreachable` })
+    expect(one(`projects-empty-add`)).not.toBeNull()
+  })
+
   it(`keeps the rows shown when a later read fails`, async () => {
     await mount({ failure: `unreachable` })
     expect(one(`projects-error`)).not.toBeNull()

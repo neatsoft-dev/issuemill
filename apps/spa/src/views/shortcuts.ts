@@ -16,8 +16,11 @@ export interface SpaShortcutPorts {
   overviewPage?: { openRange(): void; openCustomise(): void } | null
   /** The benchmark page's keys while it is open; `null` or left out on every other page. */
   benchmarkPage?: { run(): void; copy(): void } | null
-  /** The projects page's key while it is open; `null` or left out on every other page. */
-  projectsPage?: { addProject(): void } | null
+  /**
+   * The projects page's key while it is open; `null` or left out on every other page.
+   * `addProject` is `null` while the server refuses the projects, so `c` is neither bound nor listed.
+   */
+  projectsPage?: { addProject: (() => void) | null } | null
   /** Whether Now is open, whose answer keys its screen binds and this list only names. */
   nowPage?: boolean
   /**
@@ -105,7 +108,7 @@ const SPEND_ROWS = [
  * The SPA's keyboard shortcuts, the one list the "Keyboard shortcuts" dialog shows and the frame
  * binds, each described by a key of the `app` catalog: `?` and Escape, the palette's keys, which
  * the palette binds itself and this list only names, and a `g` sequence for each page of the rail
- * and for the profile. The projects page adds `c` for "Add project" while it is open, and lists
+ * and for the profile. The projects page adds `c` for "Add project" while it is open and the server does not refuse it, and lists
  * its row keys ({@link PROJECTS_ROWS}). Seed's hidden pages keep their own keys while they are
  * open: the overview's `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys
  * ({@link NOW_ROWS}), Spend its month keys ({@link SPEND_ROWS}), a project's page its lead
@@ -137,14 +140,15 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     go(GO_TO_KEYS.spend, `Frame.spend`, RINGMASTER_PATHS.spend),
     go(GO_TO_KEYS.limits, `Frame.limits`, RINGMASTER_PATHS.limits),
     go(PROFILE_KEYS, `Shortcuts.profile`, SCREEN_PATHS.profile),
-    ...(ports.projectsPage
+    ...(ports.projectsPage?.addProject
       ? [{
         keys: "c",
         description: `Palette.addProject`,
         group: page,
         run: ports.projectsPage.addProject,
-      }, ...PROJECTS_ROWS.map((row) => ({ ...row, group: page }))]
+      }]
       : []),
+    ...(ports.projectsPage ? PROJECTS_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.overviewPage
       ? [
         {

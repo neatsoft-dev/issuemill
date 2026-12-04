@@ -40,7 +40,8 @@ shortens to fit; a left-out fact takes no room). Every name and number is isolat
 right-to-left language keeps its order.
 
 With no project at all the page says "No projects yet" and offers Add project. "Add project" is
-the page's one action; `c` opens it too.
+the page's one action; `c` opens it too. After the server refuses the page, neither the button nor
+`c` offers it, since the add would be refused as well; the command palette still lists it.
 
 | Key      | What it does                         |
 | -------- | ------------------------------------ |

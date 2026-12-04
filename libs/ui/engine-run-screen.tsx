@@ -38,7 +38,15 @@ import {
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
-import { AgentText, IssueLink, LINK, OfflineCopy, OfflinePage, PrLink } from "./engine-parts.tsx"
+import {
+  AgentText,
+  IssueLink,
+  LINK,
+  OfflineCopy,
+  OfflinePage,
+  PrLink,
+  ReadFailure,
+} from "./engine-parts.tsx"
 import {
   duration,
   runNameAt,
@@ -352,22 +360,15 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
           )
           : failure
           ? (
-            <div class="flex flex-col items-start gap-3">
-              <ErrorState
-                message={t.t(failure === `refused` ? `RunPage.refused` : `RunPage.error`)}
-                dataE2E="engine-run-error"
-              />
-              <Button
-                variant="secondary"
-                class="min-h-11 sm:min-h-9"
-                onClick={() => {
-                  retried.current = true
-                  onRetry()
-                }}
-              >
-                {t.t(`RunPage.retry`)}
-              </Button>
-            </div>
+            <ReadFailure
+              message={t.t(failure === `refused` ? `RunPage.refused` : `RunPage.error`)}
+              onRetry={() => {
+                retried.current = true
+                onRetry()
+              }}
+              retryLabel={t.t(`RunPage.retry`)}
+              boxDataE2E="engine-run-error"
+            />
           )
           : (
             <div role="status" aria-label={t.t(`RunPage.loading`)} data-e2e="engine-run-loading">

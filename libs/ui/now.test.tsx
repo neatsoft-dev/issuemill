@@ -19,6 +19,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
 import { age, firstLine, NOW_TEXT } from "./now-text.ts"
 
@@ -143,7 +144,11 @@ interface Calls {
 }
 
 /** Renders Now with `props` over the defaults; a second call re-renders the same root. */
-async function mount(props: Partial<NowScreenProps> = {}, translator = ENGLISH): Promise<Calls> {
+async function mount(
+  props: Partial<NowScreenProps> = {},
+  translator = ENGLISH,
+  format = formats,
+): Promise<Calls> {
   const calls: Calls = { navigated: [], opened: [], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
@@ -152,7 +157,7 @@ async function mount(props: Partial<NowScreenProps> = {}, translator = ENGLISH):
   await act(() =>
     render(
       <I18nContext.Provider value={translator}>
-        <FormatContext.Provider value={formats}>
+        <FormatContext.Provider value={format}>
           <NowScreen
             overview={overview()}
             failure={null}
@@ -560,7 +565,7 @@ describe(`Now's rows`, () => {
     expect(one(`now-first-line`)?.textContent).toBe(`Nothing needs you. 1 run working.`)
   })
 
-  it(`writes only "Spent today $20" with no group limit: no "of $0", no bar, no sum line`, async () => {
+  it(`writes only "Spent today $20" with no group limit, the amount by its label: no "of $0", no bar, no sum line`, async () => {
     await mount({
       overview: overview({
         banner: { ...overview().banner, todayMicros: 20_000_000, limitsUsd: 0 },
@@ -568,6 +573,8 @@ describe(`Now's rows`, () => {
     })
     const today = one(`now-today`)!
     expect(today.textContent).toContain(`Spent today⁨$20⁩`)
+    const row = [...today.querySelectorAll(`p`)].find((p) => p.textContent === `Spent today⁨$20⁩`)
+    expect(row?.className.split(` `)).not.toContain(`justify-between`)
     expect(today.textContent).not.toContain(` of `)
     expect(today.querySelector(`[role="progressbar"]`)).toBeNull()
     expect(one(`now-group-limits`)).toBeNull()
@@ -727,6 +734,34 @@ describe(`Now while loading, failing and offline`, () => {
     expect(pageText()).not.toContain(`Check your connection`)
     await act(() => (errors[0].querySelector(`button`) as unknown as HTMLElement).click())
     expect(calls.retried).toBe(1)
+  })
+
+  it(`spans the refusal's box across the column, its text at the start edge above Try again`, async () => {
+    await mount({ overview: null, failure: `refused` })
+    const box = one(`now-error`)!.querySelector(`[role="alert"]`)!.className.split(` `)
+    expect(box).toEqual(
+      expect.arrayContaining([`mx-0`, `max-w-none`, `self-stretch`, `text-start`]),
+    )
+    expect(box).not.toContain(`mx-auto`)
+    expect(box).not.toContain(`text-center`)
+    await mount({ failure: `refused` })
+    expect(one(`now-error`)!.querySelector(`[role="alert"]`)!.className).toContain(`text-start`)
+  })
+
+  it(`keeps a 12-hour time and its AM whole in the offline and stale notices`, async () => {
+    const us = createFormatters({ locale: `en-US`, timeZone: `UTC` })
+    const at = `2026-11-12T01:37:00.000Z`
+    await mount({ readAt: at }, ENGLISH, us)
+    expect(one(`now-offline`)?.textContent).toContain(`at 1:37${NO_BREAK_SPACE}AM.`)
+    await act(() => render(null, root!))
+    await mount(
+      {
+        overview: overview({ waiting: { rows: [], checkedAt: ago(16), failures: [] } }),
+      },
+      ENGLISH,
+      us,
+    )
+    expect(one(`now-banner`)?.textContent).toContain(`at 9:44${NO_BREAK_SPACE}AM.`)
   })
 
   it(`keeps the last overview with one error over it when a later read failed`, async () => {

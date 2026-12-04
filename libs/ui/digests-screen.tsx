@@ -22,7 +22,7 @@ import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader, TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { type DigestPage, type DigestRow, issueUrl, prLink } from "@domain/engine"
-import { AgentText, LINK, ROW_LINK } from "./engine-parts.tsx"
+import { AgentText, LINK, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -99,10 +99,12 @@ function Loading(
 /** A read failed: `message` and Try again. */
 function ReadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="digests-error">
-      <ErrorState message={message} />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{DIGESTS_TEXT.retry}</Button>
-    </div>
+    <ReadFailure
+      message={message}
+      onRetry={onRetry}
+      retryLabel={DIGESTS_TEXT.retry}
+      dataE2E="digests-error"
+    />
   )
 }
 

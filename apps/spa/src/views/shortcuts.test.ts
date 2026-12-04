@@ -116,6 +116,17 @@ describe("SPA keyboard shortcuts", () => {
     expect(page.slice(1).filter((row) => row.run)).toEqual([])
   })
 
+  it("offers no c after the server refused the projects, and still lists the row keys", () => {
+    const list = spaShortcutRows({
+      navigate: () => {},
+      openShortcuts: () => {},
+      projectsPage: { addProject: null },
+    })
+    const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => row.keys)).toEqual(["j", "k", "enter"])
+    expect(list.map((row) => row.keys)).not.toContain("c")
+  })
+
   it("lists Now's answer keys under This page while Now is open, binding none of them", () => {
     const now = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, nowPage: true })
     const page = now.filter((row) => row.group === SHORTCUT_GROUPS.page)

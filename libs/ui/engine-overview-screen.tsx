@@ -1,8 +1,6 @@
 import type { JSX } from "preact"
 import { Kpi, KpiGrid } from "@spy4x/preact-charts/kpi"
 import { LineChart } from "@spy4x/preact-charts/line-chart"
-import { Button } from "@spy4x/preact-ui/button"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat, When } from "@spy4x/preact-ui/format"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
@@ -21,7 +19,7 @@ import {
   usdToMicros,
 } from "@domain/engine"
 import { EngineAcrossCards } from "./engine-overview-across.tsx"
-import { spendTone } from "./engine-parts.tsx"
+import { ReadFailure, spendTone } from "./engine-parts.tsx"
 import {
   EngineQueueTable,
   EngineRunsTable,
@@ -120,10 +118,12 @@ export function EngineOverviewScreen(
       {overview === null
         ? error
           ? (
-            <div class="flex flex-col items-start gap-3">
-              <ErrorState message={`${TEXT.error} ${error}`} dataE2E="engine-overview-error" />
-              <Button variant="secondary" onClick={onRetry}>{TEXT.retry}</Button>
-            </div>
+            <ReadFailure
+              message={`${TEXT.error} ${error}`}
+              onRetry={onRetry}
+              retryLabel={TEXT.retry}
+              boxDataE2E="engine-overview-error"
+            />
           )
           : (
             <div role="status" aria-label={TEXT.loading} data-e2e="engine-overview-loading">

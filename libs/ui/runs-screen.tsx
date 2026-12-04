@@ -30,7 +30,7 @@ import {
   type RunListRow,
   type RunPeriod,
 } from "@domain/engine"
-import { EngineStatus, OfflineCopy, OfflinePage, ROW_LINK } from "./engine-parts.tsx"
+import { EngineStatus, OfflineCopy, OfflinePage, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
 import { duration, modeName, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runTitle } from "./engine-run-text.ts"
 import { useAppText } from "./i18n.ts"
@@ -155,10 +155,12 @@ function ReadError(
   { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
 ): JSX.Element {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="runs-error">
-      <ErrorState message={failure === `refused` ? RUNS_TEXT.refused : RUNS_TEXT.error} />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{RUNS_TEXT.retry}</Button>
-    </div>
+    <ReadFailure
+      message={failure === `refused` ? RUNS_TEXT.refused : RUNS_TEXT.error}
+      onRetry={onRetry}
+      retryLabel={RUNS_TEXT.retry}
+      dataE2E="runs-error"
+    />
   )
 }
 

@@ -15,9 +15,7 @@ import { DEFAULT_CHART_PALETTE } from "@spy4x/preact-charts/colors"
 import { Kpi } from "@spy4x/preact-charts/kpi"
 import { LineChart } from "@spy4x/preact-charts/line-chart"
 import { RankedBars } from "@spy4x/preact-charts/ranked-bars"
-import { Button } from "@spy4x/preact-ui/button"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
@@ -37,7 +35,14 @@ import {
   type TimeLost,
 } from "@domain/engine"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
-import { LINK, OfflineCopy, OfflinePage, SpentToday } from "./engine-parts.tsx"
+import {
+  LINK,
+  OfflineCopy,
+  OfflinePage,
+  ReadFailure,
+  SpentToday,
+  unbroken,
+} from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
@@ -202,10 +207,12 @@ function Loading({ rows = 6 }: { rows?: number }): JSX.Element {
 /** The read failed: the spec's words and Try again. */
 function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="spend-error">
-      <ErrorState message={SPEND_TEXT.error} />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{SPEND_TEXT.retry}</Button>
-    </div>
+    <ReadFailure
+      message={SPEND_TEXT.error}
+      onRetry={onRetry}
+      retryLabel={SPEND_TEXT.retry}
+      dataE2E="spend-error"
+    />
   )
 }
 
@@ -225,7 +232,7 @@ function SpendBody(
         ? (
           <Notice tone="warning" live={false} data-e2e="spend-stale">
             {SPEND_TEXT.stale(
-              `${format.dayMonth(spend.lastImport!)} ${format.time(spend.lastImport!)}`,
+              `${format.dayMonth(spend.lastImport!)} ${unbroken(format.time(spend.lastImport!))}`,
             )}
           </Notice>
         )

@@ -7,6 +7,8 @@
  */
 import { Fragment, type JSX } from "preact"
 import { Badge } from "@spy4x/preact-ui/badge"
+import { Button } from "@spy4x/preact-ui/button"
+import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { isolate } from "@spy4x/preact-ui/bdi"
@@ -57,8 +59,46 @@ export function OfflineCopy(
   const t = useAppText()
   return (
     <Notice tone="warning" data-e2e={dataE2E}>
-      {t.t(OFFLINE_KEYS[page], { time: format.time(at) })}
+      {t.t(OFFLINE_KEYS[page], { time: unbroken(format.time(at)) })}
     </Notice>
+  )
+}
+
+/**
+ * A formatted clock time that never breaks across lines: each space in it, such as the one before
+ * "AM", becomes a {@link NO_BREAK_SPACE}, so a narrow screen never shows "1:37" then "AM".
+ */
+export const unbroken = (time: string): string => time.replace(/\s/gu, NO_BREAK_SPACE)
+
+/** U+00A0, named: the character itself is invisible in source. */
+export const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
+
+/** A button alone on its line: the house touch target (ui-layout rule 8). */
+const TAP = `min-h-11 sm:min-h-9`
+
+/**
+ * A page's read that failed: its words in a box as wide as the column, its text at the start edge,
+ * and Try again under the box's start edge, not under a centred narrower box. `dataE2E` hooks the
+ * whole area; `boxDataE2E` the box alone, for a page whose hook names only the message.
+ */
+export function ReadFailure(
+  { message, onRetry, retryLabel, dataE2E, boxDataE2E }: {
+    message: string
+    onRetry: () => void
+    retryLabel: string
+    dataE2E?: string
+    boxDataE2E?: string
+  },
+): JSX.Element {
+  return (
+    <div class="flex flex-col items-start gap-3" data-e2e={dataE2E}>
+      <ErrorState
+        message={message}
+        dataE2E={boxDataE2E}
+        class="mx-0 max-w-none self-stretch text-start"
+      />
+      <Button variant="secondary" onClick={onRetry} class={TAP}>{retryLabel}</Button>
+    </div>
   )
 }
 
@@ -134,7 +174,8 @@ export function SpentToday(
   const limits = usd(limitsUsd)
   if (limitsUsd <= 0) {
     return (
-      <p class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 text-sm">
+      // The amount right after its label: alone at the far edge it reads as loosely tied.
+      <p class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
         <span class="font-medium">{SPENT_TODAY.label}</span>
         <span class="tabular-nums">{isolate(used)}</span>
       </p>

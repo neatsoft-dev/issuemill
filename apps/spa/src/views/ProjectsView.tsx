@@ -14,7 +14,7 @@ const network = createOnlineStatus()
 /**
  * Wires `/projects` to the projects store. The store reads every project while the page is open,
  * and again on every hint that the mirror changed the old engine's tables. `c` (Add project) is
- * bound by the SPA's shortcut rows. A person below operator goes to the app's home.
+ * bound by the SPA's shortcut rows, except while the server refuses the projects. A person below operator goes to the app's home.
  */
 export function ProjectsView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)

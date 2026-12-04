@@ -3,7 +3,7 @@
  * the Claude account it runs on, its queued items, what needs the owner and its spend over 7 days,
  * so a glance tells a busy project from an idle one. An account the host has no sign-in for says
  * so, since none of its runs start. A row opens the project's page; `j`/`k`/Enter move through the rows
- * and open one. Add project is the one action; the SPA binds `c` to it.
+ * and open one. Add project is the one action, hidden after a refusal; the SPA binds `c` to it.
  *
  * @module
  */
@@ -12,7 +12,6 @@ import { useEffect, useState } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
@@ -22,7 +21,7 @@ import { IconPlus } from "@spy4x/preact-icons"
 import type { Formatters } from "@spy4x/time/format"
 import type { AccountUsage, ProjectListRow } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
-import { OfflineCopy, OfflinePage } from "./engine-parts.tsx"
+import { OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
@@ -105,25 +104,28 @@ export function loadText(row: ProjectListRow, format: Formatters): string {
 }
 
 /**
- * The page's header, the same in every state, with Add project as its one action. `c` opens it
- * too: the SPA's shortcut rows bind the key, so the action binds none.
+ * The page's header, with Add project as its one action unless the server refused the page
+ * (`canAdd` false): an action that cannot happen is hidden (ui-layout rule 3). `c` opens it too:
+ * the SPA's shortcut rows bind the key, so the action binds none.
  */
-function Header({ navigate }: { navigate?: Navigate }): JSX.Element {
+function Header({ navigate, canAdd }: { navigate?: Navigate; canAdd: boolean }): JSX.Element {
   return (
     <PageHeader
       title={PROJECTS_TEXT.title}
       subtitle={PROJECTS_TEXT.subtitle}
       titleDataE2E="page-title"
       navigate={navigate}
-      action={
-        <PageAction
-          label={PROJECT_ADD_TEXT.title}
-          Icon={IconPlus}
-          href={PROJECT_NEW_PATH}
-          navigate={navigate}
-          dataE2E="project-add-open"
-        />
-      }
+      action={canAdd
+        ? (
+          <PageAction
+            label={PROJECT_ADD_TEXT.title}
+            Icon={IconPlus}
+            href={PROJECT_NEW_PATH}
+            navigate={navigate}
+            dataE2E="project-add-open"
+          />
+        )
+        : undefined}
     />
   )
 }
@@ -147,10 +149,12 @@ function ReadError(
   { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
 ): JSX.Element {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="projects-error">
-      <ErrorState message={failure === `refused` ? PROJECTS_TEXT.refused : PROJECTS_TEXT.error} />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{PROJECTS_TEXT.retry}</Button>
-    </div>
+    <ReadFailure
+      message={failure === `refused` ? PROJECTS_TEXT.refused : PROJECTS_TEXT.error}
+      onRetry={onRetry}
+      retryLabel={PROJECTS_TEXT.retry}
+      dataE2E="projects-error"
+    />
   )
 }
 
@@ -167,6 +171,8 @@ function Problem(
 /** The Projects page; see the module's comment. */
 export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
   const { projects, failure, onRetry, navigate } = props
+  // A refused read means the server refuses this page, so adding a project cannot happen either.
+  const canAdd = failure !== `refused`
   let body: JSX.Element
   if (projects === null) {
     body = failure === null ? <Loading /> : <ReadError failure={failure} onRetry={onRetry} />
@@ -179,16 +185,18 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
             title={PROJECTS_TEXT.emptyTitle}
             headingLevel={2}
             description={PROJECTS_TEXT.emptyBody}
-            action={
-              <Button
-                href={PROJECT_NEW_PATH}
-                navigate={navigate}
-                class={TAP}
-                data-e2e="projects-empty-add"
-              >
-                {PROJECT_ADD_TEXT.title}
-              </Button>
-            }
+            action={canAdd
+              ? (
+                <Button
+                  href={PROJECT_NEW_PATH}
+                  navigate={navigate}
+                  class={TAP}
+                  data-e2e="projects-empty-add"
+                >
+                  {PROJECT_ADD_TEXT.title}
+                </Button>
+              )
+              : undefined}
           />
         </div>
       </>
@@ -203,7 +211,7 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
   }
   return (
     <Stack gap="lg">
-      <Header navigate={navigate} />
+      <Header navigate={navigate} canAdd={canAdd} />
       {body}
     </Stack>
   )

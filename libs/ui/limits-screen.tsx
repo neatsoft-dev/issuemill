@@ -51,7 +51,7 @@ import {
   type SettingChanges,
 } from "@domain/engine"
 import { centsMicros, usd } from "./engine-overview-text.ts"
-import { LINK, OfflineCopy, OfflinePage } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
@@ -631,11 +631,7 @@ export function ReadError(
   { message, onRetry }: { message: string; onRetry: () => void },
 ): JSX.Element {
   return (
-    <div class="flex flex-col items-start gap-3" data-e2e="limits-error">
-      {/* As wide as the cards and lined up with Try again, not a centred narrower box. */}
-      <ErrorState message={message} class="mx-0 max-w-none self-stretch text-start" />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
-    </div>
+    <ReadFailure message={message} onRetry={onRetry} retryLabel={T.retry} dataE2E="limits-error" />
   )
 }
 
