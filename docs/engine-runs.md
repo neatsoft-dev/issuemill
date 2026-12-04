@@ -123,7 +123,8 @@ deno task engine:run wait <id>
 | `ENGINE_ENV_FILE` | `infra/envs/.env` of this checkout     | The file the units read the DB login from |
 | `ENGINE_HARNESS`  | `shipped`                              | The agents and rules a run gets ("The harness") |
 
-The push settings (`ENGINE_NTFY_TOPIC`, `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_FILE`) are in
+The push settings (`ENGINE_NTFY_URL`, `ENGINE_NTFY_TOKEN`, `ENGINE_NTFY_TOPIC`,
+`ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_FILE`) are in
 [engine pushes](engine-pushes.md).
 
 The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, when set,

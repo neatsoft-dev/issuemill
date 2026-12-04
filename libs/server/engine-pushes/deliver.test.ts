@@ -46,6 +46,27 @@ Deno.test(`no request reaches the owner's real topic while pushes are not live`,
   expect(ntfy.taken).toEqual([])
 })
 
+Deno.test(`with ENGINE_NTFY_URL and no account tokens file, the push goes to that server with its token`, async () => {
+  const ntfy = fakeNtfy()
+  const auth: (string | null)[] = []
+  const w = deps(
+    {
+      ENGINE_NTFY_URL: `https://own.example.org`,
+      ENGINE_NTFY_TOKEN: `tk_own`,
+      ENGINE_NTFY_TOPIC: `mine`,
+    },
+    ntfy,
+    null,
+  )
+  w.deps.fetch = (input, init) => {
+    auth.push(new Request(input, init).headers.get(`Authorization`))
+    return ntfy.fetch(input, init)
+  }
+  expect((await deliver(w.deps, PUSH)).sent).toBe(true)
+  expect(ntfy.taken.map((taken) => taken.url)).toEqual([`https://own.example.org/mine`])
+  expect(auth).toEqual([`Bearer tk_own`])
+})
+
 Deno.test(`a push goes to the engine's test topic with the owner's token and its priority`, async () => {
   const ntfy = fakeNtfy()
   const w = deps({ ENGINE_NTFY_TOPIC: `engine-test` }, ntfy)

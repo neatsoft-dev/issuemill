@@ -73,26 +73,33 @@ Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throw
   await expect(watchdogBeat(env, run(false))!()).rejects.toThrow(`systemd-notify failed`)
 })
 
-/** The permission flags of `task`, without the env file's flag. */
+/**
+ * The command that appends the host of `ENGINE_NTFY_URL` to the dispatcher's network permission
+ * (`engine-ntfy-host.ts`), with the env file the task itself reads.
+ */
+const NTFY_HOST =
+  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL ./infra/scripts/engine-ntfy-host.ts)`
+
+/** The permission flags of `task`, without the env file's flag; {@link NTFY_HOST} is shortened. */
 async function flagsOf(task: string): Promise<{ flags: string[]; script: string | undefined }> {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
   // A `$(…)` inside a flag holds spaces, so a word runs on until the substitution closes.
-  const words = config.tasks[task].command.replace(/--env-file=\$\(.*?\) /, ``)
-    .match(/(?:\$\([^)]*\)|\S)+/g) ?? []
+  const words = config.tasks[task].command.replace(NTFY_HOST, `<ENGINE_NTFY_URL-host>`)
+    .replace(/--env-file=\$\(.*?\) /, ``).match(/(?:\$\([^)]*\)|\S)+/g) ?? []
   return {
     flags: words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`)),
     script: words.at(-1),
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes, ping its watchdog, remove a dead run's containers, and reach nothing else`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes to the owner's ntfy server and to the host of ENGINE_NTFY_URL, ping its watchdog, remove a dead run's containers, and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com`,
+    `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com<ENGINE_NTFY_URL-host>`,
     `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying`,
     `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker`,

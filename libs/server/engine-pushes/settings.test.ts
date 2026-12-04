@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { accountValues, pushesLive, pushTarget } from "./settings.ts"
+import { accountValues, ntfyHost, pushesLive, pushTarget } from "./settings.ts"
 import { ACCOUNTS, envOf } from "./testing/fake-ntfy.ts"
 
 Deno.test(`only the three ntfy lines of the account tokens file are read, unquoted`, () => {
@@ -68,6 +68,78 @@ Deno.test(`a refusal never repeats a setting's value`, () => {
     `NTFY_URL=https://n.example.com\nNTFY_TOPIC=real\nNTFY_TOKEN=tk secret with spaces`,
   )
   expect(result).toEqual({ ok: false, reason: `the account tokens file lacks a valid NTFY_TOKEN` })
+})
+
+const OWN = { ENGINE_NTFY_URL: `https://own.example.org`, ENGINE_NTFY_TOPIC: `mine` }
+const OWN_TARGET = { baseUrl: `https://own.example.org`, topic: `mine`, live: false }
+
+Deno.test(`ENGINE_NTFY_URL without ENGINE_NTFY_TOPIC sends nothing`, () => {
+  for (const accounts of [ACCOUNTS, null]) {
+    expect(pushTarget(envOf({ ENGINE_NTFY_URL: OWN.ENGINE_NTFY_URL }), accounts)).toEqual({
+      ok: false,
+      reason: `ENGINE_NTFY_TOPIC is not set`,
+    })
+  }
+})
+
+Deno.test(`an invalid ENGINE_NTFY_URL or ENGINE_NTFY_TOKEN is refused by its name alone`, () => {
+  const cases: [Record<string, string>, string][] = [
+    [{ ...OWN, ENGINE_NTFY_URL: `ftp://secret-host.example.org` }, `ENGINE_NTFY_URL`],
+    [{ ...OWN, ENGINE_NTFY_URL: `own.example.org` }, `ENGINE_NTFY_URL`],
+    [{ ...OWN, ENGINE_NTFY_TOKEN: `tk secret with spaces` }, `ENGINE_NTFY_TOKEN`],
+  ]
+  for (const [env, name] of cases) {
+    for (const accounts of [ACCOUNTS, null]) {
+      expect(pushTarget(envOf(env), accounts)).toEqual({ ok: false, reason: `${name} is invalid` })
+    }
+  }
+})
+
+Deno.test(`with ENGINE_NTFY_URL and no account tokens file, the push goes to that server`, () => {
+  expect(pushTarget(envOf(OWN), null)).toEqual({ ok: true, target: OWN_TARGET })
+  expect(pushTarget(envOf({ ...OWN, ENGINE_NTFY_TOKEN: `tk_own` }), null)).toEqual({
+    ok: true,
+    target: { ...OWN_TARGET, token: `tk_own` },
+  })
+})
+
+Deno.test(`with ENGINE_NTFY_URL, an account tokens file without a valid real topic does not block`, () => {
+  for (const accounts of [``, `NTFY_URL=https://ntfy.example.com`, `NTFY_TOPIC=a/b`]) {
+    expect(pushTarget(envOf(OWN), accounts)).toEqual({ ok: true, target: OWN_TARGET })
+  }
+})
+
+Deno.test(`ENGINE_NTFY_URL wins over the account's server and token`, () => {
+  expect(pushTarget(envOf(OWN), ACCOUNTS)).toEqual({ ok: true, target: OWN_TARGET })
+})
+
+Deno.test(`with ENGINE_NTFY_URL the owner's real topic is still refused while not live`, () => {
+  for (const topic of [`real-topic`, `REAL-topic`]) {
+    expect(pushTarget(envOf({ ...OWN, ENGINE_NTFY_TOPIC: topic }), ACCOUNTS)).toEqual({
+      ok: false,
+      reason: `ENGINE_NTFY_TOPIC is the owner's real topic, and ENGINE_PUSHES_LIVE is not true`,
+    })
+  }
+})
+
+Deno.test(`with ENGINE_NTFY_URL, ENGINE_PUSHES_LIVE=true lets the real topic through`, () => {
+  const env = envOf({ ...OWN, ENGINE_NTFY_TOPIC: `real-topic`, ENGINE_PUSHES_LIVE: `true` })
+  expect(pushTarget(env, ACCOUNTS)).toEqual({
+    ok: true,
+    target: { ...OWN_TARGET, topic: `real-topic`, live: true },
+  })
+})
+
+Deno.test(`the dispatcher's extra host is that of a valid ENGINE_NTFY_URL, and only one host`, () => {
+  const cases: [string | undefined, string | null][] = [
+    [`https://ntfy.example.org/`, `ntfy.example.org`],
+    [`http://127.0.0.1:8080`, `127.0.0.1:8080`],
+    [`https://NTFY.example.org:443`, `ntfy.example.org`],
+    [undefined, null],
+    [`ntfy.example.org`, null],
+    [`https://a.example.org,b.example.org`, null],
+  ]
+  for (const [url, host] of cases) expect(ntfyHost(envOf({ ENGINE_NTFY_URL: url }))).toBe(host)
 })
 
 Deno.test(`pushes are live only when ENGINE_PUSHES_LIVE is true`, () => {

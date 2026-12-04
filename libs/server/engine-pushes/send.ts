@@ -35,7 +35,8 @@ export async function sendPush(
     }
     const delivery = await deliver(deps, push)
     if (!delivery.sent) return { sent: false, detail: delivery.reason }
-    const topic = delivery.live ? `the live topic` : `the test topic`
+    // Not live is the test topic on the owner's instances, and the person's own on a fresh install.
+    const topic = delivery.live ? `the live topic` : `ENGINE_NTFY_TOPIC`
     const detail = `sent to ${topic}${delivery.heldBack ? `, text held back` : ``}`
     const sent = {
       at: deps.now(),

@@ -13,7 +13,7 @@ function world(env: Record<string, string> = {}, stdin = ``) {
     env: envOf(env),
     push: (push, runId) => {
       sent.push({ push, runId })
-      return Promise.resolve({ sent: true, detail: `sent to the test topic` })
+      return Promise.resolve({ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })
     },
     readStdin: (max) => {
       const bytes = new TextEncoder().encode(stdin)
@@ -29,7 +29,7 @@ Deno.test(`a push is good news, or urgent with --urgent, about the run it runs i
   const w = world({ ENGINE_RUN_ID: RUN_ID.toUpperCase() })
   expect(await main([`--title`, `Done`, `All green`], w.deps)).toEqual({
     code: 0,
-    body: { success: true, output: `sent to the test topic` },
+    body: { success: true, output: `sent to ENGINE_NTFY_TOPIC` },
   })
   await main([`--urgent`, `--title`, `Down`, `API is down`], w.deps)
   expect(w.sent).toEqual([

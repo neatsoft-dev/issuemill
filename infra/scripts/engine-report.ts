@@ -30,7 +30,8 @@ import { hostEngineDeps, hostPusher } from "./engine-run.ts"
 
 /**
  * The `engine:report` task's permissions; `tests` in this folder hold the task to them. The network
- * is whole because the ntfy server is named in the account tokens file, not here.
+ * is whole because the ntfy server is named in a setting (`ENGINE_NTFY_URL`, or the account tokens
+ * file), not here.
  */
 export const PERMISSIONS = [
   `--no-prompt`,

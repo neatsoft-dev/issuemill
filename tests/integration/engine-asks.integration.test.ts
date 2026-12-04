@@ -222,7 +222,7 @@ Deno.test(`a blocked run's decision and injection become asks once, and the deci
         id,
         status: `blocked`,
         // The injection's urgent push (engine-pushes), then the decision's.
-        pushes: [1, 2].map(() => ({ sent: true, detail: `sent to the test topic` })),
+        pushes: [1, 2].map(() => ({ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })),
         asks: rows.map((row) => row.id),
       },
     })

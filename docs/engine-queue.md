@@ -17,7 +17,8 @@ it, and the [shadow report](engine-shadow-report.md) compares the decisions with
 From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` first, for `engine:tick` and
 `engine:dispatch` alike: the task's network permission is built from those two variables before
 the env file loads, so without them it fails with "invalid empty port". The dispatcher's unit sets
-both.
+both. The dispatcher's permission also names the host of `ENGINE_NTFY_URL`, which the task reads
+from the env file itself ([engine pushes](engine-pushes.md#settings)).
 
 ```sh
 export DB_HOST=127.0.0.1 DB_PORT=5442

@@ -7,35 +7,44 @@ such as a development checkout or a test, cannot push there by accident: the gua
 it.
 
 **You need:** this instance's Postgres with its migrations applied, `gitleaks` on the `PATH`, and
-the host's account tokens file with `NTFY_URL`, `NTFY_TOPIC` and, when the server asks for one,
-`NTFY_TOKEN`.
+an ntfy server: your own in `ENGINE_NTFY_URL`, or, without it, the host's account tokens file with
+`NTFY_URL`, `NTFY_TOPIC` and, when the server asks for one, `NTFY_TOKEN`.
 
 ## Settings
 
-| Variable               | Default                             | Meaning                                            |
-| ---------------------- | ----------------------------------- | -------------------------------------------------- |
-| `ENGINE_NTFY_TOPIC`    |                                     | The engine's own topic. No push without it         |
-| `ENGINE_PUSHES_LIVE`   | `false`                             | `true` on the live instance only                   |
-| `ENGINE_ACCOUNTS_FILE` | `infra/envs/.env.accounts`          | Where the server, the token and the real topic are |
+| Variable               | Default                    | Meaning                                                                  |
+| ---------------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `ENGINE_NTFY_URL`      |                            | Your ntfy server, such as `https://ntfy.sh`. Empty takes the file's      |
+| `ENGINE_NTFY_TOKEN`    |                            | Its access token, when it asks for one; read only with `ENGINE_NTFY_URL` |
+| `ENGINE_NTFY_TOPIC`    |                            | The engine's own topic. No push without it                               |
+| `ENGINE_PUSHES_LIVE`   | `false`                    | `true` on the live instance only                                         |
+| `ENGINE_ACCOUNTS_FILE` | `infra/envs/.env.accounts` | Where the owner's server, token and real topic are                       |
 
-They go in `infra/envs/.env`, which the units' commands read too. Of the account tokens file, only
-the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read; the token is never printed. The
-`engine:tick` and `engine:dispatch` tasks may read `infra/envs/.env.accounts` and, when
-`ENGINE_ACCOUNTS_FILE` is set in the task's environment, that file too.
+They go in `infra/envs/.env`, which the units' commands read too. The dispatcher's network
+permission names the host of `ENGINE_NTFY_URL` too (`infra/scripts/engine-ntfy-host.ts`). Of the
+account tokens file, only the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read. No token is
+ever printed, and an invalid setting is refused by its name, never its value. The `engine:tick` and
+`engine:dispatch` tasks may read `infra/envs/.env.accounts` and, when `ENGINE_ACCOUNTS_FILE` is set
+in the task's environment, that file too.
 
 **The guard.** It keeps any instance but the live one off the owner's real topic. No request is
 made, and the command says why, when:
 
-- `ENGINE_NTFY_TOPIC` is empty or not a topic name;
-- the account tokens file cannot be read, or lacks a valid `NTFY_URL` or `NTFY_TOPIC`, since the
-  engine then cannot tell whether its topic is the real one;
+- `ENGINE_NTFY_TOPIC` is empty or not a topic name, or `ENGINE_NTFY_URL` or `ENGINE_NTFY_TOKEN` is
+  set but invalid;
+- without `ENGINE_NTFY_URL`: the account tokens file cannot be read, or lacks a valid `NTFY_URL` or
+  `NTFY_TOPIC`, since the engine then cannot tell whether its topic is the real one;
 - `ENGINE_NTFY_TOPIC` is the real topic (`NTFY_TOPIC`, in any letter case) and `ENGINE_PUSHES_LIVE`
   is not `true`.
 
+With `ENGINE_NTFY_URL` set and no readable account tokens file, as on a fresh install, there is no
+real topic to guard, so the push goes out.
+
 To try a push by hand, pick a topic nobody else uses, subscribe to it in the ntfy app, set
-`ENGINE_NTFY_TOPIC` to it, keep `ENGINE_PUSHES_LIVE=false`, and send one with
-[`engine:push`](#enginepush). Never set `ENGINE_PUSHES_LIVE=true` outside the live instance: the
-owner would get that instance's pushes too.
+`ENGINE_NTFY_TOPIC` to it, keep `ENGINE_PUSHES_LIVE=false`, and send one:
+`deno task engine:push --title "Test" "Pushes work"` ([`engine:push`](#enginepush)). Never set
+`ENGINE_PUSHES_LIVE=true` outside the live instance: the owner would get that instance's pushes
+too.
 
 ## What a push goes through
 
@@ -85,9 +94,9 @@ printf "CI is red on main" | deno task engine:push --urgent --title "seed: alert
 
 `--urgent` sends an urgent push, otherwise it is good news. The body is the one word after the
 flags, or standard input for `-`, at most 4096 bytes. Inside a run (`ENGINE_RUN_ID` is set) the
-push records its run. It prints one JSON line: `{ "success": true, "output": "sent to the test
-topic" }`, or the reason it sent nothing with exit code 1. A bad argument exits with 2 and sends
-nothing.
+push records its run. It prints one JSON line: `{ "success": true, "output": "sent to
+ENGINE_NTFY_TOPIC" }` (`sent to the live topic` under `ENGINE_PUSHES_LIVE=true`), or the reason it
+sent nothing with exit code 1. A bad argument exits with 2 and sends nothing.
 
 A run pushes with `agent-run push [--urgent] <title> <body>` instead
 ([engine-runs.md](engine-runs.md)): the command only records the push, and the run's supervisor

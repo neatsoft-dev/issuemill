@@ -39,6 +39,20 @@ deno task test libs/ui/notes.test.tsx # one test file, with its group's grants
 [docs/development.md](docs/development.md) lists every task. [AGENTS.md](AGENTS.md) holds the rules
 for working here, and [docs/products.md](docs/products.md) how Seed's later changes arrive.
 
+## Pushes
+
+The engine tells you about real trouble with an [ntfy](https://ntfy.sh) push. Set three values in
+`infra/envs/.env`: `ENGINE_NTFY_URL`, your ntfy server (such as `https://ntfy.sh`);
+`ENGINE_NTFY_TOPIC`, a topic only you know, which you subscribe to in the ntfy app; and
+`ENGINE_NTFY_TOKEN`, only when your server asks for one. Then send a test push:
+
+```sh
+deno task engine:push --title "Test" "Pushes work"
+```
+
+Without them no push goes out, and this command says why. The rest:
+[docs/engine-pushes.md](docs/engine-pushes.md).
+
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how. Your first pull request asks you to sign the

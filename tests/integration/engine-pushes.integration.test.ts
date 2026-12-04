@@ -122,7 +122,10 @@ Deno.test(`a sent push is recorded with a v7 id, its run and the test topic`, as
     const w = world(sql)
     const id = await runWith(w, {})
     const urgent = { kind: PushKind.Urgent, title: `Down`, body: `API is down` }
-    expect(await w.deps.push(urgent, id)).toEqual({ sent: true, detail: `sent to the test topic` })
+    expect(await w.deps.push(urgent, id)).toEqual({
+      sent: true,
+      detail: `sent to ENGINE_NTFY_TOPIC`,
+    })
     expect(await w.deps.push(urgent, uuidV7())).toMatchObject({ sent: true })
     const [first, second] = await rows(sql)
     expect(first.id).toMatch(
@@ -175,7 +178,7 @@ Deno.test(`an ended run sends what its answer asks for once, however often finis
       output: {
         id,
         status: `done`,
-        pushes: [1, 2, 3].map(() => ({ sent: true, detail: `sent to the test topic` })),
+        pushes: [1, 2, 3].map(() => ({ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })),
         // The injection is an ask too (docs/engine-asks.md); it sends no push of its own.
         asks: [expect.any(String)],
       },
