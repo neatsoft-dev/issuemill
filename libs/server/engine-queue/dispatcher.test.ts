@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   decide,
@@ -98,8 +99,8 @@ Deno.test(`with no free slot, a pass still runs every 10 minutes to refresh Wait
 function rows(): SignalRows {
   return {
     meta: [],
-    projects: [{ name: `pursekin`, leads: 1 }, { name: `ringmaster`, leads: 1 }],
-    limits: [{ project: `pursekin`, max_leads: 1 }, { project: `ringmaster`, max_leads: 1 }],
+    projects: [{ name: `shop`, leads: 1 }, { name: `ringmaster`, leads: 1 }],
+    limits: [{ project: `shop`, max_leads: 1 }, { project: `ringmaster`, max_leads: 1 }],
     runs: [],
   }
 }
@@ -108,14 +109,14 @@ const run = (id: string, mode: RunMode, project: string | null, issue: string | 
   id,
   project,
   issue,
-  cwd: `/home/me/sync/code`,
+  cwd: `/home/u/sync/code`,
   mode,
 })
 
 Deno.test(`a slot is free while a registered project runs fewer leads than its limit`, () => {
   const r = rows()
   expect(signalsOf(r).free).toBe(true)
-  r.runs.push(run(`a`, RunMode.Lead, `pursekin`), run(`r`, RunMode.Read, `ringmaster`))
+  r.runs.push(run(`a`, RunMode.Lead, `shop`), run(`r`, RunMode.Read, `ringmaster`))
   expect(signalsOf(r)).toEqual({ leads: [`a`], settings: signalsOf(rows()).settings, free: true })
   r.runs.push(run(`b`, RunMode.Lead, `ringmaster`))
   expect(signalsOf(r).free).toBe(false)
@@ -124,8 +125,8 @@ Deno.test(`a slot is free while a registered project runs fewer leads than its l
 Deno.test(`a planning run takes a lead slot, of the project its issue names`, () => {
   const r = rows()
   r.runs.push(
-    run(`a`, RunMode.Lead, `pursekin`),
-    run(`p`, RunMode.Plan, null, `spy4x/ringmaster#7`),
+    run(`a`, RunMode.Lead, `shop`),
+    run(`p`, RunMode.Plan, null, `acme/ringmaster#7`),
   )
   expect(signalsOf(r)).toEqual({
     leads: [`a`, `p`],
@@ -136,14 +137,14 @@ Deno.test(`a planning run takes a lead slot, of the project its issue names`, ()
 
 Deno.test(`a limit no registered project has, or a project with no limit, frees no slot`, () => {
   const r = rows()
-  r.projects = [{ name: `pursekin`, leads: 0 }]
+  r.projects = [{ name: `shop`, leads: 0 }]
   r.limits = [{ project: `oko`, max_leads: 3 }]
   expect(signalsOf(r).free).toBe(false)
 })
 
 Deno.test(`pause and the overall ceiling leave no free slot, and change the settings`, () => {
   const r = rows()
-  r.runs.push(run(`a`, RunMode.Lead, `pursekin`))
+  r.runs.push(run(`a`, RunMode.Lead, `shop`))
   const before = signalsOf(r).settings
   r.meta = [{ key: `max_leads`, value: `1` }]
   expect(signalsOf(r).free).toBe(false)
@@ -181,7 +182,7 @@ Deno.test(`with a live project, a frozen mirrored pause neither takes the slot n
 
 Deno.test(`with a live project, the own ceiling replaces the mirrored one, and null is none`, () => {
   const r = { ...rows(), ownPause: null, meta: [{ key: `max_leads`, value: `1` }] }
-  r.runs.push(run(`a`, RunMode.Lead, `pursekin`))
+  r.runs.push(run(`a`, RunMode.Lead, `shop`))
   expect(signalsOf(r).free).toBe(false)
   const none = { ...r, ownCeiling: null }
   expect(signalsOf(none).free).toBe(true)

@@ -48,7 +48,7 @@ The views cover all time, not only the chosen day.
 ## Costs
 
 `v_daily_spend` of that date on both sides, side by side per kind of session: sessions and dollars.
-The view's day is the homelab's local day (Asia/Ho_Chi_Minh, UTC+7), so the row for `2026-11-16`
+The view's day is the host's local day (Asia/Ho_Chi_Minh, UTC+7), so the row for `2026-11-16`
 covers 17:00 UTC of the 15th to 17:00 UTC of the 16th. A kind one side lacks shows as `–`.
 
 ## Queue
@@ -265,7 +265,7 @@ when all six are: data, costs, queue, pushes, red main and the daily report.
 ## Size
 
 The data section holds every view in memory, as `engine:compare` does
-([engine-mirror-views.md](engine-mirror-views.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
+([engine-mirror-views.md](engine-mirror-views.md#size)). On the host's data of 2026-11-17 (120,363 rows in
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
 decision rows, that day's held passes (`tick_load_holds`, kept for 30 days) and the old engine's
 holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`), and every release

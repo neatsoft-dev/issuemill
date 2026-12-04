@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type Chunk, readChunks } from "./chunks.ts"
 import type { TranscriptFiles } from "./files.ts"

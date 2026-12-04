@@ -1,13 +1,14 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { DoneItem } from "./digest.ts"
 import { type GroupFacts, sectionsOf, type WindowRun } from "./groups.ts"
 
 const A = { id: `a`, name: `Alpha` }
 const B = { id: `b`, name: `Beta` }
-const CWD = `/home/me/sync/code`
+const CWD = `/home/u/sync/code`
 
-/** Alpha owns account `work` and project `seed`, Beta project `pursekin`; Beta is held. */
+/** Alpha owns account `work` and project `seed`, Beta project `shop`; Beta is held. */
 function facts(runs: WindowRun[], done: string[] = []): GroupFacts {
   return {
     groups: [
@@ -17,7 +18,7 @@ function facts(runs: WindowRun[], done: string[] = []): GroupFacts {
     held: new Set([B.id]),
     projects: new Map([
       [`seed`, { account: `work`, group: A }],
-      [`pursekin`, { account: `personal`, group: B }],
+      [`shop`, { account: `personal`, group: B }],
     ]),
     accounts: new Map([[`work`, A]]),
     runs,
@@ -52,17 +53,17 @@ Deno.test(`a run of no project counts for the group of its account`, () => {
 })
 
 Deno.test(`a run of a project counts for the project's group, whatever its account`, () => {
-  const sections = sectionsOf(facts([run({ issue: `spy4x/pursekin#3`, account: `work` })]))
+  const sections = sectionsOf(facts([run({ issue: `acme/shop#3`, account: `work` })]))
   expect(counts(sections)).toEqual([[`Alpha`, 0, 0, 0], [`Beta`, 1, 0, 1_000_000]])
 })
 
 Deno.test(`a mirrored run of a project with no group counts for no group`, () => {
-  const sections = sectionsOf(facts([run({ issue: `spy4x/zond#1`, costMicros: null })]))
+  const sections = sectionsOf(facts([run({ issue: `acme/zond#1`, costMicros: null })]))
   expect(counts(sections)).toEqual([[`Alpha`, 0, 0, 0], [`Beta`, 0, 0, 0], [null, 1, 0, 0]])
 })
 
 Deno.test(`a merged issue counts for its project's group, else for no group`, () => {
-  const sections = sectionsOf(facts([], [`spy4x/seed#1`, `spy4x/zond#2`]))
+  const sections = sectionsOf(facts([], [`spy4x/seed#1`, `acme/zond#2`]))
   expect(counts(sections)).toEqual([[`Alpha`, 0, 1, 0], [`Beta`, 0, 0, 0], [null, 0, 1, 0]])
 })
 

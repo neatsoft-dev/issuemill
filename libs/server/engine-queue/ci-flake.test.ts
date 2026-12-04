@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   actionsRun,
@@ -43,7 +44,7 @@ Deno.test(`a red GitHub Actions job of the PR's repository re-runs its run witho
 
 Deno.test(`a GitHub Actions job of another repository or next to another CI goes to a lead`, async () => {
   const ci = fakeCi()
-  expect((await judgeRed(ci, `spy4x/other`, redUrls(actionsRed))).kind).toBe(RedKind.Lead)
+  expect((await judgeRed(ci, `acme/other`, redUrls(actionsRed))).kind).toBe(RedKind.Lead)
   const mixed = [...redUrls(actionsRed), URL]
   expect(await judgeRed(ci, `denoland/std`, mixed)).toEqual({
     kind: RedKind.Lead,

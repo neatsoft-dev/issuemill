@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { PushKind } from "@server/engine-pushes/push.ts"
@@ -13,7 +14,7 @@ const row = (over: Partial<RunPageRow> = {}): RunPageRow => ({
   name: `tick`,
   mode: 3,
   model: `opus`,
-  cwd: `/home/owner/sync/code/worktrees/seed/fix`,
+  cwd: `/home/u/sync/code/worktrees/seed/fix`,
   parent: null,
   issue: null,
   startedAt: new Date(`2026-11-12T09:00:00.000Z`),
@@ -35,8 +36,8 @@ const lists = { events: [], lessons: [], links: [] }
 describe(`toRunPage`, () => {
   it(`names the project from the issue, else from the worktree folder`, () => {
     expect(toRunPage(row(), undefined, lists, NOW).project).toBe(`seed`)
-    expect(toRunPage(row({ issue: `spy4x/pursekin#3` }), undefined, lists, NOW).project)
-      .toBe(`pursekin`)
+    expect(toRunPage(row({ issue: `acme/shop#3` }), undefined, lists, NOW).project)
+      .toBe(`shop`)
   })
 
   it(`parses the cost as integer micros and keeps a missing cost and missing turns as missing`, () => {

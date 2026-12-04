@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -676,10 +677,10 @@ Deno.test(`a state file written before the hold existed reads as is`, async () =
   expect(await readUpdateState(fs, `/s/bad-held.json`)).toEqual(NOTHING_DEPLOYED)
 })
 
-Deno.test(`the checkout, state file and deploy marker default under HOME unless named`, () => {
+Deno.test(`the checkout defaults under the code root, the state and marker under HOME, unless named`, () => {
   const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
-  expect(updatePaths(env({ HOME: `/h` }))).toEqual({
-    checkout: `/h/sync/code/ringmaster`,
+  expect(updatePaths(env({ HOME: `/h`, ENGINE_CODE_ROOT: `/srv/code` }))).toEqual({
+    checkout: `/srv/code/ringmaster`,
     state: `/h/.local/state/ringmaster-next/engine-update.json`,
     marker: `/h/.local/state/ringmaster-next/deploying`,
   })
@@ -691,7 +692,8 @@ Deno.test(`the checkout, state file and deploy marker default under HOME unless 
       ENGINE_UPDATE_MARKER: `/m`,
     })),
   ).toEqual({ checkout: `/c`, state: `/s.json`, marker: `/m` })
-  expect(() => updatePaths(env({}))).toThrow(`HOME`)
+  expect(() => updatePaths(env({ HOME: `/h` }))).toThrow(`ENGINE_CODE_ROOT`)
+  expect(() => updatePaths(env({ ENGINE_CODE_ROOT: `/srv/code` }))).toThrow(`HOME`)
 })
 
 Deno.test(`the engine:update task may run git, gh and deno and no other program`, async () => {

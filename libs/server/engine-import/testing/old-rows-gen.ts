@@ -1,12 +1,12 @@
 /**
- * Writes `old-rows.ts`: runs the old engine's importer (spy4x/ringmaster-prototype `src/agent-import.ts`, a
- * checkout at `~/sync/code/ringmaster-prototype`) over `fixture.ts` in a temporary folder, both passes, and
+ * Writes `old-rows.ts`: runs the old engine's importer (acme/ringmaster-prototype `src/agent-import.ts`, a
+ * checkout at `/home/u/sync/code/ringmaster-prototype`) over `fixture.ts` in a temporary folder, both passes, and
  * prints the six transcript tables with paths under `ROOT`. Run it after changing the fixture, from
  * this repository's root (docs/engine-import.md, "Parity"):
  *
  * ```sh
  * T=$(mktemp -d)
- * deno run -A --config ~/sync/code/ringmaster-prototype/deno.jsonc \
+ * deno run -A --config /home/u/sync/code/ringmaster-prototype/deno.jsonc \
  *   libs/server/engine-import/testing/old-rows-gen.ts "$PWD" "$T" \
  *   > libs/server/engine-import/testing/old-rows.ts
  * find "$T" -delete && deno fmt libs/server/engine-import/testing/old-rows.ts
@@ -62,7 +62,7 @@ const since = await db.queryOne(`SELECT value FROM meta WHERE key = 'import_sinc
 await db.close()
 console.error(JSON.stringify({ first, second, since }))
 console.log(`/**
- * The rows the old engine's importer (spy4x/ringmaster-prototype \`src/agent-import.ts\`) stored for
+ * The rows the old engine's importer (acme/ringmaster-prototype \`src/agent-import.ts\`) stored for
  * \`fixture.ts\`, its two passes in chunks of \`FIXTURE_CHUNK\` bytes, by old table name.
  * Generated; docs/engine-import.md "Parity" says how. Do not edit by hand.
  *

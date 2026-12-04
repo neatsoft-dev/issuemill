@@ -15,7 +15,8 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { ENGINE_TIME_ZONE } from "../../libs/server/engine-mirror/compare.ts"
 import { type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/github.ts"
-import { byDue, OWNER } from "../../libs/server/engine-queue/plan.ts"
+import { byDue } from "../../libs/server/engine-queue/plan.ts"
+import { install } from "../../libs/server/engine-settings/install.ts"
 import { tmpParent } from "./engine-experiment.ts"
 
 /** The `website:numbers-issue` task's permissions; its test holds the task to them. */
@@ -145,7 +146,7 @@ export async function openRefreshIssues(exec: Exec): Promise<ListedIssue[]> {
   const args = [`issue`, `list`, `-R`, REPO, `--state`, `open`, `--limit`, `1000`, `--json`, fields]
   const issues = parsed(await gh(exec, args), ListedIssue.array(), `gh issue list`)
   return issues
-    .filter((issue) => issue.author.login === OWNER && issue.body.includes(MARKER))
+    .filter((issue) => issue.author.login === install().owner && issue.body.includes(MARKER))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.number - b.number)
 }
 

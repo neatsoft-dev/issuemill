@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type } from "arktype"
 import { type Column, ColumnKind, columnValidator, mapValue, sqliteText } from "./columns.ts"

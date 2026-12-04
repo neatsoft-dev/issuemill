@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { listTranscripts } from "./list.ts"
 import { memoryFiles } from "./testing/memory-files.ts"

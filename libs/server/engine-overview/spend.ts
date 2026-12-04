@@ -4,7 +4,7 @@ import { acrossSpan, before, type Span } from "./since.ts"
 
 /** The sessions of one folder slug: their cost and their count. */
 export interface SlugSpend {
-  /** The Claude Code project folder slug; `null` reads as no project of `~/sync/code`. */
+  /** The Claude Code project folder slug; `null` reads as no project of `<code root>`. */
   project: string | null
   /** Micros, millionths of a dollar. */
   micros: number

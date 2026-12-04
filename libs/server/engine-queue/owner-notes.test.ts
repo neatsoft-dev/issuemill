@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { ghCli } from "./github.ts"
@@ -11,7 +12,7 @@ import {
 } from "./owner-notes.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 
-const REPO = `spy4x/seed`
+const REPO = `acme/seed`
 const ID = `019a0000-0000-7000-8000-000000000001`
 
 /** A note `Add X` on a decision of `seed` with no issue. */
@@ -101,7 +102,7 @@ Deno.test(`a 2000-character note files one issue that quotes it whole`, async ()
 })
 
 Deno.test(`an owner's issue that holds the marker is taken and nothing is filed`, async () => {
-  const gh = gitHub([{ number: 9, body: `x\n${noteMarker(ID)}\n`, author: { login: `spy4x` } }])
+  const gh = gitHub([{ number: 9, body: `x\n${noteMarker(ID)}\n`, author: { login: `acme` } }])
   const { store, filed } = memoryStore([pendingNote()])
   expect(await fileNotes(store, ghCli(gh.exec), clean)).toEqual([
     `found the owner's note ${ID} as ${REPO}#9`,
@@ -152,14 +153,14 @@ Deno.test(`a failed create leaves the note unmarked with one line, and the next 
   const gh = gitHub()
   gh.refused.add(`create ${REPO}`)
   const other = `019a0000-0000-7000-8000-000000000002`
-  gh.stepHits.set(`spy4x/pursekin`, [])
+  gh.stepHits.set(`acme/shop`, [])
   const { store, filed } = memoryStore([
     pendingNote(),
-    pendingNote({ id: other, project: `pursekin` }),
+    pendingNote({ id: other, project: `shop` }),
   ])
   expect(await fileNotes(store, ghCli(gh.exec), clean)).toEqual([
     `could not file the owner's note ${ID}: gh issue create failed: GitHub refused the create`,
-    `filed the owner's note ${other} as spy4x/pursekin#1`,
+    `filed the owner's note ${other} as acme/shop#1`,
   ])
   expect([...filed]).toEqual([other])
 })

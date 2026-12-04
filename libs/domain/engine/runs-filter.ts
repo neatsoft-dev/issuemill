@@ -67,7 +67,7 @@ export interface RunEntry extends SearchEntry {
 
 /**
  * A run's search entry. The label is its title line and project; the aliases are its issue as
- * `#104`, `104`, `pursekin#104` and `spy4x/pursekin#104`, its status as stored and as shown ("timeout",
+ * `#104`, `104`, `shop#104` and `<owner>/shop#104`, its status as stored and as shown ("timeout",
  * "Out of time"), and its kind.
  *
  * @param run The run.

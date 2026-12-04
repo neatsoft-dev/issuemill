@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type AccountFilesPort, readAccountToken, signedInAccounts } from "./account-token.ts"
 

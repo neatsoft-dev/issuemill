@@ -24,6 +24,7 @@ import { storeDigest } from "../../libs/server/engine-report/store.ts"
 import { digestSummary } from "../../libs/server/engine-report/summary.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { getRun } from "../../libs/server/engine-runs/store.ts"
+import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, hostPusher } from "./engine-run.ts"
 
@@ -53,7 +54,7 @@ export async function main(args: string[]): Promise<number> {
       now: () => new Date(),
       read: (since, now) => readDigest(sql, since, now),
       obstacles: () => readObstacles(exec),
-      memory: () => readMemory(exec, memoryDir(processEnv)),
+      memory: () => readMemory(exec, memoryDir()),
       worktrees: async () => {
         const home = processEnv.get(`HOME`)
         if (!home) return [`the worktrees could not be read: HOME is not set`]
@@ -64,15 +65,13 @@ export async function main(args: string[]): Promise<number> {
       push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),
       summarise: (facts) => {
-        const home = processEnv.get(`HOME`)
-        if (!home) return Promise.resolve(null)
         const engine = hostEngineDeps(sql, processEnv)
         return digestSummary({
           start: (input) => start(engine, input),
           run: (id) => getRun(sql, id),
           now: () => new Date(),
           sleep: (ms) => delay(ms),
-          cwd: `${home}/apps/ringmaster-next`,
+          cwd: INSTALL_DIR,
           log: (line) => console.error(line),
         }, facts)
       },

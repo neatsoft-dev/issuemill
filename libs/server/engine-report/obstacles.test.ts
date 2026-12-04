@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Exec } from "@server/engine-queue/github.ts"
 import { OBSTACLES_MAX, readObstacles } from "./obstacles.ts"
@@ -13,18 +14,18 @@ const issue = (repo: string | null, number: number, title = `t`) => ({
   title,
 })
 
-Deno.test(`the open p1-tooling issues of every spy4x repository are read and sorted`, async () => {
+Deno.test(`the open p1-tooling issues of every acme repository are read and sorted`, async () => {
   const calls: string[][] = []
   const exec: Exec = (argv) => {
     calls.push(argv)
     return answering(JSON.stringify([
       issue(`spy4x/seed`, 10),
       issue(`spy4x/seed`, 9, `Slow`),
-      issue(`spy4x/dotfiles`, 1),
+      issue(`acme/dotfiles`, 1),
     ]))(argv, { signal: new AbortController().signal })
   }
   expect(await readObstacles(exec)).toEqual([
-    { issue: `spy4x/dotfiles#1`, title: `t` },
+    { issue: `acme/dotfiles#1`, title: `t` },
     { issue: `spy4x/seed#9`, title: `Slow` },
     { issue: `spy4x/seed#10`, title: `t` },
   ])
@@ -33,7 +34,7 @@ Deno.test(`the open p1-tooling issues of every spy4x repository are read and sor
     `search`,
     `issues`,
     `--owner`,
-    `spy4x`,
+    `acme`,
     `--label`,
     `p1-tooling`,
     `--state`,

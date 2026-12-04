@@ -8,22 +8,28 @@
  */
 import type postgres from "postgres"
 import type { FileSystemPort } from "@spy4x/platform/server"
-import { PROJECT_OWNER, RepositoryName } from "@domain/engine"
+import { RepositoryName } from "@domain/engine"
+import { install } from "@server/engine-settings/install.ts"
 
 /** What the scan reads: one folder level, and a file's text (`null` when it is absent). */
 export type CheckoutFiles = Pick<FileSystemPort, `exists` | `readDir` | `readText`>
 
-/** A remote's address naming `spy4x/<name>`, over SSH or HTTPS, with or without `.git`. */
-const REMOTE = new RegExp(
-  `^(?:git@github\\.com:|https://github\\.com/)${PROJECT_OWNER}/([\\w.-]+?)(?:\\.git)?$`,
-)
+/** A remote's address naming `<owner>/<name>`, over SSH or HTTPS, with or without `.git`. */
+const remote = (): RegExp =>
+  new RegExp(
+    `^(?:git@github\\.com:|https://github\\.com/)${
+      install().owner.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
+    }/([\\w.-]+?)(?:\\.git)?$`,
+  )
 
 /**
  * Whether the git config text `config` has a `url = ` in a `[remote "…"]` section naming
- * `spy4x/<name>`: `git@github.com:spy4x/<name>` or `https://github.com/spy4x/<name>`, with or
+ * `<owner>/<name>` (`ENGINE_OWNER`): `git@github.com:<owner>/<name>` or
+ * `https://github.com/<owner>/<name>`, with or
  * without `.git`. The name matches exactly, case included, so the registered name is the folder's.
  */
 export function hasRemote(config: string, name: string): boolean {
+  const REMOTE = remote()
   let inRemote = false
   for (const raw of config.split(/\r?\n/)) {
     const line = raw.trim()
@@ -38,7 +44,7 @@ export function hasRemote(config: string, name: string): boolean {
 }
 
 /**
- * The names of the main checkouts of `spy4x/<name>` directly under `root`, sorted. An entry counts
+ * The names of the main checkouts of `<owner>/<name>` directly under `root`, sorted. An entry counts
  * only when it is a folder (a symbolic link or a file is refused), its name is a
  * {@link RepositoryName} (never `.`, `..` or a leading dash), and its `.git/config` names the
  * remote ({@link hasRemote}). Only that file is read, so the scan starts no process and asks

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -75,7 +76,7 @@ const resultOf = (run: ReportRun) =>
     good_news: run.answer.goodNews,
     needs_owner: run.answer.needsOwner,
     injection: run.answer.injection,
-    ...(run.handed ? { merge: [{ pr: `https://github.com/spy4x/seed/pull/60` }] } : {}),
+    ...(run.handed ? { merge: [{ pr: `https://github.com/acme/seed/pull/60` }] } : {}),
   }
 
 interface RunRow {
@@ -98,7 +99,7 @@ async function insertRun(sql: postgres.Sql, run: RunRow) {
   await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, parent, cause, issue,
       deadline_sec, budget_micros, max_turns, allow, started_at, ended_at, status, activity,
       cost_micros, result)
-    VALUES (${run.id}, ${run.name}, ${run.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code',
+    VALUES (${run.id}, ${run.name}, ${run.mode ?? 3}, 'opus', 'medium', '/home/u/sync/code',
       ${run.parent ?? null}, ${run.cause ?? null}, ${run.issue}, 600,
       1000000, 10, '[]', ${run.start}, ${run.end}, ${run.status}, ${run.activity},
       ${run.costMicros}, ${
@@ -191,42 +192,42 @@ async function insertFull(sql: postgres.Sql) {
   await event(7, IDS.parkedAtDeadline, `12T02:28`, `stop-request`, `deadline in 2 min`)
   await event(8, IDS.parked, `12T00:50`, `stop-request`, `the owner asked to stop`)
 
-  await queue(sql, `spy4x/pursekin#9`, `done`, `11T20:00`, { title: `Before the window` })
-  await queue(sql, `spy4x/pursekin#10`, `done`, `11T22:00`, {
+  await queue(sql, `acme/shop#9`, `done`, `11T20:00`, { title: `Before the window` })
+  await queue(sql, `acme/shop#10`, `done`, `11T22:00`, {
     title: `Budget screen`,
     runId: IDS.merged,
   })
-  await queue(sql, `spy4x/pursekin#20`, `done`, `11T22:10`, { title: `Split: import CSV` })
-  await queue(sql, `spy4x/pursekin#21`, `done`, `11T22:20`, { title: `Import CSV: parse` })
-  await queue(sql, `spy4x/seed#3`, `done`, `11T22:30`, { title: `Plain feature`, runId: IDS.retro })
-  await queue(sql, `spy4x/pursekin#12`, `queued`, `11T22:00`)
-  await queue(sql, `spy4x/pursekin#13`, `dropped`, `11T22:00`)
-  await queue(sql, `spy4x/pursekin#19`, `blocked`, `11T20:00`, { reason: `Before the window` })
-  await queue(sql, `spy4x/pursekin#11`, `blocked`, `11T23:00`, {
+  await queue(sql, `acme/shop#20`, `done`, `11T22:10`, { title: `Split: import CSV` })
+  await queue(sql, `acme/shop#21`, `done`, `11T22:20`, { title: `Import CSV: parse` })
+  await queue(sql, `acme/seed#3`, `done`, `11T22:30`, { title: `Plain feature`, runId: IDS.retro })
+  await queue(sql, `acme/shop#12`, `queued`, `11T22:00`)
+  await queue(sql, `acme/shop#13`, `dropped`, `11T22:00`)
+  await queue(sql, `acme/shop#19`, `blocked`, `11T20:00`, { reason: `Before the window` })
+  await queue(sql, `acme/shop#11`, `blocked`, `11T23:00`, {
     reason: `Needs a decision:\nwhich chart lib?`,
     runId: IDS.failed,
   })
-  await queue(sql, `spy4x/pursekin#14`, `blocked`, `11T23:10`)
-  await queue(sql, `spy4x/seed#5`, `waiting`, `12T01:00`, {
+  await queue(sql, `acme/shop#14`, `blocked`, `11T23:10`)
+  await queue(sql, `acme/seed#5`, `waiting`, `12T01:00`, {
     reason: `Waits for review`,
     runId: IDS.parked,
     waitsOn: [],
   })
-  await queue(sql, `spy4x/pursekin#15`, `waiting`, `12T01:10`, {
+  await queue(sql, `acme/shop#15`, `waiting`, `12T01:10`, {
     reason: `Needs #16 first`,
     runId: IDS.old,
-    waitsOn: [`spy4x/pursekin#16`, `spy4x/seed#2`],
+    waitsOn: [`acme/shop#16`, `acme/seed#2`],
   })
   // A `waits_on` of another shape reads as waiting on nothing.
-  await queue(sql, `spy4x/pursekin#17`, `waiting`, `12T01:20`, { waitsOn: { x: 1 } })
+  await queue(sql, `acme/shop#17`, `waiting`, `12T01:20`, { waitsOn: { x: 1 } })
 
   const link = (from: string, to: string, kind: string) =>
     sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
       VALUES (${from}, ${to}, ${kind}, TRUE, ${at(`11T00:00`)})`
-  await link(`spy4x/pursekin#12`, `spy4x/pursekin#10`, `blocked_by`)
-  await link(`spy4x/pursekin#13`, `spy4x/pursekin#10`, `blocked_by`)
-  await link(`spy4x/pursekin#22`, `spy4x/pursekin#20`, `step_of`)
-  await link(`spy4x/pursekin#21`, `spy4x/pursekin#20`, `step_of`)
+  await link(`acme/shop#12`, `acme/shop#10`, `blocked_by`)
+  await link(`acme/shop#13`, `acme/shop#10`, `blocked_by`)
+  await link(`acme/shop#22`, `acme/shop#20`, `step_of`)
+  await link(`acme/shop#21`, `acme/shop#20`, `step_of`)
 
   const lesson = (
     kind: string,
@@ -260,7 +261,7 @@ async function insertFull(sql: postgres.Sql) {
   await lesson(`alpha`, `11T01:00`, `the sixth kind is left out`)
 
   await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
-    VALUES ('s1', 's1', FALSE, '-home-me-sync-code-pursekin')`
+    VALUES ('s1', 's1', FALSE, '-home-me-sync-code-shop')`
   const step = (id: string, name: string, input: unknown, ms: number, time = `11T22:00`) =>
     sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
       VALUES (${id}, 's1', ${name}, ${JSON.stringify(input)}, ${at(time)}, ${ms})`
@@ -284,7 +285,7 @@ async function insertFull(sql: postgres.Sql) {
       VALUES (${rowid}, ${at(time)}, ${signal}, ${value}, ${lim}, ${through && sql.json(through)})`
   await hold(1, `11T20:00`, `load`, 50, null, [`a`])
   await hold(2, `11T22:00`, `load`, 9.25, null, null)
-  await hold(3, `11T23:00`, `cpu-pressure`, 42.5, 30, [`merge spy4x/seed#9`, `continue run`])
+  await hold(3, `11T23:00`, `cpu-pressure`, 42.5, 30, [`merge acme/seed#9`, `continue run`])
 
   await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${FULL.paused!})`
   await limitsOf(sql, 200)
@@ -347,7 +348,7 @@ Deno.test(`a fact at or after now is left out of the report`, async () => {
     await insertRun(sql, {
       id: uuidV7(),
       name: `late`,
-      issue: `spy4x/pursekin#40`,
+      issue: `acme/shop#40`,
       status: `done`,
       activity: null,
       costMicros: 7_000_000,
@@ -369,9 +370,9 @@ Deno.test(`a fact at or after now is left out of the report`, async () => {
     })
     await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
       VALUES (90, ${IDS.merged}, ${at(`12T03:00`)}, 'note', 'After now')`
-    await queue(sql, `spy4x/pursekin#41`, `done`, `12T03:00`, { title: `Done after now` })
-    await queue(sql, `spy4x/pursekin#42`, `blocked`, `12T03:10`, { reason: `After now` })
-    await queue(sql, `spy4x/pursekin#43`, `waiting`, `12T03:20`, { reason: `After now` })
+    await queue(sql, `acme/shop#41`, `done`, `12T03:00`, { title: `Done after now` })
+    await queue(sql, `acme/shop#42`, `blocked`, `12T03:10`, { reason: `After now` })
+    await queue(sql, `acme/shop#43`, `waiting`, `12T03:20`, { reason: `After now` })
     await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
       VALUES ('t90', 's1', 'Bash', '{"command":"after now"}', ${at(`12T03:00`)}, 9999000)`
     await sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value)
@@ -381,11 +382,11 @@ Deno.test(`a fact at or after now is left out of the report`, async () => {
   })
 })
 
-/** A finished lead run of the window on `spy4x/a#1`, the fields in `over` replaced. */
+/** A finished lead run of the window on `acme/a#1`, the fields in `over` replaced. */
 const plainRun = (over: Partial<RunRow>): RunRow => ({
   id: uuidV7(),
   name: `lead`,
-  issue: `spy4x/a#1`,
+  issue: `acme/a#1`,
   status: `done`,
   activity: null,
   costMicros: null,
@@ -475,7 +476,7 @@ Deno.test(`a follow-up waits from the latest earlier end of a top-level lead run
     await insertRun(sql, plainRun({ end: at(`12T00:20`) }))
     await insertRun(sql, plainRun({ end: at(`12T00:30`), mode: 1 }))
     await insertRun(sql, plainRun({ end: at(`12T00:35`), parent: IDS.merged }))
-    await insertRun(sql, plainRun({ issue: `spy4x/a#2`, end: at(`12T00:38`) }))
+    await insertRun(sql, plainRun({ issue: `acme/a#2`, end: at(`12T00:38`) }))
     await insertRun(sql, plainRun({ end: at(`12T00:50`) }))
     await insertRun(
       sql,
@@ -677,16 +678,16 @@ async function insertOwnRun(
 ) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, issue, started_at, ended_at, status, cost_micros, result, cause)
-    VALUES (${run.id}, 'lead', ${run.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code', 600,
+    VALUES (${run.id}, 'lead', ${run.mode ?? 3}, 'opus', 'medium', '/home/u/sync/code', 600,
       1000000, 10, ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status}, 2500000,
       ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)},
       ${run.cause ?? null})`
 }
 
-/** A finished run of the new engine on `spy4x/a#1`, as {@link plainRun} gives the mirror's. */
+/** A finished run of the new engine on `acme/a#1`, as {@link plainRun} gives the mirror's. */
 const ownRun = (over: Partial<Parameters<typeof insertOwnRun>[1]> = {}) => ({
   id: uuidV7(),
-  issue: `spy4x/a#1`,
+  issue: `acme/a#1`,
   status: 2,
   start: at(`12T00:00`),
   end: at(`12T00:10`),
@@ -726,7 +727,7 @@ Deno.test(`a follow-up in both the mirror and the new engine's table counts once
 
 Deno.test(`a new-engine follow-up with no earlier lead run on its issue has no wait`, async () => {
   await withSchema(async (sql) => {
-    await insertOwnRun(sql, ownRun({ issue: `spy4x/a#2`, end: at(`12T00:20`) }))
+    await insertOwnRun(sql, ownRun({ issue: `acme/a#2`, end: at(`12T00:20`) }))
     await insertOwnRun(sql, ownRun({ start: at(`12T00:40`), end: null, status: 1, cause: `merge` }))
     expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
       { cause: `merge`, costMicros: 2_500_000, waitMinutes: null },
@@ -805,18 +806,18 @@ Deno.test(`an item the new engine finished shows as merged once, with its last r
     await liveProject(sql, `seed`)
     await insertOwnRun(sql, {
       id: uuidV7(),
-      issue: `spy4x/seed#7`,
+      issue: `acme/seed#7`,
       status: 2,
       start: at(`12T00:00`),
       end: at(`12T01:00`),
-      result: { summary: `Shipped the form.`, prs: [`https://github.com/spy4x/seed/pull/8`] },
+      result: { summary: `Shipped the form.`, prs: [`https://github.com/acme/seed/pull/8`] },
     })
-    await ownItem(sql, `spy4x/seed#7`, 6)
+    await ownItem(sql, `acme/seed#7`, 6)
     // The mirror has the same issue done too: it counts once.
-    await queue(sql, `spy4x/seed#7`, `done`, `12T00:30`)
+    await queue(sql, `acme/seed#7`, `done`, `12T00:30`)
     const facts = await readDigest(sql, SINCE, NOW)
     expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([
-      [`spy4x/seed#7`, [`https://github.com/spy4x/seed/pull/8`], `Shipped the form.`],
+      [`acme/seed#7`, [`https://github.com/acme/seed/pull/8`], `Shipped the form.`],
     ])
     expect(digestText({ ...facts, obstacles: [] })).toContain(`(1 merged for $2.50)`)
   })
@@ -826,7 +827,7 @@ Deno.test(`a done row carried from the old queue is not merged in the window it 
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)
     // The first live pass copies the old queue's done rows: merged long before this window.
-    await ownItem(sql, `spy4x/seed#30`, 6, { reason: `carried from the old queue, done: merged` })
+    await ownItem(sql, `acme/seed#30`, 6, { reason: `carried from the old queue, done: merged` })
     const facts = await readDigest(sql, SINCE, NOW)
     expect(facts.done).toEqual([])
     expect(digestText({ ...facts, obstacles: [] })).toContain(`(0 merged for $0.00)`)
@@ -836,18 +837,18 @@ Deno.test(`a done row carried from the old queue is not merged in the window it 
 Deno.test(`an old-engine done row in the window counts once when its carried copy is there too`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)
-    await queue(sql, `spy4x/seed#31`, `done`, `12T00:30`)
-    await ownItem(sql, `spy4x/seed#31`, 6, { reason: `carried from the old queue, done` })
+    await queue(sql, `acme/seed#31`, `done`, `12T00:30`)
+    await ownItem(sql, `acme/seed#31`, 6, { reason: `carried from the old queue, done` })
     expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([
-      `spy4x/seed#31`,
+      `acme/seed#31`,
     ])
   })
 })
 
 Deno.test(`an item of a project in shadow mode is left out, as the tick only planned it`, async () => {
   await withSchema(async (sql) => {
-    await liveProject(sql, `pursekin`, true)
-    await ownItem(sql, `spy4x/pursekin#8`, 6)
+    await liveProject(sql, `shop`, true)
+    await ownItem(sql, `acme/shop#8`, 6)
     expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
   })
 })
@@ -858,30 +859,30 @@ Deno.test(`a waiting item shows what it waits on, its closed blockers marked clo
     const runId = uuidV7()
     await insertOwnRun(sql, {
       id: runId,
-      issue: `spy4x/ringmaster-next#205`,
+      issue: `acme/ringmaster-next#205`,
       status: 5,
       start: at(`12T00:00`),
       end: at(`12T01:00`),
       result: { prs: [`https://github.com/spy4x/ringmaster-next/pull/210`] },
     })
-    await ownItem(sql, `spy4x/ringmaster-next#205`, 2, {
+    await ownItem(sql, `acme/ringmaster-next#205`, 2, {
       runId,
-      waitsOn: [`spy4x/ringmaster-next#204`, `spy4x/ringmaster-next#300`],
+      waitsOn: [`acme/ringmaster-next#204`, `acme/ringmaster-next#300`],
     })
     const link = (to: string, open: boolean) =>
       sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
-        VALUES ('spy4x/ringmaster-next#205', ${to}, 'blocked_by', ${open}, ${at(`11T00:00`)})`
-    await link(`spy4x/ringmaster-next#204`, false)
-    await link(`spy4x/ringmaster-next#300`, true)
+        VALUES ('acme/ringmaster-next#205', ${to}, 'blocked_by', ${open}, ${at(`11T00:00`)})`
+    await link(`acme/ringmaster-next#204`, false)
+    await link(`acme/ringmaster-next#300`, true)
     // A mirrored item whose blocker is done in the mirror's queue.
-    await queue(sql, `spy4x/seed#9`, `waiting`, `12T00:00`, { waitsOn: [`spy4x/seed#10`] })
-    await queue(sql, `spy4x/seed#10`, `done`, `11T10:00`)
+    await queue(sql, `acme/seed#9`, `waiting`, `12T00:00`, { waitsOn: [`acme/seed#10`] })
+    await queue(sql, `acme/seed#10`, `done`, `11T10:00`)
     const facts = await readDigest(sql, SINCE, NOW)
     expect(facts.waiting.map((w) => [w.issue, w.waitsOn, w.prs])).toEqual([
-      [`spy4x/seed#9`, [`spy4x/seed#10${CLOSED_MARK}`], []],
+      [`acme/seed#9`, [`acme/seed#10${CLOSED_MARK}`], []],
       [
-        `spy4x/ringmaster-next#205`,
-        [`spy4x/ringmaster-next#204${CLOSED_MARK}`, `spy4x/ringmaster-next#300`],
+        `acme/ringmaster-next#205`,
+        [`acme/ringmaster-next#204${CLOSED_MARK}`, `acme/ringmaster-next#300`],
         [`https://github.com/spy4x/ringmaster-next/pull/210`],
       ],
     ])
@@ -891,22 +892,22 @@ Deno.test(`a waiting item shows what it waits on, its closed blockers marked clo
 Deno.test(`a blocker a tick found closed on GitHub shows as closed, its old open link and no link alike`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)
-    const item = { issue: `spy4x/seed#20`, waitsOn: [`spy4x/seed#21`, `spy4x/Seed#22`] }
+    const item = { issue: `acme/seed#20`, waitsOn: [`acme/seed#21`, `acme/Seed#22`] }
     await ownItem(sql, item.issue, 2, { waitsOn: item.waitsOn })
     // #21 was linked while open; #22 came from "Needs first" text and has no link yet.
     await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
-      VALUES (${item.issue}, 'spy4x/seed#21', 'blocked_by', true, ${at(`11T00:00`)})`
+      VALUES (${item.issue}, 'acme/seed#21', 'blocked_by', true, ${at(`11T00:00`)})`
     const closed = { open: false, title: `Done` }
     await sql.begin((tx) =>
       saveBlockerStates(
         tx,
         [item],
-        new Map([[`spy4x/seed#21`, closed], [`spy4x/seed#22`, closed]]),
+        new Map([[`acme/seed#21`, closed], [`acme/seed#22`, closed]]),
         at(`12T02:00`),
       )
     )
     expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
-      [`spy4x/seed#21${CLOSED_MARK}`, `spy4x/Seed#22${CLOSED_MARK}`],
+      [`acme/seed#21${CLOSED_MARK}`, `acme/Seed#22${CLOSED_MARK}`],
     ])
   })
 })
@@ -914,21 +915,21 @@ Deno.test(`a blocker a tick found closed on GitHub shows as closed, its old open
 Deno.test(`an issue the old engine finished stays merged when the new queue only dropped it`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)
-    await queue(sql, `spy4x/seed#11`, `done`, `12T00:30`)
+    await queue(sql, `acme/seed#11`, `done`, `12T00:30`)
     // The tick drops an issue that closed: a plan, not work the new engine did.
-    await ownItem(sql, `spy4x/seed#11`, 3)
+    await ownItem(sql, `acme/seed#11`, 3)
     expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([
-      `spy4x/seed#11`,
+      `acme/seed#11`,
     ])
   })
 })
 
 Deno.test(`a blocker done in the new engine's queue is marked closed`, async () => {
   await withSchema(async (sql) => {
-    await queue(sql, `spy4x/seed#12`, `waiting`, `12T00:00`, { waitsOn: [`spy4x/seed#13`] })
-    await ownItem(sql, `spy4x/seed#13`, 6)
+    await queue(sql, `acme/seed#12`, `waiting`, `12T00:00`, { waitsOn: [`acme/seed#13`] })
+    await ownItem(sql, `acme/seed#13`, 6)
     expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
-      [`spy4x/seed#13${CLOSED_MARK}`],
+      [`acme/seed#13${CLOSED_MARK}`],
     ])
   })
 })
@@ -1002,37 +1003,37 @@ Deno.test(`a tick's load hold within 5 minutes of a mirrored one is the same hol
 
 Deno.test(`two groups and the projects of no group each get their section of the window`, async () => {
   await withSchema(async (sql) => {
-    // Engine tests owns `personal` at its $1000 limit; Client owns `work` and `pursekin` at $1.
+    // Engine tests owns `personal` at its $1000 limit; Client owns `work` and `shop` at $1.
     await accountInGroup(sql, `personal`)
     const client = await otherGroup(sql)
     await accountInGroup(sql, `work`, client)
-    await onAccount(sql, `pursekin`, `work`)
+    await onAccount(sql, `shop`, `work`)
     await sql`UPDATE group_daily_limits SET usd = 1 WHERE group_id = ${client}`
     // A new-engine run of no project counts for the group of its account, `personal`.
     await insertOwnRun(sql, { id: uuidV7(), status: 2, start: at(`12T00:00`), end: at(`12T00:30`) })
     // A new-engine run on `personal` of a Client project counts for Client.
     await insertOwnRun(sql, {
       id: uuidV7(),
-      issue: `spy4x/pursekin#2`,
+      issue: `acme/shop#2`,
       status: 2,
       start: at(`12T00:00`),
       end: at(`12T01:00`),
     })
     // A run in both tables counts once.
     const both = uuidV7()
-    await insertRun(sql, plainRun({ id: both, issue: `spy4x/pursekin#3` }))
+    await insertRun(sql, plainRun({ id: both, issue: `acme/shop#3` }))
     await insertOwnRun(sql, {
       id: both,
-      issue: `spy4x/pursekin#3`,
+      issue: `acme/shop#3`,
       status: 2,
       start: at(`12T00:00`),
       end: at(`12T00:10`),
     })
     // A mirrored run of a project of no group, and one before the window, which is left out.
-    await insertRun(sql, plainRun({ issue: `spy4x/zond#1`, costMicros: 400_000 }))
+    await insertRun(sql, plainRun({ issue: `acme/zond#1`, costMicros: 400_000 }))
     await insertRun(sql, plainRun({ start: at(`11T10:00`), end: at(`11T11:00`) }))
     const facts = await readDigest(sql, SINCE, NOW)
-    const done = [`spy4x/pursekin#9`, `spy4x/zond#4`].map((issue) => ({
+    const done = [`acme/shop#9`, `acme/zond#4`].map((issue) => ({
       issue,
       title: `t`,
       prs: [],

@@ -1,9 +1,10 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { AGENT_REMOVED, AGENT_WINDOW_MS, ownerHold } from "./owner-held.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
-const ISSUE = `spy4x/financy#410`
+const ISSUE = `acme/ledger#410`
 const REMOVED_AT = `2026-12-01T10:00:00Z`
 
 /** The time `minutes` after the label's removal, as GitHub writes it. */
@@ -17,7 +18,7 @@ const unlabeled = (label: string, at = REMOVED_AT) => ({
 })
 
 /** A comment node by `login`, as the label history query answers it. */
-const comment = (at: string, body: string, login: string | null = `spy4x`) => ({
+const comment = (at: string, body: string, login: string | null = `acme`) => ({
   __typename: `IssueComment`,
   createdAt: at,
   body,

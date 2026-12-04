@@ -57,7 +57,7 @@ export interface CostLine {
 
 /** `v_daily_spend` for the day, both sides. */
 export interface CostsSection {
-  /** The view's day: the homelab's local day with the report's date. */
+  /** The view's day: the host's local day with the report's date. */
   day: string
   clean: boolean
   /** Why the costs could not be compared, else `null`. */

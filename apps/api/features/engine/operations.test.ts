@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { CommandBus } from "@spy4x/platform/cqrs"
@@ -118,8 +119,8 @@ const TODAY_MICROS = 12_500_000
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 /** The priorities the fake store starts with: two projects, the old engine's defaults. */
 const PRIORITIES: Priorities = {
-  order: [`seed`, `pursekin`],
-  weights: { seed: 1, pursekin: 1 },
+  order: [`seed`, `shop`],
+  weights: { seed: 1, shop: 1 },
   focus: [],
   mode: `share`,
   waitHours: 6,
@@ -727,7 +728,7 @@ const WRITES = [
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
   [`engine.run.message`, json({ id: RUN_ID, text: `Skip the docs.` })],
   [`engine.chat.send`, json({ runId: RUN_ID, text: `Why did it stop?` })],
-  [`engine.project.add`, json({ name: `pursekin`, account: `neatsoft` })],
+  [`engine.project.add`, json({ name: `shop`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
@@ -1039,14 +1040,14 @@ describe(`engine settings operations`, () => {
     const { call, adds } = harness()
     const response = await call(
       `engine.project.add`,
-      json({ name: `pursekin`, account: `neatsoft` }),
+      json({ name: `shop`, account: `neatsoft` }),
     )
 
     expect(await response.json()).toEqual({
-      result: { name: `pursekin`, repo: `spy4x/pursekin`, account: `neatsoft` },
+      result: { name: `shop`, repo: `acme/shop`, account: `neatsoft` },
     })
     expect(adds.map(([name, account, actor]) => [name, account, actor.userId])).toEqual([
-      [`pursekin`, `neatsoft`, USER],
+      [`shop`, `neatsoft`, USER],
     ])
     expect(adds[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
   })
@@ -1084,7 +1085,7 @@ describe(`engine settings operations`, () => {
 describe(`a retried engine settings call`, () => {
   it(`adds a project once: the same key replays the first answer, a new key is PROJECT_EXISTS`, async () => {
     const { call, adds } = harness()
-    const body = json({ name: `pursekin`, account: `personal` })
+    const body = json({ name: `shop`, account: `personal` })
     const first = await (await call(`engine.project.add`, body, `retry-5`)).json()
     const again = await (await call(`engine.project.add`, body, `retry-5`)).json()
 
@@ -1126,13 +1127,13 @@ describe(`engine settings refusals over POST /api/call`, () => {
     const { call, adds } = harness()
     const bodies = [
       `null`,
-      `"pursekin"`,
+      `"shop"`,
       `{}`,
       json({ name: `..`, account: `personal` }),
-      json({ name: `spy4x/pursekin`, account: `personal` }),
+      json({ name: `acme/shop`, account: `personal` }),
       json({ name: `-rf`, account: `personal` }),
       json({ name: `a`.repeat(101), account: `personal` }),
-      json({ name: `pursekin`, account: `personal`, owner: `someone` }),
+      json({ name: `shop`, account: `personal`, owner: `someone` }),
       json({ name: `..`, account: `../x` }),
     ]
     for (const body of bodies) {
@@ -1148,12 +1149,12 @@ describe(`engine settings refusals over POST /api/call`, () => {
   it(`answers 400 ACCOUNT_INVALID to an add whose name is fine but whose account is missing or no profile name, adding nothing`, async () => {
     const { call, adds } = harness()
     const bodies = [
-      json({ name: `pursekin` }),
-      json({ name: `pursekin`, account: `` }),
-      json({ name: `pursekin`, account: `../personal` }),
-      json({ name: `pursekin`, account: `-rf` }),
-      json({ name: `pursekin`, account: `NeatSoft` }),
-      json({ name: `pursekin`, account: 7 }),
+      json({ name: `shop` }),
+      json({ name: `shop`, account: `` }),
+      json({ name: `shop`, account: `../personal` }),
+      json({ name: `shop`, account: `-rf` }),
+      json({ name: `shop`, account: `NeatSoft` }),
+      json({ name: `shop`, account: 7 }),
     ]
     for (const body of bodies) {
       expect(await refusal(await call(`engine.project.add`, body)), body)
@@ -1164,7 +1165,7 @@ describe(`engine settings refusals over POST /api/call`, () => {
 
   it(`answers 400 ACCOUNT_NOT_SIGNED_IN to an add on an account with no sign-in on the host`, async () => {
     const { call } = harness()
-    const body = json({ name: `pursekin`, account: `client` })
+    const body = json({ name: `shop`, account: `client` })
     expect(await refusal(await call(`engine.project.add`, body))).toMatchObject(
       refused(400, `ACCOUNT_NOT_SIGNED_IN`),
     )
@@ -1438,7 +1439,7 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
 
   it(`answers 400 ACCOUNT_NO_GROUP to an add on an account no group owns`, async () => {
     const { call } = harness()
-    const response = await call(`engine.project.add`, json({ name: `pursekin`, account: `loose` }))
+    const response = await call(`engine.project.add`, json({ name: `shop`, account: `loose` }))
     expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_NO_GROUP`))
   })
 })
@@ -2068,9 +2069,9 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
 
 const prioritiesBody = (value: unknown, expected: unknown = PRIORITIES) => json({ value, expected })
 const FOCUSED: Priorities = {
-  order: [`pursekin`, `seed`],
-  weights: { seed: 0, pursekin: 10 },
-  focus: [`pursekin`],
+  order: [`shop`, `seed`],
+  weights: { seed: 0, shop: 10 },
+  focus: [`shop`],
   mode: `strict`,
   waitHours: 48,
 }
@@ -2100,7 +2101,7 @@ describe(`engine.priorities.set over POST /api/call`, () => {
   it(`answers 400 PRIORITIES_INVALID for any payload that is no PrioritiesBody, setting nothing`, async () => {
     const { call, prioritySets } = harness()
     const { waitHours: _, ...missing } = PRIORITIES
-    const weights = (seed: unknown) => ({ ...PRIORITIES, weights: { seed, pursekin: 1 } })
+    const weights = (seed: unknown) => ({ ...PRIORITIES, weights: { seed, shop: 1 } })
     const bodies = [
       prioritiesBody(weights(11)),
       prioritiesBody(weights(-1)),

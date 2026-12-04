@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type CliDeps, main } from "./cli.ts"
 import { runView } from "./lifecycle.ts"

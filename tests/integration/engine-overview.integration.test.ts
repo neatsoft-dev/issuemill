@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -77,7 +78,7 @@ async function withSchema(
 async function mirrored(sql: postgres.Sql, insert = insertOverviewFixture) {
   const db = createOldEngine()
   insert(db)
-  // The transcript tables too, which the transcript import fills on the homelab.
+  // The transcript tables too, which the transcript import fills on the server.
   const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
   if (!result.success) throw new Error(`the pass failed: ${result.error}`)
   return db
@@ -114,14 +115,14 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
       runs: [
         {
           id: RUN_ID,
-          issue: `spy4x/ringmaster#49`,
+          issue: `acme/ringmaster#49`,
           status: `running`,
           startedAt: `2026-11-11T20:52:52.552Z`,
           costMicros: 1_250_000,
         },
         {
           id: `01a1cc62-7632-750d-be7e-f3d10bd7a56e`,
-          issue: `spy4x/seed#5`,
+          issue: `acme/seed#5`,
           status: `failed`,
           startedAt: `2026-11-11T18:00:00.000Z`,
           costMicros: 120_000_000,
@@ -166,7 +167,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         kind: `blocked`,
         title: `Parked item`,
         url: null,
-        issue: `spy4x/seed#7`,
+        issue: `acme/seed#7`,
         runId: `01a1cc62-7632-750d-be7e-f3d10bd7a56e`,
         reason: `needs the owner`,
         options: [],
@@ -185,23 +186,23 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
       counts: { waiting: 1, done: 2, blocked: 1 },
       open: [
         {
-          issue: `spy4x/seed#7`,
+          issue: `acme/seed#7`,
           title: `Parked item`,
           status: `blocked`,
           reason: `needs the owner`,
           attempts: 2,
-          prs: [`https://github.com/spy4x/seed/pull/9`],
+          prs: [`https://github.com/acme/seed/pull/9`],
           waitsOn: [],
           blockers: [],
         },
         {
-          issue: `spy4x/ringmaster#62`,
+          issue: `acme/ringmaster#62`,
           title: `Rebuild 15`,
           status: `waiting`,
-          reason: `blocked by spy4x/ringmaster#61`,
+          reason: `blocked by acme/ringmaster#61`,
           attempts: 0,
           prs: [],
-          waitsOn: [`spy4x/ringmaster#61`],
+          waitsOn: [`acme/ringmaster#61`],
           blockers: [],
         },
       ],
@@ -272,7 +273,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       runningNow: 0,
       failed7: 1,
     })
-    // pursekin's $9 session of the same day is left out.
+    // shop's $9 session of the same day is left out.
     const { days, kinds } = seed.daily
     expect([days[0], days[29]]).toEqual([`2026-10-14`, `2026-11-12`])
     const nonZero = (series: number[]) =>
@@ -284,11 +285,11 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       [`01a1b000-0000-7000-8000-000000000004`, `done`, 3_000_000],
     ])
     expect(seed.waiting.rows.map((row) => [row.kind, row.issue])).toEqual([
-      [`blocked`, `spy4x/seed#7`],
+      [`blocked`, `acme/seed#7`],
     ])
     expect([seed.waiting.checkedAt, seed.waiting.failures]).toEqual([null, []])
     expect(seed.queue.counts).toEqual({ blocked: 1 })
-    expect(seed.queue.open.map((item) => item.issue)).toEqual([`spy4x/seed#7`])
+    expect(seed.queue.open.map((item) => item.issue)).toEqual([`acme/seed#7`])
 
     const ringmaster = await readEngineProject(app, now, `ringmaster`)
     expect(ringmaster?.kpis).toEqual({
@@ -310,7 +311,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     // The old engine's failed check is frozen, so Now leaves it out.
     expect(ringmaster?.waiting.failures).toEqual([])
     expect(ringmaster?.queue).toMatchObject({ counts: { waiting: 1, done: 2 } })
-    expect(ringmaster?.queue.open.map((item) => item.issue)).toEqual([`spy4x/ringmaster#62`])
+    expect(ringmaster?.queue.open.map((item) => item.issue)).toEqual([`acme/ringmaster#62`])
 
     // A registered project with nothing else has an empty page; a name without a page has none.
     const zond = await readEngineProject(app, now, `zond`)
@@ -326,7 +327,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     expect(
       Object.entries(caldav?.daily.kinds ?? {}).map(([kind, v]) => [kind, nonZero(v)]),
     ).toEqual([[`interactive`, [[29, 700_000]]]])
-    for (const name of [`pursekin`, `workspace`, `other`]) {
+    for (const name of [`shop`, `workspace`, `other`]) {
       expect(await readEngineProject(app, now, name), name).toBeNull()
     }
     for (const page of [seed, caldav]) expect(page?.acrossProjects).toBeNull()
@@ -418,7 +419,7 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
     if (!across) throw new Error(`the overview has no cards across projects`)
     // The old dashboard's rows for this fixture; zond's $99 session a millisecond too old is out.
     expect(across.spend).toEqual([
-      { project: `pursekin`, micros: 9_000_000, sessions: 1 },
+      { project: `shop`, micros: 9_000_000, sessions: 1 },
       { project: `seed`, micros: 3_900_000, sessions: 3 },
       { project: `caldav-mcp`, micros: 700_000, sessions: 1 },
       { project: `zond`, micros: 300_000, sessions: 1 },
@@ -559,14 +560,14 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
     const folder = `01a1b000-0000-7000-8000-0000000000f2`
     await mirrored(sql, (db) => {
       insertOverviewFixture(db)
-      // A run on the queue's blocked seed#7, and one with no issue in a pursekin worktree.
+      // A run on the queue's blocked seed#7, and one with no issue in a shop worktree.
       for (
         const row of [
-          { id: queued, issue: `spy4x/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
+          { id: queued, issue: `acme/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
           {
             id: folder,
             issue: null,
-            cwd: `/home/u/sync/code/worktrees/pursekin/feat/x`,
+            cwd: `/home/u/sync/code/worktrees/shop/feat/x`,
             started_at: `2026-11-11T21:00:00.000Z`,
             mode: 1,
             ended_at: `2026-11-11T21:10:00.000Z`,
@@ -584,21 +585,21 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
     expect(starts).toEqual([...starts].sort((a, b) => b - a))
     // Two runs that started together come by id, the larger first.
     expect(runs.slice(0, 2).map((run) => run.id)).toEqual([folder, queued])
-    expect(runs[1]).toMatchObject({ issue: `spy4x/seed#7`, title: `Parked item`, project: `seed` })
+    expect(runs[1]).toMatchObject({ issue: `acme/seed#7`, title: `Parked item`, project: `seed` })
     expect(runs[0]).toEqual({
       id: folder,
       name: SAMPLE_ROWS.runs[0].name,
       mode: 1,
       issue: null,
       title: null,
-      project: `pursekin`,
+      project: `shop`,
       status: `timeout`,
       startedAt: `2026-11-11T21:00:00.000Z`,
       endedAt: `2026-11-11T21:10:00.000Z`,
       costMicros: 0,
     })
     expect(runs.find((run) => run.id === RUN_ID)).toMatchObject({
-      issue: `spy4x/ringmaster#49`,
+      issue: `acme/ringmaster#49`,
       project: `ringmaster`,
       status: `running`,
       endedAt: null,
@@ -636,13 +637,13 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       insertRow(db, `runs`, {
         ...SAMPLE_ROWS.runs[0],
         id: `01a1b000-0000-7000-8000-0000000000e1`,
-        issue: `spy4x/zond#1`,
+        issue: `acme/zond#1`,
         started_at: `2026-11-11T21:30:00.000Z`,
       })
       insertRow(db, `runs`, {
         ...SAMPLE_ROWS.runs[0],
         id: `01a1b000-0000-7000-8000-0000000000e2`,
-        issue: `spy4x/zond#2`,
+        issue: `acme/zond#2`,
         ended_at: `2026-11-11T21:40:00.000Z`,
         status: `done`,
       })
@@ -654,7 +655,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       ) {
         insertRow(db, `queue`, {
           ...SAMPLE_ROWS.queue[0],
-          issue: `spy4x/zond#${n}`,
+          issue: `acme/zond#${n}`,
           status,
           run_id: null,
           waits_on: null,
@@ -679,7 +680,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
     await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by)
       VALUES (${uuidV7()}, ${zondAnswered}, 'done', 1)`
     // Added here, with nothing else yet.
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('fresh', 'spy4x/fresh')`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('fresh', 'acme/fresh')`
     // The old engine's pause and ceiling, mirrored, and the new engine's own pause.
     await sql`INSERT INTO engine_meta (key, value)
       VALUES ('paused', 'old engine pause'), ('max_leads', '3'), ('cpu_pressure_percent', '30'),
@@ -768,8 +769,8 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
     })
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })
-    // A session-only project (pursekin) has no page, so no row.
-    expect(byName.has(`pursekin`)).toBe(false)
+    // A session-only project (shop) has no page, so no row.
+    expect(byName.has(`shop`)).toBe(false)
   })
 })
 
@@ -823,7 +824,7 @@ Deno.test(`a project's page reads its 7-day spend from its sessions, as the Proj
       insertRow(db, `runs`, {
         ...SAMPLE_ROWS.runs[0],
         id: `01a1b000-0000-7000-8000-0000000000e3`,
-        issue: `spy4x/zond#1`,
+        issue: `acme/zond#1`,
         started_at: `2026-11-11T21:30:00.000Z`,
         ended_at: `2026-11-11T21:40:00.000Z`,
         status: `done`,
@@ -861,7 +862,7 @@ Deno.test(`the key figures sum run costs as exact micros by engine day, the days
     for (const [startedAt, micros] of runs) {
       await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
           budget_micros, max_turns, allow, started_at, status, cost_micros)
-        VALUES (${uuidV7()}, 'lead', 3, 'opus', 'medium', '/home/me/sync/code/seed', 600,
+        VALUES (${uuidV7()}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code/seed', 600,
           1000000, 10, '[]', ${new Date(startedAt)}, 'done', ${micros})`
     }
     const kpis = await readKpis(app, now)
@@ -891,7 +892,7 @@ Deno.test(`each listed queue item carries its open blockers from both engines' l
       [`spy4x/seed#10`, `spy4x/seed#2`, `blocked_by`, false, `Closed one`],
       [`spy4x/seed#10`, `spy4x/seed#3`, `blocked_by`, null, `Unknown state`],
       [`spy4x/seed#10`, `spy4x/seed#4`, `step_of`, true, `An epic`],
-      [`spy4x/seed#11`, `spy4x/zond#5`, `blocked_by`, true, `Zond thing`],
+      [`spy4x/seed#11`, `acme/zond#5`, `blocked_by`, true, `Zond thing`],
     ]
     for (const [from, to, kind, open, title] of mirror) {
       await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at, title)
@@ -899,7 +900,7 @@ Deno.test(`each listed queue item carries its open blockers from both engines' l
     }
     const own: [string, string, boolean, string | null][] = [
       [`Spy4x/Seed#10`, `spy4x/seed#1`, true, `Login`],
-      [`spy4x/seed#11`, `SPY4X/ZOND#5`, true, null],
+      [`spy4x/seed#11`, `ACME/ZOND#5`, true, null],
       [`spy4x/seed#12`, `spy4x/seed#6`, false, `Closed here`],
     ]
     for (const [from, to, open, title] of own) {
@@ -912,7 +913,7 @@ Deno.test(`each listed queue item carries its open blockers from both engines' l
         title: `Unknown state`,
       }]],
       [`spy4x/seed#12`, []],
-      [`spy4x/seed#11`, [{ issue: `spy4x/zond#5`, title: `Zond thing` }]],
+      [`spy4x/seed#11`, [{ issue: `acme/zond#5`, title: `Zond thing` }]],
     ]
     for (const shown of [QUEUE_SHOWN, null]) {
       const queue = await readQueue(app, `seed`, shown)

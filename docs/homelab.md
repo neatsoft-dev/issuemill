@@ -20,7 +20,7 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
 | Profiles           | `admin,files,mpa`                                                        |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
-| Env file           | `infra/envs/.env.prod`, committed as `.env.prod.age`                     |
+| Env file           | `infra/envs/.env`, decrypted from `infra/envs/.env.prod.age`             |
 
 The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
 owner's password manager. Seed's own env files in `infra/envs/` stay encrypted with Seed's key.

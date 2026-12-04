@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
@@ -112,7 +113,7 @@ Deno.test("the first pass copies every table with its values converted", async (
       events_offset: `74738`,
     })
     const [queue] = await sql`SELECT exclusive, waits_on, merges FROM engine_queue`
-    expect(queue).toEqual({ exclusive: true, waits_on: [`spy4x/ringmaster#61`], merges: null })
+    expect(queue).toEqual({ exclusive: true, waits_on: [`acme/ringmaster#61`], merges: null })
     const [link] = await sql`SELECT open FROM engine_issue_links`
     expect(link.open).toBe(null)
     const [waiting] = await sql`SELECT since FROM engine_waiting`
@@ -366,7 +367,7 @@ Deno.test("a red main the old engine deleted leaves engine_red_mains on the next
   await withSchema(async (sql) => {
     const db = createOldEngine()
     insertSample(db)
-    insertRow(db, `red_mains`, { repo: `spy4x/oko`, pipeline: 9, issue: null, alerted: 0 })
+    insertRow(db, `red_mains`, { repo: `acme/oko`, pipeline: 9, issue: null, alerted: 0 })
     await pass(db, sql)
 
     db.exec(`DELETE FROM red_mains WHERE repo = 'spy4x/seed'`)
@@ -374,7 +375,7 @@ Deno.test("a red main the old engine deleted leaves engine_red_mains on the next
 
     expect(report.red_mains).toMatchObject({ source: 1, target: 1, deleted: 1, inserted: 0 })
     const rows = await sql`SELECT repo FROM engine_red_mains`
-    expect(rows.map((row) => row.repo)).toEqual([`spy4x/oko`])
+    expect(rows.map((row) => row.repo)).toEqual([`acme/oko`])
     db.close()
   })
 })
@@ -572,7 +573,7 @@ Deno.test("25,000 events and a 1 MB value mirror in seconds, twice", async () =>
   })
 })
 
-/** A database with every sample row, mirrored, with SQLite's days in the homelab's zone. */
+/** A database with every sample row, mirrored, with SQLite's days in the servers' zone. */
 async function mirroredViews(sql: postgres.Sql): Promise<DatabaseSync> {
   Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
   const db = createOldEngine()
@@ -832,7 +833,7 @@ Deno.test("the timer's pass fills the PR title, merge commit and main CI Postgre
   await withSchema(async (sql) => {
     const db = await mirroredViews(sql)
     const full = withoutXmin(await prFields(sql))
-    // What the homelab holds: rows copied before the old engine had these three columns.
+    // What the server holds: rows copied before the old engine had these three columns.
     await sql`UPDATE engine_pr_stats SET title = NULL, merge_commit = NULL, main_ci = NULL`
     expect((await compareViews(db, sql, PR_VIEWS)).success).toBe(false)
 

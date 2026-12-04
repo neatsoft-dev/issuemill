@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS, tmpParent } from "./engine-experiment.ts"
@@ -7,9 +8,8 @@ Deno.test(`the engine:experiment task runs only git and gh and reaches no networ
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const flags = config.tasks[`engine:experiment`].command.split(` `).filter((w) =>
-    w.startsWith(`-`)
-  )
+  const flags = config.tasks[`engine:experiment`].command.replace(/--env-file=\$\(.*?\) /, ``)
+    .split(` `).filter((w) => w.startsWith(`-`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags).toEqual([`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh`])
 })

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -24,38 +25,38 @@ async function withRoot(body: (root: string) => Promise<void>): Promise<void> {
 }
 
 describe(`hasRemote`, () => {
-  it(`finds spy4x/<name> over SSH or HTTPS, with or without .git`, () => {
+  it(`finds acme/<name> over SSH or HTTPS, with or without .git`, () => {
     for (
       const url of [
-        `git@github.com:spy4x/pursekin.git`,
-        `git@github.com:spy4x/pursekin`,
-        `https://github.com/spy4x/pursekin.git`,
-        `https://github.com/spy4x/pursekin`,
+        `git@github.com:acme/shop.git`,
+        `git@github.com:acme/shop`,
+        `https://github.com/acme/shop.git`,
+        `https://github.com/acme/shop`,
       ]
     ) {
-      expect(hasRemote(config(url), `pursekin`), url).toBe(true)
+      expect(hasRemote(config(url), `shop`), url).toBe(true)
     }
   })
 
   it(`refuses another owner, another name, another case and a host that is not GitHub`, () => {
-    expect(hasRemote(config(`git@github.com:someone/pursekin.git`), `pursekin`)).toBe(false)
-    expect(hasRemote(config(`git@github.com:spy4x/pursekin-old.git`), `pursekin`)).toBe(false)
-    expect(hasRemote(config(`git@github.com:spy4x/Pursekin.git`), `pursekin`)).toBe(false)
-    expect(hasRemote(config(`https://gitlab.com/spy4x/pursekin.git`), `pursekin`)).toBe(false)
-    expect(hasRemote(config(`https://example.com/https://github.com/spy4x/pursekin`), `pursekin`))
+    expect(hasRemote(config(`git@github.com:someone/shop.git`), `shop`)).toBe(false)
+    expect(hasRemote(config(`git@github.com:acme/shop-old.git`), `shop`)).toBe(false)
+    expect(hasRemote(config(`git@github.com:acme/Shop.git`), `shop`)).toBe(false)
+    expect(hasRemote(config(`https://gitlab.com/acme/shop.git`), `shop`)).toBe(false)
+    expect(hasRemote(config(`https://example.com/https://github.com/acme/shop`), `shop`))
       .toBe(false)
   })
 
   it(`reads a url only inside a [remote "…"] section`, () => {
-    expect(hasRemote(config(`git@github.com:spy4x/pursekin.git`, `submodule "x"`), `pursekin`))
+    expect(hasRemote(config(`git@github.com:acme/shop.git`, `submodule "x"`), `shop`))
       .toBe(false)
-    expect(hasRemote(config(`git@github.com:spy4x/pursekin.git`, `remote "upstream"`), `pursekin`))
+    expect(hasRemote(config(`git@github.com:acme/shop.git`, `remote "upstream"`), `shop`))
       .toBe(true)
   })
 })
 
 describe(`scanCheckouts`, () => {
-  it(`lists the folders whose config names their own spy4x remote, sorted in any listing order`, async () => {
+  it(`lists the folders whose config names their own acme remote, sorted in any listing order`, async () => {
     // The folder listed as it is and reversed: of the two, at least one order is not sorted.
     const reversed: CheckoutFiles = {
       exists: (path) => runtimeFileSystem.exists(path),
@@ -63,14 +64,14 @@ describe(`scanCheckouts`, () => {
       readDir: async (path) => [...await runtimeFileSystem.readDir(path)].reverse(),
     }
     await withRoot(async (root) => {
-      await checkout(root, `seed`, config(`https://github.com/spy4x/seed.git`))
-      await checkout(root, `pursekin`, config(`git@github.com:spy4x/pursekin.git`))
-      await checkout(root, `antonshubin.com`, config(`git@github.com:spy4x/antonshubin.com.git`))
+      await checkout(root, `seed`, config(`https://github.com/acme/seed.git`))
+      await checkout(root, `shop`, config(`git@github.com:acme/shop.git`))
+      await checkout(root, `antonshubin.com`, config(`git@github.com:acme/antonshubin.com.git`))
       for (const files of [runtimeFileSystem, reversed]) {
         expect(await scanCheckouts(files, `${root}/`)).toEqual([
           `antonshubin.com`,
-          `pursekin`,
           `seed`,
+          `shop`,
         ])
       }
     })
@@ -78,9 +79,9 @@ describe(`scanCheckouts`, () => {
 
   it(`refuses a wrong remote, no .git, a worktree, a file, a symlink and names like ..`, async () => {
     await withRoot(async (root) => {
-      await checkout(root, `seed`, config(`git@github.com:spy4x/seed.git`))
+      await checkout(root, `seed`, config(`git@github.com:acme/seed.git`))
       // Its remote names another repository, so the name is not the folder's.
-      await checkout(root, `fork`, config(`git@github.com:spy4x/seed.git`))
+      await checkout(root, `fork`, config(`git@github.com:acme/seed.git`))
       await Deno.mkdir(`${root}/plain`)
       // A worktree: `.git` is a file pointing elsewhere.
       await Deno.mkdir(`${root}/tree`)
@@ -88,11 +89,11 @@ describe(`scanCheckouts`, () => {
       await Deno.writeTextFile(`${root}/notes.txt`, `not a folder`)
       // A symlink to a valid checkout, under the name its remote names.
       await Deno.mkdir(`${root}/elsewhere`)
-      await checkout(`${root}/elsewhere`, `linked`, config(`git@github.com:spy4x/linked.git`))
+      await checkout(`${root}/elsewhere`, `linked`, config(`git@github.com:acme/linked.git`))
       await Deno.symlink(`${root}/elsewhere/linked`, `${root}/linked`)
       // Names the rule refuses, each with a config naming exactly that name.
       for (const name of [`.hidden`, `-rf`, `..x`]) {
-        await checkout(root, name, config(`git@github.com:spy4x/${name}.git`))
+        await checkout(root, name, config(`git@github.com:acme/${name}.git`))
       }
       expect(await scanCheckouts(runtimeFileSystem, root)).toEqual([`seed`])
     })
@@ -102,7 +103,7 @@ describe(`scanCheckouts`, () => {
     await withRoot(async (root) => {
       // `.git/config` is a folder: reading it fails, which is a refusal, never a crash.
       await Deno.mkdir(`${root}/odd/.git/config`, { recursive: true })
-      await checkout(root, `seed`, config(`git@github.com:spy4x/seed.git`))
+      await checkout(root, `seed`, config(`git@github.com:acme/seed.git`))
       expect(await scanCheckouts(runtimeFileSystem, root)).toEqual([`seed`])
     })
   })

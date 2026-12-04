@@ -49,7 +49,7 @@ MP4's size the encoder prints, the upload date, and the transcript when the flow
    screenshots show. Off camera, it sets the priorities and the daily limit as the owner would,
    ends the showcase's two running runs so Now shows one, and moves its failed run back a day in
    the stack's throwaway database, so Now opens without a red "failed" alarm. It adds the run the
-   video follows (`STORY` in `record.ts`, a pursekin issue). Once that run merges, it swaps in a
+   video follows (`STORY` in `record.ts`, a shop issue). Once that run merges, it swaps in a
    digest that lists the merge, dated the first 07:00 London time after it, so the caption's
    "Next morning" matches the dates on screen. Its window is the 24 hours before that, so it
    always holds the merge. It opens every screen once so the dev

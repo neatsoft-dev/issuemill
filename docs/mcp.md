@@ -72,7 +72,7 @@ The header goes in `env` and the argument has no space after the colon, because 
 Windows splits arguments at spaces. The token sits in this file in plain text: keep the file
 private, and revoke the token in **Profile → API tokens** when the device is lost.
 
-The homelab's hosts have no sign-in in front of the API, so this works from any network
+The host's hosts have no sign-in in front of the API, so this works from any network
 ([homelab.md](homelab.md#how-a-person-reaches-it)). A 401 answer means a wrong, revoked
 or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 
@@ -89,9 +89,9 @@ or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in
 `Asia/Ho_Chi_Minh`, as the old dashboard counts it; `spend` covers today when given no day, and
 `until` defaults to today. A run's project is the one the engine records when the run starts: the
-repository name of its issue, such as `pursekin`; for a run without an issue, the repository folder
-it worked in under `~/sync/code` (a worktree counts as its repository), `workspace` for
-`~/sync/code` itself, and `other` outside it. `list_runs` filters and `spend` groups by that
+repository name of its issue, such as `shop`; for a run without an issue, the repository folder
+it worked in under `/srv/code` (a worktree counts as its repository), `workspace` for
+`/srv/code` itself, and `other` outside it. `list_runs` filters and `spend` groups by that
 project; `queue` filters by the repository name of each item's issue.
 
 `queue` and `needs_me` read through Now's queries ([engine-overview.md](engine-overview.md)), so

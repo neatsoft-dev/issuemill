@@ -62,8 +62,8 @@ describe(`queueRelations`, () => {
   })
 
   it(`names a blocker in another repository by its short repository name`, () => {
-    const graph = queueRelations([item(1, `queued`, [by(`spy4x/zond#5`, `Probe`)])], `seed`)!
-    expect(graph.nodes.find((node) => node.id === `spy4x/zond#5`)?.label).toBe(`zond#5 Probe`)
+    const graph = queueRelations([item(1, `queued`, [by(`acme/zond#5`, `Probe`)])], `seed`)!
+    expect(graph.nodes.find((node) => node.id === `acme/zond#5`)?.label).toBe(`zond#5 Probe`)
   })
 
   it(`links every box to its GitHub issue`, () => {

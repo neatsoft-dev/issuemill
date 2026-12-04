@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { deliver, type DeliverDeps } from "./deliver.ts"
 import { HELD_BACK, NTFY_MAX_BYTES, PushKind } from "./push.ts"

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { diffRows } from "./compare.ts"
 
@@ -25,7 +26,7 @@ Deno.test("v_red_main leaves out the renamed repository's rows on both sides, no
     { ...red, repo: `spy4x/ringmaster-prototype`, prs: `b` },
   ]
   expect(diffRows(`v_red_main`, renamed, [red])).toEqual({ onlySqlite: [], onlyPostgres: [] })
-  const seed = { ...red, repo: `spy4x/seed` }
+  const seed = { ...red, repo: `acme/seed` }
   expect(diffRows(`v_red_main`, [seed], [{ ...seed, red_merges: 2 }]).onlySqlite).toEqual([seed])
   expect(diffRows(`v_goal`, [red], []).onlySqlite).toEqual([red])
 })

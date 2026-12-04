@@ -1,20 +1,15 @@
 /**
- * The owner's memory checkout (`~/sync/code/ai-memory`): where it is, and how far it is from
+ * The owner's memory checkout (`ENGINE_MEMORY_DIR`): where it is, and how far it is from
  * `origin/main`, for the digest. Reads only: a fetch updates its remote refs and nothing else.
  *
  * @module
  */
-import type { EnvReader } from "@spy4x/platform/server/process"
 import { type Exec, GH_TIMEOUT_MS } from "@server/engine-queue/github.ts"
+import { install } from "@server/engine-settings/install.ts"
 import type { MemoryState } from "./digest.ts"
 
-/** The memory checkout: `ENGINE_MEMORY_DIR`, or `~/sync/code/ai-memory`; throws when neither is absolute. */
-export function memoryDir(env: EnvReader): string {
-  const home = env.get(`HOME`)
-  const dir = env.get(`ENGINE_MEMORY_DIR`) ?? (home && `${home}/sync/code/ai-memory`)
-  if (!dir || !dir.startsWith(`/`)) throw new Error(`ENGINE_MEMORY_DIR (or HOME) must be absolute`)
-  return dir.replace(/\/+$/, ``)
-}
+/** The memory checkout: `ENGINE_MEMORY_DIR`, or `memory` in `ENGINE_CODE_ROOT` (`install.ts`). */
+export const memoryDir = (): string => install().memoryDir
 
 /**
  * The checkout's uncommitted changes and the commits it lacks from `origin/main`. A failed or

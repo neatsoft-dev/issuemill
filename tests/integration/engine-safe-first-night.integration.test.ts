@@ -151,8 +151,9 @@ Deno.test(`a new project does not merge on green until its switch is on, and a r
 Deno.test(`the migration keeps merging on for every project of a running installation, and its limits`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-      VALUES ('seed', 'spy4x/seed', now(), 0), ('rostok', 'spy4x/rostok', now(), 1)`
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('pursekin', 'spy4x/pursekin')`
+      VALUES ('seed', 'acme/seed', now(), 0), ('rostok', 'acme/rostok', now(), 1)`
+    // Before t_2026_12_04_015218 the check takes one fixed login, so this row keeps the product's own.
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('ringmaster', 'spy4x/ringmaster')`
     await sql`INSERT INTO queue_projects (project, updated_at, shadow, merge_without_ci)
       VALUES ('rostok', now(), FALSE, TRUE)`
     const group = await engineGroup(sql)
@@ -165,7 +166,7 @@ Deno.test(`the migration keeps merging on for every project of a running install
         FROM queue_projects ORDER BY project`
     expect(rows.every((row) => row.merging)).toBe(true)
     expect(rows.map((row) => row.project)).toEqual(
-      expect.arrayContaining([`pursekin`, `rostok`, `seed`]),
+      expect.arrayContaining([`ringmaster`, `rostok`, `seed`]),
     )
     expect(rows.find((row) => row.project === `rostok`)).toEqual({
       project: `rostok`,

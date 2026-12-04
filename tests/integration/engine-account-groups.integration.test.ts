@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -70,17 +71,19 @@ async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
-/** The engine data the homelab held before the migration, in its shape. */
+/** The engine data the servers held before the migration, in its shape. */
 async function liveShaped(sql: postgres.Sql): Promise<void> {
   await sql`INSERT INTO engine_accounts (account) VALUES ('client'), ('neatsoft'), ('personal')`
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-    VALUES ('seed', 'spy4x/seed', ${NOW}, 0), ('ringmaster', 'spy4x/ringmaster', ${NOW}, 1)`
-  await sql`INSERT INTO projects_added (name, repo) VALUES ('pursekin', 'spy4x/pursekin')`
+    VALUES ('seed', 'spy4x/seed', ${NOW}, 0), ('ringmaster', 'acme/ringmaster', ${NOW}, 1)`
+  // The schema of then checked one login written into it, which a later migration made a setting.
+  await sql`ALTER TABLE projects_added DROP CONSTRAINT projects_added_repo_check`
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'acme/shop')`
   await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
-    VALUES ('homelab', 1, 1)`
+    VALUES ('servers', 1, 1)`
   // Two projects had an account set; the rest ran on the old default, personal.
   await sql`INSERT INTO project_accounts (project, account, updated_by)
-    VALUES ('pursekin', 'neatsoft', 1), ('ringmaster', 'neatsoft', 1)`
+    VALUES ('shop', 'neatsoft', 1), ('ringmaster', 'neatsoft', 1)`
 }
 
 /** Every account's and project's group after the migration, by name. */
@@ -102,10 +105,10 @@ const AFTER = {
     { account: `personal`, name: `Personal` },
   ],
   projects: [
-    { project: `homelab`, account: `personal`, name: `Personal` },
-    { project: `pursekin`, account: `neatsoft`, name: `Personal` },
     { project: `ringmaster`, account: `neatsoft`, name: `Personal` },
     { project: `seed`, account: `personal`, name: `Personal` },
+    { project: `servers`, account: `personal`, name: `Personal` },
+    { project: `shop`, account: `neatsoft`, name: `Personal` },
   ],
 }
 
@@ -158,29 +161,29 @@ Deno.test(`the database refuses a project on an account of another group`, async
     await accountInGroup(sql, `client`, await otherGroup(sql))
     await expect(sql`
       INSERT INTO project_accounts (project, account, group_id, updated_by)
-      VALUES ('pursekin', 'client', ${await engineGroup(sql)}, 1)`).rejects.toThrow(
+      VALUES ('shop', 'client', ${await engineGroup(sql)}, 1)`).rejects.toThrow(
       `project_accounts_account_group_fkey`,
     )
     // Moving the account a project runs on to another group fails the same way.
-    await onAccount(sql, `pursekin`, `neatsoft`)
+    await onAccount(sql, `shop`, `neatsoft`)
     await expect(sql`
       UPDATE account_groups SET group_id = ${await otherGroup(sql)} WHERE account = 'neatsoft'`)
       .rejects.toThrow(`project_accounts_account_group_fkey`)
     expect(await sql`SELECT project, account FROM project_accounts`).toEqual([
-      { project: `pursekin`, account: `neatsoft` },
+      { project: `shop`, account: `neatsoft` },
     ])
   })
 })
 
-/** Two groups with a signed-in account each, `pursekin` on the engine's, and an admin in it. */
+/** Two groups with a signed-in account each, `shop` on the engine's, and an admin in it. */
 async function twoGroups(sql: postgres.Sql) {
   await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client'), ('loose')`
   await sql`INSERT INTO projects_added (name, repo)
-    VALUES ('pursekin', 'spy4x/pursekin'), ('clientapp', 'spy4x/clientapp')`
+    VALUES ('shop', 'acme/shop'), ('clientapp', 'acme/clientapp')`
   await accountInGroup(sql, `neatsoft`)
   const other = await otherGroup(sql)
   await accountInGroup(sql, `client`, other)
-  await onAccount(sql, `pursekin`, `neatsoft`)
+  await onAccount(sql, `shop`, `neatsoft`)
   await sql`INSERT INTO project_accounts (project, account, group_id, updated_by)
     VALUES ('clientapp', 'client', ${other}, 1)`
   const admin = await person(sql, UserRole.ADMIN)
@@ -206,7 +209,7 @@ Deno.test(`the commands refuse a project on another group's account and write no
     expect(
       await refusal(
         await call(`engine.project.account`, {
-          name: `pursekin`,
+          name: `shop`,
           value: `client`,
           expected: `neatsoft`,
         }),
@@ -216,7 +219,7 @@ Deno.test(`the commands refuse a project on another group's account and write no
     expect(
       await refusal(
         await call(`engine.project.group`, {
-          name: `pursekin`,
+          name: `shop`,
           group: other,
           account: `client`,
           expected: await engineGroup(sql),
@@ -237,7 +240,7 @@ Deno.test(`the commands refuse a project on another group's account and write no
     expect(
       await refusal(
         await call(`engine.project.group`, {
-          name: `pursekin`,
+          name: `shop`,
           group: other,
           account: `loose`,
           expected: await engineGroup(sql),
@@ -255,13 +258,13 @@ Deno.test(`a project moves to another group only with one of that group's accoun
     await joinEngineGroup(sql, admin, other)
     const call = engineCalls(app, admin, () => NOW)
     const moved = await call(`engine.project.group`, {
-      name: `pursekin`,
+      name: `shop`,
       group: other,
       account: `client`,
       expected: mine,
     })
     expect(moved.status).toBe(200)
-    expect(await sql`SELECT account, group_id FROM project_accounts WHERE project = 'pursekin'`)
+    expect(await sql`SELECT account, group_id FROM project_accounts WHERE project = 'shop'`)
       .toEqual([{ account: `client`, group_id: other }])
     // With no project left on it, neatsoft may move too.
     const account = await call(`engine.account.group`, {
@@ -282,7 +285,7 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
     const { admin, mine, other } = await twoGroups(sql)
     await joinEngineGroup(sql, admin, other)
     // A project on no account belongs to no group, as `loose` does among the accounts.
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('stray', 'spy4x/stray')`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('stray', 'acme/stray')`
     const operator = await person(sql, UserRole.OPERATOR)
     await joinEngineGroup(sql, operator)
     const list = async (userId: number, role: UserRole, group: string | null) => {
@@ -298,12 +301,12 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
     const bothGroups = [OTHER_GROUP, ENGINE_GROUP]
 
     expect(await list(admin, UserRole.ADMIN, null)).toEqual({
-      projects: [`clientapp`, `pursekin`, `stray`],
+      projects: [`clientapp`, `shop`, `stray`],
       accounts: [`client`, `loose`, `neatsoft`, `personal`],
       groups: bothGroups,
     })
     expect(await list(admin, UserRole.ADMIN, mine)).toEqual({
-      projects: [`pursekin`, `stray`],
+      projects: [`shop`, `stray`],
       accounts: [`loose`, `neatsoft`, `personal`],
       groups: bothGroups,
     })
@@ -314,7 +317,7 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
     })
     // An operator below administrator sees nothing of no group, and no group they are not in.
     expect(await list(operator, UserRole.OPERATOR, mine)).toEqual({
-      projects: [`pursekin`],
+      projects: [`shop`],
       accounts: [`neatsoft`],
       groups: [ENGINE_GROUP],
     })
@@ -333,8 +336,8 @@ Deno.test(`All groups' read without a group gives a member nothing of a group th
     // The other group spends today: a done run of its account at $9.
     await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
         max_turns, started_at, ended_at, status, issue, estimate_micros, account, result)
-      VALUES (${uuidV7()}, 'lead spy4x/clientapp#1', 3, 'opus', 'medium', '/home/me/sync/code',
-        10800, 100000000, 99999, ${NOW}, ${NOW}, 2, 'spy4x/clientapp#1', 9000000, 'client',
+      VALUES (${uuidV7()}, 'lead acme/clientapp#1', 3, 'opus', 'medium', '/home/u/sync/code',
+        10800, 100000000, 99999, ${NOW}, ${NOW}, 2, 'acme/clientapp#1', 9000000, 'client',
         ${sql.json({ prs: [`https://github.com/spy4x/clientapp/pull/1`] })})`
     const member = await person(sql, UserRole.OPERATOR)
     await joinEngineGroup(sql, member)
@@ -351,7 +354,7 @@ Deno.test(`All groups' read without a group gives a member nothing of a group th
     }
 
     expect(await unscoped(member, UserRole.OPERATOR)).toEqual({
-      projects: [`pursekin`],
+      projects: [`shop`],
       accounts: [[`neatsoft`, mine]],
       groups: [mine],
       groupLimits: [[mine, 0]],
@@ -359,7 +362,7 @@ Deno.test(`All groups' read without a group gives a member nothing of a group th
     // An administrator in both groups also gets the accounts of no group (`loose` and `personal`,
     // as the test above lists them), and the other group's spend.
     expect(await unscoped(admin, UserRole.ADMIN)).toEqual({
-      projects: [`clientapp`, `pursekin`],
+      projects: [`clientapp`, `shop`],
       accounts: [[`client`, other], [`loose`, null], [`neatsoft`, mine], [`personal`, null]],
       groups: [other, mine],
       groupLimits: [[other, 9_000_000], [mine, 0]],
@@ -374,20 +377,20 @@ Deno.test(`a run of another group's account never counts in this group's numbers
     // One done run each, today: `neatsoft` in this group, `client` in the other, at $1 and $9.
     for (
       const [account, ref, micros, pr] of [
-        [`neatsoft`, `spy4x/pursekin#1`, 1_000_000, `https://github.com/spy4x/pursekin/pull/1`],
-        [`client`, `spy4x/clientapp#1`, 9_000_000, `https://github.com/spy4x/clientapp/pull/1`],
+        [`neatsoft`, `acme/shop#1`, 1_000_000, `https://github.com/spy4x/shop/pull/1`],
+        [`client`, `acme/clientapp#1`, 9_000_000, `https://github.com/spy4x/clientapp/pull/1`],
       ] as const
     ) {
       await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
           max_turns, started_at, ended_at, status, issue, estimate_micros, account, result)
-        VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/me/sync/code', 10800,
+        VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/u/sync/code', 10800,
           100000000, 99999, ${NOW}, ${NOW}, 2, ${ref}, ${micros}, ${account},
           ${sql.json({ prs: [pr] })})`
     }
     // An old engine's run of the other group's project, whose table names no account.
     await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
         budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros, result)
-      VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/me/sync/code', 'spy4x/clientapp#2',
+      VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/u/sync/code', 'acme/clientapp#2',
         10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000,
         ${sql.json({ prs: [`https://github.com/spy4x/clientapp/pull/2`] })})`
     const stats = async (group: string) => {
@@ -461,14 +464,14 @@ Deno.test(`a person sees and changes only their own groups' accounts and project
     expect((await readGroupScope(app, member, UserRole.VIEWER)).unassigned).toBe(false)
     expect(
       (await call(`engine.project.account`, {
-        name: `pursekin`,
+        name: `shop`,
         value: `neatsoft`,
         expected: `neatsoft`,
       })).status,
     ).toBe(200)
     expect(
       (await engineCalls(app, member, () => NOW)(`engine.project.account`, {
-        name: `pursekin`,
+        name: `shop`,
         value: `neatsoft`,
         expected: `neatsoft`,
       })).status,

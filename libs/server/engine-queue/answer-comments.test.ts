@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import {
@@ -12,7 +13,7 @@ import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh, type View } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
-const REF = `spy4x/seed#7`
+const REF = `acme/seed#7`
 const ID = `019a0000-0000-7000-8000-000000000001`
 const ASK = `019a0000-0000-7000-8000-0000000000a1`
 
@@ -46,7 +47,7 @@ function memoryStore(answers: PendingAnswer[], open: { issue: string; askId: str
 
 /** A fake `gh` that shows {@link REF} by `author`, with `labels` and `comments`. */
 function gitHub(
-  { author = `spy4x`, labels = [`needs-decision`], comments = [] as View[`comments`] } = {},
+  { author = `acme`, labels = [`needs-decision`], comments = [] as View[`comments`] } = {},
 ): FakeGh {
   const gh = fakeGh()
   const view = gh.view(issue(7, labels))
@@ -171,7 +172,7 @@ Deno.test(`an answer on an issue someone else opened is marked unposted with a l
 
 Deno.test(`a marker the owner already posted means a crash after the post: marked, no second comment, label still taken off`, async () => {
   const gh = gitHub({
-    comments: [{ author: { login: `spy4x` }, body: `x\n${answerMarker(ID)}\n` }],
+    comments: [{ author: { login: `acme` }, body: `x\n${answerMarker(ID)}\n` }],
   })
   const { store, commented } = memoryStore([decisionAnswer()])
   expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
@@ -209,7 +210,7 @@ Deno.test(`an issue GitHub cannot show leaves the answer unmarked with one short
   const { store, commented } = memoryStore([decisionAnswer()])
   const [line, ...rest] = await postAnswers(store, ghCli(gh.exec), clean)
   expect(rest).toEqual([])
-  expect(line).toMatch(/^could not post the owner's answer on spy4x\/seed#7: /)
+  expect(line).toMatch(/^could not post the owner's answer on acme\/seed#7: /)
   expect(line.length).toBeLessThanOrEqual(
     `could not post the owner's answer on ${REF}: `.length + 300,
   )
@@ -224,7 +225,7 @@ Deno.test(`a comment GitHub refuses leaves the answer unmarked with a line, and 
   gh.refused.add(`comment ${REF}`)
   const { store, commented } = memoryStore([decisionAnswer()])
   expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
-    expect.stringMatching(/^could not post the owner's answer on spy4x\/seed#7: .*refused/),
+    expect.stringMatching(/^could not post the owner's answer on acme\/seed#7: .*refused/),
   ])
   expect(commented.has(ID)).toBe(false)
   expect(removed(gh)).toBe(false)
@@ -240,7 +241,7 @@ Deno.test(`a label removal GitHub refuses keeps the comment and the mark, with a
   gh.refused.add(`label ${REF}`)
   const { store, commented } = memoryStore([decisionAnswer()])
   expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
-    expect.stringMatching(/^could not remove needs-decision from spy4x\/seed#7: /),
+    expect.stringMatching(/^could not remove needs-decision from acme\/seed#7: /),
   ])
   expect(posted(gh)).toHaveLength(1)
   expect(commented.has(ID)).toBe(true)

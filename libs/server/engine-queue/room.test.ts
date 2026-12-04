@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { QueueStatus } from "./queue.ts"
 import { ceilingFull, noLeadRoom, NoSlot, noSlotIn } from "./room.ts"
@@ -14,9 +15,9 @@ Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item 
     why: `seed has 2 of 2 lead runs`,
     total: false,
   })
-  const unblock = item(`spy4x/seed#2`, { source: `unblock:spy4x/pursekin#1` })
+  const unblock = item(`spy4x/seed#2`, { source: `unblock:acme/shop#1` })
   expect(noLeadRoom(unblock, [unblock], inputs, [])).toBe(null)
-  expect(noLeadRoom(a, [a], inputs, [item(`spy4x/oko#9`)])).toEqual({
+  expect(noLeadRoom(a, [a], inputs, [item(`acme/oko#9`)])).toEqual({
     why: `3 of 3 lead runs are active overall`,
     total: true,
   })
@@ -124,8 +125,8 @@ Deno.test(`two queued exclusive items with an old run id do not hold each other 
 Deno.test(`the ceiling counts the running leads and what the pass would start, and none is unset`, () => {
   const inputs = { ceiling: 2, running: [run(null), run(null, false)] }
   expect(ceilingFull(inputs, [])).toBe(null)
-  expect(ceilingFull(inputs, [item(`spy4x/oko#1`)])).toBe(`2 of 2 lead runs are active overall`)
-  expect(ceilingFull({ ...inputs, ceiling: null }, [item(`spy4x/oko#1`)])).toBe(null)
+  expect(ceilingFull(inputs, [item(`acme/oko#1`)])).toBe(`2 of 2 lead runs are active overall`)
+  expect(ceilingFull({ ...inputs, ceiling: null }, [item(`acme/oko#1`)])).toBe(null)
 })
 
 Deno.test(`a run on no issue is held by its project's queued exclusive item`, () => {
@@ -146,7 +147,7 @@ Deno.test(`a no-slot reason is recognized exactly, from what noLeadRoom wrote an
   const a = item(`spy4x/seed#1`)
   const inputs = { ceiling: 3, limits, running: [run(null), run(null)] }
   const project = noLeadRoom(a, [a], inputs, [])!.why
-  const ceiling = noLeadRoom(a, [a], inputs, [item(`spy4x/oko#9`)])!.why
+  const ceiling = noLeadRoom(a, [a], inputs, [item(`acme/oko#9`)])!.why
   expect(noSlotIn(project, `seed`)).toBe(NoSlot.Project)
   expect(noSlotIn(ceiling, null)).toBe(NoSlot.Ceiling)
   expect(noSlotIn(project, `oko`)).toBe(null)

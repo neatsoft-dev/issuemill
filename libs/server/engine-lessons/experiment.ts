@@ -1,6 +1,6 @@
 /**
  * `engine:experiment <row>`: adds one row to the background lead's experiment log in
- * spy4x/ai-memory (docs/engine-lessons.md). The row is committed in a temporary worktree cut from
+ * the owner's memory repository (docs/engine-lessons.md). The row is committed in a temporary worktree cut from
  * `origin/main` and lands by a pull request that is merged at once, so the main checkout's
  * uncommitted changes and local commits neither stop the row nor travel with it, and the main
  * checkout's files and branches are never touched.
@@ -11,10 +11,12 @@
  *
  * @module
  */
+import { basename } from "@std/path"
 import type { Exec } from "@server/engine-queue/github.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 
-/** The memory repository the row lands in. */
-export const MEMORY_REPO = `spy4x/ai-memory`
+/** The memory repository the row lands in: the owner's repository named as the checkout `memory`. */
+export const memoryRepo = (memory: string): string => ownerRepo(basename(memory))
 
 /** The log file, relative to the repository's root. */
 export const LOG_FILE = `experiments/background-lead.md`
@@ -97,7 +99,7 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
   const git = (dir: string, ...args: string[]) => step(deps, [`git`, `-C`, dir, ...args])
   await git(deps.memory, `fetch`, `-q`, `origin`, `main`)
   const folder = await deps.files.makeTempDir(deps.tmp)
-  const tree = `${folder}/ai-memory`
+  const tree = `${folder}/memory`
   let added = false
   try {
     await git(deps.memory, `worktree`, `add`, `-q`, `--detach`, tree, `origin/main`)
@@ -112,7 +114,7 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
     await git(tree, `commit`, `-q`, `-m`, TITLE)
     const branch = `experiment/${deps.id()}`
     await git(tree, `push`, `-q`, `origin`, `HEAD:refs/heads/${branch}`)
-    const gh = (...args: string[]) => step(deps, [`gh`, ...args, `--repo`, MEMORY_REPO])
+    const gh = (...args: string[]) => step(deps, [`gh`, ...args, `--repo`, memoryRepo(deps.memory)])
     const url = await gh(
       `pr`,
       `create`,

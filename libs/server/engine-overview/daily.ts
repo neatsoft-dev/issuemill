@@ -29,7 +29,7 @@ export function dailySeries(days: readonly string[], rows: readonly DailyRow[]):
 
 /** One session of `v_sessions` as a project's spend card reads it. */
 export interface SessionSpend {
-  /** The Claude Code project folder slug; `null` reads as no project of `~/sync/code`. */
+  /** The Claude Code project folder slug; `null` reads as no project of `<code root>`. */
   project: string | null
   kind: string
   startedAt: Date

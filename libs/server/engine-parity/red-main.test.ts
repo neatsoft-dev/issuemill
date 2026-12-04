@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   type HeldPr,
@@ -11,7 +12,7 @@ import {
 } from "./red-main.ts"
 
 const DAY = `2026-11-16`
-const REPO = `spy4x/pursekin`
+const REPO = `acme/shop`
 const PR = `${REPO}#5`
 const MERGED = new Date(`${DAY}T12:00:00.000Z`)
 const MINUTE = 60_000
@@ -100,7 +101,7 @@ Deno.test(`a release at the very moment of the latest hold explains nothing`, ()
 })
 
 Deno.test(`a release of another repository explains nothing`, () => {
-  expect(verdict({ held: [held(after(-5))], releases: [green(after(-1), `spy4x/seed`)] }))
+  expect(verdict({ held: [held(after(-5))], releases: [green(after(-1), `acme/seed`)] }))
     .toEqual(WHILE_HELD)
 })
 
@@ -221,5 +222,5 @@ Deno.test(`a release reason that does not read as the tick wrote it is skipped`,
 })
 
 Deno.test(`a PR's url is the one the mirror stores`, () => {
-  expect(prUrl(PR)).toBe(`https://github.com/spy4x/pursekin/pull/5`)
+  expect(prUrl(PR)).toBe(`https://github.com/acme/shop/pull/5`)
 })

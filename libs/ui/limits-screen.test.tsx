@@ -30,7 +30,7 @@ import { BUDGET_TEXT } from "./budget-field.tsx"
 import { LIMITS_TEXT } from "./limits-text.ts"
 
 const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
-  name: `pursekin`,
+  name: `shop`,
   running: 2,
   leadLimit: 3,
   queued: 0,
@@ -232,10 +232,10 @@ describe(`The Limits page`, () => {
     expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change Personal's daily limit, now $300`)
     expect(editButton()?.textContent).toBe(`$300`)
     const rows = all(`limits-row`)
-    expect(rows.map((row) => row.querySelector(`dt`)?.textContent)).toEqual([`pursekin`, `seed`])
+    expect(rows.map((row) => row.querySelector(`dt`)?.textContent)).toEqual([`shop`, `seed`])
     expect(all(`limits-running`).map((e) => e.textContent)).toEqual([`2 running`, `None running`])
-    expect(stepper(`pursekin`)?.textContent).toBe(`3`)
-    expect(stepper(`pursekin`)?.getAttribute(`aria-label`)).toBe(`Lead limit of pursekin`)
+    expect(stepper(`shop`)?.textContent).toBe(`3`)
+    expect(stepper(`shop`)?.getAttribute(`aria-label`)).toBe(`Lead limit of shop`)
     expect(stepper(`seed`)?.getAttribute(`aria-valuetext`)).toBe(`Off`)
   })
 
@@ -243,11 +243,11 @@ describe(`The Limits page`, () => {
     await mount()
     const links = all(`limits-view-project`) as HTMLAnchorElement[]
     expect(links.map((link) => link.getAttribute(`href`))).toEqual([
-      `/projects/pursekin`,
+      `/projects/shop`,
       `/projects/seed`,
     ])
     expect(links.map((link) => link.getAttribute(`aria-label`))).toEqual([
-      `View pursekin`,
+      `View shop`,
       `View seed`,
     ])
     for (const link of links) {
@@ -304,7 +304,7 @@ describe(`The accounts`, () => {
           name: `client`,
           signedIn: true,
           group: null,
-          projects: [`pursekin`, `seed`],
+          projects: [`shop`, `seed`],
           usage: null,
           hold: null,
         },
@@ -328,7 +328,7 @@ describe(`The accounts`, () => {
     expect(texts[1]).toContain(
       `No recent run reported its usage.`,
     )
-    expect(texts[1]).toContain(`Projects: pursekin, seed`)
+    expect(texts[1]).toContain(`Projects: shop, seed`)
     expect(texts[1]).not.toContain(`start nothing`)
     expect(texts[2]).toContain(`No sign-in on this machine: its projects start nothing.`)
     // Usage a past run reported is still a fact, so it stays beside the missing sign-in.
@@ -379,7 +379,7 @@ describe(`The accounts`, () => {
   })
 
   it(`draws each project name whole in its own block, so a long list wraps only between names`, async () => {
-    const projects = [`ringmaster-next`, `pursekin`, `a-very-long-project-name-for-the-row`]
+    const projects = [`ringmaster-next`, `shop`, `a-very-long-project-name-for-the-row`]
     await mount({
       accounts: [{
         name: `neatsoft`,
@@ -393,14 +393,14 @@ describe(`The accounts`, () => {
     const names = all(`limits-account-project`)
     expect(names.map((name) => name.textContent)).toEqual([
       `ringmaster-next,`,
-      `pursekin,`,
+      `shop,`,
       `a-very-long-project-name-for-the-row`,
     ])
     for (const name of names) expect(name.className).toContain(`inline-block`)
     // The list itself never breaks inside a word; only one name too wide for the row may.
     expect(one(`limits-account-projects`)?.className).not.toContain(`wrap-anywhere`)
     expect(text(`limits-account-projects`)).toBe(
-      `Projects: ringmaster-next, pursekin, a-very-long-project-name-for-the-row`,
+      `Projects: ringmaster-next, shop, a-very-long-project-name-for-the-row`,
     )
   })
 
@@ -890,24 +890,24 @@ describe(`The group limits`, () => {
 describe(`The lead limits`, () => {
   it(`report each step of one row at once, from the buttons, the arrows, a digit, Home and End`, async () => {
     const calls = await mount()
-    await click(stepper(`pursekin`)!.parentElement!.querySelector(`button[aria-label="Increase"]`))
-    await press(`ArrowDown`, stepper(`pursekin`))
-    await press(`0`, stepper(`pursekin`))
+    await click(stepper(`shop`)!.parentElement!.querySelector(`button[aria-label="Increase"]`))
+    await press(`ArrowDown`, stepper(`shop`))
+    await press(`0`, stepper(`shop`))
     await press(`End`, stepper(`seed`))
-    await press(`Home`, stepper(`pursekin`))
+    await press(`Home`, stepper(`shop`))
     expect(calls.limits).toEqual([
-      [`pursekin`, 4],
-      [`pursekin`, 2],
-      [`pursekin`, 0],
+      [`shop`, 4],
+      [`shop`, 2],
+      [`shop`, 0],
       [`seed`, 10],
-      [`pursekin`, 0],
+      [`shop`, 0],
     ])
   })
 
   it(`show the value being saved over the one read`, async () => {
     await mount({ leadLimitOf: (name) => ({ value: name === `seed` ? 5 : null, message: null }) })
     expect(stepper(`seed`)?.textContent).toBe(`5`)
-    expect(stepper(`pursekin`)?.textContent).toBe(`3`)
+    expect(stepper(`shop`)?.textContent).toBe(`3`)
   })
 
   it(`show why a change was refused under that row only, tied to its stepper`, async () => {
@@ -918,9 +918,9 @@ describe(`The lead limits`, () => {
     })
     expect(all(`limits-lead-message`).map((e) => e.textContent)).toEqual([message])
     expect(stepper(`seed`)?.getAttribute(`aria-describedby`)).toBe(`${leadLimitId(`seed`)}-message`)
-    expect(stepper(`pursekin`)?.hasAttribute(`aria-describedby`)).toBe(false)
+    expect(stepper(`shop`)?.hasAttribute(`aria-describedby`)).toBe(false)
     // A row with no message keeps no empty line under its link.
-    expect(document.getElementById(`${leadLimitId(`pursekin`)}-message`)).toBeNull()
+    expect(document.getElementById(`${leadLimitId(`shop`)}-message`)).toBeNull()
   })
 })
 
@@ -1165,7 +1165,7 @@ describe(`The engine group`, () => {
 describe(`The live switches`, () => {
   it(`show each project's mode as a switch named after it, beside the word Live`, async () => {
     await mount({ projects: [row(), row({ name: `seed`, live: true })] })
-    for (const [name, live] of [[`pursekin`, `false`], [`seed`, `true`]]) {
+    for (const [name, live] of [[`shop`, `false`], [`seed`, `true`]]) {
       expect(liveSwitch(name)?.getAttribute(`role`)).toBe(`switch`)
       expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Live: ${name}`)
       expect(liveSwitch(name)?.getAttribute(`aria-checked`)).toBe(live)
@@ -1180,34 +1180,34 @@ describe(`The live switches`, () => {
 
   it(`set a project live only after its dialog confirmed, and leave it as it was on Cancel`, async () => {
     const calls = await mount()
-    await click(liveSwitch(`pursekin`))
-    expect(text(`limits-live-dialog`)).toContain(`Set pursekin live?`)
+    await click(liveSwitch(`shop`))
+    expect(text(`limits-live-dialog`)).toContain(`Set shop live?`)
     expect(text(`limits-live-dialog`)).toContain(
-      `The new engine starts runs in pursekin. The old engine should stop running there.`,
+      `The new engine starts runs in shop. The old engine should stop running there.`,
     )
     await click(cancel())
     expect(dialog(`limits-live-dialog`)).toBeNull()
     expect(calls.lives).toEqual([])
-    expect(liveSwitch(`pursekin`)?.getAttribute(`aria-checked`)).toBe(`false`)
-    await click(liveSwitch(`pursekin`))
+    expect(liveSwitch(`shop`)?.getAttribute(`aria-checked`)).toBe(`false`)
+    await click(liveSwitch(`shop`))
     expect(confirm()?.textContent).toBe(`Set live`)
     await click(confirm())
     await settle()
-    expect(calls.lives).toEqual([[`pursekin`, true]])
+    expect(calls.lives).toEqual([[`shop`, true]])
     expect(dialog(`limits-live-dialog`)).toBeNull()
   })
 
   it(`put a live project back in shadow mode only after its dialog confirmed`, async () => {
     const calls = await mount({ projects: [row({ live: true })] })
-    await click(liveSwitch(`pursekin`))
-    expect(text(`limits-live-dialog`)).toContain(`Put pursekin back in shadow mode?`)
+    await click(liveSwitch(`shop`))
+    expect(text(`limits-live-dialog`)).toContain(`Put shop back in shadow mode?`)
     expect(text(`limits-live-dialog`)).toContain(
-      `The new engine stops starting runs in pursekin and only compares with the old one.`,
+      `The new engine stops starting runs in shop and only compares with the old one.`,
     )
     expect(confirm()?.textContent).toBe(`Back to shadow`)
     await click(confirm())
     await settle()
-    expect(calls.lives).toEqual([[`pursekin`, false]])
+    expect(calls.lives).toEqual([[`shop`, false]])
   })
 
   it(`show why a switch was refused under that row only, tied to its switch`, async () => {
@@ -1215,7 +1215,7 @@ describe(`The live switches`, () => {
     await mount({ liveMessageOf: (name) => name === `seed` ? message : null })
     expect(all(`limits-live-message`).map((e) => e.textContent)).toEqual([message])
     expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(`${liveId(`seed`)}-message`)
-    expect(liveSwitch(`pursekin`)?.hasAttribute(`aria-describedby`)).toBe(false)
+    expect(liveSwitch(`shop`)?.hasAttribute(`aria-describedby`)).toBe(false)
   })
 })
 
@@ -1229,7 +1229,7 @@ describe(`j and k`, () => {
     await press(`j`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`pursekin`)))
+    expect(focused()).toBe(nameOf(stepper(`shop`)))
     await press(`j`)
     expect(focused()).toBe(nameOf(stepper(`seed`)))
     await press(`j`)
@@ -1266,18 +1266,18 @@ describe(`The Limits page's other states`, () => {
     expect(one(`limits-offline`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(editButton()).toBeNull()
     expect(text(`${GROUP_EDIT}-text`)).toBe(`$300`)
-    for (const name of [`pursekin`, `seed`]) {
+    for (const name of [`shop`, `seed`]) {
       expect(stepper(name)?.getAttribute(`aria-disabled`)).toBe(`true`)
       expect(stepper(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
     }
-    await press(`ArrowUp`, stepper(`pursekin`))
+    await press(`ArrowUp`, stepper(`shop`))
     expect(calls.limits).toEqual([])
     // The engine's controls too: the pause button, the ceiling and every live switch.
     expect(pauseButton()?.disabled).toBe(true)
     expect(pauseButton()?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
     expect(ceiling()?.getAttribute(`aria-disabled`)).toBe(`true`)
     await press(`ArrowUp`, ceiling())
-    for (const name of [`pursekin`, `seed`]) {
+    for (const name of [`shop`, `seed`]) {
       expect((liveSwitch(name) as HTMLButtonElement).disabled).toBe(true)
       expect(liveSwitch(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
       await click(liveSwitch(name))
@@ -1399,15 +1399,15 @@ describe(`Who changed each setting last`, () => {
     await mount({
       changes: {
         ...NONE,
-        leadLimit: { pursekin: person(`Ada Lovelace`) },
-        live: { pursekin: person(`Grace Hopper`) },
+        leadLimit: { shop: person(`Ada Lovelace`) },
+        live: { shop: person(`Grace Hopper`) },
       },
     })
-    const [pursekin, seed] = all(`limits-row`)
+    const [shop, seed] = all(`limits-row`)
     const line = (row: Element, e2e: string) =>
       (row.querySelector(`[data-e2e="${e2e}"]`)?.textContent ?? ``).replace(/\s+/g, ` `)
-    expect(line(pursekin, `limits-lead-changed`)).toMatch(/^Lead limit changed by Ada Lovelace, /)
-    expect(line(pursekin, `limits-live-changed`)).toMatch(/^Live changed by Grace Hopper, /)
+    expect(line(shop, `limits-lead-changed`)).toMatch(/^Lead limit changed by Ada Lovelace, /)
+    expect(line(shop, `limits-live-changed`)).toMatch(/^Live changed by Grace Hopper, /)
     // Counted, not compared with null: a failing match would print a whole happy-dom element.
     expect(seed.querySelectorAll(`[data-e2e="limits-lead-changed"]`).length).toBe(0)
     expect(seed.querySelectorAll(`[data-e2e="limits-live-changed"]`).length).toBe(0)

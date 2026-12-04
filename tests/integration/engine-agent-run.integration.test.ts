@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -24,13 +25,13 @@ import { applyMigrations } from "./migrations.ts"
 
 const T0 = new Date(`2026-11-19T03:00:00.000Z`)
 const FROM = `spy4x/seed#10`
-const TO = `spy4x/pursekin#20`
+const TO = `acme/shop#20`
 const BLOCKER = {
   id: 7001,
   number: 20,
   state: `open`,
   title: `Build the base first`,
-  repository_url: `https://api.github.com/repos/spy4x/pursekin`,
+  repository_url: `https://api.github.com/repos/spy4x/shop`,
 }
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
@@ -186,13 +187,13 @@ Deno.test(`link refuses a bad reference on either side before any gh call`, asyn
       `spy4x/seed#0`,
       `spy4x/seed#01`,
       `spy4x/seed#12345678901`,
-      `spy4x/..#1`,
+      `acme/..#1`,
       `../seed#1`,
       `-spy4x/seed#1`,
       `spy4x/seed#1 --method`,
       `spy4x/seed/issues#1`,
       `${`a`.repeat(40)}/seed#1`,
-      `spy4x/${`a`.repeat(101)}#1`,
+      `acme/${`a`.repeat(101)}#1`,
     ]
     const fake = github()
     for (const ref of bad) {
@@ -292,8 +293,8 @@ Deno.test(`link in another letter case updates the same row`, async () => {
   await withSchema(async (sql) => {
     const fake = github()
     await run(sql, [`link`, FROM, `--blocked-by`, TO], undefined, fake)
-    fake.restIssues.set(`Spy4x/Pursekin#20`, BLOCKER)
-    const again = [`link`, `Spy4x/Seed#10`, `--blocked-by`, `Spy4x/Pursekin#20`]
+    fake.restIssues.set(`Acme/Shop#20`, BLOCKER)
+    const again = [`link`, `Spy4x/Seed#10`, `--blocked-by`, `Acme/Shop#20`]
     expect((await run(sql, again, undefined, fake)).code).toBe(0)
     expect((await links(sql)).length).toBe(1)
   })

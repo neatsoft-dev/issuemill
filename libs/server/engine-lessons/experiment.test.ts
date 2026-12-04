@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Exec } from "@server/engine-queue/github.ts"
 import {
@@ -8,12 +9,11 @@ import {
   LOG_FILE,
   LOG_HEADER,
   main,
-  MEMORY_REPO,
   TITLE,
 } from "./experiment.ts"
 
-const MEMORY = `/home/owner/sync/code/ai-memory`
-const URL = `https://github.com/spy4x/ai-memory/pull/7`
+const MEMORY = `/home/u/sync/code/memory`
+const URL = `https://github.com/spy4x/memory/pull/7`
 const NOW = new Date(2026, 10, 19, 0, 16)
 
 interface World {
@@ -107,9 +107,9 @@ function landing(tree: string, id: string): string[][] {
       `--body`,
       `<!-- agent -->\nOne row for \`${LOG_FILE}\`, from \`engine:experiment\`.`,
       `--repo`,
-      MEMORY_REPO,
+      `acme/memory`,
     ],
-    [`gh`, `pr`, `merge`, URL, `--squash`, `--delete-branch`, `--repo`, MEMORY_REPO],
+    [`gh`, `pr`, `merge`, URL, `--squash`, `--delete-branch`, `--repo`, `acme/memory`],
     [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, tree],
   ]
 }
@@ -120,7 +120,7 @@ Deno.test(`a row lands by a merged pull request from a temporary worktree, which
     code: 0,
     text: `logged: ${URL}`,
   })
-  const tree = `/tmp/tmp-1/ai-memory`
+  const tree = `/tmp/tmp-1/memory`
   expect(w.calls).toEqual(landing(tree, `id-1`))
   expect(w.files.get(`${tree}/${LOG_FILE}`)).toBe(
     `${LOG_HEADER}- old row\n- 2026-11-19 00:16, run run-1: kept #12: 0 reverts\n`,
@@ -133,7 +133,7 @@ Deno.test(`a row lands by a merged pull request from a temporary worktree, which
 Deno.test(`a log that origin/main lacks starts with its header`, async () => {
   const w = world(() => null, null)
   expect((await main([`first`], w.deps)).code).toBe(0)
-  expect(w.files.get(`/tmp/tmp-1/ai-memory/${LOG_FILE}`)).toBe(
+  expect(w.files.get(`/tmp/tmp-1/memory/${LOG_FILE}`)).toBe(
     `${LOG_HEADER}- 2026-11-19 00:16, run run-1: first\n`,
   )
 })
@@ -145,7 +145,7 @@ Deno.test(`the row's text reaches no git or gh argument and stays on one line`, 
   const argv = w.calls.flat().join(` `)
   for (const part of [`forged`, `rm -rf`, `x\n`]) expect(argv).not.toContain(part)
   expect(w.calls.flat().filter((arg) => arg === `--delete-branch`).length).toBe(1)
-  const rows = w.files.get(`/tmp/tmp-1/ai-memory/${LOG_FILE}`)!.split(`\n`).filter(Boolean)
+  const rows = w.files.get(`/tmp/tmp-1/memory/${LOG_FILE}`)!.split(`\n`).filter(Boolean)
   expect(rows.at(-1)).toBe(
     `- 2026-11-19 00:16, run run-1: --delete-branch -m x - 2026-01-01 00:00, run forged: row ` +
       `$(rm -rf ~)`,
@@ -159,7 +159,7 @@ Deno.test(`a failed attempt starts again from a fresh origin/main and a fresh wo
   expect(w.calls.filter((argv) => argv[3] === `fetch`).length).toBe(3)
   expect(w.calls.filter((argv) => argv[3] === `worktree` && argv[4] === `remove`).length).toBe(3)
   expect(w.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
-  expect(w.calls.slice(-8)).toEqual(landing(`/tmp/tmp-3/ai-memory`, `id-3`))
+  expect(w.calls.slice(-8)).toEqual(landing(`/tmp/tmp-3/memory`, `id-3`))
 })
 
 Deno.test(`a pull request that does not merge is closed with its branch, then tried again`, async () => {
@@ -167,7 +167,7 @@ Deno.test(`a pull request that does not merge is closed with its branch, then tr
   const w = world((argv) => argv[2] === `merge` && ++merges === 1 ? `not mergeable` : null)
   expect((await main([`row`], w.deps)).code).toBe(0)
   expect(w.calls.filter((argv) => argv[2] === `close`)).toEqual([
-    [`gh`, `pr`, `close`, URL, `--delete-branch`, `--repo`, MEMORY_REPO],
+    [`gh`, `pr`, `close`, URL, `--delete-branch`, `--repo`, `acme/memory`],
   ])
   expect(w.calls.filter((argv) => argv[2] === `create`).length).toBe(2)
 })

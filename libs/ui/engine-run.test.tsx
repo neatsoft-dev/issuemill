@@ -246,7 +246,7 @@ describe(`EngineRunScreen`, () => {
   it(`links the run it picks up from to that run's page`, () => {
     const markup = html({
       run: page({
-        parent: { id: `p-1`, issue: `spy4x/ringmaster#49`, startedAt: NOW, mode: 3 },
+        parent: { id: `p-1`, issue: `acme/ringmaster#49`, startedAt: NOW, mode: 3 },
       }),
     })
     expect(hrefs(markup)).toContain(`/runs/p-1`)
@@ -335,7 +335,7 @@ describe(`EngineRunScreen`, () => {
       run: page({
         links: [
           { kind: `blocked_by`, issue: `spy4x/seed#3`, open: true },
-          { kind: `step_of`, issue: `spy4x/ringmaster#21`, open: false },
+          { kind: `step_of`, issue: `acme/ringmaster#21`, open: false },
         ],
       }),
     }))

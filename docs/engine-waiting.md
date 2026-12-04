@@ -16,7 +16,7 @@ applied, the mirror filling `engine_projects`, and `gh` signed in on the `PATH`.
 
 Every registered project's repository (`engine_projects`, in the mirror's order, then
 `projects_added` by name), then
-`spy4x/dotfiles` and `spy4x/ringmaster-prototype`, once each, whatever their lead limit. For each, two `gh`
+`<owner>/dotfiles` and `spy4x/ringmaster-prototype`, once each, whatever their lead limit. For each, two `gh`
 calls, both read-only: the open issues with their bodies (at most 200) and the open pull requests
 with their checks and comments (at most 100). Every answer is checked against its expected shape
 and every call has the tick's 60-second deadline.
@@ -25,7 +25,7 @@ Each open item gives at most one row:
 
 | Kind             | When                                                                                      | Since                |
 | ---------------- | ----------------------------------------------------------------------------------------- | -------------------- |
-| `outside`        | Its author is not `spy4x`, whatever its labels                                            | Opened               |
+| `outside`        | Its author is not `ENGINE_OWNER`, whatever its labels                                            | Opened               |
 | `manual`         | The owner's issue labelled `manual`                                                       | Last update          |
 | `question`       | The owner's issue labelled `needs-decision`, with the options its body names              | Last update          |
 | `gate-failed`    | The owner's PR whose newest comment is the owner account's `<!-- agent -->` comment saying the gate or review failed | That comment         |

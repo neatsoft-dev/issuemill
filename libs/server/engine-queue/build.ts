@@ -7,6 +7,7 @@
  */
 import { pooledMap } from "@std/async"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { isOwnRef } from "@server/engine-settings/install.ts"
 import type { BlockerState, GitHub, Issue } from "./github.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import {
@@ -310,7 +311,7 @@ const BLOCKERS_LEFT = [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Don
 /**
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on in another
  * repository, so a focus project never stalls on another project's issue. Walks each waiting
- * item's `waitsOn`, and on through what those blockers wait on. Each open `spy4x/` issue found
+ * item's `waitsOn`, and on through what those blockers wait on. Each open `<owner>/` issue found
  * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
  * at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
@@ -340,7 +341,7 @@ export async function queueBlockers(
   while (work.length > 0) {
     const { root, waitsOn } = work.shift()!
     for (const ref of waitsOn) {
-      if (!ISSUE_REF.test(ref) || !ref.startsWith(`spy4x/`) || seen.has(ref)) continue
+      if (!ISSUE_REF.test(ref) || !isOwnRef(ref) || seen.has(ref)) continue
       seen.add(ref)
       const row = items.get(ref)
       if (row && waits(row)) work.push({ root, waitsOn: row.waitsOn })

@@ -46,7 +46,7 @@ async function signUpAdmin(request: APIRequestContext, email: string): Promise<v
 }
 
 /**
- * Records a checkout of `spy4x/<name>` on the host, as the mirror's pass would, and a sign-in for
+ * Records a checkout of `acme/<name>` on the host, as the mirror's pass would, and a sign-in for
  * a Claude account named after it, as the dispatcher records one when it finds its token file, in
  * the group of the admin `email`. Each spec's own account keeps another spec's group out of it.
  * Answers the account.
@@ -104,7 +104,7 @@ test.describe("Add project", () => {
       await page.locator("body").press("c")
       await expect(page).toHaveURL(`/projects/new`)
 
-      await page.locator(field).fill("spy4x/pursekin")
+      await page.locator(field).fill("acme/shop")
       await expect(page.locator(field)).toHaveAttribute("aria-invalid", "true")
       expect(await descriptionOf(page, field)).toContain(INVALID)
       await page.locator("[data-e2e=project-add-submit]").click()

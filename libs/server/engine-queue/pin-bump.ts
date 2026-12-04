@@ -14,7 +14,7 @@
  */
 import { join } from "@std/path"
 import { type } from "arktype"
-import { OWNER } from "@server/engine-waiting/classify.ts"
+import { install } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, JSR_REF } from "./refs.ts"
 import {
   inScratchTree,
@@ -189,9 +189,11 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
       `${ref.repository.owner.login}/${ref.repository.name}`.toLowerCase() === repo.toLowerCase()
     )
   const own = pulls.filter((pull) =>
-    pull.author?.login === OWNER && !pull.isCrossRepository && closesIt(pull)
+    pull.author?.login === install().owner && !pull.isCrossRepository && closesIt(pull)
   )
-  if (own.length === 0) return `No open pull request of ${OWNER} closes it, so no pin moved.`
+  if (own.length === 0) {
+    return `No open pull request of ${install().owner} closes it, so no pin moved.`
+  }
   const numbers = own.map((pull) => `#${pull.number}`).join(`, `)
   if (own.length > 1) throw new StepStop(`more than one open pull request closes it: ${numbers}`)
   const branch = own[0].headRefName

@@ -376,7 +376,7 @@ function useConfirm(onConfirm: () => Promise<void>, onClose: () => void) {
   }
 }
 
-/** "Resume the engine?" or "Set pursekin live?": no input, one confirm. */
+/** "Resume the engine?" or "Set shop live?": no input, one confirm. */
 function ConfirmChange(
   { dialog, onConfirm, onClose }: {
     dialog: Exclude<LimitsDialog, { kind: `pause` | `load` }>
@@ -1004,7 +1004,7 @@ function LeadList(
 }
 
 /**
- * "pursekin · 2 running · View project · [ ] Live · − 3 +", the API's words under it after a
+ * "shop · 2 running · View project · [ ] Live · − 3 +", the API's words under it after a
  * refusal. The switch only opens its dialog; the read's `live` moves it once the API confirmed.
  */
 function LeadRow(

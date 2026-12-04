@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { PrState } from "./github.ts"
 import {
@@ -138,7 +139,7 @@ async function resolve(r: Partial<FailedRelease>, setup: ResolveSetup = {}) {
   }, {
     id: ID,
     repo: REPO,
-    issue: `spy4x/ringmaster-next#9`,
+    issue: `acme/ringmaster-next#9`,
     recipe: {
       bump: [`deno`, `task`, `release:bump`, `{version}`],
       checks: [],

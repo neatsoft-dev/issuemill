@@ -20,7 +20,7 @@ export const MEMORY_MAX = `8G`
  * a run's unpushed work for up to {@link RESCUE_PUSH_MS} and wait 60 seconds for one `gh` read
  * (`GH_TIMEOUT_MS`), so the limit outlasts the pushes by two minutes plus the two docker calls that
  * remove the run's containers ({@link DOCKER_TIMEOUT_MS}), while systemd's default can be shorter
- * (45 seconds on the homelab). Killed there, `finish` leaves the item claimed, and it later takes a
+ * (45 seconds on the host). Killed there, `finish` leaves the item claimed, and it later takes a
  * failed attempt it did not earn.
  */
 export const STOP_TIMEOUT_SEC = (RESCUE_PUSH_MS + 2 * DOCKER_TIMEOUT_MS) / 1000 + 120

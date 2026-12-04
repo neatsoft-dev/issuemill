@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { accountValues, pushesLive, pushTarget } from "./settings.ts"
 import { ACCOUNTS, envOf } from "./testing/fake-ntfy.ts"

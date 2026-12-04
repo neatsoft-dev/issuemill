@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { dailySeries, projectDailySeries, type SessionSpend } from "./daily.ts"
@@ -71,7 +72,7 @@ describe(`projectDailySeries`, () => {
       [
         session({ project: `-home-u-sync-code-seed-next`, kind: `subagent` }),
         session({ project: null, kind: `subagent` }),
-        session({ project: `-home-u-sync-code-pursekin` }),
+        session({ project: `-home-u-sync-code-shop` }),
       ],
       `seed`,
       [`seed`, `seed-next`],

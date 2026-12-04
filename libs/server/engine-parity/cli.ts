@@ -20,7 +20,7 @@ import type { DigestInputs } from "./report.ts"
 
 /**
  * Every dashboard view on both sides, in one snapshot each, keeping `v_daily_spend`'s rows of the
- * homelab's local day `day`. Throws when a query fails.
+ * host's local day `day`. Throws when a query fails.
  */
 export async function readViews(
   source: SqliteDriver,

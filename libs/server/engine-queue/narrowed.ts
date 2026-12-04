@@ -9,7 +9,7 @@
  *
  * @module
  */
-import { OWNER } from "@server/engine-waiting/classify.ts"
+import { install } from "@server/engine-settings/install.ts"
 import type { GitHub, StepHit } from "./github.ts"
 import { ISSUE_REF, refsIn, repoOf, stepOf, TEXT_MAX } from "./refs.ts"
 
@@ -32,7 +32,8 @@ const linesOf = (body: string) => body.slice(0, TEXT_MAX).split(/\r\n|\r|\n/)
 export function scopeFinished(issue: string, body: string, hits: readonly StepHit[]): boolean {
   const repo = repoOf(issue)
   const narrowed = hits.some((hit) =>
-    hit.author?.login === OWNER && stepOf(hit.body ?? ``, `${repo}#${hit.number}`).includes(issue)
+    hit.author?.login === install().owner &&
+    stepOf(hit.body ?? ``, `${repo}#${hit.number}`).includes(issue)
   )
   if (!narrowed) return false
   const naming = linesOf(body).filter((line) => refsIn(line, issue).includes(issue))

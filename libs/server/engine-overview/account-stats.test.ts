@@ -1,15 +1,16 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type AccountRun, accountStats } from "./account-stats.ts"
 
-// `pursekin` runs on account A, `stray` on none.
-const ACCOUNTS = new Map([[`pursekin`, `A`]])
+// `shop` runs on account A, `stray` on none.
+const ACCOUNTS = new Map([[`shop`, `A`]])
 
 /** A new engine's run of A that started and ended done today, naming PR u1, at $2. */
 const run = (over: Partial<AccountRun> = {}): AccountRun => ({
   account: `A`,
-  issue: `spy4x/pursekin#1`,
-  cwd: `/home/me/sync/code/pursekin`,
+  issue: `acme/shop#1`,
+  cwd: `/home/u/sync/code/shop`,
   micros: `2000000`,
   startedToday: true,
   started7: true,
@@ -93,7 +94,7 @@ describe(`accountStats`, () => {
   })
 
   it(`counts an old engine's run of a project with no account for no account`, () => {
-    const stray = run({ account: null, issue: `spy4x/stray#1`, cwd: `/home/me/sync/code/stray` })
+    const stray = run({ account: null, issue: `acme/stray#1`, cwd: `/home/u/sync/code/stray` })
     expect(statsOf([stray]).get(`A`)).toEqual(ZERO)
   })
 

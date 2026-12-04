@@ -14,7 +14,8 @@
  */
 import type postgres from "postgres"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
-import { OWNER, saysGateFailed } from "@server/engine-waiting/classify.ts"
+import { saysGateFailed } from "@server/engine-waiting/classify.ts"
+import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import type { GateView, GitHub } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
@@ -30,9 +31,6 @@ export const GATE_SOURCE = `gate-sweep`
 /** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
 const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
 
-/** A pull request of one of the owner's repositories, `spy4x/repo#n`. */
-const PR_REF = /^spy4x\/[\w.-]+#\d+$/
-
 /** The longest error kept for one failed read, in characters. */
 const ERROR_MAX = 300
 
@@ -47,7 +45,7 @@ type GateComment = NonNullable<GateView[`comments`]>[number]
  */
 export function gatePassedHead(comments: readonly GateComment[]): string | null {
   for (const comment of [...comments].reverse()) {
-    if (comment.author?.login !== OWNER) continue
+    if (comment.author?.login !== install().owner) continue
     const body = comment.body.slice(0, TEXT_MAX)
     if (!body.trimStart().startsWith(`<!-- agent -->`)) continue
     const marker = GATE_PASSED.exec(body)
@@ -59,7 +57,7 @@ export function gatePassedHead(comments: readonly GateComment[]): string | null 
 
 /** A PR whose gate passed on its head, and the item merge on green takes it under. */
 export interface GatePassed {
-  /** `spy4x/repo#n`. */
+  /** `<owner>/repo#n`. */
   pr: string
   /** The head commit the gate passed on. */
   head: string
@@ -89,7 +87,7 @@ export function itemOf(pr: string, view: GateView): string {
 
 /**
  * Lists the owner's open PRs and reads each one: a PR by the owner whose newest gate marker
- * ({@link gatePassedHead}) names its head is found. A hit that is no `spy4x/repo#n` is passed
+ * ({@link gatePassedHead}) names its head is found. A hit that is no `<owner>/repo#n` is passed
  * over. A failed read of one PR is a line and the rest go on; a failed search is a line. Never
  * throws.
  */
@@ -97,18 +95,20 @@ export async function findGatePassed(github: GitHub): Promise<SweepFound> {
   const out: SweepFound = { found: [], lines: [] }
   let hits
   try {
-    hits = await github.ownOpenPulls(OWNER)
+    hits = await github.ownOpenPulls(install().owner)
   } catch (error) {
     out.lines.push(`${GATE_SOURCE} could not list the open PRs: ${message(error)}`)
     return out
   }
   for (const hit of hits) {
     const pr = `${hit.repository.nameWithOwner}#${hit.number}`
-    if (!PR_REF.test(pr)) continue
+    if (!ISSUE_REF.test(pr) || !isOwnRef(pr)) continue
     try {
       const view = await github.gateView(pr)
       const head = view.headRefOid
-      if (view.author?.login !== OWNER || gatePassedHead(view.comments ?? []) !== head) continue
+      if (view.author?.login !== install().owner || gatePassedHead(view.comments ?? []) !== head) {
+        continue
+      }
       out.found.push({ pr, head, item: itemOf(pr, view), title: view.title })
     } catch (error) {
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)

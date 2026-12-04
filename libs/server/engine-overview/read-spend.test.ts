@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { currentMonth, daysSpan, shownDays } from "./read-spend.ts"

@@ -26,7 +26,7 @@
  */
 import { join } from "@std/path"
 import type postgres from "postgres"
-import { OWNER } from "./plan.ts"
+import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import type { GitHub } from "./github.ts"
 import { type CheckRule, checksHold, NO_RULE, redChecks } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
@@ -183,7 +183,9 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       return [`${name}: adopted the merge of ${pr} as ${commit}`]
     }
     if (view.state !== `OPEN`) throw new Error(`${pr} is ${view.state.slice(0, 40)}`)
-    if (view.author?.login !== OWNER) throw new Error(`the author of ${pr} is not ${OWNER}`)
+    if (view.author?.login !== install().owner) {
+      throw new Error(`the author of ${pr} is not ${install().owner}`)
+    }
     if (view.isDraft) throw new Error(`${pr} is a draft`)
     if (view.title.startsWith(`[WIP]`)) throw new Error(`the title of ${pr} starts with [WIP]`)
     if (view.mergeable !== `MERGEABLE`) {
@@ -216,8 +218,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
 }
 
 /** A recipe command with `{version}` and `{privateNames}` (the owner's private-names file) filled. */
-export function fill(home: string, argv: readonly string[], version: string): string[] {
-  const names = join(home, `sync`, `code`, `ai-memory`, `private-names.txt`)
+export function fill(argv: readonly string[], version: string): string[] {
+  const names = join(install().memoryDir, `private-names.txt`)
   return argv.map((word) =>
     word.replaceAll(`{version}`, version).replaceAll(`{privateNames}`, names)
   )
@@ -260,7 +262,7 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
     const tag = r.recipe.tag.replaceAll(`{version}`, version)
     if (!safeBranch(tag)) throw new FinalStop(`${tag.slice(0, 120)} is no tag name`)
     const steps = stepsOf(scratch.run)
-    const main = join(scratch.home, `sync`, `code`, r.repo.split(`/`)[1])
+    const main = checkoutOf(r.repo)
     const listed = await steps
       .attempt(`reading the tag`, [
         `git`,
@@ -305,7 +307,7 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         if (!await saves.checking(r.id, r.attempts + 1)) return false
         started = true
         for (const check of r.recipe.checks) {
-          const argv = fill(scratch.home, check, version)
+          const argv = fill(check, version)
           const bounded = [`timeout`, `--kill-after=5s`, `${CHECK_MS / 1000}s`, ...argv]
           await steps.step(
             `the check ${argv.join(` `)}`,

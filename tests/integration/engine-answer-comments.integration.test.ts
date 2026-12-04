@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserRole } from "@domain/identity"
@@ -25,7 +26,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-19T10:00:00.000Z`)
 const EARLIER = new Date(`2026-11-19T09:00:00.000Z`)
-const PURSEKIN = `spy4x/pursekin`
+const SHOP = `acme/shop`
 const clean = () => Promise.resolve(true)
 
 /** Runs `body` on a fresh schema: `sql` as the tick connects, `app` as the API does (camel). */
@@ -70,13 +71,13 @@ interface AskOver {
 
 let questionNumber = 0
 
-/** Adds an ask on `spy4x/pursekin#7` unless `over` says otherwise; answers its id. */
+/** Adds an ask on `acme/shop#7` unless `over` says otherwise; answers its id. */
 async function addAsk(sql: postgres.Sql, over: AskOver = {}): Promise<string> {
   const id = uuidV7()
-  const issue = over.issue === undefined ? `${PURSEKIN}#7` : over.issue
+  const issue = over.issue === undefined ? `${SHOP}#7` : over.issue
   await sql`INSERT INTO ${sql(over.table ?? `asks`)}
       (id, project, issue, source, kind, question, created_at, closed_at)
-    VALUES (${id}, 'pursekin', ${issue}, ${over.source ?? `run:${id}`}, ${over.kind ?? `decision`},
+    VALUES (${id}, 'shop', ${issue}, ${over.source ?? `run:${id}`}, ${over.kind ?? `decision`},
       ${`Ship v2? (${++questionNumber})`}, ${EARLIER}, ${over.closedAt ?? null})`
   return id
 }
@@ -98,11 +99,11 @@ async function addAnswer(
   return id
 }
 
-/** A fake `gh` that shows the owner's `spy4x/pursekin#n` with `labels`. */
+/** A fake `gh` that shows the owner's `acme/shop#n` with `labels`. */
 function githubWith(refs: string[], labels = [`needs-decision`]) {
   const fake = fakeGh()
   for (const ref of refs) {
-    fake.views.set(ref, fake.view(sampleIssue(Number(ref.split(`#`)[1]), labels), PURSEKIN))
+    fake.views.set(ref, fake.view(sampleIssue(Number(ref.split(`#`)[1]), labels), SHOP))
   }
   return fake
 }
@@ -140,13 +141,13 @@ Deno.test(`a tick posts an answer to the engine's own decision once and marks it
   await withSchema(async (sql) => {
     // Checks that just ran, so the pass does not repeat them on the fake `gh`.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
-    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${PURSEKIN}, ${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-      VALUES ('pursekin', ${PURSEKIN}, ${NOW}, 0)`
+      VALUES ('shop', ${SHOP}, ${NOW}, 0)`
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
-    const fake = githubWith([`${PURSEKIN}#7`])
-    fake.issues.set(PURSEKIN, [sampleIssue(7, [`needs-decision`])])
-    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+    const fake = githubWith([`${SHOP}#7`])
+    fake.issues.set(SHOP, [sampleIssue(7, [`needs-decision`])])
+    for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
     const deps = { sql, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean }
     await tick({ ...deps, github: ghCli(fake.exec) })
     await tick({ ...deps, github: ghCli(fake.exec) })
@@ -159,19 +160,19 @@ Deno.test(`a tick posts an answer to the engine's own decision once and marks it
 
 Deno.test(`an answer to a mirrored engine_asks ask is posted on its issue`, async () => {
   await withSchema(async (sql) => {
-    const askId = await addAsk(sql, { table: `engine_asks`, issue: `${PURSEKIN}#8` })
+    const askId = await addAsk(sql, { table: `engine_asks`, issue: `${SHOP}#8` })
     const id = await addAnswer(sql, { askId })
-    const fake = githubWith([`${PURSEKIN}#8`])
+    const fake = githubWith([`${SHOP}#8`])
     expect(await pass(sql, fake)).toEqual([])
-    expect(comments(fake).map((call) => call.slice(3, 6))).toEqual([[`8`, `--repo`, PURSEKIN]])
+    expect(comments(fake).map((call) => call.slice(3, 6))).toEqual([[`8`, `--repo`, SHOP]])
     expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
   })
 })
 
 Deno.test(`a blocked item's Mark done is posted on the item's issue`, async () => {
   await withSchema(async (sql) => {
-    const id = await addAnswer(sql, { issue: `${PURSEKIN}#9` })
-    const fake = githubWith([`${PURSEKIN}#9`])
+    const id = await addAnswer(sql, { issue: `${SHOP}#9` })
+    const fake = githubWith([`${SHOP}#9`])
     expect(await pass(sql, fake)).toEqual([])
     expect(comments(fake)[0].at(-1)).toContain(`Note:\n\n> Done by hand.`)
     expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
@@ -192,23 +193,23 @@ Deno.test(`an option without a note, on an ask with no issue, calls no gh and st
 Deno.test(`a tick files a note on an ask with no issue once, and marks it`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
-    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${PURSEKIN}, ${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-      VALUES ('pursekin', ${PURSEKIN}, ${NOW}, 0)`
+      VALUES ('shop', ${SHOP}, ${NOW}, 0)`
     const id = await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
       note: `Add X`,
     })
     const fake = githubWith([])
-    fake.issues.set(PURSEKIN, [])
-    fake.stepHits.set(PURSEKIN, [])
-    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+    fake.issues.set(SHOP, [])
+    fake.stepHits.set(SHOP, [])
+    for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
     const deps = { sql, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean }
     const first = await tick({ ...deps, github: ghCli(fake.exec) })
     await tick({ ...deps, github: ghCli(fake.exec) })
     expect(creates(fake)).toHaveLength(1)
     expect(creates(fake)[0]).toContain(`p2-high`)
     expect(creates(fake)[0].join(`\n`)).toContain(noteMarker(id))
-    expect(first?.lines).toContain(`filed the owner's note ${id} as ${PURSEKIN}#1`)
+    expect(first?.lines).toContain(`filed the owner's note ${id} as ${SHOP}#1`)
     expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
   })
 })
@@ -219,8 +220,8 @@ Deno.test(`a note filed before a crash, but not marked, is found and marked with
       note: `Add X`,
     })
     const fake = githubWith([])
-    fake.stepHits.set(PURSEKIN, [{ number: 21, body: noteMarker(id), author: { login: `spy4x` } }])
-    expect(await notes(sql, fake)).toEqual([`found the owner's note ${id} as ${PURSEKIN}#21`])
+    fake.stepHits.set(SHOP, [{ number: 21, body: noteMarker(id), author: { login: `acme` } }])
+    expect(await notes(sql, fake)).toEqual([`found the owner's note ${id} as ${SHOP}#21`])
     expect(creates(fake)).toEqual([])
     expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
   })
@@ -241,7 +242,7 @@ Deno.test(`an outside ask, a blank note, an undone or posted answer and an ask w
     })
     await addAnswer(sql, { askId: await addAsk(sql) }, note)
     const fake = githubWith([])
-    fake.stepHits.set(PURSEKIN, [])
+    fake.stepHits.set(SHOP, [])
     expect(await notes(sql, fake)).toEqual([])
     expect(fake.calls).toEqual([])
   })
@@ -252,9 +253,9 @@ Deno.test(`a note on a mirrored engine_asks ask with no issue is filed too`, asy
     const askId = await addAsk(sql, { table: `engine_asks`, issue: null })
     const id = await addAnswer(sql, { askId }, { note: `Add X` })
     const fake = githubWith([])
-    fake.stepHits.set(PURSEKIN, [])
-    expect(await notes(sql, fake)).toEqual([`filed the owner's note ${id} as ${PURSEKIN}#1`])
-    expect(creates(fake)[0]).toContain(PURSEKIN)
+    fake.stepHits.set(SHOP, [])
+    expect(await notes(sql, fake)).toEqual([`filed the owner's note ${id} as ${SHOP}#1`])
+    expect(creates(fake)[0]).toContain(SHOP)
     expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
   })
 })
@@ -263,7 +264,7 @@ Deno.test(`an undone answer and one already commented are not read again`, async
   await withSchema(async (sql) => {
     const undone = await addAnswer(sql, { askId: await addAsk(sql) }, { undoneAt: EARLIER })
     await addAnswer(sql, { askId: await addAsk(sql) }, { commentedAt: EARLIER })
-    const fake = githubWith([`${PURSEKIN}#7`])
+    const fake = githubWith([`${SHOP}#7`])
     expect(await pass(sql, fake)).toEqual([])
     expect(fake.calls).toEqual([])
     expect(await commentedAt(sql, undone)).toBeNull()
@@ -274,7 +275,7 @@ Deno.test(`an undone answer and one already commented are not read again`, async
 Deno.test(`an answer to an outside ask is marked without a gh call`, async () => {
   await withSchema(async (sql) => {
     const id = await addAnswer(sql, { askId: await addAsk(sql, { kind: `outside` }) })
-    const fake = githubWith([`${PURSEKIN}#7`])
+    const fake = githubWith([`${SHOP}#7`])
     expect(await pass(sql, fake)).toEqual([])
     expect(fake.calls).toEqual([])
     expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
@@ -284,7 +285,7 @@ Deno.test(`an answer to an outside ask is marked without a gh call`, async () =>
 Deno.test(`another open decision on the issue, in asks or engine_asks, keeps needs-decision`, async () => {
   await withSchema(async (sql) => {
     for (const table of [`asks`, `engine_asks`] as const) {
-      const ref = table === `asks` ? `${PURSEKIN}#11` : `${PURSEKIN}#12`
+      const ref = table === `asks` ? `${SHOP}#11` : `${SHOP}#12`
       await addAsk(sql, { table, issue: ref, kind: `question`, source: `old:${table}` })
       await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
       const fake = githubWith([ref])
@@ -297,14 +298,14 @@ Deno.test(`another open decision on the issue, in asks or engine_asks, keeps nee
 
 Deno.test(`a closed decision, an open action and a GitHub question's mirror do not keep needs-decision`, async () => {
   await withSchema(async (sql) => {
-    const ref = `${PURSEKIN}#13`
+    const ref = `${SHOP}#13`
     await addAsk(sql, { issue: ref, closedAt: EARLIER })
     await addAsk(sql, { issue: ref, kind: `action` })
     await addAsk(sql, {
       table: `engine_asks`,
       issue: ref,
       kind: `question`,
-      source: `github:question:https://github.com/spy4x/pursekin/issues/13`,
+      source: `github:question:https://github.com/spy4x/shop/issues/13`,
     })
     await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
     const fake = githubWith([ref])
@@ -317,7 +318,7 @@ Deno.test(`Undo of a posted answer answers undone already and writes nothing`, a
   await withSchema(async (sql, app) => {
     const actor = await operator(sql)
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
-    await pass(sql, githubWith([`${PURSEKIN}#7`]))
+    await pass(sql, githubWith([`${SHOP}#7`]))
     expect(await undoAnswer(app, id, actor)).toBe(`undone_already`)
     const [answer] = await sql`SELECT undone_at FROM ask_answers WHERE id = ${id}`
     expect(answer.undone_at).toBeNull()
@@ -356,7 +357,7 @@ Deno.test(`Undo before the pass takes the answer back, so nothing is posted`, as
     const actor = await operator(sql)
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
     expect(await undoAnswer(app, id, actor)).toBe(`undone`)
-    const fake = githubWith([`${PURSEKIN}#7`])
+    const fake = githubWith([`${SHOP}#7`])
     expect(await pass(sql, fake)).toEqual([])
     expect(fake.calls).toEqual([])
   })

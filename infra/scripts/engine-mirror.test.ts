@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { mirrorEngine } from "../../libs/server/engine-mirror/mirror.ts"

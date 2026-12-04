@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"

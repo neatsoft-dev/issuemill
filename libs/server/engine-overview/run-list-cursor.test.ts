@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { type } from "arktype"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"

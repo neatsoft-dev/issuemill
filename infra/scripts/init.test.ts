@@ -67,7 +67,7 @@ Deno.test("generated secrets meet the API's lengths and are hex", () => {
 
 Deno.test("a project name becomes a Compose project name", () => {
   expect(projectSlug(`My Product`)).toBe(`my-product`)
-  expect(projectSlug(` Financy! `)).toBe(`financy`)
+  expect(projectSlug(` Ledger! `)).toBe(`ledger`)
   expect(() => projectSlug(`!!!`)).toThrow(`no letter or digit`)
 })
 

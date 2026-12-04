@@ -31,7 +31,7 @@ export async function main(
   args: readonly string[] = processArgs(),
 ): Promise<number> {
   const tables = args.includes(`--tables`)
-  // SQLite's date(x, 'localtime') reads the process's zone: the homelab's, as the views assume.
+  // SQLite's date(x, 'localtime') reads the process's zone: the host's, as the views assume.
   Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
   const sql = createSqlFromEnv(postgresEnv(env))
   if (!sql) {

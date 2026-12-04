@@ -461,7 +461,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       number,
       title,
       labels: labels.map((name) => ({ name })),
-      author: { login: `spy4x` },
+      author: { login: `acme` },
       milestone: null,
       createdAt: `2026-11-20T00:00:00Z`,
       updatedAt: `2026-11-20T00:00:00Z`,

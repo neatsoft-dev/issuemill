@@ -7,7 +7,7 @@ such as a development checkout or a test, cannot push there by accident: the gua
 it.
 
 **You need:** this instance's Postgres with its migrations applied, `gitleaks` on the `PATH`, and
-the homelab's account tokens file with `NTFY_URL`, `NTFY_TOPIC` and, when the server asks for one,
+the host's account tokens file with `NTFY_URL`, `NTFY_TOPIC` and, when the server asks for one,
 `NTFY_TOKEN`.
 
 ## Settings
@@ -16,7 +16,7 @@ the homelab's account tokens file with `NTFY_URL`, `NTFY_TOPIC` and, when the se
 | ---------------------- | ----------------------------------- | -------------------------------------------------- |
 | `ENGINE_NTFY_TOPIC`    |                                     | The engine's own topic. No push without it         |
 | `ENGINE_PUSHES_LIVE`   | `false`                             | `true` on the live instance only                   |
-| `ENGINE_ACCOUNTS_FILE` | `~/sync/code/homelab/.env.accounts` | Where the server, the token and the real topic are |
+| `ENGINE_ACCOUNTS_FILE` | the owner's own file                | Where the server, the token and the real topic are |
 
 They go in `infra/envs/.env`, which the units' commands read too. Of the account tokens file, only
 the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read; the token is never printed.

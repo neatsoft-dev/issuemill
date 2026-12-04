@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ENGINE_TABLES, IMPORTED_TABLES, OLD_ENGINE_TABLES, TRANSCRIPT_TABLES } from "./tables.ts"
 

@@ -2,13 +2,13 @@
  * The check before a live project's issue starts as new work (docs/engine-queue.md, step 7): an
  * agent that removed `manual` or `needs-decision` did not free the issue, only the owner can, so
  * the queue skips it until the owner comments (spy4x/ringmaster#606). The owner and agents share
- * the account `spy4x`, so the label event alone cannot tell them apart: an agent comments
+ * the account `ENGINE_OWNER`, so the label event alone cannot tell them apart: an agent comments
  * `<!-- agent -->` when it relabels, and the owner's click in GitHub leaves no such comment.
  *
  * @module
  */
 import type { GitHub, HistoryEntry } from "./github.ts"
-import { OWNER } from "./plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 
 /** The labels only the owner may lift. */
 export const OWNER_LABELS = [`manual`, `needs-decision`]
@@ -31,17 +31,17 @@ export interface HoldCheck {
 const OWNER_ANSWER = `<!-- owner-answer `
 
 /**
- * Whether `entry` is the owner's own words: by `spy4x`, written by hand without the agent marker,
+ * Whether `entry` is the owner's own words: by `ENGINE_OWNER`, written by hand without the agent marker,
  * or his answer from the panel, which the engine posts behind that marker before it removes
  * `needs-decision` (answer-comments.ts).
  */
 const byOwner = (entry: Extract<HistoryEntry, { kind: `comment` }>) =>
-  entry.author === OWNER &&
+  entry.author === install().owner &&
   (!entry.body.trimStart().startsWith(`<!-- agent -->`) || entry.body.includes(OWNER_ANSWER))
 
 /**
  * The reason to hold an issue with this history, or `null`. The newest removal of an owner label
- * holds it when an `<!-- agent -->` comment by `spy4x` came within {@link AGENT_WINDOW_MS} of it,
+ * holds it when an `<!-- agent -->` comment by `ENGINE_OWNER` came within {@link AGENT_WINDOW_MS} of it,
  * and no comment of the owner's came after it. The owner's answer from the panel also frees it
  * when it came within that window before the removal, since the engine posts it just before it
  * removes `needs-decision`.
@@ -54,7 +54,7 @@ export function heldReason(history: readonly HistoryEntry[]): string | null {
   const at = Date.parse(removed.at)
   const comments = history.flatMap((entry) => entry.kind === `comment` ? [entry] : [])
   const byAgent = comments.some((entry) =>
-    entry.author === OWNER && !byOwner(entry) &&
+    entry.author === install().owner && !byOwner(entry) &&
     Math.abs(Date.parse(entry.at) - at) <= AGENT_WINDOW_MS
   )
   if (!byAgent) return null

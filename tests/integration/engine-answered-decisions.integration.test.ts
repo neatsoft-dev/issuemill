@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserRole } from "@domain/identity"
@@ -39,9 +40,9 @@ import { applyMigrations } from "./migrations.ts"
 const NOW = new Date(`2026-11-19T10:00:00.000Z`)
 const EARLIER = new Date(`2026-11-19T09:00:00.000Z`)
 const LATER = new Date(`2026-11-19T11:00:00.000Z`)
-const PURSEKIN = `spy4x/pursekin`
+const SHOP = `acme/shop`
 /** Where the starter runs every lead (`engine-queue/starter.ts`). */
-const LEAD_CWD = `/home/me/sync/code`
+const LEAD_CWD = `/home/u/sync/code`
 const QUESTION = `Ship v2?`
 const OPTIONS = [{ label: `Ship`, detail: `today` }, { label: `Wait`, detail: `a week` }]
 
@@ -60,7 +61,7 @@ async function withSchema(
     await applyMigrations(sql)
     // Checks that just ran, so a pass does not repeat them on the fake `gh`.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
-    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES ('spy4x/pursekin', ${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES ('acme/shop', ${NOW})`
     await body(sql, app, schema)
   } finally {
     await app.end({ timeout: 5 })
@@ -132,13 +133,13 @@ let issueNumber = 0
 async function scene(sql: postgres.Sql, over: SceneOver = {}) {
   const runId = await addRun(sql)
   const itemRun = over.otherRun ? await addRun(sql) : runId
-  const issue = `spy4x/pursekin#${++issueNumber}`
+  const issue = `acme/shop#${++issueNumber}`
   const status = over.status ?? QueueStatus.Blocked
   const lease = status === QueueStatus.Claimed ? LATER : null
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
       waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
-    VALUES (${uuidV7()}, ${issue}, 'pursekin', 'Fix sync', 'p1', 4, ${status}, ${QUESTION},
-      ${sql.array([`spy4x/pursekin#900`])}, ${itemRun}, ${lease}, ${over.handoff ?? null}, 1,
+    VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix sync', 'p1', 4, ${status}, ${QUESTION},
+      ${sql.array([`acme/shop#900`])}, ${itemRun}, ${lease}, ${over.handoff ?? null}, 1,
       ${EARLIER}, ${EARLIER})`
   const askId = await recordDecision(sql, runId, issue)
   const source = (over.source ?? `run:{run}`).replace(`{run}`, runId)
@@ -275,7 +276,7 @@ Deno.test(`an ask that is no run's own decision changes nothing`, async () => {
   await withSchema(async (sql) => {
     const others: SceneOver[] = [
       { source: `ask:{run}` },
-      { source: `github:spy4x/pursekin#1` },
+      { source: `github:acme/shop#1` },
       { kind: `action`, answer: { index: null, label: null, note: `Done.` } },
     ]
     for (const over of others) await expectUntouched(sql, await scene(sql, over))
@@ -407,7 +408,7 @@ Deno.test(`Now lists a run's open decision blocked on it, a run's open action an
     await scene(sql, { answer: null, status: QueueStatus.Queued })
     await scene(sql, { answer: null, closedAt: EARLIER })
     await scene(sql, { answer: null, source: `ask:{run}` })
-    const github = await scene(sql, { answer: null, source: `github:spy4x/pursekin#1` })
+    const github = await scene(sql, { answer: null, source: `github:acme/shop#1` })
     const action = await scene(sql, { answer: null, kind: `action` })
     await scene(sql, { answer: null, kind: `action`, closedAt: EARLIER })
     // The item Now reads as blocked on the action's run: the action stands for it.
@@ -422,13 +423,13 @@ Deno.test(`Now lists a run's open decision blocked on it, a run's open action an
     expect(rows.find((row) => row.askId === listed.askId)).toMatchObject({
       kind: `decision`,
       issue: listed.issue,
-      project: `pursekin`,
+      project: `shop`,
     })
     expect(rows.find((row) => row.askId === action.askId)).toMatchObject({
       kind: `action`,
       issue: action.issue,
     })
-    expect((await readWaiting(app, `pursekin`)).rows).toHaveLength(3)
+    expect((await readWaiting(app, `shop`)).rows).toHaveLength(3)
     expect((await readWaiting(app, `seed`)).rows).toHaveLength(0)
   })
 })
@@ -436,7 +437,7 @@ Deno.test(`Now lists a run's open decision blocked on it, a run's open action an
 Deno.test(`a lead's decision is listed under its issue's project, not its folder's`, async () => {
   await withSchema(async (sql, app) => {
     const made = await scene(sql, { answer: null })
-    const listed = await readWaiting(app, `pursekin`)
+    const listed = await readWaiting(app, `shop`)
     expect(listed.rows.map((row) => row.askId)).toEqual([made.askId])
     expect((await readWaiting(app, `workspace`)).rows).toEqual([])
   })
@@ -456,23 +457,23 @@ Deno.test(`an own decision takes a valid option and refuses an index past its op
   })
 })
 
-/** The fake `gh` with pursekin's issue `ref` open, labelled `labels`; `in-progress` is an hour old. */
+/** The fake `gh` with shop's issue `ref` open, labelled `labels`; `in-progress` is an hour old. */
 function githubWith(ref: string, labels: string[]) {
   const fake = fakeGh()
   const open = sampleIssue(Number(ref.split(`#`)[1]), labels)
-  fake.issues.set(PURSEKIN, [open])
-  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-  fake.views.set(ref, fake.view(open, PURSEKIN))
+  fake.issues.set(SHOP, [open])
+  for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
+  fake.views.set(ref, fake.view(open, SHOP))
   fake.labeled.set(ref, [[EARLIER.toISOString()]])
   return fake
 }
 
-/** Makes pursekin the focus project, so a pass plans and checks its issues. */
-async function focusPursekin(sql: postgres.Sql) {
+/** Makes shop the focus project, so a pass plans and checks its issues. */
+async function focusShop(sql: postgres.Sql) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-    VALUES ('pursekin', ${PURSEKIN}, ${NOW}, 0)`
+    VALUES ('shop', ${SHOP}, ${NOW}, 0)`
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
-    VALUES ('pursekin', 1, ${NOW})`
+    VALUES ('shop', 1, ${NOW})`
 }
 
 /** A secret scan that finds nothing. */
@@ -508,7 +509,7 @@ async function expectStillBlocked(sql: postgres.Sql, made: { issue: string; askI
 
 Deno.test(`an answer removes needs-decision once and its item survives the pass`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const fake = githubWith(made.issue, LABELLED)
     const result = await tickWith(sql, fake)
@@ -527,7 +528,7 @@ Deno.test(`an answer removes needs-decision once and its item survives the pass`
 
 Deno.test(`an answer on an issue without needs-decision removes no label`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
     await tickWith(sql, fake)
@@ -538,7 +539,7 @@ Deno.test(`an answer on an issue without needs-decision removes no label`, async
 
 Deno.test(`an issue GitHub cannot show keeps its item blocked until a pass can`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const fake = githubWith(made.issue, LABELLED)
     fake.failing.add(made.issue)
@@ -556,7 +557,7 @@ Deno.test(`an issue GitHub cannot show keeps its item blocked until a pass can`,
 
 Deno.test(`a refused label removal keeps the item blocked until a pass succeeds`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const fake = githubWith(made.issue, LABELLED)
     fake.refused.add(`label ${made.issue}`)
@@ -586,7 +587,7 @@ Deno.test(`a long gh error reaches the pass as one line of at most 300 character
 
 Deno.test(`an answer undone before the pass removes no label and stays blocked`, async () => {
   await withSchema(async (sql, app) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     expect(await undoAnswer(app, made.answerId, await operator(sql))).toBe(`undone`)
     const fake = githubWith(made.issue, LABELLED)
@@ -598,13 +599,13 @@ Deno.test(`an answer undone before the pass removes no label and stays blocked`,
 
 Deno.test(`an answer that arrives after the labels were read waits for the next pass`, async () => {
   await withSchema(async (sql, app) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const first = await scene(sql)
     const late = await scene(sql, { answer: null })
     const actor = await operator(sql)
     const fake = githubWith(first.issue, [`p1-critical`])
     const other = githubWith(late.issue, [`p1-critical`, `needs-decision`])
-    fake.issues.set(PURSEKIN, [...fake.issues.get(PURSEKIN)!, ...other.issues.get(PURSEKIN)!])
+    fake.issues.set(SHOP, [...fake.issues.get(SHOP)!, ...other.issues.get(SHOP)!])
     fake.views.set(late.issue, other.views.get(late.issue)!)
     const github = ghCli(fake.exec)
     // The pass that posts answers reads the first issue before the label read does, so the late
@@ -631,7 +632,7 @@ Deno.test(`an answer that arrives after the labels were read waits for the next 
 
 Deno.test(`an answered item given back keeps its place while its lead's label is on`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
     await tickWith(sql, fake)
@@ -650,7 +651,7 @@ Deno.test(`an answered item given back keeps its place while its lead's label is
 
 Deno.test(`an answered item whose lease expired keeps its place and its handoff`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
     await tickWith(sql, fake)
@@ -695,7 +696,7 @@ async function expectRequeued(sql: postgres.Sql, issue: string) {
 
 Deno.test(`a pass that plans nothing keeps an answered item its lead left in-progress`, async () => {
   await withSchema(async (sql, app) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql, { answer: null })
     const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
     // The first pass saves the plan, so the pass that applies the answer has no reason to plan.
@@ -710,7 +711,7 @@ Deno.test(`a pass that plans nothing keeps an answered item its lead left in-pro
 
 Deno.test(`a pass that plans again keeps an answered item its lead left in-progress`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const result = await tickWith(sql, githubWith(made.issue, [`p1-critical`, `in-progress`]))
     expect(result?.lines).toContain(`decision answered: ${made.issue}`)
@@ -721,7 +722,7 @@ Deno.test(`a pass that plans again keeps an answered item its lead left in-progr
 
 Deno.test(`a pass queues an answered item whose issue has no in-progress label`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await scene(sql)
     const result = await tickWith(sql, githubWith(made.issue, [`p1-critical`]))
     expect(result?.lines).toContain(`decision answered: ${made.issue}`)
@@ -746,11 +747,11 @@ Deno.test(`a new run's claim replaces the run an answered item kept`, async () =
 
 Deno.test(`a queued item that names no run is still passed over while in-progress`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
-    const ref = `${PURSEKIN}#${++issueNumber}`
+    await focusShop(sql)
+    const ref = `${SHOP}#${++issueNumber}`
     await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
         attempts, planned_at, updated_at)
-      VALUES (${uuidV7()}, ${ref}, 'pursekin', 'Fix sync', 'p1', 1, ${QueueStatus.Queued},
+      VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix sync', 'p1', 1, ${QueueStatus.Queued},
         ${sql.array([] as string[])}, 0, ${EARLIER}, ${EARLIER})`
     await tickWith(sql, githubWith(ref, [`p1-critical`, `in-progress`]))
     expect(await itemOf(sql, ref)).toMatchObject({
@@ -791,12 +792,12 @@ interface BlockedDoneOver {
 /** Adds a blocked item of its own run and the owner's Mark done of it; answers their ids. */
 async function blockedDone(sql: postgres.Sql, over: BlockedDoneOver = {}) {
   const runId = over.noRun ? null : await addRun(sql)
-  const issue = `spy4x/pursekin#${++issueNumber}`
+  const issue = `acme/shop#${++issueNumber}`
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
       waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
-    VALUES (${uuidV7()}, ${issue}, 'pursekin', 'Fix sync', 'p1', 4,
+    VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix sync', 'p1', 4,
       ${over.status ?? QueueStatus.Blocked}, ${BLOCK_REASON},
-      ${sql.array([`spy4x/pursekin#900`])}, ${runId}, null, ${over.handoff ?? null}, 1,
+      ${sql.array([`acme/shop#900`])}, ${runId}, null, ${over.handoff ?? null}, 1,
       ${EARLIER}, ${over.updatedAt ?? EARLIER})`
   const answerId = uuidV7()
   await sql`INSERT INTO ask_answers (id, issue, blocked_since, kind, note, answered_by,
@@ -956,8 +957,8 @@ Deno.test(`Mark done of a run's action leaves an item blocked on another run blo
 Deno.test(`Mark done of a GitHub ask or a run's decision is not applied`, async () => {
   await withSchema(async (sql) => {
     const others: SceneOver[] = [
-      { source: `github:spy4x/pursekin#1` },
-      { kind: `action`, source: `github:spy4x/pursekin#2` },
+      { source: `github:acme/shop#1` },
+      { kind: `action`, source: `github:acme/shop#2` },
       { kind: `decision` },
     ]
     for (const over of others) {
@@ -1052,7 +1053,7 @@ async function expectDoneQueued(sql: postgres.Sql, issue: string) {
 
 /** A focus item that names no run, on an issue its lead left `in-progress`, and its Mark done. */
 async function noRunDone(sql: postgres.Sql) {
-  await focusPursekin(sql)
+  await focusShop(sql)
   const made = await blockedDone(sql, { noRun: true })
   return { made, fake: githubWith(made.issue, [`p1-critical`, `in-progress`]) }
 }
@@ -1082,7 +1083,7 @@ Deno.test(`Mark done of an item with no run keeps it queued through two unpaused
 
 Deno.test(`Mark done of a run's action leaves its lead's in-progress label on the issue`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await actionDone(sql)
     const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
     expect((await tickWith(sql, fake))?.lines).toContain(`done applied: ${made.issue}`)
@@ -1095,7 +1096,7 @@ Deno.test(`Mark done of a run's action leaves its lead's in-progress label on th
 
 Deno.test(`Mark done removes needs-decision so its item survives the pass`, async () => {
   await withSchema(async (sql) => {
-    await focusPursekin(sql)
+    await focusShop(sql)
     const made = await blockedDone(sql, { noRun: true })
     const fake = githubWith(made.issue, [`p1-critical`, `needs-decision`])
     expect((await tickWith(sql, fake))?.lines).toContain(`done applied: ${made.issue}`)
@@ -1109,7 +1110,7 @@ Deno.test(`Mark done removes needs-decision so its item survives the pass`, asyn
  * removal, and expects one waiting line, the item still blocked and the answer unapplied.
  */
 async function expectRefusedRemovalWaits(sql: postgres.Sql, labels: string[]) {
-  await focusPursekin(sql)
+  await focusShop(sql)
   const made = await blockedDone(sql, { noRun: true })
   const fake = githubWith(made.issue, labels)
   fake.refused.add(`label ${made.issue}`)

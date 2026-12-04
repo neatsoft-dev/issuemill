@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { DecisionKind } from "./queue.ts"
 import {
@@ -16,7 +17,7 @@ import {
   streakStep,
 } from "./red-main.ts"
 
-const REPO = `spy4x/pursekin`
+const REPO = `acme/shop`
 const FIX = `${REPO}#90`
 const red = (over: Partial<RedMain> = {}): RedMain => ({
   repo: REPO,
@@ -44,7 +45,7 @@ Deno.test(`a PR in a red repository holds the item, naming the pipeline and the 
   expect(heldMerge(`${REPO}#1`, [`${REPO}#5`], mains(red()))).toEqual({
     kind: DecisionKind.WouldHoldMerge,
     reason: `held merge of ${REPO}#5: main of ${REPO} is red (pipeline 7); fix issue ${FIX}`,
-    project: `pursekin`,
+    project: `shop`,
     issue: `${REPO}#1`,
     rank: null,
     waitsOn: [],
@@ -72,7 +73,7 @@ Deno.test(`the fix issue of one repository is still held by another red reposito
 
 Deno.test(`the project of a hold is the item's repository, not the PR's`, () => {
   const seed = red({ repo: `spy4x/seed`, issue: null })
-  expect(heldMerge(`${REPO}#1`, [`spy4x/seed#6`], mains(seed))?.project).toBe(`pursekin`)
+  expect(heldMerge(`${REPO}#1`, [`spy4x/seed#6`], mains(seed))?.project).toBe(`shop`)
 })
 
 Deno.test(`one item with two held PRs records one hold`, () => {
@@ -89,7 +90,7 @@ Deno.test(`an item with unreadable merges records no hold`, () => {
 Deno.test(`a repository with no recorded row opens a streak with one fix and one alert row`, () => {
   const main = red()
   const why = `main of ${REPO} is red (pipeline 7); fix issue ${FIX}`
-  const row = { project: `pursekin`, issue: FIX, rank: null, waitsOn: [] }
+  const row = { project: `shop`, issue: FIX, rank: null, waitsOn: [] }
   expect(streakStep([main], [])).toEqual({
     decisions: [
       { kind: DecisionKind.WouldFileFix, reason: `would file a fix issue: ${why}`, ...row },
@@ -142,7 +143,7 @@ Deno.test(`a recorded repository the mirror no longer shows is deleted with one 
     decisions: [{
       kind: DecisionKind.WouldRelease,
       reason: `would release merges: main of ${REPO} is green`,
-      project: `pursekin`,
+      project: `shop`,
       issue: null,
       rank: null,
       waitsOn: [],
@@ -155,18 +156,16 @@ Deno.test(`a recorded repository the mirror no longer shows is deleted with one 
 Deno.test(`each repository that went green records its own release row`, () => {
   const seed = red({ repo: `spy4x/seed` })
   expect(
-    streakStep([seed], [red(), seed, red({ repo: `spy4x/oko` })]).decisions.map((row) =>
-      row.reason
-    ),
+    streakStep([seed], [red(), seed, red({ repo: `acme/oko` })]).decisions.map((row) => row.reason),
   )
     .toEqual([
       `would release merges: main of ${REPO} is green`,
-      `would release merges: main of spy4x/oko is green`,
+      `would release merges: main of acme/oko is green`,
     ])
 })
 
 Deno.test(`the alert title is the one the old engine sends`, () => {
-  expect(redMainTitle(REPO)).toBe(`Red main: spy4x/pursekin`)
+  expect(redMainTitle(REPO)).toBe(`Red main: acme/shop`)
 })
 
 Deno.test(`the parsers read back what the builders write`, () => {

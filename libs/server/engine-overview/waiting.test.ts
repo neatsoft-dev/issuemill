@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import type postgres from "postgres"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
@@ -32,7 +33,7 @@ const ask = (over: Partial<AskRecord> = {}): AskRecord => ({
 })
 
 const blocked = (over: Partial<BlockedRecord> = {}): BlockedRecord => ({
-  issue: `spy4x/pursekin#7`,
+  issue: `acme/shop#7`,
   title: `Fix sync`,
   reason: null,
   runId: OTHER_RUN,
@@ -52,7 +53,7 @@ describe(`waitingRows`, () => {
   it(`gives a blocked item without a reason the default one and its issue's project`, () => {
     const [row] = waitingRows([], [blocked()])
     expect(row).toMatchObject({
-      project: `pursekin`,
+      project: `shop`,
       reason: BLOCKED_REASON,
       ask: false,
       url: null,
@@ -142,7 +143,7 @@ describe(`waitingRows answers`, () => {
   it(`addresses an ask by its id and a blocked item by nothing but its issue and since`, () => {
     const rows = waitingRows([ask()], [blocked()])
     expect(rows.map((row) => [row.kind, row.askId, row.issue, row.answer])).toEqual([
-      [`blocked`, null, `spy4x/pursekin#7`, null],
+      [`blocked`, null, `acme/shop#7`, null],
       [`decision`, ASK, `spy4x/seed#1`, null],
     ])
   })
@@ -162,11 +163,11 @@ describe(`waitingRows answers`, () => {
   })
 
   it(`gives a blocked item the answer of the block it is in, not of an earlier one`, () => {
-    const done = answer({ issue: `spy4x/pursekin#7`, blockedSince: at(1) })
+    const done = answer({ issue: `acme/shop#7`, blockedSince: at(1) })
     expect(waitingRows([], [blocked()], [], [done])[0].answer?.kind).toBe(`done`)
     expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
     expect(
-      waitingRows([], [blocked({ issue: `spy4x/pursekin#8` })], [], [done])[0].answer,
+      waitingRows([], [blocked({ issue: `acme/shop#8` })], [], [done])[0].answer,
     ).toBeNull()
   })
 })

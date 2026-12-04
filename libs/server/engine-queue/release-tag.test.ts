@@ -1,4 +1,6 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -23,7 +25,7 @@ import { fakeGh } from "./testing/fake-gh.ts"
  * --allow-write --allow-run=git,timeout` (`infra/scripts/test.ts`).
  */
 
-const REPO = `spy4x/preact-components`
+const REPO = `acme/preact-components`
 const PR = `${REPO}#7`
 const HEAD = `c`.repeat(40)
 const OTHER = `d`.repeat(40)
@@ -70,7 +72,7 @@ const RECIPE = {
 const release = (over: Partial<MergingRelease> = {}): MergingRelease => ({
   id: `0193a1b2-0000-7000-8000-000000000001`,
   repo: REPO,
-  issue: `spy4x/ringmaster-next#9`,
+  issue: `acme/ringmaster-next#9`,
   recipe: RECIPE,
   version: `1.4.3`,
   pr: PR,
@@ -95,7 +97,7 @@ const before = (ms: number) => new Date(NOW.getTime() - ms)
 const view = (over: Record<string, unknown> = {}) => ({
   state: `OPEN`,
   headRefOid: HEAD,
-  author: { login: `spy4x` },
+  author: { login: `acme` },
   title: `chore: release 1.4.3`,
   isDraft: false,
   mergeable: `MERGEABLE`,
@@ -113,6 +115,11 @@ const view = (over: Record<string, unknown> = {}) => ({
  */
 async function rig() {
   const home = await Deno.makeTempDir()
+  setInstall({
+    ...TEST_INSTALL,
+    codeRoot: join(home, `sync`, `code`),
+    memoryDir: join(home, `sync`, `code`, `memory`),
+  })
   const main = join(home, `sync`, `code`, `preact-components`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(main, { recursive: true })
@@ -311,8 +318,8 @@ Deno.test(`a bump PR whose head moved from the pushed one fails the release and 
 Deno.test(`a bump PR by someone else, a draft or a [WIP] title fails the release and is not merged`, () =>
   withRig(async (r) => {
     const cases: [Record<string, unknown>, string][] = [
-      [{ author: { login: `stranger` } }, `the author of ${PR} is not spy4x`],
-      [{ author: null }, `the author of ${PR} is not spy4x`],
+      [{ author: { login: `stranger` } }, `the author of ${PR} is not acme`],
+      [{ author: null }, `the author of ${PR} is not acme`],
       [{ isDraft: true }, `${PR} is a draft`],
       [{ title: `[WIP] chore: release 1.4.3` }, `the title of ${PR} starts with [WIP]`],
     ]
@@ -465,14 +472,15 @@ Deno.test(`a release with no saved PR or head fails before any gh call`, () =>
 // --- checks → tag-build ---
 
 Deno.test(`a recipe command gets the version and the owner's private-names file filled in`, () => {
+  setInstall(TEST_INSTALL)
   expect(
-    fill(`/home/x`, [`deno`, `task`, `private-names`, `{privateNames}`, `v{version}`], `1.4.3`),
+    fill([`deno`, `task`, `private-names`, `{privateNames}`, `v{version}`], `1.4.3`),
   )
     .toEqual([
       `deno`,
       `task`,
       `private-names`,
-      `/home/x/sync/code/ai-memory/private-names.txt`,
+      `/home/u/sync/code/memory/private-names.txt`,
       `v1.4.3`,
     ])
 })
@@ -491,7 +499,7 @@ Deno.test(`passing checks tag the squash commit, push the tag and move the relea
     expect(await r.tag()).toEqual([`${NAME}: checked and pushed v1.4.3 at ${r.squash}`])
     expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
-    const names = join(r.home, `sync`, `code`, `ai-memory`, `private-names.txt`)
+    const names = join(r.home, `sync`, `code`, `memory`, `private-names.txt`)
     expect(r.checks()).toEqual([
       `timeout --kill-after=5s 600s deno task check`,
       `timeout --kill-after=5s 600s deno task private-names ${names}`,
@@ -605,7 +613,7 @@ Deno.test(`a check that fails or runs out of time fails the release, naming it, 
     await r.tag()
     expect(r.state.saved.failed).toBe(
       `the checks step stopped: the check deno task private-names ${
-        join(r.home, `sync`, `code`, `ai-memory`, `private-names.txt`)
+        join(r.home, `sync`, `code`, `memory`, `private-names.txt`)
       } failed: found a private name`,
     )
     r.state.saved = {}
@@ -670,7 +678,7 @@ Deno.test(`a malformed merge commit, version, tag or repository fails the releas
       [{ mergeCommit: `--upload-pack=x` }, `the saved merge commit is no commit id`],
       [{ version: null }, `the saved version is no x.y.z`],
       [{ recipe: { ...RECIPE, tag: `x..{version}` } }, `x..1.4.3 is no tag name`],
-      [{ repo: `spy4x/..` }, `spy4x/.. is no owner/repo`],
+      [{ repo: `acme/..` }, `acme/.. is no owner/repo`],
     ]
     for (const [over, why] of cases) {
       await r.tag(over)

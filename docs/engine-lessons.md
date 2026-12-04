@@ -146,10 +146,10 @@ deadline, so the task returns at once. A daily unit runs it at 00:05:
 deno task engine:experiment "Retro 2026-11-19, kept: #12, 0 reverts"
 ```
 
-The retro logs each decision as one row of `experiments/background-lead.md` in spy4x/ai-memory:
+The retro logs each decision as one row of `experiments/background-lead.md` in <owner>/memory:
 `- <local date time>, run <ENGINE_RUN_ID or none>: <text>`, the text folded onto one line. One
 attempt fetches `origin/main` into the memory checkout (`ENGINE_MEMORY_DIR`, or
-`~/sync/code/ai-memory`), cuts a detached worktree from it in a new folder under `TMPDIR` (or
+`/srv/code/memory`), cuts a detached worktree from it in a new folder under `TMPDIR` (or
 `/tmp`), appends the row, commits only that file, pushes the commit to a new `experiment/<id>`
 branch, opens its pull request and merges it. A pull request that does not merge is closed with its
 branch. The worktree and its folder are removed whatever happens.

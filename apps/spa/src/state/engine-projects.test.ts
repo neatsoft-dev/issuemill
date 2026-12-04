@@ -12,7 +12,7 @@ import { READ_KEYS } from "./read-keys.ts"
 const tick = () => new Promise((settle) => setTimeout(settle, 0))
 
 const ROW = {
-  name: `pursekin`,
+  name: `shop`,
   running: 1,
   leadLimit: 2,
   queued: 0,

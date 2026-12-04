@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { RunMode } from "@domain/engine"
@@ -12,29 +13,29 @@ import { inputs, item, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
 const ID = `0190f0a0-0000-7000-8000-000000000001`
-const CWD = `/home/me/sync/code/worktrees/pursekin/feat/x`
+const CWD = `/home/u/sync/code/worktrees/shop/feat/x`
 const parked = (over: Partial<ParkedRun> = {}): ParkedRun => ({
   id: ID,
-  issue: `spy4x/pursekin#1`,
+  issue: `acme/shop#1`,
   cwd: CWD,
   model: `opus`,
   continuations: 0,
   ...over,
 })
 
-/** A fake `gh` that shows spy4x/pursekin#1 by spy4x and #2 by someone else. */
+/** A fake `gh` that shows acme/shop#1 by acme and #2 by someone else. */
 function github() {
   const fake = fakeGh()
-  fake.views.set(`spy4x/pursekin#1`, fake.view(issue(1), `spy4x/pursekin`))
-  fake.views.set(`spy4x/pursekin#2`, {
-    ...fake.view(issue(2), `spy4x/pursekin`),
+  fake.views.set(`acme/shop#1`, fake.view(issue(1), `acme/shop`))
+  fake.views.set(`acme/shop#2`, {
+    ...fake.view(issue(2), `acme/shop`),
     author: { login: `stranger` },
   })
   for (const n of [1, 2, 3]) {
-    fake.restIssues.set(`spy4x/pursekin#${n}`, {
+    fake.restIssues.set(`acme/shop#${n}`, {
       number: n,
       state: `open`,
-      repository_url: `https://api.github.com/repos/spy4x/pursekin`,
+      repository_url: `https://api.github.com/repos/acme/shop`,
     })
   }
   return { fake, github: ghCli(fake.exec) }
@@ -47,18 +48,18 @@ Deno.test(`a continuation is refused for good for its model, folder, reference o
     why: `--model must be one of opus, haiku`,
     lasts: true,
   })
-  for (const cwd of [`/tmp/x`, `/home/me/sync/code/../x`, `/home/me/sync/codex`, `relative`]) {
+  for (const cwd of [`/tmp/x`, `/home/u/sync/code/../x`, `/home/u/sync/codex`, `relative`]) {
     expect(await lasting(parked({ cwd }))).toEqual({
-      why: `--cwd must lie in a sync/code folder`,
+      why: `--cwd must lie in the code root`,
       lasts: true,
     })
   }
-  expect(await lasting(parked({ issue: `pursekin#1` }))).toEqual({
+  expect(await lasting(parked({ issue: `shop#1` }))).toEqual({
     why: `--issue must look like owner/repo#123`,
     lasts: true,
   })
-  expect(await lasting(parked({ issue: `spy4x/pursekin#2` }))).toEqual({
-    why: `spy4x/pursekin#2 is not by spy4x`,
+  expect(await lasting(parked({ issue: `acme/shop#2` }))).toEqual({
+    why: `acme/shop#2 is not by acme`,
     lasts: true,
   })
 })
@@ -72,13 +73,13 @@ Deno.test(`a busy folder, a run on the issue or an unreadable author refuses onl
   })
   // Another lead in the same folder is no writer: leads write only in worktrees of their own.
   expect(await whyNot(parked(), [running({ cwd: CWD })], gh)).toBe(null)
-  const onIssue = running({ mode: RunMode.Read, issue: `spy4x/pursekin#1`, lead: false })
+  const onIssue = running({ mode: RunMode.Read, issue: `acme/shop#1`, lead: false })
   expect(await whyNot(parked(), [onIssue], gh)).toEqual({
-    why: `another run works on spy4x/pursekin#1`,
+    why: `another run works on acme/shop#1`,
     lasts: false,
   })
-  expect(await whyNot(parked({ issue: `spy4x/pursekin#3` }), [], gh)).toEqual({
-    why: `could not read the author of spy4x/pursekin#3`,
+  expect(await whyNot(parked({ issue: `acme/shop#3` }), [], gh)).toEqual({
+    why: `could not read the author of acme/shop#3`,
     lasts: false,
   })
   fake.calls.length = 0
@@ -115,41 +116,41 @@ Deno.test(`a parked run would continue and take its project's slot from the next
     {
       kind: DecisionKind.WouldContinue,
       reason: `continue parked run ${ID}`,
-      project: `pursekin`,
-      issue: `spy4x/pursekin#1`,
+      project: `shop`,
+      issue: `acme/shop#1`,
     },
     {
       kind: DecisionKind.Skipped,
-      reason: `continue second: pursekin has 1 of 1 lead runs`,
-      project: `pursekin`,
+      reason: `continue second: shop has 1 of 1 lead runs`,
+      project: `shop`,
       issue: null,
     },
   ])
   expect(ended).toBe(false)
   expect(started).toEqual([
-    { project: `pursekin`, issue: `spy4x/pursekin#1`, exclusive: false, source: `` },
+    { project: `shop`, issue: `acme/shop#1`, exclusive: false, source: `` },
   ])
 })
 
 Deno.test(`a refusal is a skipped row with the old reason and takes no slot`, async () => {
-  const refused = parked({ id: `refused`, issue: `spy4x/pursekin#2` })
+  const refused = parked({ id: `refused`, issue: `acme/shop#2` })
   const { rows, started } = await decide({ parked: [refused, parked()] })
   expect(rows.map((row) => [row.kind, row.reason])).toEqual([
-    [DecisionKind.Skipped, `continue refused: spy4x/pursekin#2 is not by spy4x`],
+    [DecisionKind.Skipped, `continue refused: acme/shop#2 is not by acme`],
     [DecisionKind.WouldContinue, `continue parked run ${ID}`],
   ])
   expect(started.length).toBe(1)
 })
 
 Deno.test(`a ceiling an earlier continuation filled ends the pass before the next refusal`, async () => {
-  const refused = parked({ id: `refused`, issue: `spy4x/pursekin#2` })
+  const refused = parked({ id: `refused`, issue: `acme/shop#2` })
   const { rows, ended } = await decide({
     ceiling: 1,
-    limits: new Map([[`pursekin`, 5]]),
+    limits: new Map([[`shop`, 5]]),
     parked: [parked(), refused],
   })
   expect(rows.map((row) => [row.kind, row.reason, row.project])).toEqual([
-    [DecisionKind.WouldContinue, `continue parked run ${ID}`, `pursekin`],
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`, `shop`],
     [DecisionKind.Stopped, `1 of 1 lead runs are active overall`, null],
   ])
   expect(ended).toBe(true)
@@ -178,7 +179,7 @@ async function decideHeld(over: Parameters<typeof inputs>[0], held: HeldPass) {
   return { rows: rows.map((row) => [row.kind, row.reason]), ended }
 }
 
-const roomy = { limits: new Map([[`pursekin`, 5]]) }
+const roomy = { limits: new Map([[`shop`, 5]]) }
 
 Deno.test(`a held pass continues parked runs up to the cap and names each one`, async () => {
   const held = heldPass(2, 1)
@@ -207,7 +208,7 @@ Deno.test(`a held pass at a cap of 0 continues nothing`, async () => {
 })
 
 Deno.test(`the cap comes before a refusal, and a full ceiling before the cap`, async () => {
-  const refused = parked({ issue: `spy4x/pursekin#2` })
+  const refused = parked({ issue: `acme/shop#2` })
   const capped = await decideHeld({ ...roomy, parked: [refused] }, heldPass(0))
   expect(capped.rows[0][1]).toContain(`the cap while held is 0`)
   const full = await decideHeld(
@@ -220,12 +221,12 @@ Deno.test(`the cap comes before a refusal, and a full ceiling before the cap`, a
 
 Deno.test(`a refused continuation in a held pass counts as nothing let through`, async () => {
   const held = heldPass(2)
-  await decideHeld({ ...roomy, parked: [parked({ issue: `spy4x/pursekin#2` })] }, held)
+  await decideHeld({ ...roomy, parked: [parked({ issue: `acme/shop#2` })] }, held)
   expect(held.letThrough).toEqual([])
 })
 
 Deno.test(`a run on no issue takes its folder's project and continues there`, async () => {
-  const run = parked({ issue: null, cwd: `/home/me/sync/code/oko` })
+  const run = parked({ issue: null, cwd: `/home/u/sync/code/oko` })
   const { rows, started } = await decide(
     { parked: [run], limits: new Map([[`oko`, 1]]) },
     new Set([`oko`]),
@@ -240,7 +241,7 @@ Deno.test(`a run on no issue takes its folder's project and continues there`, as
   expect(started.length).toBe(1)
 })
 
-const LIVE = new Set([`pursekin`])
+const LIVE = new Set([`shop`])
 
 Deno.test(`a parked run of a live project continues and takes its project's slot`, async () => {
   const second = parked({ id: `second`, issue: null })
@@ -249,14 +250,14 @@ Deno.test(`a parked run of a live project continues and takes its project's slot
     {
       kind: DecisionKind.Continue,
       reason: `continue parked run ${ID}`,
-      project: `pursekin`,
-      issue: `spy4x/pursekin#1`,
+      project: `shop`,
+      issue: `acme/shop#1`,
       parked: ID,
     },
     {
       kind: DecisionKind.Skipped,
-      reason: `continue second: pursekin has 1 of 1 lead runs`,
-      project: `pursekin`,
+      reason: `continue second: shop has 1 of 1 lead runs`,
+      project: `shop`,
       issue: null,
     },
   ])
@@ -266,7 +267,7 @@ Deno.test(`a parked run of a live project continues and takes its project's slot
 
 Deno.test(`a parked run of a stopped project stays parked, reads nothing and takes no slot`, async () => {
   const gh = github()
-  const stops = new Map([[`pursekin`, `broken CI`]])
+  const stops = new Map([[`shop`, `broken CI`]])
   const { rows, started, events } = await decide({ parked: [parked()], stops }, LIVE, gh)
   expect(rows.map((row) => [row.kind, row.reason])).toEqual([
     [DecisionKind.Skipped, `continue ${ID}: its project is stopped: broken CI`],
@@ -278,67 +279,67 @@ Deno.test(`a parked run of a stopped project stays parked, reads nothing and tak
 
 Deno.test(`a closed issue ends a live parked run with an event that says so`, async () => {
   const gh = github()
-  gh.fake.restIssues.get(`spy4x/pursekin#1`)!.state = `closed`
+  gh.fake.restIssues.get(`acme/shop#1`)!.state = `closed`
   const { rows, started, events } = await decide({ parked: [parked()] }, LIVE, gh)
   expect(rows.map((row) => [row.kind, row.reason])).toEqual([
-    [DecisionKind.Skipped, `continue ${ID}: spy4x/pursekin#1 is closed, so the run ends`],
+    [DecisionKind.Skipped, `continue ${ID}: acme/shop#1 is closed, so the run ends`],
   ])
   expect(events).toEqual([
-    { parked: ID, kind: ParkedEventKind.IssueClosed, detail: `spy4x/pursekin#1` },
+    { parked: ID, kind: ParkedEventKind.IssueClosed, detail: `acme/shop#1` },
   ])
   expect(started).toEqual([])
 })
 
 Deno.test(`a gone issue is a lasting refusal, and a failed state read only waits`, async () => {
   const gh = github()
-  gh.fake.restIssues.delete(`spy4x/pursekin#1`)
+  gh.fake.restIssues.delete(`acme/shop#1`)
   const gone = await decide({ parked: [parked()] }, LIVE, gh)
-  expect(gone.rows.map((row) => row.reason)).toEqual([`continue ${ID}: spy4x/pursekin#1 is gone`])
+  expect(gone.rows.map((row) => row.reason)).toEqual([`continue ${ID}: acme/shop#1 is gone`])
   expect(gone.events).toEqual([
-    { parked: ID, kind: ParkedEventKind.Refused, detail: `spy4x/pursekin#1 is gone` },
+    { parked: ID, kind: ParkedEventKind.Refused, detail: `acme/shop#1 is gone` },
   ])
   const failing = github()
-  failing.fake.failing.add(`spy4x/pursekin#1`)
+  failing.fake.failing.add(`acme/shop#1`)
   const unread = await decide({ parked: [parked()] }, LIVE, failing)
   expect(unread.rows.map((row) => row.reason)).toEqual([
-    `continue ${ID}: could not read the state of spy4x/pursekin#1`,
+    `continue ${ID}: could not read the state of acme/shop#1`,
   ])
   expect(unread.events).toEqual([])
 })
 
 Deno.test(`only a lasting refusal of a live parked run is recorded`, async () => {
-  const stranger = await decide({ parked: [parked({ issue: `spy4x/pursekin#2` })] }, LIVE)
+  const stranger = await decide({ parked: [parked({ issue: `acme/shop#2` })] }, LIVE)
   expect(stranger.events).toEqual([
-    { parked: ID, kind: ParkedEventKind.Refused, detail: `spy4x/pursekin#2 is not by spy4x` },
+    { parked: ID, kind: ParkedEventKind.Refused, detail: `acme/shop#2 is not by acme` },
   ])
   // #3 is open, but `gh issue view` cannot read its author.
-  const unreadAuthor = await decide({ parked: [parked({ issue: `spy4x/pursekin#3` })] }, LIVE)
+  const unreadAuthor = await decide({ parked: [parked({ issue: `acme/shop#3` })] }, LIVE)
   expect(unreadAuthor.rows.map((row) => row.reason)).toEqual([
-    `continue ${ID}: could not read the author of spy4x/pursekin#3`,
+    `continue ${ID}: could not read the author of acme/shop#3`,
   ])
   expect(unreadAuthor.events).toEqual([])
   const busy = await decide(
-    { parked: [parked()], running: [running({ mode: RunMode.Read, issue: `spy4x/pursekin#1` })] },
+    { parked: [parked()], running: [running({ mode: RunMode.Read, issue: `acme/shop#1` })] },
     LIVE,
   )
   expect(busy.rows.map((row) => row.reason)).toEqual([
-    `continue ${ID}: another run works on spy4x/pursekin#1`,
+    `continue ${ID}: another run works on acme/shop#1`,
   ])
   expect(busy.events).toEqual([])
 })
 
 Deno.test(`a shadow project reads no issue state and records nothing`, async () => {
   const gh = github()
-  gh.fake.restIssues.get(`spy4x/pursekin#1`)!.state = `closed`
+  gh.fake.restIssues.get(`acme/shop#1`)!.state = `closed`
   const { rows, events } = await decide(
     {
       parked: [
         parked({ id: `a` }),
         parked({
-          issue: `spy4x/pursekin#2`,
+          issue: `acme/shop#2`,
         }),
       ],
-      limits: new Map([[`pursekin`, 5]]),
+      limits: new Map([[`shop`, 5]]),
     },
     new Set(),
     gh,
@@ -351,21 +352,21 @@ Deno.test(`a shadow project reads no issue state and records nothing`, async () 
 Deno.test(`a continuation is never exclusive and never an unblock item, but an exclusive item holds it`, async () => {
   const lead = running()
   // Its issue is queued as exclusive and as an unblock item: neither counts for a continuation.
-  const own = item(`spy4x/pursekin#1`, { exclusive: true, source: `unblock:spy4x/seed#1` })
+  const own = item(`acme/shop#1`, { exclusive: true, source: `unblock:acme/seed#1` })
   const free = await decide({
     parked: [parked()],
     running: [lead],
-    limits: new Map([[`pursekin`, 2]]),
+    limits: new Map([[`shop`, 2]]),
   })
   expect(free.rows.map((row) => row.kind)).toEqual([DecisionKind.WouldContinue])
   const rows: Omit<Decision, `waitsOn` | `rank`>[] = []
   const at = (row: Omit<Decision, `waitsOn` | `rank`>) => rows.push(row)
   const full = inputs({ parked: [parked()], running: [lead] })
   await continueParked(full, [own], github().github, [], new Set(), at)
-  expect(rows.pop()?.reason).toBe(`continue ${ID}: pursekin has 1 of 1 lead runs`)
-  const other = item(`spy4x/pursekin#9`, { exclusive: true })
+  expect(rows.pop()?.reason).toBe(`continue ${ID}: shop has 1 of 1 lead runs`)
+  const other = item(`acme/shop#9`, { exclusive: true })
   await continueParked(inputs({ parked: [parked()] }), [other], github().github, [], new Set(), at)
-  expect(rows.pop()?.reason).toBe(`continue ${ID}: pursekin runs alone: spy4x/pursekin#9`)
+  expect(rows.pop()?.reason).toBe(`continue ${ID}: shop runs alone: acme/shop#9`)
 })
 
 Deno.test(`a continuation that parked again continues, until its chain holds two`, async () => {

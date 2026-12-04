@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { toolingWaits } from "@server/engine-queue/milestone-first.ts"
 import { GATE_SOURCE } from "@server/engine-queue/gate-sweep.ts"
@@ -90,7 +91,7 @@ Deno.test(`an old start first in line for its project's slot is explained: the s
     decision(`05:00`, `${SEED}#1`, { rank: 3 }),
     decision(`05:00`, `${SEED}#2`, { rank: 4 }),
     // Better ranked, but in another project or another tick: neither holds #1 back.
-    decision(`05:00`, `spy4x/oko#1`, { project: `oko`, reason: projectFull(`oko`, 1, 1) }),
+    decision(`05:00`, `acme/oko#1`, { project: `oko`, reason: projectFull(`oko`, 1, 1) }),
     decision(`04:50`, `${SEED}#9`, { rank: 1 }),
   ], [run(`05:04`, `${SEED}#1`)])
   expect(lines[`${SEED}#1`]).toMatchObject({

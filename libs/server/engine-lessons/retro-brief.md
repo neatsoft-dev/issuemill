@@ -46,25 +46,25 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    password in it with `<REDACTED:KIND>`. Then rank the remaining waste by measured minutes and
    tokens, never by impression.
 3. Check each flow fix merged in the last 7 days in both repositories, the new engine's
-   spy4x/ringmaster and the old engine's spy4x/ringmaster-prototype (PRs that close a retro issue:
-   `gh pr list -R spy4x/ringmaster --state merged --search "retro"` and
-   `gh pr list -R spy4x/ringmaster-prototype --state merged --search "retro"`), and the open
-   measurement issues in both (`gh issue list -R spy4x/ringmaster --state open --search "retro"`
-   and the same with `-R spy4x/ringmaster-prototype`), against the numbers before and after it:
+   {{owner}}/ringmaster and the old engine's {{owner}}/ringmaster-prototype (PRs that close a retro issue:
+   `gh pr list -R {{owner}}/ringmaster --state merged --search "retro"` and
+   `gh pr list -R {{owner}}/ringmaster-prototype --state merged --search "retro"`), and the open
+   measurement issues in both (`gh issue list -R {{owner}}/ringmaster --state open --search "retro"`
+   and the same with `-R {{owner}}/ringmaster-prototype`), against the numbers before and after it:
    merged issues per $100 spent, reverts, red `main` periods, reviewer rounds per PR. The old
    repository is archived, so it is read only: an issue there whose target was met, or that still
-   matters, gets a comment on a matching issue in spy4x/ringmaster, or a new one there. A fix that
-   hurts quality is reverted even when it is cheaper: file a `p2-high` issue in spy4x/ringmaster to
+   matters, gets a comment on a matching issue in {{owner}}/ringmaster, or a new one there. A fix that
+   hurts quality is reverted even when it is cheaper: file a `p2-high` issue in {{owner}}/ringmaster to
    revert it. Splitting an issue into steps raises merged issues without more work done, so judge each
    fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`
    of `v_goal`), and say so in the decision when they disagree with merged issues per $100. Close a
    measurement issue whose target was met, with a one-line comment:
-   `gh issue close <n> -R spy4x/ringmaster --comment '<!-- agent --> <one line naming the evidence>'`. A lead
+   `gh issue close <n> -R {{owner}}/ringmaster --comment '<!-- agent --> <one line naming the evidence>'`. A lead
    run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
    that is a finish, not a stop; judge parking by runs parked with work left only.
 4. Besides the blind spots, file every lesson kind whose lessons cost at least 30 minutes in the
    last 7 days, summed over that kind's `minutes` in `lessons`, whatever the count. Each goes to
-   spy4x/ringmaster at `p1-tooling` (a flow fix removes an obstacle: the global rule
+   {{owner}}/ringmaster at `p1-tooling` (a flow fix removes an obstacle: the global rule
    "Self-improving tools") plus a type label, one issue per kind, in the "Issues and reports"
    shape, first line `<!-- agent -->`, with the measured cost in its evidence. Waste below that
    bar is not filed: name it in `summary`, so the digest shows it.
@@ -72,12 +72,12 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    write files, so every body goes on standard input. Scan it first,
    `gitleaks stdin --no-banner <<'EOF'` with the body and then `EOF`; when gitleaks finds
    something, redact it and scan again. Post only when it finds nothing, the same way:
-   `gh issue create -R spy4x/ringmaster --title "<t>" --body-file - <<'EOF'` (one
-   `--label <l>` per label) or `gh issue comment <n> -R spy4x/ringmaster --body-file - <<'EOF'`,
+   `gh issue create -R {{owner}}/ringmaster --title "<t>" --body-file - <<'EOF'` (one
+   `--label <l>` per label) or `gh issue comment <n> -R {{owner}}/ringmaster --body-file - <<'EOF'`,
    then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Never pass a body
    with newlines to `--body`: the run refuses that command.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
-   "<decision and the numbers behind it>"`. It lands the row in spy4x/ai-memory by pull request,
+   "<decision and the numbers behind it>"`. It lands the row in {{memory}} by pull request,
    from a temporary worktree of `origin/main`, whatever state its main checkout is in. When
    it exits non-zero and prints `not logged: <reason>`, the row did not land: finish the other
    steps, end with `status` `failed`, and quote the reason and the row's text in `summary`.

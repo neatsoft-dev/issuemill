@@ -215,11 +215,11 @@
       "description": "What a lead of the new engine calls agent-run: note <text>, link <owner/repo#n> --blocked-by <owner/repo#n>, push [--urgent] <title> <body>, lesson <args> (docs/engine-runs.md)"
     },
     "engine:experiment": {
-      "command": "deno run --no-prompt -E -R -W --allow-run=git,gh ./infra/scripts/engine-experiment.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -R -W --allow-run=git,gh ./infra/scripts/engine-experiment.ts",
       "description": "Lands one row in the background lead's experiment log in spy4x/ai-memory by pull request, from a temporary worktree of origin/main; exits 1 with not logged: <reason> (docs/engine-lessons.md)"
     },
     "engine:facts": {
-      "command": "deno run --no-prompt -E -R -W --allow-run ./infra/scripts/engine-facts.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -R -W --allow-run ./infra/scripts/engine-facts.ts",
       "description": "Runs a PR's Facts commands from the lead's local facts file in its worktree at its head and rewrites the Facts block of its body: <pr-number> <facts-file> [--worktree <dir>] (docs/engine-runs.md)"
     },
     "engine:review": {
@@ -251,7 +251,7 @@
       "description": "Rewrites apps/mpa/numbers.json, the website's counts of runs, merged PRs and their cost, from Postgres over a read-only connection (docs/website-numbers.md)"
     },
     "website:numbers-issue": {
-      "command": "deno run --no-prompt -E -W --allow-run=gh ./infra/scripts/website-numbers-issue.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -W --allow-run=gh ./infra/scripts/website-numbers-issue.ts",
       "description": "Opens this week's issue to refresh the website's numbers in spy4x/ringmaster, or updates the open one (docs/website-numbers.md)"
     },
     "db:reset": {

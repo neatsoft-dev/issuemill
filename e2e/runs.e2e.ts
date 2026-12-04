@@ -77,7 +77,7 @@ test.describe("Runs", () => {
       await signUpOperator(request, email)
       const failed = await addRun(request, {
         project: "a-project-with-a-long-name",
-        issue: `spy4x/a-project-with-a-long-name#${number()}`,
+        issue: `acme/a-project-with-a-long-name#${number()}`,
         title: `${word} failed run with a long title that wraps on a phone`,
         status: "failed",
         startedMinutesAgo: 90,

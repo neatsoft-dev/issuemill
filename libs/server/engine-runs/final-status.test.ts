@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { finalStatus } from "./final-status.ts"
 import { RunStatus } from "./run.ts"

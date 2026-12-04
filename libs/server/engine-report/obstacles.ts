@@ -1,5 +1,5 @@
 /**
- * The report's obstacles: the open `p1-tooling` issues of every `spy4x/*` repository, read with
+ * The report's obstacles: the open `p1-tooling` issues of every `<owner>/*` repository, read with
  * `gh search issues` through an injected {@link Exec} port and checked with arktype. Nothing here
  * writes to GitHub.
  *
@@ -8,6 +8,7 @@
 import { type } from "arktype"
 import { type Exec, GH_TIMEOUT_MS } from "@server/engine-queue/github.ts"
 import { ISSUE_REF } from "@server/engine-queue/refs.ts"
+import { install } from "@server/engine-settings/install.ts"
 import type { Obstacle } from "./digest.ts"
 
 /** The most issues one search lists, as in the old engine. */
@@ -35,7 +36,7 @@ export async function readObstacles(
       `search`,
       `issues`,
       `--owner`,
-      `spy4x`,
+      install().owner,
       `--label`,
       `p1-tooling`,
       `--state`,

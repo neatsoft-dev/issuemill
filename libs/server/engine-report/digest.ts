@@ -13,6 +13,7 @@ import {
   OUTCOME_WORDS,
   outcomesLine,
 } from "./outcomes.ts"
+import { install } from "@server/engine-settings/install.ts"
 
 /** Run statuses that count as a failed attempt, as in the old engine. */
 export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
@@ -113,7 +114,7 @@ export interface Digest {
   waiting: WaitingItem[]
   lessons: LessonKind[]
   slow: SlowStep[]
-  /** Open `p1-tooling` issues in every `spy4x/*` repository; `null` when gh could not list them. */
+  /** Open `p1-tooling` issues in every repository of the owner's; `null` when gh could not list them. */
   obstacles: Obstacle[] | null
   todayMicros: number
   /** The sum of the group limits in dollars (`readLimitsSum`). */
@@ -170,15 +171,13 @@ export interface MemoryState {
  */
 export function memoryLine(memory: MemoryState | null | undefined): string | null {
   if (memory === undefined) return null
-  if (memory === null) return `the memory checkout ~/sync/code/ai-memory could not be read`
+  if (memory === null) return `the memory checkout could not be read`
   const { dirty, behind } = memory
   const parts = [
     dirty > 0 ? `has ${dirty} uncommitted ${dirty === 1 ? `change` : `changes`}` : null,
     behind > 0 ? `is ${behind} ${behind === 1 ? `commit` : `commits`} behind origin/main` : null,
   ].filter(Boolean)
-  return parts.length > 0
-    ? `the memory checkout ~/sync/code/ai-memory ${parts.join(` and `)}`
-    : null
+  return parts.length > 0 ? `the memory checkout ${parts.join(` and `)}` : null
 }
 
 /** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
@@ -247,7 +246,7 @@ function byRepo(done: DoneItem[]): [string, DoneItem[]][] {
  * cut to {@link NOTE_MAX} characters. It stays indented, so it can never start a report line.
  */
 export function firstSentence(text: string | null): string {
-  const line = (text ?? ``).replace(/https?:\/\/\S+/g, ``).replace(/\bspy4x\//g, ``)
+  const line = (text ?? ``).replace(/https?:\/\/\S+/g, ``).replaceAll(`${install().owner}/`, ``)
     .replace(/\s+/g, ` `).trim()
   const first = line.split(/(?<=[.!?])\s/)[0]
   return first.length > NOTE_MAX ? `${first.slice(0, NOTE_MAX - 1)}…` : first
@@ -285,7 +284,7 @@ function outcomes(d: Digest): string[] {
 function achievements(d: Digest): string[] {
   const out = [`Achievements`]
   for (const [repo, items] of byRepo(d.done)) {
-    out.push(``, `${repo.replace(/^spy4x\//, ``)}:`)
+    out.push(``, `${repo.slice(repo.indexOf(`/`) + 1)}:`)
     for (const item of items) {
       out.push(`#${item.issue.split(`#`)[1]} ${item.title}`)
       const note = firstSentence(item.summary)

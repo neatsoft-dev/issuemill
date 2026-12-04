@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { EndedRun } from "./holds.ts"
 import { USAGE_MAX_AGE_MS } from "./mirror.ts"
@@ -47,29 +48,29 @@ const ended = (summary: string): EndedRun => ({
   endedAt: NOW,
   result: { summary },
 })
-const LIVE = new Set([`pursekin`])
+const LIVE = new Set([`shop`])
 
 Deno.test(`a live project's issue reads only its own ended runs; another project keeps the mirror's`, () => {
   const mirrored = inputs({
     endedRuns: new Map([
-      [`spy4x/pursekin#1`, [ended(`old`)]],
-      [`spy4x/pursekin#2`, [ended(`old`)]],
+      [`acme/shop#1`, [ended(`old`)]],
+      [`acme/shop#2`, [ended(`old`)]],
       [`spy4x/seed#1`, [ended(`old`)]],
     ]),
   })
-  const own = { idleHolds: new Map(), endedRuns: new Map([[`spy4x/pursekin#1`, [ended(`own`)]]]) }
+  const own = { idleHolds: new Map(), endedRuns: new Map([[`acme/shop#1`, [ended(`own`)]]]) }
   const runs = withOwnRuns(mirrored, LIVE, { ...own, finishing: 0 }).endedRuns
   expect([...runs]).toEqual([
     [`spy4x/seed#1`, [ended(`old`)]],
-    [`spy4x/pursekin#1`, [ended(`own`)]],
+    [`acme/shop#1`, [ended(`own`)]],
   ])
 })
 
 Deno.test(`a live project's idle hold is its own; another project keeps the mirror's`, () => {
-  const mirrored = inputs({ idleHolds: new Map([[`pursekin`, `old`], [`seed`, `old`]]) })
-  const own = new Map([[`pursekin`, `own`], [`oko`, `own`]])
+  const mirrored = inputs({ idleHolds: new Map([[`shop`, `old`], [`seed`, `old`]]) })
+  const own = new Map([[`shop`, `own`], [`oko`, `own`]])
   const holds = withOwnRuns(mirrored, LIVE, { idleHolds: own, endedRuns: new Map(), finishing: 0 })
-  expect([...holds.idleHolds]).toEqual([[`seed`, `old`], [`pursekin`, `own`]])
+  expect([...holds.idleHolds]).toEqual([[`seed`, `old`], [`shop`, `own`]])
 })
 
 Deno.test(`the own finishing runs add to the old engine's`, () => {

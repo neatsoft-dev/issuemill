@@ -19,8 +19,8 @@ import {
 } from "./priorities-draft.ts"
 
 const OPENED: Priorities = {
-  order: [`ringmaster-next`, `seed`, `pursekin`],
-  weights: { "ringmaster-next": 3, seed: 1, pursekin: 0 },
+  order: [`ringmaster-next`, `seed`, `shop`],
+  weights: { "ringmaster-next": 3, seed: 1, shop: 0 },
   focus: [`ringmaster-next`],
   mode: `share`,
   waitHours: 0,
@@ -28,8 +28,8 @@ const OPENED: Priorities = {
 
 /** The priorities a 409 names: `OPENED` with every weight, the mode and the wait changed elsewhere. */
 const CURRENT: Priorities = {
-  order: [`ringmaster-next`, `seed`, `pursekin`],
-  weights: { "ringmaster-next": 5, seed: 7, pursekin: 2 },
+  order: [`ringmaster-next`, `seed`, `shop`],
+  weights: { "ringmaster-next": 5, seed: 7, shop: 2 },
   focus: [`ringmaster-next`],
   mode: `strict`,
   waitHours: 12,
@@ -53,9 +53,9 @@ describe(`The Priorities draft`, () => {
 
   it(`counts moving row 3 up one place as one change, and marks both rows that moved`, () => {
     const draft = moveDraft(draftOf(OPENED), 2, 1)
-    expect(draft.order).toEqual([`ringmaster-next`, `pursekin`, `seed`])
+    expect(draft.order).toEqual([`ringmaster-next`, `shop`, `seed`])
     expect(unsavedChanges(OPENED, draft)).toBe(1)
-    expect(savedPosition(OPENED, draft, `pursekin`)).toBe(3)
+    expect(savedPosition(OPENED, draft, `shop`)).toBe(3)
     expect(savedPosition(OPENED, draft, `seed`)).toBe(2)
     expect(savedPosition(OPENED, draft, `ringmaster-next`)).toBeNull()
   })
@@ -67,17 +67,17 @@ describe(`The Priorities draft`, () => {
   })
 
   it(`counts each flipped switch once, and a switch flipped back as none`, () => {
-    const flipped = focusDraft(draftOf(OPENED), `pursekin`, true)
-    expect(flipped.focus).toEqual([`ringmaster-next`, `pursekin`])
+    const flipped = focusDraft(draftOf(OPENED), `shop`, true)
+    expect(flipped.focus).toEqual([`ringmaster-next`, `shop`])
     expect(unsavedChanges(OPENED, flipped)).toBe(1)
-    expect(unsavedChanges(OPENED, focusDraft(flipped, `pursekin`, false))).toBe(0)
+    expect(unsavedChanges(OPENED, focusDraft(flipped, `shop`, false))).toBe(0)
   })
 
   it(`counts a weight changed from 1 to 3 as one change, marks it "weight was 1", and sends 3`, () => {
     const draft = weightDraft(draftOf(OPENED), `seed`, 3)
     expect(unsavedChanges(OPENED, draft)).toBe(1)
     expect(savedWeight(OPENED, draft, `seed`)).toBe(1)
-    expect(savedWeight(OPENED, draft, `pursekin`)).toBeNull()
+    expect(savedWeight(OPENED, draft, `shop`)).toBeNull()
     expect(draftValue(draft).weights.seed).toBe(3)
   })
 
@@ -101,10 +101,10 @@ describe(`The Priorities draft`, () => {
 
   it(`sends the whole draft: its order, focus, weights, mode and wait`, () => {
     const moved = focusDraft(moveDraft(draftOf(OPENED), 0, 2), `seed`, true)
-    const draft = { ...weightDraft(moved, `pursekin`, 4), mode: `strict`, waitHours: 6 } as const
+    const draft = { ...weightDraft(moved, `shop`, 4), mode: `strict`, waitHours: 6 } as const
     expect(draftValue(draft)).toEqual({
-      order: [`seed`, `pursekin`, `ringmaster-next`],
-      weights: { seed: 1, pursekin: 4, "ringmaster-next": 3 },
+      order: [`seed`, `shop`, `ringmaster-next`],
+      weights: { seed: 1, shop: 4, "ringmaster-next": 3 },
       focus: [`seed`, `ringmaster-next`],
       mode: `strict`,
       waitHours: 6,
@@ -113,22 +113,22 @@ describe(`The Priorities draft`, () => {
 
   it(`sends the default weight for a project the draft has none for`, () => {
     const draft: PrioritiesDraft = { ...draftOf(OPENED), weights: { seed: 2 } }
-    expect(draftValue(draft).weights).toEqual({ "ringmaster-next": 1, seed: 2, pursekin: 1 })
+    expect(draftValue(draft).weights).toEqual({ "ringmaster-next": 1, seed: 2, shop: 1 })
   })
 })
 
 describe(`A Priorities draft carried onto a 409's priorities`, () => {
   it(`keeps its order for known projects, drops a removed one, and appends a new one with its focus`, () => {
-    const draft = moveDraft(draftOf(OPENED), 2, 0) // pursekin, ringmaster-next, seed
+    const draft = moveDraft(draftOf(OPENED), 2, 0) // shop, ringmaster-next, seed
     const current: Priorities = {
-      order: [`zond`, `ringmaster-next`, `pursekin`, `oko`],
-      weights: { zond: 1, "ringmaster-next": 1, pursekin: 1, oko: 1 },
-      focus: [`zond`, `pursekin`],
+      order: [`zond`, `ringmaster-next`, `shop`, `oko`],
+      weights: { zond: 1, "ringmaster-next": 1, shop: 1, oko: 1 },
+      focus: [`zond`, `shop`],
       mode: `share`,
       waitHours: 6,
     }
     const carried = rebaseDraft(draft, OPENED, current)
-    expect(carried.order).toEqual([`pursekin`, `ringmaster-next`, `zond`, `oko`])
+    expect(carried.order).toEqual([`shop`, `ringmaster-next`, `zond`, `oko`])
     expect(carried.focus).toEqual([`ringmaster-next`, `zond`])
   })
 
@@ -168,7 +168,7 @@ describe(`A Priorities draft carried onto a 409's priorities`, () => {
   })
 
   it(`drops a project the new priorities no longer list, with its weight`, () => {
-    const draft = weightDraft(draftOf(OPENED), `pursekin`, 8)
+    const draft = weightDraft(draftOf(OPENED), `shop`, 8)
     const current = {
       ...CURRENT,
       order: [`ringmaster-next`, `seed`],
@@ -176,7 +176,7 @@ describe(`A Priorities draft carried onto a 409's priorities`, () => {
     }
     const carried = rebaseDraft(draft, OPENED, current)
     expect(carried.order).toEqual([`ringmaster-next`, `seed`])
-    expect(`pursekin` in carried.weights).toBe(false)
+    expect(`shop` in carried.weights).toBe(false)
     expect(draftValue(carried).weights).toEqual({ "ringmaster-next": 5, seed: 7 })
   })
 })

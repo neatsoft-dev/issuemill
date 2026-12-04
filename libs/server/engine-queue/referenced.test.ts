@@ -1,12 +1,13 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { mergedReferenceNote, REFERENCES_NAMED } from "./referenced.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
-const ISSUE = `spy4x/financy#410`
+const ISSUE = `acme/ledger#410`
 
 /** A cross-reference event's source: a pull request of `repo`, merged or not. */
-const pull = (number: number, merged: boolean, repo = `spy4x/financy`) => ({
+const pull = (number: number, merged: boolean, repo = `acme/ledger`) => ({
   merged,
   number,
   repository: { nameWithOwner: repo },
@@ -21,7 +22,7 @@ Deno.test(`an issue a merged PR references gets a note naming that PR`, async ()
   const { fake, github } = setup()
   fake.references.set(ISSUE, [pull(411, true), {}, pull(12, true, `spy4x/ts-libs`)])
   expect(await mergedReferenceNote(github, ISSUE)).toEqual({
-    note: `a merged PR references it: spy4x/financy#411, spy4x/ts-libs#12`,
+    note: `a merged PR references it: acme/ledger#411, spy4x/ts-libs#12`,
     line: null,
   })
   const query = fake.calls[0].find((arg) => arg.startsWith(`query=`))
@@ -43,7 +44,7 @@ Deno.test(`a PR referenced twice is named once, and a long list is cut`, async (
   const { note } = await mergedReferenceNote(github, ISSUE)
   expect(note).toBe(
     `a merged PR references it: ${
-      [1, 2, 3, 4, 5].map((n) => `spy4x/financy#${n}`).join(`, `)
+      [1, 2, 3, 4, 5].map((n) => `acme/ledger#${n}`).join(`, `)
     } and 2 more`,
   )
 })

@@ -6,6 +6,7 @@
  * the task fails with "invalid empty port".
  */
 
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 

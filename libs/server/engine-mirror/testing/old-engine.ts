@@ -100,7 +100,7 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     effort: `medium`,
     cwd: `/srv/code`,
     parent: null,
-    issue: `spy4x/ringmaster#49`,
+    issue: `acme/ringmaster#49`,
     deadline_sec: 10800,
     budget_usd: 19.99,
     max_turns: 0,
@@ -121,19 +121,19 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     { run_id: RUN_ID, at: `2026-11-11T20:55:57.137Z`, kind: `tool`, detail: `Bash: status` },
   ],
   queue: [{
-    issue: `spy4x/ringmaster#62`,
+    issue: `acme/ringmaster#62`,
     title: `Rebuild 15`,
     source: `milestone:Issuemill on Seed`,
     rank: 19,
     status: `waiting`,
-    reason: `blocked by spy4x/ringmaster#61`,
+    reason: `blocked by acme/ringmaster#61`,
     attempts: 0,
     lease_until: null,
     run_id: RUN_ID,
     planned_at: `2026-11-11T20:50:47.819Z`,
     updated_at: `2026-11-11T20:53:48.459Z`,
     handoff: null,
-    waits_on: `["spy4x/ringmaster#61"]`,
+    waits_on: `["acme/ringmaster#61"]`,
     exclusive: 1,
     merges: null,
     watches:
@@ -183,7 +183,7 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     title: `A question`,
     url: `https://github.com/spy4x/seed/issues/1`,
     reason: `An agent asked you a question.`,
-    author: `spy4x`,
+    author: `acme`,
     since: `2026-11-10T19:29:27Z`,
   }],
   waiting_checks: [{ repo: `spy4x/seed`, checked_at: `2026-11-11T20:45:54.012Z`, error: null }],
@@ -484,14 +484,14 @@ export const VIEW_ROWS: Record<string, SqliteRow[]> = {
   queue: [
     {
       ...SAMPLE_ROWS.queue[0],
-      issue: `spy4x/ringmaster#49`,
+      issue: `acme/ringmaster#49`,
       status: `done`,
       waits_on: null,
       updated_at: `2026-11-11T10:00:00.000Z`,
     },
     {
       ...SAMPLE_ROWS.queue[0],
-      issue: `spy4x/ringmaster#50`,
+      issue: `acme/ringmaster#50`,
       status: `done`,
       waits_on: null,
       updated_at: `2026-11-11T21:40:00.000Z`,
@@ -500,20 +500,20 @@ export const VIEW_ROWS: Record<string, SqliteRow[]> = {
   issue_links: [
     {
       ...SAMPLE_ROWS.issue_links[0],
-      from_issue: `spy4x/ringmaster#49`,
-      to_issue: `spy4x/ringmaster#50`,
+      from_issue: `acme/ringmaster#49`,
+      to_issue: `acme/ringmaster#50`,
       kind: `blocked_by`,
     },
     {
       ...SAMPLE_ROWS.issue_links[0],
-      from_issue: `spy4x/ringmaster#50`,
-      to_issue: `spy4x/ringmaster#21`,
+      from_issue: `acme/ringmaster#50`,
+      to_issue: `acme/ringmaster#21`,
       kind: `step_of`,
     },
   ],
 }
 
-/** A day of {@link OUTCOME_ROWS} holding every outcome, in the homelab's zone. */
+/** A day of {@link OUTCOME_ROWS} holding every outcome, in the servers' zone. */
 export const OUTCOMES_DAY = `2026-10-01`
 /** A day of {@link OUTCOME_ROWS} holding one lead run and nothing else. */
 export const LEAD_ONLY_DAY = `2026-10-03`

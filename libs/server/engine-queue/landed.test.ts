@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import type postgres from "postgres"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
@@ -19,9 +20,9 @@ import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { item, running } from "./testing/inputs.ts"
 
 const NOW = new Date(`2026-11-20T10:00:00Z`)
-const ISSUE = `spy4x/ringmaster-next#261`
-const PR_1 = `spy4x/ringmaster-next#293`
-const PR_2 = `spy4x/ringmaster-next#294`
+const ISSUE = `acme/ringmaster-next#261`
+const PR_1 = `acme/ringmaster-next#293`
+const PR_2 = `acme/ringmaster-next#294`
 const HEAD = `a`.repeat(40)
 const LIVE = new Set([`ringmaster-next`])
 
@@ -148,7 +149,7 @@ Deno.test(`stored merges that are no list of PRs keep the item merging with one 
 })
 
 Deno.test(`a PR closed unmerged queues the item first with that reason and every PR's state`, async () => {
-  const pr3 = `spy4x/ringmaster-next#295`
+  const pr3 = `acme/ringmaster-next#295`
   const merges = [
     { pr: PR_1, head: HEAD, after: `deploy` },
     { pr: PR_2, head: HEAD },
@@ -340,7 +341,7 @@ Deno.test(`a recipe that cannot be read keeps the item merging with one line`, a
 })
 
 Deno.test(`releases of two repositories record two rows, reading each recipe once`, async () => {
-  const oko = `spy4x/oko`
+  const oko = `acme/oko`
   const merges: RunMerge[] = [
     { pr: TS_LIBS_PR, head: HEAD, release: `minor` },
     { pr: `${TS_LIBS}#8`, head: HEAD, release: `patch` },
@@ -512,7 +513,7 @@ Deno.test(`an item whose releases are all done, one with after steps, goes to a 
     tag: `v2.0.0`,
   })
   const { row, lines, fake } = await settle({
-    releases: [cut({ after: `bump the pins of pursekin` }), other],
+    releases: [cut({ after: `bump the pins of shop` }), other],
   })
   expect(row.status).toBe(QueueStatus.Queued)
   expect(row.reason).toBe(AFTER_MERGE)
@@ -521,7 +522,7 @@ Deno.test(`an item whose releases are all done, one with after steps, goes to a 
   expect(row.handoff).toContain(
     `## Release done\n\n- The tick released spy4x/preact-components 1.4.3 in code ` +
       `(https://github.com/spy4x/preact-components/pull/7, tag v1.4.3); now: bump the pins of ` +
-      `pursekin\n\n- The tick released spy4x/ts-libs 2.0.0 in code ` +
+      `shop\n\n- The tick released spy4x/ts-libs 2.0.0 in code ` +
       `(https://github.com/spy4x/ts-libs/pull/3, tag v2.0.0); nothing after it`,
   )
   expect(lines).toEqual([`landed: ${ISSUE}: ${AFTER_MERGE}`])
@@ -569,11 +570,11 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
     pr: `spy4x/ts-libs#3`,
     tag: null,
     stage: `failed`,
-    after: `bump the pins of pursekin`,
+    after: `bump the pins of shop`,
     error: `the checks step stopped: the check deno task check failed: lint`,
   })
   const early = cut({
-    repo: `spy4x/oko`,
+    repo: `acme/oko`,
     version: null,
     pr: null,
     tag: null,
@@ -595,8 +596,8 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
       `- spy4x/ts-libs (failed): the checks step stopped: the check deno task check failed: ` +
       `lint. State: version 2.0.0, branch release/v2.0.0, bump PR ` +
       `https://github.com/spy4x/ts-libs/pull/3, tag not made, after it: bump the pins of ` +
-      `pursekin.\n\n` +
-      `- spy4x/oko (resolved): the queued step stopped: the saved version is no x.y.z. State: ` +
+      `shop.\n\n` +
+      `- acme/oko (resolved): the queued step stopped: the saved version is no x.y.z. State: ` +
       `version not chosen, branch none, bump PR none, tag not made, after it: nothing.`,
   )
   expect(lines).toEqual([`landed: ${ISSUE}: ${RELEASE_STOPPED}`])
@@ -645,5 +646,5 @@ Deno.test(`an unreadable issue state keeps the item on its releases with one lin
   const { row, lines, updates } = await settle({ releases: [cut()], failing: true })
   expect([row.reason, updates]).toEqual([RELEASE_RECORDED, []])
   expect(lines).toHaveLength(1)
-  expect(lines[0]).toMatch(/^landed: spy4x\/ringmaster-next#261 stays releasing: /)
+  expect(lines[0]).toMatch(/^landed: acme\/ringmaster-next#261 stays releasing: /)
 })

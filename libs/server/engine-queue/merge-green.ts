@@ -14,7 +14,7 @@
  */
 import type { FollowUpCause } from "@domain/engine"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
-import { OWNER } from "@server/engine-waiting/classify.ts"
+import { install } from "@server/engine-settings/install.ts"
 import { type CiPipelines, judgeRed, quote, RedKind } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
@@ -320,7 +320,7 @@ export function deciding(commits: readonly MainCommit[]): number | null {
  * run in the order of the table in docs/engine-queue.md, and the first that applies decides. Pure.
  */
 export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Verdict {
-  if (view.author?.login !== OWNER) return hold(`its author is not ${OWNER}`)
+  if (view.author?.login !== install().owner) return hold(`its author is not ${install().owner}`)
   if (view.state !== `OPEN`) return hold(`it is ${view.state}`)
   if (view.headRefOid !== pr.head) return hold(`its head moved after the gate`)
   if (gatePassedHead(view.comments ?? []) !== view.headRefOid) {
@@ -505,7 +505,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
 async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
   const marker = `<!-- gate-passed ${pr.head} -->`
   const gate = (view.comments ?? []).findLast((comment) =>
-    comment.author?.login === OWNER && comment.body.slice(0, TEXT_MAX).includes(marker)
+    comment.author?.login === install().owner && comment.body.slice(0, TEXT_MAX).includes(marker)
   )
   const waited = deps.now().getTime() - Date.parse(gate?.createdAt ?? ``)
   // No gate time reads as NaN, which never reaches the wait.
@@ -790,7 +790,7 @@ async function issuesHold(
   if (typeof pulls === `string`) return `the open PRs of ${repo} could not be read: ${pulls}`
   for (const other of pulls) {
     const ref = `${repo}#${other.number}`
-    if (ref === pr || other.author?.login !== OWNER) continue
+    if (ref === pr || other.author?.login !== install().owner) continue
     const same = prIssues(ref, other.closingIssuesReferences, null).find((i) => issues.includes(i))
     if (same) return `${ref} is open for the same issue ${same}`
   }

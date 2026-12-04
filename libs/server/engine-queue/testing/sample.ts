@@ -5,7 +5,7 @@
  */
 import type { Issue } from "../github.ts"
 
-/** An open issue by `spy4x` numbered `number`, made on day `number` of November 2026. */
+/** An open issue by `acme` numbered `number`, made on day `number` of November 2026. */
 export function issue(number: number, labels: string[] = [], milestone?: string): Issue {
   const at = `2026-11-${String(number % 28 + 1).padStart(2, `0`)}T00:00:${
     String(Math.floor(number / 28) % 60).padStart(2, `0`)
@@ -14,7 +14,7 @@ export function issue(number: number, labels: string[] = [], milestone?: string)
     number,
     title: `Issue ${number}`,
     labels: labels.map((name) => ({ name })),
-    author: { login: `spy4x` },
+    author: { login: `acme` },
     milestone: milestone ? { title: milestone } : null,
     createdAt: at,
     updatedAt: at,

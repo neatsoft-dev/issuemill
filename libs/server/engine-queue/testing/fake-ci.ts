@@ -109,14 +109,14 @@ export function fakeRedHeads(
 }
 
 /**
- * The lead room of a pass at `ROOM_NOW` that stops and holds nothing, with spy4x/rostok in focus,
+ * The lead room of a pass at `ROOM_NOW` that stops and holds nothing, with acme/rostok in focus,
  * a lead limit of `limit` there and no running run; `over` changes any part.
  */
 export function roomOf(limit = 9, over: Partial<RoomState> = {}): LeadRoom {
   return leadRoom({
     stop: null,
     headroom: null,
-    focus: new Set([`spy4x/rostok`]),
+    focus: new Set([`acme/rostok`]),
     items: [],
     inputs: inputs({ limits: new Map([[`rostok`, limit]]) }),
     started: [],

@@ -23,7 +23,7 @@ const ask = (n: number, over: Partial<WaitingRow> = {}): WaitingRow => ({
   kind: `decision`,
   title: `Question ${n}?`,
   url: null,
-  issue: `spy4x/ringmaster#${190 + n}`,
+  issue: `acme/ringmaster#${190 + n}`,
   runId: null,
   reason: ``,
   options: [

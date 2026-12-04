@@ -29,7 +29,7 @@ const filled = (text: string | null | undefined) => text?.trim() ? text : null
 /**
  * The asks `run`'s answer holds: a `blocked` run's valid `decision`, a non-blank `needs_owner`
  * unless a decision was found, and a non-blank `injection`. Each names the run's issue, null for a
- * run without one. The project is the issue's repository, since a lead starts in `~/sync/code`, and
+ * run without one. The project is the issue's repository, since a lead starts in `<code root>`, and
  * the run's folder only for a run without an issue. Every ask is sourced `run:<run id>`: answering
  * a decision queues the item blocked on that run again (`engine-queue/answered.ts`). A question
  * longer than an ask holds is cut, never dropped.

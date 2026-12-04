@@ -35,7 +35,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `<owner>/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -204,7 +204,7 @@ The rest runs in one transaction; another tick running at the same time makes th
    continuations already stays parked with a `skipped` row. A full ceiling ends the pass with a
    `stopped` row. A run the old engine would refuse (a
    model it does not know, another writing run in its folder, another run on its issue, an issue
-   not by `spy4x`) or whose project has no lead slot is `skipped`; else `would_continue`, which
+   not by `ENGINE_OWNER`) or whose project has no lead slot is `skipped`; else `would_continue`, which
    takes a slot. On a live project the issue's state is read first, and a run that may go gets
    `continue` instead ("Parked runs on a live project" below). A continuation is never exclusive
    and never an unblock item. A ceiling that the
@@ -304,7 +304,7 @@ The rest runs in one transaction; another tick running at the same time makes th
      watch in the answer, and no tag or release named in its summary or handoff. `n` such parks in
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
-     journal shows the homelab's local time;
+     journal shows the host's local time;
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
      project has milestone work queued, claimed now (in this queue, the old queue's `claimed`
      status, or a running run) or waiting on another issue or a JSR version (not on the owner, a
@@ -341,9 +341,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    - `skipped`, for new work on a live project (no handoff, no merge to finish): an agent removed
      `manual` or `needs-decision` and the owner has not commented since (reason ``an agent removed
      `manual` on <time>; held until the owner comments``, `owner-held.ts`). The owner and agents
-     share the account `spy4x`, so the newest removal of either label counts as an agent's when a
-     `spy4x` comment starting `<!-- agent -->` came within 10 minutes of it; the owner's click
-     leaves no such comment and frees the issue at once. A later `spy4x` comment without the
+     share the account `ENGINE_OWNER`, so the newest removal of either label counts as an agent's when a
+     `ENGINE_OWNER` comment starting `<!-- agent -->` came within 10 minutes of it; the owner's click
+     leaves no such comment and frees the issue at once. A later `ENGINE_OWNER` comment without the
      marker frees it too, and so does the owner's answer from the panel, which the engine posts
      behind `<!-- agent -->` with `<!-- owner-answer <id> -->` before it removes
      `needs-decision`: it counts as his comment when it comes after the removal or within 10
@@ -409,11 +409,11 @@ brief carries both.
 Before a JSR wake queues its item again, the pass bumps the app's pins on the issue's open pull
 request (`pin-bump.ts`, `bumpWakes` in `wakes.ts`), as the old tick does
 ([spy4x/ringmaster-prototype#425](https://github.com/spy4x/ringmaster-prototype/issues/425)). It reads the one open
-pull request by `spy4x`, from the repository itself, that closes the issue, and takes its head
+pull request by `ENGINE_OWNER`, from the repository itself, that closes the issue, and takes its head
 branch from that data; `main`, `master`, or a name with a character outside a short safe set or
 one `git` would read as an option or a range, stops the bump before any git command, and the name
 never enters the reason, not even in `git`'s own error output. In a detached worktree of the main checkout
-`~/sync/code/<repo>`, in a fresh folder under `~/.local/state/ringmaster-next/pins` that it always
+`/srv/code/<repo>`, in a fresh folder under `~/.local/state/ringmaster-next/pins` that it always
 removes, it moves every exact pin of the awaited package below that version in each tracked
 `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
 stays as written, a package pinned above the awaited version anywhere is left out, and no pin is
@@ -460,7 +460,7 @@ and [merge on green](#merge-on-green), and its releases from [merges that landed
 
 ## When a pass runs
 
-The dispatcher, `deno task engine:dispatch`, runs passes on the homelab, the way the old
+The dispatcher, `deno task engine:dispatch`, runs passes on the host, the way the old
 dashboard's dispatcher runs the old tick
 ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Every 15 seconds it
 reads the running lead and planning runs of both engines (the mirror's `engine_runs` and this
@@ -554,7 +554,7 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   than 45 minutes, or one that cannot be read, refuses every start the same way; a missing, older
   or invalid one allows them, and an invalid one is logged.
 - **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
-  `~/sync/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
+  `/srv/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
   its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
   ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
 - **Its cause** goes to `runs.cause` when it is a follow-up run, for the
@@ -613,7 +613,7 @@ repository's default branch, and the first row that applies decides:
 | Fresh read                                                                     | Result                                       |
 | ------------------------------------------------------------------------------ | -------------------------------------------- |
 | The PR cannot be read                                                          | Failure line, the next PR goes on            |
-| Its author is not `spy4x`, or it is not `OPEN`                                 | Held                                         |
+| Its author is not `ENGINE_OWNER`, or it is not `OPEN`                                 | Held                                         |
 | Its head differs from the head the sweep found                                 | Held                                         |
 | The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
 | It is a draft                                                                  | Held                                         |
@@ -627,7 +627,7 @@ repository's default branch, and the first row that applies decides:
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
-| Another open PR by `spy4x` closes one of its issues                            | Held, naming that PR                         |
+| Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
@@ -653,7 +653,7 @@ merges here.
 Right after a merge, the close-out (`close-out.ts`) takes each of the PR's issues: it removes
 `in-progress` when the issue has it, and posts one `<!-- agent -->` comment naming the merged PR,
 unless a comment already starts with those two lines, so a second pass posts nothing. Then, in the
-main checkout `~/sync/code/<repository>`, it removes the worktree that has the PR's branch checked
+main checkout `/srv/code/<repository>`, it removes the worktree that has the PR's branch checked
 out, but only when it is not the main checkout, `git status --porcelain` is empty and its HEAD is
 the merged head; then it deletes the local branch when its tip is the merged head, and runs
 `git worktree prune`. Anything else is kept, with a line saying why, and a failed call is a line
@@ -669,7 +669,7 @@ entries name the PR; a PR no item names closes nothing. That issue is closed as 
 
 - the PR is in the issue's own repository: a library PR only prepares the work;
 - the issue is open;
-- an issue by `spy4x` in that repository, open or closed, has a `Step of` line naming it, outside
+- an issue by `ENGINE_OWNER` in that repository, open or closed, has a `Step of` line naming it, outside
   fenced code (GitHub's search for the reference in bodies only filters);
 - the merged PR's body names it on a line, such as `Narrows #5 to its first step.`;
 - no line of the PR's body that names it says `Ref`, `Refs`, `Part of`, `Partly`, `Partially` or a
@@ -810,10 +810,10 @@ The close-out above cleans only after the engine's own merge. A PR that a lead m
 closed, and a run that parks or is abandoned, leave their worktree behind, so once a day, before a
 pass, the dispatcher sweeps them (`sweepWorktrees` in `close-out.ts`); a restart sweeps again at
 once, which changes nothing. It covers every registered project's repository and the tooling ones.
-In each main checkout `~/sync/code/<repository>` it takes every linked worktree and removes it only
+In each main checkout `/srv/code/<repository>` it takes every linked worktree and removes it only
 when all of these hold:
 
-- it lies under `~/sync/code/worktrees/<repository>/`, where engine runs make worktrees;
+- it lies under `/srv/code/worktrees/<repository>/`, where engine runs make worktrees;
 - no running run names it, by its working folder or its own tool calls; when any running run's
   log cannot be read, or the runs cannot be read at all, nothing is removed that day;
 - its branch has a PR from this repository (a fork's PR of the same branch name counts for nothing)
@@ -942,7 +942,7 @@ run on the merged commit.
 | `MERGED` at the saved head with a merge commit        | Adopts it: a crash after the merge. `merge_commit` saved, `stage = 'checks'`, no merge |
 | `MERGED` with no merge commit yet                     | One line, a wait                                                                  |
 | `CLOSED`, or its head is not the saved `head`         | Fails                                                                             |
-| By someone other than `spy4x`, a draft, or `[WIP]`    | Fails                                                                             |
+| By someone other than `ENGINE_OWNER`, a draft, or `[WIP]`    | Fails                                                                             |
 | Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait                                    |
 | Every check finished and one failed                   | Fails, naming the red checks                                                      |
 | Checks running, none, or a required one not green     | `… waits: <why>`, a wait                                                          |
@@ -954,7 +954,7 @@ run on the merged commit.
 | The checks started 3 times and did not finish, no tag at `merge_commit` | Fails: `the checks did not finish 3 times`, no check run            |
 | At `merge_commit`                                     | Adopts it: a crash after the push. No check, no push                              |
 | At another commit                                     | Fails                                                                             |
-| Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main (else it fails): `error` set to `the checks step stopped: started at <ISO time> and did not finish` and `attempts + 1`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) leaves a trace and counts one attempt, then each recipe check with `{version}` and `{privateNames}` (`~/sync/code/ai-memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
+| Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main (else it fails): `error` set to `the checks step stopped: started at <ISO time> and did not finish` and `attempts + 1`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) leaves a trace and counts one attempt, then each recipe check with `{version}` and `{privateNames}` (`/srv/code/memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
 | Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared, `attempts = 0`        |
 
 A check that fails or runs out of time and a malformed saved commit, version or tag fail the
@@ -1175,7 +1175,7 @@ A `failed`, `timeout`, `budget`, `turns` or `limited` run whose answer holds no 
 has its unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not
 build it again. Settling first extends the claim's lease to at least the unit's stop limit
 (`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes
-run. A worktree counts when it is linked to `~/sync/code/<repo name>`, is on a branch other than
+run. A worktree counts when it is linked to `/srv/code/<repo name>`, is on a branch other than
 `main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
 message) name it. A worktree another running run's working folder or tool calls name is left
 alone; while such a run's log cannot be read, only this run's own working folder is pushed. A
@@ -1187,7 +1187,7 @@ note event on the run. A rescue that fails settles the item without the section.
 
 A parked run also stores its `waits_on`, its valid `merge` entries and its valid `watch` entries,
 and a waiting run its `waits_on`. Before a waiting run's item is updated, each issue in its `waits_on` that lies in a
-`spy4x/` repository, other than the item's own, is linked on GitHub as blocking the item (no POST
+`<owner>/` repository, other than the item's own, is linked on GitHub as blocking the item (no POST
 when GitHub already lists it) and recorded in `issue_links`, as `engine:agent-run link` does
 ([engine-runs.md](engine-runs.md#inside-a-run)). A JSR version and another owner's issue are
 stored but never linked. A link that fails is a note on the run, `could not link <ref> as blocking:
@@ -1267,7 +1267,7 @@ pull request.
 
 Right after the answers are posted, each live answer whose ask (in `asks`, else `engine_asks`) has
 no issue, is not `outside` and carries a note that is not blank is filed once as an issue in
-`spy4x/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner typed on Now is
+`<owner>/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner typed on Now is
 not lost. The title is the question's first line without Markdown marks, at most 80 characters
 (`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`, the date of
 the answer, the picked option and the note quoted, the question, the context when there is one, and
@@ -1337,7 +1337,7 @@ next one reads the undone answer.
 Two leads work on one repository at once, so a PR whose gate passed often conflicts once the other
 lead's PR merges. Merge on green then merges the base branch into it in code (`merge-main.ts`,
 ported from the old engine's `mergeBase`), with a merge commit, never a rebase or a force push. It
-works in a detached worktree of the main checkout `~/sync/code/<repo>` at the gate's head, in a
+works in a detached worktree of the main checkout `/srv/code/<repo>` at the gate's head, in a
 temporary folder under `~/.local/state/ringmaster-next/pins` that is removed on every path, shared
 with the pin bump (`scratch-tree.ts`).
 
@@ -1477,15 +1477,15 @@ every part the owner can edit there:
 ```json
 {
   "value": {
-    "order": ["seed", "pursekin"],
-    "weights": { "seed": 3, "pursekin": 1 },
+    "order": ["seed", "shop"],
+    "weights": { "seed": 3, "shop": 1 },
     "focus": ["seed"],
     "mode": "strict",
     "waitHours": 6
   },
   "expected": {
-    "order": ["pursekin", "seed"],
-    "weights": { "seed": 1, "pursekin": 1 },
+    "order": ["shop", "seed"],
+    "weights": { "seed": 1, "shop": 1 },
     "focus": [],
     "mode": "share",
     "waitHours": 6
@@ -1594,8 +1594,8 @@ Before a parked run of a live project is decided, the tick reads its issue's sta
 even when the issue is reopened. A 404 or 410 counts as a lasting refusal; any other failed read
 waits for the next pass.
 
-A refusal that lasts (a model the engine does not know, a folder outside `sync/code`, a malformed
-issue reference, an issue not by `spy4x`, or an issue that is gone) is recorded as a kind-2 event.
+A refusal that lasts (a model the engine does not know, a folder outside `srv/code`, a malformed
+issue reference, an issue not by `ENGINE_OWNER`, or an issue that is gone) is recorded as a kind-2 event.
 Two of them, with the old engine's `refused` events, give the run up. A refusal that can clear by
 itself (another run in the folder or on the issue, an author `gh` could not read) is only a
 `skipped` row and counts for nothing.
@@ -1604,7 +1604,7 @@ A run that may go gets `continue`, and takes a slot under the same group limit, 
 limits as a `start`. After the commit, the starter reads the run again from its own `engine_runs`
 row, never from issue text, and claims it with a kind-1 event; a unique index lets only one run
 claim it. It checks the model, the issue reference and that the folder lies in
-`<home>/sync/code`, then starts a fresh lead run there with the parked run's model and a brief
+`<home>/srv/code`, then starts a fresh lead run there with the parked run's model and a brief
 that carries its handoff. A start that answers a failure deletes the claim, so the run waits; a
 refused row or a start that throws keeps it.
 
@@ -1619,7 +1619,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 A stopped project, like an idle-held one, plans nothing and writes no row.
 A focus repository of a live project that step 6 would plan gets `plan`, under the same group limit,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
-candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first
+candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first
 focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
 once per project and reason: a pass whose refusal a `skipped` row already holds writes none, so a
@@ -1631,7 +1631,7 @@ than the mirrored `planner_input:<repo>`, so the next pass plans again only afte
 claim is kept after a failed start, as the old engine keeps its stamp, so a broken unit is not
 retried on every pass.
 
-The run is a `Plan` run in `<home>/sync/code/<name>`, on `opus` at medium effort, with 20 minutes,
+The run is a `Plan` run in `<home>/srv/code/<name>`, on `opus` at medium effort, with 20 minutes,
 $5 and 40 turns. Its brief is `plan-brief.md`, then the repository, the candidates in the queue's
 order now, and the relations already recorded from them, every GitHub-written
 value on one line. Those are this engine's own `issue_links` and the mirrored `engine_issue_links`,
@@ -1645,9 +1645,9 @@ candidates come from its `tick_plan_inputs` row, never from the answer. A run th
 `order`, cut to the candidates, each once, is stored in `order_refs` for every later plan and
 ranks the candidates' queued items now, tooling candidates included, as in the old engine: the
 ranks they hold are handed out again in that order, so items that are no candidate keep their
-places. Each `blocked_by` relation from a candidate to another `spy4x/` issue is linked on GitHub
+places. Each `blocked_by` relation from a candidate to another `<owner>/` issue is linked on GitHub
 and recorded in `issue_links`, at most 50 relations of both kinds. A `related` one from a
-candidate to another `spy4x/` issue is recorded in `issue_links` only, with that issue's state and
+candidate to another `<owner>/` issue is recorded in `issue_links` only, with that issue's state and
 title from one GitHub read for all of them: GitHub has no link of that kind, and the next plan's
 brief is the only reader. One GitHub cannot find is left out, and a read that fails is one note. A
 closing note counts what was applied and what was left out.

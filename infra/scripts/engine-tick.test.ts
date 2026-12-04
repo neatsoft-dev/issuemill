@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { runCommand } from "@spy4x/platform/server/run-command"

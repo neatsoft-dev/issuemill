@@ -8,6 +8,7 @@
  */
 import { type } from "arktype"
 import { accountOf } from "@domain/engine"
+import { isOwnRef } from "@server/engine-settings/install.ts"
 import type { Inputs } from "./mirror.ts"
 
 /** The hold after one empty park; each further empty park in a row doubles it. */
@@ -21,8 +22,11 @@ export const HOLD_UNTIL_UNPAUSED = `9999-12-31T23:59:59.999Z`
 /** Words in a park's summary or handoff that name a tag or a release: a step that moves on its own. */
 export const RELEASE_WORDS = /\b(tag(ged|s)?|releases?|released|v\d+\.\d+\.\d+)\b/i
 
-/** A `merge` entry the old `parseMerges` keeps: a `spy4x/` pull request and a full commit. */
-const Merge = type({ pr: /^(spy4x\/[\w.-]+)#(\d+)$/, head: /^[0-9a-f]{40}$/ })
+/** A `merge` entry the old `parseMerges` keeps: a pull request of the owner's and a full commit. */
+const Merge = type({
+  pr: type(/^([\w.-]+\/[\w.-]+)#(\d+)$/).narrow((ref) => isOwnRef(ref)),
+  head: /^[0-9a-f]{40}$/,
+})
 /** A `watch` entry the old `parseWatches` keeps: a pipeline on the owner's Woodpecker server. */
 const Watch = type({
   pipeline: /^https:\/\/ci\.antonshubin\.com\/repos\/(\d+)\/pipeline\/(\d+)(?:\/|$)/,

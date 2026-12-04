@@ -98,9 +98,9 @@ Then, in this order, each section only when it has something:
    waits on ([engine-queue.md](engine-queue.md)), so such a blocker closed on GitHub reads as
    closed from the next tick on. One of the old engine's waiting items still reads as open until
    its link is recorded again.
-5. **Obstacles**: the open `p1-tooling` issues of every `spy4x/*` repository, or a line that says
+5. **Obstacles**: the open `p1-tooling` issues of every `<owner>/*` repository, or a line that says
    `gh` could not list them in 60 seconds, then one line when the memory checkout
-   `~/sync/code/ai-memory` (`ENGINE_MEMORY_DIR`) has uncommitted changes or is behind
+   `/srv/code/memory` (`ENGINE_MEMORY_DIR`) has uncommitted changes or is behind
    `origin/main`, with the counts, or when `git` could not read it. A clean, current checkout adds
    no line. The report fetches `origin/main` first and changes nothing else in the checkout. Last,
    one line per worktree with no PR whose last commit is 14 days old or more, which the

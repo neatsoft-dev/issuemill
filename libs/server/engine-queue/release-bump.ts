@@ -20,7 +20,7 @@
  *
  * @module
  */
-import { join } from "@std/path"
+import { checkoutOf } from "@server/engine-settings/install.ts"
 import { type } from "arktype"
 import type postgres from "postgres"
 import { readBoundedJson } from "@spy4x/net/bounded-body"
@@ -206,7 +206,7 @@ async function commitOf(steps: Steps, tree: Tree): Promise<string> {
  */
 async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string, branch: string) {
   const steps = stepsOf(ports.run)
-  const main = join(ports.home, `sync`, `code`, r.repo.split(`/`)[1])
+  const main = checkoutOf(r.repo)
   const listed = await steps.step(
     `reading the release branch`,
     [`git`, `-C`, main, `ls-remote`, `origin`, `refs/heads/${branch}`],

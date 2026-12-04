@@ -9,7 +9,8 @@ import type postgres from "postgres"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { composeAnswer, ERROR_MAX, NEEDS_DECISION, quote } from "./answered.ts"
 import type { GitHub, IssueView } from "./github.ts"
-import { hasLabel, OWNER } from "./plan.ts"
+import { hasLabel } from "./plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 
 /** The ask kinds whose answer is never posted, as the old engine's `UNPOSTED_KINDS`. */
 const UNPOSTED_KINDS: readonly string[] = [`outside`]
@@ -93,13 +94,13 @@ export async function postAnswers(
       await store.locked(answer.id, async () => {
         if (answer.ask && UNPOSTED_KINDS.includes(answer.ask.kind)) return true
         const view = await github.viewIssue(answer.issue)
-        if (view.author.login !== OWNER) {
+        if (view.author.login !== install().owner) {
           lines.push(`left the owner's answer unposted: ${answer.issue} is not the owner's`)
           return true
         }
         const marker = answerMarker(answer.id)
         const posted = view.comments.some((comment) =>
-          comment.author?.login === OWNER && comment.body.includes(marker)
+          comment.author?.login === install().owner && comment.body.includes(marker)
         )
         if (posted) {
           seen.view = view

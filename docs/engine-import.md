@@ -80,7 +80,7 @@ The old engine crashed on the first case and stored the others. The costliest in
 line. A line longer than a chunk doubles the read until it is whole, so memory grows to about 11
 times the line: measured, a 64 MiB line took 0.8 GB and 3.4 s, and a 200 MiB line 2.1 GB and 6.6 s.
 A 300 MiB line crashed the process, and every later pass would crash on it again. The longest line
-in the homelab's transcripts since 2026-11-06 is 3 MB. A last line with no newline is read whole
+in the host's transcripts since 2026-11-06 is 3 MB. A last line with no newline is read whole
 again on every pass until it ends.
 
 ## PR stats
@@ -196,6 +196,6 @@ only the other fields of its final rows can match.
 
 ## Next
 
-- [Fill the engine's data on the homelab](homelab-engine-data.md#the-transcript-import): install and check the timer.
+- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and check the timer.
 - [Mirror the old engine's data](engine-mirror.md): the tables the old engine still owns.
 - [The operator's dashboard](engine-overview.md): what the imported data shows.

@@ -9,6 +9,7 @@
  *
  * @module
  */
+import { install } from "@server/engine-settings/install.ts"
 
 /** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
 export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
@@ -309,11 +310,12 @@ export interface Comment {
 /**
  * The issues an issue's text says it waits on, as `owner/repo#n`: its "Needs first:" paragraph
  * and the references its blocker lines' objects start with, in the body and in the comments by
- * `spy4x` (only the newest {@link COMMENTS_MAX}). Anyone else's comment is ignored, so an outsider
+ * the owner (only the newest {@link COMMENTS_MAX}). Anyone else's comment is ignored, so an outsider
  * can never block or unblock work. Fenced code is skipped. `own` itself is left out.
  */
 export function textBlockers(body: string, comments: readonly Comment[], own: string): string[] {
-  const owners = comments.filter((c) => c.author?.login === `spy4x`).slice(-COMMENTS_MAX)
+  const owner = install().owner
+  const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
   const texts = [body, ...owners.map((c) => c.body)].map((text) =>
     unfenced(text.slice(0, TEXT_MAX))
   )

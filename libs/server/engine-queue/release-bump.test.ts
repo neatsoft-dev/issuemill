@@ -1,4 +1,6 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -21,8 +23,8 @@ import { fakeGh } from "./testing/fake-gh.ts"
  * --allow-write --allow-run=git,timeout` (`infra/scripts/test.ts`).
  */
 
-const REPO = `spy4x/preact-components`
-const ISSUE = `spy4x/ringmaster-next#9`
+const REPO = `acme/preact-components`
+const ISSUE = `acme/ringmaster-next#9`
 const SHA = `a`.repeat(40)
 
 /** The options `git` needs for a commit on any machine. */
@@ -80,6 +82,7 @@ const answer = (body: string, status = 200) => () => Promise.resolve(new Respons
  */
 async function rig() {
   const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   const main = join(home, `sync`, `code`, `preact-components`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(main, { recursive: true })
@@ -289,7 +292,7 @@ Deno.test(`a release branch on origin with a commit the tick did not make fails 
   try {
     const head = await pushBranch(r.main, `release/v1.4.3`, `feat: something else`)
     const lines = await r.open({ version: `1.4.3` })
-    expect(lines[0]).toMatch(/^release of spy4x\/preact-components failed at queued: /)
+    expect(lines[0]).toMatch(/^release of acme\/preact-components failed at queued: /)
     expect(r.state.saved).toEqual({
       failed:
         `the queued step stopped: release/v1.4.3 exists on origin with a commit the tick did not make`,
@@ -481,8 +484,8 @@ Deno.test(`a release that left queued meanwhile stops at the first save and push
 Deno.test(`a malformed repository or saved version fails the release before any command`, async () => {
   const r = await rig()
   try {
-    await r.open({ repo: `spy4x/..`, version: `1.4.3` })
-    expect(r.state.saved.failed).toBe(`the queued step stopped: spy4x/.. is no owner/repo`)
+    await r.open({ repo: `acme/..`, version: `1.4.3` })
+    expect(r.state.saved.failed).toBe(`the queued step stopped: acme/.. is no owner/repo`)
     await r.open({ version: `1.4.3; rm` })
     expect(r.state.saved.failed).toBe(`the queued step stopped: the saved version is no x.y.z`)
     expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)

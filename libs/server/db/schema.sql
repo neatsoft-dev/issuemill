@@ -2735,7 +2735,9 @@ CREATE TABLE projects_added (
     repo TEXT NOT NULL,
     added_by INT4,
     added_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
-    CONSTRAINT projects_added_repo_check CHECK (repo = 'spy4x/' || name)
+    -- `<owner>/<name>`, for the one owner ENGINE_OWNER names (spy4x/ringmaster#647).
+    CONSTRAINT projects_added_repo_check
+        CHECK (repo ~ '^[A-Za-z0-9-]+/[^/]+$' AND repo = split_part(repo, '/', 1) || '/' || name)
 );
 
 -- The checkouts the mirror saw on the host in its last pass (docs/engine-mirror.md).

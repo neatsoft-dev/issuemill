@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { META_LIMIT, readMeta } from "./meta.ts"
 import { memoryFiles } from "./testing/memory-files.ts"

@@ -12,6 +12,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
@@ -71,7 +72,6 @@ import {
   replanReason,
   type RepoIssues,
   settledIssues,
-  TOOLING_REPOS,
 } from "./plan.ts"
 import { planners } from "./planners.ts"
 import {
@@ -415,7 +415,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
     const overlap = otherRunOverlap(deps.github, inputs.running)
     const focus = focusRepos(inputs.focus, inputs.focusToday)
-    const ofFocus = (run: ParkedRun) => focus.has(`spy4x/${runProject(null, run.issue, run.cwd)}`)
+    const ofFocus = (run: ParkedRun) => focus.has(ownerRepo(runProject(null, run.issue, run.cwd)))
     // The rows are copied for each call: `continueParked` reads them once per parked run.
     const continueRuns = (parked: ParkedRun[]) =>
       continueParked(
@@ -583,7 +583,7 @@ async function buildQueue(
     })
   }
   const tooling: RepoIssues[] = []
-  for (const repo of TOOLING_REPOS.filter((repo) => repo !== inputs.focus[0])) {
+  for (const repo of install().toolingRepos.filter((repo) => repo !== inputs.focus[0])) {
     // A tooling repository that is also a later focus project is read once.
     tooling.push(
       focus.find((state) => state.repo === repo) ?? { repo, issues: await github.listIssues(repo) },

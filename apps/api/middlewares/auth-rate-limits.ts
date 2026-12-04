@@ -313,7 +313,7 @@ export interface AuthRateLimitSettings {
  * its own address. The trusted proxies are `PROXY_HOSTS`: Traefik and this project's website in
  * the compose stack. Two setups still break this. Behind Cloudflare's proxy, Traefik sets
  * `X-Real-IP` to a Cloudflare address, so users share budgets per Cloudflare edge instead of per
- * client. Behind Pangolin and its newt tunnel, as on the homelab, no hop carries the client's
+ * client. Behind Pangolin and its newt tunnel, as on the host, no hop carries the client's
  * address, so every visitor shares one budget; the device cookie keeps the owner's own browser out
  * of it (spy4x/ringmaster#77).
  */

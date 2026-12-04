@@ -113,10 +113,10 @@ updates the demo in the same PR:
   empties both, and the seed writes one saved notes import in the first themed group, whose
   batch is a few of its owner's notes (`fromFile` in `fake-data.ts`, `seedImport` in `seed.ts`).
 - **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
-  the rest and seeded with nothing: only `engine:run start` on the homelab adds a run.
+  the rest and seeded with nothing: only `engine:run start` on the host adds a run.
 - **The engine tables** (`engine_*`, the transcript tables `engine_sessions` to
   `engine_session_prs` included, [engine-mirror.md](engine-mirror.md)) are wiped like the rest and
-  seeded with nothing: only the homelab's mirror fills them, and a demo server runs none. The
+  seeded with nothing: only the host's mirror fills them, and a demo server runs none. The
   dashboard views (`v_*`) read those tables, so they show no rows on a demo server and need no
   change.
 - **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
@@ -162,18 +162,18 @@ updates the demo in the same PR:
   to answer.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
   `tick_load_holds`, `tick_red_mains`, `tick_release_steps`, `tick_push_marks`, `queue_releases`, [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
-  `engine:tick` and the dispatcher (`engine:dispatch`) on the homelab fill it.
+  `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
-  rest and seeded with nothing: only the engine on the homelab sends them.
+  rest and seeded with nothing: only the engine on the host sends them.
 - **The engine's asks** (`asks`, [engine-asks.md](engine-asks.md)) are wiped like the rest and
-  seeded with nothing: only an ended run and `engine:ask` on the homelab add them.
+  seeded with nothing: only an ended run and `engine:ask` on the host add them.
 - **The engine's lessons** (`lessons`, [engine-lessons.md](engine-lessons.md)) are wiped like the
-  rest and seeded with nothing: only an ended run and `engine:lesson` on the homelab add them.
+  rest and seeded with nothing: only an ended run and `engine:lesson` on the host add them.
 - **The engine's issue links** (`issue_links`, [engine-runs.md](engine-runs.md#inside-a-run)) are
   wiped like the rest and seeded with nothing: only `engine:agent-run link`, the settle of a
-  waiting or planning run and the tick's blocker states, all on the homelab, add them.
+  waiting or planning run and the tick's blocker states, all on the host, add them.
 - **The engine's waiting list** (`waiting`, `waiting_checks`, [engine-waiting.md](engine-waiting.md))
-  is wiped like the rest and seeded with nothing: only the tick on the homelab reads GitHub into it.
+  is wiped like the rest and seeded with nothing: only the tick on the host reads GitHub into it.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready
   row would have no file behind it), and the nightly clean-up deletes the files the wipe left in
   the file store. A new table that holds a person's data adds a section to the export instead

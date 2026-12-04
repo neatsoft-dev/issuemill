@@ -1,8 +1,8 @@
 /**
  * `deno task engine:experiment <row>`: lands one row in the background lead's experiment log in
- * spy4x/ai-memory by pull request, from a temporary worktree (docs/engine-lessons.md). Wires the
+ * the owner's memory repository by pull request, from a temporary worktree (docs/engine-lessons.md). Wires the
  * command to `git`, `gh` and the files of this host: the memory checkout is `ENGINE_MEMORY_DIR` or
- * `~/sync/code/ai-memory`, the temporary folder goes in `TMPDIR` or `/tmp`. Prints one line and
+ * `ENGINE_MEMORY_DIR`, the temporary folder goes in `TMPDIR` or `/tmp`. Prints one line and
  * exits with the command's code. It runs no program but `git` and `gh`.
  *
  * @module
@@ -45,7 +45,7 @@ export async function main(args: string[]): Promise<number> {
     const outcome = await experimentCli(args, {
       exec: (argv, { signal }) => runCommand(argv, { signal }),
       files,
-      memory: memoryDir(processEnv),
+      memory: memoryDir(),
       tmp: tmpParent(processEnv),
       runId: processEnv.get(`ENGINE_RUN_ID`) ?? null,
       now: () => new Date(),

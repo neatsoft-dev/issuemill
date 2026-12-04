@@ -33,7 +33,7 @@ const ask = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   kind: `decision`,
   title: `Ship v2?`,
   url: null,
-  issue: `spy4x/ringmaster#191`,
+  issue: `acme/ringmaster#191`,
   runId: RUN,
   reason: ``,
   options: [{ label: `Ship today`, detail: `CI is green` }, { label: `Wait`, detail: `` }],

@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { projectSpend } from "./spend.ts"
@@ -24,7 +25,7 @@ describe(`projectSpend`, () => {
     expect(projectSpend([row(slug, 1)], [])[0].project).toBe(`caldav`)
   })
 
-  it(`names sessions with no slug or outside ~/sync/code as other, and ~/sync/code as workspace`, () => {
+  it(`names sessions with no slug or outside /home/u/sync/code as other, and /home/u/sync/code as workspace`, () => {
     const rows = projectSpend([row(null, 1), row(`-tmp-x`, 1), row(`-home-u-sync-code`, 3)], [])
     expect(rows).toEqual([
       { project: `workspace`, micros: 3_000_000, sessions: 1 },

@@ -5,7 +5,7 @@ import type { GroupLimit } from "./budget.ts"
 import type { EngineDaily, EngineKpis, ProjectSpend, SlowStep, TimeLost } from "./overview.ts"
 
 /**
- * The zone whose calendar days the engine counts in, the homelab's: `engine_local_day` in the
+ * The zone whose calendar days the engine counts in, the host's: `engine_local_day` in the
  * migrations, and the months the Spend page steps through.
  */
 export const ENGINE_TIME_ZONE = `Asia/Ho_Chi_Minh`

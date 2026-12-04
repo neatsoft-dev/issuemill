@@ -14,7 +14,7 @@ its recent runs.
 | `GET /api/engine/projects/:name` | The SPA's read of a project's page. Anyone below operator gets 404.          |
 
 A project has a page when it has a run, a queue item, a lead limit (set here or in the old engine)
-or a registration (in the old engine or here). "Other sessions" and sessions outside `~/sync/code`
+or a registration (in the old engine or here). "Other sessions" and sessions outside `/srv/code`
 have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired by `ProjectView`.
 
 ## What it shows

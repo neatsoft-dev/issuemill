@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { resumable, STALE_CLAIM_MS, staleClaims, worksOn } from "./stale.ts"
@@ -22,7 +23,7 @@ Deno.test(`a pull request works on an issue it closes or names as #n, not one th
   expect(worksOn(pr({ title: `fix: thing (#5)` }), 5)).toBe(true)
   expect(worksOn(pr({ body: `See https://github.com/spy4x/seed/issues/5` }), 5)).toBe(true)
   expect(worksOn(pr({ title: `#55` }), 5)).toBe(false)
-  expect(worksOn(pr({ body: `spy4x/other#5` }), 5)).toBe(false)
+  expect(worksOn(pr({ body: `acme/other#5` }), 5)).toBe(false)
   expect(worksOn(pr({ body: `&#5;` }), 5)).toBe(false)
 })
 

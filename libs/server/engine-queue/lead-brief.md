@@ -34,7 +34,7 @@ rules appended to your system prompt define it.
   the same failing spec, keep the PR opened first and close the later one with a comment that
   links the other, because two fixes of one thing cost two gates and a conflict; when the later
   one is yours, end `waiting` on the other PR's issue. Close only PRs
-  by `spy4x` (global "Outside authors").
+  by `{{owner}}` (global "Outside authors").
 - Brief every reviewer and design reviewer to judge the diff only: they never wait on, poll or
   report CI, because the lead waits on them in the foreground and their CI wait becomes run time.
   Give every reviewer of the whole PR the brief's Facts checked block and brief it to compare
@@ -304,7 +304,7 @@ rules appended to your system prompt define it.
 - An obstacle you spot outside your issue (the global rule "Self-improving tools", the `issues`
   skill "Obstacles") → file it at `p1-tooling` and stay on your issue. The queue takes it first, and
   the digest lists it for the owner.
-- A run that changes a rule writes its decision file in a worktree of `spy4x/ai-memory` cut from
+- A run that changes a rule writes its decision file in a worktree of `{{memory}}` cut from
   `origin/main`, in the format of that repository's `decisions/README.md`, and lands it by pull
   request. Never write it in that repository's main checkout: it can hold the owner's
   uncommitted changes, and a file left there is in no commit and blocks its fast-forward.

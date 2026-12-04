@@ -18,7 +18,7 @@ import { join } from "@std/path"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { type Exec, GH_TIMEOUT_MS, type GitHub, type MergeView } from "./github.ts"
 import { readOwnProjects } from "./own-settings.ts"
-import { TOOLING_REPOS } from "./plan.ts"
+import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, repoOf } from "./refs.ts"
 import {
   type ActiveRun,
@@ -107,7 +107,7 @@ const ODD_BRANCH = /^-|\s|\.\./
 
 /**
  * Removes the worktree that has `branch` checked out in the main checkout of `pr`'s repository
- * (`<home>/sync/code/<name>`), then the local branch, then prunes. The worktree goes only when it is
+ * (`<code root>/<name>`), then the local branch, then prunes. The worktree goes only when it is
  * not the main checkout, `git status --porcelain` is empty and its HEAD is the merged `head`; the
  * branch only when no worktree is kept and its tip is `head`. Every kept thing says why.
  */
@@ -120,7 +120,7 @@ async function cleanCheckout(
   const name = repoOf(pr).split(`/`)[1]
   if (/^\.+$/.test(name)) return [`no checkout cleaned: ${name} names no repository`]
   if (ODD_BRANCH.test(branch)) return [`kept the branch ${branch.slice(0, 80)}: its name is odd`]
-  const main = join(ports.home, `sync`, `code`, name)
+  const main = checkoutOf(name)
   const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) {
     return [`no checkout cleaned: no main checkout at ${main}: ${outputTail(list)}`]
@@ -277,7 +277,7 @@ export interface TreeSurvey {
 /** What the sweep needs from the host: git and `gh`, the home, the clock and the repositories. */
 export interface SurveyPorts extends CheckoutPorts {
   now(): Date
-  /** Each repository to sweep, `owner/name`; its main checkout is `<home>/sync/code/<name>`. */
+  /** Each repository to sweep, `owner/name`; its main checkout is `<code root>/<name>`. */
   repos(): Promise<string[]>
 }
 
@@ -401,10 +401,10 @@ async function surveyRepo(
 ): Promise<{ main: string; trees: TreeSurvey[] } | { error: string }> {
   const name = repo.split(`/`)[1] ?? ``
   if (!name || /^\.+$/.test(name)) return { error: `${repo} names no repository` }
-  const main = join(ports.home, `sync`, `code`, name)
+  const main = checkoutOf(name)
   const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) return { error: `no main checkout at ${main}: ${outputTail(list)}` }
-  const root = join(ports.home, `sync`, `code`, `worktrees`, name) + `/`
+  const root = join(install().codeRoot, `worktrees`, name) + `/`
   const taken = takenText(active)
   const trees: TreeSurvey[] = []
   for (const tree of parseWorktrees(list.stdout).slice(1)) {
@@ -508,7 +508,7 @@ export async function idleWorktrees(ports: SurveyPorts): Promise<string[]> {
 /** The repositories the sweep covers: every registered project's, then the tooling ones. */
 export async function sweptRepos(sql: postgres.Sql): Promise<string[]> {
   const projects = await readOwnProjects(sql)
-  return [...new Set([...projects.map(({ repo }) => repo), ...TOOLING_REPOS])]
+  return [...new Set([...projects.map(({ repo }) => repo), ...install().toolingRepos])]
 }
 
 /**

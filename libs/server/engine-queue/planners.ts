@@ -8,6 +8,7 @@
  * @module
  */
 import { RunMode } from "@domain/engine"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import { idleHold, projectHold } from "./holds.ts"
 import type { Inputs } from "./mirror.ts"
 import { type Candidate, PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "./plan.ts"
@@ -44,9 +45,9 @@ export function planners(
     if (age < PLAN_MAX_AGE_MS) {
       if (age < PLAN_MIN_GAP_MS || plan.every((candidate) => known.has(candidate.issue))) continue
     }
-    // The old engine names a planning run's repository `spy4x/<project>`.
+    // The old engine names a planning run's repository `<owner>/<project>`.
     const planning = inputs.running.some((run) =>
-      run.mode === RunMode.Plan && `spy4x/${run.project}` === repo
+      run.mode === RunMode.Plan && ownerRepo(run.project) === repo
     )
     if (planning) continue
     const project = repo.slice(repo.indexOf(`/`) + 1)

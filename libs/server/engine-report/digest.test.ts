@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   type Digest,
@@ -36,7 +37,7 @@ Deno.test(`an empty obstacle list leaves the section out`, () => {
 })
 
 Deno.test(`a dirty, behind or unreadable memory checkout is an obstacle`, () => {
-  const memory = `the memory checkout ~/sync/code/ai-memory`
+  const memory = `the memory checkout`
   const cases: [Digest[`memory`], string][] = [
     [{ dirty: 1, behind: 0 }, `${memory} has 1 uncommitted change`],
     [{ dirty: 0, behind: 1 }, `${memory} is 1 commit behind origin/main`],
@@ -52,7 +53,7 @@ Deno.test(`a dirty, behind or unreadable memory checkout is an obstacle`, () => 
     )
   }
   expect(digestText({ ...FULL, memory: null })).toContain(
-    `- spy4x/ringmaster#9 "Slow CI"\n- ${memory} could not be read\n`,
+    `- acme/ringmaster#9 "Slow CI"\n- ${memory} could not be read\n`,
   )
   expect(memoryLine(undefined)).toBeNull()
   expect(memoryLine({ dirty: 0, behind: 0 })).toBeNull()
@@ -80,14 +81,13 @@ Deno.test(`the repository with the most done issues comes first, each in done or
   const [a, b, c] = FULL.done
   const done = [{ ...FULL.done[3] }, a, b, c]
   const text = digestText({ ...FULL, done })
-  expect(text).toContain(`Achievements\n\npursekin:\n#10 Budget screen\n`)
-  expect(text.indexOf(`pursekin:`)).toBeLessThan(text.indexOf(`seed:`))
+  expect(text).toContain(`Achievements\n\nshop:\n#10 Budget screen\n`)
+  expect(text.indexOf(`shop:`)).toBeLessThan(text.indexOf(`seed:`))
 })
 
 Deno.test(`a done note is the summary's first sentence, without links or the owner's name`, () => {
-  const text =
-    `Merged spy4x/pursekin#3 in https://github.com/spy4x/pursekin/pull/4 today! Then more.`
-  expect(firstSentence(text)).toBe(`Merged pursekin#3 in today!`)
+  const text = `Merged acme/shop#3 in https://github.com/acme/shop/pull/4 today! Then more.`
+  expect(firstSentence(text)).toBe(`Merged shop#3 in today!`)
   expect(firstSentence(null)).toBe(``)
 })
 
@@ -151,9 +151,9 @@ Deno.test(`a handed run reads as handed to merge in the runs section, lead or no
     reportRun({ id: `c`, name: `rest`, status: `parked`, costMicros: 0 }),
   ]
   const text = digestText({ ...QUIET, runs })
-  expect(text).toContain(`- lead (handed to merge) spy4x/pursekin#10 $0.00`)
-  expect(text).toContain(`- fix (handed to merge) spy4x/pursekin#10 $0.00`)
-  expect(text).toContain(`- rest (parked) spy4x/pursekin#10 $0.00`)
+  expect(text).toContain(`- lead (handed to merge) acme/shop#10 $0.00`)
+  expect(text).toContain(`- fix (handed to merge) acme/shop#10 $0.00`)
+  expect(text).toContain(`- rest (parked) acme/shop#10 $0.00`)
 })
 
 /** A named group's section with nothing in the window, changed by `over`. */

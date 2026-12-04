@@ -9,9 +9,7 @@
 import type { DecisionOption } from "@domain/engine"
 import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
 import { TEXT_MAX } from "@server/engine-queue/refs.ts"
-
-/** The owner's GitHub login: an issue, PR or comment by anyone else is an outsider's. */
-export const OWNER = `spy4x`
+import { install } from "@server/engine-settings/install.ts"
 
 /** An owner PR with no passing check is listed once it has not changed for this long. */
 export const IDLE_PR_MS = 60 * 60_000
@@ -216,8 +214,10 @@ export function classify(
       options,
       text,
     })
+  // The owner's GitHub login: an issue, PR or comment by anyone else is an outsider's.
+  const owner = install().owner
   for (const issue of issues) {
-    if (login(issue) !== OWNER) row(issue, `outside`, outsideReason(login(issue)), issue.createdAt)
+    if (login(issue) !== owner) row(issue, `outside`, outsideReason(login(issue)), issue.createdAt)
     else if (hasLabel(issue, `manual`)) {
       row(issue, `manual`, REASONS.manual, issue.updatedAt, [], askText(issue.body ?? ``))
     } else if (hasLabel(issue, `needs-decision`)) {
@@ -227,13 +227,13 @@ export function classify(
     }
   }
   for (const pr of prs) {
-    if (login(pr) !== OWNER) {
+    if (login(pr) !== owner) {
       row(pr, `outside`, outsideReason(login(pr)), pr.createdAt)
       continue
     }
     const last = (pr.comments ?? []).at(-1)
     if (
-      last && login(last) === OWNER && last.body.trimStart().startsWith(`<!-- agent -->`) &&
+      last && login(last) === owner && last.body.trimStart().startsWith(`<!-- agent -->`) &&
       saysGateFailed(last.body.slice(0, TEXT_MAX))
     ) {
       row(pr, `gate-failed`, REASONS[`gate-failed`], last.createdAt)

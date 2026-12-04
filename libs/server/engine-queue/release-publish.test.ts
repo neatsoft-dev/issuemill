@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { IssueView } from "./github.ts"
 import {
@@ -17,7 +18,7 @@ import { PUBLISH_MS, WATCH_MS } from "./release-stop.ts"
  */
 
 const REPO = `spy4x/preact-components`
-const ISSUE = `spy4x/ringmaster-next#9`
+const ISSUE = `acme/ringmaster-next#9`
 const PIPELINE = `https://ci.antonshubin.com/repos/15/pipeline/51`
 const BODY = `<!-- agent -->\nReleased ${REPO} 1.4.3 in code: ` +
   `https://github.com/${REPO}/pull/7, tag v1.4.3.`

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -44,9 +45,9 @@ import { onAccount } from "./engine-groups.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const YESTERDAY = new Date(NOW.getTime() - 24 * 60 * 60 * 1000)
-const ISSUE = `spy4x/pursekin#1`
-const OTHER_ISSUE = `spy4x/pursekin#2`
-const BUSY_ISSUE = `spy4x/pursekin#9`
+const ISSUE = `acme/shop#1`
+const OTHER_ISSUE = `acme/shop#2`
+const BUSY_ISSUE = `acme/shop#9`
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
@@ -69,22 +70,22 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   }
 }
 
-/** Registers pursekin off shadow mode on `personal` with a lead limit of `leads`. */
-async function livePursekin(sql: postgres.Sql, leads: number) {
+/** Registers shop off shadow mode on `personal` with a lead limit of `leads`. */
+async function liveShop(sql: postgres.Sql, leads: number) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-    VALUES ('pursekin', 'spy4x/pursekin', ${NOW}, 0)`
-  await onAccount(sql, `pursekin`, `personal`)
+    VALUES ('shop', 'acme/shop', ${NOW}, 0)`
+  await onAccount(sql, `shop`, `personal`)
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
-    VALUES ('pursekin', ${leads}, ${NOW})`
+    VALUES ('shop', ${leads}, ${NOW})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-    VALUES ('pursekin', FALSE, ${NOW})`
+    VALUES ('shop', FALSE, ${NOW})`
   await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
   await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
     VALUES ('personal', 10, 10, ${NOW})`
   // Planned already, so no planning run takes the lead slots these tests count.
-  const input = { at: NOW.toISOString(), refs: [`spy4x/pursekin#1`, `spy4x/pursekin#2`] }
+  const input = { at: NOW.toISOString(), refs: [`acme/shop#1`, `acme/shop#2`] }
   await sql`INSERT INTO engine_meta (key, value)
-    VALUES ('planner_input:spy4x/pursekin', ${JSON.stringify(input)})`
+    VALUES ('planner_input:acme/shop', ${JSON.stringify(input)})`
 }
 
 /** What a row of the new engine's `runs` differs in. */
@@ -103,14 +104,14 @@ async function newRun(sql: postgres.Sql, over: NewRun = {}): Promise<string> {
   const status = over.status ?? RunStatus.Running
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, issue, started_at, ended_at, status, cost_micros, estimate_micros)
-    VALUES (${id}, 'lead', ${over.mode ?? RunMode.Lead}, 'opus', 'medium', '/home/me/sync/code',
+    VALUES (${id}, 'lead', ${over.mode ?? RunMode.Lead}, 'opus', 'medium', '/home/u/sync/code',
       600, 1000000, 10, ${over.issue === undefined ? BUSY_ISSUE : over.issue},
       ${over.startedAt ?? NOW}, ${status === RunStatus.Running ? null : NOW}, ${status},
       ${over.costMicros ?? null}, ${over.estimateMicros ?? 0})`
   return id
 }
 
-/** Adds a run of the old engine on pursekin to the mirror. */
+/** Adds a run of the old engine on shop to the mirror. */
 async function oldRun(
   sql: postgres.Sql,
   over: { status?: string; costMicros?: number; startedAt?: Date } = {},
@@ -118,8 +119,8 @@ async function oldRun(
   const id = uuidV7()
   await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
       budget_micros, max_turns, allow, started_at, status, project, cost_micros)
-    VALUES (${id}, 'lead', ${RunMode.Lead}, 'opus', 'medium', '/home/me/sync/code/pursekin', 600,
-      1000000, 10, '[]', ${over.startedAt ?? NOW}, ${over.status ?? `running`}, 'pursekin',
+    VALUES (${id}, 'lead', ${RunMode.Lead}, 'opus', 'medium', '/home/u/sync/code/shop', 600,
+      1000000, 10, '[]', ${over.startedAt ?? NOW}, ${over.status ?? `running`}, 'shop',
       ${over.costMicros ?? null})`
   return id
 }
@@ -131,10 +132,10 @@ async function oldRun(
 async function tick(sql: postgres.Sql): Promise<readonly Decision[]> {
   const fake = fakeGh()
   const open = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
-  fake.issues.set(`spy4x/pursekin`, open)
-  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  fake.issues.set(`acme/shop`, open)
+  for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
   for (const item of [...open, issue(9)]) {
-    fake.views.set(`spy4x/pursekin#${item.number}`, fake.view(item, `spy4x/pursekin`))
+    fake.views.set(`acme/shop#${item.number}`, fake.view(item, `acme/shop`))
   }
   const { outcome, decisions } = await runTick({
     sql,
@@ -153,17 +154,17 @@ const startsOf = (decisions: readonly Decision[]) =>
 
 Deno.test(`a project at its limit through a running new lead starts no further lead`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 1)
+    await liveShop(sql, 1)
     await newRun(sql)
     const decisions = await tick(sql)
     expect(startsOf(decisions)).toEqual([])
-    expect(decisions.map((decision) => decision.reason)).toContain(projectFull(`pursekin`, 1, 1))
+    expect(decisions.map((decision) => decision.reason)).toContain(projectFull(`shop`, 1, 1))
   })
 })
 
 Deno.test(`a project below its limit with a running new lead still starts the next item`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 2)
+    await liveShop(sql, 2)
     await newRun(sql)
     expect(startsOf(await tick(sql))).toEqual([ISSUE])
   })
@@ -171,7 +172,7 @@ Deno.test(`a project below its limit with a running new lead still starts the ne
 
 Deno.test(`a new lead that ended frees its slot`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 1)
+    await liveShop(sql, 1)
     await newRun(sql, { status: RunStatus.Done })
     expect(startsOf(await tick(sql))).toEqual([ISSUE])
   })
@@ -180,7 +181,7 @@ Deno.test(`a new lead that ended frees its slot`, async () => {
 for (const mode of [RunMode.Read, RunMode.Write]) {
   Deno.test(`a running new run of mode ${mode} is listed as running and takes no lead slot`, async () => {
     await withSchema(async (sql) => {
-      await livePursekin(sql, 1)
+      await liveShop(sql, 1)
       const id = await newRun(sql, { mode })
       expect((await readRunning(sql)).map((run) => [run.id, run.status])).toEqual([[id, `running`]])
       expect(startsOf(await tick(sql))).toEqual([ISSUE])
@@ -190,7 +191,7 @@ for (const mode of [RunMode.Read, RunMode.Write]) {
 
 Deno.test(`a queued item a new lead already works on is skipped`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 3)
+    await liveShop(sql, 3)
     await newRun(sql, { issue: ISSUE })
     const decisions = await tick(sql)
     expect(decisions.find((decision) => decision.issue === ISSUE)).toMatchObject({
@@ -203,7 +204,7 @@ Deno.test(`a queued item a new lead already works on is skipped`, async () => {
 
 Deno.test(`a ceiling filled by an old and a new lead stops the pass`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 5)
+    await liveShop(sql, 5)
     await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '2')`
     await oldRun(sql)
     await newRun(sql)
@@ -215,7 +216,7 @@ Deno.test(`a ceiling filled by an old and a new lead stops the pass`, async () =
 
 Deno.test(`the dispatcher's signals count a new lead against the project's limit`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 1)
+    await liveShop(sql, 1)
     expect((await readSignals(sql)).free).toBe(true)
     const id = await newRun(sql)
     expect(await readSignals(sql)).toMatchObject({ leads: [id], free: false })
@@ -226,12 +227,12 @@ Deno.test(`the dispatcher's signals count a new lead against the project's limit
 async function queued(sql: postgres.Sql, ref: string) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
       updated_at)
-    VALUES (${uuidV7()}, ${ref}, 'pursekin', 'Fix it', 'p1', 1, 1, ${NOW}, ${NOW})`
+    VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix it', 'p1', 1, 1, ${NOW}, ${NOW})`
 }
 
 Deno.test(`a start the index refuses gives its item back and the next decision goes on`, async () => {
   await withSchema(async (sql) => {
-    await onAccount(sql, `pursekin`, `personal`)
+    await onAccount(sql, `shop`, `personal`)
     await queued(sql, ISSUE)
     await queued(sql, OTHER_ISSUE)
     const first = await newRun(sql, { issue: ISSUE })
@@ -267,7 +268,7 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
     const decision = (ref: string): Decision => ({
       kind: DecisionKind.Start,
       reason: `p1`,
-      project: `pursekin`,
+      project: `shop`,
       issue: ref,
       rank: 1,
       waitsOn: [],
@@ -286,7 +287,7 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
 
 Deno.test(`a plan decision records a running planning run that takes a lead slot`, async () => {
   await withSchema(async (sql) => {
-    await livePursekin(sql, 1)
+    await liveShop(sql, 1)
     const runner = fakeRunner()
     const engine = fakeEngineDeps(sql, {
       runner,
@@ -321,19 +322,19 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
     const candidates = [{ issue: ISSUE, title: `Fix it`, source: `p1` }]
     await startDecided([{
       kind: DecisionKind.Plan,
-      reason: `plan spy4x/pursekin: 2 candidates`,
-      project: `pursekin`,
+      reason: `plan acme/shop: 2 candidates`,
+      project: `shop`,
       issue: null,
       rank: null,
       waitsOn: [],
-      plan: { repo: `spy4x/pursekin`, candidates },
+      plan: { repo: `acme/shop`, candidates },
     }], deps)
-    expect(log).toEqual([expect.stringMatching(/^starter: plan spy4x\/pursekin started: /)])
+    expect(log).toEqual([expect.stringMatching(/^starter: plan acme\/shop started: /)])
     const runs = await sql`SELECT id, mode, cwd, issue, status FROM runs`
     expect(runs).toEqual([{
       id: expect.any(String),
       mode: RunMode.Plan,
-      cwd: `/home/me/sync/code/pursekin`,
+      cwd: `/home/u/sync/code/shop`,
       issue: null,
       status: RunStatus.Running,
     }])
@@ -401,7 +402,7 @@ Deno.test(`the key figures add the new engine's spend, runs today and running ru
       runsToday: 3,
       runningNow: 2,
     })
-    expect(await readKpis(sql, NOW, `pursekin`)).toMatchObject({
+    expect(await readKpis(sql, NOW, `shop`)).toMatchObject({
       cost7Micros: 1_230,
       cost30Micros: 1_230,
       merged7: 1,
@@ -423,12 +424,12 @@ Deno.test(`Now lists both engines' running runs newest first, a new one with its
       issue: BUSY_ISSUE,
       title: `Fix it`,
       status: `running`,
-      project: `pursekin`,
+      project: `shop`,
       costMicros: 30,
       note: null,
     })
-    expect((await readRunning(sql, `pursekin`)).length).toBe(2)
-    expect((await readRunningByProject(sql)).get(`pursekin`)).toBe(2)
+    expect((await readRunning(sql, `shop`)).length).toBe(2)
+    expect((await readRunningByProject(sql)).get(`shop`)).toBe(2)
   })
 })
 
@@ -439,7 +440,7 @@ Deno.test(`a new run's page shows its issue and its queue title`, async () => {
     expect(await readEngineRun(sql, id, NOW)).toMatchObject({
       issue: BUSY_ISSUE,
       title: `Fix it`,
-      project: `pursekin`,
+      project: `shop`,
     })
   })
 })

@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type StepRecord, toSlowStep } from "./slow-steps.ts"
@@ -6,7 +7,7 @@ const record: StepRecord = {
   tool: `Bash`,
   project: `-home-u-sync-code-worktrees-caldav-mcp-feat-x`,
   runId: `01900000-0000-7000-8000-00000000abcd`,
-  runIssue: `spy4x/caldav-mcp#12`,
+  runIssue: `acme/caldav-mcp#12`,
   sec: 600,
   isError: 0,
 }

@@ -15,6 +15,8 @@ import { type } from "arktype"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { checkoutOf } from "@server/engine-settings/install.ts"
+import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { retroStop } from "@server/engine-lessons/retro.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -61,26 +63,25 @@ export const REVIEW_READ_ALLOW = [
 ] as const
 
 /** The deployed engine's config, whose tasks a run calls from the project's checkout. */
-export const engineConfig = (home: string): string => `${home}/apps/ringmaster-next/deno.jsonc`
+export const engineConfig = (): string => `${INSTALL_DIR}/deno.jsonc`
 
 /** The command a run asks for a push with, before its title and body. */
-export const pushCommand = (home: string): string =>
-  `deno task --config ${engineConfig(home)} engine:agent-run push`
+export const pushCommand = (): string =>
+  `deno task --config ${engineConfig()} engine:agent-run push`
 
 /** What a review run may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing and the push. */
-export function reviewAllow(home: string): string[] {
+export function reviewAllow(): string[] {
   return [
     ...REVIEW_READ_ALLOW,
     `Bash(gh issue create:*)`,
     `Bash(gh issue comment:*)`,
     `Bash(gitleaks stdin --redact)`,
-    `Bash(${pushCommand(home)}:*)`,
+    `Bash(${pushCommand()}:*)`,
   ]
 }
 
-/** The checkout a project's review reads: its main checkout, `~/sync/code/<project>`. */
-export const projectCheckout = (home: string, project: string): string =>
-  `${home}/sync/code/${project}`
+/** The checkout a project's review reads: its main checkout, `<code root>/<project>`. */
+export const projectCheckout = (project: string): string => checkoutOf(project)
 
 /** Where a day's bundle goes, relative to the checkout (Seed's own default). */
 export const signalsOut = (date: string): string => `.signals/${date}`
@@ -210,7 +211,7 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
 }
 
 /** A review run of `cwd`'s project on `brief`. */
-export const reviewInput = (brief: string, cwd: string, home: string): StartInput => ({
+export const reviewInput = (brief: string, cwd: string): StartInput => ({
   name: REVIEW_NAME,
   mode: RunMode.Read,
   model: `opus`,
@@ -219,7 +220,7 @@ export const reviewInput = (brief: string, cwd: string, home: string): StartInpu
   deadlineSec: REVIEW_DEADLINE_SEC,
   budgetMicros: REVIEW_BUDGET_MICROS,
   maxTurns: REVIEW_MAX_TURNS,
-  allow: reviewAllow(home),
+  allow: reviewAllow(),
   brief,
 })
 
@@ -275,7 +276,7 @@ async function prepare(
   project: string,
   dry: boolean,
 ): Promise<{ cwd: string; brief: string } | { refused: string }> {
-  const cwd = projectCheckout(deps.home, project)
+  const cwd = projectCheckout(project)
   if (!await deps.exists(cwd)) return { refused: `no checkout at ${cwd}` }
   const brief = await deps.readText(`${cwd}/${SIGNALS_BRIEF}`)
   if (brief === null) {
@@ -287,7 +288,7 @@ async function prepare(
   if (signals.code !== 0) {
     return { refused: `deno task signals exited ${signals.code}: ${tail(signals.text)}` }
   }
-  const push = pushCommand(deps.home)
+  const push = pushCommand()
   return { cwd, brief: reviewBrief(brief, { project, date, out, push, dry }) }
 }
 
@@ -306,7 +307,7 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
   let code = 0
   for (const project of projects) {
     try {
-      const cwd = projectCheckout(deps.home, project)
+      const cwd = projectCheckout(project)
       const why = await deps.exists(cwd) ? await projectStop(deps, cwd) : null
       if (why) {
         lines.push(`review ${project}: ${why}`)
@@ -314,7 +315,7 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
       }
       const ready = await prepare(deps, project, false)
       if (`refused` in ready) throw new Error(ready.refused)
-      const { body } = await deps.start(reviewInput(ready.brief, ready.cwd, deps.home))
+      const { body } = await deps.start(reviewInput(ready.brief, ready.cwd))
       if (!body.success) throw new Error(body.error)
       lines.push(`review ${project}: started ${JSON.stringify(body.output)}`)
     } catch (error) {

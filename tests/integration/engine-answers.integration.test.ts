@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
@@ -43,7 +44,7 @@ const MOVED_ON = `0190f5c2-0000-7000-8000-0000000000d4`
 const DECISION_RUN = `0190f5c2-0000-7000-8000-0000000000e1`
 const BLOCKED_RUN = `0190f5c2-0000-7000-8000-0000000000e2`
 const MOVED_RUN = `0190f5c2-0000-7000-8000-0000000000e3`
-const BLOCKED_ISSUE = `spy4x/pursekin#7`
+const BLOCKED_ISSUE = `acme/shop#7`
 const BLOCKED_SINCE = `2026-11-12T09:00:00.000Z`
 
 /** Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). */
@@ -427,7 +428,7 @@ Deno.test(`readAnswers of Now's rows reads only their live answers, never one of
     await stored({ askId: CLOSED })
     await stored({ askId: MOVED_ON })
     await stored({ issue: BLOCKED_ISSUE, since: `2026-11-01T00:00:00.000Z` })
-    await stored({ issue: `spy4x/pursekin#8`, since: BLOCKED_SINCE })
+    await stored({ issue: `acme/shop#8`, since: BLOCKED_SINCE })
 
     const listed = await readWaiting(app)
     const asks = listed.rows.flatMap((row) => row.askId ? [{ id: row.askId }] : [])
@@ -655,7 +656,7 @@ Deno.test(`a blocked item the old engine blocks again later waits unanswered, it
   })
 })
 
-const LIVE_ISSUE = `spy4x/pursekin#8`
+const LIVE_ISSUE = `acme/shop#8`
 const LIVE_SINCE = `2026-11-12T09:30:00.000Z`
 
 /** Stores `project` as the new engine's switch does: live when `shadow` is false. */
@@ -692,7 +693,7 @@ for (const [label, shadow, expected] of SOURCE_ROWS) {
   Deno.test(`for ${label}, Now lists the blocked items of ${shadow === false ? `queue_items only` : `engine_queue only`}`, async () => {
     await withSchema(async (sql, app) => {
       await mirroredAsks(sql)
-      if (shadow !== null) await switchProject(sql, `pursekin`, shadow)
+      if (shadow !== null) await switchProject(sql, `shop`, shadow)
       await queueItem(sql, LIVE_ISSUE)
       expect(await blockedRows(app)).toEqual(expected)
     })
@@ -701,7 +702,7 @@ for (const [label, shadow, expected] of SOURCE_ROWS) {
 
 Deno.test(`a live project's queue item that is not blocked is not listed`, async () => {
   await withSchema(async (sql, app) => {
-    await switchProject(sql, `pursekin`, false)
+    await switchProject(sql, `shop`, false)
     for (
       const status of [
         QueueStatus.Queued,
@@ -710,7 +711,7 @@ Deno.test(`a live project's queue item that is not blocked is not listed`, async
         QueueStatus.Done,
       ]
     ) {
-      await queueItem(sql, `spy4x/pursekin#${10 + status}`, status)
+      await queueItem(sql, `acme/shop#${10 + status}`, status)
     }
     expect(await blockedRows(app)).toEqual([])
   })
@@ -723,7 +724,7 @@ Deno.test(`Now of one project lists that project's blocked items from either que
     await queueItem(sql, `spy4x/seed#5`)
     await queueItem(sql, LIVE_ISSUE)
     expect(await blockedRows(app, `seed`)).toEqual([[`spy4x/seed#5`, LIVE_SINCE]])
-    expect(await blockedRows(app, `pursekin`)).toEqual([[BLOCKED_ISSUE, BLOCKED_SINCE]])
+    expect(await blockedRows(app, `shop`)).toEqual([[BLOCKED_ISSUE, BLOCKED_SINCE]])
   })
 })
 
@@ -732,13 +733,13 @@ Deno.test(`a live blocked item whose run has an open decision is listed as that 
     const runId = uuidV7()
     await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
         max_turns, started_at, ended_at, status)
-      VALUES (${runId}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code/pursekin', 600, 1000000, 10,
+      VALUES (${runId}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code/shop', 600, 1000000, 10,
         ${LIVE_SINCE}, ${LIVE_SINCE}, 4)`
-    await switchProject(sql, `pursekin`, false)
+    await switchProject(sql, `shop`, false)
     await queueItem(sql, LIVE_ISSUE, QueueStatus.Blocked, runId)
     await sql`INSERT INTO asks (id, project, issue, run_id, source, kind, question, options,
         created_at)
-      VALUES (${uuidV7()}, 'pursekin', ${LIVE_ISSUE}, ${runId}, ${`run:${runId}`}, 'decision',
+      VALUES (${uuidV7()}, 'shop', ${LIVE_ISSUE}, ${runId}, ${`run:${runId}`}, 'decision',
         'Which way?', ${sql.json([{ label: `Left`, detail: `` }, { label: `Right`, detail: `` }])},
         ${LIVE_SINCE})`
     const { rows } = await readWaiting(app)
@@ -749,7 +750,7 @@ Deno.test(`a live blocked item whose run has an open decision is listed as that 
 Deno.test(`Mark done of a live project's blocked item, and Undo, which lets it wait again`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await switchProject(sql, `pursekin`, false)
+    await switchProject(sql, `shop`, false)
     await queueItem(sql, LIVE_ISSUE)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
     const title = `New ${LIVE_ISSUE}`

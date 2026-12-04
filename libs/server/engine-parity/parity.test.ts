@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { ViewReport } from "@server/engine-mirror/compare.ts"
 import { DecisionKind, RELEASING } from "@server/engine-queue/queue.ts"

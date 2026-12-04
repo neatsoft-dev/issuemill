@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Transcript } from "./list.ts"
 import { isCopy } from "./write.ts"

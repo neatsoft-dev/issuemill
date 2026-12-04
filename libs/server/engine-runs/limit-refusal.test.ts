@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { readRefusal, readRunRefusal, REFUSAL_TAIL_BYTES } from "./limit-refusal.ts"

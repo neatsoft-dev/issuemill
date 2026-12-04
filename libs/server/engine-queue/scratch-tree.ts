@@ -9,6 +9,7 @@
  * @module
  */
 import { join } from "@std/path"
+import { checkoutOf } from "@server/engine-settings/install.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { beforeDeadline } from "./rescue.ts"
@@ -60,7 +61,7 @@ export const runtimeScratchFiles: ScratchFiles = {
 export interface ScratchPorts {
   run: ScratchRun
   files: ScratchFiles
-  /** The home folder: main checkouts are `<home>/sync/code/<name>`. */
+  /** The home folder; main checkouts are `<code root>/<name>` (`ENGINE_CODE_ROOT`). */
   home: string
   /** How long the push may take; {@link PUSH_MS} unless a test shortens it. */
   pushMs?: number
@@ -131,7 +132,7 @@ const timeout = () => AbortSignal.timeout(STEP_MS)
 
 /** Where {@link inScratchTree} makes its worktree, and from what. */
 export interface TreeSpec {
-  /** `owner/repo`: its main checkout is `<home>/sync/code/<repo>`. */
+  /** `owner/repo`: its main checkout is `<code root>/<repo>`. */
   repo: string
   /** The refspecs fetched from `origin` first, each into a ref of {@link refs}. */
   fetch: string[]
@@ -163,7 +164,7 @@ export async function inScratchTree<T>(
   work: (tree: Tree) => Promise<T>,
 ): Promise<T> {
   const { run, files } = ports
-  const main = join(ports.home, `sync`, `code`, spec.repo.split(`/`)[1])
+  const main = checkoutOf(spec.repo)
   const parent = join(ports.home, `.local`, `state`, `ringmaster-next`, `pins`)
   await files.mkdirp(parent)
   const temp = await files.makeTempDir(parent)

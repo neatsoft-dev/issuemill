@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { answerOf, CLOSED_MARK, markClosed, waitsOnOf } from "./read.ts"
 
@@ -43,9 +44,9 @@ Deno.test(`waits_on reads as a list of strings, anything else as none`, () => {
 })
 
 Deno.test(`a blocker known to be closed is marked closed, in any letter case`, () => {
-  const closed = new Set([`spy4x/ringmaster-next#204`])
-  expect(markClosed([`spy4x/RingMaster-next#204`, `spy4x/seed#2`], closed)).toEqual([
-    `spy4x/RingMaster-next#204${CLOSED_MARK}`,
+  const closed = new Set([`acme/ringmaster-next#204`])
+  expect(markClosed([`acme/RingMaster-next#204`, `spy4x/seed#2`], closed)).toEqual([
+    `acme/RingMaster-next#204${CLOSED_MARK}`,
     `spy4x/seed#2`,
   ])
 })

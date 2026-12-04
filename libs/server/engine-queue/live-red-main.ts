@@ -11,7 +11,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { OWNER } from "@server/engine-waiting/classify.ts"
+import { install } from "@server/engine-settings/install.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import type { GitHub, IssueState, MainCommit } from "./github.ts"
@@ -283,7 +283,7 @@ Read the failed steps' logs, fix the cause in a pull request for this issue, and
 
 /** The fix issue of `red`: an open one the owner opened is adopted, else one is filed. */
 async function fileFix(repo: string, red: RedRead, github: LiveRedDeps[`github`]) {
-  const open = await github.openIssueByTitle(repo, FIX_TITLE, OWNER)
+  const open = await github.openIssueByTitle(repo, FIX_TITLE, install().owner)
   if (open) return { issue: open, adopted: true }
   const issue = await github.createIssue(repo, fixTitle(red), fixBody(repo, red), FIX_LABELS)
   return { issue, adopted: false }

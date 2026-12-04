@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
 import type { FileSystemPort } from "@spy4x/platform/server"
@@ -11,6 +12,8 @@ import {
   type Harness,
   harnessDir,
   INSTALL_PLACE,
+  MEMORY_PLACE,
+  OWNER_PLACE,
   readHarness,
   SHIPPED_HARNESS_DIR,
 } from "./harness.ts"
@@ -171,6 +174,11 @@ Deno.test(`the install place in a brief is filled with the installation's folder
   expect(filled).toContain(`/opt/ringmaster/infra/scripts/engine-agent-run.ts`)
 })
 
+Deno.test(`the owner and memory places are filled from the installation's settings`, () => {
+  const filled = fillInstall(`${OWNER_PLACE}/ringmaster and ${MEMORY_PLACE}`, `/opt/ringmaster`)
+  expect(filled).toBe(`acme/ringmaster and acme/memory`)
+})
+
 Deno.test(`no shipped brief or harness file names a path of one machine or its owner`, async () => {
   const harnessFiles = [
     `${SHIPPED_HARNESS_DIR}/rules.md`,
@@ -180,12 +188,12 @@ Deno.test(`no shipped brief or harness file names a path of one machine or its o
   for (const file of [...BRIEFS, ...harnessFiles]) {
     const text = await runtimeFileSystem.readText(file)
     expect(text).not.toBeNull()
-    for (const owned of [`$HOME/apps`, `/home/`, `~/sync`]) {
+    for (const owned of [`$HOME/apps`, `/home/`, `/srv`]) {
       expect({ file, has: text!.includes(owned) }).toEqual({ file, has: false })
     }
   }
   for (const file of harnessFiles) {
     const text = await runtimeFileSystem.readText(file)
-    expect({ file, has: text!.includes(`spy4x`) }).toEqual({ file, has: false })
+    expect({ file, has: text!.includes(`acme`) }).toEqual({ file, has: false })
   }
 })

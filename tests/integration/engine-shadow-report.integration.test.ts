@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -21,7 +22,7 @@ async function run(
 ) {
   await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
       budget_micros, max_turns, allow, started_at, ended_at, status, project)
-    VALUES (${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${issue}, 600,
+    VALUES (${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/u/sync/code', ${issue}, 600,
       1000000, 10, '[]', ${startedAt}, ${endedAt}, ${status}, NULL)`
 }
 
@@ -29,74 +30,74 @@ Deno.test(`the report's inputs leave out the red-main decision kinds`, async () 
   await withEngineSchema(async (sql) => {
     const held = { kind: DecisionKind.WouldHoldMerge, reason: `held merge` }
     await tickAt(sql, `05:00`, [
-      pick(`spy4x/pursekin#1`),
-      pick(`spy4x/pursekin#1`, held),
-      pick(`spy4x/pursekin#2`, held),
-      pick(`spy4x/pursekin#3`, { kind: DecisionKind.WouldFileFix, reason: `would file` }),
-      pick(`spy4x/pursekin#4`, { kind: DecisionKind.WouldAlert, reason: `would alert` }),
+      pick(`acme/shop#1`),
+      pick(`acme/shop#1`, held),
+      pick(`acme/shop#2`, held),
+      pick(`acme/shop#3`, { kind: DecisionKind.WouldFileFix, reason: `would file` }),
+      pick(`acme/shop#4`, { kind: DecisionKind.WouldAlert, reason: `would alert` }),
       pick(``, { kind: DecisionKind.WouldRelease, issue: null, reason: `would release merges` }),
     ])
     const planned = at(`00:00`)
     for (const n of [1, 2, 3, 4]) {
       await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
-        VALUES (${`spy4x/pursekin#${n}`}, 't', 'backlog', 1, 'queued', ${planned}, ${planned})`
+        VALUES (${`acme/shop#${n}`}, 't', 'backlog', 1, 'queued', ${planned}, ${planned})`
     }
     const inputs = await readReportInputs(sql, DAY)
     expect(inputs.decisions.map((row) => [row.issue, row.kind])).toEqual([
-      [`spy4x/pursekin#1`, DecisionKind.WouldStart],
+      [`acme/shop#1`, DecisionKind.WouldStart],
     ])
-    expect(inputs.queue.map((row) => row.issue)).toEqual([`spy4x/pursekin#1`])
+    expect(inputs.queue.map((row) => row.issue)).toEqual([`acme/shop#1`])
   })
 })
 
 Deno.test(`the report still reads a day holding release decisions`, async () => {
   await withEngineSchema(async (sql) => {
     await tickAt(sql, `05:00`, [
-      pick(`spy4x/pursekin#1`),
-      pick(`spy4x/pursekin#2`, { kind: DecisionKind.WouldHoldRelease, reason: `held release` }),
-      pick(`spy4x/pursekin#3`, { kind: DecisionKind.WouldReleaseStep, reason: `reached checks` }),
+      pick(`acme/shop#1`),
+      pick(`acme/shop#2`, { kind: DecisionKind.WouldHoldRelease, reason: `held release` }),
+      pick(`acme/shop#3`, { kind: DecisionKind.WouldReleaseStep, reason: `reached checks` }),
     ])
     const inputs = await readReportInputs(sql, DAY)
     expect(inputs.decisions.map((row) => [row.issue, row.kind])).toEqual([
-      [`spy4x/pursekin#1`, DecisionKind.WouldStart],
+      [`acme/shop#1`, DecisionKind.WouldStart],
     ])
   })
 })
 
 Deno.test(`the report reads one UTC day from Postgres and sorts its issues into buckets`, async () => {
   await withEngineSchema(async (sql) => {
-    await tickAt(sql, `04:55`, [pick(`spy4x/pursekin#1`), pick(`spy4x/pursekin#2`)])
+    await tickAt(sql, `04:55`, [pick(`acme/shop#1`), pick(`acme/shop#2`)])
     await tickAt(sql, `05:00`, [
-      pick(`spy4x/pursekin#1`),
-      pick(`spy4x/pursekin#3`, {
+      pick(`acme/shop#1`),
+      pick(`acme/shop#3`, {
         kind: DecisionKind.Waiting,
-        reason: `blocked by spy4x/pursekin#4`,
-        waitsOn: [`spy4x/pursekin#4`],
+        reason: `blocked by acme/shop#4`,
+        waitsOn: [`acme/shop#4`],
       }),
     ])
-    await tickAt(sql, `10:00`, [pick(`spy4x/pursekin#1`)])
+    await tickAt(sql, `10:00`, [pick(`acme/shop#1`)])
     await tickAt(sql, `23:59`, [
       pick(``, { kind: DecisionKind.Stopped, project: null, issue: null }),
     ])
     await sql`INSERT INTO tick_decisions (id, tick_id, at, project, issue, kind, reason)
-      VALUES (${uuidV7()}, ${uuidV7()}, ${new Date(`2026-11-13T00:00:00.000Z`)}, 'pursekin',
-        'spy4x/pursekin#9', 1, 'the next day')`
-    await run(sql, `spy4x/pursekin#1`, at(`01:00`), `parked`, at(`02:00`))
-    await run(sql, `spy4x/pursekin#1`, at(`05:02`))
-    await run(sql, `spy4x/pursekin#2`, new Date(`2026-11-11T22:00:00.000Z`))
-    await run(sql, `spy4x/pursekin#3`, at(`06:00`), `done`, at(`07:00`))
-    await run(sql, `spy4x/pursekin#5`, at(`03:00`), `done`, at(`04:00`))
+      VALUES (${uuidV7()}, ${uuidV7()}, ${new Date(`2026-11-13T00:00:00.000Z`)}, 'shop',
+        'acme/shop#9', 1, 'the next day')`
+    await run(sql, `acme/shop#1`, at(`01:00`), `parked`, at(`02:00`))
+    await run(sql, `acme/shop#1`, at(`05:02`))
+    await run(sql, `acme/shop#2`, new Date(`2026-11-11T22:00:00.000Z`))
+    await run(sql, `acme/shop#3`, at(`06:00`), `done`, at(`07:00`))
+    await run(sql, `acme/shop#5`, at(`03:00`), `done`, at(`04:00`))
     await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
-      VALUES ('spy4x/pursekin#1', 't', 'backlog', 3, 'claimed', ${at(`00:00`)}, ${at(`00:00`)})`
+      VALUES ('acme/shop#1', 't', 'backlog', 3, 'claimed', ${at(`00:00`)}, ${at(`00:00`)})`
     await sql`INSERT INTO engine_queue (issue, title, source, rank, status, merges, planned_at,
         updated_at)
-      VALUES ('spy4x/pursekin#2', 't', 'gate-sweep', 0, 'queued',
-        '[{"pr":"spy4x/pursekin#40","head":"abc1234"}]', ${at(`00:00`)}, ${at(`00:00`)})`
+      VALUES ('acme/shop#2', 't', 'gate-sweep', 0, 'queued',
+        '[{"pr":"acme/shop#40","head":"abc1234"}]', ${at(`00:00`)}, ${at(`00:00`)})`
 
     const inputs = await readReportInputs(sql, DAY)
     expect(inputs.queue.map((entry) => [entry.issue, entry.merging]).sort()).toEqual([
-      [`spy4x/pursekin#1`, false],
-      [`spy4x/pursekin#2`, true],
+      [`acme/shop#1`, false],
+      [`acme/shop#2`, true],
     ])
 
     const out = await main([`--day`, DAY], { read: (day) => readReportInputs(sql, day) })
@@ -108,9 +109,9 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
         window: { from: `${DAY}T04:55:00.000Z`, to: `${DAY}T23:59:00.000Z` },
         note: null,
         projects: [{
-          project: `pursekin`,
+          project: `shop`,
           both: [{
-            issue: `spy4x/pursekin#1`,
+            issue: `acme/shop#1`,
             newAt: `${DAY}T04:55:00.000Z`,
             oldAt: `${DAY}T05:02:00.000Z`,
             oldStarts: 1,
@@ -119,7 +120,7 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             oldReason: `old queue: backlog, rank 3, claimed; after a parked run`,
           }],
           onlyNew: [{
-            issue: `spy4x/pursekin#2`,
+            issue: `acme/shop#2`,
             newAt: `${DAY}T04:55:00.000Z`,
             oldAt: null,
             oldStarts: 0,
@@ -132,18 +133,18 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             oldMergedInCode: false,
           }],
           onlyOld: [{
-            issue: `spy4x/pursekin#3`,
+            issue: `acme/shop#3`,
             newAt: null,
             oldAt: `${DAY}T06:00:00.000Z`,
             oldStarts: 1,
             oldStartedAt: [`${DAY}T06:00:00.000Z`],
             newReason:
-              `waiting, rank 2: blocked by spy4x/pursekin#4 (waits on spy4x/pursekin#4) (row at ${DAY}T05:00:00.000Z)`,
+              `waiting, rank 2: blocked by acme/shop#4 (waits on acme/shop#4) (row at ${DAY}T05:00:00.000Z)`,
             oldReason: `not in the old queue`,
             newDecision: {
               tickId: expect.any(String),
               at: `${DAY}T05:00:00.000Z`,
-              project: `pursekin`,
+              project: `shop`,
               kind: DecisionKind.Waiting,
               rank: 2,
               noSlot: null,

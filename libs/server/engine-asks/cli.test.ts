@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { askArgs, type AskCliDeps, main } from "./cli.ts"
@@ -20,7 +21,7 @@ function untouched(): { deps: AskCliDeps; touched: string[] } {
     },
     env: { get: () => undefined },
     now: () => new Date(`2026-11-12T03:00:00.000Z`),
-    cwd: `/home/owner/sync/code/seed`,
+    cwd: `/home/u/sync/code/seed`,
   }
   return { deps, touched }
 }
@@ -57,14 +58,14 @@ for (const [what, args] of BAD) {
 
 Deno.test(`a project folder name too long for an ask exits 2 and touches nothing`, async () => {
   const { deps, touched } = untouched()
-  deps.cwd = `/home/owner/sync/code/${`p`.repeat(101)}`
+  deps.cwd = `/home/u/sync/code/${`p`.repeat(101)}`
   expect((await main([`--kind`, `info`, `FYI`], deps)).code).toBe(2)
   expect(touched).toEqual([])
 })
 
 Deno.test(`the question is every word joined, and --option repeats in order`, () => {
   const args = [`--kind`, `decision`, `Ship`, `--option`, `Yes`, `v2?`, `--option`, `No`]
-  expect(askArgs(args, null, `/home/owner/sync/code/seed`)).toEqual({
+  expect(askArgs(args, null, `/home/u/sync/code/seed`)).toEqual({
     project: `seed`,
     source: `ask:session`,
     kind: `decision`,

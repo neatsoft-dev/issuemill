@@ -169,7 +169,7 @@ a throwaway checkout, with a cache of its own:
 ```sh
 git worktree add --detach ../try-lib HEAD && cd ../try-lib
 export DENO_DIR=$(mktemp -d)
-# In deno.jsonc: add "links": ["/home/you/sync/code/preact-components/ui"], and set the
+# In deno.jsonc: add "links": ["/srv/code/preact-components/ui"], and set the
 # package's import to the version in that folder's deno.json, e.g. "jsr:@spy4x/preact-ui@18.1.0".
 deno install   # deno.lock now records the linked version
 deno task test libs/ui/notes.test.tsx

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { readReleases } from "./read-releases.ts"
@@ -11,7 +12,7 @@ const answering = (rows: unknown[]) =>
   }) as unknown as postgres.Sql
 
 const row = (after: string | null) => ({
-  issue: `spy4x/pursekin#70`,
+  issue: `acme/shop#70`,
   stage: `done`,
   created_at: new Date(`2026-11-12T04:00:00.000Z`),
   updated_at: new Date(`2026-11-12T05:02:00.000Z`),

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type EngineSettings, main, NO_BUDGET, type SettingsStore } from "./cli.ts"
 
@@ -31,7 +32,7 @@ const settings = (): EngineSettings => ({
   projects: [
     {
       name: `ringmaster-next`,
-      repo: `spy4x/ringmaster-next`,
+      repo: `acme/ringmaster-next`,
       live: true,
       checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: true },
       stop: null,
@@ -210,7 +211,7 @@ Deno.test(`a project setting finds the project by repo and sends its value now a
 
 Deno.test(`checks sets a project's required checks, comma-separated, and keeps its CI switch`, async () => {
   const { store, calls } = fakeStore()
-  const line = `set checks ci/circleci: test-linux, ci --project spy4x/ringmaster-next`
+  const line = `set checks ci/circleci: test-linux, ci --project acme/ringmaster-next`
   expect((await run(line, store)).code).toBe(0)
   expect((await run(`set checks off --project seed`, store)).code).toBe(0)
   expect(calls.map(({ name, args }) => [name, ...args.slice(0, 2)])).toEqual([

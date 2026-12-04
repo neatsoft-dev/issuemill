@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserMFAStatus, UserRole } from "@domain/identity"
@@ -199,7 +200,7 @@ Deno.test(`a resume ends every idle hold that still lasts, and leaves an ended o
   await withWorld(async (world) => {
     const ended = new Date(`2000-01-01T00:00:00.000Z`)
     await world.sql`INSERT INTO project_idle_holds (project, until)
-      VALUES ('pursekin', '2999-01-01T00:00:00Z'), ('seed', ${ended})`
+      VALUES ('blog', '2999-01-01T00:00:00Z'), ('seed', ${ended})`
     await seed(world.sql, `a`)
     const before = new Date()
     expect((await world.put(body(null, `a`))).status).toBe(200)

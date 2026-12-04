@@ -54,11 +54,11 @@ export interface ShowcaseAsk {
 }
 
 /** The run still going, whose activity line the demo video changes. */
-export const RUNNING_ISSUE = `spy4x/ringmaster#164`
+export const RUNNING_ISSUE = `acme/ringmaster#164`
 /** The finished run with a report, the reviewer's verdict and a merged pull request. */
-export const REPORTED_ISSUE = `spy4x/pursekin#88`
+export const REPORTED_ISSUE = `acme/shop#88`
 /** The parked run whose question the phone answers on Now. */
-export const PARKED_ISSUE = `spy4x/pursekin#91`
+export const PARKED_ISSUE = `acme/shop#91`
 /** The parked run's question, as Now's answer panel shows it. */
 export const PARKED_QUESTION = `Should money left in a budget roll over to the next month?`
 /** The answer the pictures type into the answer panel. */
@@ -69,7 +69,7 @@ export const PARKED_ANSWER =
 export const SHOWCASE_ACCOUNTS = [
   {
     name: `main`,
-    projects: [`pursekin`, `ringmaster`, `seed`],
+    projects: [`shop`, `ringmaster`, `seed`],
     session: 34,
     weekly: 46,
     resets: 70,
@@ -91,7 +91,7 @@ export const SHOWCASE_DAILY_LIMIT_USD = 50
 
 /** Each project's queued issues and its spend over the last 7 days, as Projects lists them. */
 const PROJECT_WEEK: Record<string, { queued: number; spend7Micros: number }> = {
-  pursekin: { queued: 4, spend7Micros: 74_200_000 },
+  shop: { queued: 4, spend7Micros: 74_200_000 },
   ringmaster: { queued: 2, spend7Micros: 58_600_000 },
   seed: { queued: 3, spend7Micros: 45_900_000 },
   "ts-libs": { queued: 1, spend7Micros: 13_400_000 },
@@ -100,16 +100,16 @@ const PROJECT_WEEK: Record<string, { queued: number; spend7Micros: number }> = {
 
 /** The order Priorities shows, first first, with each project's weight and today's focus. */
 export const SHOWCASE_PRIORITIES = {
-  order: [`pursekin`, `ringmaster`, `seed`, `ts-libs`, `preact-components`],
-  weights: { pursekin: 5, ringmaster: 3, seed: 2, "ts-libs": 1, "preact-components": 1 },
-  focus: [`pursekin`],
+  order: [`shop`, `ringmaster`, `seed`, `ts-libs`, `preact-components`],
+  weights: { shop: 5, ringmaster: 3, seed: 2, "ts-libs": 1, "preact-components": 1 },
+  focus: [`shop`],
   mode: `share`,
   waitHours: 6,
 }
 
 /** How many of each project's runs may go at once, as Limits shows it. */
 const LEAD_LIMITS: Record<string, number> = {
-  pursekin: 2,
+  shop: 2,
   ringmaster: 1,
   seed: 1,
   "ts-libs": 1,
@@ -139,12 +139,12 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
     activity: `Waiting for the reviewer's verdict on PR #422.`,
   },
   {
-    ...finished(`pursekin`, 88, `Import bank statements from CSV`, `done`, 4.85, 140, 52),
+    ...finished(`shop`, 88, `Import bank statements from CSV`, `done`, 4.85, 140, 52),
     summary: `Added a CSV import on the Transactions page. It reads the date, amount and ` +
       `description columns of the five banks in the issue, shows a preview, and skips rows ` +
       `already imported. Tests cover each bank's sample file. The PR merged after one review ` +
       `round.`,
-    prs: [`https://github.com/spy4x/pursekin/pull/89`],
+    prs: [`https://github.com/spy4x/shop/pull/89`],
     notes: [
       `Read the issue and the five sample statements.`,
       `Opened PR #89: CSV import with a preview on the Transactions page.`,
@@ -168,25 +168,25 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
     610,
     90,
   ),
-  finished(`pursekin`, 91, `Budgets per category`, `parked`, 2.75, 900, 35),
+  finished(`shop`, 91, `Budgets per category`, `parked`, 2.75, 900, 35),
   finished(`seed`, 415, `Sign in with a passkey`, `done`, 5.1, 1500, 64, 416),
   {
-    ...finished(`pursekin`, 93, `Recurring transactions`, `blocked`, 1.8, 2000, 22),
+    ...finished(`shop`, 93, `Recurring transactions`, `blocked`, 1.8, 2000, 22),
     blockedBy: [{ issue: PARKED_ISSUE, title: `Budgets per category` }],
   },
   finished(`ringmaster`, 160, `Lessons on the run page`, `done`, 3.95, 2900, 47, 161),
   finished(`ts-libs`, 99, `Typed environment loader`, `done`, 1.1, 4300, 15, 100),
-  finished(`pursekin`, 95, `Split a transaction`, `done`, 3.6, 5200, 44, 96),
+  finished(`shop`, 95, `Split a transaction`, `done`, 3.6, 5200, 44, 96),
   finished(`seed`, 418, `Export users as CSV in the admin panel`, `done`, 2.4, 5800, 33, 419),
   finished(`preact-components`, 214, `Tooltips on the icon rail`, `done`, 0.8, 7000, 12, 215),
-  finished(`pursekin`, 97, `Currency rates at the transaction date`, `failed`, 2.9, 8600, 38),
+  finished(`shop`, 97, `Currency rates at the transaction date`, `failed`, 2.9, 8600, 38),
   finished(`ringmaster`, 158, `Weekly pace bar on Limits`, `done`, 4.4, 9300, 55, 159),
 ]
 
 /** The asks under "Needs you", oldest first: the parked run's question and one decision. */
 export const SHOWCASE_ASKS: ShowcaseAsk[] = [
   {
-    project: `pursekin`,
+    project: `shop`,
     issue: PARKED_ISSUE,
     kind: `question`,
     question: PARKED_QUESTION,
@@ -215,13 +215,13 @@ export const SHOWCASE_DIGEST = {
   done: 4,
   text: [
     `Merged overnight`,
-    `- pursekin#88 Import bank statements from CSV: https://github.com/spy4x/pursekin/pull/89`,
+    `- shop#88 Import bank statements from CSV: https://github.com/spy4x/shop/pull/89`,
     `- seed#412 Offline search across notes: https://github.com/spy4x/seed/pull/413`,
     `- ts-libs#97 Retry with backoff in the HTTP client: https://github.com/spy4x/ts-libs/pull/98`,
     `- seed#415 Sign in with a passkey: https://github.com/spy4x/seed/pull/416`,
     ``,
     `Waits for you`,
-    `- pursekin#91 Budgets per category: should unspent money roll over? The run is parked.`,
+    `- shop#91 Budgets per category: should unspent money roll over? The run is parked.`,
     `- preact-components#210: release keyboard support as 3.0, or keep 2.x?`,
     ``,
     `What the retro changed`,
@@ -230,7 +230,7 @@ export const SHOWCASE_DIGEST = {
   ].join(`\n`),
 }
 
-/** A finished run of `spy4x/<project>#<number>`, costing `usd`, merged as PR `pr` when given. */
+/** A finished run of `acme/<project>#<number>`, costing `usd`, merged as PR `pr` when given. */
 function finished(
   project: string,
   number: number,
@@ -243,7 +243,7 @@ function finished(
 ): ShowcaseRun {
   return {
     project,
-    issue: `spy4x/${project}#${number}`,
+    issue: `acme/${project}#${number}`,
     title,
     status,
     costMicros: Math.round(usd * 1_000_000),
@@ -296,7 +296,7 @@ function engineDay(date: Date): string {
 
 /** The spend per project over the month, most first, with its sessions. */
 const SPEND_BY_PROJECT = [
-  { project: `pursekin`, micros: 212_400_000, sessions: 96 },
+  { project: `shop`, micros: 212_400_000, sessions: 96 },
   { project: `ringmaster`, micros: 168_900_000, sessions: 81 },
   { project: `seed`, micros: 131_300_000, sessions: 64 },
   { project: `ts-libs`, micros: 38_700_000, sessions: 27 },
@@ -353,7 +353,7 @@ export function showcaseSpend(from: string, to: string, now: Date) {
     slowSteps: [
       { tool: `Bash`, project: `preact-components`, run: `#210`, sec: 1840, failed: true },
       { tool: `Bash`, project: `seed`, run: `#412`, sec: 612, failed: false },
-      { tool: `Agent`, project: `pursekin`, run: `#88`, sec: 488, failed: false },
+      { tool: `Agent`, project: `shop`, run: `#88`, sec: 488, failed: false },
     ],
     timeLost: [
       {

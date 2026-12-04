@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parseFlags, runId, startFlags, startInput } from "./flags.ts"
 import { RunMode } from "@domain/engine"

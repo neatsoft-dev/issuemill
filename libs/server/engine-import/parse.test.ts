@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { OUTPUT_LIMIT, parseLines, truncateBytes } from "./parse.ts"
 

@@ -35,7 +35,7 @@ export const PRIORITIES_ENTITY = `engine`
 /** Any number, so two sets run one after the other. */
 const PRIORITIES_LOCK = 4_900_326
 
-/** The engine's day is the homelab's, UTC+7 with no daylight saving (`engine_local_day`). */
+/** The engine's day is the host's, UTC+7 with no daylight saving (`engine_local_day`). */
 const ENGINE_OFFSET_MS = 7 * 3_600_000
 const DAY_MS = 86_400_000
 

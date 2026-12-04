@@ -1,4 +1,6 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import type postgres from "postgres"
@@ -21,7 +23,7 @@ import {
  * faked. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */
 
-const ISSUE = `spy4x/pursekin#1`
+const ISSUE = `acme/shop#1`
 
 /** A run start older than every commit a test makes at the current time. */
 const LONG_AGO = new Date(`2020-01-01T00:00:00.000Z`)
@@ -53,12 +55,13 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 const ok = (stdout: string): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
 
 /**
- * A main checkout of `pursekin` under a temporary home, with a bare `origin`. Git is real; `gh` is
+ * A main checkout of `shop` under a temporary home, with a bare `origin`. Git is real; `gh` is
  * faked through `gh.answer`, by default an empty list of merged pull requests.
  */
 async function rig() {
   const home = await Deno.makeTempDir()
-  const main = join(home, `sync`, `code`, `pursekin`)
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
+  const main = join(home, `sync`, `code`, `shop`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(main, { recursive: true })
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
@@ -322,7 +325,7 @@ rigTest(`a merged pull request keeps the deleted remote branch deleted`, async (
     `pr`,
     `list`,
     `--repo`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--head=fix/a`,
     `--state`,
     `merged`,
@@ -484,12 +487,13 @@ rigTest(`reports a worktree whose last commit time cannot be read`, async (r) =>
 
 Deno.test(`reports a missing main checkout instead of throwing`, async () => {
   const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   try {
     const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, events: `` }
     const lines = await rescueUnpushed({ home, exec: runCommand }, ISSUE, run, [])
     expect(lines[0]).toBe(`## Unpushed work`)
     expect(lines[1]).toContain(
-      `Could not list the worktrees of ${join(home, `sync`, `code`, `pursekin`)}`,
+      `Could not list the worktrees of ${join(home, `sync`, `code`, `shop`)}`,
     )
   } finally {
     await Deno.remove(home, { recursive: true })

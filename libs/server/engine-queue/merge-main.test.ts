@@ -1,4 +1,6 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -11,7 +13,7 @@ import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
  * (`infra/scripts/test.ts`).
  */
 
-const PR = `spy4x/pursekin#12`
+const PR = `acme/shop#12`
 const BRANCH = `feat/thing`
 
 /** The options `git` needs for a commit on any machine. */
@@ -34,14 +36,15 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 const ok = (stdout = ``): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
 
 /**
- * A main checkout of `pursekin` under a temporary home with a bare `origin`. `main` starts with
+ * A main checkout of `shop` under a temporary home with a bare `origin`. `main` starts with
  * `a.txt`, `b.txt` and a lock; {@link BRANCH} forks from it. `branch` and `main` commit `files` on
  * their branch and push it; `deno install` runs `install`, by default a lock that settles at once.
  * Every command is recorded.
  */
 async function rig() {
   const home = await Deno.makeTempDir()
-  const main = join(home, `sync`, `code`, `pursekin`)
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
+  const main = join(home, `sync`, `code`, `shop`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(main, { recursive: true })
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
@@ -294,7 +297,7 @@ for (
     [`a base branch that would force a push`, { base: `+main` }],
     [`a head branch in a fork`, { fork: true }],
     [`a head that is no full commit id`, { head: `HEAD` }],
-    [`a reference that is no owner/repo#n`, { pr: `spy4x/..#1` }],
+    [`a reference that is no owner/repo#n`, { pr: `acme/..#1` }],
   ] as const
 ) {
   Deno.test(`${what} stops the merge before any command runs`, async () => {

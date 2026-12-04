@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserRole } from "@domain/identity"
@@ -38,7 +39,7 @@ async function withSchema(
     await applyMigrations(sql)
     await sql`
       INSERT INTO projects_added (name, repo)
-      VALUES ('alpha', 'spy4x/alpha'), ('beta', 'spy4x/beta'), ('gamma', 'spy4x/gamma')`
+      VALUES ('alpha', 'acme/alpha'), ('beta', 'acme/beta'), ('gamma', 'acme/gamma')`
     await body(sql, app)
   } finally {
     await app.end({ timeout: 5 })

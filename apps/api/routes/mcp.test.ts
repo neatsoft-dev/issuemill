@@ -246,10 +246,10 @@ describe("MCP route", () => {
 
     it("passes list_runs filters to the reader with the default limit", async () => {
       const { app, filters } = buildApp()
-      await toolJson(app, "list_runs", { project: "pursekin", since: "2026-11-01T00:00:00Z" })
+      await toolJson(app, "list_runs", { project: "shop", since: "2026-11-01T00:00:00Z" })
       await toolJson(app, "list_runs", { limit: 100, status: "done" })
       expect(filters).toEqual([
-        { project: "pursekin", since: new Date("2026-11-01T00:00:00Z"), limit: 20 },
+        { project: "shop", since: new Date("2026-11-01T00:00:00Z"), limit: 20 },
         { status: "done", limit: 100 },
       ])
     })

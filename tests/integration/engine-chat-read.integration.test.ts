@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { CHAT_TOOLS_MAX, CHAT_TURNS_MAX } from "@domain/engine"

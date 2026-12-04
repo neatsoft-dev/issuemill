@@ -196,7 +196,7 @@ function waiting(n: number, kind: string, title = `Ask ${n}?`, answered = false)
     kind,
     title,
     url: null,
-    issue: `spy4x/ringmaster#${n}`,
+    issue: `acme/ringmaster#${n}`,
     runId: null,
     reason: ``,
     options: [],
@@ -229,7 +229,7 @@ describe("Now's commands in the palette", () => {
       [`${NOW_ASK_COMMAND}${rows[0].askId}`, "Answer: \u2068Ship today?\u2069"],
       [`${NOW_ASK_COMMAND}${rows[1].askId}`, "Answer: \u2068Which port?\u2069"],
       [
-        `${NOW_ASK_COMMAND}blocked:spy4x/ringmaster#3:${rows[2].since}`,
+        `${NOW_ASK_COMMAND}blocked:acme/ringmaster#3:${rows[2].since}`,
         "Mark done: \u2068CI is red\u2069",
       ],
     ])

@@ -34,7 +34,7 @@ export const afterAttempt = (attempts: number): QueueStatus =>
 
 /** A pull request a parked run asks to merge once it is green. */
 export interface RunMerge {
-  /** `spy4x/repo#n`. */
+  /** `<owner>/repo#n`. */
   pr: string
   /** The 40-character commit the run checked. */
   head: string

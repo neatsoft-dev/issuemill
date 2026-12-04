@@ -448,18 +448,19 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
 }
 
 /**
- * Where the main checkout, the state file and the deploy marker are, from the environment or under
- * `HOME`. The dispatcher reads the marker only at its `HOME` default (`deployMarkerPath`), so
+ * Where the main checkout (`ringmaster` in `ENGINE_CODE_ROOT`), the state file and the deploy
+ * marker (under `HOME`) are, unless the environment names them. The dispatcher reads the marker only at its `HOME` default (`deployMarkerPath`), so
  * `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the live engine.
  */
 export function updatePaths(env: EnvReader): { checkout: string; state: string; marker: string } {
   const home = env.get(`HOME`)
-  const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) ||
-    (home && `${home}/sync/code/ringmaster`)
+  const root = env.get(`ENGINE_CODE_ROOT`)
+  const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) || (root && `${root}/ringmaster`)
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/.local/state/ringmaster-next/engine-update.json`)
   const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))
-  if (!checkout || !state || !marker) throw new Error(`Missing environment variable: HOME`)
+  if (!checkout) throw new Error(`Missing environment variable: ENGINE_CODE_ROOT`)
+  if (!state || !marker) throw new Error(`Missing environment variable: HOME`)
   return { checkout, state, marker }
 }
 

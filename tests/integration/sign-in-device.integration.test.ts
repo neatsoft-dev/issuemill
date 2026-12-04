@@ -32,7 +32,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
  * The device cookie against lockout (spy4x/ringmaster-next#77), against a real Postgres: the real
  * sign-in route, sign-in, lock per name over `password_failures` and auth rate limits, with one
  * clock the test moves. Every stranger comes from the one address all visitors share behind the
- * homelab's ingress, unless a test says otherwise.
+ * server's ingress, unless a test says otherwise.
  *
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md). It fails when
  * they are missing rather than skipping.

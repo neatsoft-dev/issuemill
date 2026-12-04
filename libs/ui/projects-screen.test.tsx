@@ -31,7 +31,7 @@ const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow =
 })
 
 const PROJECTS: ProjectListRow[] = [
-  row(`pursekin`, { running: 2, leadLimit: 3, queued: 7, needsYou: 1, spend7Micros: 112_000_000 }),
+  row(`shop`, { running: 2, leadLimit: 3, queued: 7, needsYou: 1, spend7Micros: 112_000_000 }),
   row(`seed`, { running: 1, leadLimit: 0, spend7Micros: 4_500_000 }),
   row(`zond`),
   row(`a b#c`, { leadLimit: 1 }),
@@ -131,7 +131,7 @@ describe(`Projects' rows`, () => {
   it(`lists each project in the API's order, with its load, queue, needs-you and spend`, async () => {
     await mount()
     expect(rows().map((tr) => tr.querySelector(`[data-e2e="projects-row-link"]`)?.textContent))
-      .toEqual([`pursekin`, `seed`, `zond`, `a b#c`])
+      .toEqual([`shop`, `seed`, `zond`, `a b#c`])
     expect(cells()[0]).toEqual([`personal`, `2 of 3 running`, `7`, `1`, `$112`])
     expect(metas()[0]).toEqual([`2 of 3 running`, `personal`, `7 queued`, `1 needs you`, `$112`])
   })
@@ -167,13 +167,13 @@ describe(`Projects' rows`, () => {
 
   it(`shows each project's account, and flags one the host has no sign-in for`, async () => {
     await mount({
-      projects: [row(`pursekin`, { account: `neatsoft` }), row(`seed`)],
+      projects: [row(`shop`, { account: `neatsoft` }), row(`seed`)],
       accounts: [
         {
           name: `neatsoft`,
           signedIn: false,
           group: null,
-          projects: [`pursekin`],
+          projects: [`shop`],
           usage: null,
           hold: null,
         },
@@ -195,7 +195,7 @@ describe(`Projects' rows`, () => {
     const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
     await mount({
       projects: [
-        row(`pursekin`, { account: `neatsoft`, group }),
+        row(`shop`, { account: `neatsoft`, group }),
         row(`orphan`, { account: null, group: null }),
       ],
     })
@@ -210,7 +210,7 @@ describe(`Projects' rows`, () => {
     const links = [...document.querySelectorAll(`[data-e2e="projects-row-link"]`)]
     expect(links[3].getAttribute(`href`)).toBe(`/projects/a%20b%23c`)
     await act(() => (links[0] as unknown as HTMLElement).click())
-    expect(calls.navigated).toEqual([`/projects/pursekin`])
+    expect(calls.navigated).toEqual([`/projects/shop`])
   })
 
   it(`j and k move the highlight and Enter opens that project`, async () => {

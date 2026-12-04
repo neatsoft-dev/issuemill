@@ -22,7 +22,7 @@ import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
-import { OWNER } from "./plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 
 /** The marker that opens the Facts block this command owns. */
 export const BEGIN = `<!-- facts -->`
@@ -332,7 +332,7 @@ function parseArgs(args: string[]): { pr: number; file: string; worktree?: strin
 
 /**
  * Runs the facts of `<facts-file>` for PR `<pr>` and writes them into its body. Refuses, writing
- * nothing, when the file is tracked in the worktree, the PR's author is not {@link OWNER}, the
+ * nothing, when the file is tracked in the worktree, the PR's author is not the owner (`ENGINE_OWNER`), the
  * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, the
  * secret scan flags a fact, or the PR changed while the facts ran.
  */
@@ -359,8 +359,8 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       tree,
     )
     const pull = await viewPull(deps, pr, repo)
-    if (pull.author.login !== OWNER) {
-      return refuse(`${repo}#${pr} is by ${pull.author.login}, not ${OWNER}`)
+    if (pull.author.login !== install().owner) {
+      return refuse(`${repo}#${pr} is by ${pull.author.login}, not ${install().owner}`)
     }
     const head = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
     if (head !== pull.headRefOid) {

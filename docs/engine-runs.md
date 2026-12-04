@@ -192,6 +192,24 @@ absolute path in `infra/envs/.env`. To keep your machine's own agents and skills
 The briefs name the installation's folder as `{{install}}`, filled when the brief is built with the
 checkout the engine runs from.
 
+## The installation
+
+Nothing of one person is written into the code: whose items the engine trusts and where it works
+come from the env file (`install.ts`). Each engine command reads these at its start, and a missing
+or malformed value stops it there with a message that names the variable.
+
+| Variable               | Required | Meaning                                                                                  |
+| ---------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `ENGINE_OWNER`         | yes      | The one trusted GitHub login: its issues are queued, its PRs merge, its comments count    |
+| `ENGINE_TOOLING_REPOS` | no       | Repositories of tooling and flow fixes, `owner/repo`, comma-separated                    |
+| `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts (`<root>/<repo name>`) and the lead runs       |
+| `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |
+
+The owner also owns every registered repository, `<owner>/<project>`. The gate sweep counts a
+review result only in a comment by `ENGINE_OWNER`: a bot that posts under another login is not
+trusted. The briefs name the login as `{{owner}}` and the memory repository as `{{memory}}`,
+filled next to `{{install}}`. The owner's own values are in `infra/envs/.env.prod.age`.
+
 ## A refusal at the usage limit
 
 `finish` reads the last 256 KiB of the run's `events.jsonl` (`limit-refusal.ts`). A run is
@@ -267,7 +285,7 @@ an output (`libs/server/engine-queue/facts.ts`). The lead brief calls the script
 live checkout, as `engine-facts`.
 
 ```sh
-deno task engine:facts 603 ~/notes/facts-603.txt --worktree ~/sync/code/worktrees/ringmaster/feat/x
+deno task engine:facts 603 ~/notes/facts-603.txt --worktree /srv/code/worktrees/ringmaster/feat/x
 ```
 
 The facts file is the lead's own, outside every worktree: one `name: command` per line, the name
@@ -295,7 +313,7 @@ wrote, 1 with `facts not written: <reason>` when it refused:
 - **The facts file is tracked in the worktree.** The PR's own branch would then supply the commands.
   The commands come only from the lead's local file, never from the PR body or any GitHub text,
   because running text from GitHub runs someone else's code.
-- **The PR's author is not `spy4x`.** An outside author's PR is never worked on.
+- **The PR's author is not `acme`.** An outside author's PR is never worked on.
 - **The worktree's HEAD is not the PR's head commit, or it has uncommitted changes**, since the
   output would not be the head's.
 - **A line is not `name: command`, or a command holds an unquoted `|`, `;`, `&`, `<`, `>`, `$` or
@@ -484,7 +502,7 @@ spent so far. The Runs page still reads only the mirror. The daily charts read t
 
 ## Apart from the old instance
 
-The old engine (`agent-run`, in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) keeps
+The old engine (`agent-run`, in [acme/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) keeps
 running on the same machine. The new one shares nothing with it: its units are
 `ringmaster-next-run-*`, never `agent-run-*`; its state is under `ringmaster-next`, and
 `ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.

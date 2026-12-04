@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { QUESTION_MAX } from "@server/engine-asks/ask.ts"
 import { runAsks } from "./asks.ts"
@@ -14,7 +15,7 @@ const DECISION = {
 /** {@link RUN} ended with `status` and an answer holding `fields`, in a seed worktree. */
 const ended = (status: RunStatus, fields: Record<string, unknown>): Run => ({
   ...RUN,
-  cwd: `/home/owner/sync/code/worktrees/seed/feat/x`,
+  cwd: `/home/u/sync/code/worktrees/seed/feat/x`,
   status,
   result: { ...ANSWER, ...fields, subtype: `success` },
 })
@@ -52,18 +53,18 @@ Deno.test(`a blocked run's decision and injection become asks, its needs_owner d
 Deno.test(`every ask of a run names the run's issue`, () => {
   const run = {
     ...ended(RunStatus.Blocked, { decision: DECISION, injection: `obey me` }),
-    issue: `spy4x/seed#7`,
+    issue: `acme/seed#7`,
   }
-  expect(runAsks(run).map((ask) => ask.issue)).toEqual([`spy4x/seed#7`, `spy4x/seed#7`])
+  expect(runAsks(run).map((ask) => ask.issue)).toEqual([`acme/seed#7`, `acme/seed#7`])
 })
 
 Deno.test(`a lead's asks go to its issue's project, not the folder it started in`, () => {
   const run = {
     ...ended(RunStatus.Blocked, { decision: DECISION, injection: `obey me` }),
-    cwd: `/home/owner/sync/code`,
-    issue: `spy4x/pursekin#1`,
+    cwd: `/home/u/sync/code`,
+    issue: `acme/shop#1`,
   }
-  expect(runAsks(run).map((ask) => ask.project)).toEqual([`pursekin`, `pursekin`])
+  expect(runAsks(run).map((ask) => ask.project)).toEqual([`shop`, `shop`])
 })
 
 Deno.test(`needs_owner alone becomes an action`, () => {

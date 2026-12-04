@@ -9,10 +9,11 @@
  */
 import { type } from "arktype"
 import { extract } from "@std/front-matter/yaml"
-import { fromFileUrl, join } from "@std/path"
+import { basename, fromFileUrl, join } from "@std/path"
 import type { FileSystemPort } from "@spy4x/platform/server"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { RunMode } from "@domain/engine"
+import { install, ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The installation's own folder: the checkout this code runs from. */
 export const INSTALL_DIR = fromFileUrl(new URL(`../../..`, import.meta.url)).replace(/\/+$/, ``)
@@ -22,6 +23,12 @@ export const SHIPPED_HARNESS_DIR = `${INSTALL_DIR}/harness`
 
 /** The place in a brief that names {@link INSTALL_DIR}. */
 export const INSTALL_PLACE = `{{install}}`
+
+/** The place in a brief that names the trusted login, `ENGINE_OWNER`. */
+export const OWNER_PLACE = `{{owner}}`
+
+/** The place in a brief that names the owner's memory repository, `<owner>/<memory folder name>`. */
+export const MEMORY_PLACE = `{{memory}}`
 
 /** `ENGINE_HARNESS`: `shipped`, `machine`, or an absolute path on one line. */
 export const HarnessSetting = type(`'shipped' | 'machine'`).or(/^\/[^\n\r\0]*$/)
@@ -131,7 +138,15 @@ export function harnessArgs(mode: RunMode, harness: Harness | null): string[] {
   ]
 }
 
-/** `brief` with every {@link INSTALL_PLACE} filled with the installation's folder `dir`. */
+/**
+ * `brief` with every {@link INSTALL_PLACE} filled with the installation's folder `dir`, every
+ * {@link OWNER_PLACE} with the trusted login and every {@link MEMORY_PLACE} with the memory
+ * repository, both from the installation's settings (`install.ts`).
+ */
 export function fillInstall(brief: string, dir = INSTALL_DIR): string {
-  return brief.replaceAll(INSTALL_PLACE, dir)
+  const { owner, memoryDir } = install()
+  return brief
+    .replaceAll(INSTALL_PLACE, dir)
+    .replaceAll(OWNER_PLACE, owner)
+    .replaceAll(MEMORY_PLACE, ownerRepo(basename(memoryDir)))
 }

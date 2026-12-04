@@ -42,6 +42,7 @@ import type { AccountFilesPort } from "../../libs/server/engine-runs/account-tok
 import { agentFor } from "../../libs/server/engine-runs/agent.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import { harnessDir, readHarness } from "../../libs/server/engine-runs/harness.ts"
+import { install } from "../../libs/server/engine-settings/install.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
 import { DOCKER_TIMEOUT_MS, runFiles } from "../../libs/server/engine-runs/run.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
@@ -257,8 +258,10 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const now = () => new Date()
   const rescue = { sql, exec, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
   const push = hostPusher(sql, env)
-  // Read now, so a wrong ENGINE_HARNESS stops every engine command at its start.
+  // Read now, so a wrong ENGINE_HARNESS or installation setting stops every engine command at its
+  // start.
   const harness = harnessDir(env)
+  install()
   return {
     sql,
     runner: systemdRunner(),

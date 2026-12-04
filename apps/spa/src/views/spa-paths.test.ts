@@ -195,7 +195,7 @@ describe("Issuemill's routes", () => {
   it("lists Projects, Add project, Runs, Spend, the daily digests, a project's, a run's and a digest's page in the route table", () => {
     expect(routeFor("/projects")).toBe("/projects")
     expect(routeFor("/projects/new")).toBe("/projects/new")
-    expect(routeFor("/projects/pursekin")).toBe("/projects/:name")
+    expect(routeFor("/projects/shop")).toBe("/projects/:name")
     expect(routeFor("/runs")).toBe("/runs")
     expect(routeFor("/runs/abc")).toBe("/runs/:id")
     expect(routeFor("/spend")).toBe("/spend")
@@ -208,7 +208,7 @@ describe("Issuemill's routes", () => {
       const path of [
         "/projects",
         "/projects/new",
-        "/projects/pursekin",
+        "/projects/shop",
         "/runs",
         "/runs/abc",
         "/spend",
@@ -222,7 +222,7 @@ describe("Issuemill's routes", () => {
 
   it("sends every old dashboard address through the redirect route", () => {
     expect(routeFor("/dashboard")).toBe("/dashboard")
-    for (const path of ["/dashboard/projects/pursekin", "/dashboard/anything/else"]) {
+    for (const path of ["/dashboard/projects/shop", "/dashboard/anything/else"]) {
       expect(routeFor(path), path).toBe("/dashboard/*")
     }
   })
@@ -236,7 +236,7 @@ describe("dashboardRedirect", () => {
   })
 
   it("sends an old project page to the project's new page, keeping the query", () => {
-    expect(dashboardRedirect("/dashboard/projects/pursekin")).toBe("/projects/pursekin")
+    expect(dashboardRedirect("/dashboard/projects/shop")).toBe("/projects/shop")
     expect(dashboardRedirect("/dashboard/projects/my%20app?tab=queue"))
       .toBe("/projects/my%20app?tab=queue")
   })

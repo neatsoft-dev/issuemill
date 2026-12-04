@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { NTFY_MAX_BYTES, type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { envOf } from "@server/engine-pushes/testing/fake-ntfy.ts"
@@ -75,7 +76,7 @@ function fullStored(): StoredDigest {
   }
 }
 
-const SUMMARY = `Merged 4 issues for $12.\nspy4x/pursekin#11 needs a chart library.`
+const SUMMARY = `Merged 4 issues for $12.\nspy4x/shop#11 needs a chart library.`
 
 Deno.test(`--ntfy stores the summary with the digest and the push begins with it`, async () => {
   const w = world({ ENGINE_PUSHES_LIVE: `true` })
@@ -257,6 +258,6 @@ Deno.test(`the memory checkout's state reaches the report's obstacles`, async ()
   w.deps.memory = () => Promise.resolve({ dirty: 2, behind: 0 })
   const outcome = await main([], w.deps)
   expect(outcome.text).toContain(
-    `- the memory checkout ~/sync/code/ai-memory has 2 uncommitted changes`,
+    `- the memory checkout has 2 uncommitted changes`,
   )
 })

@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -28,7 +29,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const T0 = new Date(`2026-12-02T00:00:00.000Z`)
 const HOUR = 3_600_000
-const HOME = `/home/owner`
+const HOME = `/home/u`
 const SEED = `${HOME}/sync/code/seed`
 const RUNS_DIR = `/state/runs`
 const BRIEF = `# Improve this product\n`
@@ -115,8 +116,8 @@ function review(sql: postgres.Sql, now: Date, files = fakeFiles()) {
 Deno.test(`the review switch's table keeps one row per project whose review is on`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO project_reviews (project, updated_by)
-      VALUES (${`seed`}, 1), (${`financy`}, 1)`
-    expect(await readProjectReviews(sql)).toEqual([`financy`, `seed`])
+      VALUES (${`seed`}, 1), (${`ledger`}, 1)`
+    expect(await readProjectReviews(sql)).toEqual([`ledger`, `seed`])
     expect(await readProjectReview(sql, `seed`)).toBe(true)
     expect(await readProjectReview(sql, `ringmaster`)).toBe(false)
     await expect(
@@ -128,11 +129,11 @@ Deno.test(`the review switch's table keeps one row per project whose review is o
 Deno.test(`the last review counts only review runs in that checkout that did not fail or hit the limit`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
-    await onAccount(sql, `financy`, DEFAULT_ACCOUNT)
+    await onAccount(sql, `ledger`, DEFAULT_ACCOUNT)
     const { lastReview } = reviewReads(sql, () => T0)
     expect(await lastReview(SEED)).toBeNull()
     await run(sql, { name: `retro`, at: new Date(T0.getTime() - HOUR) })
-    await run(sql, { cwd: `${HOME}/sync/code/financy`, at: new Date(T0.getTime() - HOUR) })
+    await run(sql, { cwd: `${HOME}/sync/code/ledger`, at: new Date(T0.getTime() - HOUR) })
     await run(sql, { at: new Date(T0.getTime() - 2 * HOUR), status: RunStatus.Failed })
     await run(sql, { at: new Date(T0.getTime() - 3 * HOUR), status: RunStatus.Limited })
     expect(await lastReview(SEED)).toBeNull()

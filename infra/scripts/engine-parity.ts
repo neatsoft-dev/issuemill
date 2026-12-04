@@ -30,7 +30,7 @@ export const PERMISSIONS = [
 
 /** Prints the report for `args` and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
-  // SQLite's date(x, 'localtime') reads the process's zone: the homelab's, as the views assume.
+  // SQLite's date(x, 'localtime') reads the process's zone: the host's, as the views assume.
   Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
   const sql = createSqlFromEnv(postgresEnv(processEnv))
   if (!sql) {

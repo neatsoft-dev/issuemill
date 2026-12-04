@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -77,7 +78,7 @@ interface Fields {
  */
 async function release(sql: postgres.Sql, stage: string, fields: Fields = {}): Promise<string> {
   const id = uuidV7()
-  const issue = fields.issue ?? `spy4x/ringmaster-next#9`
+  const issue = fields.issue ?? `acme/ringmaster-next#9`
   await sql`INSERT INTO queue_releases
       (id, source, repo, issue, level, recipe, version, stage, pr, head, merge_commit, error,
        attempts, created_at, updated_at)
@@ -103,7 +104,7 @@ function greenPr(gh: FakeGh): void {
   gh.bumpViews.set(PR, {
     state: `OPEN`,
     headRefOid: HEAD,
-    author: { login: `spy4x` },
+    author: { login: `acme` },
     title: `chore: release 1.5.0`,
     isDraft: false,
     mergeable: `MERGEABLE`,

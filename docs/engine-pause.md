@@ -9,12 +9,12 @@ gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
 
 ## The call
 
-The command `engine.pause.set` with `{ "value": "Deploying the homelab", "expected": null }` pauses
+The command `engine.pause.set` with `{ "value": "Deploying the host", "expected": null }` pauses
 the engine: `value` is the reason, and `expected` is the reason the caller last saw, `null` for none.
 An optional `until`, such as `"2026-11-21T09:00:00+07:00"`, ends the pause at that time ([below](#a-pause-until-a-time)):
 an ISO 8601 date-time with `Z` or an offset, after the server's clock and at most 366 days after
 it. Absent or `null`, the pause has no end.
-`{ "value": null, "expected": "Deploying the homelab" }` resumes it. It goes over the socket or
+`{ "value": null, "expected": "Deploying the host" }` resumes it. It goes over the socket or
 `POST /api/call/engine.pause.set`, with an idempotency key: a retry with the same key sets once and
 answers the first answer again. It sits behind the same-origin check, as every engine write. A body
 over the call route's 64 KiB cap is refused with 413 before the command runs. The answers, in order:

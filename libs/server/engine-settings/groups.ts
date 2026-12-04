@@ -198,7 +198,7 @@ export type RunAccount = { account: string; problem: null } | {
  * The account a run of `project` signs in as: the project's own, when that account belongs to the
  * project's group. A project with no account is refused ({@link noAccount}), and so is one whose
  * account is in another group ({@link accountOutsideGroup}), never run on another account instead.
- * Only a run of no project (`~/sync/code` itself, or outside it) signs in as `personal`.
+ * Only a run of no project (`<code root>` itself, or outside it) signs in as `personal`.
  */
 export async function readRunAccount(sql: postgres.Sql, project: string): Promise<RunAccount> {
   if (project === WORKSPACE || project === OTHER) return { account: DEFAULT_ACCOUNT, problem: null }
@@ -353,7 +353,7 @@ const GROUP_LIMIT_LOCK = 4_900_399
  * both engines' runs, each at its cost or, without one, at its estimate, as the engine-wide
  * `spentToday` counts them. A run's project comes from its issue and folder (`projectOf`), and its
  * group is that project's group now. A new engine's run of a project of no group, such as the
- * daily retro or a run in `~/sync/code` itself, counts for the group of the account it ran on, so
+ * daily retro or a run in `<code root>` itself, counts for the group of the account it ran on, so
  * no run escapes every limit. An old engine's run of such a project counts for none: its table
  * names no account.
  */

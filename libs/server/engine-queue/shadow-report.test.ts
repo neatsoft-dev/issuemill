@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { DecisionKind } from "./queue.ts"
 import { NoSlot } from "./room.ts"
@@ -14,7 +15,7 @@ import { main } from "./shadow-report-cli.ts"
 
 const DAY = `2026-11-12`
 const at = (time: string) => new Date(`${DAY}T${time}:00.000Z`)
-const SEED = `spy4x/seed`
+const SEED = `acme/seed`
 
 function decision(time: string, over: Partial<DecisionRow> = {}): DecisionRow {
   return {
@@ -188,9 +189,9 @@ Deno.test(`an only-old issue without a row takes a stopped row of the tick befor
   expect(all.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
   expect(all.onlyOld[0].newDecision?.kind).toBe(DecisionKind.Stopped)
   expect(all.onlyOld[0].newDecision?.noSlot).toBe(null)
-  const own = seed(report([stopped(`05:00`, `seed`), stopped(`05:00`, `pursekin`)], [run(`05:00`)]))
+  const own = seed(report([stopped(`05:00`, `seed`), stopped(`05:00`, `shop`)], [run(`05:00`)]))
   expect(own.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
-  const other = seed(report([stopped(`05:00`, `pursekin`), stopped(`06:00`)], [run(`05:00`)]))
+  const other = seed(report([stopped(`05:00`, `shop`), stopped(`06:00`)], [run(`05:00`)]))
   expect(other.onlyOld[0].newReason).toBe(`no decision row`)
   expect(other.onlyOld[0].newDecision).toBe(null)
 })
@@ -238,7 +239,7 @@ Deno.test(`an issue only the new engine chose says whether the old engine was ru
 })
 
 const GATE =
-  `gate-sweep: spy4x/seed#40 passed its gate on abc1234, so merge on green takes ${SEED}#1`
+  `gate-sweep: acme/seed#40 passed its gate on abc1234, so merge on green takes ${SEED}#1`
 
 Deno.test(`a gate-sweep start the old engine then ran in the window is in both`, () => {
   const out = seed(report([decision(`05:00`, { reason: GATE, rank: 0 }), LAST], [run(`05:30`)]))
@@ -291,12 +292,12 @@ Deno.test(`a day without tick decisions is an empty report that says so`, () => 
 Deno.test(`decisions and starts are grouped per project`, () => {
   const out = report([
     decision(`05:00`),
-    decision(`05:00`, { project: `pursekin`, issue: `spy4x/pursekin#3` }),
+    decision(`05:00`, { project: `shop`, issue: `acme/shop#3` }),
     LAST,
-  ], [run(`05:30`, { issue: `spy4x/pursekin#7`, project: `pursekin` })])
+  ], [run(`05:30`, { issue: `acme/shop#7`, project: `shop` })])
   expect(out.projects.map((p) => [p.project, p.onlyNew.length, p.onlyOld.length])).toEqual([
-    [`pursekin`, 1, 1],
     [`seed`, 1, 0],
+    [`shop`, 1, 1],
   ])
 })
 

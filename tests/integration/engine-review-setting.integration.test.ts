@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserRole } from "@domain/identity"
@@ -35,7 +36,7 @@ async function withSchema(
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
     await sql`
-      INSERT INTO projects_added (name, repo) VALUES ('alpha', 'spy4x/alpha'), ('beta', 'spy4x/beta')`
+      INSERT INTO projects_added (name, repo) VALUES ('alpha', 'acme/alpha'), ('beta', 'acme/beta')`
     const [{ id }] = await sql<{ id: number }[]>`
       WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
       INSERT INTO users (id, first_name, role)

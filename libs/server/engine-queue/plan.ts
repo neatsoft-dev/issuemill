@@ -6,20 +6,17 @@
  * @module
  */
 import { accountOf } from "@domain/engine"
+import { install } from "@server/engine-settings/install.ts"
 import type { Issue, Milestone } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
 
-/** The repositories of tooling and flow fixes, candidates at any time at `p2-high`. */
-export const TOOLING_REPOS = [`spy4x/dotfiles`, `spy4x/ringmaster`]
 /** Labels that keep an issue out of the queue everywhere. */
 const NEVER = [`manual`, `needs-decision`, `in-progress`]
 /** Labels that keep an issue out of the queue outside a milestone. */
 const LOW = [`p4-low`, `p5-someday`]
 /** Sources that stay ahead of every other candidate, in this order, whatever an order says. */
 const FIRST = [`p1`, `p1-tooling`]
-/** The only author whose issues are queued. */
-export const OWNER = `spy4x`
 /** A plan this old is made again, whatever changed. */
 export const PLAN_MAX_AGE_MS = 7 * 86_400_000
 /**
@@ -60,12 +57,12 @@ export function byDue(milestones: readonly Milestone[]): Milestone[] {
 }
 
 /**
- * Whether an issue may be queued: by `spy4x`, without `manual`, `needs-decision` or
+ * Whether an issue may be queued: by the owner (`ENGINE_OWNER`), without `manual`, `needs-decision` or
  * `in-progress`, and outside a milestone not at `p4-low` or `p5-someday`. `ours` passes over
  * `in-progress`: the old engine's own claim, or a stale one.
  */
 export function isCandidate(issue: Issue, inMilestone: boolean, ours = false): boolean {
-  if (issue.author.login !== OWNER) return false
+  if (issue.author.login !== install().owner) return false
   const labels = issue.labels.map((label) => label.name)
   const never = ours ? NEVER.filter((name) => name !== `in-progress`) : NEVER
   if (labels.some((name) => never.includes(name))) return false
@@ -269,7 +266,7 @@ export async function planHashes(
     issues.filter((issue) =>
       isCandidate(issue, false) &&
       (hasLabel(issue, `p1-critical`) || hasLabel(issue, `p1-tooling`) ||
-        (TOOLING_REPOS.includes(repo) && hasLabel(issue, `p2-high`)))
+        (install().toolingRepos.includes(repo) && hasLabel(issue, `p2-high`)))
     ).map((issue) => `${repo}#${issue.number}`)
   )
   return {

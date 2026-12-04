@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import {
@@ -35,7 +36,7 @@ const ask = (id: string, over: Partial<AskRecord>): AskRecord => ({
 })
 
 const BLOCKED: BlockedRecord = {
-  issue: `spy4x/pursekin#7`,
+  issue: `acme/shop#7`,
   title: `Fix sync`,
   reason: `CI red`,
   runId: null,
@@ -81,11 +82,11 @@ describe(`needsMe`, () => {
 
   it(`answers a blocked item with its reason and no ask`, () => {
     expect(answer([], [BLOCKED])).toEqual([{
-      project: `pursekin`,
+      project: `shop`,
       kind: `blocked`,
       title: `Fix sync`,
       url: null,
-      issue: `spy4x/pursekin#7`,
+      issue: `acme/shop#7`,
       runId: null,
       reason: `CI red`,
       since: at(0).toISOString(),
@@ -108,11 +109,11 @@ describe(`needsMe`, () => {
     })
     const rows = answer(
       [done, ask(`a2`, {})],
-      [BLOCKED, { ...BLOCKED, issue: `spy4x/pursekin#8` }],
+      [BLOCKED, { ...BLOCKED, issue: `acme/shop#8` }],
       [live({ askId: done.id }), live({ issue: BLOCKED.issue, blockedSince: BLOCKED.updatedAt })],
     )
     expect(rows.map((row) => row.ask?.id ?? row.issue)).toEqual([
-      `spy4x/pursekin#8`,
+      `acme/shop#8`,
       ask(`a2`, {}).id,
     ])
   })

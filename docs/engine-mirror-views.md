@@ -5,7 +5,7 @@ each column type maps, how the dashboard views are rebuilt, and how to compare t
 
 **You need:** this instance's Postgres with its migrations applied and a mirror pass just run
 ([Mirror the old engine's data](engine-mirror.md)), and read access to the old engine's file
-(`~/.local/state/agent-run/runs.sqlite` on the homelab).
+(`~/.local/state/agent-run/runs.sqlite` on the host).
 
 ## Type mapping
 
@@ -125,7 +125,7 @@ Three functions give SQLite's results:
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.
 - `engine_round(x, digits)`: SQLite's `ROUND`, half away from zero on the exact binary value, so
   61.65 seconds rounds to 61.6 as in SQLite.
-- `engine_local_day(at)`: SQLite's `date(at, 'localtime')` on the homelab, in `Asia/Ho_Chi_Minh`.
+- `engine_local_day(at)`: SQLite's `date(at, 'localtime')` on the host, in `Asia/Ho_Chi_Minh`.
 
 The migration's header lists the other differences it covers: `LIKE` ignores case, `NULL` sorts
 first, and text ties sort by bytes.
@@ -158,7 +158,7 @@ same shape.
 
 ## Size
 
-Measured on a copy of the homelab's file (1,026 sessions, 30,968 timed tool calls) into a local
+Measured on a copy of the host's file (1,026 sessions, 30,968 timed tool calls) into a local
 Postgres 18:
 
 | Run               | Wall time | Peak memory |

@@ -22,6 +22,7 @@ import {
   chatReads,
 } from "../../libs/server/engine-runs/chat-starter.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 
@@ -53,11 +54,6 @@ export async function main(args: string[], signal: AbortSignal): Promise<number>
     console.error(`usage: engine:chat [--once]`)
     return 2
   }
-  const home = processEnv.get(`HOME`)
-  if (!home) {
-    console.error(`chat: Missing environment variable: HOME`)
-    return 1
-  }
   const sql = createSqlFromEnv(postgresEnv(processEnv))
   if (!sql) {
     console.error(`chat: Missing environment variable: DB_HOST`)
@@ -72,7 +68,7 @@ export async function main(args: string[], signal: AbortSignal): Promise<number>
         first: await template(CHAT_TEMPLATE),
         followUp: await template(CHAT_FOLLOW_UP_TEMPLATE),
       },
-      cwd: `${home}/apps/ringmaster-next`,
+      cwd: INSTALL_DIR,
     }
     return await chatLoop(
       {

@@ -20,7 +20,7 @@ import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import type { LoadSignals } from "./load-hold.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { MODELS } from "./parked.ts"
-import { TOOLING_REPOS } from "./plan.ts"
+import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { type Decision, DecisionKind, type PlanStart, type QueueItem } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
 
@@ -94,7 +94,7 @@ export interface StarterDeps {
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   now(): Date
-  /** The home folder; every lead run works in `<home>/sync/code`. */
+  /** The home folder; every lead run works in the code root (`ENGINE_CODE_ROOT`). */
   home: string
   log(line: string): void
 }
@@ -235,7 +235,6 @@ export function leadBriefText(
 export const leadInput = (
   item: BriefItem,
   brief: string,
-  home: string,
   start: StartWhy,
   facts: PassFacts,
 ): StartInput => ({
@@ -244,7 +243,7 @@ export const leadInput = (
   mode: RunMode.Lead,
   model: `opus`,
   effort: `medium`,
-  cwd: `${home}/sync/code`,
+  cwd: install().codeRoot,
   deadlineSec: LEAD_DEADLINE_SEC,
   budgetMicros: LEAD_BUDGET_MICROS,
   maxTurns: LEAD_MAX_TURNS,
@@ -274,13 +273,13 @@ export function continueBriefText(brief: string, parked: ParkedStart, facts: Pas
 }
 
 /**
- * Why the parked row `parked` may not be started under `home`, or `null`: its model, its folder,
- * which must be `<home>/sync/code` or a folder in it, or its issue reference. The tick checked the
- * same, so a refusal here means the row changed or names another home.
+ * Why the parked row `parked` may not be started, or `null`: its model, its folder, which must be
+ * the code root (`ENGINE_CODE_ROOT`) or a folder in it, or its issue reference. The tick checked
+ * the same, so a refusal here means the row changed or names another folder.
  */
-export function parkedRefusal(parked: ParkedStart, home: string): string | null {
+export function parkedRefusal(parked: ParkedStart): string | null {
   if (!MODELS.includes(parked.model)) return `its model ${oneLine(parked.model)} is not allowed`
-  const root = `${home}/sync/code`
+  const root = install().codeRoot
   const parts = parked.cwd.slice(root.length).split(`/`).slice(1)
   if (
     !(parked.cwd === root || parked.cwd.startsWith(`${root}/`)) ||
@@ -333,7 +332,7 @@ async function continueOne(
     if (!await deps.claimParked(parkedId, id, deps.now())) {
       return deps.log(`starter: ${label} skipped: another run continued or ended it`)
     }
-    const refused = parkedRefusal(parked, deps.home)
+    const refused = parkedRefusal(parked)
     if (refused) return deps.log(`starter: ${label} refused for good: ${refused}`)
     const input = {
       ...continueInput(parked, brief, facts),
@@ -382,8 +381,8 @@ export function planBriefText(
 
 /**
  * Why `plan` may not be started, or `null`: its repository must be `owner/name` with plain folder
- * names, since its folder is `<home>/sync/code/<name>`, and each candidate an issue of it or of a
- * {@link TOOLING_REPOS} repository, which the first focus repository on the same account
+ * names, since its folder is `<code root>/<name>`, and each candidate an issue of it or of a
+ * tooling repository (`ENGINE_TOOLING_REPOS`), which the first focus repository on the same account
  * carries (`projectPlans`). The folder comes from the repository alone, never from a candidate.
  */
 export function planRefusal(plan: PlanStart): string | null {
@@ -393,25 +392,24 @@ export function planRefusal(plan: PlanStart): string | null {
   }
   const other = plan.candidates.find((candidate) => {
     const repo = ISSUE_REF.exec(candidate.issue)?.[1] ?? ``
-    return repo !== plan.repo && !TOOLING_REPOS.includes(repo)
+    return repo !== plan.repo && !install().toolingRepos.includes(repo)
   })
   return other
     ? `its candidate ${oneLine(other.issue)} is no issue of ${plan.repo} or a tooling repository`
     : null
 }
 
-/** The planning run on `plan`, in its repository's folder under `<home>/sync/code`. */
+/** The planning run on `plan`, in its repository's main checkout in the code root. */
 export const planInput = (
   plan: PlanStart,
   brief: string,
   relations: readonly RecordedRelation[],
-  home: string,
 ): StartInput => ({
   name: `plan ${plan.repo}`,
   mode: RunMode.Plan,
   model: `opus`,
   effort: `medium`,
-  cwd: `${home}/sync/code/${plan.repo.slice(plan.repo.indexOf(`/`) + 1)}`,
+  cwd: checkoutOf(plan.repo),
   deadlineSec: PLAN_DEADLINE_SEC,
   budgetMicros: PLAN_BUDGET_MICROS,
   maxTurns: PLAN_MAX_TURNS,
@@ -434,7 +432,7 @@ async function planOne(deps: StarterDeps, plan: PlanStart, brief: string): Promi
       return deps.log(`starter: ${label} skipped: another start claimed it`)
     }
     const relations = await deps.readRelations(refs)
-    const { body } = await deps.start(planInput(plan, brief, relations, deps.home))
+    const { body } = await deps.start(planInput(plan, brief, relations))
     if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
   } catch (error) {
@@ -500,7 +498,7 @@ async function startOne(
       return deps.log(`starter: ${issue} skipped: it is no longer queued`)
     }
     const input = {
-      ...leadInput(item, brief, deps.home, start, facts),
+      ...leadInput(item, brief, start, facts),
       id,
       finishing,
       ...(cause ? { cause } : {}),
@@ -536,7 +534,7 @@ export async function startUnqueued(
   }
   try {
     const { body } = await deps.start({
-      ...leadInput(item, brief, deps.home, NO_WHY, await passFacts(deps)),
+      ...leadInput(item, brief, NO_WHY, await passFacts(deps)),
       id: uuidV7(),
       cause,
     })

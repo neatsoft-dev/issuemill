@@ -30,12 +30,12 @@ const ASK_RUN = `01900000-0000-7000-8000-0000000000a1`
 const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   id: RUN_ID,
   name: `lead`,
-  project: `pursekin`,
+  project: `shop`,
   mode: 3,
   title: `Crypto accounts valued at today's coin price`,
   parent: null,
   parentIssue: null,
-  issue: `spy4x/pursekin#104`,
+  issue: `acme/shop#104`,
   status: `running`,
   startedAt: ago(27),
   endedAt: null,
@@ -51,7 +51,7 @@ const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   kind: `decision`,
   title: `Ship v2?`,
   url: null,
-  issue: `spy4x/ringmaster#191`,
+  issue: `acme/ringmaster#191`,
   runId: ASK_RUN,
   reason: ``,
   options: [],
@@ -68,7 +68,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
     project: null,
-    projects: [`pursekin`, `ringmaster`],
+    projects: [`shop`, `ringmaster`],
     empty: false,
     banner: {
       now: NOW,
@@ -295,7 +295,7 @@ describe(`Now's alarms`, () => {
   })
 
   it(`raises one alarm per held group, in the server's order by name, first`, async () => {
-    const failed = { id: RUN_ID, issue: `spy4x/ringmaster#95`, costMicros: 3_000_000 }
+    const failed = { id: RUN_ID, issue: `acme/ringmaster#95`, costMicros: 3_000_000 }
     await mount({
       overview: overview({
         banner: {
@@ -312,7 +312,7 @@ describe(`Now's alarms`, () => {
   })
 
   it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {
-    const failed = { id: RUN_ID, issue: `spy4x/ringmaster#95`, costMicros: 3_000_000 }
+    const failed = { id: RUN_ID, issue: `acme/ringmaster#95`, costMicros: 3_000_000 }
     await mount({
       overview: overview({
         banner: {
@@ -322,7 +322,7 @@ describe(`Now's alarms`, () => {
             {
               ...failed,
               id: ASK_RUN,
-              issue: `spy4x/ringmaster#80`,
+              issue: `acme/ringmaster#80`,
               status: `failed`,
               startedAt: ago(24 * 60 + 1),
             },
@@ -346,7 +346,7 @@ describe(`Now's alarms`, () => {
       startedAt: ago(60),
     })
     const blocked = {
-      issue: `spy4x/ringmaster#95`,
+      issue: `acme/ringmaster#95`,
       title: `Export`,
       status: `blocked`,
       reason: null,
@@ -364,11 +364,11 @@ describe(`Now's alarms`, () => {
       })
       return one(`now-alarm`)?.textContent ?? ``
     }
-    const counted = await body(`spy4x/ringmaster#95`, [{ ...blocked, status: `queued` }])
+    const counted = await body(`acme/ringmaster#95`, [{ ...blocked, status: `queued` }])
     expect(counted).toContain(`Used all its turns and was stopped. ${NOW_TEXT.failedCounted}`)
-    expect(await body(`spy4x/ringmaster#95`, [{ ...blocked, issue: `spy4x/ringmaster#9` }]))
+    expect(await body(`acme/ringmaster#95`, [{ ...blocked, issue: `acme/ringmaster#9` }]))
       .toContain(NOW_TEXT.failedCounted)
-    expect(await body(`spy4x/ringmaster#95`, [blocked])).toContain(NOW_TEXT.failedBlocked)
+    expect(await body(`acme/ringmaster#95`, [blocked])).toContain(NOW_TEXT.failedBlocked)
     expect(await body(null, [blocked])).toContain(NOW_TEXT.failedNoIssue)
   })
 
@@ -416,7 +416,7 @@ describe(`Now's alarms`, () => {
           paused: `two failed runs in a row`,
           runs: [{
             id: RUN_ID,
-            issue: `spy4x/ringmaster#95`,
+            issue: `acme/ringmaster#95`,
             costMicros: 3_000_000,
             status: `failed`,
             startedAt: ago(60),
@@ -436,7 +436,7 @@ describe(`Now's alarms`, () => {
           ...overview().banner,
           runs: [{
             id: RUN_ID,
-            issue: `spy4x/seed#1`,
+            issue: `acme/seed#1`,
             status: `done`,
             startedAt: ago(30),
             costMicros: 150_000_000,
@@ -461,15 +461,15 @@ describe(`Now's banners`, () => {
   })
 
   it(`names each repository the last check could not read`, async () => {
-    const failures = [`spy4x/pursekin`, `spy4x/seed`].map((repo) => ({
+    const failures = [`acme/shop`, `acme/seed`].map((repo) => ({
       repo,
       at: ago(3),
       error: `502`,
     }))
     await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(3), failures } }) })
     expect(all(`now-banner`).map((n) => n.textContent)).toEqual([
-      `Couldn't read GitHub for spy4x/pursekin. Its items may be missing.`,
-      `Couldn't read GitHub for spy4x/seed. Its items may be missing.`,
+      `Couldn't read GitHub for acme/shop. Its items may be missing.`,
+      `Couldn't read GitHub for acme/seed. Its items may be missing.`,
     ])
   })
 })
@@ -789,8 +789,8 @@ describe(`Now while loading, failing and offline`, () => {
 
 describe(`Now's keys`, () => {
   const rows = [
-    waitingRow({ url: `https://github.com/spy4x/ringmaster/issues/191#issuecomment-1` }),
-    waitingRow({ kind: `blocked`, runId: null, issue: `spy4x/seed#7`, since: ago(60) }),
+    waitingRow({ url: `https://github.com/acme/ringmaster/issues/191#issuecomment-1` }),
+    waitingRow({ kind: `blocked`, runId: null, issue: `acme/seed#7`, since: ago(60) }),
     waitingRow({
       kind: `outside`,
       runId: null,
@@ -865,7 +865,7 @@ describe(`Now's keys`, () => {
     await press(`j`, `KeyJ`)
     await press(`Enter`, `Enter`)
     expect(calls.navigated).toEqual([`/runs/${RUN_ID}`, `/runs/${ASK_RUN}`])
-    expect(calls.opened).toEqual([`https://github.com/spy4x/seed/issues/7`])
+    expect(calls.opened).toEqual([`https://github.com/acme/seed/issues/7`])
   })
 
   it(`opens a row with no run on GitHub in a new tab on a click, as Enter does`, async () => {
@@ -875,7 +875,7 @@ describe(`Now's keys`, () => {
       overview: overview({ waiting: { rows: answered, checkedAt: ago(3), failures: [] } }),
     })
     const [withRun, withoutRun] = all(`now-needs-row`).map((row) => row.querySelector(`a`))
-    expect(withoutRun?.getAttribute(`href`)).toBe(`https://github.com/spy4x/seed/issues/7`)
+    expect(withoutRun?.getAttribute(`href`)).toBe(`https://github.com/acme/seed/issues/7`)
     expect([withoutRun?.getAttribute(`target`), withoutRun?.getAttribute(`rel`)])
       .toEqual([`_blank`, `noopener noreferrer`])
     expect([withRun?.getAttribute(`target`), withRun?.getAttribute(`rel`)]).toEqual([null, null])
@@ -889,9 +889,9 @@ describe(`Now's keys`, () => {
       await press(`o`, `KeyO`)
     }
     expect(calls.opened).toEqual([
-      `https://github.com/spy4x/pursekin/issues/104`,
-      `https://github.com/spy4x/ringmaster/issues/191#issuecomment-1`,
-      `https://github.com/spy4x/seed/issues/7`,
+      `https://github.com/acme/shop/issues/104`,
+      `https://github.com/acme/ringmaster/issues/191#issuecomment-1`,
+      `https://github.com/acme/seed/issues/7`,
     ])
   })
 

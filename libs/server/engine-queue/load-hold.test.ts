@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   ACCOUNTS_FILE,
@@ -304,15 +305,15 @@ const OLD = `a`.repeat(40)
 const HEAD = `b`.repeat(40)
 const MAIN = `c`.repeat(40)
 
-/** A queued workflow of pipeline `number` in repository 3, `spy4x/seed`. */
+/** A queued workflow of pipeline `number` in repository 3, `acme/seed`. */
 const task = (number: number) => ({
   id: `${number}`,
   repo_id: 3,
   pipeline_number: number,
-  labels: { repo: `spy4x/seed` },
+  labels: { repo: `acme/seed` },
 })
 
-/** GitHub's answer for `spy4x/seed`: main at {@link MAIN}, pull request 7 open at {@link HEAD}. */
+/** GitHub's answer for `acme/seed`: main at {@link MAIN}, pull request 7 open at {@link HEAD}. */
 const SEED_HEADS = {
   data: {
     r0: {
@@ -387,7 +388,7 @@ Deno.test(`the backlog asks Woodpecker once per repository and GitHub once in al
   ])
   expect(queries).toHaveLength(1)
   expect(queries[0].slice(0, 3)).toEqual([`api`, `graphql`, `-f`])
-  expect(queries[0][3]).toContain(`repository(owner: "spy4x", name: "seed")`)
+  expect(queries[0][3]).toContain(`repository(owner: "acme", name: "seed")`)
 })
 
 Deno.test(`a failed heads or pipelines read counts the whole backlog, as before`, async () => {
@@ -421,7 +422,7 @@ Deno.test(`a pull request list GitHub cut short counts every pull request pipeli
 })
 
 Deno.test(`a queued workflow with an odd repository name is never put in the query`, async () => {
-  const odd = { ...task(10), labels: { repo: `spy4x/seed") { x } #` } }
+  const odd = { ...task(10), labels: { repo: `acme/seed") { x } #` } }
   const { fake, queries } = backlog([odd], pipelines)
   expect(await machineSignals(fake).ciPending()).toBe(1)
   expect(queries).toEqual([])
@@ -440,7 +441,7 @@ Deno.test(`finishing runs pass under the cap, counting those this pass would sta
   const why =
     `held: user CPU pressure 50% over 40%; 2 finishing run(s) active, the cap while held is 2`
   expect(finishCapped(held({ finishing: 2 }))).toBe(why)
-  expect(finishCapped(held({ finishing: 1, letThrough: [`spy4x/pursekin#1`] }))).toBe(why)
+  expect(finishCapped(held({ finishing: 1, letThrough: [`acme/shop#1`] }))).toBe(why)
 })
 
 Deno.test(`a cap of 0 lets no finishing run through`, () => {
@@ -451,7 +452,7 @@ Deno.test(`a cap of 0 lets no finishing run through`, () => {
 
 Deno.test(`a held pass's last row counts what it let through only when it let some through`, () => {
   expect(heldStop(held())).toBe(`user CPU pressure 50% over 40%`)
-  expect(heldStop(held({ letThrough: [`continue a`, `spy4x/pursekin#1`] }))).toBe(
+  expect(heldStop(held({ letThrough: [`continue a`, `acme/shop#1`] }))).toBe(
     `user CPU pressure 50% over 40%; new work held, 2 finishing run(s) let through`,
   )
 })

@@ -158,16 +158,16 @@ async function run(
  */
 async function seedEngine(sql: postgres.Sql) {
   // 23:59:59.999 on 2026-11-11, local.
-  await run(sql, R1, "pursekin", "2026-11-11T16:59:59.999Z", "done", 1_000_000, {
-    issue: "spy4x/pursekin#4",
+  await run(sql, R1, "shop", "2026-11-11T16:59:59.999Z", "done", 1_000_000, {
+    issue: "acme/shop#4",
   })
   // 00:00 on 2026-11-12, local: today's first run.
-  await run(sql, R2, "pursekin", "2026-11-11T17:00:00.000Z", "failed", 2_500_000, {
-    issue: "spy4x/pursekin#1",
+  await run(sql, R2, "shop", "2026-11-11T17:00:00.000Z", "failed", 2_500_000, {
+    issue: "acme/shop#1",
     result: {
       summary: "Tests red",
       needs_owner: "Pick a fix",
-      prs: ["https://github.com/spy4x/pursekin/pull/9"],
+      prs: ["https://github.com/spy4x/shop/pull/9"],
       decision: { question: "Which fix?", context: "Two ways", options: DECISION_OPTIONS },
     },
   })
@@ -188,13 +188,13 @@ async function seedEngine(sql: postgres.Sql) {
 
   await sql`INSERT INTO engine_queue (issue, title, source, rank, status, reason, attempts, run_id,
       planned_at, updated_at, waits_on) VALUES
-    ('spy4x/pursekin#1', 'Fix sync', 'plan', 2, 'blocked', NULL, 2, ${R2},
+    ('acme/shop#1', 'Fix sync', 'plan', 2, 'blocked', NULL, 2, ${R2},
       '2026-11-01T00:00:00Z', '2026-11-11T18:00:00Z', NULL),
     ('spy4x/seed#2', 'Bump libs', 'plan', 1, 'blocked', 'CI red', 2, ${R3},
       '2026-11-01T00:00:00Z', '2026-11-12T02:00:00Z', '["spy4x/seed#1"]'::jsonb),
-    ('spy4x/pursekin#3', 'Add export', 'plan', 3, 'queued', NULL, 0, NULL,
+    ('acme/shop#3', 'Add export', 'plan', 3, 'queued', NULL, 0, NULL,
       '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL),
-    ('spy4x/pursekin#4', 'Old work', 'plan', 4, 'done', NULL, 1, ${R1},
+    ('acme/shop#4', 'Old work', 'plan', 4, 'done', NULL, 1, ${R1},
       '2026-11-01T00:00:00Z', '2026-11-11T17:30:00Z', NULL)`
 
   const ask = (
@@ -219,8 +219,8 @@ async function seedEngine(sql: postgres.Sql) {
         NULL, ${fields.createdAt}, ${fields.closedAt ?? null})`
   // R2's decision: its queue item is still blocked on R2, so it is open and covers that item.
   await ask("019a0000-0000-7000-8000-0000000000a1", {
-    project: "pursekin",
-    issue: "spy4x/pursekin#1",
+    project: "shop",
+    issue: "acme/shop#1",
     runId: R2,
     source: R2,
     kind: "decision",
@@ -231,8 +231,8 @@ async function seedEngine(sql: postgres.Sql) {
   })
   // R1's decision: its queue item moved on to done, so it is hidden.
   await ask("019a0000-0000-7000-8000-0000000000a2", {
-    project: "pursekin",
-    issue: "spy4x/pursekin#4",
+    project: "shop",
+    issue: "acme/shop#4",
     runId: R1,
     source: R1,
     kind: "decision",
@@ -301,7 +301,7 @@ async function seedEngine(sql: postgres.Sql) {
   await sql`INSERT INTO engine_waiting_checks (repo, checked_at, error) VALUES
     ('spy4x/seed', '2026-11-12T10:00:00Z', 'HTTP 500')`
   await sql`INSERT INTO waiting_checks (repo, checked_at, error) VALUES
-    ('spy4x/pursekin', '2026-11-12T09:00:00Z', 'HTTP 502'),
+    ('acme/shop', '2026-11-12T09:00:00Z', 'HTTP 502'),
     ('spy4x/seed', '2026-11-12T09:30:00Z', NULL)`
 }
 
@@ -317,11 +317,11 @@ const ACTION_ROW = {
   ask: { id: "019a0000-0000-7000-8000-0000000000a3", options: [], context: "" },
 }
 const DECISION_ROW = {
-  project: "pursekin",
+  project: "shop",
   kind: "decision",
   title: "Which fix?",
   url: null,
-  issue: "spy4x/pursekin#1",
+  issue: "acme/shop#1",
   runId: R2,
   reason: "",
   since: "2026-11-11T18:30:00.000Z",
@@ -423,7 +423,7 @@ Deno.test("needs_me answers Now's waiting rows, oldest first, without the old en
     expect(await tool(secret, "needs_me")).toEqual({
       rows: [ACTION_ROW, DECISION_ROW, BLOCKED_ROW, QUESTION_ROW],
       checkedAt: "2026-11-12T09:30:00.000Z",
-      failures: [{ repo: "spy4x/pursekin", at: "2026-11-12T09:00:00.000Z", error: "HTTP 502" }],
+      failures: [{ repo: "acme/shop", at: "2026-11-12T09:00:00.000Z", error: "HTTP 502" }],
     })
     expect(await tool(secret, "needs_me", { project: "seed" })).toEqual({
       rows: [ACTION_ROW, BLOCKED_ROW, QUESTION_ROW],
@@ -507,7 +507,7 @@ Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as the old 
       until: "2026-11-12",
       totalMicros: 3_000_000,
       days: [{ day: "2026-11-12", runs: 3, micros: 3_000_000 }],
-      projects: [{ project: "pursekin", runs: 1, micros: 2_500_000 }, {
+      projects: [{ project: "shop", runs: 1, micros: 2_500_000 }, {
         project: "seed",
         runs: 2,
         micros: 500_000,
@@ -525,7 +525,7 @@ Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as the old 
         { day: "2026-11-13", runs: 1, micros: 9_000_000 },
       ],
       projects: [{ project: "seed", runs: 3, micros: 9_500_000 }, {
-        project: "pursekin",
+        project: "shop",
         runs: 2,
         micros: 3_500_000,
       }],
@@ -542,16 +542,16 @@ Deno.test("list_runs answers runs newest first, filtered and limited", async () 
       (await tool(secret, "list_runs", args)).runs.map((row: { id: string }) => row.id)
     expect(await ids({})).toEqual([R4, R3, R5, R2, R1])
     expect(await ids({ limit: 2 })).toEqual([R4, R3])
-    expect(await ids({ project: "pursekin" })).toEqual([R2, R1])
+    expect(await ids({ project: "shop" })).toEqual([R2, R1])
     expect(await ids({ status: "failed" })).toEqual([R2])
     expect(await ids({ since: "2026-11-11T17:00:00Z", until: "2026-11-12T16:59:59Z" }))
       .toEqual([R5, R2])
-    expect((await tool(secret, "list_runs", { project: "pursekin", limit: 1 })).runs).toEqual([{
+    expect((await tool(secret, "list_runs", { project: "shop", limit: 1 })).runs).toEqual([{
       id: R2,
       name: "run 2",
-      project: "pursekin",
+      project: "shop",
       mode: 2,
-      issue: "spy4x/pursekin#1",
+      issue: "acme/shop#1",
       title: "Fix sync",
       status: "failed",
       startedAt: "2026-11-11T17:00:00.000Z",
@@ -570,7 +570,7 @@ Deno.test("get_run answers one run with its timeline and parsed result", async (
     expect(detail.result).toEqual({
       summary: "Tests red",
       needsOwner: "Pick a fix",
-      prs: ["https://github.com/spy4x/pursekin/pull/9"],
+      prs: ["https://github.com/spy4x/shop/pull/9"],
       decision: { question: "Which fix?", context: "Two ways", options: DECISION_OPTIONS },
     })
     expect(detail.events).toEqual([
@@ -592,13 +592,13 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
     expect(queue.counts).toEqual({ blocked: 2, queued: 1, done: 1 })
     expect(queue.open.map((item: { issue: string }) => item.issue)).toEqual([
       "spy4x/seed#2",
-      "spy4x/pursekin#1",
-      "spy4x/pursekin#3",
+      "acme/shop#1",
+      "acme/shop#3",
     ])
     expect(queue.open[0].waitsOn).toEqual(["spy4x/seed#1"])
     expect(queue.open[0].blockers).toEqual([{ issue: "spy4x/seed#1", title: "Login" }])
     expect(queue.open[1].blockers).toEqual([])
-    expect(queue.open[1].prs).toEqual(["https://github.com/spy4x/pursekin/pull/9"])
+    expect(queue.open[1].prs).toEqual(["https://github.com/spy4x/shop/pull/9"])
     expect((await tool(secret, "queue", { project: "seed" })).counts).toEqual({ blocked: 1 })
   })
 })

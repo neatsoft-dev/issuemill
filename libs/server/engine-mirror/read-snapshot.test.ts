@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { EngineRowError, readSnapshot } from "./read-snapshot.ts"
 import { ENGINE_TABLES, OLD_ENGINE_TABLES } from "./tables.ts"

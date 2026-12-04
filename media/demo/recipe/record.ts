@@ -54,13 +54,13 @@ const CLAIM = `Work done, checked and merged while you're away`
 const END = `antonshubin.com`
 
 /**
- * The run the video follows, on pursekin: first in the showcase's priorities and today's focus,
+ * The run the video follows, on shop: first in the showcase's priorities and today's focus,
  * so Priorities shows why its issue went next.
  */
 const STORY = {
   name: `lead-demo`,
-  project: `pursekin`,
-  issue: `spy4x/pursekin#102`,
+  project: `shop`,
+  issue: `acme/shop#102`,
   title: `Monthly spending summary by email`,
   status: `running`,
   costMicros: 2_850_000,
@@ -68,7 +68,7 @@ const STORY = {
   minutes: 0,
   activity: `Reading the issue and the email templates.`,
 }
-const STORY_PR = `https://github.com/spy4x/pursekin/pull/103`
+const STORY_PR = `https://github.com/spy4x/shop/pull/103`
 /** What the lead reports while its page is on camera: its line "Now", then its notes. */
 const WORKING = [
   `Writing the email: each category's total for the month, and the change from last month.`,
@@ -87,7 +87,7 @@ const DIGEST = {
   done: 5,
   text: SHOWCASE_DIGEST.text.replace(
     `Merged overnight\n`,
-    `Merged overnight\n- pursekin#102 ${STORY.title}: ${STORY_PR}\n`,
+    `Merged overnight\n- shop#102 ${STORY.title}: ${STORY_PR}\n`,
   ),
 }
 
@@ -279,7 +279,7 @@ async function stageStory(
   const story = (await response.json() as { id: string }).id
   await post(`engine-run/notes`, {
     id: story,
-    notes: [`Took the issue: pursekin is first on the priority list and today's focus.`],
+    notes: [`Took the issue: shop is first on the priority list and today's focus.`],
   })
   const digest = async () => {
     await post(`engine-digests/clear`, {})
@@ -392,7 +392,7 @@ async function recordFlow(take: Take, page: Page, start: Point, stage: Stage): P
     await pointAt(page, p, page.locator(PRIORITY_ROW).first(), 90)
     await pause(1600)
     await say(take, `It is also today's focus, so its issues go first`)
-    await pointAt(page, p, page.locator(`#priorities-focus-pursekin`), 20)
+    await pointAt(page, p, page.locator(`#priorities-focus-shop`), 20)
     await pause(1600)
     await take.readPrevious(LINGER_S)
     take.end()
@@ -441,10 +441,10 @@ async function recordFlow(take: Take, page: Page, start: Point, stage: Stage): P
     await open(page, `/digests/${await stage.digest()}`, DIGEST_TEXT)
     await take.begin(screen)
     await say(take, `Next morning, the digest: what merged overnight`)
-    await pointAt(page, p, page.getByText(`pursekin#102`).first(), 60)
+    await pointAt(page, p, page.getByText(`shop#102`).first(), 60)
     await pause(1600)
     await say(take, `And what waits for you: two questions to answer`)
-    await pointBeside(page, p, page.getByText(`pursekin#91`).first(), `left`)
+    await pointBeside(page, p, page.getByText(`shop#91`).first(), `left`)
     await pause(1600)
     await take.readPrevious(LINGER_S)
     take.end()

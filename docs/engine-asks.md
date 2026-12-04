@@ -38,7 +38,7 @@ deno task engine:ask --kind decision --option "Ship today" --option "Wait a week
 | the words after          | The question, at most 500 characters                                    |
 
 A decision needs at least one `--option`; no other kind takes one. Without `--issue`, the project
-is the folder the command runs in (`~/sync/code/<project>`, or `worktrees/<project>/` inside it).
+is the folder the command runs in (`/srv/code/<project>`, or `worktrees/<project>/` inside it).
 
 Inside a run (`ENGINE_RUN_ID` is set) the ask records its run and is sourced `ask:<run id>`;
 outside one it is sourced `ask:session`. The same source, kind and question again adds nothing,
@@ -65,7 +65,7 @@ of at most 4,000 (`Decision` in `libs/domain/engine/result.ts`, which the Run pa
 MCP tools read too); a run's other decision is ignored, so its `needs_owner` is recorded instead. A question longer than 500 characters is cut with `…`, never dropped.
 
 Each ask names the run's issue, or none for a run without one. Its project is the issue's repository,
-because a lead starts in `~/sync/code`; a run without an issue takes the project from its folder.
+because a lead starts in `/srv/code`; a run without an issue takes the project from its folder.
 Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
 queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)). `finish`'s output
 lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`

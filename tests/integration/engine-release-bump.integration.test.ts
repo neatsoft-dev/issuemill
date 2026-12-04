@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -64,7 +65,7 @@ async function release(
   repo: string,
   stage: string,
   minutes = 0,
-  issue = `spy4x/ringmaster-next#9`,
+  issue = `acme/ringmaster-next#9`,
 ): Promise<string> {
   const id = uuidV7()
   const at = new Date(NOW.getTime() + minutes * 60_000)

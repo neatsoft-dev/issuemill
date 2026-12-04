@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
 import { ACCOUNTS_FILE } from "./load-hold.ts"
@@ -196,9 +197,9 @@ Deno.test(`a pipeline answer past the size limit is cut off and is unreadable`, 
   expect(seen.cancelled).toBe(true)
 })
 
-/** Three green `pull_request_metadata` pipelines of spy4x/seed numbered above 100. */
-const HOLD = `pipelines spy4x/seed pull_request_metadata 3 after 100`
-const LOOKUP = `https://ci.antonshubin.com/api/repos/lookup/spy4x/seed`
+/** Three green `pull_request_metadata` pipelines of acme/seed numbered above 100. */
+const HOLD = `pipelines acme/seed pull_request_metadata 3 after 100`
+const LOOKUP = `https://ci.antonshubin.com/api/repos/lookup/acme/seed`
 const page = (n: number) => `https://ci.antonshubin.com/api/repos/15/pipelines?perPage=50&page=${n}`
 
 interface Listed {
@@ -217,7 +218,7 @@ const green = (number: number, over: Partial<Listed> = {}): Listed => ({
 const fullPage = (top: number, make: (n: number) => Listed = (n) => green(n, { event: `cron` })) =>
   Array.from({ length: 50 }, (_, i) => make(top - i))
 
-/** A Woodpecker that knows spy4x/seed as repository 15 and answers `pages` in order. */
+/** A Woodpecker that knows acme/seed as repository 15 and answers `pages` in order. */
 const woodpeckerOf = (pages: Listed[][]) => (url: string) => {
   if (url === LOOKUP) return json({ id: 15 })
   const at = /&page=(\d+)$/.exec(url)?.[1]
@@ -260,7 +261,7 @@ Deno.test(`a pipeline of another event, or none, does not count for a pipelines 
 })
 
 Deno.test(`a pipelines hold reads no page past the one that reaches the baseline`, async () => {
-  const hold = `pipelines spy4x/seed pull_request_metadata 3 after 220`
+  const hold = `pipelines acme/seed pull_request_metadata 3 after 220`
   const { calls, reads } = hostOf(woodpeckerOf([fullPage(300), fullPage(250), fullPage(200)]))
   expect(await reads.pipelinesMet(hold)).toBe(false)
   expect(calls.map((call) => call.url)).toEqual([LOOKUP, page(1), page(2)])
@@ -298,9 +299,9 @@ Deno.test(`a malformed pipelines hold is unreadable and asks nothing`, async () 
   for (
     const entry of [
       `pipelines ../x push 1 after 1`,
-      `pipelines spy4x/seed Push 1 after 1`,
-      `pipelines spy4x/seed push 0 after 1`,
-      `pipelines spy4x/seed push 1 after 1 `,
+      `pipelines acme/seed Push 1 after 1`,
+      `pipelines acme/seed push 0 after 1`,
+      `pipelines acme/seed push 1 after 1 `,
     ]
   ) {
     expect(await reads.pipelinesMet(entry)).toBe(null)
@@ -348,7 +349,7 @@ Deno.test(`a Woodpecker answer past the size limit leaves a pipelines hold unrea
 })
 
 const TAGS = `https://ci.antonshubin.com/api/repos/15/pipelines?perPage=50&event=tag`
-/** A Woodpecker that knows spy4x/seed as repository 15 and lists `tags` as its tag pipelines. */
+/** A Woodpecker that knows acme/seed as repository 15 and lists `tags` as its tag pipelines. */
 const tagsOf = (tags: unknown) => (url: string) =>
   url === LOOKUP ? json({ id: 15 }) : url === TAGS ? json(tags) : json([], 404)
 
@@ -359,7 +360,7 @@ Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`
     { number: 50 },
   ]
   const { calls, host } = hostOf(tagsOf(listed))
-  expect(await tagPipeline(host, `spy4x/seed`, `v1.5.1`))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`))
     .toBe(`https://ci.antonshubin.com/repos/15/pipeline/51`)
   expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS])
   for (const call of calls) {
@@ -370,8 +371,8 @@ Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`
 
 Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeline lookup`, async () => {
   const { calls, host } = hostOf(() => json([], 404))
-  expect(await tagPipeline(host, `spy4x/a b?`, `v1.0.0`)).toBe(null)
-  expect(calls[0].url).toBe(`https://ci.antonshubin.com/api/repos/lookup/spy4x/a%20b%3F`)
+  expect(await tagPipeline(host, `acme/a b?`, `v1.0.0`)).toBe(null)
+  expect(calls[0].url).toBe(`https://ci.antonshubin.com/api/repos/lookup/acme/a%20b%3F`)
 })
 
 Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no pipeline`, async () => {
@@ -385,7 +386,7 @@ Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no 
     () => Promise.reject(new TypeError(`refused`)),
   ]
   for (const answer of answers) {
-    expect(await tagPipeline(hostOf(answer).host, `spy4x/seed`, `v1.5.1`)).toBe(null)
+    expect(await tagPipeline(hostOf(answer).host, `acme/seed`, `v1.5.1`)).toBe(null)
   }
 })
 
@@ -393,7 +394,7 @@ Deno.test(`without a token a tag's pipeline is not looked up`, async () => {
   const { calls, host } = hostOf(tagsOf([{ number: 51, ref: `refs/tags/v1.5.1` }]), {
     home: undefined,
   })
-  expect(await tagPipeline(host, `spy4x/seed`, `v1.5.1`)).toBe(null)
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
   expect(calls).toEqual([])
 })
 
@@ -477,7 +478,7 @@ const rowsOf = (...items: QueueItem[]): Rows => ({
   changed: new Set(),
   handoffGone: new Set(),
 })
-const ISSUE = `spy4x/seed#1`
+const ISSUE = `acme/seed#1`
 const wake = (over: Partial<Wake> = {}): Wake => ({
   issue: ISSUE,
   title: `Old title`,
@@ -667,7 +668,7 @@ Deno.test(`a stopped pin bump still wakes the item, its reason saying what stopp
 Deno.test(`a shadow project's JSR wake only records the bump it would make`, async () => {
   const { asked, bump } = bumpOf(`unused`)
   const wakes = wakesOf(wake({ bump: [REF] }))
-  await bumpWakes(wakes, new Set([`pursekin`]), bump)
+  await bumpWakes(wakes, new Set([`shop`]), bump)
   expect(asked).toEqual([])
   expect(wakes.woken.get(ISSUE)?.note).toBe(
     `${REF} is published. Shadow mode: the tick would bump the pins of ${REF} on its open pull ` +
@@ -683,7 +684,7 @@ Deno.test(`a tick without a pin bump says the lead must bump the pins`, async ()
 
 Deno.test(`only a JSR wake with a published version runs a pin bump`, async () => {
   const { asked, bump } = bumpOf(`unused`)
-  const wakes = wakesOf(wake({ kind: WakeKind.StartDate }), wake({ issue: `spy4x/seed#2` }))
+  const wakes = wakesOf(wake({ kind: WakeKind.StartDate }), wake({ issue: `acme/seed#2` }))
   expect(await bumpWakes(wakes, new Set([`seed`]), bump)).toEqual([])
   expect(asked).toEqual([])
 })

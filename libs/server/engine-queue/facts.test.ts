@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
@@ -58,7 +59,7 @@ function world(options: {
   let views = 0
   const pull = (body: string) =>
     ran(JSON.stringify({
-      author: { login: options.author ?? `spy4x` },
+      author: { login: options.author ?? `acme` },
       headRefOid: views > 1 && options.headLater ? options.headLater : options.head ?? HEAD,
       body,
     }))
@@ -86,8 +87,8 @@ function world(options: {
       if (line.startsWith(`git -C ${TREE} ls-files`)) {
         return Promise.resolve(ran(``, options.tracked ? 0 : 1))
       }
-      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`spy4x/ringmaster\n`))
-      if (line.startsWith(`gh pr view 7 --repo spy4x/ringmaster`)) {
+      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`acme/ringmaster\n`))
+      if (line.startsWith(`gh pr view 7 --repo acme/ringmaster`)) {
         views++
         const body = options.body ?? `<!-- agent -->\n\nIntro.\n`
         return Promise.resolve(pull(views > 1 ? options.bodyLater ?? body : body))
@@ -96,7 +97,7 @@ function world(options: {
         return Promise.resolve(ran(`${options.worktreeHead ?? HEAD}\n`))
       }
       if (line.startsWith(`git -C ${TREE} status`)) return Promise.resolve(ran(options.dirty ?? ``))
-      if (line.startsWith(`gh pr edit 7 --repo spy4x/ringmaster --body-file `)) {
+      if (line.startsWith(`gh pr edit 7 --repo acme/ringmaster --body-file `)) {
         written.push(files.get(argv.at(-1)!)!)
         return Promise.resolve(ran(``))
       }
@@ -246,7 +247,7 @@ Deno.test(`it runs each fact in the worktree and writes its command, exit code a
     },
   })
   const outcome = await main([`7`, FILE], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `facts written: 4 at ${HEAD} to spy4x/ringmaster#7` })
+  expect(outcome).toEqual({ code: 0, text: `facts written: 4 at ${HEAD} to acme/ringmaster#7` })
   const fact = w.calls.find((c) => c.argv[0] === `grep`)!
   expect(fact).toEqual({ argv: [`grep`, `-c`, `x`, `a.ts`], cwd: TREE })
   const [body] = w.written
@@ -290,7 +291,7 @@ Deno.test(`a worktree with uncommitted changes is refused`, async () => {
 Deno.test(`a PR by anyone but the owner is refused before any fact runs`, async () => {
   const w = world({ author: `stranger` })
   const outcome = await main([`7`, FILE], w.deps)
-  expect(outcome.text).toBe(`facts not written: spy4x/ringmaster#7 is by stranger, not spy4x`)
+  expect(outcome.text).toBe(`facts not written: acme/ringmaster#7 is by stranger, not acme`)
   expect(w.calls.some((c) => c.argv[0] === `grep`)).toBe(false)
   expect(w.written).toEqual([])
 })
@@ -329,7 +330,7 @@ Deno.test(`output holding a marker cannot close the block early`, async () => {
 Deno.test(`a PR whose body changed while the facts ran is not overwritten`, async () => {
   const w = world({ bodyLater: `someone edited it` })
   expect((await main([`7`, FILE], w.deps)).text).toBe(
-    `facts not written: spy4x/ringmaster#7 changed while the facts ran; run it again`,
+    `facts not written: acme/ringmaster#7 changed while the facts ran; run it again`,
   )
   expect(w.written).toEqual([])
 })
@@ -337,7 +338,7 @@ Deno.test(`a PR whose body changed while the facts ran is not overwritten`, asyn
 Deno.test(`a PR whose head moved while the facts ran is not overwritten`, async () => {
   const w = world({ headLater: `c`.repeat(40) })
   expect((await main([`7`, FILE], w.deps)).text).toBe(
-    `facts not written: spy4x/ringmaster#7 changed while the facts ran; run it again`,
+    `facts not written: acme/ringmaster#7 changed while the facts ran; run it again`,
   )
   expect(w.written).toEqual([])
 })

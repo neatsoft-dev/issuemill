@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
 import { carryHolds, fromOldQueue, OLD_QUEUE_FIELDS, withoutLiveOldQueue } from "./carry-over.ts"
@@ -8,7 +9,7 @@ import type { MirroredRelease } from "./releases.ts"
 import { inputs, item } from "./testing/inputs.ts"
 
 const OLD = new Date(`2026-11-10T05:00:00.000Z`)
-const LIVE = new Set([`pursekin`])
+const LIVE = new Set([`shop`])
 
 /** An old queue row of `ref` holding `status`. */
 const hold = (ref: string, status: string, waitsOn: string[] = []): HeldItem => ({
@@ -31,30 +32,30 @@ const rowsOf = (...items: ReturnType<typeof item>[]): Rows => ({
 const heldOf = (...holds: HeldItem[]) => new Map(holds.map((each) => [each.issue, each]))
 
 Deno.test(`an old waiting hold makes a queued row wait on the same refs, stamped as the old row`, () => {
-  const rows = rowsOf(item(`spy4x/pursekin#300`))
-  const waiting = hold(`spy4x/pursekin#300`, `waiting`, [
-    `spy4x/pursekin#370`,
+  const rows = rowsOf(item(`acme/shop#300`))
+  const waiting = hold(`acme/shop#300`, `waiting`, [
+    `acme/shop#370`,
     `jsr:@spy4x/a@1.0.0`,
   ])
-  expect(carryHolds(rows, heldOf(waiting), LIVE)).toEqual([`spy4x/pursekin#300`])
-  const row = rows.items.get(`spy4x/pursekin#300`)!
+  expect(carryHolds(rows, heldOf(waiting), LIVE)).toEqual([`acme/shop#300`])
+  const row = rows.items.get(`acme/shop#300`)!
   expect([row.status, row.waitsOn, row.updatedAt, row.reason]).toEqual([
     QueueStatus.Waiting,
-    [`spy4x/pursekin#370`, `jsr:@spy4x/a@1.0.0`],
+    [`acme/shop#370`, `jsr:@spy4x/a@1.0.0`],
     OLD,
     fromOldQueue(waiting),
   ])
   expect(row.reason).toBe(
-    `carried from the old queue, waiting: blocked by spy4x/pursekin#370, ` +
+    `carried from the old queue, waiting: blocked by acme/shop#370, ` +
       `jsr:@spy4x/a@1.0.0`,
   )
 })
 
 Deno.test(`old blocked and done holds give a queued row their new statuses and no waits`, () => {
-  const rows = rowsOf(item(`spy4x/pursekin#1`), item(`spy4x/pursekin#2`))
+  const rows = rowsOf(item(`acme/shop#1`), item(`acme/shop#2`))
   carryHolds(
     rows,
-    heldOf(hold(`spy4x/pursekin#1`, `blocked`), hold(`spy4x/pursekin#2`, `done`)),
+    heldOf(hold(`acme/shop#1`, `blocked`), hold(`acme/shop#2`, `done`)),
     LIVE,
   )
   expect([...rows.items.values()].map((row) => [row.status, row.waitsOn, row.reason])).toEqual([
@@ -68,38 +69,38 @@ Deno.test(`a hold with no new row creates one from the old row's title, source a
   const carried = carryHolds(
     rows,
     heldOf(
-      hold(`spy4x/pursekin#1`, `waiting`, [`spy4x/seed#4`]),
-      hold(`spy4x/pursekin#2`, `blocked`),
-      hold(`spy4x/pursekin#3`, `done`),
+      hold(`acme/shop#1`, `waiting`, [`spy4x/seed#4`]),
+      hold(`acme/shop#2`, `blocked`),
+      hold(`acme/shop#3`, `done`),
     ),
     LIVE,
   )
-  expect(carried).toEqual([`spy4x/pursekin#1`, `spy4x/pursekin#2`, `spy4x/pursekin#3`])
+  expect(carried).toEqual([`acme/shop#1`, `acme/shop#2`, `acme/shop#3`])
   expect([...rows.items.values()].map((row) => [row.title, row.source, row.rank, row.status]))
     .toEqual([
-      [`old spy4x/pursekin#1`, `milestone:Now`, 7, QueueStatus.Waiting],
-      [`old spy4x/pursekin#2`, `milestone:Now`, 7, QueueStatus.Blocked],
-      [`old spy4x/pursekin#3`, `milestone:Now`, 7, QueueStatus.Done],
+      [`old acme/shop#1`, `milestone:Now`, 7, QueueStatus.Waiting],
+      [`old acme/shop#2`, `milestone:Now`, 7, QueueStatus.Blocked],
+      [`old acme/shop#3`, `milestone:Now`, 7, QueueStatus.Done],
     ])
 })
 
 Deno.test(`a waiting, claimed, blocked or done row, or one that names a run, keeps its state`, () => {
   const owned = [
-    item(`spy4x/pursekin#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/seed#9`] }),
-    item(`spy4x/pursekin#2`, { status: QueueStatus.Claimed }),
-    item(`spy4x/pursekin#3`, { status: QueueStatus.Done }),
-    item(`spy4x/pursekin#4`, { runId: `a-run` }),
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/seed#9`] }),
+    item(`acme/shop#2`, { status: QueueStatus.Claimed }),
+    item(`acme/shop#3`, { status: QueueStatus.Done }),
+    item(`acme/shop#4`, { runId: `a-run` }),
   ]
   const rows = rowsOf(...owned.map((row) => ({ ...row })))
-  const holds = heldOf(...[1, 2, 3, 4].map((n) => hold(`spy4x/pursekin#${n}`, `blocked`)))
+  const holds = heldOf(...[1, 2, 3, 4].map((n) => hold(`acme/shop#${n}`, `blocked`)))
   expect(carryHolds(rows, holds, LIVE)).toEqual([])
   expect([...rows.items.values()]).toEqual(owned)
 })
 
 Deno.test(`a dropped row takes a hold`, () => {
-  const rows = rowsOf(item(`spy4x/pursekin#1`, { status: QueueStatus.Dropped }))
-  carryHolds(rows, heldOf(hold(`spy4x/pursekin#1`, `done`)), LIVE)
-  expect(rows.items.get(`spy4x/pursekin#1`)!.status).toBe(QueueStatus.Done)
+  const rows = rowsOf(item(`acme/shop#1`, { status: QueueStatus.Dropped }))
+  carryHolds(rows, heldOf(hold(`acme/shop#1`, `done`)), LIVE)
+  expect(rows.items.get(`acme/shop#1`)!.status).toBe(QueueStatus.Done)
 })
 
 Deno.test(`holds of a project not being carried change nothing`, () => {
@@ -108,7 +109,7 @@ Deno.test(`holds of a project not being carried change nothing`, () => {
   expect(rows.items.get(`spy4x/seed#1`)!.status).toBe(QueueStatus.Queued)
 })
 
-const LIVE_ISSUE = `spy4x/pursekin#1`
+const LIVE_ISSUE = `acme/shop#1`
 const SHADOW_ISSUE = `spy4x/seed#2`
 
 /** A release of `ref` as the mirror holds it. */
@@ -144,7 +145,7 @@ const SAMPLES: { [K in (typeof OLD_QUEUE_FIELDS)[number]]: Inputs[K] } = {
     source: `unblock:spy4x/seed#9`,
     unmerged: true,
   })),
-  redMains: [`spy4x/pursekin`, `spy4x/seed`].map((repo) => ({ repo, pipeline: 7, issue: null })),
+  redMains: [`acme/shop`, `spy4x/seed`].map((repo) => ({ repo, pipeline: 7, issue: null })),
 }
 
 /** The issue, or for a red main the repository, each entry of `value` names. */
@@ -174,25 +175,25 @@ Deno.test(`a live project keeps an old lead's handoff, as a shadow project does`
 })
 
 Deno.test(`a row the new queue moved itself keeps its state when a hold is carried`, () => {
-  const merges = [{ pr: `spy4x/pursekin#50`, head: `a`.repeat(40) }]
+  const merges = [{ pr: `acme/shop#50`, head: `a`.repeat(40) }]
   const owned = [
-    item(`spy4x/pursekin#1`, { handoff: `PR spy4x/pursekin#50 passed its gate`, merges }),
-    item(`spy4x/pursekin#2`, { handoff: `PR spy4x/pursekin#51 is open` }),
-    item(`spy4x/pursekin#3`, { merges }),
-    item(`spy4x/pursekin#4`, { attempts: 1 }),
-    item(`spy4x/pursekin#5`, { reason: `jsr:@spy4x/a@1.0.0 is published` }),
+    item(`acme/shop#1`, { handoff: `PR acme/shop#50 passed its gate`, merges }),
+    item(`acme/shop#2`, { handoff: `PR acme/shop#51 is open` }),
+    item(`acme/shop#3`, { merges }),
+    item(`acme/shop#4`, { attempts: 1 }),
+    item(`acme/shop#5`, { reason: `jsr:@spy4x/a@1.0.0 is published` }),
   ]
   const rows = rowsOf(...owned.map((row) => ({ ...row })))
   const holds = heldOf(
-    ...[1, 2, 3, 4, 5].map((n) => hold(`spy4x/pursekin#${n}`, `waiting`, [`jsr:@spy4x/a@1.0.0`])),
+    ...[1, 2, 3, 4, 5].map((n) => hold(`acme/shop#${n}`, `waiting`, [`jsr:@spy4x/a@1.0.0`])),
   )
   expect(carryHolds(rows, holds, LIVE)).toEqual([])
   expect([...rows.items.values()]).toEqual(owned)
 })
 
 Deno.test(`a queued row with no run and nothing of its own takes the hold`, () => {
-  const rows = rowsOf(item(`spy4x/pursekin#1`))
-  expect(carryHolds(rows, heldOf(hold(`spy4x/pursekin#1`, `blocked`)), LIVE))
-    .toEqual([`spy4x/pursekin#1`])
-  expect(rows.items.get(`spy4x/pursekin#1`)!.status).toBe(QueueStatus.Blocked)
+  const rows = rowsOf(item(`acme/shop#1`))
+  expect(carryHolds(rows, heldOf(hold(`acme/shop#1`, `blocked`)), LIVE))
+    .toEqual([`acme/shop#1`])
+  expect(rows.items.get(`acme/shop#1`)!.status).toBe(QueueStatus.Blocked)
 })

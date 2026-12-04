@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { join } from "@std/path"
+import { checkoutOf } from "@server/engine-settings/install.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { addEvent } from "@server/engine-runs/store.ts"
 import { RESCUE_PUSH_MS, type Run, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
@@ -183,7 +183,7 @@ async function pushBlocker(
  * that report it: a `## Unpushed work` heading and one line per worktree, or nothing when there is
  * nothing to say. It never throws: every failure becomes a line.
  *
- * A worktree counts when it is linked to the main checkout `<home>/sync/code/<repo name>` of
+ * A worktree counts when it is linked to the main checkout `<code root>/<repo name>` of
  * `issue`'s repository, is on a branch other than `main` or `master`, and the run's `cwd` or its
  * own tool calls name its path. One that an `active` run's `cwd` or tool calls name is left to that
  * run. While an active run's log cannot be read, only the run's `cwd` is pushed, since that run may
@@ -202,7 +202,7 @@ export async function rescueUnpushed(
 ): Promise<string[]> {
   const { exec } = ports
   const repo = issue.split(`#`)[0]
-  const main = join(ports.home, `sync`, `code`, issue.split(/[/#]/)[1] ?? ``)
+  const main = checkoutOf(issue.split(/[/#]/)[1] ?? ``)
   const list = await git(exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) {
     return [HEADING, `- Could not list the worktrees of ${main}: ${outputTail(list)}`]

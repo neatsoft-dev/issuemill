@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserMFAStatus, UserRole } from "@domain/identity"
@@ -65,7 +66,7 @@ async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', 'spy4x/dotfiles')`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', 'acme/dotfiles')`
     const seen: { changed: number; schema: string }[] = []
     // Only this schema's hints: integration files running in parallel announce on the same channel.
     await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
@@ -464,24 +465,24 @@ Deno.test(`an administrator sets the priorities over the mirrored ones, with eve
 Deno.test(`a set gives a project known only from a lead limit its weight and focus, saved in its own row`, async () => {
   await withSeed(async (world) => {
     await world.sql`
-      INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('homelab', 1, 1)`
+      INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('servers', 1, 1)`
     const current: Priorities = {
       ...PRIORITY_DEFAULTS,
-      order: [`dotfiles`, `seed`, `homelab`],
-      weights: { dotfiles: 1, seed: 1, homelab: 1 },
+      order: [`dotfiles`, `seed`, `servers`],
+      weights: { dotfiles: 1, seed: 1, servers: 1 },
     }
     expect(await readPriorities(world.sql, NOW)).toEqual(current)
     const value: Priorities = {
       ...current,
-      order: [`homelab`, `dotfiles`, `seed`],
-      weights: { dotfiles: 1, seed: 1, homelab: 3 },
-      focus: [`homelab`],
+      order: [`servers`, `dotfiles`, `seed`],
+      weights: { dotfiles: 1, seed: 1, servers: 3 },
+      focus: [`servers`],
     }
     const set = await world.call(`engine.priorities.set`, priorities(value, current))
     expect(set.status).toBe(200)
     expect(await readPriorities(world.sql, NOW)).toEqual(value)
     expect((await ownPriorities(world.sql)).rows[0]).toEqual({
-      project: `homelab`,
+      project: `servers`,
       position: 0,
       weight: 3,
       focus_until: new Date(`2026-11-15T17:00:00.000Z`),
@@ -574,15 +575,15 @@ Deno.test(`priorities that miss, repeat or add a project, or break a bound, are 
     for (
       const payload of [
         ordered([`seed`]),
-        ordered([`seed`, `dotfiles`, `pursekin`]),
+        ordered([`seed`, `dotfiles`, `shop`]),
         ordered([`seed`, `seed`]),
         ordered([`seed`, `dotfiles`, `seed`]),
         weighted({ dotfiles: 3, seed: 11 }),
         weighted({ dotfiles: 3, seed: -1 }),
         weighted({ dotfiles: 3, seed: 1.5 }),
         weighted({ dotfiles: 3 }),
-        weighted({ dotfiles: 3, seed: 1, pursekin: 1 }),
-        focused([`pursekin`]),
+        weighted({ dotfiles: 3, seed: 1, shop: 1 }),
+        focused([`shop`]),
         focused([`dotfiles`, `dotfiles`]),
         priorities({ ...SEED_FIRST, waitHours: 49 }, PRIORITY_DEFAULTS),
         priorities({ ...SEED_FIRST, mode: `fair` }, PRIORITY_DEFAULTS),

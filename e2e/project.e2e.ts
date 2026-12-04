@@ -81,8 +81,8 @@ test.describe("a project's page", () => {
     test.setTimeout(90_000)
     const email = `e2e-project-page-${uuidV7().slice(-8)}@example.com`
     const name = `e2e-${uuidV7().slice(-8)}`
-    const blockedIssue = `spy4x/${name}#97`
-    const blockerIssue = `spy4x/${name}#96`
+    const blockedIssue = `acme/${name}#97`
+    const blockerIssue = `acme/${name}#96`
     try {
       await signUpAdmin(request, email)
       // A checkout and a sign-in for an account of this admin's group, so the project can be added

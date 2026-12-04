@@ -12,7 +12,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
-import { TOOLING_REPOS } from "@server/engine-queue/plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
 
@@ -94,7 +94,7 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
 
 /**
  * Every registered project's repository, the mirrored ones by position and then the ones added in
- * this instance by name, then `TOOLING_REPOS`, once each.
+ * this instance by name, then the tooling repositories (`ENGINE_TOOLING_REPOS`), once each.
  */
 async function waitingRepos(sql: postgres.Sql): Promise<string[]> {
   const rows = await sql<{ repo: string }[]>`
@@ -103,7 +103,7 @@ async function waitingRepos(sql: postgres.Sql): Promise<string[]> {
       UNION ALL
       SELECT repo, 0, name, 1 FROM projects_added
     ) p ORDER BY added, position, name`
-  return [...new Set([...rows.map((row) => row.repo), ...TOOLING_REPOS])]
+  return [...new Set([...rows.map((row) => row.repo), ...install().toolingRepos])]
 }
 
 const projectOf = (repo: string) => repo.split(`/`)[1]

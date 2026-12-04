@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { addCall, callCost, callMicros, type Estimate, RECENT_CALLS } from "./cost.ts"
 

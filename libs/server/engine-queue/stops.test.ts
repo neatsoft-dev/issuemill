@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ceilingOf, planInputOf, runProject } from "./mirror.ts"
 import { groupLimitStop } from "@domain/engine"
@@ -39,10 +40,10 @@ Deno.test(`a refusal's hold stops the account until it ends`, () => {
 
 Deno.test(`a project is held by its own account only, never personal's, and its stop comes first`, () => {
   const held = inputs({
-    accounts: new Map([[`pursekin`, `neatsoft`]]),
+    accounts: new Map([[`shop`, `neatsoft`]]),
     accountHolds: new Map([[`neatsoft`, `No sign-in for account neatsoft`]]),
   })
-  expect(projectHold(held, `pursekin`)).toBe(
+  expect(projectHold(held, `shop`)).toBe(
     `its account is held: No sign-in for account neatsoft`,
   )
   expect(projectHold(held, `seed`)).toBe(null)
@@ -55,25 +56,25 @@ Deno.test(`a project is held by its own account only, never personal's, and its 
   expect(projectHold({ ...personal, accounts: new Map([[`seed`, `personal`]]) }, `seed`)).toBe(
     `its account is held: No sign-in for account personal`,
   )
-  expect(projectHold(personal, `pursekin`)).toBe(null)
-  const stopped = { ...held, stops: new Map([[`pursekin`, `broken CI`]]) }
-  expect(projectHold(stopped, `pursekin`)).toBe(`its project is stopped: broken CI`)
+  expect(projectHold(personal, `shop`)).toBe(null)
+  const stopped = { ...held, stops: new Map([[`shop`, `broken CI`]]) }
+  expect(projectHold(stopped, `shop`)).toBe(`its project is stopped: broken CI`)
 })
 
 Deno.test(`a project whose group reached its daily limit is held, another group's is not, and its own stop or account hold comes first`, () => {
   const reason = groupLimitStop(`Clients`, 50_000_000, 50)!
   const held = inputs({
-    accounts: new Map([[`pursekin`, `neatsoft`], [`seed`, `personal`]]),
-    groupHolds: new Map([[`pursekin`, reason]]),
+    accounts: new Map([[`shop`, `neatsoft`], [`seed`, `personal`]]),
+    groupHolds: new Map([[`shop`, reason]]),
   })
-  expect(projectHold(held, `pursekin`)).toBe(
+  expect(projectHold(held, `shop`)).toBe(
     `its group is held: group Clients spent $50.00 today, its $50 daily limit`,
   )
   expect(projectHold(held, `seed`)).toBe(null)
   const account = { ...held, accountHolds: new Map([[`neatsoft`, `No sign-in`]]) }
-  expect(projectHold(account, `pursekin`)).toBe(`its account is held: No sign-in`)
-  const stopped = { ...held, stops: new Map([[`pursekin`, `broken CI`]]) }
-  expect(projectHold(stopped, `pursekin`)).toBe(`its project is stopped: broken CI`)
+  expect(projectHold(account, `shop`)).toBe(`its account is held: No sign-in`)
+  const stopped = { ...held, stops: new Map([[`shop`, `broken CI`]]) }
+  expect(projectHold(stopped, `shop`)).toBe(`its project is stopped: broken CI`)
 })
 
 Deno.test(`a group's limit holds once today's spend reaches it, and a limit of 0 holds at once`, () => {
@@ -94,16 +95,16 @@ Deno.test(`a ceiling the dashboard would refuse is none`, () => {
 })
 
 Deno.test(`a run's project is its column, else its issue's repository, else its folder`, () => {
-  expect(runProject(`seed`, `spy4x/pursekin#1`, `/`)).toBe(`seed`)
-  expect(runProject(null, `spy4x/pursekin#1`, `/`)).toBe(`pursekin`)
-  expect(runProject(null, null, `/home/me/sync/code/worktrees/seed/feat/x`)).toBe(`seed`)
-  expect(runProject(null, null, `/home/me/sync/code/oko`)).toBe(`oko`)
-  expect(runProject(null, null, `/home/me/sync/code`)).toBe(`workspace`)
+  expect(runProject(`seed`, `acme/shop#1`, `/`)).toBe(`seed`)
+  expect(runProject(null, `acme/shop#1`, `/`)).toBe(`shop`)
+  expect(runProject(null, null, `/home/u/sync/code/worktrees/seed/feat/x`)).toBe(`seed`)
+  expect(runProject(null, null, `/home/u/sync/code/oko`)).toBe(`oko`)
+  expect(runProject(null, null, `/home/u/sync/code`)).toBe(`workspace`)
   expect(runProject(null, null, `/tmp`)).toBe(`other`)
 })
 
 Deno.test(`a planning input that is no { at, refs } of owner/repo#n is none`, () => {
-  const good = { at: `2026-11-12T05:00:00.000Z`, refs: [`spy4x/pursekin#1`] }
+  const good = { at: `2026-11-12T05:00:00.000Z`, refs: [`acme/shop#1`] }
   expect(planInputOf(JSON.stringify(good))).toEqual(good)
   for (
     const bad of [
@@ -111,7 +112,7 @@ Deno.test(`a planning input that is no { at, refs } of owner/repo#n is none`, ()
       `null`,
       JSON.stringify({ ...good, at: `soon` }),
       JSON.stringify({ ...good, at: 5 }),
-      JSON.stringify({ ...good, refs: [`pursekin#1`] }),
+      JSON.stringify({ ...good, refs: [`shop#1`] }),
       JSON.stringify({ at: good.at }),
     ]
   ) {

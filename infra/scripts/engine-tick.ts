@@ -26,6 +26,7 @@ import {
   hostConditions,
   tagPipeline,
 } from "../../libs/server/engine-queue/wakes.ts"
+import { install } from "../../libs/server/engine-settings/install.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostScan } from "./engine-run.ts"
 
@@ -91,6 +92,12 @@ export const hostCiReads = (): CiPipelines =>
 
 /** Runs one tick and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
+  try {
+    install()
+  } catch (error) {
+    console.log(JSON.stringify({ success: false, error: (error as Error).message }))
+    return 1
+  }
   const sql = createSqlFromEnv(postgresEnv(processEnv))
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))

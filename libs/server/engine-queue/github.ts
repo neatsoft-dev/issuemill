@@ -18,7 +18,7 @@
  */
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { OWNER } from "./plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 import { ISSUE_REF } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 
@@ -653,7 +653,7 @@ export interface GitHub {
   /** Comments `body` on the issue `ref`; throws when `gh` fails. */
   commentIssue(ref: string, body: string): Promise<void>
   /**
-   * An issue of `repo`, open or closed, that the owner ({@link OWNER}) opened and whose body holds
+   * An issue of `repo`, open or closed, that the owner (the owner (`ENGINE_OWNER`)) opened and whose body holds
    * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. Only the UUID in
    * `marker` goes into GitHub's search, which is only a filter. Throws when `marker` holds no UUID
    * and when `gh` fails.
@@ -1200,7 +1200,7 @@ export function ghCli(exec: Exec): GitHub {
         StepHit.array(),
       )
       const hit = found.find((issue) =>
-        issue.author?.login === OWNER && issue.body?.includes(marker)
+        issue.author?.login === install().owner && issue.body?.includes(marker)
       )
       return hit ? `${checked}#${hit.number}` : null
     },

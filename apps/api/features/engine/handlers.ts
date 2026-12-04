@@ -22,7 +22,6 @@ import {
   ProjectGroupBody,
   ProjectLiveBody,
   ProjectName,
-  projectRepo,
   ProjectReviewBody,
   ProjectStopBody,
   RunMessageBody,
@@ -36,6 +35,7 @@ import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
+import { install } from "@server/engine-settings/install.ts"
 import type {
   SetAccountGroupOutcome,
   SetGroupLimitOutcome,
@@ -76,7 +76,7 @@ import type {
 /** What the engine's write handlers need from the app: the live role and the engine's writes. */
 export interface EngineHandlerDependencies {
   /**
-   * Registers a valid repository name as `spy4x/<name>` on `account`, in that account's group,
+   * Registers a valid repository name as `<owner>/<name>` on `account`, in that account's group,
    * with its audit row; an account of a group outside `scope` is not on offer.
    */
   addProject(
@@ -398,7 +398,7 @@ export function createEngineChatSendHandler(
 }
 
 /**
- * `engine.project.add`: registers `spy4x/<name>` at lead limit 0 with `{ name }` and answers
+ * `engine.project.add`: registers `<owner>/<name>` at lead limit 0 with `{ name }` and answers
  * `{ name, repo }`. A payload that is not exactly a `RepositoryName` under `name` is
  * `PROJECT_NAME_INVALID`; a name registered already is `PROJECT_EXISTS`; a name with no checkout
  * on the host is `PROJECT_NO_CHECKOUT`; an account no group owns yet is `ACCOUNT_NO_GROUP`, and one
@@ -423,7 +423,7 @@ export function createEngineProjectAddHandler(
     if (outcome === `no_checkout`) throw new EngineError(`PROJECT_NO_CHECKOUT`)
     if (outcome === `not_offered`) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
     if (outcome === `no_group`) throw new EngineError(`ACCOUNT_NO_GROUP`)
-    return { name: body.name, repo: projectRepo(body.name), account: body.account }
+    return { name: body.name, repo: `${install().owner}/${body.name}`, account: body.account }
   }
 }
 

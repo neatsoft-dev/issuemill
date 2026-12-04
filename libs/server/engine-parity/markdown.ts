@@ -234,7 +234,7 @@ export function parityMarkdown(report: ParityReport): string {
     ...viewLines(data.views),
     `## Costs: ${verdict(costs.clean)}`,
     ``,
-    `\`v_daily_spend\` for ${costs.day}, the homelab's local day (Asia/Ho_Chi_Minh).`,
+    `\`v_daily_spend\` for ${costs.day}, the host's local day (Asia/Ho_Chi_Minh).`,
     ``,
     ...costs.note ? [costs.note, ``] : costLines(costs.lines),
     `## Queue: ${verdict(queue.clean)}`,

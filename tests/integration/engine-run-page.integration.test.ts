@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -71,7 +72,7 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
       name: `tick`,
       mode: 3,
       model: `opus`,
-      issue: `spy4x/ringmaster#49`,
+      issue: `acme/ringmaster#49`,
       title: `Rebuild 15`,
       project: `ringmaster`,
       status: `running`,
@@ -108,7 +109,7 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
         detail: `Waited on CI.`,
         minutes: 12.5,
       }],
-      links: [{ kind: `blocked_by`, issue: `spy4x/ringmaster#50`, open: null }],
+      links: [{ kind: `blocked_by`, issue: `acme/ringmaster#50`, open: null }],
       // A run of the old instance never offers Stop: no stop reaches it.
       stop: null,
       stoppable: false,
@@ -135,7 +136,7 @@ Deno.test(`a finished run shows its report, its parent, its lessons and its issu
       ciWaitSec: null,
       parent: {
         id: RUN_ID,
-        issue: `spy4x/ringmaster#49`,
+        issue: `acme/ringmaster#49`,
         startedAt: `2026-11-11T20:52:52.552Z`,
         mode: 3,
       },
@@ -152,7 +153,7 @@ Deno.test(`a finished run shows its report, its parent, its lessons and its issu
       links: [
         { kind: `blocked_by`, issue: `spy4x/seed#3`, open: true },
         { kind: `related`, issue: `spy4x/seed#1`, open: null },
-        { kind: `step_of`, issue: `spy4x/ringmaster#21`, open: false },
+        { kind: `step_of`, issue: `acme/ringmaster#21`, open: false },
       ],
     })
     expect(page?.report).toEqual({
@@ -196,7 +197,7 @@ Deno.test(`a run's page shows the relations only the new engine recorded, its ro
       { kind: `blocked_by`, issue: `spy4x/seed#3`, open: true },
       { kind: `related`, issue: `spy4x/seed#1`, open: false },
       { kind: `related`, issue: `spy4x/seed#9`, open: true },
-      { kind: `step_of`, issue: `spy4x/ringmaster#21`, open: false },
+      { kind: `step_of`, issue: `acme/ringmaster#21`, open: false },
     ])
     await insertRun(sql, { ...RUN, issue: `spy4x/seed#2` })
     expect((await readEngineRun(app, RUN.id, NOW))?.links).toContainEqual(

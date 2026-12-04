@@ -5,7 +5,7 @@ and the shadow engine work on real data. It copies one way, from the old engine'
 Postgres, and never writes to that file.
 
 **You need:** this instance's Postgres with its migrations applied, and read access to the old
-engine's file (`~/.local/state/agent-run/runs.sqlite` on the homelab).
+engine's file (`~/.local/state/agent-run/runs.sqlite` on the host).
 
 ## What it does
 
@@ -69,12 +69,12 @@ After the pass, the mirror records which repositories have a checkout on this ma
 project" ([engine-projects.md](engine-projects.md)). The API runs in a container that cannot see
 the host's code folder, so it reads this list instead.
 
-For each entry `<root>/<name>` of `ENGINE_CODE_ROOT` (`~/sync/code` on the homelab) it keeps the
+For each entry `<root>/<name>` of `ENGINE_CODE_ROOT` (`/srv/code` on the host) it keeps the
 old engine's rules (`isCheckout` and `hasRemote` in spy4x/ringmaster-prototype `src/projects.ts`):
 
 - the entry is a folder: a symbolic link or a file is skipped;
 - the name matches `^[A-Za-z0-9_][\w.-]{0,99}$`, so it is never `.`, `..` or starts with `-`;
-- `<root>/<name>/.git/config` has a `url` in a `[remote "…"]` section naming `spy4x/<name>`,
+- `<root>/<name>/.git/config` has a `url` in a `[remote "…"]` section naming `<owner>/<name>`,
   over SSH (`git@github.com:`) or HTTPS (`https://github.com/`), with or without `.git`, the
   name's case included. Only that file is read: no `git` process, no GitHub call. A worktree,
   whose `.git` is a file, and a missing or unreadable config are skipped.
@@ -111,7 +111,7 @@ From a checkout with migrations applied (`deno task db:migrate`):
 ```sh
 DB_HOST=127.0.0.1 DB_PORT=5442 \
   ENGINE_SQLITE_PATH=$HOME/.local/state/agent-run/runs.sqlite \
-  ENGINE_CODE_ROOT=$HOME/sync/code \
+  ENGINE_CODE_ROOT=/srv/code \
   deno task engine:mirror
 ```
 
@@ -142,7 +142,7 @@ To compare the dashboard views and the type rules too, see
 
 ## Next
 
-- [Fill the engine's data on the homelab](homelab-engine-data.md#the-engine-mirror): install and
+- [Fill the engine's data on the host](homelab-engine-data.md#the-engine-mirror): install and
   check the timer.
 - [Compare the mirror's views with the old engine](engine-mirror-views.md): types, views and
   `engine:compare`.

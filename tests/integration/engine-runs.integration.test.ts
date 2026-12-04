@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -115,7 +116,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
     // A project runs only on an account of its group: these runs' projects are on `personal`.
-    for (const project of [`seed`, `pursekin`]) await onAccount(sql, project, `personal`)
+    for (const project of [`seed`, `shop`]) await onAccount(sql, project, `personal`)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -363,7 +364,7 @@ Deno.test(`a write run's claude never gets DB_HOST or DB_PORT`, async () => {
   })
 })
 
-const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/owner/sync/code/client-app` }
+const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/u/sync/code/client-app` }
 
 Deno.test(`a run signs in as its project's account, and a run of no project as personal`, async () => {
   await withSchema(async (sql) => {
@@ -1075,13 +1076,13 @@ Deno.test(`the dispatcher's lead run is stored as a lead and nudged once at 90 m
     expect(HANDOFF_AT_SEC).toBe(5400)
     const w = world(sql)
     const item = {
-      issue: `spy4x/pursekin#7`,
+      issue: `acme/shop#7`,
       title: `Fix the thing`,
       source: `p1`,
       reason: null,
       handoff: null,
     }
-    const id = await started(w, leadInput(item, `The brief.`, `/home/owner`, NO_WHY, NO_FACTS))
+    const id = await started(w, leadInput(item, `The brief.`, NO_WHY, NO_FACTS))
     const run = (await getRun(sql, id))!
     expect(run.mode).toBe(RunMode.Lead)
 
@@ -1194,7 +1195,7 @@ Deno.test(`a graceful stop from the command line replaces the nudge's text`, asy
   })
 })
 
-const LEAD_ISSUE = `spy4x/pursekin#7`
+const LEAD_ISSUE = `acme/shop#7`
 const LEAD: StartInput = { ...INPUT, mode: RunMode.Lead, issue: LEAD_ISSUE }
 
 const rowsOn = async (sql: postgres.Sql, issue: string) =>
@@ -2069,7 +2070,7 @@ const CODEX_HOME = `/home/owner/.config/codex-work`
 const CODEX_INPUT: StartInput = {
   ...INPUT,
   mode: RunMode.Write,
-  cwd: `/home/owner/sync/code/codex-app`,
+  cwd: `/home/u/sync/code/codex-app`,
 }
 
 /** A world whose `codex-app` project runs on a Codex account signed in on the fake host. */
@@ -2198,7 +2199,7 @@ Deno.test(`a Codex run refused at the plan's limit ends limited and holds its ac
 
 /** The Antigravity account the Antigravity tests' project runs on, and its folder. */
 const AGY_ACCOUNT = `google`
-const AGY_INPUT: StartInput = { ...CODEX_INPUT, cwd: `/home/owner/sync/code/agy-app` }
+const AGY_INPUT: StartInput = { ...CODEX_INPUT, cwd: `/home/u/sync/code/agy-app` }
 
 /** A world whose `agy-app` project runs on the Antigravity account signed in on the fake host. */
 async function agyWorld(sql: postgres.Sql): Promise<World> {

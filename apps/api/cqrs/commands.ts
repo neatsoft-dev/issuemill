@@ -190,7 +190,7 @@ export class EngineChatSendCommand implements Command<EngineWritePayload, Engine
   constructor(public data: EngineWritePayload) {}
 }
 
-/** A project "Add project" registered: its name, its repository `spy4x/<name>`, its account. */
+/** A project "Add project" registered: its name, its repository `<owner>/<name>`, its account. */
 export interface EngineProjectAddResult {
   name: string
   repo: string

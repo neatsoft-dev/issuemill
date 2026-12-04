@@ -25,9 +25,9 @@ fifty rows at a time: "Show more" under the list, or scrolling to its end, adds 
 focus moves to the first new row after a press. The count above the list is the total the filters
 keep.
 
-The search finds a run by its title and project, its issue as `#104`, `104`, `pursekin#104` or
-`spy4x/pursekin#104`, its status and its kind. It forgives one typo and a query typed on the other
-keyboard layout (`згкыулшт` finds pursekin). The filters are status (several at once), project, kind
+The search finds a run by its title and project, its issue as `#104`, `104`, `shop#104` or
+`<owner>/shop#104`, its status and its kind. It forgives one typo and a query typed on the other
+keyboard layout (`згкыулшт` finds shop). The filters are status (several at once), project, kind
 (lead, planning, read, write) and period (today, 7 days, 30 days, all). Each choice shows how
 many runs it would leave, counted among the runs the other filters keep. "Today" starts at the
 reader's local midnight.

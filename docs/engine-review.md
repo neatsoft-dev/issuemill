@@ -18,13 +18,13 @@ set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs
 says, never here.
 
 The job runs from the timer `ringmaster-next-engine-review.timer` at 07:00 local time, before the
-09:00 digest. Install it once on the homelab, as
+09:00 digest. Install it once on the host, as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-daily-product-review) says.
 
 ## What the job does for each project
 
 1. Checks the stops below.
-2. Checks that the project's checkout (`~/sync/code/<project>`) has the brief
+2. Checks that the project's checkout (`/srv/code/<project>`) has the brief
    `infra/agents/self-improve.md`. A project that has not taken Seed's feature yet is refused.
 3. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
    (`HOME` and `PATH` only), so the product's task reads its settings from its own
@@ -86,7 +86,7 @@ the brief's dry-run section, with the read tools only and the same limits. It pr
 summary and what the run would file, and starts, files, comments and pushes nothing. The project
 need not be switched on.
 
-Run it on the homelab from the deployed checkout:
+Run it on the host from the deployed checkout:
 
 ```sh
 cd ~/apps/ringmaster-next && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed

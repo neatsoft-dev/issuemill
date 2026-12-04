@@ -764,6 +764,12 @@ services:
       # Guest accounts, "Try it now" (docs/guests.md): on unless `false`.
       - GUEST_MODE=${GUEST_MODE:-}
       - SIGN_UP=${SIGN_UP:-}
+      # The installation (docs/engine-runs.md, "The installation"): the engine pages read whose
+      # items it trusts and where it works. Empty here fails only the call that needs it.
+      - ENGINE_OWNER=${ENGINE_OWNER:-}
+      - ENGINE_TOOLING_REPOS=${ENGINE_TOOLING_REPOS:-}
+      - ENGINE_CODE_ROOT=${ENGINE_CODE_ROOT:-}
+      - ENGINE_MEMORY_DIR=${ENGINE_MEMORY_DIR:-}
       # The SPA (docs/apps.md, "Without the SPA"): `false` closes sign-up and every other
       # account route on every host but the admin host. On unless `false`.
       - SPA=${SPA:-}

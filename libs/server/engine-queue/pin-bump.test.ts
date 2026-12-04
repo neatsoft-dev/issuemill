@@ -1,4 +1,6 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -17,7 +19,7 @@ import {
  * (`infra/scripts/test.ts`).
  */
 
-const ISSUE = `spy4x/pursekin#7`
+const ISSUE = `acme/shop#7`
 const BRANCH = `feat/use-x`
 const X = `jsr:@spy4x/x@1.2.3`
 const Y = `jsr:@spy4x/y@1.2.3`
@@ -60,26 +62,27 @@ const ROOT = JSON.stringify(
 const MEMBER = JSON.stringify({ imports: { "@spy4x/x": `jsr:@spy4x/x@1.0.0` } }, null, 2)
 
 /** An open pull request of the owner that closes {@link ISSUE} from `branch`. */
-const pull = (branch = BRANCH, login = `spy4x`) => ({
+const pull = (branch = BRANCH, login = `acme`) => ({
   number: 12,
   headRefName: branch,
   author: { login },
   isCrossRepository: false,
   closingIssuesReferences: [{
     number: 7,
-    repository: { name: `pursekin`, owner: { login: `spy4x` } },
+    repository: { name: `shop`, owner: { login: `acme` } },
   }],
 })
 
 /**
- * A main checkout of `pursekin` under a temporary home with a bare `origin`, whose branch
+ * A main checkout of `shop` under a temporary home with a bare `origin`, whose branch
  * {@link BRANCH} holds {@link ROOT}, {@link MEMBER} and a lock. Git is real, with a test identity;
  * `gh pr list` answers `pulls`, and `deno install` runs `install`, by default a lock that settles
  * at once. Every command is recorded; `pushMs` shortens the push's deadline.
  */
 async function rig(pushMs?: number) {
   const home = await Deno.makeTempDir()
-  const main = join(home, `sync`, `code`, `pursekin`)
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
+  const main = join(home, `sync`, `code`, `shop`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(join(main, `libs`, `a`), { recursive: true })
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
@@ -249,7 +252,7 @@ Deno.test(`no open pull request of the owner that closes the issue moves nothing
   r.state.pulls = [pull(BRANCH, `someone-else`)]
   try {
     expect(await r.bump(ISSUE, [X])).toBe(
-      `No open pull request of spy4x closes it, so no pin moved.`,
+      `No open pull request of acme closes it, so no pin moved.`,
     )
     expect(r.state.calls.map((argv) => argv[0])).toEqual([`gh`])
   } finally {
@@ -262,7 +265,7 @@ Deno.test(`a pull request from a fork moves nothing, even one the owner opened`,
   r.state.pulls = [{ ...pull(), isCrossRepository: true }]
   try {
     expect(await r.bump(ISSUE, [X])).toBe(
-      `No open pull request of spy4x closes it, so no pin moved.`,
+      `No open pull request of acme closes it, so no pin moved.`,
     )
     expect(r.state.calls.map((argv) => argv[0])).toEqual([`gh`])
   } finally {

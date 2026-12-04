@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { compareDigest, type DigestPair, reportSection } from "./report.ts"
 
@@ -28,11 +29,11 @@ const SPEND = (today: string, window: string, budget = `$1000`) =>
   `Spend: ${today} today of ${budget}, ${window} in the window, at API prices.`
 
 Deno.test(`the same lines in another order match, and a line one side has twice is one difference`, () => {
-  const old = [`Since x`, ``, `Waiting`, `- spy4x/a#1: "a"`, `- spy4x/a#2: "b"`, `- spy4x/a#2: "b"`]
-  const now = [`Since x`, `Waiting`, `- spy4x/a#2: "b"`, ``, `- spy4x/a#1: "a"`]
+  const old = [`Since x`, ``, `Waiting`, `- acme/a#1: "a"`, `- acme/a#2: "b"`, `- acme/a#2: "b"`]
+  const now = [`Since x`, `Waiting`, `- acme/a#2: "b"`, ``, `- acme/a#1: "a"`]
   const compared = compareDigest(pair(old, now))
   expect([compared.matched, compared.unexplained]).toEqual([3, 1])
-  expect(lines(old, now)).toEqual([[`old`, `waiting`, `- spy4x/a#2: "b"`, false]])
+  expect(lines(old, now)).toEqual([[`old`, `waiting`, `- acme/a#2: "b"`, false]])
 })
 
 Deno.test(`the same line in another section does not match`, () => {
@@ -43,13 +44,13 @@ Deno.test(`the same line in another section does not match`, () => {
 })
 
 Deno.test(`the old first line and achievements in the old format stay unexplained`, () => {
-  const old = [`Since 2026-11-16 02:00 UTC`, `Achievements`, `pursekin:`, `#841 title`, `  Note.`]
-  const now = [`Since 2026-11-16T02:00:24.000Z:`, `Achievements`, `- spy4x/pursekin#841 title`]
+  const old = [`Since 2026-11-16 02:00 UTC`, `Achievements`, `shop:`, `#841 title`, `  Note.`]
+  const now = [`Since 2026-11-16T02:00:24.000Z:`, `Achievements`, `- acme/shop#841 title`]
   expect(lines(old, now, [])).toEqual([
     [`new`, `since`, `Since 2026-11-16T02:00:24.000Z:`, false],
-    [`new`, `achievements`, `- spy4x/pursekin#841 title`, false],
+    [`new`, `achievements`, `- acme/shop#841 title`, false],
     [`old`, `since`, `Since 2026-11-16 02:00 UTC`, false],
-    [`old`, `achievements`, `pursekin:`, false],
+    [`old`, `achievements`, `shop:`, false],
     [`old`, `achievements`, `#841 title`, false],
     [`old`, `achievements`, `  Note.`, false],
   ])
@@ -62,37 +63,37 @@ Deno.test(`a line named like an object key is compared as a line, not taken for 
 })
 
 Deno.test(`an old obstacle is explained, a new-only one is not`, () => {
-  const old = [`Since x`, `Obstacles`, `- spy4x/a#1 "slow CI"`]
-  expect(lines(old, [`Since x`])).toEqual([[`old`, `obstacles`, `- spy4x/a#1 "slow CI"`, true]])
-  expect(lines([`Since x`], old)).toEqual([[`new`, `obstacles`, `- spy4x/a#1 "slow CI"`, false]])
+  const old = [`Since x`, `Obstacles`, `- acme/a#1 "slow CI"`]
+  expect(lines(old, [`Since x`])).toEqual([[`old`, `obstacles`, `- acme/a#1 "slow CI"`, true]])
+  expect(lines([`Since x`], old)).toEqual([[`new`, `obstacles`, `- acme/a#1 "slow CI"`, false]])
 })
 
 Deno.test(`a run block that was running on either side is explained, a finished one is not`, () => {
-  const running = [`Runs`, `- tick (running) spy4x/a#1 $1.00`, `  run ${RUN} wrote "half"`]
-  const done = [`Runs`, `- tick (done) spy4x/a#1 $2.00`, `  run ${RUN} wrote "all"`, `  PR: u`]
+  const running = [`Runs`, `- tick (running) acme/a#1 $1.00`, `  run ${RUN} wrote "half"`]
+  const done = [`Runs`, `- tick (done) acme/a#1 $2.00`, `  run ${RUN} wrote "all"`, `  PR: u`]
   expect(lines([`Since x`, ...running], [`Since x`, ...done]).map((l) => l.at(-1)))
     .toEqual([true, true, true, true, true])
   // Without an id yet, the running block is known by its name and issue.
-  expect(lines([`Since x`, `Runs`, `- tick (running) spy4x/a#1 $1.00`], [`Since x`, ...done]))
+  expect(lines([`Since x`, `Runs`, `- tick (running) acme/a#1 $1.00`], [`Since x`, ...done]))
     .toEqual([
-      [`new`, `runs`, `- tick (done) spy4x/a#1 $2.00`, true],
+      [`new`, `runs`, `- tick (done) acme/a#1 $2.00`, true],
       [`new`, `runs`, `  run ${RUN} wrote "all"`, true],
       [`new`, `runs`, `  PR: u`, true],
-      [`old`, `runs`, `- tick (running) spy4x/a#1 $1.00`, true],
+      [`old`, `runs`, `- tick (running) acme/a#1 $1.00`, true],
     ])
   // A running block on the other side shows no other run id, so it may be this run.
-  expect(lines([`Since x`, ...done], [`Since x`, `Runs`, `- tick (running) spy4x/a#1 $1.00`]))
+  expect(lines([`Since x`, ...done], [`Since x`, `Runs`, `- tick (running) acme/a#1 $1.00`]))
     .toEqual([
-      [`new`, `runs`, `- tick (running) spy4x/a#1 $1.00`, true],
-      [`old`, `runs`, `- tick (done) spy4x/a#1 $2.00`, true],
+      [`new`, `runs`, `- tick (running) acme/a#1 $1.00`, true],
+      [`old`, `runs`, `- tick (done) acme/a#1 $2.00`, true],
       [`old`, `runs`, `  run ${RUN} wrote "all"`, true],
       [`old`, `runs`, `  PR: u`, true],
     ])
-  const parked = [`Runs`, `- tick (parked) spy4x/a#1 $2.00`, `  run ${RUN} wrote "all"`]
+  const parked = [`Runs`, `- tick (parked) acme/a#1 $2.00`, `  run ${RUN} wrote "all"`]
   expect(lines([`Since x`, ...parked], [`Since x`, ...done])).toEqual([
-    [`new`, `runs`, `- tick (done) spy4x/a#1 $2.00`, false],
+    [`new`, `runs`, `- tick (done) acme/a#1 $2.00`, false],
     [`new`, `runs`, `  PR: u`, false],
-    [`old`, `runs`, `- tick (parked) spy4x/a#1 $2.00`, false],
+    [`old`, `runs`, `- tick (parked) acme/a#1 $2.00`, false],
   ])
 })
 
@@ -197,14 +198,14 @@ Deno.test(`a Spend line with another budget is unexplained, a run running or not
 })
 
 Deno.test(`a waiting or failure line or a done issue whose queue row changed later is explained`, () => {
-  const old = [`Since x`, `Waiting`, `- spy4x/a#1 (waits on spy4x/a#9): "x"`]
-  const failure = [`Failures`, `- tick spy4x/a#2 failed: "y"`, `- blocked spy4x/a#3: "z"`]
-  const done = [`Achievements`, `- spy4x/a#4 title`, `  https://github.com/spy4x/a/pull/5`]
-  const changed = [`spy4x/a#1`, `spy4x/a#2`, `spy4x/a#3`, `spy4x/a#4`]
+  const old = [`Since x`, `Waiting`, `- acme/a#1 (waits on acme/a#9): "x"`]
+  const failure = [`Failures`, `- tick acme/a#2 failed: "y"`, `- blocked acme/a#3: "z"`]
+  const done = [`Achievements`, `- acme/a#4 title`, `  https://github.com/spy4x/a/pull/5`]
+  const changed = [`acme/a#1`, `acme/a#2`, `acme/a#3`, `acme/a#4`]
   expect(lines([...old, ...failure], [`Since x`, ...done], changed).map((l) => l.at(-1)))
     .toEqual([true, true, true, true, true])
   // Another issue changed: each stays unexplained, as does the issue it waits on.
-  expect(lines([...old, ...failure], [`Since x`, ...done], [`spy4x/a#9`]).map((l) => l.at(-1)))
+  expect(lines([...old, ...failure], [`Since x`, ...done], [`acme/a#9`]).map((l) => l.at(-1)))
     .toEqual([false, false, false, false, false])
 })
 
@@ -246,9 +247,9 @@ Deno.test(`the section is clean only when every report's every difference is exp
 })
 
 Deno.test(`a report of 20,000 lines (over 100 KB) is compared in linear time`, () => {
-  const many = Array.from({ length: 20_000 }, (_, i) => `- spy4x/a#${i % 50} (waits on x): "${i}"`)
+  const many = Array.from({ length: 20_000 }, (_, i) => `- acme/a#${i % 50} (waits on x): "${i}"`)
   const old = [`Since x`, `Waiting`, ...many]
-  const now = [`Since x`, `Waiting`, ...many.toReversed(), `- spy4x/a#1: "new"`]
+  const now = [`Since x`, `Waiting`, ...many.toReversed(), `- acme/a#1: "new"`]
   expect(old.join(`\n`).length).toBeGreaterThan(100_000)
   const started = performance.now()
   const compared = compareDigest(pair(old, now))
@@ -258,13 +259,13 @@ Deno.test(`a report of 20,000 lines (over 100 KB) is compared in linear time`, (
 
 const OUTCOMES = (done: number) =>
   `Outcomes: ${done} done, 0 handed to merge, 0 parked with work left, 0 waiting, 0 blocked`
-const RUNNING = [`Runs`, `- lead (running) spy4x/a#1 $1.00`]
+const RUNNING = [`Runs`, `- lead (running) acme/a#1 $1.00`]
 
 Deno.test(`a run handed on one side pairs with the same run still running on the other`, () => {
-  const now = [`Since x`, `Runs`, `- lead (handed to merge) spy4x/a#1 $2.00`]
+  const now = [`Since x`, `Runs`, `- lead (handed to merge) acme/a#1 $2.00`]
   expect(lines([`Since x`, ...RUNNING], now)).toEqual([
-    [`new`, `runs`, `- lead (handed to merge) spy4x/a#1 $2.00`, true],
-    [`old`, `runs`, `- lead (running) spy4x/a#1 $1.00`, true],
+    [`new`, `runs`, `- lead (handed to merge) acme/a#1 $2.00`, true],
+    [`old`, `runs`, `- lead (running) acme/a#1 $1.00`, true],
   ])
 })
 
@@ -411,13 +412,13 @@ Deno.test(`a count line one side has twice stays unexplained while a run was run
 })
 
 Deno.test(`two running runs explain a count moved by two and not by three`, () => {
-  const two = [`Runs`, `- lead (running) spy4x/a#1 $1.00`, `- lead (running) spy4x/a#2 $1.00`]
+  const two = [`Runs`, `- lead (running) acme/a#1 $1.00`, `- lead (running) acme/a#2 $1.00`]
   expect(verdicts([OUTCOMES(1)], [OUTCOMES(3)], two)).toEqual([true, true])
   expect(verdicts([OUTCOMES(1)], [OUTCOMES(4)], two)).toEqual([false, false])
 })
 
 Deno.test(`a run running on both sides counts once, known by its id or its name and issue`, () => {
-  const head = `- lead (running) spy4x/a#1`
+  const head = `- lead (running) acme/a#1`
   const withId = (cost: string, id = RUN) => [`${head} ${cost}`, `  run ${id} wrote "x"`]
   const moved = (old: string[], now: string[]) =>
     lines([`Since x`, OUTCOMES(1), `Runs`, ...old], [`Since x`, OUTCOMES(3), `Runs`, ...now])

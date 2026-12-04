@@ -162,8 +162,8 @@ Deno.test("the engine run route keeps a run with an activity line running, with 
 Deno.test("the engine run route writes the project, issue, status, model, cost and times it is given", async () => {
   const { status, queries } = await postEngineRun({
     name: "lead",
-    project: "pursekin",
-    issue: "spy4x/pursekin#12",
+    project: "shop",
+    issue: "acme/shop#12",
     status: "failed",
     model: "sonnet",
     costMicros: 3_400_000,
@@ -173,8 +173,8 @@ Deno.test("the engine run route writes the project, issue, status, model, cost a
   expect(status).toBe(200)
   expect(insertedRun(queries)).toMatchObject({
     model: `"sonnet"`,
-    cwd: `"/home/e2e/sync/code/pursekin"`,
-    issue: `"spy4x/pursekin#12"`,
+    cwd: `"/home/e2e/sync/code/shop"`,
+    issue: `"acme/shop#12"`,
     started_at: `NOW() - make_interval(mins => 90)`,
     ended_at: `NOW() - make_interval(mins => 65)`,
     status: `"failed"`,
@@ -183,7 +183,7 @@ Deno.test("the engine run route writes the project, issue, status, model, cost a
 })
 
 Deno.test("the engine run route stores the summary and pull requests as the run's report", async () => {
-  const prs = [`https://github.com/spy4x/pursekin/pull/90`]
+  const prs = [`https://github.com/spy4x/shop/pull/90`]
   const { queries } = await postEngineRun({ name: "lead", summary: "Imported the CSV.", prs })
   // Through `tx.json`, so Postgres stores an object, not a JSON string that reads as no report.
   expect(JSON.parse(insertedRun(queries).result)).toEqual({
@@ -536,22 +536,22 @@ async function postCheckout(body: unknown, isDev = true) {
 }
 
 Deno.test("the engine checkout route records a repository name's checkout in development", async () => {
-  expect(await postCheckout({ name: "pursekin" })).toEqual({ status: 200, written: [["pursekin"]] })
+  expect(await postCheckout({ name: "shop" })).toEqual({ status: 200, written: [["shop"]] })
 })
 
 Deno.test("the engine checkout route with an account also records that account's sign-in", async () => {
-  const { status, written } = await postCheckout({ name: "pursekin", account: "neatsoft" })
+  const { status, written } = await postCheckout({ name: "shop", account: "neatsoft" })
   expect(status).toBe(200)
-  expect(written.slice(0, 2)).toEqual([["pursekin"], ["neatsoft"]])
+  expect(written.slice(0, 2)).toEqual([["shop"], ["neatsoft"]])
 })
 
 Deno.test("the engine checkout route refuses outside development or a bad name, and writes nothing", async () => {
-  expect(await postCheckout({ name: "pursekin" }, false)).toEqual({ status: 403, written: [] })
+  expect(await postCheckout({ name: "shop" }, false)).toEqual({ status: 403, written: [] })
   for (const name of ["", "..", "-rf", "a/b", "x".repeat(101), 7]) {
     expect(await postCheckout({ name }), String(name)).toEqual({ status: 400, written: [] })
   }
   for (const account of ["", "Neatsoft", "-x", 7]) {
-    expect(await postCheckout({ name: "pursekin", account }), String(account))
+    expect(await postCheckout({ name: "shop", account }), String(account))
       .toEqual({ status: 400, written: [] })
   }
 })
@@ -623,13 +623,13 @@ Deno.test("the engine run route records each blocker of its issue as an open blo
     issue: "spy4x/seed#97",
     title: "Blocked one",
     blocked: true,
-    blockedBy: [{ issue: "spy4x/seed#96", title: "Login" }, { issue: "spy4x/zond#5" }],
+    blockedBy: [{ issue: "spy4x/seed#96", title: "Login" }, { issue: "acme/zond#5" }],
   })
   expect(status).toBe(200)
   const links = queries.filter((query) => query.text.startsWith(`INSERT INTO engine_issue_links`))
   expect(links.map((query) => query.values)).toEqual([
     ["spy4x/seed#97", "spy4x/seed#96", "Login"],
-    ["spy4x/seed#97", "spy4x/zond#5", null],
+    ["spy4x/seed#97", "acme/zond#5", null],
   ])
   expect(links[0].text).toContain(`'blocked_by', TRUE`)
 })

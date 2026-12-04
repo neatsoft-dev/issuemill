@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   emptyPark,
@@ -64,22 +65,22 @@ Deno.test(`a run with no end counts from its start`, () => {
 })
 
 Deno.test(`a park with a PR is not empty and holds nothing`, () => {
-  const run = park({ result: { prs: [`spy4x/pursekin#12`] } })
+  const run = park({ result: { prs: [`acme/shop#12`] } })
   expect(emptyPark(run)).toBe(false)
   expect(emptyParkHold([run], NOW)).toBe(null)
   expect(emptyPark(park({ result: { prs: [] } }))).toBe(true)
 })
 
 Deno.test(`a park with a valid merge entry is not empty; an invalid one still is`, () => {
-  expect(emptyPark(park({ result: { merge: [{ pr: `spy4x/pursekin#12`, head: HEAD }] } })))
+  expect(emptyPark(park({ result: { merge: [{ pr: `acme/shop#12`, head: HEAD }] } })))
     .toBe(false)
   for (
     const merge of [
-      [{ pr: `someone/pursekin#12`, head: HEAD }],
-      [{ pr: `spy4x/pursekin#12`, head: `abc123` }],
-      [{ pr: `spy4x/pursekin`, head: HEAD }],
-      [null, `spy4x/pursekin#12`],
-      { pr: `spy4x/pursekin#12`, head: HEAD },
+      [{ pr: `someone/shop#12`, head: HEAD }],
+      [{ pr: `acme/shop#12`, head: `abc123` }],
+      [{ pr: `acme/shop`, head: HEAD }],
+      [null, `acme/shop#12`],
+      { pr: `acme/shop#12`, head: HEAD },
     ]
   ) {
     expect(emptyPark(park({ result: { merge } }))).toBe(true)
@@ -117,12 +118,12 @@ Deno.test(`a null or non-object result of a park is an empty park, as the old JS
 
 Deno.test(`an idle hold holds its project until its time, or until unpaused`, () => {
   const holds = new Map([
-    [`pursekin`, new Date(NOW.getTime() + 60_000).toISOString()],
+    [`shop`, new Date(NOW.getTime() + 60_000).toISOString()],
     [`seed`, minutesAgo(1).toISOString()],
     [`rostok`, HOLD_UNTIL_UNPAUSED],
     [`oko`, `not a time`],
   ])
-  expect(idleHold(holds, `pursekin`, NOW)).toBe(`2026-11-17T12:01:00.000Z`)
+  expect(idleHold(holds, `shop`, NOW)).toBe(`2026-11-17T12:01:00.000Z`)
   expect(idleHold(holds, `seed`, NOW)).toBe(null)
   expect(idleHold(holds, `rostok`, NOW)).toBe(HOLD_UNTIL_UNPAUSED)
   expect(idleHold(holds, `oko`, NOW)).toBe(null)

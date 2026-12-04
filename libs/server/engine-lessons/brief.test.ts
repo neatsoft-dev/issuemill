@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { retroBrief } from "./brief.ts"
 import { KINDS, OLD_PLACES, TEMPLATE } from "./testing/facts.ts"

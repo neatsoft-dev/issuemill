@@ -21,7 +21,7 @@ import {
   type RunningRun,
   runProject,
 } from "./mirror.ts"
-import { OWNER } from "./plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 import {
   type Decision,
   DecisionKind,
@@ -36,10 +36,16 @@ import { noLeadRoom, type Slot } from "./room.ts"
 export const MODELS = [`opus`, `haiku`]
 
 /**
- * A continuation's folder: an absolute path, without `.` or `..` parts, inside some user's
- * `sync/code`. The starter checks the exact home folder again before it starts the run.
+ * Whether `cwd` may hold a continuation: the code root (`ENGINE_CODE_ROOT`) or a folder in it,
+ * without `.`, `..` or empty parts. The starter checks the same again before it starts the run.
  */
-const CWD = /^\/home\/[^/]+\/sync\/code(\/(?!\.{1,2}(\/|$))[^/]+)*$/
+function inCodeRoot(cwd: string): boolean {
+  const root = install().codeRoot
+  if (cwd !== root && !cwd.startsWith(`${root}/`)) return false
+  return cwd.slice(root.length).split(`/`).slice(1).every((part) =>
+    part !== `` && !/^\.{1,2}$/.test(part)
+  )
+}
 
 /** Why a run may not continue now, and whether that lasts or can clear by itself. */
 export interface Refusal {
@@ -53,8 +59,8 @@ const clears = (why: string): Refusal => ({ why, lasts: false })
 
 /**
  * Why the old engine's `whyNot` refuses to continue `run` as a lead run now, or `null`. Lasting: a
- * model it does not know, a folder outside `sync/code`, or an issue that is no `owner/repo#n` or
- * is not by `spy4x`. Clearing: another running writing run in the same folder, another running
+ * model it does not know, a folder outside the code root, or an issue that is no `owner/repo#n`
+ * or is not by the owner. Clearing: another running writing run in the same folder, another running
  * run on its issue, or an author `gh` could not read.
  */
 export async function whyNot(
@@ -63,7 +69,7 @@ export async function whyNot(
   github: GitHub,
 ): Promise<Refusal | null> {
   if (!MODELS.includes(run.model)) return lasts(`--model must be one of ${MODELS.join(`, `)}`)
-  if (!CWD.test(run.cwd)) return lasts(`--cwd must lie in a sync/code folder`)
+  if (!inCodeRoot(run.cwd)) return lasts(`--cwd must lie in the code root`)
   if (running.some((other) => other.mode === RunMode.Write && other.cwd === run.cwd)) {
     return clears(`another writing run holds ${run.cwd}`)
   }
@@ -74,7 +80,7 @@ export async function whyNot(
     if (!ISSUE_REF.test(run.issue)) return lasts(`--issue must look like owner/repo#123`)
     const author = await github.viewIssue(run.issue).then((view) => view.author.login, () => null)
     if (author === null) return clears(`could not read the author of ${run.issue}`)
-    if (author !== OWNER) return lasts(`${run.issue} is not by ${OWNER}`)
+    if (author !== install().owner) return lasts(`${run.issue} is not by ${install().owner}`)
   }
   return null
 }

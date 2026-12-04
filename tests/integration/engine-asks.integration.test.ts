@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -28,7 +29,7 @@ import { onAccount } from "./engine-groups.ts"
 const RUNS_DIR = `/state/runs`
 const T0 = new Date(`2026-11-12T03:00:00.000Z`)
 const SETTINGS = { ENGINE_NTFY_TOPIC: `engine-test`, DOMAIN: `rm.example.com`, ENV: `prod` }
-const CWD = `/home/owner/sync/code/worktrees/seed/feat/x`
+const CWD = `/home/u/sync/code/worktrees/seed/feat/x`
 const DECISION = {
   question: `Ship v2?`,
   options: [{ label: `Ship`, detail: `today` }, { label: `Wait`, detail: `a week` }],
@@ -328,12 +329,12 @@ Deno.test(`engine:ask inside a run names the run and its issue's project, withou
     const id = await runWith(w, {})
     w.env.set(`ENGINE_RUN_ID`, id.toUpperCase())
     const outcome = await askCli(
-      [`--kind`, `action`, `--issue`, `spy4x/mig#3`, `Merge`, `it`],
+      [`--kind`, `action`, `--issue`, `acme/mig#3`, `Merge`, `it`],
       cliDeps(w),
     )
     expect(outcome.code).toBe(0)
     expect((await asks(sql)).map((row) => [row.source, row.run_id, row.project, row.issue]))
-      .toEqual([[`ask:${id}`, id, `mig`, `spy4x/mig#3`]])
+      .toEqual([[`ask:${id}`, id, `mig`, `acme/mig#3`]])
     expect(w.ntfy.taken).toEqual([])
   })
 })

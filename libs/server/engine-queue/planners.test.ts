@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
@@ -11,7 +12,7 @@ import { inputs, item, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
-const REPO = `spy4x/pursekin`
+const REPO = `acme/shop`
 const plan = (...numbers: number[]) =>
   numbers.map((n) => ({ issue: `${REPO}#${n}`, title: `Issue ${n}`, source: `backlog` }))
 const input = (refs: number[], at = NOW) => ({
@@ -19,7 +20,7 @@ const input = (refs: number[], at = NOW) => ({
   refs: refs.map((n) => `${REPO}#${n}`),
 })
 
-/** Runs {@link planners} on spy4x/pursekin's `candidates` and answers its rows and the slots taken. */
+/** Runs {@link planners} on acme/shop's `candidates` and answers its rows and the slots taken. */
 function decide(
   candidates: ReturnType<typeof plan>,
   over: Parameters<typeof inputs>[0] = {},
@@ -35,10 +36,10 @@ Deno.test(`a plan of two candidates or more with no last input would plan and ta
   expect(rows).toEqual([{
     kind: DecisionKind.WouldPlan,
     reason: `plan ${REPO}: 2 candidates`,
-    project: `pursekin`,
+    project: `shop`,
     issue: null,
   }])
-  expect(started).toEqual([{ project: `pursekin`, issue: null, exclusive: false, source: `` }])
+  expect(started).toEqual([{ project: `shop`, issue: null, exclusive: false, source: `` }])
   expect(decide(plan(1)).rows).toEqual([])
 })
 
@@ -56,23 +57,23 @@ Deno.test(`a fresh input that holds every candidate plans nothing; a new candida
 })
 
 Deno.test(`a running planning run of the project plans nothing, without a row`, () => {
-  const planning = running({ mode: RunMode.Plan, cwd: `/home/me/sync/code/pursekin` })
-  expect(decide(plan(1, 2), { running: [planning], limits: new Map([[`pursekin`, 2]]) }).rows)
+  const planning = running({ mode: RunMode.Plan, cwd: `/home/u/sync/code/shop` })
+  expect(decide(plan(1, 2), { running: [planning], limits: new Map([[`shop`, 2]]) }).rows)
     .toEqual([])
   // A lead run of the project is no planning run: the project's limit decides.
   const lead = decide(plan(1, 2), { running: [running()] })
   expect(lead.rows).toEqual([{
     kind: DecisionKind.Skipped,
-    reason: `planning ${REPO}: pursekin has 1 of 1 lead runs`,
-    project: `pursekin`,
+    reason: `planning ${REPO}: shop has 1 of 1 lead runs`,
+    project: `shop`,
     issue: null,
   }])
   expect(lead.started).toEqual([])
 })
 
 Deno.test(`no slot under the ceiling is a skipped row too, for a live project as well`, () => {
-  for (const live of [new Set<string>(), new Set([`pursekin`])]) {
-    const full = decide(plan(1, 2), { ceiling: 1 }, live, [item(`spy4x/oko#1`)])
+  for (const live of [new Set<string>(), new Set([`shop`])]) {
+    const full = decide(plan(1, 2), { ceiling: 1 }, live, [item(`acme/oko#1`)])
     expect(full.rows.map((row) => row.reason)).toEqual([
       `planning ${REPO}: 1 of 1 lead runs are active overall`,
     ])
@@ -80,15 +81,15 @@ Deno.test(`no slot under the ceiling is a skipped row too, for a live project as
 })
 
 Deno.test(`a live project gets a plan decision with its repository and candidates, and it takes the slot`, () => {
-  const live = decide(plan(1, 2), {}, new Set([`pursekin`]))
+  const live = decide(plan(1, 2), {}, new Set([`shop`]))
   expect(live.rows).toEqual([{
     kind: DecisionKind.Plan,
     reason: `plan ${REPO}: 2 candidates`,
-    project: `pursekin`,
+    project: `shop`,
     issue: null,
     plan: { repo: REPO, candidates: plan(1, 2) },
   }])
-  expect(live.started).toEqual([{ project: `pursekin`, issue: null, exclusive: false, source: `` }])
+  expect(live.started).toEqual([{ project: `shop`, issue: null, exclusive: false, source: `` }])
   // Another project's live mode leaves this one in shadow mode.
   expect(decide(plan(1, 2), {}, new Set([`seed`])).rows.map((row) => row.kind)).toEqual([
     DecisionKind.WouldPlan,
@@ -97,22 +98,22 @@ Deno.test(`a live project gets a plan decision with its repository and candidate
 
 Deno.test(`the first focus repository's plan with a p2-high tooling fix passes the starter's check`, () => {
   const focus = { repo: REPO, issues: [issue(1), issue(2)], milestones: [] }
-  const tooling = [{ repo: `spy4x/dotfiles`, issues: [issue(7, [`p2-high`])] }]
+  const tooling = [{ repo: `acme/dotfiles`, issues: [issue(7, [`p2-high`])] }]
   const plans = projectPlans([focus], tooling, new Set())
-  const rows = planners(plans, inputs(), [], [], new Set([`pursekin`]), NOW)
+  const rows = planners(plans, inputs(), [], [], new Set([`shop`]), NOW)
   expect(rows.map((row) => row.kind)).toEqual([DecisionKind.Plan])
-  expect(rows[0].plan!.candidates.map((c) => c.issue)).toContain(`spy4x/dotfiles#7`)
+  expect(rows[0].plan!.candidates.map((c) => c.issue)).toContain(`acme/dotfiles#7`)
   expect(planRefusal(rows[0].plan!)).toBe(null)
 })
 
 Deno.test(`a live plan the starter would refuse is skipped and takes no lead slot`, () => {
   const candidates = [...plan(1), { issue: `spy4x/seed#9`, title: `X`, source: `p1` }]
-  const { rows, started } = decide(candidates, {}, new Set([`pursekin`]))
+  const { rows, started } = decide(candidates, {}, new Set([`shop`]))
   expect(rows).toEqual([{
     kind: DecisionKind.Skipped,
     reason: `planning ${REPO}: its candidate spy4x/seed#9 is no issue of ${REPO} ` +
       `or a tooling repository`,
-    project: `pursekin`,
+    project: `shop`,
     issue: null,
     refusal: true,
   }])
@@ -120,14 +121,14 @@ Deno.test(`a live plan the starter would refuse is skipped and takes no lead slo
 })
 
 Deno.test(`a running planning run of a live project plans nothing, without a row`, () => {
-  const planning = running({ mode: RunMode.Plan, cwd: `/home/me/sync/code/pursekin` })
-  const live = new Set([`pursekin`])
-  const limits = new Map([[`pursekin`, 2]])
+  const planning = running({ mode: RunMode.Plan, cwd: `/home/u/sync/code/shop` })
+  const live = new Set([`shop`])
+  const limits = new Map([[`shop`, 2]])
   expect(decide(plan(1, 2), { running: [planning], limits }, live).rows).toEqual([])
 })
 
 Deno.test(`an idle-held project plans nothing, without a row, until its hold ends`, () => {
-  const held = (until: string) => decide(plan(1, 2), { idleHolds: new Map([[`pursekin`, until]]) })
+  const held = (until: string) => decide(plan(1, 2), { idleHolds: new Map([[`shop`, until]]) })
   expect(held(HOLD_UNTIL_UNPAUSED)).toEqual({ rows: [], started: [] })
   expect(held(new Date(NOW.getTime() + 1).toISOString()).rows).toEqual([])
   // A hold that ended at this tick, or one on another project, holds nothing.
@@ -137,8 +138,8 @@ Deno.test(`an idle-held project plans nothing, without a row, until its hold end
 })
 
 Deno.test(`a stopped live project plans nothing, without a row, and plans again once the stop is cleared`, () => {
-  const live = new Set([`pursekin`])
-  const stopped = decide(plan(1, 2), { stops: new Map([[`pursekin`, `broken CI`]]) }, live)
+  const live = new Set([`shop`])
+  const stopped = decide(plan(1, 2), { stops: new Map([[`shop`, `broken CI`]]) }, live)
   expect(stopped).toEqual({ rows: [], started: [] })
   // A stop of another project, or none, stops nothing here.
   const other = decide(plan(1, 2), { stops: new Map([[`seed`, `broken CI`]]) }, live)

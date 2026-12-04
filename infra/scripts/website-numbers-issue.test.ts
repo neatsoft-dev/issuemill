@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -21,7 +22,7 @@ const NOW = new Date(`2026-12-02T03:00:00Z`)
 const ok = (stdout: string): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
 
 /** An open issue as `gh issue list` prints it. */
-function listed(number: number, body: string, createdAt: string, login = `spy4x`) {
+function listed(number: number, body: string, createdAt: string, login = `acme`) {
   return { number, body, author: { login }, createdAt }
 }
 
@@ -73,7 +74,8 @@ Deno.test(`the website:numbers-issue task runs only gh and writes only its tempo
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const flags = config.tasks[`website:numbers-issue`].command.split(` `)
+  const flags = config.tasks[`website:numbers-issue`].command.replace(/--env-file=\$\(.*?\) /, ``)
+    .split(` `)
     .filter((word) => word.startsWith(`-`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags).toEqual([`--no-prompt`, `-E`, `-W`, `--allow-run=gh`])
@@ -179,7 +181,7 @@ Deno.test(`the refresh issue in the milestone due first is a candidate of the en
     number: 700,
     title: issueTitle(`2026-11-30`),
     labels: LABELS.map((name) => ({ name })),
-    author: { login: `spy4x` },
+    author: { login: `acme` },
     milestone: { title: `Soon` },
     createdAt: `2026-11-30T02:00:00Z`,
     updatedAt: `2026-11-30T02:00:00Z`,

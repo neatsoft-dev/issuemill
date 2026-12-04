@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   COMMENTS_MAX,
@@ -18,8 +19,8 @@ import {
   textBlockers,
 } from "./refs.ts"
 
-const OWN = `spy4x/pursekin#3`
-const owner = (body: string) => ({ author: { login: `spy4x` }, body })
+const OWN = `acme/shop#3`
+const owner = (body: string) => ({ author: { login: `acme` }, body })
 
 Deno.test(`a start date arrives at 00:00 UTC on its own day`, () => {
   const ref = `not before 2026-11-23`
@@ -33,7 +34,7 @@ Deno.test(`a start date that passed has arrived`, () => {
 
 Deno.test(`only a well-formed start date entry can arrive`, () => {
   const now = new Date(`2026-11-23T12:00:00.000Z`)
-  for (const ref of [`spy4x/seed#1`, `not before 2026-11`, `not before 2026-11-23 or later`]) {
+  for (const ref of [`acme/seed#1`, `not before 2026-11`, `not before 2026-11-23 or later`]) {
     expect(startDateArrived(ref, now)).toBe(false)
   }
 })
@@ -43,8 +44,8 @@ Deno.test(`a start date's reason names the date in the old engine's words`, () =
 })
 
 Deno.test(`a JSR ref names one exact version of one package`, () => {
-  expect(JSR_REF.exec(`jsr:@spy4x/platform@1.2.3-rc.1`)?.slice(1)).toEqual([
-    `spy4x`,
+  expect(JSR_REF.exec(`jsr:@acme/platform@1.2.3-rc.1`)?.slice(1)).toEqual([
+    `acme`,
     `platform`,
     `1.2.3-rc.1`,
   ])
@@ -56,7 +57,7 @@ Deno.test(`a JSR ref names one exact version of one package`, () => {
       `jsr:@spy4x/platform@1.2.3+build`,
       `jsr:@Spy4x/platform@1.2.3`,
       `npm:@spy4x/platform@1.2.3`,
-      `spy4x/platform#1`,
+      `acme/platform#1`,
     ]
   ) {
     expect(JSR_REF.test(ref)).toBe(false)
@@ -64,30 +65,30 @@ Deno.test(`a JSR ref names one exact version of one package`, () => {
 })
 
 Deno.test(`a project is its issue's repository name`, () => {
-  expect(projectOf(`spy4x/seed#3`)).toBe(`seed`)
+  expect(projectOf(`acme/seed#3`)).toBe(`seed`)
 })
 
 Deno.test(`refsIn reads URLs, owner/repo#n, repo#n and bare #n`, () => {
-  expect(refsIn(`https://github.com/spy4x/seed/issues/6 a/b#1 seed#2 #4 x/y/z#5 /q#6`, OWN))
+  expect(refsIn(`https://github.com/acme/seed/issues/6 a/b#1 seed#2 #4 x/y/z#5 /q#6`, OWN))
     .toEqual([
-      `spy4x/seed#6`,
+      `acme/seed#6`,
       `a/b#1`,
-      `spy4x/seed#2`,
-      `spy4x/pursekin#4`,
+      `acme/seed#2`,
+      `acme/shop#4`,
       `y/z#5`,
-      `spy4x/q#6`,
+      `acme/q#6`,
     ])
 })
 
 Deno.test(`refsIn never reads the previous reference as a prefix`, () => {
-  expect(refsIn(`#1#2`, OWN)).toEqual([`spy4x/pursekin#1`, `spy4x/pursekin#2`])
+  expect(refsIn(`#1#2`, OWN)).toEqual([`acme/shop#1`, `acme/shop#2`])
 })
 
 Deno.test(`needsFirst reads the refs of the "Needs first" paragraph only`, () => {
   const body = [
     `Intro names #7.`,
     ``,
-    `**Needs first:** https://github.com/spy4x/seed/issues/696, spy4x/ts-libs#819, #97,`,
+    `**Needs first:** https://github.com/acme/seed/issues/696, acme/ts-libs#819, #97,`,
     `#5 and #5 again, and #3 itself.`,
     ``,
     `## Done when`,
@@ -95,10 +96,10 @@ Deno.test(`needsFirst reads the refs of the "Needs first" paragraph only`, () =>
     `- [ ] after #8`,
   ].join(`\n`)
   expect(needsFirst(body, OWN)).toEqual([
-    `spy4x/seed#696`,
-    `spy4x/ts-libs#819`,
-    `spy4x/pursekin#97`,
-    `spy4x/pursekin#5`,
+    `acme/seed#696`,
+    `acme/ts-libs#819`,
+    `acme/shop#97`,
+    `acme/shop#5`,
   ])
   expect(needsFirst(`No prerequisites.`, OWN)).toEqual([])
   expect(needsFirst(`It needs first a design pass, see #40.`, OWN)).toEqual([])
@@ -106,21 +107,21 @@ Deno.test(`needsFirst reads the refs of the "Needs first" paragraph only`, () =>
 
 Deno.test(`textBlockers reads each blocker wording, in any case, bold, listed or as a heading`, () => {
   const body = [
-    `**Blocked by spy4x/preact-components#878**`,
+    `**Blocked by acme/preact-components#878**`,
     `Depends on: #96`,
-    `- builds on #102 and https://github.com/spy4x/seed/issues/7`,
-    `1. Waits on spy4x/ts-libs#5`,
+    `- builds on #102 and https://github.com/acme/seed/issues/7`,
+    `1. Waits on acme/ts-libs#5`,
     `## Blocked by #11`,
     `> __Depends on__ #12`,
   ].join(`\n`)
   expect(textBlockers(body, [], OWN)).toEqual([
-    `spy4x/preact-components#878`,
-    `spy4x/pursekin#96`,
-    `spy4x/pursekin#102`,
-    `spy4x/seed#7`,
-    `spy4x/ts-libs#5`,
-    `spy4x/pursekin#11`,
-    `spy4x/pursekin#12`,
+    `acme/preact-components#878`,
+    `acme/shop#96`,
+    `acme/shop#102`,
+    `acme/seed#7`,
+    `acme/ts-libs#5`,
+    `acme/shop#11`,
+    `acme/shop#12`,
   ])
 })
 
@@ -131,32 +132,32 @@ Deno.test(`textBlockers ignores the wordings inside a sentence and the issue its
 
 Deno.test(`textBlockers takes the refs the object starts with, not those after its sentence`, () => {
   const body = `Depends on #12. Also see #13 for context and PR #14.\nBlocked by #15; see #16`
-  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/pursekin#12`, `spy4x/pursekin#15`])
+  expect(textBlockers(body, [], OWN)).toEqual([`acme/shop#12`, `acme/shop#15`])
 })
 
 Deno.test(`textBlockers ignores a ref in parentheses`, () => {
   expect(textBlockers(`Blocked by: nothing now (was #12)`, [], OWN)).toEqual([])
-  expect(textBlockers(`Blocked by #11 (and #12)`, [], OWN)).toEqual([`spy4x/pursekin#11`])
+  expect(textBlockers(`Blocked by #11 (and #12)`, [], OWN)).toEqual([`acme/shop#11`])
 })
 
 Deno.test(`textBlockers reads "Blocked on", "Waiting on" and "Needs" before a ref`, () => {
   const body =
     `Blocked on #12\nWaiting on #13\nNeeds: #14\nNeeds a design, see #15\nNeeds first a design #16`
   expect(textBlockers(body, [], OWN)).toEqual([
-    `spy4x/pursekin#12`,
-    `spy4x/pursekin#13`,
-    `spy4x/pursekin#14`,
+    `acme/shop#12`,
+    `acme/shop#13`,
+    `acme/shop#14`,
   ])
 })
 
 Deno.test(`textBlockers resolves a bare repo#n to the issue's owner`, () => {
-  expect(textBlockers(`Needs seed#96`, [], OWN)).toEqual([`spy4x/seed#96`])
+  expect(textBlockers(`Needs seed#96`, [], OWN)).toEqual([`acme/seed#96`])
 })
 
 Deno.test(`textBlockers reads an unchecked task box and skips a checked one`, () => {
   const body =
     `- [ ] Blocked by #12\n* [ ] Depends on #13\n- [x] Blocked by #14\n- [X] Waits on #15`
-  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/pursekin#12`, `spy4x/pursekin#13`])
+  expect(textBlockers(body, [], OWN)).toEqual([`acme/shop#12`, `acme/shop#13`])
 })
 
 Deno.test(`textBlockers skips fenced code in the body and the comments`, () => {
@@ -172,9 +173,9 @@ Deno.test(`textBlockers skips fenced code in the body and the comments`, () => {
   ].join(`\n`)
   const comments = [owner(`~~~~\nWaits on #16\n~~~\nBuilds on #17\n~~~~\nWaits on #18`)]
   expect(textBlockers(body, comments, OWN)).toEqual([
-    `spy4x/pursekin#13`,
-    `spy4x/pursekin#15`,
-    `spy4x/pursekin#18`,
+    `acme/shop#13`,
+    `acme/shop#15`,
+    `acme/shop#18`,
   ])
 })
 
@@ -186,9 +187,9 @@ Deno.test(`textBlockers reads the owner's comments, marker or not, and nobody el
     { author: null, body: `Blocked by #23` },
   ]
   expect(textBlockers(`**Needs first:** #19`, comments, OWN)).toEqual([
-    `spy4x/pursekin#19`,
-    `spy4x/pursekin#20`,
-    `spy4x/pursekin#21`,
+    `acme/shop#19`,
+    `acme/shop#20`,
+    `acme/shop#21`,
   ])
 })
 
@@ -201,11 +202,11 @@ Deno.test(`textBlockers reads no further than the text cap and the newest owner 
 Deno.test(`textBlockers reads names with _, "and" or "or" in them after any separator`, () => {
   const body = `__Blocked by__ my_repo#4, or_x/a_b#5 and_more#6 or #7 & _lead#8`
   expect(textBlockers(body, [], OWN)).toEqual([
-    `spy4x/my_repo#4`,
+    `acme/my_repo#4`,
     `or_x/a_b#5`,
-    `spy4x/and_more#6`,
-    `spy4x/pursekin#7`,
-    `spy4x/_lead#8`,
+    `acme/and_more#6`,
+    `acme/shop#7`,
+    `acme/_lead#8`,
   ])
 })
 
@@ -227,22 +228,22 @@ Deno.test(`the worst text an issue can hold is read in under two seconds`, () =>
   }
 })
 
-const SEED_LINE = `Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`
-const SEED_ENTRY = `pipelines spy4x/seed pull_request_metadata 20 after 2231`
+const SEED_LINE = `Needs pipelines: 20 green pull_request_metadata in acme/seed after 2231`
+const SEED_ENTRY = `pipelines acme/seed pull_request_metadata 20 after 2231`
 
 Deno.test(`a "Needs pipelines" line becomes its pipelines entry`, () => {
   expect(neededPipelines(`Some text.\n\n${SEED_LINE}\n`)).toEqual([SEED_ENTRY])
   expect(PIPELINES_REF.test(SEED_ENTRY)).toBe(true)
-  expect(pipelinesEntry(`spy4x/seed`, `pull_request_metadata`, 20, 2231)).toBe(SEED_ENTRY)
+  expect(pipelinesEntry(`acme/seed`, `pull_request_metadata`, 20, 2231)).toBe(SEED_ENTRY)
 })
 
 Deno.test(`a "Needs pipelines" line counts in a list, in bold and after a quote`, () => {
   for (
     const body of [
-      `- **Needs pipelines:** 20 green pull_request_metadata in spy4x/seed after 2231`,
-      `1. __Needs pipelines__: 20 green pull_request_metadata in spy4x/seed after 2231 (the cron)`,
+      `- **Needs pipelines:** 20 green pull_request_metadata in acme/seed after 2231`,
+      `1. __Needs pipelines__: 20 green pull_request_metadata in acme/seed after 2231 (the cron)`,
       `> ${SEED_LINE}`,
-      `needs PIPELINES: 20 GREEN pull_request_metadata IN spy4x/seed AFTER 2231.`,
+      `needs PIPELINES: 20 GREEN pull_request_metadata IN acme/seed AFTER 2231.`,
     ]
   ) {
     expect(neededPipelines(body)).toEqual([SEED_ENTRY])
@@ -263,13 +264,13 @@ Deno.test(`a "Needs pipelines" line in fenced code, a sentence or inline code se
 })
 
 Deno.test(`a "Needs pipelines" event that is not lowercase sets nothing`, () => {
-  expect(neededPipelines(`Needs pipelines: 20 green Pull_Request in spy4x/seed after 2231`))
+  expect(neededPipelines(`Needs pipelines: 20 green Pull_Request in acme/seed after 2231`))
     .toEqual([])
 })
 
 Deno.test(`a "Needs pipelines" count outside 1 to 200, or with a leading zero, sets nothing`, () => {
   for (const count of [`0`, `201`, `020`, `1000`]) {
-    expect(neededPipelines(`Needs pipelines: ${count} green push in spy4x/seed after 2231`))
+    expect(neededPipelines(`Needs pipelines: ${count} green push in acme/seed after 2231`))
       .toEqual([])
   }
   expect(neededPipelines(`Needs pipelines: 1 green push in a/b after 1`)).toEqual([
@@ -328,7 +329,7 @@ Deno.test(`"Needs first:" counts at a line or sentence start, not inside a sente
       `Ready? needs first: #40`,
     ]
   ) {
-    expect(needsFirst(body, OWN)).toEqual([`spy4x/pursekin#40`])
+    expect(needsFirst(body, OWN)).toEqual([`acme/shop#40`])
   }
   for (
     const body of [
@@ -422,8 +423,8 @@ Deno.test(`the worst "Not before" body is read in under 100 ms`, () => {
 
 Deno.test(`a later step names its first step in a "Step of" or "Step 2 of" line`, () => {
   const body =
-    `Step of #5 (step 2 of 3).\nStep 3 of spy4x/seed#9\nStep of https://github.com/spy4x/pursekin/issues/7`
-  expect(stepOf(body, OWN)).toEqual([`spy4x/pursekin#5`, `spy4x/seed#9`, `spy4x/pursekin#7`])
+    `Step of #5 (step 2 of 3).\nStep 3 of acme/seed#9\nStep of https://github.com/acme/shop/issues/7`
+  expect(stepOf(body, OWN)).toEqual([`acme/shop#5`, `acme/seed#9`, `acme/shop#7`])
 })
 
 Deno.test(`a "Step of" line inside fenced code, mid-sentence or naming itself counts for nothing`, () => {

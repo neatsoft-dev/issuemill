@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { QueueStatus } from "./queue.ts"
@@ -13,9 +14,9 @@ import {
   settlement,
 } from "./settle.ts"
 
-const ISSUE = `spy4x/seed#7`
+const ISSUE = `acme/seed#7`
 const HEAD = `a`.repeat(40)
-const MERGE = { pr: `spy4x/seed#8`, head: HEAD }
+const MERGE = { pr: `acme/seed#8`, head: HEAD }
 
 const claimed = (over: Partial<ClaimedItem> = {}): ClaimedItem => ({
   issue: ISSUE,
@@ -74,7 +75,7 @@ Deno.test(`a second done run on an open issue counts a failed attempt`, () => {
 Deno.test(`a parked run queues the item first, with its waits and valid merges`, () => {
   const result = {
     ...ANSWER,
-    waits_on: [`#9`, `spy4x/oko#1`, `jsr:@spy4x/ui@1.2.3`, `not a ref`],
+    waits_on: [`#9`, `acme/oko#1`, `jsr:@spy4x/ui@1.2.3`, `not a ref`],
     merge: [MERGE, { pr: `other/seed#8`, head: HEAD }],
   }
   expect(settle(RunStatus.Parked, result)).toEqual({
@@ -83,7 +84,7 @@ Deno.test(`a parked run queues the item first, with its waits and valid merges`,
     handoff: `H`,
     attempts: 0,
     rank: 0,
-    waitsOn: [`spy4x/seed#9`, `spy4x/oko#1`],
+    waitsOn: [`acme/seed#9`, `acme/oko#1`],
     merges: [MERGE],
     watches: null,
   })
@@ -115,7 +116,7 @@ Deno.test(`a waiting run stores its waits, JSR versions included`, () => {
     status: QueueStatus.Waiting,
     reason: `S`,
     handoff: `H`,
-    waitsOn: [`spy4x/seed#9`, `jsr:@spy4x/ui@1.2.3`],
+    waitsOn: [`acme/seed#9`, `jsr:@spy4x/ui@1.2.3`],
     merges: null,
   })
 })
@@ -249,7 +250,7 @@ Deno.test(`the longest list of waits keeps its first different entries up to the
   const refs = Array.from({ length: 10_000 }, (_, i) => `#${i}`)
   const row = settle(RunStatus.Parked, { waits_on: [`#0`, ...refs] })
   expect(row?.waitsOn.length).toBe(RUN_WAITS_MAX)
-  expect(row?.waitsOn[1]).toBe(`spy4x/seed#1`)
+  expect(row?.waitsOn[1]).toBe(`acme/seed#1`)
 })
 
 Deno.test(`a reference over the length limit is dropped before any pattern reads it`, () => {
@@ -258,7 +259,7 @@ Deno.test(`a reference over the length limit is dropped before any pattern reads
 })
 
 Deno.test(`the longest list of merges keeps the first entries up to the limit`, () => {
-  const merges = Array.from({ length: 10_000 }, (_, i) => ({ pr: `spy4x/seed#${i}`, head: HEAD }))
+  const merges = Array.from({ length: 10_000 }, (_, i) => ({ pr: `acme/seed#${i}`, head: HEAD }))
   expect(parseMerges(merges).length).toBe(RUN_MERGES_MAX)
 })
 
@@ -270,15 +271,15 @@ Deno.test(`a merge entry keeps only a usable after and a known release`, () => {
   ])).toEqual([{ ...MERGE, after: `deploy`, release: `minor` }, MERGE, MERGE])
 })
 
-Deno.test(`a merge entry outside spy4x, or without a full commit, is dropped`, () => {
+Deno.test(`a merge entry outside acme, or without a full commit, is dropped`, () => {
   expect(parseMerges([
     { pr: `other/seed#8`, head: HEAD },
-    { pr: `spy4x/seed#8`, head: `abc123` },
+    { pr: `acme/seed#8`, head: `abc123` },
     { pr: 8, head: HEAD },
     null,
-    `spy4x/seed#8`,
+    `acme/seed#8`,
   ])).toEqual([])
-  expect(parseMerges(`spy4x/seed#8`)).toEqual([])
+  expect(parseMerges(`acme/seed#8`)).toEqual([])
 })
 
 const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`

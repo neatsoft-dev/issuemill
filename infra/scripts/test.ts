@@ -165,6 +165,10 @@ export const GROUPS: TestGroup[] = [
     paths: [`tests/licence.test.ts`],
   },
   {
+    flags: [`--allow-read=.`, `--allow-run=git`],
+    paths: [`tests/private-names.test.ts`],
+  },
+  {
     flags: [`--allow-read=infra/compose,apps/worker/+main.ts`],
     paths: [
       `tests/compose-migrate.test.ts`,

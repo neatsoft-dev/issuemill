@@ -5,6 +5,7 @@
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
+import { PROJECT_OWNER } from "@domain/engine"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
 import { ProjectAddScreen, type ProjectAddScreenProps } from "./project-add-screen.tsx"
@@ -134,7 +135,7 @@ describe("ProjectAddScreen", () => {
     expect(document.querySelector(`label[for=${input.id}]`)?.textContent).toContain(
       "Repository name",
     )
-    expect(input.placeholder).toBe("pursekin")
+    expect(input.placeholder).toBe("shop")
     expect(input.getAttribute("autocomplete")).toBe("off")
     expect(descriptionOf(NAME)).toEqual([HINT])
     expect(document.querySelectorAll("form input:not([type=hidden])").length).toBe(1)
@@ -144,10 +145,10 @@ describe("ProjectAddScreen", () => {
     const calls: unknown[][] = []
     await mount(<ProjectAddScreen {...pageProps(calls)} />)
 
-    await typeInto(NAME, "pursekin")
+    await typeInto(NAME, "shop")
     await submit()
 
-    expect(calls).toEqual([["value", "pursekin"], ["add"]])
+    expect(calls).toEqual([["value", "shop"], ["add"]])
     expect(find("[data-e2e=project-add-submit]").textContent).toBe("Add project")
   })
 
@@ -203,7 +204,7 @@ describe("ProjectAddScreen", () => {
       <ProjectAddScreen
         {...pageProps([], {
           accounts: ["personal"],
-          error: { kind: "no_account", name: "pursekin" },
+          error: { kind: "no_account", name: "shop" },
           refusals: 1,
         })}
       />,
@@ -218,7 +219,7 @@ describe("ProjectAddScreen", () => {
       <ProjectAddScreen
         {...pageProps([], {
           accounts: ["neatsoft", "personal"],
-          error: { kind: "no_account", name: "pursekin" },
+          error: { kind: "no_account", name: "shop" },
           refusals: 1,
         })}
       />,
@@ -232,7 +233,7 @@ describe("ProjectAddScreen", () => {
   })
 
   it("moves focus to the first chip when an account was refused before the chips were drawn", async () => {
-    const refused = { error: { kind: "no_account", name: "pursekin" } as const, refusals: 1 }
+    const refused = { error: { kind: "no_account", name: "shop" } as const, refusals: 1 }
     await mount(<ProjectAddScreen {...pageProps([], { accounts: null, ...refused })} />)
     expect(focused()).toBe("project-add-error")
     await mount(
@@ -322,7 +323,7 @@ describe("ProjectAddScreen", () => {
         accounts: ["neatsoft", "personal"],
         account: "",
         onAccountChange: (next) => void calls.push(["account", next]),
-        error: { kind: "no_account", name: "pursekin" },
+        error: { kind: "no_account", name: "shop" },
         refusals,
       })
     await mount(<ProjectAddScreen {...refused(1)} />)
@@ -352,10 +353,10 @@ describe("ProjectAddScreen", () => {
         { kind: "invalid", name: "a/b" },
         "Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.",
       ],
-      [{ kind: "exists", name: "pursekin" }, "pursekin is already a project. Nothing changed."],
+      [{ kind: "exists", name: "shop" }, "shop is already a project. Nothing changed."],
       [
-        { kind: "no_checkout", name: "pursekin" },
-        "There's no checkout of spy4x/pursekin on this machine. Check the name, or clone the repository first.",
+        { kind: "no_checkout", name: "shop" },
+        `There's no checkout of ${PROJECT_OWNER}/shop on this machine. Check the name, or clone the repository first.`,
       ],
     ] as const
     for (const [error, message] of cases) {
@@ -367,14 +368,14 @@ describe("ProjectAddScreen", () => {
   })
 
   it("moves focus to the field on every refused submit, the same refusal again included", async () => {
-    const error = { kind: "exists", name: "pursekin" } as const
-    await mount(<ProjectAddScreen {...pageProps([], { value: "pursekin" })} />)
-    await mount(<ProjectAddScreen {...pageProps([], { value: "pursekin", error, refusals: 1 })} />)
+    const error = { kind: "exists", name: "shop" } as const
+    await mount(<ProjectAddScreen {...pageProps([], { value: "shop" })} />)
+    await mount(<ProjectAddScreen {...pageProps([], { value: "shop", error, refusals: 1 })} />)
     expect(focused()).toBe("project-add-name")
 
     await click("[data-e2e=project-add-submit]")
     ;(document.activeElement as HTMLElement | null)?.blur()
-    await mount(<ProjectAddScreen {...pageProps([], { value: "pursekin", error, refusals: 2 })} />)
+    await mount(<ProjectAddScreen {...pageProps([], { value: "shop", error, refusals: 2 })} />)
     expect(focused()).toBe("project-add-name")
   })
 
@@ -415,14 +416,14 @@ describe("ProjectAddScreen", () => {
   })
 
   it("disables the form and says it is adding while the add is in flight", async () => {
-    await mount(<ProjectAddScreen {...pageProps([], { value: "pursekin", pending: true })} />)
+    await mount(<ProjectAddScreen {...pageProps([], { value: "shop", pending: true })} />)
     expect(find("[data-e2e=project-add-submit]").textContent).toContain("Adding…")
     expect(find<HTMLFieldSetElement>("fieldset").disabled).toBe(true)
   })
 
   it("words the toast after an add as the spec does", () => {
-    expect(projectAddedMessage("pursekin")).toBe(
-      "Added pursekin. The lead starts no runs here until you raise its lead limit.",
+    expect(projectAddedMessage("shop")).toBe(
+      "Added shop. The lead starts no runs here until you raise its lead limit.",
     )
   })
 })

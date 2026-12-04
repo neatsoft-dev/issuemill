@@ -456,7 +456,7 @@ describe("AppFrame", () => {
       [...document.querySelectorAll(`[data-e2e=rail-shell-tabbar] [aria-current="true"]`)]
         .map((link) => link.getAttribute("href")),
     ).toEqual(["/runs"])
-    await rerender(at("/projects/pursekin"))
+    await rerender(at("/projects/shop"))
     expect(marked("true")).toEqual(["/projects"])
     // A hidden page of Seed's marks nothing, Now included.
     await rerender(at(NOTE_PATHS.list))

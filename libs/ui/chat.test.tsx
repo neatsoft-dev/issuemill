@@ -80,7 +80,7 @@ const chat = (answers: (ChatAnswer | null)[]): EngineChat => ({
   now: `2026-11-29T10:05:00.000Z`,
   id: CHAT,
   createdAt: `2026-11-29T10:00:00.000Z`,
-  about: { id: RUN, name: `lead-1`, issue: `spy4x/ringmaster#9`, title: `Fix CI`, status: `done` },
+  about: { id: RUN, name: `lead-1`, issue: `acme/ringmaster#9`, title: `Fix CI`, status: `done` },
   turns: answers.map((a, n) => ({
     id: n === answers.length - 1 ? TURN : `01a1cd00-0000-7000-8000-00000000000${n}`,
     text: `Why so slow ${n}?`,

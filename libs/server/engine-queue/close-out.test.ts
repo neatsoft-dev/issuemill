@@ -1,4 +1,6 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
@@ -22,8 +24,8 @@ import { issue } from "./testing/sample.ts"
  * in a temporary home. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */
 
-const PR = `spy4x/rostok#5`
-const ISSUE = `spy4x/rostok#1`
+const PR = `acme/rostok#5`
+const ISSUE = `acme/rostok#1`
 const BRANCH = `feat/thing`
 
 /** The options `git` needs for a commit on any machine. */
@@ -46,6 +48,7 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 /** A main checkout of `rostok` under a temporary home, as the dispatcher's host has it. */
 async function rig() {
   const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   const main = join(home, `sync`, `code`, `rostok`)
   await Deno.mkdir(main, { recursive: true })
   await git(main, `init`, `-q`, `-b`, `main`)
@@ -93,7 +96,7 @@ const exists = (path: string) => Deno.stat(path).then(() => true, () => false)
 /** A fake `gh` that knows {@link ISSUE} with `labels` and `comments`. */
 function ghWith(labels: string[] = [], comments: string[] = []): FakeGh {
   const fake = fakeGh()
-  const view = fake.view(issue(1, labels), `spy4x/rostok`)
+  const view = fake.view(issue(1, labels), `acme/rostok`)
   fake.views.set(ISSUE, { ...view, comments: comments.map((body) => ({ author: null, body })) })
   return fake
 }
@@ -107,12 +110,12 @@ const merged = (head: string, issues = [ISSUE]) => ({ pr: PR, head, branch: BRAN
 
 Deno.test(`a PR's issues are its closing issues in its repository and the issue it was built for, once each`, () => {
   const closing = [
-    { number: 1, repository: { name: `rostok`, owner: { login: `spy4x` } } },
-    { number: 9, repository: { name: `seed`, owner: { login: `spy4x` } } },
+    { number: 1, repository: { name: `rostok`, owner: { login: `acme` } } },
+    { number: 9, repository: { name: `seed`, owner: { login: `acme` } } },
   ]
   expect(prIssues(PR, closing, ISSUE)).toEqual([ISSUE])
-  expect(prIssues(PR, closing, `spy4x/rostok#2`)).toEqual([ISSUE, `spy4x/rostok#2`])
-  expect(prIssues(PR, null, `spy4x/seed#2`)).toEqual([])
+  expect(prIssues(PR, closing, `acme/rostok#2`)).toEqual([ISSUE, `acme/rostok#2`])
+  expect(prIssues(PR, null, `acme/seed#2`)).toEqual([])
   expect(prIssues(PR, [], PR)).toEqual([])
 })
 
@@ -124,7 +127,7 @@ Deno.test(`an issue with in-progress loses the label and gets the merge comment`
   expect(lines).toEqual([`removed ${IN_PROGRESS} from ${ISSUE}`, `commented the merge on ${ISSUE}`])
   expect(fake.views.get(ISSUE)?.labels).toEqual([{ name: `p1` }])
   expect(issueWrites(fake, `comment`)[0].at(-1)).toBe(
-    `<!-- agent -->\nMerged https://github.com/spy4x/rostok/pull/5 after the checks passed; ` +
+    `<!-- agent -->\nMerged https://github.com/acme/rostok/pull/5 after the checks passed; ` +
       `the engine did the close-out.`,
   )
 })
@@ -142,7 +145,7 @@ Deno.test(`an issue that has the merge comment already gets no second one, on a 
 })
 
 Deno.test(`a merge comment for another PR does not count`, async () => {
-  const fake = ghWith([], [mergedComment(`spy4x/rostok#4`)])
+  const fake = ghWith([], [mergedComment(`acme/rostok#4`)])
   await closeOut(ghCli(fake.exec), null, merged(`a`.repeat(40)))
   expect(issueWrites(fake, `comment`).length).toBe(1)
 })
@@ -159,9 +162,9 @@ Deno.test(`a refused label removal is a line, and the comment and the next issue
   const lines = await closeOut(
     ghCli(fake.exec),
     null,
-    merged(`a`.repeat(40), [`spy4x/rostok#8`, ISSUE]),
+    merged(`a`.repeat(40), [`acme/rostok#8`, ISSUE]),
   )
-  expect(lines[0]).toContain(`spy4x/rostok#8 not closed out: gh issue view failed`)
+  expect(lines[0]).toContain(`acme/rostok#8 not closed out: gh issue view failed`)
   expect(lines[1]).toContain(`${ISSUE} keeps ${IN_PROGRESS}: gh issue edit failed`)
   expect(lines[2]).toBe(`commented the merge on ${ISSUE}`)
 })
@@ -275,6 +278,7 @@ rigTest(`a git that throws is a line, and the issues are still closed out`, asyn
 
 Deno.test(`a missing main checkout is one line and nothing else`, async () => {
   const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   try {
     const calls: string[][] = []
     const exec: Exec = (argv, options) => {
@@ -294,7 +298,7 @@ Deno.test(`a missing main checkout is one line and nothing else`, async () => {
 
 // The daily sweep.
 
-const REPO = `spy4x/rostok`
+const REPO = `acme/rostok`
 
 /** A PR of {@link BRANCH} as `gh pr list --json` answers it. */
 const pull = (state: string, headRefOid: string, isCrossRepository = false) => ({

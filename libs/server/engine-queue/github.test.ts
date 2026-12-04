@@ -1,10 +1,11 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli, PENDING_PULLS_MAX } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
-const REF = `spy4x/pursekin#3`
+const REF = `acme/shop#3`
 
 function setup(): { fake: FakeGh; github: ReturnType<typeof ghCli> } {
   const fake = fakeGh()
@@ -16,25 +17,25 @@ const BLOCKER = {
   number: 9,
   state: `closed`,
   title: `The base`,
-  repository_url: `https://api.github.com/repos/spy4x/seed`,
+  repository_url: `https://api.github.com/repos/acme/seed`,
 }
 
 Deno.test(`linkBlockedBy posts a missing link with the blocker's numeric id`, async () => {
   const { fake, github } = setup()
-  fake.restIssues.set(`spy4x/seed#9`, BLOCKER)
-  expect(await github.linkBlockedBy(REF, `spy4x/seed#9`)).toEqual({
+  fake.restIssues.set(`acme/seed#9`, BLOCKER)
+  expect(await github.linkBlockedBy(REF, `acme/seed#9`)).toEqual({
     open: false,
     title: `The base`,
   })
   expect(fake.calls).toEqual([
-    [`gh`, `api`, `repos/spy4x/seed/issues/9`],
-    [`gh`, `api`, `repos/spy4x/pursekin/issues/3/dependencies/blocked_by?per_page=100`],
+    [`gh`, `api`, `repos/acme/seed/issues/9`],
+    [`gh`, `api`, `repos/acme/shop/issues/3/dependencies/blocked_by?per_page=100`],
     [
       `gh`,
       `api`,
       `--method`,
       `POST`,
-      `repos/spy4x/pursekin/issues/3/dependencies/blocked_by`,
+      `repos/acme/shop/issues/3/dependencies/blocked_by`,
       `-F`,
       `issue_id=7001`,
     ],
@@ -43,15 +44,15 @@ Deno.test(`linkBlockedBy posts a missing link with the blocker's numeric id`, as
 
 Deno.test(`linkBlockedBy posts nothing when GitHub already lists the blocker`, async () => {
   const { fake, github } = setup()
-  fake.restIssues.set(`spy4x/seed#9`, BLOCKER)
+  fake.restIssues.set(`acme/seed#9`, BLOCKER)
   fake.blockedBy.set(REF, [BLOCKER])
-  await github.linkBlockedBy(REF, `spy4x/seed#9`)
+  await github.linkBlockedBy(REF, `acme/seed#9`)
   expect(fake.calls.filter((call) => call.includes(`POST`))).toEqual([])
 })
 
 Deno.test(`linkBlockedBy refuses a malformed reference before any gh call`, async () => {
   const { fake, github } = setup()
-  await expect(github.linkBlockedBy(`spy4x/..#3`, `spy4x/seed#9`)).rejects.toThrow(
+  await expect(github.linkBlockedBy(`acme/..#3`, `acme/seed#9`)).rejects.toThrow(
     `no owner/repo#n`,
   )
   await expect(github.linkBlockedBy(REF, `seed#9`)).rejects.toThrow(`no owner/repo#n`)
@@ -60,53 +61,53 @@ Deno.test(`linkBlockedBy refuses a malformed reference before any gh call`, asyn
 
 Deno.test(`linkBlockedBy throws when the post fails`, async () => {
   const { fake, github } = setup()
-  fake.restIssues.set(`spy4x/seed#9`, BLOCKER)
+  fake.restIssues.set(`acme/seed#9`, BLOCKER)
   fake.refused.add(`link ${REF}`)
-  await expect(github.linkBlockedBy(REF, `spy4x/seed#9`)).rejects.toThrow(`GitHub refused the link`)
+  await expect(github.linkBlockedBy(REF, `acme/seed#9`)).rejects.toThrow(`GitHub refused the link`)
 })
 
 Deno.test(`a gh failure throws with the command and its error`, async () => {
   const { github } = setup()
-  await expect(github.listIssues(`spy4x/pursekin`)).rejects.toThrow(`gh issue list failed`)
+  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
 })
 
 Deno.test(`a gh answer that is no JSON throws`, async () => {
   const { fake, github } = setup()
-  fake.raw.set(`issue list -R spy4x/pursekin`, `<html>rate limited</html>`)
-  await expect(github.listIssues(`spy4x/pursekin`)).rejects.toThrow(`printed no JSON`)
+  fake.raw.set(`issue list -R acme/shop`, `<html>rate limited</html>`)
+  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`printed no JSON`)
 })
 
 Deno.test(`a gh answer of the wrong shape throws before anything reads it`, async () => {
   const { fake, github } = setup()
-  fake.issues.set(`spy4x/pursekin`, [{ ...issue(1), author: null } as never])
-  await expect(github.listIssues(`spy4x/pursekin`)).rejects.toThrow(`unexpected shape`)
-  fake.milestones.set(`spy4x/pursekin`, [{ number: 1, title: 7 } as never])
-  await expect(github.listMilestones(`spy4x/pursekin`)).rejects.toThrow(`unexpected shape`)
+  fake.issues.set(`acme/shop`, [{ ...issue(1), author: null } as never])
+  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`unexpected shape`)
+  fake.milestones.set(`acme/shop`, [{ number: 1, title: 7 } as never])
+  await expect(github.listMilestones(`acme/shop`)).rejects.toThrow(`unexpected shape`)
 })
 
 Deno.test(`only open blockers count, by their repository`, async () => {
   const { fake, github } = setup()
   fake.blockedBy.set(REF, [
-    { number: 9, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
-    { number: 8, state: `closed`, repository_url: `https://api.github.com/repos/spy4x/seed` },
+    { number: 9, state: `open`, repository_url: `https://api.github.com/repos/acme/seed` },
+    { number: 8, state: `closed`, repository_url: `https://api.github.com/repos/acme/seed` },
   ])
-  expect(await github.openBlockedBy(REF)).toEqual([`spy4x/seed#9`])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/seed#9`])
 })
 
 Deno.test(`an open pull request, a closed issue or an unreadable one is no open issue`, async () => {
   const { fake, github } = setup()
-  fake.views.set(`spy4x/seed#1`, { ...fake.view(issue(1)), url: `https://github.com/x/pull/1` })
-  fake.views.set(`spy4x/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
-  fake.views.set(`spy4x/seed#4`, fake.view(issue(4)))
-  expect(await github.isOpenIssue(`spy4x/seed#1`)).toBe(false)
-  expect(await github.isOpenIssue(`spy4x/seed#2`)).toBe(false)
-  expect(await github.isOpenIssue(`spy4x/seed#3`)).toBe(false)
-  expect(await github.isOpenIssue(`spy4x/seed#4`)).toBe(true)
+  fake.views.set(`acme/seed#1`, { ...fake.view(issue(1)), url: `https://github.com/x/pull/1` })
+  fake.views.set(`acme/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
+  fake.views.set(`acme/seed#4`, fake.view(issue(4)))
+  expect(await github.isOpenIssue(`acme/seed#1`)).toBe(false)
+  expect(await github.isOpenIssue(`acme/seed#2`)).toBe(false)
+  expect(await github.isOpenIssue(`acme/seed#3`)).toBe(false)
+  expect(await github.isOpenIssue(`acme/seed#4`)).toBe(true)
 })
 
 Deno.test(`a ref naming . or .. never reaches gh`, async () => {
   const { fake, github } = setup()
-  await expect(github.viewIssue(`spy4x/..#1`)).rejects.toThrow(`no owner/repo#n`)
+  await expect(github.viewIssue(`acme/..#1`)).rejects.toThrow(`no owner/repo#n`)
   expect(await github.isOpenIssue(`../x#1`)).toBe(false)
   expect(fake.calls).toEqual([])
 })
@@ -117,30 +118,30 @@ Deno.test(`a missing parent is none`, async () => {
   fake.parents.set(REF, {
     number: 21,
     state: `open`,
-    repository_url: `https://api.github.com/repos/spy4x/pursekin`,
+    repository_url: `https://api.github.com/repos/acme/shop`,
   })
-  expect(await github.parent(REF)).toBe(`spy4x/pursekin#21`)
+  expect(await github.parent(REF)).toBe(`acme/shop#21`)
 })
 
 Deno.test(`blocker states come in one query, keyed lower-case, leaving out what GitHub cannot find`, async () => {
   const { fake, github } = setup()
-  fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))
-  fake.views.set(`spy4x/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
-  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
+  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
+  fake.views.set(`acme/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
+  fake.views.set(`acme/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
   expect(await github.blockerStates([])).toEqual(new Map())
   expect(fake.calls).toEqual([])
   const states = await github.blockerStates([
-    `spy4x/Seed#1`,
-    `spy4x/seed#2`,
-    `spy4x/seed#3`,
-    `spy4x/seed#4`,
-    `spy4x/..#1`,
+    `acme/Seed#1`,
+    `acme/seed#2`,
+    `acme/seed#3`,
+    `acme/seed#4`,
+    `acme/..#1`,
   ])
   expect(states).toEqual(
     new Map([
-      [`spy4x/seed#1`, { open: true, title: `Issue 1` }],
-      [`spy4x/seed#2`, { open: false, title: `Issue 2` }],
-      [`spy4x/seed#4`, { open: false, title: `Issue 4` }],
+      [`acme/seed#1`, { open: true, title: `Issue 1` }],
+      [`acme/seed#2`, { open: false, title: `Issue 2` }],
+      [`acme/seed#4`, { open: false, title: `Issue 4` }],
     ]),
   )
   expect(fake.calls.length).toBe(1)
@@ -148,15 +149,15 @@ Deno.test(`blocker states come in one query, keyed lower-case, leaving out what 
 
 Deno.test(`a blocker number with a leading zero goes to GraphQL as a valid integer`, async () => {
   const { fake, github } = setup()
-  fake.views.set(`spy4x/seed#7`, fake.view(issue(7)))
-  const states = await github.blockerStates([`spy4x/seed#007`])
+  fake.views.set(`acme/seed#7`, fake.view(issue(7)))
+  const states = await github.blockerStates([`acme/seed#007`])
   expect(fake.calls[0].join(` `)).toContain(`issueOrPullRequest(number: 7)`)
-  expect(states).toEqual(new Map([[`spy4x/seed#007`, { open: true, title: `Issue 7` }]]))
+  expect(states).toEqual(new Map([[`acme/seed#007`, { open: true, title: `Issue 7` }]]))
 })
 
 Deno.test(`an all-zero blocker number stays 0, and one past GraphQL's Int is not asked`, async () => {
   const { fake, github } = setup()
-  await github.blockerStates([`spy4x/seed#000`, `spy4x/seed#2147483648`])
+  await github.blockerStates([`acme/seed#000`, `acme/seed#2147483648`])
   const query = fake.calls[0].join(` `)
   expect(query).toContain(`issueOrPullRequest(number: 0)`)
   expect(query).not.toContain(`2147483648`)
@@ -164,33 +165,33 @@ Deno.test(`an all-zero blocker number stays 0, and one past GraphQL's Int is not
 
 Deno.test(`blocker states throw when gh prints no answer`, async () => {
   const { fake, github } = setup()
-  fake.failing.add(`spy4x/seed#1`)
-  await expect(github.blockerStates([`spy4x/seed#1`])).rejects.toThrow(`HTTP 502`)
+  fake.failing.add(`acme/seed#1`)
+  await expect(github.blockerStates([`acme/seed#1`])).rejects.toThrow(`HTTP 502`)
 })
 
 Deno.test(`an issue counts as open unless gh shows another state; an unreadable one is open`, async () => {
   const { fake, github } = setup()
-  fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))
-  fake.views.set(`spy4x/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
-  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
-  expect(await github.isOpen(`spy4x/seed#1`)).toBe(true)
-  expect(await github.isOpen(`spy4x/seed#2`)).toBe(false)
-  expect(await github.isOpen(`spy4x/seed#3`)).toBe(true)
-  expect(await github.isOpen(`spy4x/seed#4`)).toBe(false)
-  expect(await github.isOpen(`spy4x/..#1`)).toBe(true)
+  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
+  fake.views.set(`acme/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
+  fake.views.set(`acme/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
+  expect(await github.isOpen(`acme/seed#1`)).toBe(true)
+  expect(await github.isOpen(`acme/seed#2`)).toBe(false)
+  expect(await github.isOpen(`acme/seed#3`)).toBe(true)
+  expect(await github.isOpen(`acme/seed#4`)).toBe(false)
+  expect(await github.isOpen(`acme/..#1`)).toBe(true)
 })
 
 Deno.test(`open pull requests are read with what they close and commit, and checked`, async () => {
   const { fake, github } = setup()
   const pr = { title: `t`, body: `b`, closingIssuesReferences: null, commits: [] }
-  fake.pulls.set(`spy4x/seed`, [pr])
-  expect(await github.openPullRequests(`spy4x/seed`)).toEqual([pr])
+  fake.pulls.set(`acme/seed`, [pr])
+  expect(await github.openPullRequests(`acme/seed`)).toEqual([pr])
   expect(fake.calls.at(-1)).toEqual([
     `gh`,
     `pr`,
     `list`,
     `-R`,
-    `spy4x/seed`,
+    `acme/seed`,
     `--state`,
     `open`,
     `--limit`,
@@ -198,109 +199,109 @@ Deno.test(`open pull requests are read with what they close and commit, and chec
     `--json`,
     `title,body,closingIssuesReferences,commits`,
   ])
-  fake.pulls.set(`spy4x/seed`, [{ ...pr, commits: [{ committedDate: 7 }] }])
-  await expect(github.openPullRequests(`spy4x/seed`)).rejects.toThrow(`unexpected shape`)
+  fake.pulls.set(`acme/seed`, [{ ...pr, commits: [{ committedDate: 7 }] }])
+  await expect(github.openPullRequests(`acme/seed`)).rejects.toThrow(`unexpected shape`)
 })
 
 Deno.test(`closes names what a pull request closes, nothing for an issue, and throws on a failure`, async () => {
   const { fake, github } = setup()
-  fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))
-  fake.closing.set(`spy4x/seed#2`, [
-    { number: 1, repository: { name: `seed`, owner: { login: `spy4x` } } },
-    { number: 9, repository: { name: `pursekin`, owner: { login: `spy4x` } } },
+  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
+  fake.closing.set(`acme/seed#2`, [
+    { number: 1, repository: { name: `seed`, owner: { login: `acme` } } },
+    { number: 9, repository: { name: `shop`, owner: { login: `acme` } } },
   ])
-  expect(await github.closes(`spy4x/seed#1`)).toEqual([])
-  expect(await github.closes(`spy4x/seed#2`)).toEqual([`spy4x/seed#1`, `spy4x/pursekin#9`])
+  expect(await github.closes(`acme/seed#1`)).toEqual([])
+  expect(await github.closes(`acme/seed#2`)).toEqual([`acme/seed#1`, `acme/shop#9`])
   expect(fake.calls.slice(1)).toEqual([
-    [`gh`, `issue`, `view`, `2`, `-R`, `spy4x/seed`, `--json`, `url`],
-    [`gh`, `pr`, `view`, `2`, `-R`, `spy4x/seed`, `--json`, `closingIssuesReferences`],
+    [`gh`, `issue`, `view`, `2`, `-R`, `acme/seed`, `--json`, `url`],
+    [`gh`, `pr`, `view`, `2`, `-R`, `acme/seed`, `--json`, `closingIssuesReferences`],
   ])
-  await expect(github.closes(`spy4x/seed#3`)).rejects.toThrow(`gh issue view failed`)
-  fake.failing.add(`spy4x/seed#2`)
-  await expect(github.closes(`spy4x/seed#2`)).rejects.toThrow(`failed`)
+  await expect(github.closes(`acme/seed#3`)).rejects.toThrow(`gh issue view failed`)
+  fake.failing.add(`acme/seed#2`)
+  await expect(github.closes(`acme/seed#2`)).rejects.toThrow(`failed`)
 })
 
 Deno.test(`issueState reads open or closed, calls a 404 or 410 gone, and throws on another failure`, async () => {
   const { fake, github } = setup()
   const rest = (number: number, state: string) =>
-    fake.restIssues.set(`spy4x/seed#${number}`, { number, state, repository_url: `x` })
+    fake.restIssues.set(`acme/seed#${number}`, { number, state, repository_url: `x` })
   rest(1, `open`)
   rest(2, `closed`)
   rest(3, `merged?`)
-  expect(await github.issueState(`spy4x/seed#1`)).toBe(`open`)
-  expect(await github.issueState(`spy4x/seed#2`)).toBe(`closed`)
-  expect(fake.calls.at(-1)).toEqual([`gh`, `api`, `repos/spy4x/seed/issues/2`, `--jq`, `.state`])
-  expect(await github.issueState(`spy4x/seed#4`)).toBe(`gone`)
-  await expect(github.issueState(`spy4x/seed#3`)).rejects.toThrow(`answered the state`)
-  fake.failing.add(`spy4x/seed#1`)
-  await expect(github.issueState(`spy4x/seed#1`)).rejects.toThrow(`HTTP 502`)
+  expect(await github.issueState(`acme/seed#1`)).toBe(`open`)
+  expect(await github.issueState(`acme/seed#2`)).toBe(`closed`)
+  expect(fake.calls.at(-1)).toEqual([`gh`, `api`, `repos/acme/seed/issues/2`, `--jq`, `.state`])
+  expect(await github.issueState(`acme/seed#4`)).toBe(`gone`)
+  await expect(github.issueState(`acme/seed#3`)).rejects.toThrow(`answered the state`)
+  fake.failing.add(`acme/seed#1`)
+  await expect(github.issueState(`acme/seed#1`)).rejects.toThrow(`HTTP 502`)
   const moved = ghCli(() =>
     Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 410: Gone` })
   )
-  expect(await moved.issueState(`spy4x/seed#1`)).toBe(`gone`)
+  expect(await moved.issueState(`acme/seed#1`)).toBe(`gone`)
 })
 
 Deno.test(`mainFile reads a file's raw text, answers null on a 404 or 410, and throws on another failure`, async () => {
   const { fake, github } = setup()
-  fake.mainFiles.set(`spy4x/ts-libs:.ringmaster/release.json`, `{"tag":"v{version}"}\n`)
-  expect(await github.mainFile(`spy4x/ts-libs`, `.ringmaster/release.json`)).toBe(
+  fake.mainFiles.set(`acme/ts-libs:.ringmaster/release.json`, `{"tag":"v{version}"}\n`)
+  expect(await github.mainFile(`acme/ts-libs`, `.ringmaster/release.json`)).toBe(
     `{"tag":"v{version}"}\n`,
   )
   expect(fake.calls.at(-1)).toEqual([
     `gh`,
     `api`,
-    `repos/spy4x/ts-libs/contents/.ringmaster/release.json`,
+    `repos/acme/ts-libs/contents/.ringmaster/release.json`,
     `-H`,
     `Accept: application/vnd.github.raw+json`,
   ])
-  expect(await github.mainFile(`spy4x/seed`, `.ringmaster/release.json`)).toBeNull()
-  fake.failing.add(`spy4x/ts-libs`)
-  await expect(github.mainFile(`spy4x/ts-libs`, `.ringmaster/release.json`)).rejects.toThrow(
+  expect(await github.mainFile(`acme/seed`, `.ringmaster/release.json`)).toBeNull()
+  fake.failing.add(`acme/ts-libs`)
+  await expect(github.mainFile(`acme/ts-libs`, `.ringmaster/release.json`)).rejects.toThrow(
     `gh api failed: HTTP 502`,
   )
   const gone = ghCli(() =>
     Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 410: Gone` })
   )
-  expect(await gone.mainFile(`spy4x/seed`, `a.json`)).toBeNull()
+  expect(await gone.mainFile(`acme/seed`, `a.json`)).toBeNull()
 })
 
 Deno.test(`mainFile refuses a malformed repository or path before any gh call`, async () => {
   const { fake, github } = setup()
-  for (const repo of [`spy4x`, `spy4x/..`, `spy4x/seed/x`, `spy4x/se ed`]) {
+  for (const repo of [`acme`, `acme/..`, `acme/seed/x`, `acme/se ed`]) {
     await expect(github.mainFile(repo, `a.json`)).rejects.toThrow(`is no owner/repo#n`)
   }
   for (const path of [``, `/a.json`, `a/../b`, `..`, `a//b`, `a.json?ref=x`, `a b`, `a/`]) {
-    await expect(github.mainFile(`spy4x/seed`, path)).rejects.toThrow(`is no file path`)
+    await expect(github.mainFile(`acme/seed`, path)).rejects.toThrow(`is no file path`)
   }
   expect(fake.calls).toEqual([])
 })
 
 Deno.test(`prState reads open, merged or closed, and throws on a failure or another shape`, async () => {
   const { fake, github } = setup()
-  fake.prStates.set(`spy4x/seed#1`, { state: `OPEN` })
-  fake.prStates.set(`spy4x/seed#2`, { state: `MERGED` })
-  fake.prStates.set(`spy4x/seed#3`, { state: `CLOSED` })
-  fake.prStates.set(`spy4x/seed#4`, { state: `merged` })
-  fake.prStates.set(`spy4x/seed#5`, { state: [`MERGED`] })
-  expect(await github.prState(`spy4x/seed#1`)).toBe(`open`)
-  expect(await github.prState(`spy4x/seed#2`)).toBe(`merged`)
+  fake.prStates.set(`acme/seed#1`, { state: `OPEN` })
+  fake.prStates.set(`acme/seed#2`, { state: `MERGED` })
+  fake.prStates.set(`acme/seed#3`, { state: `CLOSED` })
+  fake.prStates.set(`acme/seed#4`, { state: `merged` })
+  fake.prStates.set(`acme/seed#5`, { state: [`MERGED`] })
+  expect(await github.prState(`acme/seed#1`)).toBe(`open`)
+  expect(await github.prState(`acme/seed#2`)).toBe(`merged`)
   expect(fake.calls.at(-1)).toEqual([
     `gh`,
     `pr`,
     `view`,
     `2`,
     `-R`,
-    `spy4x/seed`,
+    `acme/seed`,
     `--json`,
     `state`,
   ])
-  expect(await github.prState(`spy4x/seed#3`)).toBe(`closed`)
-  await expect(github.prState(`spy4x/seed#4`)).rejects.toThrow(`unexpected shape`)
-  await expect(github.prState(`spy4x/seed#5`)).rejects.toThrow(`unexpected shape`)
-  await expect(github.prState(`spy4x/seed#6`)).rejects.toThrow(`gh pr view failed`)
+  expect(await github.prState(`acme/seed#3`)).toBe(`closed`)
+  await expect(github.prState(`acme/seed#4`)).rejects.toThrow(`unexpected shape`)
+  await expect(github.prState(`acme/seed#5`)).rejects.toThrow(`unexpected shape`)
+  await expect(github.prState(`acme/seed#6`)).rejects.toThrow(`gh pr view failed`)
   fake.raw.set(`pr view 7 -R`, `not json`)
-  await expect(github.prState(`spy4x/seed#7`)).rejects.toThrow(`printed no JSON`)
-  await expect(github.prState(`spy4x/seed`)).rejects.toThrow(`is no owner/repo#n`)
+  await expect(github.prState(`acme/seed#7`)).rejects.toThrow(`printed no JSON`)
+  await expect(github.prState(`acme/seed`)).rejects.toThrow(`is no owner/repo#n`)
 })
 
 Deno.test(`prState gives gh a deadline signal and fails when gh is killed`, async () => {
@@ -309,26 +310,26 @@ Deno.test(`prState gives gh a deadline signal and fails when gh is killed`, asyn
     signals.push(signal)
     return Promise.resolve({ success: false, code: 143, stdout: ``, stderr: `killed` })
   })
-  await expect(github.prState(`spy4x/seed#1`)).rejects.toThrow(`gh pr view failed: killed`)
+  await expect(github.prState(`acme/seed#1`)).rejects.toThrow(`gh pr view failed: killed`)
   expect(signals).toHaveLength(1)
 })
 
-const PULL_7 = `https://github.com/spy4x/seed/pull/7`
+const PULL_7 = `https://github.com/acme/seed/pull/7`
 const checkCalls = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === `checks`)
 
 Deno.test(`pending checks are found through both ways of naming a pull request`, async () => {
   const { fake, github } = setup()
-  fake.checks.set(`spy4x/seed#7`, [`pass`, `pending`])
-  fake.checks.set(`spy4x/oko#8`, [`pending`])
-  const text = `PR spy4x/seed#7 is open, then https://github.com/spy4x/oko/pull/8 follows.`
-  expect(await github.pendingChecks(text)).toEqual([PULL_7, `https://github.com/spy4x/oko/pull/8`])
+  fake.checks.set(`acme/seed#7`, [`pass`, `pending`])
+  fake.checks.set(`acme/oko#8`, [`pending`])
+  const text = `PR acme/seed#7 is open, then https://github.com/acme/oko/pull/8 follows.`
+  expect(await github.pendingChecks(text)).toEqual([PULL_7, `https://github.com/acme/oko/pull/8`])
   expect(fake.calls[0]).toEqual([
     `gh`,
     `pr`,
     `checks`,
     `7`,
     `--repo`,
-    `spy4x/seed`,
+    `acme/seed`,
     `--json`,
     `bucket`,
   ])
@@ -336,42 +337,42 @@ Deno.test(`pending checks are found through both ways of naming a pull request`,
 
 Deno.test(`a pull request named twice, in either form, is asked about once`, async () => {
   const { fake, github } = setup()
-  fake.checks.set(`spy4x/seed#7`, [`pending`])
-  const text = `spy4x/seed#7, spy4x/seed#7 and github.com/spy4x/seed/pull/7`
+  fake.checks.set(`acme/seed#7`, [`pending`])
+  const text = `acme/seed#7, acme/seed#7 and github.com/acme/seed/pull/7`
   expect(await github.pendingChecks(text)).toEqual([PULL_7])
   expect(checkCalls(fake).length).toBe(1)
 })
 
 Deno.test(`finished checks, or none, are not pending`, async () => {
   const { fake, github } = setup()
-  fake.checks.set(`spy4x/seed#7`, [`pass`, `fail`, `skipping`, `cancel`])
-  fake.checks.set(`spy4x/seed#8`, [])
-  expect(await github.pendingChecks(`spy4x/seed#7 spy4x/seed#8`)).toEqual([])
+  fake.checks.set(`acme/seed#7`, [`pass`, `fail`, `skipping`, `cancel`])
+  fake.checks.set(`acme/seed#8`, [])
+  expect(await github.pendingChecks(`acme/seed#7 acme/seed#8`)).toEqual([])
 })
 
 Deno.test(`text naming no pull request asks gh nothing`, async () => {
   const { fake, github } = setup()
-  expect(await github.pendingChecks(`Next: fix #7, see /pull/8 and spy4x/seed.`)).toEqual([])
+  expect(await github.pendingChecks(`Next: fix #7, see /pull/8 and acme/seed.`)).toEqual([])
   expect(fake.calls).toEqual([])
 })
 
 Deno.test(`a number that is an issue counts as not pending and the next pull request is still read`, async () => {
   const { fake, github } = setup()
-  fake.checks.set(`spy4x/seed#7`, [`pending`])
-  expect(await github.pendingChecks(`spy4x/seed#3 then spy4x/seed#7`)).toEqual([PULL_7])
+  fake.checks.set(`acme/seed#7`, [`pending`])
+  expect(await github.pendingChecks(`acme/seed#3 then acme/seed#7`)).toEqual([PULL_7])
 })
 
 Deno.test(`unreadable checks output counts as not pending`, async () => {
   for (const output of [`no checks reported`, `{"bucket":"pending"}`, `[1]`, `[null]`, ``]) {
     const { fake, github } = setup()
     fake.raw.set(`pr checks 7 --repo`, output)
-    expect(await github.pendingChecks(`spy4x/seed#7`)).toEqual([])
+    expect(await github.pendingChecks(`acme/seed#7`)).toEqual([])
   }
 })
 
 Deno.test(`a gh that cannot run counts as not pending`, async () => {
   const github = ghCli(() => Promise.reject(new Error(`gh: not found`)))
-  expect(await github.pendingChecks(`spy4x/seed#7`)).toEqual([])
+  expect(await github.pendingChecks(`acme/seed#7`)).toEqual([])
 })
 
 Deno.test(`handoff text with many pull requests costs one gh call each up to the limit, one after another`, async () => {
@@ -385,7 +386,7 @@ Deno.test(`handoff text with many pull requests costs one gh call each up to the
     running--
     return { success: true, code: 0, stdout: `[]`, stderr: `` }
   })
-  const text = Array.from({ length: 200 }, (_, i) => `spy4x/seed#${i + 1}`).join(` `)
+  const text = Array.from({ length: 200 }, (_, i) => `acme/seed#${i + 1}`).join(` `)
   expect(await github.pendingChecks(text)).toEqual([])
   expect(calls.length).toBe(PENDING_PULLS_MAX)
   expect(most).toBe(1)
@@ -407,16 +408,16 @@ Deno.test(`the claim's time is the latest in-progress label over every timeline 
   expect(fake.calls.at(-1)?.slice(0, 4)).toEqual([
     `gh`,
     `api`,
-    `repos/spy4x/pursekin/issues/3/timeline?per_page=100`,
+    `repos/acme/shop/issues/3/timeline?per_page=100`,
     `--paginate`,
   ])
-  fake.raw.set(`api repos/spy4x/pursekin/issues/3/timeline?per_page=100 --paginate --jq`, `[1]\n`)
+  fake.raw.set(`api repos/acme/shop/issues/3/timeline?per_page=100 --paginate --jq`, `[1]\n`)
   await expect(github.inProgressSince(REF)).rejects.toThrow(`unexpected shape`)
 })
 
 const MERGE_VIEW = {
   title: `feat: thing`,
-  author: { login: `spy4x` },
+  author: { login: `acme` },
   state: `OPEN`,
   headRefOid: `a`.repeat(40),
   isDraft: false,
@@ -426,7 +427,7 @@ const MERGE_VIEW = {
   isCrossRepository: false,
   closingIssuesReferences: [{
     number: 1,
-    repository: { name: `pursekin`, owner: { login: `spy4x` } },
+    repository: { name: `shop`, owner: { login: `acme` } },
   }],
   comments: [],
   statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
@@ -434,44 +435,44 @@ const MERGE_VIEW = {
 
 Deno.test(`issueClosure reads the state with the reason it closed, calls a 404 gone, and throws otherwise`, async () => {
   const { fake, github } = setup()
-  const repository_url = `https://api.github.com/repos/spy4x/pursekin`
+  const repository_url = `https://api.github.com/repos/acme/shop`
   fake.restIssues.set(REF, {
     number: 3,
     state: `closed`,
     state_reason: `not_planned`,
     repository_url,
   })
-  fake.restIssues.set(`spy4x/pursekin#4`, { number: 4, state: `open`, repository_url })
+  fake.restIssues.set(`acme/shop#4`, { number: 4, state: `open`, repository_url })
   expect(await github.issueClosure(REF)).toEqual({ state: `closed`, reason: `not_planned` })
-  expect(await github.issueClosure(`spy4x/pursekin#4`)).toEqual({ state: `open`, reason: null })
-  expect(await github.issueClosure(`spy4x/pursekin#5`)).toEqual({ state: `gone`, reason: null })
+  expect(await github.issueClosure(`acme/shop#4`)).toEqual({ state: `open`, reason: null })
+  expect(await github.issueClosure(`acme/shop#5`)).toEqual({ state: `gone`, reason: null })
   expect(fake.calls[0]).toEqual([
     `gh`,
     `api`,
-    `repos/spy4x/pursekin/issues/3`,
+    `repos/acme/shop/issues/3`,
     `--jq`,
     `.state+" "+(.state_reason//"")`,
   ])
   fake.failing.add(REF)
   await expect(github.issueClosure(REF)).rejects.toThrow(`HTTP 502`)
   fake.raw.set(
-    `api repos/spy4x/pursekin/issues/4 --jq .state+" "+(.state_reason//"")`,
+    `api repos/acme/shop/issues/4 --jq .state+" "+(.state_reason//"")`,
     `{"state":"open"}\n`,
   )
-  await expect(github.issueClosure(`spy4x/pursekin#4`)).rejects.toThrow(`answered the state`)
+  await expect(github.issueClosure(`acme/shop#4`)).rejects.toThrow(`answered the state`)
 })
 
 Deno.test(`closingPulls reads open PRs with their authors and what they close, and checks them`, async () => {
   const { fake, github } = setup()
-  const pull = { number: 6, author: { login: `spy4x` }, closingIssuesReferences: [] }
-  fake.closingPulls.set(`spy4x/pursekin`, [pull])
-  expect(await github.closingPulls(`spy4x/pursekin`)).toEqual([pull])
+  const pull = { number: 6, author: { login: `acme` }, closingIssuesReferences: [] }
+  fake.closingPulls.set(`acme/shop`, [pull])
+  expect(await github.closingPulls(`acme/shop`)).toEqual([pull])
   expect(fake.calls[0]).toEqual([
     `gh`,
     `pr`,
     `list`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--state`,
     `open`,
     `--limit`,
@@ -479,8 +480,8 @@ Deno.test(`closingPulls reads open PRs with their authors and what they close, a
     `--json`,
     `number,author,closingIssuesReferences`,
   ])
-  fake.closingPulls.set(`spy4x/pursekin`, [{ number: `6` }])
-  await expect(github.closingPulls(`spy4x/pursekin`)).rejects.toThrow(`unexpected shape`)
+  fake.closingPulls.set(`acme/shop`, [{ number: `6` }])
+  await expect(github.closingPulls(`acme/shop`)).rejects.toThrow(`unexpected shape`)
   await expect(github.closingPulls(`..`)).rejects.toThrow(`no owner/repo#n`)
 })
 
@@ -494,7 +495,7 @@ Deno.test(`an issue comment goes to the named repository with its body as one ar
       `comment`,
       `3`,
       `--repo`,
-      `spy4x/pursekin`,
+      `acme/shop`,
       `--body`,
       `<!-- agent -->\nMerged.`,
     ],
@@ -513,7 +514,7 @@ Deno.test(`the fresh read of a pull request asks for every field the merge and i
     `view`,
     `3`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--json`,
     `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
     `baseRefName,headRefName,isCrossRepository,closingIssuesReferences`,
@@ -530,7 +531,7 @@ Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => 
 const BUMP_VIEW = {
   state: `MERGED`,
   headRefOid: `a`.repeat(40),
-  author: { login: `spy4x` },
+  author: { login: `acme` },
   title: `chore: release 1.2.3`,
   isDraft: false,
   mergeable: `UNKNOWN`,
@@ -548,7 +549,7 @@ Deno.test(`a bump PR's read asks for its state, head, checks and merge commit`, 
     `view`,
     `3`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--json`,
     `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`,
   ]])
@@ -573,11 +574,11 @@ Deno.test(`main's commits are read newest first, a commit without checks as no s
     state: null,
     contexts: [],
   }]
-  fake.mainCommits.set(`spy4x/pursekin`, commits)
-  expect(await github.mainCommits(`spy4x/pursekin`)).toEqual(commits)
+  fake.mainCommits.set(`acme/shop`, commits)
+  expect(await github.mainCommits(`acme/shop`)).toEqual(commits)
   expect(fake.calls[0].slice(0, 3)).toEqual([`gh`, `api`, `graphql`])
-  expect(fake.calls[0]).toContain(`owner=spy4x`)
-  expect(fake.calls[0]).toContain(`name=pursekin`)
+  expect(fake.calls[0]).toContain(`owner=acme`)
+  expect(fake.calls[0]).toContain(`name=shop`)
   expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(`history(first: 20)`)
 })
 
@@ -592,13 +593,13 @@ Deno.test(`main's commits carry their commit statuses, and a check run is left o
   }
   const target = { history: { nodes: [{ oid: `a`, statusCheckRollup: rollup }] } }
   // The first read only learns the query argument, which the raw answer is keyed by.
-  fake.mainCommits.set(`spy4x/pursekin`, [])
-  await github.mainCommits(`spy4x/pursekin`)
+  fake.mainCommits.set(`acme/shop`, [])
+  await github.mainCommits(`acme/shop`)
   fake.raw.set(
     `api graphql -f ${fake.calls[0][4]}`,
     JSON.stringify({ data: { repository: { defaultBranchRef: { target } } } }),
   )
-  expect(await github.mainCommits(`spy4x/pursekin`)).toEqual([{
+  expect(await github.mainCommits(`acme/shop`)).toEqual([{
     oid: `a`,
     state: `FAILURE`,
     contexts: [{ context: `ci/woodpecker/push/ci`, state: `FAILURE`, targetUrl: url }],
@@ -608,40 +609,40 @@ Deno.test(`main's commits carry their commit statuses, and a check run is left o
 
 Deno.test(`an open issue is found by its title's start, only when the owner opened it`, async () => {
   const { fake, github } = setup()
-  const titled = (number: number, title: string, login = `spy4x`) => ({
+  const titled = (number: number, title: string, login = `acme`) => ({
     ...issue(number),
     title,
     author: { login },
   })
-  fake.issues.set(`spy4x/pursekin`, [
+  fake.issues.set(`acme/shop`, [
     titled(3, `Red main: old`),
     titled(8, `Red main: by someone else`, `stranger`),
     titled(9, `About Red main: x`),
     titled(5, `Red main: newer`),
   ])
-  expect(await github.openIssueByTitle(`spy4x/pursekin`, `Red main:`, `spy4x`)).toBe(
-    `spy4x/pursekin#5`,
+  expect(await github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`)).toBe(
+    `acme/shop#5`,
   )
   expect(fake.calls[0]).toContain(`--author`)
   expect(fake.calls[0]).toContain(`"Red main:" in:title`)
-  fake.issues.set(`spy4x/pursekin`, [titled(8, `Red main: x`, `stranger`)])
-  expect(await github.openIssueByTitle(`spy4x/pursekin`, `Red main:`, `spy4x`)).toBeNull()
-  fake.failing.add(`spy4x/pursekin`)
-  await expect(github.openIssueByTitle(`spy4x/pursekin`, `Red main:`, `spy4x`)).rejects.toThrow(
+  fake.issues.set(`acme/shop`, [titled(8, `Red main: x`, `stranger`)])
+  expect(await github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`)).toBeNull()
+  fake.failing.add(`acme/shop`)
+  await expect(github.openIssueByTitle(`acme/shop`, `Red main:`, `acme`)).rejects.toThrow(
     `gh issue list failed`,
   )
 })
 
 Deno.test(`a created issue answers its reference, and a refused label retries without labels`, async () => {
   const { fake, github } = setup()
-  fake.issues.set(`spy4x/pursekin`, [issue(4)])
-  expect(await github.createIssue(`spy4x/pursekin`, `T`, `B`, [`bug`])).toBe(`spy4x/pursekin#5`)
+  fake.issues.set(`acme/shop`, [issue(4)])
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`])).toBe(`acme/shop#5`)
   expect(fake.calls[0]).toEqual([
     `gh`,
     `issue`,
     `create`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--title`,
     `T`,
     `--body`,
@@ -650,7 +651,7 @@ Deno.test(`a created issue answers its reference, and a refused label retries wi
     `bug`,
   ])
   fake.missingLabels.add(`bug`)
-  expect(await github.createIssue(`spy4x/pursekin`, `T`, `B`, [`bug`])).toBe(`spy4x/pursekin#6`)
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`])).toBe(`acme/shop#6`)
   expect(fake.calls.slice(1).map((call) => call.includes(`--label`))).toEqual([true, false])
 })
 
@@ -658,19 +659,19 @@ Deno.test(`an issue with a marker is found only when the owner opened it, by its
   const { fake, github } = setup()
   const id = `019a0000-0000-7000-8000-000000000001`
   const marker = `<!-- owner-note ${id} -->`
-  fake.stepHits.set(`spy4x/pursekin`, [
-    { number: 2, body: `names ${id} only`, author: { login: `spy4x` } },
+  fake.stepHits.set(`acme/shop`, [
+    { number: 2, body: `names ${id} only`, author: { login: `acme` } },
     { number: 3, body: marker, author: { login: `stranger` } },
     { number: 4, body: null, author: null },
-    { number: 5, body: `x\n${marker}\n`, author: { login: `spy4x` } },
+    { number: 5, body: `x\n${marker}\n`, author: { login: `acme` } },
   ])
-  expect(await github.issueWithMarker(`spy4x/pursekin`, marker)).toBe(`spy4x/pursekin#5`)
+  expect(await github.issueWithMarker(`acme/shop`, marker)).toBe(`acme/shop#5`)
   expect(fake.calls[0]).toEqual([
     `gh`,
     `issue`,
     `list`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--state`,
     `all`,
     `--search`,
@@ -678,43 +679,43 @@ Deno.test(`an issue with a marker is found only when the owner opened it, by its
     `--json`,
     `number,body,author`,
   ])
-  fake.stepHits.set(`spy4x/pursekin`, [{ number: 3, body: marker, author: { login: `stranger` } }])
-  expect(await github.issueWithMarker(`spy4x/pursekin`, marker)).toBeNull()
-  await expect(github.issueWithMarker(`spy4x/pursekin`, `<!-- owner-note x -->`)).rejects.toThrow(
+  fake.stepHits.set(`acme/shop`, [{ number: 3, body: marker, author: { login: `stranger` } }])
+  expect(await github.issueWithMarker(`acme/shop`, marker)).toBeNull()
+  await expect(github.issueWithMarker(`acme/shop`, `<!-- owner-note x -->`)).rejects.toThrow(
     `holds no UUID`,
   )
-  fake.stepHits.delete(`spy4x/pursekin`)
-  await expect(github.issueWithMarker(`spy4x/pursekin`, marker)).rejects.toThrow(
+  fake.stepHits.delete(`acme/shop`)
+  await expect(github.issueWithMarker(`acme/shop`, marker)).rejects.toThrow(
     `gh issue list failed`,
   )
 })
 
 Deno.test(`a refused create, or one that prints no address, throws`, async () => {
   const { fake, github } = setup()
-  fake.refused.add(`create spy4x/pursekin`)
-  await expect(github.createIssue(`spy4x/pursekin`, `T`, `B`, [])).rejects.toThrow(
+  fake.refused.add(`create acme/shop`)
+  await expect(github.createIssue(`acme/shop`, `T`, `B`, [])).rejects.toThrow(
     `gh issue create failed: GitHub refused`,
   )
-  fake.raw.set(`issue create -R spy4x/pursekin`, `done\n`)
-  await expect(github.createIssue(`spy4x/pursekin`, `T`, `B`, [])).rejects.toThrow(
+  fake.raw.set(`issue create -R acme/shop`, `done\n`)
+  await expect(github.createIssue(`acme/shop`, `T`, `B`, [])).rejects.toThrow(
     `printed no issue address`,
   )
-  await expect(github.createIssue(`spy4x/..`, `T`, `B`, [])).rejects.toThrow(`no owner/repo#n`)
+  await expect(github.createIssue(`acme/..`, `T`, `B`, [])).rejects.toThrow(`no owner/repo#n`)
 })
 
 Deno.test(`a main read that fails, or answers no default branch, throws`, async () => {
   const { fake, github } = setup()
-  await expect(github.mainCommits(`spy4x/pursekin`)).rejects.toThrow(`gh api graphql failed`)
+  await expect(github.mainCommits(`acme/shop`)).rejects.toThrow(`gh api graphql failed`)
   fake.raw.set(
     `api graphql -f ${fake.calls[0][4]}`,
     JSON.stringify({ data: { repository: { defaultBranchRef: null } } }),
   )
-  await expect(github.mainCommits(`spy4x/pursekin`)).rejects.toThrow(`unexpected shape`)
+  await expect(github.mainCommits(`acme/shop`)).rejects.toThrow(`unexpected shape`)
 })
 
 Deno.test(`a repository named . or .. never reaches the main read`, async () => {
   const { fake, github } = setup()
-  await expect(github.mainCommits(`spy4x/..`)).rejects.toThrow(`no owner/repo#n`)
+  await expect(github.mainCommits(`acme/..`)).rejects.toThrow(`no owner/repo#n`)
   expect(fake.calls).toEqual([])
 })
 
@@ -722,7 +723,7 @@ Deno.test(`dropping [WIP] sets the title on the named repository`, async () => {
   const { fake, github } = setup()
   await github.dropWip(REF, `feat: thing`)
   expect(fake.calls).toEqual([
-    [`gh`, `pr`, `edit`, `3`, `--repo`, `spy4x/pursekin`, `--title`, `feat: thing`],
+    [`gh`, `pr`, `edit`, `3`, `--repo`, `acme/shop`, `--title`, `feat: thing`],
   ])
 })
 
@@ -735,7 +736,7 @@ Deno.test(`the merge squashes, deletes the branch and pins the head commit`, asy
     `merge`,
     `3`,
     `--repo`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--squash`,
     `--delete-branch`,
     `--match-head-commit`,
@@ -747,7 +748,7 @@ Deno.test(`removing a label edits the issue on the named repository`, async () =
   const { fake, github } = setup()
   await github.removeLabel(REF, `needs-decision`)
   expect(fake.calls).toEqual([
-    [`gh`, `issue`, `edit`, `3`, `-R`, `spy4x/pursekin`, `--remove-label`, `needs-decision`],
+    [`gh`, `issue`, `edit`, `3`, `-R`, `acme/shop`, `--remove-label`, `needs-decision`],
   ])
 })
 
@@ -761,15 +762,15 @@ Deno.test(`a refused label removal throws with GitHub's error`, async () => {
 
 Deno.test(`the step search looks for the issue in every body of its repository, open or closed`, async () => {
   const { fake, github } = setup()
-  const hits = [{ number: 4, body: `Step of #3`, author: { login: `spy4x` } }]
-  fake.stepHits.set(`spy4x/pursekin`, hits)
+  const hits = [{ number: 4, body: `Step of #3`, author: { login: `acme` } }]
+  fake.stepHits.set(`acme/shop`, hits)
   expect(await github.stepIssues(REF)).toEqual(hits)
   expect(fake.calls).toEqual([[
     `gh`,
     `issue`,
     `list`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--state`,
     `all`,
     `--search`,
@@ -794,7 +795,7 @@ Deno.test(`a refused title edit, merge or comment throws with GitHub's error`, a
   fake.refused.add(`edit ${REF}`).add(`merge ${REF}`).add(`comment ${REF}`)
   await expect(github.dropWip(REF, `x`)).rejects.toThrow(`gh pr edit failed: GitHub refused`)
   await expect(github.mergePull(REF, `a`)).rejects.toThrow(
-    `gh pr merge failed: X Pull request spy4x/pursekin#3 is not mergeable`,
+    `gh pr merge failed: X Pull request acme/shop#3 is not mergeable`,
   )
   await expect(github.commentPull(REF, `x`)).rejects.toThrow(`gh pr comment failed: GitHub refused`)
 })
@@ -803,7 +804,7 @@ Deno.test(`a pull request comment goes to the named repository with its body as 
   const { fake, github } = setup()
   await github.commentPull(REF, `<!-- agent -->\nline two`)
   expect(fake.calls).toEqual([
-    [`gh`, `pr`, `comment`, `3`, `--repo`, `spy4x/pursekin`, `--body`, `<!-- agent -->\nline two`],
+    [`gh`, `pr`, `comment`, `3`, `--repo`, `acme/shop`, `--body`, `<!-- agent -->\nline two`],
   ])
 })
 
@@ -811,8 +812,8 @@ Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leavin
   const { fake, github } = setup()
   const own = { number: 4, headRefOid: `a`.repeat(40), isCrossRepository: false }
   const fork = { number: 5, headRefOid: `a`.repeat(40), isCrossRepository: true }
-  fake.branchPulls.set(`spy4x/pursekin:release/v1.2.3`, [own, fork])
-  expect(await github.pullsOnBranch(`spy4x/pursekin`, `release/v1.2.3`)).toEqual([
+  fake.branchPulls.set(`acme/shop:release/v1.2.3`, [own, fork])
+  expect(await github.pullsOnBranch(`acme/shop`, `release/v1.2.3`)).toEqual([
     { number: 4, headRefOid: `a`.repeat(40) },
   ])
   expect(fake.calls[0]).toEqual([
@@ -820,7 +821,7 @@ Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leavin
     `pr`,
     `list`,
     `-R`,
-    `spy4x/pursekin`,
+    `acme/shop`,
     `--head`,
     `release/v1.2.3`,
     `--state`,
@@ -830,13 +831,13 @@ Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leavin
     `--json`,
     `number,headRefOid,isCrossRepository`,
   ])
-  expect(await github.pullsOnBranch(`spy4x/pursekin`, `release/v9.9.9`)).toEqual([])
-  fake.branchPulls.set(`spy4x/pursekin:release/v1.2.3`, [{ number: `4` }])
-  await expect(github.pullsOnBranch(`spy4x/pursekin`, `release/v1.2.3`)).rejects.toThrow(
+  expect(await github.pullsOnBranch(`acme/shop`, `release/v9.9.9`)).toEqual([])
+  fake.branchPulls.set(`acme/shop:release/v1.2.3`, [{ number: `4` }])
+  await expect(github.pullsOnBranch(`acme/shop`, `release/v1.2.3`)).rejects.toThrow(
     `unexpected shape`,
   )
-  fake.failing.add(`spy4x/pursekin`)
-  await expect(github.pullsOnBranch(`spy4x/pursekin`, `release/v1.2.3`)).rejects.toThrow(
+  fake.failing.add(`acme/shop`)
+  await expect(github.pullsOnBranch(`acme/shop`, `release/v1.2.3`)).rejects.toThrow(
     `gh pr list failed`,
   )
 })
@@ -844,7 +845,7 @@ Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leavin
 Deno.test(`pullsOnBranch refuses a malformed repository or branch before any gh call`, async () => {
   const { fake, github } = setup()
   await expect(github.pullsOnBranch(`..`, `release/v1.2.3`)).rejects.toThrow(`no owner/repo#n`)
-  await expect(github.pullsOnBranch(`spy4x/pursekin`, `--state=x`)).rejects.toThrow(
+  await expect(github.pullsOnBranch(`acme/shop`, `--state=x`)).rejects.toThrow(
     `no branch name`,
   )
   expect(fake.calls).toEqual([])
@@ -854,20 +855,20 @@ Deno.test(`createPull opens the branch's pull request and answers it as owner/re
   const { fake, github } = setup()
   const body = `<!-- agent -->\nThe bump.`
   const created = await github.createPull(
-    `spy4x/pursekin`,
+    `acme/shop`,
     `main`,
     `release/v1.2.3`,
     `chore: release 1.2.3`,
     body,
   )
-  expect(created).toBe(`spy4x/pursekin#1`)
+  expect(created).toBe(`acme/shop#1`)
   expect(fake.calls).toEqual([
     [
       `gh`,
       `pr`,
       `create`,
       `-R`,
-      `spy4x/pursekin`,
+      `acme/shop`,
       `--base`,
       `main`,
       `--head`,
@@ -885,11 +886,11 @@ Deno.test(`createPull throws when gh fails, prints no address, or a name is malf
   const create = (repo: string, base = `main`, head = `release/v1.2.3`) =>
     github.createPull(repo, base, head, `t`, `b`)
   await expect(create(`..`)).rejects.toThrow(`no owner/repo#n`)
-  await expect(create(`spy4x/pursekin`, `-x`)).rejects.toThrow(`no branch name`)
-  await expect(create(`spy4x/pursekin`, `main`, `a..b`)).rejects.toThrow(`no branch name`)
+  await expect(create(`acme/shop`, `-x`)).rejects.toThrow(`no branch name`)
+  await expect(create(`acme/shop`, `main`, `a..b`)).rejects.toThrow(`no branch name`)
   expect(fake.calls).toEqual([])
-  fake.noPullUrl.add(`spy4x/pursekin`)
-  await expect(create(`spy4x/pursekin`)).rejects.toThrow(`printed no pull request address`)
-  fake.refused.add(`create-pull spy4x/pursekin`)
-  await expect(create(`spy4x/pursekin`)).rejects.toThrow(`gh pr create failed: GitHub refused`)
+  fake.noPullUrl.add(`acme/shop`)
+  await expect(create(`acme/shop`)).rejects.toThrow(`printed no pull request address`)
+  fake.refused.add(`create-pull acme/shop`)
+  await expect(create(`acme/shop`)).rejects.toThrow(`gh pr create failed: GitHub refused`)
 })

@@ -10,6 +10,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
+import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import type { GitHub } from "./github.ts"
@@ -25,7 +26,7 @@ const NAME_PREFIX = `plan `
 /** A list in the answer; its entries are checked one by one. */
 const List = type(`unknown[]`)
 /** An issue in one of the owner's repositories. */
-const OwnedRef = type(/^spy4x\/[\w.-]+#\d+$/)
+const OwnedRef = type(/^[\w.-]+\/[\w.-]+#\d+$/).narrow((ref) => isOwnRef(ref))
 /** A relation the queue may write: both ends the owner's issues, a kind it knows. */
 const Relation = type({ from: OwnedRef, to: OwnedRef, kind: `'blocked_by' | 'related'` })
 

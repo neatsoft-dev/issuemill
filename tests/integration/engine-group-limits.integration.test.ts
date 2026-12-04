@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -102,7 +103,7 @@ Deno.test(`the migration gives every existing group the engine-wide budget in fo
       async (sql) => {
         await sql`INSERT INTO engine_meta (key, value) VALUES ('daily_budget_usd', '120')`
         await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-          VALUES ('pursekin', FALSE, ${NOW})`
+          VALUES ('shop', FALSE, ${NOW})`
       },
       300,
     ],
@@ -155,10 +156,10 @@ Deno.test(`a group made after the migration has a limit of 0: Limits shows it an
   })
 })
 
-/** Two groups with an account each, `pursekin` in the engine's and `clientapp` in the other. */
+/** Two groups with an account each, `shop` in the engine's and `clientapp` in the other. */
 async function twoGroups(sql: postgres.Sql) {
   await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
-  await onAccount(sql, `pursekin`, `neatsoft`)
+  await onAccount(sql, `shop`, `neatsoft`)
   const other = await otherGroup(sql)
   await accountInGroup(sql, `client`, other)
   await onAccount(sql, `clientapp`, `client`)
@@ -171,7 +172,7 @@ async function twoGroups(sql: postgres.Sql) {
 async function runToday(sql: postgres.Sql, ref: string, usd: number) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, started_at, status, issue, estimate_micros)
-    VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/me/sync/code', 10800,
+    VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/u/sync/code', 10800,
       100000000, 99999, ${NOW}, 1, ${ref}, ${usd * 1_000_000})`
 }
 
@@ -182,7 +183,7 @@ Deno.test(`a run with no project counts against the group of the account it ran 
     // A workspace run: no issue, the code folder as its directory, signed in as the client.
     await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
         max_turns, started_at, status, issue, estimate_micros, account)
-      VALUES (${uuidV7()}, 'retro', 2, 'opus', 'medium', '/home/me/sync/code', 10800,
+      VALUES (${uuidV7()}, 'retro', 2, 'opus', 'medium', '/home/u/sync/code', 10800,
         100000000, 99999, ${NOW}, 1, NULL, 5000000, 'client')`
     expect([...await readGroupHolds(app, NOW)]).toEqual([
       [`clientapp`, `group Client spent $5.00 today, its $5 daily limit`],
@@ -209,8 +210,8 @@ Deno.test(`the limits' sum adds the live groups that own an account, and nothing
     await sql`UPDATE groups SET deleted_at = now() WHERE id = ${gone}`
     expect(await readLimitsSum(app)).toBe(300)
     // $250 across both groups, over the old $200 budget: each stays under its own limit.
-    await runToday(sql, `spy4x/pursekin#1`, 150)
-    await runToday(sql, `spy4x/clientapp#1`, 99)
+    await runToday(sql, `acme/shop#1`, 150)
+    await runToday(sql, `acme/clientapp#1`, 99)
     expect([...await readGroupHolds(app, NOW)]).toEqual([])
   })
 })
@@ -223,7 +224,7 @@ Deno.test(`a group is held once its spend today reaches its limit above 0, by na
     await sql`UPDATE group_daily_limits SET usd = 200 WHERE group_id = ${mine}`
     // A limit of 0 holds the group, but Limits already says it is never set: no alarm here.
     await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${other}`
-    await runToday(sql, `spy4x/clientapp#1`, 5)
+    await runToday(sql, `acme/clientapp#1`, 5)
     // A group with no account runs nothing, so it has no spend to hold it.
     const empty = await group(sql, `Empty`, admin)
     await sql`INSERT INTO group_daily_limits (group_id, usd, updated_by) VALUES (${empty}, 50, 1)`
@@ -233,19 +234,19 @@ Deno.test(`a group is held once its spend today reaches its limit above 0, by na
     await accountInGroup(sql, `old`, gone)
     await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
         max_turns, started_at, status, issue, estimate_micros, account)
-      VALUES (${uuidV7()}, 'retro', 2, 'opus', 'medium', '/home/me/sync/code', 10800,
+      VALUES (${uuidV7()}, 'retro', 2, 'opus', 'medium', '/home/u/sync/code', 10800,
         100000000, 99999, ${NOW}, 1, NULL, 80000000, 'old')`
     await sql`UPDATE groups SET deleted_at = now() WHERE id = ${gone}`
     // $199.99 of $200: not yet.
-    await runToday(sql, `spy4x/pursekin#1`, 199)
-    await runToday(sql, `spy4x/pursekin#2`, 0.99)
+    await runToday(sql, `acme/shop#1`, 199)
+    await runToday(sql, `acme/shop#2`, 0.99)
     expect(await readHeldGroups(app, NOW)).toEqual([])
     // Exactly $200: held.
-    await runToday(sql, `spy4x/pursekin#3`, 0.01)
+    await runToday(sql, `acme/shop#3`, 0.01)
     const engine = { id: mine, name: ENGINE_GROUP, limitUsd: 200, todayMicros: 200_000_000 }
     expect(await readHeldGroups(app, NOW)).toEqual([engine])
     // $250: still held.
-    await runToday(sql, `spy4x/pursekin#4`, 50)
+    await runToday(sql, `acme/shop#4`, 50)
     const past = { ...engine, todayMicros: 250_000_000 }
     expect(await readHeldGroups(app, NOW)).toEqual([past])
     // Two groups held, by name.
@@ -254,7 +255,7 @@ Deno.test(`a group is held once its spend today reaches its limit above 0, by na
     expect(await readHeldGroups(app, NOW)).toEqual([client, past])
     // The banner carries them, on a project's page as on Now.
     expect((await readBanner(app, NOW, 0)).held).toEqual([client, past])
-    expect((await readBanner(app, NOW, 0, `pursekin`)).held).toEqual([client, past])
+    expect((await readBanner(app, NOW, 0, `shop`)).held).toEqual([client, past])
   })
 })
 
@@ -271,8 +272,8 @@ const body = (group: string, value: unknown, expected: unknown) => ({ group, val
 Deno.test(`an administrator sets their group's limit with its audit row, Limits shows today's spend against it, and Undo restores it`, async () => {
   await withSchema(async (sql, app) => {
     const { admin, mine } = await twoGroups(sql)
-    await runToday(sql, `spy4x/pursekin#1`, 4)
-    await runToday(sql, `spy4x/clientapp#1`, 9)
+    await runToday(sql, `acme/shop#1`, 4)
+    await runToday(sql, `acme/clientapp#1`, 9)
     const call = engineCalls(app, admin, () => NOW)
 
     const set = await call(`engine.group.limit`, body(mine, 4, 1000))
@@ -287,7 +288,7 @@ Deno.test(`an administrator sets their group's limit with its audit row, Limits 
       { id: mine, name: ENGINE_GROUP, limitUsd: 4, todayMicros: 4_000_000 },
     ])
     expect([...await readGroupHolds(app, NOW)]).toEqual([
-      [`pursekin`, `group ${ENGINE_GROUP} spent $4.00 today, its $4 daily limit`],
+      [`shop`, `group ${ENGINE_GROUP} spent $4.00 today, its $4 daily limit`],
     ])
 
     const undo = await call(`engine.group.limit`, body(mine, 1000, 4))

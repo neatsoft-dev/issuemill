@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -25,7 +26,7 @@ const NOW = new Date(`2026-11-29T05:00:00.000Z`)
 const LATER = new Date(`2026-11-29T05:10:00.000Z`)
 const UI = `spy4x/preact-components`
 const PR = `${UI}#7`
-const ISSUE = `spy4x/ringmaster-next#9`
+const ISSUE = `acme/ringmaster-next#9`
 const PIPELINE = `https://ci.antonshubin.com/repos/15/pipeline/51`
 const JSR = `jsr:@spy4x/preact-ui@1.5.0`
 const RECIPE = {
@@ -92,12 +93,12 @@ function issueOf(gh: FakeGh): void {
     number: 9,
     title: `Use the new button`,
     labels: [],
-    author: { login: `spy4x` },
+    author: { login: `acme` },
     milestone: null,
     createdAt: NOW.toISOString(),
     updatedAt: NOW.toISOString(),
   }
-  gh.views.set(ISSUE, gh.view(issue, `spy4x/ringmaster-next`))
+  gh.views.set(ISSUE, gh.view(issue, `acme/ringmaster-next`))
 }
 
 /** Woodpecker and JSR as a test scripts them: the tag's pipeline, its status and JSR's versions. */
@@ -223,7 +224,7 @@ Deno.test(`a rerun after a crash between the comment and the save posts no secon
     issueOf(gh)
     gh.views.set(ISSUE, {
       ...gh.views.get(ISSUE)!,
-      comments: [{ author: { login: `spy4x` }, body: BODY }],
+      comments: [{ author: { login: `acme` }, body: BODY }],
     })
     const { reads } = readsOf({ found: null, status: null, published: true })
     expect(await releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)())

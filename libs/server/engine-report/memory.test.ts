@@ -1,9 +1,10 @@
 /// <reference lib="deno.ns" />
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Exec } from "@server/engine-queue/github.ts"
 import { memoryDir, readMemory } from "./memory.ts"
 
-const DIR = `/home/owner/sync/code/ai-memory`
+const DIR = `/home/u/sync/code/memory`
 
 /** A fake `git` answering by subcommand: `[success, stdout]`, success with no output when unset. */
 function git(answers: Record<string, [boolean, string]>, calls: string[][] = []): Exec {
@@ -39,10 +40,6 @@ Deno.test(`a checkout git cannot read answers null`, async () => {
   expect(await readMemory(() => Promise.reject(new Error(`no git`)), DIR)).toBeNull()
 })
 
-Deno.test(`the memory checkout is ENGINE_MEMORY_DIR or the one under HOME, and absolute`, () => {
-  const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
-  expect(memoryDir(env({ HOME: `/home/owner` }))).toBe(DIR)
-  expect(memoryDir(env({ HOME: `/home/owner`, ENGINE_MEMORY_DIR: `/m/` }))).toBe(`/m`)
-  expect(() => memoryDir(env({}))).toThrow(`must be absolute`)
-  expect(() => memoryDir(env({ ENGINE_MEMORY_DIR: `ai-memory` }))).toThrow(`must be absolute`)
+Deno.test(`the memory checkout is the installation's`, () => {
+  expect(memoryDir()).toBe(TEST_INSTALL.memoryDir)
 })

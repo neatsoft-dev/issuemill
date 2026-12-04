@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { AGY_HOOKS, agyHookScript } from "./agy.ts"

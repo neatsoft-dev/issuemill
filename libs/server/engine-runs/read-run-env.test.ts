@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { RunMode } from "@domain/engine"

@@ -11,6 +11,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
+import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
@@ -29,13 +30,13 @@ export const RUN_MERGES_MAX = 20
 /** The longest pull request reference read from a run's answer. */
 const PR_MAX = 240
 
-/** An issue or pull request in one of the owner's repositories, `spy4x/repo#n`. */
-const OWNED_REF = /^spy4x\/[\w.-]+#\d+$/
+/** An issue or pull request, `owner/repo#n`; {@link isOwnRef} says whether it is the owner's. */
+const REF = /^[\w.-]+\/[\w.-]+#\d+$/
 const HEAD = /^[0-9a-f]{40}$/
 const LEVELS: readonly unknown[] = [`major`, `minor`, `patch`]
 
 /**
- * The `merge` entries of a run's answer that name a `spy4x/` pull request and a full commit, at most
+ * The `merge` entries of a run's answer that name a `<owner>/` pull request and a full commit, at most
  * {@link RUN_MERGES_MAX}; anything else is dropped, so an answer never asks to merge in anyone
  * else's repository. A blank `after` and an unknown `release` are left out of the entry.
  */
@@ -43,7 +44,7 @@ export function parseMerges(raw: unknown): RunMerge[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
     const { pr, head, after, release } = (entry ?? {}) as Record<string, unknown>
-    if (typeof pr !== `string` || pr.length > PR_MAX || !OWNED_REF.test(pr)) return []
+    if (typeof pr !== `string` || pr.length > PR_MAX || !REF.test(pr) || !isOwnRef(pr)) return []
     if (typeof head !== `string` || !HEAD.test(head)) return []
     return [{
       pr,
@@ -221,7 +222,7 @@ async function linkWaits(
   waitsOn: readonly string[],
 ): Promise<void> {
   for (const ref of waitsOn) {
-    if (!OWNED_REF.test(ref) || ref.toLowerCase() === issue.toLowerCase()) continue
+    if (!REF.test(ref) || !isOwnRef(ref) || ref.toLowerCase() === issue.toLowerCase()) continue
     try {
       const blocker = await deps.github.linkBlockedBy(issue, ref)
       await saveIssueLink(deps.sql, issue, ref, blocker, deps.now())

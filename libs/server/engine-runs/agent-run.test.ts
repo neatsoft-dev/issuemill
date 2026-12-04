@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { type AgentRunDeps, main, USAGE } from "./agent-run.ts"

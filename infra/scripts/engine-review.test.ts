@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS, reviewEnv } from "./engine-review.ts"
@@ -37,7 +38,7 @@ Deno.test(`the review timer runs at 07:00 and catches up a missed day`, async ()
 
 Deno.test(`the push a review run is told to use is a task this repository defines`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as { tasks: Record<string, unknown> }
-  const task = pushCommand(`/home/owner`).match(/ (engine:[\w-]+) push$/)?.[1]
+  const task = pushCommand().match(/ (engine:[\w-]+) push$/)?.[1]
   expect(task).toBe(`engine:agent-run`)
   expect(task! in config.tasks).toBe(true)
 })

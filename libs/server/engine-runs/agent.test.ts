@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Provider, RunMode } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"

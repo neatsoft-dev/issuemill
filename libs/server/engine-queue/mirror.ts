@@ -12,6 +12,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import { stringList } from "@server/engine-overview/json.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import {
@@ -512,7 +513,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     focus,
     // Compared here, not in SQL: the old engine compares the text byte by byte, a collation may not.
     focusToday: focusDates.filter((row) => row.until > now.toISOString())
-      .map((row) => `spy4x/${row.name}`),
+      .map((row) => ownerRepo(row.name)),
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     orders,
     planInputs,

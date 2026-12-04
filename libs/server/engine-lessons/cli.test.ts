@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { lessonAction, main } from "./cli.ts"
@@ -69,8 +70,8 @@ Deno.test(`a lesson with no detail is refused, as is --close with no reason`, ()
 })
 
 Deno.test(`--close takes the lesson id and the words as its reason`, () => {
-  expect(action(`--close abc Filed spy4x/ringmaster#9`)).toEqual({
-    close: { id: `abc`, reason: `Filed spy4x/ringmaster#9` },
+  expect(action(`--close abc Filed acme/ringmaster#9`)).toEqual({
+    close: { id: `abc`, reason: `Filed acme/ringmaster#9` },
   })
   expect(action(`--kind k --close abc fixed`)).toEqual({ close: { id: `abc`, reason: `fixed` } })
 })

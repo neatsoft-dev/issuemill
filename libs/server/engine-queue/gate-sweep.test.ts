@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
 import { ghCli } from "./github.ts"
@@ -7,18 +8,18 @@ import { TEXT_MAX } from "./refs.ts"
 
 const HEAD = `a`.repeat(40)
 const OLD = `b`.repeat(40)
-const PR = `spy4x/rostok#5`
+const PR = `acme/rostok#5`
 const AGENT = `<!-- agent -->`
 
-const owner = (body: string) => ({ author: { login: `spy4x` }, body })
+const owner = (body: string) => ({ author: { login: `acme` }, body })
 const passed = (head = HEAD) => owner(`${AGENT}\nGate passed.\n<!-- gate-passed ${head} -->`)
 
-/** The gate view of `pr` in `spy4x/rostok`: by the owner, its head {@link HEAD}, gate passed. */
+/** The gate view of `pr` in `acme/rostok`: by the owner, its head {@link HEAD}, gate passed. */
 function view(over: Record<string, unknown> = {}) {
   return {
     title: `feat: thing`,
-    url: `https://github.com/spy4x/rostok/pull/5`,
-    author: { login: `spy4x` },
+    url: `https://github.com/acme/rostok/pull/5`,
+    author: { login: `acme` },
     headRefOid: HEAD,
     comments: [passed()],
     closingIssuesReferences: [],
@@ -69,9 +70,10 @@ Deno.test(`a newer agent comment saying the gate failed leaves the PR`, async ()
   expect(result).toEqual({ found: [], lines: [] })
 })
 
-Deno.test(`a marker another account or a deleted account wrote leaves the PR`, async () => {
+Deno.test(`a marker another account, the owner's bot or a deleted account wrote leaves the PR`, async () => {
   const stranger = { ...passed(), author: { login: `stranger` } }
-  for (const comments of [[stranger], [{ author: null, body: passed().body }]]) {
+  const bot = { ...passed(), author: { login: `acme-bot` } }
+  for (const comments of [[stranger], [bot], [{ author: null, body: passed().body }]]) {
     expect(await find(github({ [PR]: view({ comments }) }))).toEqual({ found: [], lines: [] })
   }
 })
@@ -97,7 +99,7 @@ Deno.test(`a PR outside the owner's repositories is never read`, async () => {
   expect((await find(fake)).found.map((found) => found.pr)).toEqual([PR])
   // The PR outside the owner's repositories is never read.
   expect(fake.calls.filter((argv) => argv[2] === `view`).map((argv) => argv[5])).toEqual([
-    `spy4x/rostok`,
+    `acme/rostok`,
   ])
 })
 
@@ -108,32 +110,32 @@ async function itemClosing(closing: unknown[]) {
 }
 
 Deno.test(`the item is the PR's one closing issue; two make the PR its own item`, async () => {
-  expect(await itemClosing([closes(`spy4x`, `rostok`, 3)])).toEqual([`spy4x/rostok#3`])
-  expect(await itemClosing([closes(`spy4x`, `rostok`, 3), closes(`spy4x`, `rostok`, 4)]))
+  expect(await itemClosing([closes(`acme`, `rostok`, 3)])).toEqual([`acme/rostok#3`])
+  expect(await itemClosing([closes(`acme`, `rostok`, 3), closes(`acme`, `rostok`, 4)]))
     .toEqual([PR])
 })
 
 Deno.test(`a closing issue in another repository is never the item`, async () => {
   const cases: [unknown[], string][] = [
-    [[closes(`spy4x`, `seed`, 3)], PR],
-    [[closes(`spy4x`, `rostok`, 3), closes(`spy4x`, `seed`, 4)], `spy4x/rostok#3`],
+    [[closes(`acme`, `seed`, 3)], PR],
+    [[closes(`acme`, `rostok`, 3), closes(`acme`, `seed`, 4)], `acme/rostok#3`],
   ]
   for (const [closing, item] of cases) expect(await itemClosing(closing)).toEqual([item])
 })
 
 Deno.test(`one PR that cannot be read is a line, and the other PRs are still decided`, async () => {
-  const fake = github({ [`spy4x/seed#9`]: view() }, [`spy4x/rostok#4`, `spy4x/seed#9`])
+  const fake = github({ [`acme/seed#9`]: view() }, [`acme/rostok#4`, `acme/seed#9`])
   const result = await find(fake)
-  expect(result.found.map((found) => found.pr)).toEqual([`spy4x/seed#9`])
+  expect(result.found.map((found) => found.pr)).toEqual([`acme/seed#9`])
   expect(result.lines).toEqual([
-    `gate-sweep could not read spy4x/rostok#4: gh pr view failed: Could not resolve to a PR`,
+    `gate-sweep could not read acme/rostok#4: gh pr view failed: Could not resolve to a PR`,
   ])
 })
 
 Deno.test(`a PR view of the wrong shape is a line, never a found PR`, async () => {
   const result = await find(github({ [PR]: view({ headRefOid: 5 }) }))
   expect(result.found).toEqual([])
-  expect(result.lines[0]).toMatch(/^gate-sweep could not read spy4x\/rostok#5: .*unexpected shape/)
+  expect(result.lines[0]).toMatch(/^gate-sweep could not read acme\/rostok#5: .*unexpected shape/)
 })
 
 Deno.test(`a failed search is a line and reads no PR`, async () => {

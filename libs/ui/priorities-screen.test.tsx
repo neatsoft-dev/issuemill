@@ -22,8 +22,8 @@ import {
 } from "./priorities-screen.tsx"
 
 const SAVED: Priorities = {
-  order: [`ringmaster-next`, `seed`, `pursekin`],
-  weights: { "ringmaster-next": 1, seed: 1, pursekin: 1 },
+  order: [`ringmaster-next`, `seed`, `shop`],
+  weights: { "ringmaster-next": 1, seed: 1, shop: 1 },
   focus: [`ringmaster-next`],
   mode: `share`,
   waitHours: 6,
@@ -132,7 +132,7 @@ async function click(element: HTMLElement | null) {
 describe(`PrioritiesScreen`, () => {
   it(`opened with nothing changed shows the saved order, no footer and no "was" marks`, async () => {
     await show()
-    expect(names()).toEqual([`ringmaster-next`, `seed`, `pursekin`])
+    expect(names()).toEqual([`ringmaster-next`, `seed`, `shop`])
     expect(footer()).toBe(false)
     expect(was()).toEqual([])
     expect($(`[data-e2e="page-title"]`)?.textContent).toBe(`Priorities`)
@@ -140,26 +140,26 @@ describe(`PrioritiesScreen`, () => {
 
   it(`moves row 3 up by its button, marks it "was 3", counts one change and keeps focus on Move up`, async () => {
     await show()
-    const up = byId(moveId(`pursekin`, true))
+    const up = byId(moveId(`shop`, true))
     up?.focus()
     await click(up)
-    expect(names()).toEqual([`ringmaster-next`, `pursekin`, `seed`])
+    expect(names()).toEqual([`ringmaster-next`, `shop`, `seed`])
     expect(was()).toEqual([`was 3`, `was 2`])
     expect(unsaved()).toBe(`1 unsaved change`)
-    expect(document.activeElement?.id).toBe(moveId(`pursekin`, true))
+    expect(document.activeElement?.id).toBe(moveId(`shop`, true))
   })
 
   it(`moves row 2 up to first, where Move up is gone and focus moves to its Move down`, async () => {
     await show()
     await click(byId(moveId(`seed`, true)))
-    expect(names()).toEqual([`seed`, `ringmaster-next`, `pursekin`])
+    expect(names()).toEqual([`seed`, `ringmaster-next`, `shop`])
     expect(hasId(moveId(`seed`, true))).toBe(false)
     expect(document.activeElement?.id).toBe(moveId(`seed`, false))
   })
 
   it(`gives the last row no Move down and the first no Move up, each an empty slot instead`, async () => {
     await show()
-    expect(hasId(moveId(`pursekin`, false))).toBe(false)
+    expect(hasId(moveId(`shop`, false))).toBe(false)
     expect(hasId(moveId(`ringmaster-next`, true))).toBe(false)
     expect(all(`[data-e2e="priorities-row"] span.size-11[aria-hidden="true"]`)).toHaveLength(2)
   })
@@ -213,8 +213,8 @@ describe(`PrioritiesScreen`, () => {
 
   it(`joins a moved row's "was" and its changed weight on one line`, async () => {
     await show()
-    await click(byId(moveId(`pursekin`, true)))
-    await press(byId(weightId(`pursekin`)), `0`)
+    await click(byId(moveId(`shop`, true)))
+    await press(byId(weightId(`shop`)), `0`)
     expect(was()).toContain(`was 3 · weight was 1`)
   })
 
@@ -255,18 +255,18 @@ describe(`PrioritiesScreen`, () => {
     ])
     const at = (element: HTMLElement | null) => element ? stops.indexOf(element) : -1
     const strict = at($(`[role="radio"][aria-checked="true"]`))
-    expect(strict > at(byId(focusId(`pursekin`)))).toBe(true)
+    expect(strict > at(byId(focusId(`shop`)))).toBe(true)
     expect(at(byId(WAIT_ID)) > strict).toBe(true)
     expect(at($(`[data-e2e="priorities-discard"]`)) > at(byId(WAIT_ID))).toBe(true)
   })
 
   it(`counts two changes in the plural, and Discard puts the saved priorities back`, async () => {
     await show()
-    await click(byId(moveId(`pursekin`, true)))
+    await click(byId(moveId(`shop`, true)))
     await click(byId(focusId(`seed`)))
     expect(unsaved()).toBe(`2 unsaved changes`)
     await click($(`[data-e2e="priorities-discard"]`))
-    expect(names()).toEqual([`ringmaster-next`, `seed`, `pursekin`])
+    expect(names()).toEqual([`ringmaster-next`, `seed`, `shop`])
     expect(footer()).toBe(false)
   })
 
@@ -347,9 +347,9 @@ describe(`PrioritiesScreen`, () => {
 
   it(`shows a new read in place of the old one`, async () => {
     await show()
-    const later = { ...SAVED, order: [`pursekin`, `seed`, `ringmaster-next`] }
+    const later = { ...SAVED, order: [`shop`, `seed`, `ringmaster-next`] }
     await act(() => render(<Harness key="later" saved={later} />, root!))
-    expect(names()).toEqual([`pursekin`, `seed`, `ringmaster-next`])
+    expect(names()).toEqual([`shop`, `seed`, `ringmaster-next`])
     expect(footer()).toBe(false)
   })
 })

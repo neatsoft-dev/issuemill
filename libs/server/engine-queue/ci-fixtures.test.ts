@@ -4,6 +4,7 @@
  * and default branches of public repositories on GitHub Actions, CircleCI and Woodpecker, as
  * `gh pr view` and the main read return them. Each file names its source and recording time.
  */
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type Exec, ghCli, type MergeView } from "./github.ts"
 import { readMain } from "./live-red-main.ts"
@@ -34,7 +35,7 @@ interface RecordedHead {
   statusCheckRollup: unknown[]
 }
 
-const PR = `spy4x/rostok#5`
+const PR = `acme/rostok#5`
 const GREEN_MAIN = [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }]
 
 /** What merge on green decides on `head` under `checks`, every other row letting it through. */
@@ -42,7 +43,7 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
   const pr: MergeCandidate = {
     pr: PR,
     head: head.headRefOid,
-    item: `spy4x/rostok#1`,
+    item: `acme/rostok#1`,
     title: `feat: thing`,
     fixesRedMain: false,
     redFix: null,
@@ -53,7 +54,7 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
   }
   const view = {
     title: `feat: thing`,
-    author: { login: `spy4x` },
+    author: { login: `acme` },
     state: `OPEN`,
     headRefOid: head.headRefOid,
     isDraft: false,
@@ -63,7 +64,7 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
     isCrossRepository: false,
     closingIssuesReferences: [],
     comments: [{
-      author: { login: `spy4x` },
+      author: { login: `acme` },
       body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${head.headRefOid} -->`,
     }],
     statusCheckRollup: head.statusCheckRollup,

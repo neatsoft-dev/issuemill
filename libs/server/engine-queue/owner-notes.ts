@@ -11,7 +11,7 @@ import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { type CommentStore, sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
 import type { GitHub } from "./github.ts"
-import { OWNER } from "./plan.ts"
+import { install } from "@server/engine-settings/install.ts"
 
 /** The labels a filed note's issue gets, so the plan offers it from the backlog. */
 export const NOTE_LABELS: readonly string[] = [`p2-high`, `enhancement`]
@@ -22,7 +22,7 @@ const NOTE_TITLE_CHARS = 80
 /** A live answer with a note, to an ask with no issue, not filed yet. */
 export interface PendingNote {
   id: string
-  /** The ask's project; its issue goes to `spy4x/<project>`. */
+  /** The ask's project; its issue goes to `<owner>/<project>`. */
   project: string
   option: string | null
   note: string
@@ -61,7 +61,7 @@ export function noteBody(note: PendingNote): string {
 }
 
 /**
- * Files each of `store`'s pending notes as an issue in `spy4x/<project>`, labelled
+ * Files each of `store`'s pending notes as an issue in `<owner>/<project>`, labelled
  * {@link NOTE_LABELS}, one locked transaction each, and answers one line per note. Never throws.
  * An issue of the owner's whose body holds the note's marker is taken instead of a second one.
  * A note the secret scan refuses, or one GitHub fails on, stays unmarked and is tried again on the
@@ -80,7 +80,7 @@ export async function fileNotes(
     return [`could not read the owner's notes: ${why(error)}`]
   }
   for (const note of pending) {
-    const repo = `${OWNER}/${note.project}`
+    const repo = `${install().owner}/${note.project}`
     let done: string | null = null
     try {
       await store.locked(note.id, async () => {

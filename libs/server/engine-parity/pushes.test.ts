@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
@@ -131,8 +132,8 @@ Deno.test(`an old push from a rule the new engine lacks is unexplained and names
     `Background lead paused`,
     `ringmaster: nothing the lead can start`,
     `Background lead: nothing to start`,
-    `Milestone done: Pursekin 6: Launch`,
-    `antonshubin.com: milestone "Pursekin 6: Launch" stuck on spy4x/seed#1`,
+    `Milestone done: Shop 6: Launch`,
+    `antonshubin.com: milestone "Shop 6: Launch" stuck on spy4x/seed#1`,
     `Background lead: gh failed in plan`,
   ]
   const input = inputs({
@@ -219,11 +220,11 @@ Deno.test(`an alert of the new engine with no old red-main push is unexplained`,
 Deno.test(`an alert for another repository does not match the old red-main push`, () => {
   const input = inputs({
     old: [DIGEST, old(`05:00`, `urgent`, `Red main: spy4x/seed`)],
-    alerts: [{ at: at(`05:07`), repo: `spy4x/pursekin` }],
+    alerts: [{ at: at(`05:07`), repo: `acme/shop` }],
   })
   expect(differences(input).map(([only, title]) => [only, title])).toEqual([
     [`old`, `Red main: spy4x/seed`],
-    [`new`, `Red main: spy4x/pursekin`],
+    [`new`, `Red main: acme/shop`],
   ])
 })
 

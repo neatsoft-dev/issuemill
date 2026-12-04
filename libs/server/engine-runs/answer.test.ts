@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { OPTIONS_MAX } from "@domain/engine"
 import { RESULT_JSON_SCHEMA, toOutcome } from "./answer.ts"

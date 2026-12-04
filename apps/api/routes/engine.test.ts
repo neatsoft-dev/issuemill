@@ -83,9 +83,9 @@ const listRow = (i: number): RunListRow => ({
   id: `01a1cc62-8ac8-75b4-ba95-${String(i).padStart(12, `0`)}`,
   name: `lead`,
   mode: 3,
-  issue: `spy4x/pursekin#${1000 + i}`,
+  issue: `acme/shop#${1000 + i}`,
   title: `Export the monthly report as PDF and send it to the accountant each month`,
-  project: `pursekin`,
+  project: `shop`,
   status: `done`,
   startedAt: NOW.toISOString(),
   endedAt: NOW.toISOString(),
@@ -382,8 +382,8 @@ describe(`engine routes`, () => {
       runs: [listRow(1)],
       next: null,
       total: 1,
-      counts: { status: { done: 1 }, project: { pursekin: 1 }, kind: { lead: 1 } },
-      choices: { status: [`done`, `failed`], project: [`pursekin`], kind: [`lead`] },
+      counts: { status: { done: 1 }, project: { shop: 1 }, kind: { lead: 1 } },
+      choices: { status: [`done`, `failed`], project: [`shop`], kind: [`lead`] },
     })
     expect(calls).toHaveLength(1)
     expect(limited).toHaveLength(1)
@@ -587,13 +587,13 @@ describe(`add project check`, () => {
   it(`answers each name's state to the check as you type`, async () => {
     const { app, checks } = buildApp(operator)
     for (
-      const [name, state] of [[`pursekin`, `free`], [`seed`, `exists`], [`ghost`, `no_checkout`]]
+      const [name, state] of [[`shop`, `free`], [`seed`, `exists`], [`ghost`, `no_checkout`]]
     ) {
       const response = await checkName(app, name)
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({ name, state })
     }
-    expect(checks).toEqual([`pursekin`, `seed`, `ghost`])
+    expect(checks).toEqual([`shop`, `seed`, `ghost`])
   })
 
   it(`answers 400 PROJECT_NAME_INVALID to the check of a bad name and reads nothing`, async () => {
@@ -609,7 +609,7 @@ describe(`add project check`, () => {
 
   it(`answers 404 to a viewer's check and reads nothing`, async () => {
     const { app, checks } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
-    expect((await checkName(app, `pursekin`)).status).toBe(404)
+    expect((await checkName(app, `shop`)).status).toBe(404)
     expect(checks).toEqual([])
   })
 })
@@ -707,7 +707,7 @@ describe(`engine reads`, () => {
   it(`serves no write: the old write paths are operations now and answer 404`, async () => {
     const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
     const writes = [
-      [`POST`, `/engine/projects`, { name: `pursekin` }],
+      [`POST`, `/engine/projects`, { name: `shop` }],
       [`PUT`, `/engine/projects/seed/lead-limit`, { value: 5, expected: 2 }],
       [`PUT`, `/engine/budget`, { value: 150, expected: 300 }],
     ] as const
@@ -732,7 +732,7 @@ describe(`engine reads`, () => {
       expect((await getDigests(app)).status).toBe(200)
       expect((await getDigest(app, DIGEST_ID)).status).toBe(200)
       expect((await getProject(app, `seed`)).status).toBe(200)
-      expect((await checkName(app, `pursekin`)).status).toBe(200)
+      expect((await checkName(app, `shop`)).status).toBe(200)
       expect(
         (await app.request(`${API_URL}/engine/projects`, { headers: sameOriginHeaders })).status,
       ).toBe(200)

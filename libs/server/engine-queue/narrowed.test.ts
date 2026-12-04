@@ -1,17 +1,18 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { closeNarrowed, closingComment } from "./narrowed.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
-const REPO = `spy4x/pursekin`
-const ISSUE = `spy4x/pursekin#5`
-const PR = `spy4x/pursekin#40`
-const LIBRARY_PR = `spy4x/ts-libs#12`
+const REPO = `acme/shop`
+const ISSUE = `acme/shop#5`
+const PR = `acme/shop#40`
+const LIBRARY_PR = `acme/ts-libs#12`
 
 /** The later step of {@link ISSUE}, by `login`, with `body`. */
-const step = (body = `Step of #5\n\nThe rest of the work.`, login = `spy4x`) => ({
+const step = (body = `Step of #5\n\nThe rest of the work.`, login = `acme`) => ({
   number: 6,
   body,
   author: { login },
@@ -45,14 +46,14 @@ Deno.test(`the narrowed issue a merged PR was built for is closed once, naming t
     `--comment`,
     closingComment(PR),
   ]])
-  expect(closingComment(PR)).toContain(`https://github.com/spy4x/pursekin/pull/40`)
+  expect(closingComment(PR)).toContain(`https://github.com/acme/shop/pull/40`)
   expect(await closeNarrowed(github, PR, ISSUE, `Narrows #5 to its first step.`)).toEqual([])
   expect(closes(fake)).toHaveLength(1)
 })
 
 Deno.test(`a library PR built for an app's narrowed issue never closes it`, async () => {
   const fake = narrowedFake()
-  const body = `For spy4x/pursekin#5: the helper it needs.`
+  const body = `For acme/shop#5: the helper it needs.`
   expect(await closeNarrowed(ghCli(fake.exec), LIBRARY_PR, ISSUE, body)).toEqual([])
   expect(fake.calls).toEqual([])
 })
@@ -63,7 +64,7 @@ for (
     `Refs #5`,
     `Partly does #5`,
     `This does not close #5`,
-    `Won't close spy4x/pursekin#5 yet`,
+    `Won't close acme/shop#5 yet`,
   ]
 ) {
   Deno.test(`a PR line "${line}" keeps the narrowed issue open`, async () => {
@@ -104,14 +105,14 @@ Deno.test(`a closed issue is not searched for or closed again`, async () => {
 Deno.test(`a failed search keeps the issue open with a line`, async () => {
   const fake = narrowedFake((fake) => fake.stepHits.delete(REPO))
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
-  expect(line).toMatch(/^spy4x\/pursekin#5 stays open: gh issue list failed/)
+  expect(line).toMatch(/^acme\/shop#5 stays open: gh issue list failed/)
   expect(closes(fake).length).toBe(0)
 })
 
 Deno.test(`a refused close is a line`, async () => {
   const fake = narrowedFake((fake) => fake.refused.add(`close ${ISSUE}`))
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
-  expect(line).toMatch(/^spy4x\/pursekin#5 stays open: gh issue close failed/)
+  expect(line).toMatch(/^acme\/shop#5 stays open: gh issue close failed/)
 })
 
 Deno.test(`a PR with no body reads nothing`, async () => {
@@ -129,7 +130,7 @@ for (
 ) {
   Deno.test(`a merged PR mentioning another narrowed issue leaves it open: ${JSON.stringify(body)}`, async () => {
     const fake = narrowedFake()
-    expect(await closeNarrowed(ghCli(fake.exec), PR, `spy4x/pursekin#7`, body)).toEqual([])
+    expect(await closeNarrowed(ghCli(fake.exec), PR, `acme/shop#7`, body)).toEqual([])
     expect(closes(fake)).toEqual([])
   })
 }

@@ -20,11 +20,11 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 ## Guides
 
 - [Deploy to a server](deploy.md): from a fresh server to a healthy deployment with HTTPS.
-- [Issuemill on the homelab](homelab.md): where this instance runs, how a person reaches it, and
+- [Issuemill on the host](homelab.md): where this instance runs, how a person reaches it, and
   deploying it again.
-- [Fill the engine's data on the homelab](homelab-engine-data.md): install and check the engine
+- [Fill the engine's data on the host](homelab-engine-data.md): install and check the engine
   mirror and transcript import timers.
-- [Run the engine's jobs on the homelab](homelab-engine-jobs.md): install and check the
+- [Run the engine's jobs on the host](homelab-engine-jobs.md): install and check the
   dispatcher, the daily report, the daily retro, the daily product review, the weekly numbers issue,
   the chat starter and the engine update.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
@@ -187,7 +187,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   [the first ten posts](design/website/posts.md).
 - The product's name and domain, `design/website/name-and-domain.md` (not in the public copy): why Issuemill cannot be
   kept, the new name, its domain and what a trademark costs in the US and Singapore.
-- [Financy extraction inventory](financy-extraction-inventory.md)
+- [Extraction inventory of a private app](financy-extraction-inventory.md)
 - [Screenshots](screenshots/): `record.ts` re-records the README's pictures, and `admin-video.ts`
   (`deno task video:admin`) the website's admin panel video, under [its music](screenshots/MUSIC.md).
 - [The website's pictures](../apps/mpa/screenshots/README.md): the panel's screenshots on the home

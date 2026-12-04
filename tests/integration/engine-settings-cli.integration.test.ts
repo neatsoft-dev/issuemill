@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserRole } from "@domain/identity"
@@ -152,7 +153,7 @@ Deno.test(`engine:settings group move-account moves the account with its project
       VALUES ('neatsoft', ${personal}, ${owner}), ('personal', ${personal}, ${owner})`
     await sql`
       INSERT INTO project_accounts (project, account, group_id, updated_by) VALUES
-        ('pursekin', 'neatsoft', ${personal}, ${owner}),
+        ('shop', 'neatsoft', ${personal}, ${owner}),
         ('ringmaster', 'neatsoft', ${personal}, ${owner}),
         ('seed', 'personal', ${personal}, ${owner})`
 
@@ -165,14 +166,14 @@ Deno.test(`engine:settings group move-account moves the account with its project
         account: `neatsoft`,
         group: neatsoft,
         previous: personal,
-        projects: [`pursekin`, `ringmaster`],
+        projects: [`ringmaster`, `shop`],
       },
     })
     expect(await sql`SELECT project, account, group_id FROM project_accounts ORDER BY project`)
       .toEqual([
-        { project: `pursekin`, account: `neatsoft`, group_id: neatsoft },
         { project: `ringmaster`, account: `neatsoft`, group_id: neatsoft },
         { project: `seed`, account: `personal`, group_id: personal },
+        { project: `shop`, account: `neatsoft`, group_id: neatsoft },
       ])
     // No project is on an account of another group.
     expect(
@@ -194,7 +195,7 @@ Deno.test(`engine:settings group move-account moves the account with its project
       await run(sql, ``),
     )
     expect(read.groups.map(({ name, accounts, projects }) => [name, accounts, projects])).toEqual([
-      [`NeatSoft`, [`neatsoft`], [`pursekin`, `ringmaster`]],
+      [`NeatSoft`, [`neatsoft`], [`ringmaster`, `shop`]],
       [`Personal`, [`personal`], [`seed`]],
     ])
 
