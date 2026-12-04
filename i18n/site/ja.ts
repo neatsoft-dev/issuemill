@@ -171,7 +171,7 @@ export default {
   "PostFigure.WeeklyPace.ahead": { "other": "均等なペースより {points} ポイント先行しています。" },
   "PostFigure.WeeklyPace.behind": { "other": "均等なペースより {points} ポイント遅れています。" },
   "PostFigure.WeeklyPace.caption":
-    "2026年11月30日から私のエンジンが作業の順番を決めているルールです。私のキューの説明であり、あなたのプランの上限ではありません。",
+    "2026年11月30日から私のエンジンが作業の順番を決めているルールです。私のキューの説明であり、ご利用のプランの上限ではありません。",
   "PostFigure.WeeklyPace.daysLeft": "リセットまでの残り日数",
   "PostFigure.WeeklyPace.daysLine": "リセットまでの残り日数：{days} 日。",
   "PostFigure.WeeklyPace.lead":
