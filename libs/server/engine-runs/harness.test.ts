@@ -5,7 +5,7 @@ import { fromFileUrl } from "@std/path"
 import type { FileSystemPort } from "@spy4x/platform/server"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { RunMode } from "@domain/engine"
-import { claudeArgs, hookSettings } from "./claude-args.ts"
+import { claudeArgs, HEADLESS_RULE, hookSettings } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import {
   fillInstall,
@@ -81,7 +81,7 @@ Deno.test(`a relative path or any other ENGINE_HARNESS value stops the engine`, 
   }
 })
 
-Deno.test(`the machine's own setup starts claude with exactly the arguments it had before`, () => {
+Deno.test(`the machine's own setup starts claude with no harness arguments, only the headless rule`, () => {
   expect(claudeArgs(LEAD, FLAG, MESSAGES, null)).toEqual([
     `claude`,
     `-p`,
@@ -106,13 +106,16 @@ Deno.test(`the machine's own setup starts claude with exactly the arguments it h
     JSON.stringify(hookSettings(FLAG, MESSAGES)),
     `--permission-mode`,
     `bypassPermissions`,
+    `--append-system-prompt`,
+    HEADLESS_RULE,
   ])
 })
 
-Deno.test(`a lead run on the shipped harness gets its agents and its rules file`, async () => {
+Deno.test(`a lead run on the shipped harness gets its agents, its rules file and the headless rule`, async () => {
   const harness = await readHarness(SHIPPED_HARNESS_DIR, runtimeFileSystem)
   const args = claudeArgs(LEAD, FLAG, MESSAGES, harness)
   expect(after(args, `--append-system-prompt-file`)).toBe(`${SHIPPED_HARNESS_DIR}/rules.md`)
+  expect(after(args, `--append-system-prompt`)).toBe(HEADLESS_RULE)
   const agents = JSON.parse(after(args, `--agents`))
   expect(Object.keys(agents).sort()).toEqual([`implementer`, `reviewer`])
   expect(agents.reviewer.description).toContain(`reviewer`)

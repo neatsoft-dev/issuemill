@@ -31,6 +31,20 @@ export const SECRET_READS = [
 /** Everything a read-only run is refused: {@link WRITE_TOOLS} and {@link SECRET_READS}. */
 export const READ_RUN_REFUSED = [...WRITE_TOOLS, ...SECRET_READS] as const
 
+/**
+ * What every run that may start agents (any mode but read) is told, harness or not: a headless
+ * run's background tasks are stopped 10 minutes after its last reply, so a subagent started in
+ * the background dies unseen. Passed with `--append-system-prompt`, beside the harness's rules file.
+ */
+export const HEADLESS_RULE = [
+  `This run is headless (\`claude -p\`) and no one is watching it.`,
+  `Call every subagent (the \`Agent\` tool) with \`run_in_background: false\` and wait for it.`,
+  `To run lanes in parallel, put their \`Agent\` calls in one message.`,
+  `Never \`SendMessage\` a finished subagent: that resumes it in the background.`,
+  `The run ends when your last reply does, and background tasks still running 10 minutes after`,
+  `it are stopped.`,
+].join(`\n`)
+
 /** `path` quoted for `sh`, so no character in it is read as shell syntax. */
 /** `path` quoted for `sh`. */
 export const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
@@ -67,6 +81,7 @@ export function hookSettings(stopFlag: string, messagesDir: string) {
  * session id, so the transcript is found by the run's id. A run that resumes another
  * (`resumeId`) continues that run's session forked under its own id, so the rule holds for it too.
  * `harness` adds the installation's agents and rules ({@link harnessArgs}); `null` adds nothing.
+ * Every run but a read run gets {@link HEADLESS_RULE}, harness or not.
  */
 export function claudeArgs(
   run: Run,
@@ -103,7 +118,7 @@ export function claudeArgs(
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
     args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
   } else {
-    args.push(`--permission-mode`, `bypassPermissions`)
+    args.push(`--permission-mode`, `bypassPermissions`, `--append-system-prompt`, HEADLESS_RULE)
   }
   args.push(...harnessArgs(run.mode, harness))
   return args

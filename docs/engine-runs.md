@@ -184,7 +184,7 @@ harness in `harness/` at the repository root:
 | --------------- | ------------------------------------------------------------------------------ |
 | `shipped`       | `harness/` of this checkout. Unset or empty means this                          |
 | `/an/abs/path`  | that folder, with the same layout                                              |
-| `machine`       | nothing: Claude Code uses the machine's own `~/.claude` alone (the owner's host) |
+| `machine`       | no harness: Claude Code uses the machine's own `~/.claude` (the owner's host)  |
 
 The supervisor reads the folder when `claude` starts and passes every `agents/*.md` as
 `--agents '<json>'` and `rules.md` as `--append-system-prompt-file`. Agents and rules passed this
@@ -192,6 +192,16 @@ way come on top of whatever the machine's `~/.claude` holds. Any other value, or
 folder without `rules.md` or `agents/`, or with a broken agent file, fails the run with an error
 event before `claude` starts. A read run (a chat question, the retro) gets no harness: it starts
 no agent and follows its brief alone. A Codex or Antigravity run gets no harness yet.
+
+Every lead, planning or write run also gets a short headless rule as `--append-system-prompt`
+(`HEADLESS_RULE` in `claude-args.ts`), whatever `ENGINE_HARNESS` says, `machine` included: run
+every subagent with `run_in_background: false` and wait for it, start parallel lanes in one
+message, never `SendMessage` a finished subagent. Claude Code stops a `claude -p` run's background
+tasks 10 minutes after its last reply, so a subagent left in the background dies unseen; a run
+started by hand with `engine:run start` has no lead brief to say so. A read run gets no such rule.
+A run that resumes another session keeps the system prompt that session recorded on its first
+request, so a session started without the rule (before this change, or as a read run) still lacks
+it: put the rule in such a run's brief.
 
 To change one piece for an installation, copy `harness/` to a folder of your own, edit it (replace
 the reviewer, add an agent, rewrite a rules section) and set `ENGINE_HARNESS` to that folder's

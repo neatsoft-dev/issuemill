@@ -5,6 +5,7 @@ import {
   claudeArgs,
   deadlineWrapText,
   handoffText,
+  HEADLESS_RULE,
   hookSettings,
   messageHookCommand,
   READ_RUN_REFUSED,
@@ -52,6 +53,20 @@ Deno.test(`a write run bypasses permissions and refuses no tool`, () => {
   expect(after(args, `--permission-mode`)).toBe(`bypassPermissions`)
   expect(args).not.toContain(`--disallowedTools`)
   expect(args).not.toContain(`dontAsk`)
+})
+
+Deno.test(`a write run without a harness is told to keep its subagents in the foreground`, () => {
+  const args = claudeArgs({ ...RUN, mode: RunMode.Write }, FLAG, MESSAGES, null)
+  expect(after(args, `--append-system-prompt`)).toBe(HEADLESS_RULE)
+  expect(HEADLESS_RULE).toContain(`run_in_background: false`)
+})
+
+Deno.test(`every run that may start agents gets the headless rule, read runs do not`, () => {
+  for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+    const args = claudeArgs({ ...RUN, mode }, FLAG, MESSAGES, null)
+    expect(after(args, `--append-system-prompt`)).toBe(HEADLESS_RULE)
+  }
+  expect(claudeArgs(RUN, FLAG, MESSAGES, null)).not.toContain(`--append-system-prompt`)
 })
 
 Deno.test(`the run's limits, model and id reach claude`, () => {
