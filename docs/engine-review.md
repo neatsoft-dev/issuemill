@@ -1,10 +1,10 @@
 # The daily product review
 
 Each morning the engine starts one read-only review run for every project whose review is on. The
-review itself belongs to the product, not to Ringmaster: a product built on Seed has Seed's
+review itself belongs to the product, not to Issuemill: a product built on Seed has Seed's
 self-improving feature, which collects the product's signals (web statistics, product numbers,
 server and infrastructure signals) into a scrubbed bundle and ships the brief a run follows to
-turn them into at most three grouped issues a day. Ringmaster only switches it on per project,
+turn them into at most three grouped issues a day. Issuemill only switches it on per project,
 runs it every day and notifies the owner through its own push.
 
 ## Switch it on for a project

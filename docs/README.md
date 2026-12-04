@@ -5,7 +5,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 
 ## Get started
 
-- [Start with Ringmaster](start-with-ringmaster.md): what a visitor can do today, while sign-ups
+- [Start with Issuemill](start-with-issuemill.md): what a visitor can do today, while sign-ups
   are closed; the website's first guide.
 - [Get started](get-started.md): run Seed on your machine in four commands.
 - [Building a product on Seed](products.md): start a product, take Seed's later changes, give
@@ -20,7 +20,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 ## Guides
 
 - [Deploy to a server](deploy.md): from a fresh server to a healthy deployment with HTTPS.
-- [Ringmaster on the homelab](homelab.md): where this instance runs, how a person reaches it, and
+- [Issuemill on the homelab](homelab.md): where this instance runs, how a person reaches it, and
   deploying it again.
 - [Fill the engine's data on the homelab](homelab-engine-data.md): install and check the engine
   mirror and transcript import timers.
@@ -177,7 +177,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Decisions](decisions/): [ADR 001](decisions/001-deno-platform-template.md),
   [ADR 002](decisions/002-realtime-transport-and-sync.md),
   [ADR 003](decisions/003-swappable-transport-and-local-data.md)
-- [Design brief](design/brief.md): who Ringmaster is for, its job, its voice and brand, and the
+- [Design brief](design/brief.md): who Issuemill is for, its job, its voice and brand, and the
   products it measures itself against.
 - [Laying out a screen](design/ui-layout.md): how the SPA's screens place preact-components'
   primitives.
@@ -185,7 +185,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   product shape and prices it sells, and what the product needs first. With it,
   [the wireframes and final text](design/website/pages.md) and
   [the first ten posts](design/website/posts.md).
-- The product's name and domain, `design/website/name-and-domain.md` (not in the public copy): why Ringmaster cannot be
+- The product's name and domain, `design/website/name-and-domain.md` (not in the public copy): why Issuemill cannot be
   kept, the new name, its domain and what a trademark costs in the US and Singapore.
 - [Financy extraction inventory](financy-extraction-inventory.md)
 - [Screenshots](screenshots/): `record.ts` re-records the README's pictures, and `admin-video.ts`

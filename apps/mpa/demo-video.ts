@@ -21,7 +21,7 @@ export const DEMO_VIDEO = {
   uploadDate: `2026-12-04T02:49:00+07:00`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it. */
   transcript: [
-    `A title card: "Ringmaster. Work done, checked and merged while you're away."`,
+    `A title card: "Issuemill. Work done, checked and merged while you're away."`,
     `Now: one run is working on an issue, "Monthly spending summary by email", and today's spend is well under the daily limit.`,
     `Priorities: the issue's project, pursekin, is first on the list and today's focus, which is why its issue went next.`,
     `The run's page: its line changes as it works, with no reload, and then it opens the change for review.`,

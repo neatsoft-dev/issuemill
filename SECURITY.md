@@ -1,6 +1,6 @@
 # Security
 
-Ringmaster starts AI agents that write code, open pull requests and merge them on your
+Issuemill starts AI agents that write code, open pull requests and merge them on your
 repositories, with your GitHub token and your Claude Code sign-in. A hole in it can reach your
 code, your tokens and your spend, so please report one privately.
 
@@ -26,7 +26,7 @@ you unless you ask otherwise.
 
 - What an agent writes into your own repository: your reviewer settings and branch protection
   decide what merges.
-- Claude Code, GitHub, your CI and the other tools Ringmaster starts: report those to their
+- Claude Code, GitHub, your CI and the other tools Issuemill starts: report those to their
   makers.
 - A setting you changed from its documented default to something less safe.
 

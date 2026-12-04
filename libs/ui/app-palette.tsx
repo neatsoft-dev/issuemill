@@ -183,7 +183,7 @@ export function paletteOptions(
 /**
  * The command palette of the signed-in shell, opened with Ctrl K (⌘K on a Mac) or `/` from every
  * page, at every width. It draws no trigger: the rail is the only chrome, and the keys and the
- * "Keyboard shortcuts" dialog say how to open it. It lists Ringmaster's pages and commands
+ * "Keyboard shortcuts" dialog say how to open it. It lists Issuemill's pages and commands
  * ({@link paletteOptions}) and filters them itself, forgiving typos and the other keyboard layout.
  */
 export function AppPalette({ onSelect, ...props }: AppPaletteProps): JSX.Element {

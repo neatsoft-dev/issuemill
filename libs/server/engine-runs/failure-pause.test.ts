@@ -36,7 +36,7 @@ Deno.test(`the failure pause's push is urgent and names the reason, both runs an
     { id: FIRST, issue: null, status: RunStatus.Timeout },
   ])
   expect(push.kind).toBe(PushKind.Urgent)
-  expect(push.title).toBe(`Ringmaster paused`)
+  expect(push.title).toBe(`Issuemill paused`)
   expect(push.body.split(`\n`)).toEqual([
     reason,
     `Run ${LAST} on spy4x/seed#2: budget`,

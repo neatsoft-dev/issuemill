@@ -27,7 +27,7 @@ async function signUp(request: APIRequestContext, email: string) {
 }
 
 /**
- * Opens the inbox by its address: Ringmaster's rail has no bell. Seed's group notifications stay,
+ * Opens the inbox by its address: Issuemill's rail has no bell. Seed's group notifications stay,
  * on their page.
  */
 const openInbox = (page: Page) =>

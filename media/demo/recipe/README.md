@@ -1,4 +1,4 @@
-# Ringmaster's demo video
+# Issuemill's demo video
 
 The recipe of `media/demo/`: the clip the website's home page plays (`apps/mpa/demo-video.ts`,
 `DemoSlot` in `apps/mpa/routes/index.tsx`). It shows one issue going from the queue to a merged

@@ -34,7 +34,7 @@ describe("the Open Graph cards of the website's pages", () => {
   it("describes each card in its alt text by the product, its headline and its line", () => {
     for (const [key, { headline, line }] of Object.entries(OG_IMAGES)) {
       expect(ogImageAlt(key as keyof typeof OG_IMAGES)).toBe(
-        `Ringmaster card: ${headline}. ${line}.`,
+        `Issuemill card: ${headline}. ${line}.`,
       )
     }
   })

@@ -1,6 +1,6 @@
 # Mirror the old engine's data
 
-The engine mirror gives this instance a current copy of the old Ringmaster's state, so its screens
+The engine mirror gives this instance a current copy of the old Issuemill's state, so its screens
 and the shadow engine work on real data. It copies one way, from the old engine's SQLite file into
 Postgres, and never writes to that file.
 

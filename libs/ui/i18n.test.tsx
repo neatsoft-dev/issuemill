@@ -209,7 +209,7 @@ function readable(): string[] {
  * and formats.
  */
 const DATA = [
-  `Ringmaster`,
+  `Issuemill`,
   `Ctrl`,
   `Ada Lovelace`,
   `AL`,

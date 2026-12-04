@@ -40,7 +40,7 @@ const BOOT_TYPES = new Set([`document`, `script`])
 const MAX_LOGGED = 30
 
 /**
- * Opens `path` through the app's router, without a page load, as a link would: Ringmaster's rail
+ * Opens `path` through the app's router, without a page load, as a link would: Issuemill's rail
  * no longer links to Seed's pages (groups, notes), which still work and keep their live socket.
  */
 export async function goInApp(page: Page, path: string): Promise<void> {

@@ -1,7 +1,7 @@
 # Runs the new engine's daily report at 09:00 local time, as the old engine's agent-report.timer.
 # Persistent=true runs a report missed while the machine was off as soon as it is back.
 [Unit]
-Description=Ringmaster (next): the new engine's daily report at 09:00
+Description=Issuemill (next): the new engine's daily report at 09:00
 
 [Timer]
 OnCalendar=*-*-* 09:00

@@ -164,7 +164,7 @@ export function afterSignIn(next: string | null): string {
 }
 
 /**
- * Ringmaster's pages: those of the rail; Priorities, which opens from Limits and the palette; and
+ * Issuemill's pages: those of the rail; Priorities, which opens from Limits and the palette; and
  * the daily digests, which Now's Today strip and the palette open. Now, the operator's home, is the
  * app's home.
  */
@@ -186,10 +186,10 @@ export const DIGEST_PATH = "/digests/:id"
 export const digestPath = (id: string): string => `/digests/${encodeURIComponent(id)}`
 
 /**
- * The first parts of the addresses of Seed's features that Ringmaster hides: notes, tags, groups
+ * The first parts of the addresses of Seed's features that Issuemill hides: notes, tags, groups
  * (with their billing and invitations), invitation links, the group overview, guest try and keep,
  * the newsletter and the benchmark. Their pages, API and tests stay and open by address, but no
- * rail entry, palette command or link of Ringmaster's screens leads to them.
+ * rail entry, palette command or link of Issuemill's screens leads to them.
  */
 export const HIDDEN_SECTIONS: readonly string[] = [
   `notes`,

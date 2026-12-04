@@ -9,7 +9,7 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 
 **You need:**
 
-- a shell on the owner's workstation, where the instance runs ([Ringmaster on the homelab](homelab.md));
+- a shell on the owner's workstation, where the instance runs ([Issuemill on the homelab](homelab.md));
 - the engine mirror's timer installed first, since all three read the mirror's tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
 - `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and

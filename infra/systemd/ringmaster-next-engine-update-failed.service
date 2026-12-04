@@ -6,7 +6,7 @@
 # `deno task engine:push` (docs/engine-pushes.md), which never prints the topic or the token. The
 # leading `-` keeps a handler that failed from failing this unit; the journal says why.
 [Unit]
-Description=Ringmaster (next): push that the engine update cannot run
+Description=Issuemill (next): push that the engine update cannot run
 
 [Service]
 Type=oneshot

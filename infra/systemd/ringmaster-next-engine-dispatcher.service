@@ -5,7 +5,7 @@
 # `gh`, `/usr/bin/cat`, `systemctl`, `systemd-run`, `systemd-notify` and `claude` and no other
 # program. Install and check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
 [Unit]
-Description=Ringmaster (next): the engine dispatcher
+Description=Issuemill (next): the engine dispatcher
 After=network-online.target
 # A crash loop ends: past 5 starts in 10 minutes systemd stops restarting it, the unit fails, and
 # the failed unit sends one urgent push. Restarts 30s apart reach the limit in about 2 minutes.

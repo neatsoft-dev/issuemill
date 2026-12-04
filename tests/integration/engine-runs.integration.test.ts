@@ -1626,7 +1626,7 @@ async function endedLead(
   return id
 }
 
-const pausePushes = (w: World) => w.pushed.filter(([push]) => push.title === `Ringmaster paused`)
+const pausePushes = (w: World) => w.pushed.filter(([push]) => push.title === `Issuemill paused`)
 
 const pauseAudits = (sql: postgres.Sql) =>
   sql<{ actorUserId: number | null; details: Record<string, string | null> }[]>`

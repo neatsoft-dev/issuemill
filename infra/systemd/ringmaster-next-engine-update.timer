@@ -1,7 +1,7 @@
 # Runs the engine update every 5 minutes. A pass still running when the timer fires again is not
 # started twice. Persistent=true runs a pass missed while the machine was off as soon as it is back.
 [Unit]
-Description=Ringmaster (next): deploy main to the live instance every 5 minutes
+Description=Issuemill (next): deploy main to the live instance every 5 minutes
 
 [Timer]
 OnCalendar=*:0/5

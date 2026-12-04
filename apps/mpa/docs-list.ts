@@ -1,6 +1,6 @@
 /**
  * The guides this website publishes at `/docs/<slug>`, and the address its pointer lines name.
- * Ringmaster's own list, which replaces Seed's (`.seed/skip`); `docs-site.ts` renders them.
+ * Issuemill's own list, which replaces Seed's (`.seed/skip`); `docs-site.ts` renders them.
  *
  * @module
  */
@@ -14,7 +14,7 @@ import releases from "../../docs/releases.md" with { type: "text" }
 import restore from "../../docs/restore.md" with { type: "text" }
 import securityHeaders from "../../docs/security-headers.md" with { type: "text" }
 import settings from "../../docs/settings.md" with { type: "text" }
-import startWithRingmaster from "../../docs/start-with-ringmaster.md" with { type: "text" }
+import startWithIssuemill from "../../docs/start-with-issuemill.md" with { type: "text" }
 
 /**
  * The address of the website the docs' own pointer lines name (`docs/*.md`, the README). The
@@ -25,7 +25,7 @@ export const DOCS_SITE_ORIGIN = `https://seedsaas.com`
 
 /**
  * The guides the website publishes: how to start, and the ones on running your own copy of
- * Ringmaster. Every other file under `docs/` stays in the repository only: the guides on building
+ * Issuemill. Every other file under `docs/` stays in the repository only: the guides on building
  * with Seed, the handoff, the design and product documents and the decisions. A file listed here
  * needs its import above, its line in `.dockerignore` and `infra/deploy/include.txt`, and the
  * pointer line at its top unless it is `own` (`docs-site.test.ts` and `tests/dockerignore.test.ts`
@@ -36,9 +36,9 @@ export const PUBLISHED_DOCS: readonly PublishedDocGroup[] = [
     title: `Start`,
     docs: [
       {
-        file: `docs/start-with-ringmaster.md`,
-        slug: `start-with-ringmaster`,
-        text: startWithRingmaster,
+        file: `docs/start-with-issuemill.md`,
+        slug: `start-with-issuemill`,
+        text: startWithIssuemill,
         summary: `What you can do today, while sign-ups are closed.`,
         own: true,
       },

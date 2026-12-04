@@ -42,7 +42,7 @@ export const SPA_ROUTES = {
   // An invitation is answered once signed in or signed up.
   "/invite/:token": { open: false },
   "/notifications": { open: false },
-  // Ringmaster's pages, for the operator; a person below operator goes home. Projects, Runs,
+  // Issuemill's pages, for the operator; a person below operator goes home. Projects, Runs,
   // Spend, Limits, one project's page and one run's read the old engine's mirrored data.
   "/projects": { open: false },
   // Before `/projects/:name`, which would take "new" for a project's name.

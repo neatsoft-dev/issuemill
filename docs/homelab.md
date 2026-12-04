@@ -1,6 +1,6 @@
-# Ringmaster on the homelab
+# Issuemill on the homelab
 
-Where Ringmaster runs, how a person reaches it, how to deploy it again, where its backup goes and
+Where Issuemill runs, how a person reaches it, how to deploy it again, where its backup goes and
 how the operator's account is made.
 
 **You need:** a shell on the owner's workstation, and the age key in place to deploy
@@ -26,7 +26,7 @@ owner's password manager. Seed's own env files in `infra/envs/` stay encrypted w
 
 ## How a person reaches it
 
-Nothing of Ringmaster or its proxy listens beyond loopback: not for the internet, the home network
+Nothing of Issuemill or its proxy listens beyond loopback: not for the internet, the home network
 or the VPN. The path of a request:
 
 1. Cloudflare DNS points both hosts at the cloud server, which passes them through (SNI) to

@@ -4,7 +4,7 @@
 # and no other program. Install and check it as docs/homelab-engine-jobs.md, "The chat starter",
 # says.
 [Unit]
-Description=Ringmaster (next): the chat starter
+Description=Issuemill (next): the chat starter
 After=network-online.target
 # A crash loop ends: past 5 starts in 10 minutes systemd stops restarting it and the unit fails.
 StartLimitIntervalSec=10min

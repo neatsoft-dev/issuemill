@@ -32,7 +32,7 @@ test.describe("group overview", () => {
       expect(signUp.ok(), await signUp.text()).toBe(true)
       await signIn(page, email, password)
 
-      // Ringmaster's rail hides the overview; it opens by its address.
+      // Issuemill's rail hides the overview; it opens by its address.
       await gotoApp(page, "/overview", page.getByRole("heading", { level: 1, name: "Overview" }))
       await expect(page).toHaveURL(/\/overview\/[0-9a-f-]{36}$/)
       await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible()

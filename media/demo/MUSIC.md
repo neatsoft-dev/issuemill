@@ -1,6 +1,6 @@
-# Music for the Ringmaster demo video
+# Music for the Issuemill demo video
 
-`music.opus` is the music the encoder of the Ringmaster demo video lays under the video. No other
+`music.opus` is the music the encoder of the Issuemill demo video lays under the video. No other
 video of the owner's uses this track.
 
 - Title: Drifter

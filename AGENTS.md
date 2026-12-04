@@ -1,18 +1,18 @@
-# AGENTS.md — Ringmaster
+# AGENTS.md — Issuemill
 
 The global agent instructions own Git Flow, review and cleanup; this file adds what is specific
 to this repo. Every doc is listed in [docs/README.md](docs/README.md).
 
 ## This repository
 
-Ringmaster rebuilt on Seed: a realtime panel over the owner's agent runs on this machine. Only the
+Issuemill rebuilt on Seed: a realtime panel over the owner's agent runs on this machine. Only the
 owner signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) keeps
 running until the handover.
 
-The SPA shows Ringmaster's pages only (Now, Projects, Runs, Spend, Limits, All groups, Priorities and the daily digests); Seed's notes, tags, groups,
+The SPA shows Issuemill's pages only (Now, Projects, Runs, Spend, Limits, All groups, Priorities and the daily digests); Seed's notes, tags, groups,
 invitations, guest accounts, newsletter, billing and benchmark keep their code, routes, API and
 tests, without a rail entry, palette command or link ([docs/design/ui-layout.md](docs/design/ui-layout.md)).
-The admin panel (`apps/admin`) stays as Seed ships it: no change builds a Ringmaster counterpart
+The admin panel (`apps/admin`) stays as Seed ships it: no change builds an Issuemill counterpart
 there until the owner says how it should work. Until then this overrides "The admin panel stays in
 sync" below.
 

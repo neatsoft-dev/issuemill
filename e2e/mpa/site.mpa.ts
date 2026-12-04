@@ -41,7 +41,7 @@ test("a visitor without JavaScript follows Watch how it works to the video's pos
   await expect(page).toHaveURL(/#watch$/)
   await expect(video).toBeInViewport()
   await expectBelowHeader(page, video)
-  await expect(video).toHaveAttribute("aria-label", /^Ringmaster at work, a video of \d+ seconds/)
+  await expect(video).toHaveAttribute("aria-label", /^Issuemill at work, a video of \d+ seconds/)
   await expect(video).toHaveAttribute("preload", "none")
   await expect(video.locator("source")).toHaveCount(2)
   const poster = await video.getAttribute("poster")
@@ -167,7 +167,7 @@ test("a phone visitor without JavaScript sees the Now screen under How it works,
   await expect(shots).toHaveCount(1)
   for (const shot of await shots.all()) {
     await shot.scrollIntoViewIfNeeded()
-    await expect(shot).toHaveAttribute("alt", /Ringmaster/)
+    await expect(shot).toHaveAttribute("alt", /Issuemill/)
     // Loaded, and the smallest file: a phone at scale 1 never fetches a wider one.
     await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(
       true,

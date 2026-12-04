@@ -1,6 +1,6 @@
-# Ringmaster
+# Issuemill
 
-Ringmaster rebuilt on [Seed](https://github.com/spy4x/seed): a realtime panel over the owner's
+Issuemill rebuilt on [Seed](https://github.com/spy4x/seed): a realtime panel over the owner's
 agent runs on this machine. Only the owner will sign in (closing sign-up is
 [ringmaster-prototype#64](https://github.com/spy4x/ringmaster-prototype/issues/64)). It is private, and it runs next to the old
 instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype), which keeps running until the
@@ -46,7 +46,7 @@ for working here, and [docs/products.md](docs/products.md) how Seed's later chan
 
 ## Licence
 
-Ringmaster is licensed under the [GNU AGPL-3.0](LICENSE). It is built on Seed, whose code keeps its
+Issuemill is licensed under the [GNU AGPL-3.0](LICENSE). It is built on Seed, whose code keeps its
 MIT notice in [LICENSES/MIT-seed.txt](LICENSES/MIT-seed.txt).
 
 ## Security

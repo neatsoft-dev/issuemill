@@ -4,7 +4,7 @@
 # `deno task engine:push` (docs/engine-pushes.md), which never prints the topic or the token. The
 # leading `-` keeps a push that could not go out from failing this unit; its JSON line says why.
 [Unit]
-Description=Ringmaster (next): push that the engine dispatcher stopped
+Description=Issuemill (next): push that the engine dispatcher stopped
 
 [Service]
 Type=oneshot

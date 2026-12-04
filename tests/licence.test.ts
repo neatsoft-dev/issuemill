@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 /**
- * Holds the licence files in place. Ringmaster is AGPL-3.0, and it is built on Seed, whose MIT
+ * Holds the licence files in place. Issuemill is AGPL-3.0, and it is built on Seed, whose MIT
  * notice must stay with the code taken from it. Losing either file, or editing the AGPL text, would
  * publish the code under terms nobody chose.
  */

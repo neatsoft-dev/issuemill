@@ -18,7 +18,7 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
 }
 
 /**
- * `media/demo/` at the repository root: Ringmaster's demo video, which the home page plays, and
+ * `media/demo/` at the repository root: Issuemill's demo video, which the home page plays, and
  * its poster (`demo-video.ts`). Their one copy stays there (`.dockerignore` lets in only these
  * three files).
  */

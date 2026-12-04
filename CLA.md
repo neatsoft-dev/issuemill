@@ -1,23 +1,23 @@
-# Ringmaster Individual Contributor Licence Agreement
+# Issuemill Individual Contributor Licence Agreement
 
 Version 1.0, 2026-12-02.
 
 This agreement follows the terms of the Apache Software Foundation's Individual Contributor
 License Agreement (ICLA, version 2.2, <https://www.apache.org/licenses/icla.pdf>), written for
-Ringmaster. It has not yet been read by a lawyer; until it has, the maintainer may replace it, and
+Issuemill. It has not yet been read by a lawyer; until it has, the maintainer may replace it, and
 anyone who signed is asked to sign the new version.
 
 You sign it once, by commenting the sentence the CLA check asks for on your first pull request.
-It covers every contribution you send to Ringmaster, before and after you sign.
+It covers every contribution you send to Issuemill, before and after you sign.
 
 ## 1. Definitions
 
 - **"You"** are the person who signs this agreement.
-- **"The Maintainer"** is Anton Shubin, who owns and publishes Ringmaster
+- **"The Maintainer"** is Anton Shubin, who owns and publishes Issuemill
   (<https://github.com/spy4x/ringmaster>), and any person or company to whom he transfers the
   project.
 - **"Contribution"** is any original work of authorship, including changes to existing work, that
-  You submit to the Maintainer for inclusion in Ringmaster: a pull request, a patch, a comment with
+  You submit to the Maintainer for inclusion in Issuemill: a pull request, a patch, a comment with
   code or text meant to be included, or anything else You send for that purpose. Work You mark
   in writing as "Not a Contribution" is not one.
 

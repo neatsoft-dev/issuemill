@@ -124,7 +124,7 @@ test.describe("one frame for the SPA and the admin", () => {
       await signIn(page, email, password)
       await expect(page).toHaveURL("/")
       await expect(page.locator("[data-e2e=rail-shell-column]")).toBeVisible()
-      // Ringmaster's five pages, the group picker and the account; none of Seed's hidden features,
+      // Issuemill's five pages, the group picker and the account; none of Seed's hidden features,
       // so the picker's menu lists the groups without All groups or New group.
       await expect(page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`))
         .toHaveText(["Now", "Projects", "Runs", "Spend", "Limits"])

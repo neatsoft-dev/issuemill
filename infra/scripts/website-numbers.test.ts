@@ -103,7 +103,7 @@ Deno.test(`keys spy4x/ringmaster before the rename as the prototype and ringmast
   expect(prKey(`https://github.com/spy4x/ringmaster/pull/5`, after)).toBe(
     `https://github.com/spy4x/ringmaster/pull/5`,
   )
-  expect(prKey(`https://github.com/spy4x/Ringmaster-Next/pull/5`, before)).toBe(
+  expect(prKey(`https://github.com/spy4x/RingMaster-Next/pull/5`, before)).toBe(
     `https://github.com/spy4x/ringmaster/pull/5`,
   )
 })

@@ -4,7 +4,7 @@
 # exits. Started by the timer of the same name; install and check it as
 # docs/homelab-engine-jobs.md, "The daily retro", says.
 [Unit]
-Description=Ringmaster (next): the new engine's daily retro
+Description=Issuemill (next): the new engine's daily retro
 After=network-online.target
 
 [Service]

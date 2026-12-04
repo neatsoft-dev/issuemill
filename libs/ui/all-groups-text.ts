@@ -1,6 +1,6 @@
 /**
  * The All groups page's words (spy4x/ringmaster#442), in the spec's copy. English only, as the rest
- * of Ringmaster's screens (`limits-text.ts`): the page joins the catalogs when Ringmaster is
+ * of Issuemill's screens (`limits-text.ts`): the page joins the catalogs when Issuemill is
  * translated. The hold lines and the account lines are Limits' own (`LIMITS_TEXT`).
  *
  * @module

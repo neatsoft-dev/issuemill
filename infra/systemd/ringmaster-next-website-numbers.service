@@ -4,7 +4,7 @@
 # checkout. Started by the timer of the same name; install and check it as
 # docs/homelab-engine-jobs.md, "The weekly numbers issue", says.
 [Unit]
-Description=Ringmaster (next): the weekly issue to refresh the website's numbers
+Description=Issuemill (next): the weekly issue to refresh the website's numbers
 After=network-online.target
 
 [Service]

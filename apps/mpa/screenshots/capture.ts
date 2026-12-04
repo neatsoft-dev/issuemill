@@ -1,5 +1,5 @@
 /**
- * Captures the product screenshots of the public website: Ringmaster's panel on every screen the
+ * Captures the product screenshots of the public website: Issuemill's panel on every screen the
  * pages talk about ({@link SHOT_SCREENS} in `shots.ts`), on a desktop and a phone, light and dark.
  *
  * `deno task screenshots` in `apps/mpa`; README.md beside this file says what it needs. It signs up

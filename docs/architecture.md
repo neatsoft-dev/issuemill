@@ -57,7 +57,7 @@ Every group, including the one made at sign-up, uses one authorization and sync 
 
 ## Mail subscriptions
 
-Visitors join a mailing list through `@spy4x/server/subscribers`. Ringmaster ships one list, `news`. A
+Visitors join a mailing list through `@spy4x/server/subscribers`. Issuemill ships one list, `news`. A
 product adds more in `SUBSCRIBER_LISTS` (`libs/domain/subscribers`), with no schema change.
 
 The API writes a `subscription_requests` row and an outbox job. Only the worker signs links and

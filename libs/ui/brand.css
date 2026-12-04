@@ -1,4 +1,4 @@
-/* Ringmaster's brand, the same in the product (apps/spa), the admin app (apps/admin) and the website
+/* Issuemill's brand, the same in the product (apps/spa), the admin app (apps/admin) and the website
    (apps/mpa): each app's stylesheet imports this file after the library's tokens and ink.css
    (spy4x/template#444, preact-components docs/design-language.md).
 
@@ -101,7 +101,7 @@
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* Ringmaster's one hue, teal at 200° (#156165), in every app: clear of the status hues and at
+/* Issuemill's one hue, teal at 200° (#156165), in every app: clear of the status hues and at
    least 30° from the owner's other apps (Seed 305°, Pursekin 262°). Its chroma is the most sRGB holds
    at that lightness, and a white label reads at 7:1 on it. `--color-accent` is set too, so the dark
    palette, ink included, draws its buttons, rings and selected states from the same teal.

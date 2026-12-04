@@ -10,7 +10,7 @@
 
 ## What this repository is
 
-Ringmaster, built on Seed, a SaaS starter: a public page, the product and its admin panel
+Issuemill, built on Seed, a SaaS starter: a public page, the product and its admin panel
 ([products.md](products.md)). Code any project could reuse lives in the JSR packages of
 `spy4x/ts-libs` and `spy4x/preact-components`.
 

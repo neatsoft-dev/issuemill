@@ -44,8 +44,8 @@ Deno.test(`waits_on reads as a list of strings, anything else as none`, () => {
 
 Deno.test(`a blocker known to be closed is marked closed, in any letter case`, () => {
   const closed = new Set([`spy4x/ringmaster-next#204`])
-  expect(markClosed([`spy4x/Ringmaster-next#204`, `spy4x/seed#2`], closed)).toEqual([
-    `spy4x/Ringmaster-next#204${CLOSED_MARK}`,
+  expect(markClosed([`spy4x/RingMaster-next#204`, `spy4x/seed#2`], closed)).toEqual([
+    `spy4x/RingMaster-next#204${CLOSED_MARK}`,
     `spy4x/seed#2`,
   ])
 })

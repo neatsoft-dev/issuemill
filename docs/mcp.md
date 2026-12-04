@@ -2,7 +2,7 @@
 
 The API runs a read-only [MCP](https://modelcontextprotocol.io) server over the engine mirror
 ([engine-mirror.md](engine-mirror.md)), so an MCP client such as Claude Desktop can ask about
-Ringmaster's data: runs, the queue, what waits on you, and spend. It answers the same as the old
+Issuemill's data: runs, the queue, what waits on you, and spend. It answers the same as the old
 dashboard for the same rows.
 
 **You need:** an account with the operator role or above
@@ -65,7 +65,7 @@ header. It needs Node.js for `npx`.
 }
 ```
 
-3. Restart Claude Desktop, then ask "What needs me?" or "What did Ringmaster spend today?". The
+3. Restart Claude Desktop, then ask "What needs me?" or "What did Issuemill spend today?". The
    answers match the old dashboard (runs.antonshubin.com).
 
 The header goes in `env` and the argument has no space after the colon, because Claude Desktop on

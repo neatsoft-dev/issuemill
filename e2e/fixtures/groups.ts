@@ -9,7 +9,7 @@ function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** Opens the groups page through the app's router: Ringmaster's rail has no Groups entry. */
+/** Opens the groups page through the app's router: Issuemill's rail has no Groups entry. */
 export async function openGroups(page: Page): Promise<void> {
   await goInApp(page, "/groups")
   await expect(page.getByRole("heading", { level: 1, name: "Groups" })).toBeVisible()

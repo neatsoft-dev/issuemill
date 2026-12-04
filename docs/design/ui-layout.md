@@ -75,11 +75,11 @@ screens were redesigned against these rules in October 2026.
     the theme. The skip link jumps past the rail into `<main>`. The admin's rail starts with
     Dashboard and has no switcher; a neutral "Admin" badge under the operator's avatar says where
     the operator is, and its tables use the wide column.
-12. **The rail's middle holds Ringmaster's five destinations:** Now (`/`, with a count of what
+12. **The rail's middle holds Issuemill's five destinations:** Now (`/`, with a count of what
     needs the owner), Projects, Runs, Spend and Limits. The daily digests (`/digests`) have no
     entry: Now's Today strip and the palette open them. Seed's notes, tags,
     groups, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
-    and addresses, but no rail entry, palette command, hotkey or link from Ringmaster's screens.
+    and addresses, but no rail entry, palette command, hotkey or link from Issuemill's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
     Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and
     from the palette.

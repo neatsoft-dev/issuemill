@@ -41,7 +41,7 @@ test.describe("groups over the socket", () => {
 
       await signIn(page, email, password)
 
-      // Ringmaster's rail hides Groups; the page opens by its address.
+      // Issuemill's rail hides Groups; the page opens by its address.
       await gotoApp(page, "/groups", page.getByRole("heading", { level: 1, name: "Groups" }))
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 

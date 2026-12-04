@@ -285,6 +285,8 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.`, `--allow-write=tests`, `--allow-run=git`],
     paths: [`tests/no-uuid-v4.test.ts`],
   },
+  // Reads every file git tracks, for the product's old name.
+  { flags: [`--allow-read=.`, `--allow-run=git`], paths: [`tests/no-old-name.test.ts`] },
   { flags: [`--allow-read=apps,libs,e2e`], paths: [`tests/no-issue-numbers-in-comments.test.ts`] },
   {
     flags: [`--allow-read=.`, `--allow-env`, `--allow-sys`],

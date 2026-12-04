@@ -25,7 +25,7 @@ interface DocCard {
 }
 
 /** The guide the index puts first, above the groups, as the way in for a new reader. */
-export const FIRST_DOC = `start-with-ringmaster`
+export const FIRST_DOC = `start-with-issuemill`
 
 /**
  * `/docs`: the start guide first, as a band with one link, then every other published guide

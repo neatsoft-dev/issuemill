@@ -1,6 +1,6 @@
-# Ringmaster's rules for a lead run
+# Issuemill's rules for a lead run
 
-These rules come with Ringmaster. Where your brief names a skill or an agent that this machine has
+These rules come with Issuemill. Where your brief names a skill or an agent that this machine has
 installed, use the installed one. Where it is not installed, the section of the same name below
 defines it: the `git-flow` skill is `## git-flow`, the `issues` skill is `## issues`, and so on.
 The `reviewer` and `implementer` agents come with these rules. The repository's own `AGENTS.md`
@@ -66,7 +66,7 @@ sign-in, permissions, secrets, payments, webhooks, uploads, raw SQL or what a ho
   what is left.
 - `pass` → comment on the pull request once per passed head commit, starting `<!-- agent -->`,
   with `Reviewer gate passed on <full head commit>.` and the marker
-  `<!-- gate-passed <full head commit> -->` (the full 40-character hash). Ringmaster reads that
+  `<!-- gate-passed <full head commit> -->` (the full 40-character hash). Issuemill reads that
   marker to merge the pull request once its checks are green, even after your run ends. A newer
   `<!-- agent -->` comment saying the gate failed cancels it.
 
@@ -80,7 +80,7 @@ once (`gh pr checks <n> --repo <owner>/<repo>`):
 
 - green → merge it yourself when your brief tells you to
   (`gh pr merge <n> --repo <owner>/<repo> --squash --delete-branch`);
-- pending → do not wait: end your run and let Ringmaster merge it on green;
+- pending → do not wait: end your run and let Issuemill merge it on green;
 - red → fix it, or end your run and say why.
 
 Never merge with red or pending checks, never with `--admin`, never a pull request you did not

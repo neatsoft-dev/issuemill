@@ -86,7 +86,7 @@ updates the demo in the same PR:
   no guests, because every visitor who presses "Try it now" makes one). A table that must
   survive the night goes into `KEPT_TABLES`, with the reason, and references no table the wipe
   empties: `TRUNCATE ... CASCADE` would empty it too.
-- **The old blog and newsletter tables are wiped.** Ringmaster has no blog and no newsletter.
+- **The old blog and newsletter tables are wiped.** Issuemill has no blog and no newsletter.
   Their tables (`blog_*`, `subscriber*`, `subscription_requests`) stay in the schema from Seed's
   migrations, and the wipe empties them like any other table.
 - **The contact links survive the wipe** for the same reason: `contact_links` holds the
@@ -99,7 +99,7 @@ updates the demo in the same PR:
   every other image's), and the seed writes the sample catalog again
   (`libs/server/catalog/sample-catalog.ts`): three categories and six items with colours, sizes and
   a size chart, one of them sold out and one a draft, without photos, and four sources. No
-  tracking link is seeded: the first "Copy link" makes one. Ringmaster keeps the
+  tracking link is seeded: the first "Copy link" makes one. Issuemill keeps the
   catalog off; a product that turns it on and runs the demo gets the sample items.
 - **The seed** writes what a visitor should see. A new feature gets fake rows in
   `apps/worker/demo/fake-data.ts` and `seed.ts`, written through the feature's own repository, so

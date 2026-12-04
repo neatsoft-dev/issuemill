@@ -1,6 +1,6 @@
 /**
  * Now's words, from the SPA overhaul's spec (spy4x/ringmaster-prototype#58), and the rules that pick which
- * alarms and banners Now shows. English only, as the rest of Ringmaster's screens for now.
+ * alarms and banners Now shows. English only, as the rest of Issuemill's screens for now.
  *
  * @module
  */

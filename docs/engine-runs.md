@@ -160,7 +160,7 @@ this page describes Claude Code's runs.
 ## The harness
 
 A lead brief names skills (`git-flow`, `issues`, `wave`) and agents (`reviewer`, `implementer`).
-So that a lead on a machine with an empty `~/.claude` still has them, Ringmaster ships a default
+So that a lead on a machine with an empty `~/.claude` still has them, Issuemill ships a default
 harness in `harness/` at the repository root:
 
 - `agents/reviewer.md` and `agents/implementer.md`: Claude Code agent files, front matter (`name`,

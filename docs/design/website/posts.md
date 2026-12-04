@@ -1,4 +1,4 @@
-# The Ringmaster website: the first ten posts
+# The Issuemill website: the first ten posts
 
 Part of [the website requirements](report.md). Each post below is a proposal in the shape the
 `blog-post` skill asks for: the title, the reader, the exact search question, the one next step,
@@ -276,4 +276,4 @@ exists:
 - What open lessons in a brief do for repeat mistakes
 - Max subscription or API key for Claude automation
 - The month in merged pull requests (the changelog post)
-- Why Ringmaster opens under AGPL-3.0 (for the day the source opens)
+- Why Issuemill opens under AGPL-3.0 (for the day the source opens)

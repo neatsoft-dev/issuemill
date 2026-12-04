@@ -5,7 +5,7 @@
 # to the journal and its digests row. Started by the timer of the same name; install and check it as
 # docs/homelab-engine-jobs.md, "The daily report", says.
 [Unit]
-Description=Ringmaster (next): the new engine's daily report
+Description=Issuemill (next): the new engine's daily report
 After=network-online.target
 
 [Service]

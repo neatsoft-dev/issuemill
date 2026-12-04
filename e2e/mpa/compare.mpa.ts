@@ -13,7 +13,7 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
 }
 
 /** The English table's caption, which also names the region it scrolls in. */
-const CAPTION = /^Ringmaster and three other options, checked on /
+const CAPTION = /^Issuemill and three other options, checked on /
 
 // /ar/compare is the right-to-left layout of the table and the cards; the hiring page has the
 // most kinds of parts: lists, sourced facts and the hero's contact button.
@@ -70,7 +70,7 @@ test.describe("with JavaScript off", () => {
 
     await expect(page).toHaveURL(/\/compare$/)
     const table = page.getByRole("table", { name: CAPTION })
-    for (const product of ["Ringmaster", "Claude Code on its own", "A developer you hire"]) {
+    for (const product of ["Issuemill", "Claude Code on its own", "A developer you hire"]) {
       await expect(table.getByRole("columnheader", { name: product })).toBeVisible()
     }
     await expect(page.locator("[data-e2e=compare-card]")).toHaveCount(3)

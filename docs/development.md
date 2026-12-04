@@ -200,7 +200,7 @@ deno task env:encrypt
 
 Keep a copy of the key in a password manager.
 
-Ringmaster commits one env file, `infra/envs/.env.prod.age`; Seed's files are deleted and listed in
+Issuemill commits one env file, `infra/envs/.env.prod.age`; Seed's files are deleted and listed in
 `.seed/skip`. The `engine:*` tasks read `infra/envs/.env` when it exists, as on the server, where the
 deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a checkout or worktree right
 after `env:decrypt`.

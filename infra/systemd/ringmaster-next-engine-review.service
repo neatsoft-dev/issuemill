@@ -4,7 +4,7 @@
 # only starts them and exits. Started by the timer of the same name; install and check it as
 # docs/homelab-engine-jobs.md, "The daily product review", says.
 [Unit]
-Description=Ringmaster (next): the daily product review
+Description=Issuemill (next): the daily product review
 After=network-online.target
 
 [Service]

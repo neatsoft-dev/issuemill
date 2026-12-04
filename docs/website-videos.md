@@ -1,6 +1,6 @@
 # The website's videos
 
-Sign-ups are closed, so nobody can try Ringmaster: the website's videos are its demo. Every main
+Sign-ups are closed, so nobody can try Issuemill: the website's videos are its demo. Every main
 page and every blog post has one video, and each video has its own issue, listed in
 [spy4x/ringmaster#652](https://github.com/spy4x/ringmaster/issues/652). This page lists them,
 says how each is made, and when one is made again.
@@ -43,7 +43,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 | Managed, a normal week | `/services/managed` | Talking | the owner's recording | A digest | [#668](https://github.com/spy4x/ringmaster/issues/668) |
 | Team AI workflow | `/services/team-workflow` | Talking | the owner's recording | A reviewer verdict | [#669](https://github.com/spy4x/ringmaster/issues/669) |
 | Who is behind it | `/about` | Talking | the owner's recording | None | [#670](https://github.com/spy4x/ringmaster/issues/670) |
-| Ringmaster or Claude Code's own automation | `/compare/claude-code` | Talking | the owner's recording | Now, Priorities | [#671](https://github.com/spy4x/ringmaster/issues/671) |
+| Issuemill or Claude Code's own automation | `/compare/claude-code` | Talking | the owner's recording | Now, Priorities | [#671](https://github.com/spy4x/ringmaster/issues/671) |
 | Post 1: running Claude Code unattended | its post | Talking | the owner's recording | A run, Priorities | [#673](https://github.com/spy4x/ringmaster/issues/673) |
 | Post 2: code picks the next issue | its post | Talking | the owner's recording | Priorities | [#674](https://github.com/spy4x/ringmaster/issues/674) |
 | Post 3: stuck runs and the deadline | its post | Talking | the owner's recording | A run | [#676](https://github.com/spy4x/ringmaster/issues/676) |

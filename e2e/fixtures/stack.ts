@@ -46,8 +46,8 @@ async function browseApp(context: BrowserContext, email: string, headers: Record
   await gotoApp(page, "/notes", page.locator("[data-e2e=note-new]"))
   await gotoApp(page, `/notes/${noteId}`, page.locator("[data-e2e=note-title]"))
   await gotoApp(page, "/profile/account", page.locator("[data-e2e=email-current]"))
-  // Ringmaster's pages, which only an operator sees; sign-in has landed on Now already. Each waits
-  // for its first read of the engine, the part the Ringmaster specs hit first.
+  // Issuemill's pages, which only an operator sees; sign-in has landed on Now already. Each waits
+  // for its first read of the engine, the part the Issuemill specs hit first.
   await gotoApp(
     page,
     "/runs",
@@ -89,8 +89,8 @@ async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string,
     data: { email, password: WARM_PASSWORD },
   })
   if (!signUp.ok()) throw new Error(`warm-up sign-up failed: ${signUp.status()}`)
-  // An administrator, as the Ringmaster specs sign up: below operator, `/chat` and the other
-  // Ringmaster pages send the person home and warm nothing.
+  // An administrator, as the Issuemill specs sign up: below operator, `/chat` and the other
+  // Issuemill pages send the person home and warm nothing.
   const promoted = await api.post("/api/test/set-role", { data: { login: email, role: ADMIN } })
   if (!promoted.ok()) {
     throw new Error(`warm-up set-role failed: ${promoted.status()} ${await promoted.text()}`)

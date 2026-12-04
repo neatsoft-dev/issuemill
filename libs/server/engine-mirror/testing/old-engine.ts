@@ -123,7 +123,7 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
   queue: [{
     issue: `spy4x/ringmaster#62`,
     title: `Rebuild 15`,
-    source: `milestone:Ringmaster on Seed`,
+    source: `milestone:Issuemill on Seed`,
     rank: 19,
     status: `waiting`,
     reason: `blocked by spy4x/ringmaster#61`,

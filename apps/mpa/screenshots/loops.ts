@@ -1,6 +1,6 @@
 /**
  * Records the website's three feature loops (`feature-loops.ts`): short, silent, dark clips of
- * Ringmaster's panel doing one thing each, with a visible pointer moving at a person's pace.
+ * Issuemill's panel doing one thing each, with a visible pointer moving at a person's pace.
  *
  * `deno task loops` in `apps/mpa` records all three; `deno task loops needs-you` remakes one. It
  * starts a stack of its own (`infra/scripts/e2e-local.sh`), which runs this file again with

@@ -1,6 +1,6 @@
 /**
  * The Limits page's words (spy4x/ringmaster-prototype#288), in the spec's copy. English only, as the rest of
- * Ringmaster's screens (`engine-overview-text.ts`): the page joins the catalogs when Ringmaster is
+ * Issuemill's screens (`engine-overview-text.ts`): the page joins the catalogs when Issuemill is
  * translated.
  *
  * @module

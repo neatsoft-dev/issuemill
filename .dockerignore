@@ -19,7 +19,7 @@
 !docs/settings.md
 !docs/api-errors.md
 !docs/security-headers.md
-!docs/start-with-ringmaster.md
+!docs/start-with-issuemill.md
 # The video route serves the demo video the home page plays, and its poster, from their one copy
 # (apps/mpa/routes/video/[file].ts). The raw take, the music, the captions, the small poster and
 # the recipe stay out. Exact

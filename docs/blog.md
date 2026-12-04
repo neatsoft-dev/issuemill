@@ -87,7 +87,7 @@ answer 301 to the post's current address, in its own language.
 
 ## IndexNow
 
-With `INDEXNOW_KEY` set (8 to 128 letters, digits and dashes) and `MPA_DOMAIN` set, Ringmaster tells
+With `INDEXNOW_KEY` set (8 to 128 letters, digits and dashes) and `MPA_DOMAIN` set, Issuemill tells
 [IndexNow](https://www.indexnow.org/) about a post whenever it goes live, changes while live, moves
 with **Change URL** or is unpublished. Bing, Yandex and the other engines that share IndexNow, and
 the AI answer engines that read Bing's index, then hear of the change at once instead of at their
@@ -180,7 +180,7 @@ topic as its tag, the cover, and an "Originally published at" line.
 
 ## Automatic posts
 
-A channel of a kind Ringmaster can post to (Dev.to, Telegram, Mastodon, Bluesky, Hashnode and LinkedIn)
+A channel of a kind Issuemill can post to (Dev.to, Telegram, Mastodon, Bluesky, Hashnode and LinkedIn)
 has a "Post automatically" switch, on for a new channel. With it on, a post that goes live goes to
 the channel by itself: `blog.publish` gives each such channel that has the post to do an automatic
 "to do" row and queues its kind's job (`blog.post-telegram`, `blog.post-mastodon`,
@@ -379,7 +379,7 @@ published now or moved to another time, unless the operator unticks it or the ne
 
 Beside the description and the "In short" points, a post has an **Intro**, two or three sentences
 that open its newsletter issue and its Dev.to copy but do not show on its page, and a **Related
-feature**, the slug of one of Seed's feature pages (`realtime` for `/features/realtime`). Ringmaster's
+feature**, the slug of one of Seed's feature pages (`realtime` for `/features/realtime`). Issuemill's
 website has no feature pages, so a post shows no link for it.
 Both are kept in the post's earlier versions.
 

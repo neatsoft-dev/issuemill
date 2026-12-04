@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 /**
- * Records Ringmaster's demo video, one issue going from the queue to a merged change while nobody
+ * Records Issuemill's demo video, one issue going from the queue to a merged change while nobody
  * watches, and encodes it into `media/demo/` (see README.md beside this file).
  *
  * `deno task demo-video` records and encodes. `deno task demo-video --encode` only encodes the last
@@ -47,7 +47,7 @@ const FRAME = { width: 2560, height: 1600 }
 /** The pages are drawn at 960×600 CSS pixels, a third larger than 1280×800: readable when small. */
 const PAGE_VIEWPORT = { width: 960, height: 600 }
 
-const TITLE = `Ringmaster`
+const TITLE = `Issuemill`
 /** What the video shows, in a founder's words (spy4x/ringmaster#653). */
 const CLAIM = `Work done, checked and merged while you're away`
 /** The repository is private, so the end card names where the panel and its website live. */

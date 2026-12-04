@@ -1,7 +1,7 @@
 # Runs the engine mirror every 5 minutes. Persistent=true runs a pass missed while the machine was
 # off as soon as it is back.
 [Unit]
-Description=Ringmaster (next): mirror the old engine's tables every 5 minutes
+Description=Issuemill (next): mirror the old engine's tables every 5 minutes
 
 [Timer]
 OnCalendar=*:0/5

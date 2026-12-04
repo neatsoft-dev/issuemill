@@ -12,6 +12,7 @@
 
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
+import { trackedFiles, trackedTextFiles } from "./tracked-files.ts"
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url))
 
@@ -48,19 +49,6 @@ export const PENDING: ReadonlyMap<string, string> = new Map([
   ["libs/server/billing/setup.ts", ": `whsec_unused_${crypto.randomUUID()}`,"],
 ])
 
-/** Every file git tracks under `root`, staged ones included, as its path from that root. */
-export async function trackedFiles(root: string): Promise<string[]> {
-  const { success, stdout, stderr } = await new Deno.Command("git", {
-    args: ["ls-files", "-z"],
-    cwd: root,
-    stdout: "piped",
-    stderr: "piped",
-  }).output()
-  const decoder = new TextDecoder()
-  if (!success) throw new Error(`git ls-files failed: ${decoder.decode(stderr)}`)
-  return decoder.decode(stdout).split("\0").filter(Boolean)
-}
-
 /** `path:line: match` for every forbidden name in `text`, leaving out the file's pending line. */
 export function findUuidV4(path: string, text: string): string[] {
   const lines = text.split("\n")
@@ -84,17 +72,7 @@ export function offendersIn(files: Iterable<readonly [path: string, text: string
 }
 
 Deno.test("no file of the repository creates, accepts only or documents a UUID version 4", async () => {
-  const files: [string, string][] = []
-  for (const path of await trackedFiles(ROOT)) {
-    // A tracked file deleted and not yet staged is gone from the tree.
-    const bytes = await Deno.readFile(`${ROOT}${path}`).catch((error) => {
-      if (error instanceof Deno.errors.NotFound) return undefined
-      throw error
-    })
-    if (!bytes) continue
-    // A file with a zero byte is an image or another binary, not text.
-    if (!bytes.includes(0)) files.push([path, new TextDecoder().decode(bytes)])
-  }
+  const files = await trackedTextFiles(ROOT)
   const seen = new Set(files.map(([path]) => path))
   // A wrong root or a too-greedy skip must not pass by reading less: more than 690 text files are
   // tracked today, among them SQL, Markdown, shell and HTML, and every allowed file was walked.

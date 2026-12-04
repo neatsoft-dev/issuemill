@@ -1,5 +1,5 @@
 /**
- * The website's own numbers: Ringmaster's real runs on the owner's machine, counts only, never a
+ * The website's own numbers: Issuemill's real runs on the owner's machine, counts only, never a
  * project, repository or issue name. `deno task website:numbers` rewrites `numbers.json` from the
  * product's records, and a weekly issue asks for that refresh (docs/website-numbers.md). Costs are
  * at API prices in whole cents; the owner pays by subscription.

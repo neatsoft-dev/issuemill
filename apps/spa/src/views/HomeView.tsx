@@ -67,7 +67,7 @@ export function landingPath(landing: Landing): string | null {
 
 /**
  * `/` for anyone but the operator, whose home is Now: where sign-in lands without a `next`. Seed's
- * features are hidden from Ringmaster's screens but still work, so this keeps Seed's landing. It
+ * features are hidden from Issuemill's screens but still work, so this keeps Seed's landing. It
  * draws nothing of its own and replaces itself with {@link landingPath}'s answer, so Back never
  * returns here.
  */

@@ -146,7 +146,7 @@ export class TagsPage {
     await expect(this.page).toHaveURL("/tags")
   }
 
-  /** Goes to the notes list through the app's router: Ringmaster's rail has no Notes entry. */
+  /** Goes to the notes list through the app's router: Issuemill's rail has no Notes entry. */
   async toNotes(): Promise<void> {
     await goInApp(this.page, "/notes")
     await expect(this.page).toHaveURL("/notes")

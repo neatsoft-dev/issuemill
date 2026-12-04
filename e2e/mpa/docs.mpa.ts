@@ -20,8 +20,8 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
 const PAGES = [
   "/changelog",
   "/docs",
-  "/docs/start-with-ringmaster",
-  "/ar/docs/start-with-ringmaster",
+  "/docs/start-with-issuemill",
+  "/ar/docs/start-with-issuemill",
   "/docs/deploy",
   "/docs/settings",
   "/ar/docs/settings",
@@ -53,7 +53,7 @@ for (
   const path of [
     "/changelog",
     "/docs",
-    "/docs/start-with-ringmaster",
+    "/docs/start-with-issuemill",
     "/docs/deploy",
     "/docs/settings",
     "/pricing",
@@ -83,10 +83,10 @@ test("a visitor at 390 px opens Docs from the footer and starts with the start g
   await page.getByRole("contentinfo").getByRole("link", { name: "Docs", exact: true }).click()
 
   await expect(page).toHaveURL(/\/docs$/)
-  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Start with Ringmaster" })
+  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Start with Issuemill" })
     .click()
-  await expect(page).toHaveURL(/\/docs\/start-with-ringmaster$/)
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start with Ringmaster")
+  await expect(page).toHaveURL(/\/docs\/start-with-issuemill$/)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start with Issuemill")
 })
 
 test("a reader moves from the docs index to a guide, through its sections, to the next guide", async ({ page }) => {

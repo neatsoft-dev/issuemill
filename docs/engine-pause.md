@@ -70,7 +70,7 @@ it did too, the engine sets this pause itself, so a broken brief, token or check
 the night's budget one failed run after another. Stopped runs (a stop, a shutdown, a reboot) are
 skipped: they cost no attempt. Read, write and planning runs never count. The reason is
 `two lead runs failed in a row, the last <run id>`, the audit row's actor is empty (the engine,
-not a person), and one urgent push titled `Ringmaster paused` names the reason, both runs with
+not a person), and one urgent push titled `Issuemill paused` names the reason, both runs with
 their issues, and how to resume. Resuming stays yours: the call above, with `value` `null` and
 `expected` the reason. This pause has no end. When the engine is paused already, for any reason and
 until any time ahead, nothing is written and no push goes out; a pause past its end counts as none,

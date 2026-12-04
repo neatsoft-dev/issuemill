@@ -300,7 +300,7 @@ export function AppShell(
         inMenu: hasFinePointer(),
       }}
       // Limits and Projects show the group chosen here. Seed's groups pages have no link from
-      // Ringmaster's screens (docs/design/ui-layout.md, rule 12), so the menu ends with no links.
+      // Issuemill's screens (docs/design/ui-layout.md, rule 12), so the menu ends with no links.
       groupPicker={{
         groups: groupsStore.groups.value,
         selectedId: selectionStore.groupId.value,

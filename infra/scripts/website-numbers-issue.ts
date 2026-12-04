@@ -64,14 +64,14 @@ export function issueBody(monday: string): string {
     MARKER,
     `Asked for by the owner, 2026-12-01:`,
     ``,
-    `> I'm okay to share such numbers, but Ringmaster have been running for not so long, and I ` +
+    `> I'm okay to share such numbers, but [Issuemill] have been running for not so long, and I ` +
     `think this number will change over time as we are maturing it. So I want instructions to be ` +
     `in place in these documents for GitHub file issues to be filled to update these numbers ` +
     `every week on the website.`,
     ``,
     `## In short`,
     ``,
-    `The public website shows Ringmaster's real numbers from \`apps/mpa/numbers.json\`: runs, ` +
+    `The public website shows Issuemill's real numbers from \`apps/mpa/numbers.json\`: runs, ` +
     `projects, merged pull requests and their cost. This is the refresh for the week of ` +
     `${monday}. A timer opens or updates this issue every Monday.`,
     ``,

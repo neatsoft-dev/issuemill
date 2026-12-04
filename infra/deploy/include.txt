@@ -16,7 +16,7 @@ docs/restore.md
 docs/settings.md
 docs/api-errors.md
 docs/security-headers.md
-docs/start-with-ringmaster.md
+docs/start-with-issuemill.md
 # The video route serves the demo video the home page plays, and its poster
 # (apps/mpa/routes/video/[file].ts).
 media/

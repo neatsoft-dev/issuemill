@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. Ringmaster is free software under the [GNU AGPL-3.0](LICENSE).
+Thank you for helping. Issuemill is free software under the [GNU AGPL-3.0](LICENSE).
 
 ## Before your first pull request
 

@@ -5,7 +5,7 @@
 # It only reads the transcripts. Started by the timer of the same name;
 # install and check it as docs/homelab-engine-data.md, "The transcript import", says.
 [Unit]
-Description=Ringmaster (next): import Claude Code transcripts into Postgres
+Description=Issuemill (next): import Claude Code transcripts into Postgres
 After=network-online.target
 
 [Service]

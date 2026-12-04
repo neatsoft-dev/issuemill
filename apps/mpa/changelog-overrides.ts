@@ -1,7 +1,7 @@
 /**
  * Where the changelog (`/changelog`) starts: the full hash of a commit, or `null` for the whole
- * history. The changelog lists only the commits after it. This is the commit that copied Seed in
- * ("chore: start Ringmaster from Seed"), so the changelog never shows Seed's history.
+ * history. The changelog lists only the commits after it. This is the commit that copied Seed in,
+ * so the changelog never shows Seed's history.
  *
  * `deno task changelog` reads it, so a change here needs a new run.
  */

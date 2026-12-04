@@ -1,6 +1,6 @@
 /**
- * The "Add project" page's words. English only, as the rest of Ringmaster's screens
- * (`engine-overview-text.ts`): the page joins the catalogs when Ringmaster is translated.
+ * The "Add project" page's words. English only, as the rest of Issuemill's screens
+ * (`engine-overview-text.ts`): the page joins the catalogs when Issuemill is translated.
  *
  * @module
  */

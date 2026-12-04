@@ -1,9 +1,9 @@
-# Start with Ringmaster
+# Start with Issuemill
 
-Ringmaster's source is not public yet and only I sign in, so today you can watch it, follow it, or
+Issuemill's source is not public yet and only I sign in, so today you can watch it, follow it, or
 have me set it up or run it for you.
 
-Ringmaster runs AI coding agents (Claude Code) on GitHub issues. Each run takes one issue, a second
+Issuemill runs AI coding agents (Claude Code) on GitHub issues. Each run takes one issue, a second
 agent reviews every change against written rules before it merges, and a daily limit per Claude
 account caps the spend. It runs on my own machine, on my own Claude Code subscription.
 
@@ -15,13 +15,13 @@ The [home page](/#demo) is where a short video of it goes: one issue, from the q
 
 ## Follow the build
 
-- [The blog](/blog): what I build into Ringmaster and what I learn on the way, failures included.
-- [The newsletter](/subscribe): a short email when Ringmaster changes, and one when its source
+- [The blog](/blog): what I build into Issuemill and what I learn on the way, failures included.
+- [The newsletter](/subscribe): a short email when Issuemill changes, and one when its source
   opens. Confirm once by email, unsubscribe in one click.
 
 ## Have it set up or run for you
 
-Ringmaster is how I work every day: agents follow written rules, a second agent checks every change
+Issuemill is how I work every day: agents follow written rules, a second agent checks every change
 before it merges, and a daily limit you set caps the spend. I set it up on your servers, run it for
 you every month, or set up the same workflow for your team.
 

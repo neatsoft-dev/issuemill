@@ -114,7 +114,7 @@ describe("paletteOptions", () => {
   })
 
   it("offers nothing that leads to one of Seed's hidden features", () => {
-    // All groups is Ringmaster's own page under Limits: its words name groups, its address does not
+    // All groups is Issuemill's own page under Limits: its words name groups, its address does not
     // lead to Seed's.
     const words = paletteOptions(EN, {})
       .filter((option) => option.id !== `page-${RINGMASTER_PATHS.allGroups}`)

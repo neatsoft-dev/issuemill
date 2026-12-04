@@ -273,7 +273,7 @@ Deno.test(`an issue done in both queues counts once, whatever its letter case`, 
   await withSchema(async (sql) => {
     await project(sql, `ringmaster-next`, false)
     await ownItem(sql, `spy4x/ringmaster-next#1`)
-    await mirroredDone(sql, `Spy4x/Ringmaster-next#1`)
+    await mirroredDone(sql, `Spy4x/RingMaster-next#1`)
     expect((await goal(sql))?.merged_issues).toBe(1)
   })
 })
@@ -403,7 +403,7 @@ Deno.test(`a PR a new-engine run names that is not merged is not counted`, async
 
 Deno.test(`a run's PR URL matches whatever its letter case and surrounding spaces`, async () => {
   await withSchema(async (sql) => {
-    await ownRun(sql, { result: { prs: [` HTTPS://github.com/Spy4x/Ringmaster-next/pull/1 `] } })
+    await ownRun(sql, { result: { prs: [` HTTPS://github.com/Spy4x/RingMaster-next/pull/1 `] } })
     await pr(sql, 1)
     expect(await output(sql)).toEqual(HEADLESS_ONE)
   })
@@ -414,7 +414,7 @@ Deno.test(`a PR a run's or a queue item's merge list names as owner/repo#n is he
     await ownRun(sql, { result: { merge: [{ pr: `spy4x/ringmaster-next#1`, head: `a` }] } })
     await ownItem(sql, `spy4x/ringmaster-next#9`, {
       status: 3,
-      merges: [{ pr: `Spy4x/Ringmaster-next#2`, head: `b` }],
+      merges: [{ pr: `Spy4x/RingMaster-next#2`, head: `b` }],
     })
     await pr(sql, 1)
     await pr(sql, 2)
@@ -480,7 +480,7 @@ Deno.test(`an issue finds its runs' PRs whatever the issue's letter case`, async
   await withSchema(async (sql) => {
     await project(sql, `ringmaster-next`, false)
     await ownItem(sql, ISSUE, { updatedAt: noonOf(`2026-11-22`) })
-    await ownRun(sql, { issue: `Spy4x/Ringmaster-next#1`, result: { prs: [prUrl(1)] } })
+    await ownRun(sql, { issue: `Spy4x/RingMaster-next#1`, result: { prs: [prUrl(1)] } })
     await pr(sql, 1, { mergedAt: noonOf(`2026-11-21`) })
     expect(await issueDays(sql)).toEqual([{ day: `2026-11-21`, merged_issues: 1 }])
   })

@@ -191,7 +191,7 @@ describe("announcedPage", () => {
   })
 })
 
-describe("Ringmaster's routes", () => {
+describe("Issuemill's routes", () => {
   it("lists Projects, Add project, Runs, Spend, the daily digests, a project's, a run's and a digest's page in the route table", () => {
     expect(routeFor("/projects")).toBe("/projects")
     expect(routeFor("/projects/new")).toBe("/projects/new")
@@ -203,7 +203,7 @@ describe("Ringmaster's routes", () => {
     expect(routeFor("/digests/abc")).toBe("/digests/:id")
   })
 
-  it("keeps every Ringmaster page for signed-in people", () => {
+  it("keeps every Issuemill page for signed-in people", () => {
     for (
       const path of [
         "/projects",

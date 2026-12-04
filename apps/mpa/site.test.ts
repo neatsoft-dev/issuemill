@@ -228,7 +228,7 @@ describe("the public website", () => {
     expect(open).toContain(`poster="${DEMO_VIDEO.poster}"`)
     expect(open).toContain(`width="1280" height="800"`)
     expect(open).toContain(
-      `aria-label="Ringmaster at work, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
+      `aria-label="Issuemill at work, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
     )
     expect(video).toContain(
       `<source src="${DEMO_VIDEO.webm}?__v=dev" type="video/webm; codecs=&quot;vp9, opus&quot;"`,
@@ -508,7 +508,7 @@ describe("the public website", () => {
     expect(footer).not.toContain(`data-e2e="footer-subscribe-email"`)
   })
 
-  it("shares each page's own Ringmaster card, 1200×630 with alt text, and the home page's on a page with none", async () => {
+  it("shares each page's own Issuemill card, 1200×630 with alt text, and the home page's on a page with none", async () => {
     const cards: [string, OgImageKey, ReturnType<typeof siteWith>?][] = [
       ["/", "home"],
       ["/de", "home"],
@@ -540,19 +540,19 @@ describe("the public website", () => {
     }
   })
 
-  it("keeps every title within 60 characters, naming Ringmaster once, and every description within 155", async () => {
+  it("keeps every title within 60 characters, naming Issuemill once, and every description within 155", async () => {
     for (const language of SITE_LANGUAGES) {
       const { html } = await page(localePath(language, "/"))
       const title = html.match(/<title>([^<]*)<\/title>/)![1].replaceAll("&#39;", "'")
       const description = metaContent(html, "description")!
 
       expect(title.length, `${language}: ${title}`).toBeLessThanOrEqual(60)
-      expect(title.match(/Ringmaster/g), `${language}: ${title}`).toHaveLength(1)
+      expect(title.match(/Issuemill/g), `${language}: ${title}`).toHaveLength(1)
       expect(description.length, `${language}: ${description}`).toBeLessThanOrEqual(155)
     }
   })
 
-  it("gives the page the Ringmaster mark as its tab icon and the canvas of the page's palette as its theme colour", async () => {
+  it("gives the page the Issuemill mark as its tab icon and the canvas of the page's palette as its theme colour", async () => {
     const { html } = await page("/")
 
     expect(html).toContain(`<link rel="icon" type="image/svg+xml" href="/favicon.svg"`)
@@ -622,7 +622,7 @@ describe("the public website", () => {
     const graph = jsonLdGraph(html)
     const software = graph.find((entity) => entity["@id"] === `${site}/#software`)
 
-    expect(software?.name).toBe("Ringmaster")
+    expect(software?.name).toBe("Issuemill")
     expect(software?.["@type"]).toBe("SoftwareApplication")
     expect(software?.codeRepository).toBeUndefined()
     expect(graph.find((entity) => entity["@type"] === "WebSite")?.about).toEqual({
@@ -846,6 +846,20 @@ describe("the public website", () => {
     }
   })
 
+  it("sends the first doc's address under the old product name to its new one, in the page's language", async () => {
+    for (
+      const [from, to] of [
+        ["/docs/start-with-ringmaster", "/docs/start-with-issuemill"],
+        ["/de/docs/start-with-ringmaster", "/de/docs/start-with-issuemill"],
+      ]
+    ) {
+      const response = await handler(new Request(`${site}${from}`), info)
+
+      expect(response.status, from).toBe(301)
+      expect(response.headers.get("location"), from).toBe(to)
+    }
+  })
+
   it("redirects no post to a moved page, so a form's body is never dropped on the way", async () => {
     const response = await handler(
       new Request(`${site}/docs/api`, {
@@ -861,13 +875,13 @@ describe("the public website", () => {
 
   it("draws the start guide at every language's address, in English inside that language's frame", async () => {
     for (const language of SITE_LANGUAGES) {
-      const path = localePath(language, "/docs/start-with-ringmaster")
+      const path = localePath(language, "/docs/start-with-issuemill")
       const { status, html } = await page(path)
       const englishOnly = siteTranslator(language).t("LegalPage.englishOnly")
 
       expect(status, path).toBe(200)
       expect(html, path).toContain(`<html lang="${language}"`)
-      expect(headingOne(html), path).toBe("Start with Ringmaster")
+      expect(headingOne(html), path).toBe("Start with Issuemill")
       if (language === "en") expect(html, path).not.toContain(`data-e2e="english-only"`)
       else expect(html, path).toContain(englishOnly)
       expect(hrefOf(linkNamed(html, "The newsletter")), path).toBe(
@@ -885,7 +899,7 @@ describe("the public website", () => {
     expect(status).toBe(200)
     expect(headingOne(html)).toBe(`${SITE_NAME} docs`)
     expect(groups).toEqual([`New to ${SITE_NAME}?`, "Self-host", "Reference"])
-    expect(hrefOf(linkNamed(first, "Start with Ringmaster"))).toBe("/docs/start-with-ringmaster")
+    expect(hrefOf(linkNamed(first, "Start with Issuemill"))).toBe("/docs/start-with-issuemill")
     expect(element(html, "main")).not.toMatch(/\bSeed\b|seedsaas/i)
     for (const slug of DOC_SLUGS) expect(html, slug).toContain(`href="/docs/${slug}"`)
     expect(html).not.toContain(`href="/docs/api"`)

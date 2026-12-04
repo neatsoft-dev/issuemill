@@ -149,7 +149,7 @@ const INPUTS = {
 export type ToolName = keyof typeof INPUTS
 
 const DESCRIPTIONS: Record<ToolName, string> = {
-  list_runs: `Ringmaster's runs, newest first. Filters: project, status, since and until (ISO ` +
+  list_runs: `Issuemill's runs, newest first. Filters: project, status, since and until (ISO ` +
     `times bounding the start, until excluded), limit 1 to 100 (default ${RUN_LIST_DEFAULT}).`,
   get_run: `One run by id, with its timeline events and its result: summary, needs_owner, ` +
     `decision and prs.`,

@@ -1,5 +1,5 @@
 /**
- * The screenshots of Ringmaster's panel that the website shows, as `screenshots/capture.ts` writes
+ * The screenshots of Issuemill's panel that the website shows, as `screenshots/capture.ts` writes
  * them into `static/shots/`: one source for the pages, which import these names, sizes and alt
  * texts instead of writing file names by hand. `screenshots/README.md` says how they are made.
  *

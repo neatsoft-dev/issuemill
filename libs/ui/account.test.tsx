@@ -291,7 +291,7 @@ describe("AppFrame", () => {
     )
 
     expect(document.querySelector("header")).toBe(null)
-    expect(document.body.textContent).not.toContain("Ringmaster")
+    expect(document.body.textContent).not.toContain("Issuemill")
     expect(document.querySelector("[data-e2e^=group-picker]")).toBe(null)
     expect(document.querySelector('a[href="/notifications"]')).toBe(null)
     expect(find(ACCOUNT)).not.toBe(null)
@@ -564,7 +564,7 @@ describe("AppFrame", () => {
 
 /**
  * The library's shell with the group switcher in its top slot and the phone sheet, as Seed's frame
- * drew it, with a bell and the account. Ringmaster's `AppFrame` draws the switcher without All
+ * drew it, with a bell and the account. Issuemill's `AppFrame` draws the switcher without All
  * groups and New group, so the switcher's own tests, with those links, mount it here.
  */
 function SwitcherShell(
@@ -767,7 +767,7 @@ describe("PublicFrame", () => {
     await mount(<PublicFrame canSignOut={false} onSignOut={() => {}}>page</PublicFrame>)
 
     const mark = find('a[href="/"] [data-e2e=brand-mark]')
-    expect(mark.textContent).toBe("Ringmaster")
+    expect(mark.textContent).toBe("Issuemill")
     expect(mark.querySelector("[aria-hidden=true] svg")).not.toBeNull()
   })
 })

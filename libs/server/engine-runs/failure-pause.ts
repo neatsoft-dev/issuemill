@@ -51,7 +51,7 @@ export function pauseStopsMerges(reason: string | null): boolean {
 export function failurePausePush(reason: string, runs: EndedLead[]) {
   return {
     kind: PushKind.Urgent,
-    title: `Ringmaster paused`,
+    title: `Issuemill paused`,
     body: [
       reason,
       ...runs.map((run) =>

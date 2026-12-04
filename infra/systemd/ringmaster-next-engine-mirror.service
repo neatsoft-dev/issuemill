@@ -3,7 +3,7 @@
 # under ENGINE_CODE_ROOT in engine_checkouts. Started by the timer of
 # the same name; install and check it as docs/homelab-engine-data.md, "The engine mirror", says.
 [Unit]
-Description=Ringmaster (next): mirror the old engine's tables into Postgres
+Description=Issuemill (next): mirror the old engine's tables into Postgres
 After=network-online.target
 
 [Service]

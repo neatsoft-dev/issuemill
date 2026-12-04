@@ -43,7 +43,7 @@ test.describe("group billing", () => {
       await signIn(page, email, password)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
-      // Ringmaster's rail hides Groups; the page opens by its address.
+      // Issuemill's rail hides Groups; the page opens by its address.
       await gotoApp(page, "/groups", page.getByRole("heading", { level: 1, name: "Groups" }))
       await createGroup(page, "Club", { keepFree: true })
       const groupId = new URL(page.url()).pathname.replace("/groups/", "")
@@ -114,7 +114,7 @@ test.describe("group billing", () => {
       }, { keepFree: true })
       expect(signUp.ok()).toBe(true)
       await signIn(page, email, password)
-      // Ringmaster's rail hides Groups; the page opens by its address.
+      // Issuemill's rail hides Groups; the page opens by its address.
       const groups = {
         click: () =>
           gotoApp(page, "/groups", page.getByRole("heading", { level: 1, name: "Groups" })),

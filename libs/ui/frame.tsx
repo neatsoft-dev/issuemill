@@ -11,7 +11,7 @@ import {
   type AppShellConnection,
   type AppShellItem,
 } from "@spy4x/preact-system/app-shell"
-import { IconRingmaster } from "./brand-icon.tsx"
+import { IconIssuemill } from "./brand-icon.tsx"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { Link } from "@spy4x/preact-ui/link"
@@ -37,7 +37,7 @@ export const GO_TO_KEYS = {
 } as const
 
 /**
- * Ringmaster's five pages, in the order the rail shows them: Now, Projects, Runs, Spend and Limits.
+ * Issuemill's five pages, in the order the rail shows them: Now, Projects, Runs, Spend and Limits.
  * The phone tab bar takes the first four and keeps its last slot for the Account sheet, which
  * lists Limits (the library's `AppShell` sends every item past four there). Labels come from
  * `t`, the app's translator. `needsYou`, how many things wait for the owner, is Now's badge; `0`
@@ -142,11 +142,11 @@ export function shortcutsMenuItems(
 
 /**
  * The signed-in frame: the library's `AppShell`, which draws every piece of chrome the same way in
- * every app, fed with Ringmaster's data. The rail is the only chrome.
+ * every app, fed with Issuemill's data. The rail is the only chrome.
  *
  * - The top of the 72 px rail is the group switcher ({@link GroupPicker}) when `groupPicker` is
  *   given: the group Limits and Projects show.
- * - The middle of the 72 px rail is Ringmaster's five pages ({@link navItems}), Now with the count
+ * - The middle of the 72 px rail is Issuemill's five pages ({@link navItems}), Now with the count
  *   of what needs the owner.
  * - The bottom is the connection while it is not live, then the account menu: the person's name and
  *   portrait, which open the profile, then Keyboard shortcuts on a device with a fine pointer, then
@@ -252,7 +252,7 @@ function Brand({ navigate }: { navigate?: Navigate }): JSX.Element {
       navigate={navigate}
       class="flex shrink-0 items-center gap-2 rounded-md"
     >
-      <BrandMark Icon={IconRingmaster} name={PRODUCT_NAME} />
+      <BrandMark Icon={IconIssuemill} name={PRODUCT_NAME} />
     </Link>
   )
 }

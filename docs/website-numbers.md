@@ -1,6 +1,6 @@
 # The website's numbers
 
-The public website shows Ringmaster's real numbers from the owner's own runs, since nobody else can
+The public website shows Issuemill's real numbers from the owner's own runs, since nobody else can
 sign up. This page says where each number comes from, how they are refreshed every week, and how a
 page shows one.
 

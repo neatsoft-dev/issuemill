@@ -201,13 +201,13 @@ async function socialPreview(browser: Browser, profile: Uint8Array): Promise<Uin
       <div class="copy">
         <p class="eyebrow">Agent runs, live</p>
         <h1>Every headless Claude Code run, live in one panel.</h1>
-        <p class="sub">Ringmaster · a private panel on your own machine</p>
+        <p class="sub">Issuemill · a private panel on your own machine</p>
       </div>
       <footer>
         <span class="brand"><svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true">
           <circle cx="16" cy="16" r="10" fill="none" stroke="#5eead4" stroke-width="3" />
           <circle cx="23.07" cy="8.93" r="3" fill="#5eead4" />
-        </svg>Ringmaster</span>
+        </svg>Issuemill</span>
         <span class="domain">github.com/spy4x/ringmaster</span>
       </footer></body></html>`)
     await page.locator("img").evaluate((img: HTMLImageElement) => img.decode())

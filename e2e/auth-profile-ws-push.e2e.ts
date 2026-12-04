@@ -40,7 +40,7 @@ test.describe("auth profile ws push flow", () => {
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
       // The signed-in layout: the skip link is the first thing Tab reaches. Someone who is not the
-      // operator lands on Seed's notes list, which no entry of Ringmaster's rail names.
+      // operator lands on Seed's notes list, which no entry of Issuemill's rail names.
       await page.keyboard.press("Tab")
       await expect(page.locator("[data-e2e=rail-shell-skip-link]")).toBeFocused()
       // The focused skip link sits over the rail's first entry, Now; it hides again once blurred.

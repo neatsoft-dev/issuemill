@@ -1,8 +1,8 @@
-# Ringmaster: design brief
+# Issuemill: design brief
 
-What every screen of Ringmaster is for and how it should feel. The house style (type, spacing,
+What every screen of Issuemill is for and how it should feel. The house style (type, spacing,
 shell, components) is preact-components' `docs/design-language.md`; this page says only what is
-Ringmaster's own. The website's positioning, offers and stages come from
+Issuemill's own. The website's positioning, offers and stages come from
 [website/report.md](website/report.md); where the two differ, the report's "Decided by the owner"
 list wins.
 
@@ -13,7 +13,7 @@ list wins.
   what runs now, answer what waits on him, and set the limits.
 - **Developers who self-host it later**: a developer or small-team lead who already pays for
   Claude Code, has more written GitHub issues than time, and has CI that tells a good change from a
-  bad one. Ringmaster is free and AGPL-3.0, with every feature; they install it once the source
+  bad one. Issuemill is free and AGPL-3.0, with every feature; they install it once the source
   opens.
 - **Business people on the website**: a founder or an operations lead with little or no technical
   background, who wants software built or a company automated and wants the owner to run it for
@@ -24,13 +24,13 @@ list wins.
 
 ## Its job
 
-Ringmaster works through your GitHub issues with Claude Code, on your own machine and the
+Issuemill works through your GitHub issues with Claude Code, on your own machine and the
 subscription you already pay for. Code picks the next issue, a separate reviewer agent passes every
 change before it merges, and no new run starts once the day's limit is spent. The product runs the
 work; the app is the window onto it, so the owner never reads a terminal to know what his agents
 do and is asked only for the decisions that are his.
 
-The public website has one job: say in five seconds what Ringmaster does, show it working (a video
+The public website has one job: say in five seconds what Issuemill does, show it working (a video
 on every main page, real screens and the owner's own dated numbers), and give a way to reach the
 owner and order a setup or a managed service. It shows no sign-in link and no cloud price: there is
 no cloud. It says only what is true at its current stage (closed, source open), as the report's
@@ -48,12 +48,12 @@ no cloud. It says only what is true at its current stage (closed, source open), 
 - Inside Anthropic's terms: nothing reads as a way around a plan's limits, and wherever logins come
   up, one line says runs use the person's own Claude login, which the owner never sees or stores.
 - Sentence case, digits for numbers, one wording per action across the app.
-- On the home page, no developer word goes unexplained. On `/developers` and the blog, Ringmaster
+- On the home page, no developer word goes unexplained. On `/developers` and the blog, Issuemill
   speaks as one developer to another. Inside the app it stays out of the way and speaks about the
   runs, not about itself.
-- Pair the name with what it is in titles ("Ringmaster: Claude Code works through your GitHub
-  issues"), since other tools share the name. The name may change, so the website writes it only
-  through its one config value.
+- Pair the name with what it is in titles ("Issuemill: Claude Code works through your GitHub
+  issues"), since a stranger has never heard the name. The website writes it only through its one
+  config value.
 
 ## Brand
 
@@ -61,7 +61,7 @@ no cloud. It says only what is true at its current stage (closed, source open), 
   `--color-accent` in `libs/ui/brand.css`; a white label reads at 7:1 on it. Dark mode is the
   house ink palette with the same hue.
 - The brand mark is the house construction: a rounded square in the brand hue with a white glyph,
-  then "Ringmaster" in Geist 500. It appears on the public website and the signed-out screens; a
+  then "Issuemill" in Geist 500. It appears on the public website and the signed-out screens; a
   signed-in page carries no brand, because the frame is the library's `AppShell`, the same in every
   app of the house.
 - The admin panel is told apart by a neutral gray "Admin" badge beside the mark, never by a second

@@ -4,7 +4,7 @@ Install the two timers that keep this instance's Postgres filled: the engine mir
 transcript import.
 
 **You need:** a shell on the owner's workstation, where the instance runs
-([Ringmaster on the homelab](homelab.md)), and, for the transcript import, `gh`
+([Issuemill on the homelab](homelab.md)), and, for the transcript import, `gh`
 signed in as the user who runs the timers.
 
 Both timers' units are in `infra/systemd/`, and the deploy copies them to the instance's directory

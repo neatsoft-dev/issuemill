@@ -1,6 +1,6 @@
 /**
  * The Priorities page's words (spy4x/ringmaster#338), in the spec's copy. English only, as the
- * rest of Ringmaster's screens (`limits-text.ts`): the page joins the catalogs when Ringmaster is
+ * rest of Issuemill's screens (`limits-text.ts`): the page joins the catalogs when Issuemill is
  * translated.
  *
  * @module

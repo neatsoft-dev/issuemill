@@ -1,4 +1,4 @@
-# The Ringmaster website: wireframes and copy
+# The Issuemill website: wireframes and copy
 
 Part of [the website requirements](report.md), which say why each page exists and which stage it belongs to.
 
@@ -15,13 +15,13 @@ The sections follow the order of a visitor's doubts: what is it, will it merge s
 ### Home at 390 px, stage 1
 
 ```
-◼ Ringmaster              ≡   [Email me when it opens]      sticky, 64 px; links in ≡
+◼ Issuemill              ≡   [Email me when it opens]      sticky, 64 px; links in ≡
 ──────────────────────────────────────
 Claude Code works through                h1, at most 3 lines
 your GitHub issues while
 you are away
 
-Ringmaster runs on your machine, on      subhead, muted
+Issuemill runs on your machine, on      subhead, muted
 the Claude subscription you already
 pay for. Code picks the next issue …
 · Today it runs only on my machine.      stage 1 line
@@ -90,13 +90,13 @@ footer: groups stacked, email form, languages, theme, Owner sign in
 ### Home at 1440 px, stage 1
 
 ```
-◼ Ringmaster    How it works   Security   Pricing   Blog            🌐 English ▾   [Email me when it opens]
+◼ Issuemill    How it works   Security   Pricing   Blog            🌐 English ▾   [Email me when it opens]
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  text column, 5 of 12                         │  media, 7 of 12, top-aligned
  Claude Code works through your               │  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
  GitHub issues while you are away             │  ▒ Now screen, real runs, light or dark by theme ▒
                                               │  ▒ Running 2 · Needs you 1 · Limits ▓▓▓░ 62%     ▒
- Ringmaster runs on your machine, on the      │  ▒ ● #164 Product screenshots     lead    $2.14  ▒
+ Issuemill runs on your machine, on the      │  ▒ ● #164 Product screenshots     lead    $2.14  ▒
  Claude subscription you already pay for. …   │  ▒ ✓ #88  Import bank CSV         done    $4.85  ▒
  · Today it runs only on my machine.          │  ▒ ⏸ #97  Retry with backoff      parked  $0.95  ▒
    The source opens next.                     │  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
@@ -131,7 +131,7 @@ footer: groups stacked, email form, languages, theme, Owner sign in
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  Hear when it opens      ☑ ☐ ☐ ☐ the opening checklist      [ you@example.com ] [Email me when it opens]
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
- ◼ Ringmaster · the tagline
+ ◼ Issuemill · the tagline
  Product          Learn        The author            Legal       Email
  How it works     Blog         About                 Privacy     [ email    ] (Subscribe)
  Security         Docs         Setup for your team ↗ Terms
@@ -141,31 +141,31 @@ footer: groups stacked, email form, languages, theme, Owner sign in
  🌐 English · Русский · Español · Deutsch · …            ◐ Theme            Owner sign in
 ```
 
-**Stage 2:** the form becomes `[Install Ringmaster]` with the one install command in a copy box beside it, and `(Read the source on GitHub)`. A GitHub icon appears in the header. The closing band becomes "Run it on your own backlog". The "today it runs only on my machine" line goes.
+**Stage 2:** the form becomes `[Install Issuemill]` with the one install command in a copy box beside it, and `(Read the source on GitHub)`. A GitHub icon appears in the header. The closing band becomes "Run it on your own backlog". The "today it runs only on my machine" line goes.
 
 **Stage 3:** the button is `[Start a 14-day trial]` with `(Install it yourself, free)` and "No card. Your runs stay on your machine." "Sign in" returns to the header as a quiet text link.
 
 ### Home: final text
 
-**Page title:** Ringmaster: Claude Code works through your GitHub issues
+**Page title:** Issuemill: Claude Code works through your GitHub issues
 
 **Description:** Claude Code works through your GitHub issues on your own subscription. Code picks the next issue, a reviewer passes each change, limits cap the spend.
 
 **Headline:** Claude Code works through your GitHub issues while you are away
 
-**Subhead:** Ringmaster runs on your machine, on the Claude subscription you already pay for. Code picks the next issue, a separate reviewer agent passes every change before it merges, and daily limits decide how much runs. You hear from it only when a decision is yours.
+**Subhead:** Issuemill runs on your machine, on the Claude subscription you already pay for. Code picks the next issue, a separate reviewer agent passes every change before it merges, and daily limits decide how much runs. You hear from it only when a decision is yours.
 
 | Stage | Main button | Second action | Status line |
 | --- | --- | --- | --- |
-| 1 | Email me when it opens | See how it works | Not open yet. Ringmaster runs on my machine only; the source opens under AGPL-3.0 next. |
-| 2 | Install Ringmaster | Read the source on GitHub | Free and open source under AGPL-3.0. You run it on your own Linux machine. |
+| 1 | Email me when it opens | See how it works | Not open yet. Issuemill runs on my machine only; the source opens under AGPL-3.0 next. |
+| 2 | Install Issuemill | Read the source on GitHub | Free and open source under AGPL-3.0. You run it on your own Linux machine. |
 | 3 | Start a 14-day trial | Install it yourself, free | Hosted panel, 14 days free with no card. Your runs stay on your machine. |
 
 **Built for running without you**
 
 - **A reviewer before every merge.** The agent that wrote the change never approves it. A separate reviewer checks it against your written rules, and a fix round gets a fresh review.
 - **Daily limits per Claude account.** You set a dollar limit for each account. Once the day's runs have spent it, no new run starts; a run already going finishes.
-- **A weekly quota that lasts the week.** Ringmaster ranks work by how fast each account is using its weekly quota, so one busy Monday does not leave you with nothing on Thursday.
+- **A weekly quota that lasts the week.** Issuemill ranks work by how fast each account is using its weekly quota, so one busy Monday does not leave you with nothing on Thursday.
 - **Needs you.** A run that needs a decision parks and waits. You answer in the panel, and your answer goes back into the issue's next run.
 
 **From issue to merged change**
@@ -198,12 +198,12 @@ and the file does not split them. Merged pull requests are the outcome a reader 
 
 **Who it is not for.** Your issues are one line long, or you have no CI that can tell a good change from a bad one. You work on GitLab, or with an agent other than Claude Code. You want nothing running on a machine of your own. You want to read every pull request before it merges. Then one of these tools fits you better. At stage 1, add: You need it today. Nobody but me can run it yet.
 
-**Why I built it** (a draft for you to rewrite; the story in the first sentence is my guess). I'm Anton. I ran Claude Code by hand on my own projects until reviewing and restarting runs took more of my day than the code did. Ringmaster is what I use now: it works through my issues, and most mornings I only answer what it parked for me. It is still rough in places, and I write about what breaks on the blog.
+**Why I built it** (a draft for you to rewrite; the story in the first sentence is my guess). I'm Anton. I ran Claude Code by hand on my own projects until reviewing and restarting runs took more of my day than the code did. Issuemill is what I use now: it works through my issues, and most mornings I only answer what it parked for me. It is still rough in places, and I write about what breaks on the blog.
 
 | Stage | Closing heading | Text | Button |
 | --- | --- | --- | --- |
 | 1 | Hear when it opens | One short email when the source opens, and nothing else unless you ask for it. | Email me when it opens |
-| 2 | Run it on your own backlog | Install it on your machine, point it at one repository, and set the day's limit to a few dollars first. | Install Ringmaster |
+| 2 | Run it on your own backlog | Install it on your machine, point it at one repository, and set the day's limit to a few dollars first. | Install Issuemill |
 | 3 | Try the hosted panel | 14 days, no card. The runner stays on your machine with your own Claude login. | Start a 14-day trial |
 
 ## Pricing
@@ -213,7 +213,7 @@ The page tells a business reader what each of the four offers costs, what they a
 ### Pricing at 390 px
 
 ```
-◼ Ringmaster                ≡  [Write to me]
+◼ Issuemill                ≡  [Write to me]
 ──────────────────────────────────────
 PRICING                                  eyebrow
 What it costs to have AI agents          h1
@@ -269,7 +269,7 @@ Tell me what you need built.
 ### Pricing at 1440 px
 
 ```
-◼ Ringmaster   How it works   Security   Pricing   Developers   Blog      🌐 ▾   [Write to me]
+◼ Issuemill   How it works   Security   Pricing   Developers   Blog      🌐 ▾   [Write to me]
 ──────────────────────────────────────────────────────────────────────────────────────────────
  PRICING
  What it costs to have AI agents build your software                   h1; lead max-w-2xl
@@ -307,7 +307,7 @@ How it works, Security, About, the Claude Code comparison, Install and the gloss
 ──────────────────────────────       ───────────────────────────────────────────────────────────
 header                               header
 ──────────────────────────────       ───────────────────────────────────────────────────────────
-Ringmaster › Security                Ringmaster › Security
+Issuemill › Security                Issuemill › Security
 Is unattended Claude Code            Is unattended Claude Code safe?                 h1
 safe?                                lead, max-w-2xl
 lead                                 By Anton Shubin · Updated 1 Dec 2026
@@ -342,15 +342,15 @@ footer                               footer
 
 **The opening paragraph of each page**
 
-**How it works** (title: How Ringmaster works: from GitHub issue to merged change). Ringmaster reads your open GitHub issues, orders them in code and starts one Claude Code lead run per issue on your machine. The lead opens a pull request, a separate reviewer agent checks it, and it merges when CI is green. A run that needs you parks with a handoff, and the next run starts from it. Below is each step, with the limits and deadlines that hold it in place.
+**How it works** (title: How Issuemill works: from GitHub issue to merged change). Issuemill reads your open GitHub issues, orders them in code and starts one Claude Code lead run per issue on your machine. The lead opens a pull request, a separate reviewer agent checks it, and it merges when CI is green. A run that needs you parks with a handoff, and the next run starts from it. Below is each step, with the limits and deadlines that hold it in place.
 
-**Security** (title: Ringmaster security: what runs where, and what it can touch). Every run happens on your machine, with your Claude login and your GitHub access, so a run can do what you could do in that repository. Ringmaster limits that from outside the run: each one has a deadline and caps on memory and processes, no change merges before a separate reviewer passes it, and nothing merges on a red CI. Your Claude login never leaves your machine.
+**Security** (title: Issuemill security: what runs where, and what it can touch). Every run happens on your machine, with your Claude login and your GitHub access, so a run can do what you could do in that repository. Issuemill limits that from outside the run: each one has a deadline and caps on memory and processes, no change merges before a separate reviewer passes it, and nothing merges on a red CI. Your Claude login never leaves your machine.
 
-**About** (title: About Ringmaster and the developer who builds it). I'm Anton Shubin, a developer who builds software with AI agents under written rules. I built Ringmaster for my own projects, and it has run them since November 2026. It is free software under AGPL-3.0, built on Seed, my open SaaS starter. This page says who I am, how it is funded, and how to reach me.
+**About** (title: About Issuemill and the developer who builds it). I'm Anton Shubin, a developer who builds software with AI agents under written rules. I built Issuemill for my own projects, and it has run them since November 2026. It is free software under AGPL-3.0, built on Seed, my open SaaS starter. This page says who I am, how it is funded, and how to reach me.
 
-**Comparison** (title: Ringmaster or Claude Code Projects and scheduled tasks). Claude Code's own Projects, cloud scheduled tasks and auto-fix come with your plan and run on Anthropic's cloud. If they cover your work, use them: there is nothing to install. Ringmaster differs in four places: code picks the next issue from your labels, milestones and blocked-by links; a separate reviewer must pass each change; a dollar limit holds each account each day; and runs use your own machine, tools and CI. I build Ringmaster, so I am not neutral; every fact about Anthropic's tools links to its page, with the date I checked it.
+**Comparison** (title: Issuemill or Claude Code Projects and scheduled tasks). Claude Code's own Projects, cloud scheduled tasks and auto-fix come with your plan and run on Anthropic's cloud. If they cover your work, use them: there is nothing to install. Issuemill differs in four places: code picks the next issue from your labels, milestones and blocked-by links; a separate reviewer must pass each change; a dollar limit holds each account each day; and runs use your own machine, tools and CI. I build Issuemill, so I am not neutral; every fact about Anthropic's tools links to its page, with the date I checked it.
 
-**Install** (title: Install Ringmaster on your own Linux machine). You need a Linux machine that stays on, Docker, Claude Code signed in to your account, and the GitHub CLI signed in to yours. Start with one repository and a day's limit of a few dollars, watch the first runs, then add more. The time it takes is filled in from the pilots, not guessed.
+**Install** (title: Install Issuemill on your own Linux machine). You need a Linux machine that stays on, Docker, Claude Code signed in to your account, and the GitHub CLI signed in to yours. Start with one repository and a day's limit of a few dollars, watch the first runs, then add more. The time it takes is filled in from the pilots, not guessed.
 
 ## The email form
 
@@ -406,7 +406,7 @@ The "what you pay Anthropic" figure is two plain cards for now; it moves to the 
 | daily limit | budget, cap | The product calls it a limit; "budget" is the removed feature |
 | weekly quota | weekly limit, usage cap | Anthropic's allowance, kept apart from your dollar limit |
 | weekly pace | throttling | It ranks work; it stops nothing |
-| Claude account | key, token, credentials | Never suggest Ringmaster holds a login |
+| Claude account | key, token, credentials | Never suggest Issuemill holds a login |
 | Now, Limits, Runs, Spend | dashboard | The screens' real names |
 | Needs you | inbox, approvals | One name for the panel and the push |
 | parks, parked | paused, stuck | A parked run continues from its handoff |

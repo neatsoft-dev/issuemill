@@ -49,7 +49,7 @@ From the top:
 A section with no rows is left out; a month with none at all says "Nothing was spent in November
 2026.", unless the month holds today's engine day and the lead's runs already cost something
 today: then the sessions are not imported yet, and it says "Spend for November 2026 shows once its
-sessions are imported." Costs are Ringmaster's own, from its price table
+sessions are imported." Costs are Issuemill's own, from its price table
 ([engine import](engine-import.md)), not Claude Code's figures.
 
 Spend on this page, and on every other page, means what the sessions cost: every Claude Code
