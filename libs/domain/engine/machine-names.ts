@@ -1,0 +1,53 @@
+/**
+ * The engine's machine names in one place: the repository, the folders under `HOME` and the
+ * systemd units. The rename to Issuemill flips them here in one commit, because the permission
+ * flags and unit names are fixed at launch across separate processes, so they must change together.
+ * It has no imports, so `libs/ui/brand.ts` stays loadable by the Vite config and Playwright.
+ *
+ * @module
+ */
+
+/** This repository's slug on GitHub today. */
+export const REPO = `spy4x/ringmaster`
+
+/** The slug after the rename to Issuemill; GitHub redirects the old one to it. */
+export const NEW_REPO = `spy4x/issuemill`
+
+/** Whether `slug` names this repository under either name, in any case, as GitHub matches it. */
+export function isRepo(slug: string): boolean {
+  const lower = slug.toLowerCase()
+  return lower === REPO || lower === NEW_REPO
+}
+
+/** What `git remote get-url origin` may print for this repository, over SSH or HTTPS. */
+const ORIGIN_URL =
+  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)(?:spy4x\/ringmaster|spy4x\/issuemill)(?:\.git)?$/
+
+/** Whether `url`, as `git remote get-url origin` prints it, is this repository under either name. */
+export function isRepoOrigin(url: string): boolean {
+  return ORIGIN_URL.test(url)
+}
+
+/** The deployed engine's folder in `~/apps`. */
+export const APP_DIR = `ringmaster-next`
+
+/** The engine's state folder, relative to `HOME`: runs, pins, the deploy marker. */
+export const STATE_DIR = `.local/state/${APP_DIR}`
+
+/** The engine's data folder, relative to `HOME`: the engine update's own clone. */
+export const SHARE_DIR = `.local/share/${APP_DIR}`
+
+/** Where run folders go by default, relative to `HOME`. */
+export const RUNS_DIR = `${STATE_DIR}/runs`
+
+/** The main checkout's folder in `ENGINE_CODE_ROOT`, where sessions work. */
+export const CHECKOUT_DIR = `ringmaster`
+
+/** The prefix of every systemd user unit of the engine. */
+export const UNIT_PREFIX = `ringmaster-next`
+
+/** The transient unit of run `id`. */
+export const runUnit = (id: string) => `${UNIT_PREFIX}-run-${id}.service`
+
+/** An engine service unit: `dispatcher`, `chat`, `update` and the others. */
+export const engineUnit = (name: string) => `${UNIT_PREFIX}-engine-${name}.service`

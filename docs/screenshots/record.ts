@@ -19,6 +19,7 @@
  */
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
 import { clickLike, typeLike } from "./human-mouse.ts"
+import { REPO } from "../../libs/domain/engine/machine-names.ts"
 
 const BASE_URL = Deno.env.get("BASE_URL") ?? "http://app.localhost"
 const OUT_DIR = new URL(".", import.meta.url).pathname
@@ -208,7 +209,7 @@ async function socialPreview(browser: Browser, profile: Uint8Array): Promise<Uin
           <circle cx="16" cy="16" r="10" fill="none" stroke="#5eead4" stroke-width="3" />
           <circle cx="23.07" cy="8.93" r="3" fill="#5eead4" />
         </svg>Issuemill</span>
-        <span class="domain">github.com/spy4x/ringmaster</span>
+        <span class="domain">github.com/${REPO}</span>
       </footer></body></html>`)
     await page.locator("img").evaluate((img: HTMLImageElement) => img.decode())
     await page.evaluate(() => document.fonts.ready)

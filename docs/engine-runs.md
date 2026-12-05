@@ -543,6 +543,8 @@ The old engine (`agent-run`, in [acme/ringmaster-prototype](https://github.com/s
 running on the same machine. The new one shares nothing with it: its units are
 `ringmaster-next-run-*`, never `agent-run-*`; its state is under `ringmaster-next`, and
 `ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.
+These machine names (the repository, the folders and the unit names) live in one module,
+`libs/domain/engine/machine-names.ts`, for the rename to Issuemill to change at once.
 
 ## The systemd proof
 

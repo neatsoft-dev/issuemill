@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { FollowUpCause, Provider, RunMode } from "@domain/engine"
+import { type FollowUpCause, type Provider, type RunMode, runUnit } from "@domain/engine"
 
 /** Where a run stands. The numbers are stored in `runs.status`. */
 export enum RunStatus {
@@ -169,7 +169,7 @@ export const RUN_LOCALE = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` } as cons
 
 /** A run's systemd unit. Never `agent-run-<id>`: those are the old instance's. */
 export function unitName(id: string): string {
-  return `ringmaster-next-run-${id}.service`
+  return runUnit(id)
 }
 
 /** The folder of a run's files (`prompt.md`, `events.jsonl`, `stderr.log`, the stop flag). */

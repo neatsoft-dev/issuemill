@@ -9,6 +9,7 @@
  * @module
  */
 import { join } from "@std/path"
+import { STATE_DIR } from "@domain/engine"
 import { checkoutOf } from "@server/engine-settings/install.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -165,7 +166,7 @@ export async function inScratchTree<T>(
 ): Promise<T> {
   const { run, files } = ports
   const main = checkoutOf(spec.repo)
-  const parent = join(ports.home, `.local`, `state`, `ringmaster-next`, `pins`)
+  const parent = join(ports.home, STATE_DIR, `pins`)
   await files.mkdirp(parent)
   const temp = await files.makeTempDir(parent)
   const dir = join(temp, `tree`)

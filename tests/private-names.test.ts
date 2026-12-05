@@ -21,7 +21,7 @@ const PRIVATE =
  * that hold the product's own history and Seed's, as links or `owner/repo#n` references.
  */
 const PUBLIC_LOGIN =
-  /(?<![\w-])spy4x\\?\/(?:seed|template|preact-components|ts-libs|platform|ringmaster|ringmaster-next|ringmaster-prototype)(?![\w-])/gi
+  /(?<![\w-])spy4x\\?\/(?:seed|template|preact-components|ts-libs|platform|ringmaster|ringmaster-next|ringmaster-prototype|issuemill)(?![\w-])/gi
 
 /** A place the check skips: a file by `path`, or only its lines that match `line`. */
 export interface Allowed {

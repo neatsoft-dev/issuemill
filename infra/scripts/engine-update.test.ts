@@ -122,6 +122,16 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
   }
 })
 
+Deno.test(`decide deploys from an origin renamed to spy4x/issuemill, over SSH and HTTPS`, () => {
+  const renamed = [`git@github.com:spy4x/issuemill.git`, `https://github.com/spy4x/issuemill`]
+  for (const originUrl of renamed) {
+    expect({ originUrl, action: decide(facts({ originUrl })) }).toEqual({
+      originUrl,
+      action: { act: UpdateAct.Deploy, commit: NEW },
+    })
+  }
+})
+
 Deno.test(`decide switches a clean checkout off main back to main when its head is in main`, () => {
   for (const branch of [null, `feat/x`]) {
     expect(decide(facts({ branch }))).toEqual({ act: UpdateAct.Switch })

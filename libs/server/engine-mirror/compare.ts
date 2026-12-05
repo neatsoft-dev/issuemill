@@ -7,6 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { isRepo } from "@domain/engine"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
 import { ColumnKind } from "./columns.ts"
 import { readSnapshot } from "./read-snapshot.ts"
@@ -41,8 +42,12 @@ const TOLERANT: Record<string, readonly string[]> = { v_session_rollup: [`tree_c
  */
 const BY_DESIGN: Record<string, readonly string[]> = { v_goal: [`red_main`] }
 
-/** The names of the repository renamed on 2026-11-28, before and after, and of the prototype. */
-const RENAMED_REPO = /^spy4x\/ringmaster(-next|-prototype)?$/
+/**
+ * Whether `repo` names the repository renamed on 2026-11-28, before or after, or the prototype;
+ * today's name comes from {@link isRepo}, which also takes its name to come, Issuemill.
+ */
+const renamedRepo = (repo: string) =>
+  isRepo(repo) || /^spy4x\/ringmaster(-next|-prototype)$/.test(repo)
 
 /**
  * Rows Postgres names differently by design, left out on both sides: `v_red_main` reads the
@@ -50,7 +55,7 @@ const RENAMED_REPO = /^spy4x\/ringmaster(-next|-prototype)?$/
  * old file keeps the names it checked them under (docs/engine-mirror-views.md).
  */
 const ROWS_BY_DESIGN: Record<string, (row: ViewRow) => boolean> = {
-  v_red_main: (row) => RENAMED_REPO.test(String(row.repo)),
+  v_red_main: (row) => renamedRepo(String(row.repo)),
 }
 
 /** How far apart a tolerant number may be, relative to its size. */

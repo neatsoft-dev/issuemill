@@ -30,6 +30,7 @@ import {
 } from "../../libs/server/engine-queue/wakes.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { accountsFile, hostScan } from "./engine-run.ts"
 
 /** The `engine:tick` task's permissions; `tests` in this folder hold the task to them. */
@@ -38,7 +39,7 @@ export const PERMISSIONS = [
   `-E`,
   `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`,
   `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE")`,
-  `-W=$HOME/.local/state/ringmaster-next/runs`,
+  `-W=$HOME/${RUNS_DIR}`,
   `--allow-run=gh,/usr/bin/cat,gitleaks`,
 ] as const
 

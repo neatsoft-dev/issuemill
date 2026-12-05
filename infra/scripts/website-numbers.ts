@@ -15,6 +15,7 @@ import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { WebsiteNumbers } from "../../apps/mpa/numbers.ts"
+import { isRepo, NEW_REPO, REPO } from "../../libs/domain/engine/machine-names.ts"
 
 /** The `website:numbers` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [
@@ -132,9 +133,12 @@ export function countOutcomes(rows: readonly StatusRow[]): Record<Outcome | `tot
   return counts
 }
 
-/** A repository under one name across the 2026-11-28 rename: the prototype and the rebuild are one. */
+/**
+ * A repository under one name across its renames: the prototype and the rebuild (2026-11-28) are
+ * one, and so is Issuemill, its name to come.
+ */
 function product(repo: string): string {
-  return /^spy4x\/ringmaster(-next|-prototype)?$/.test(repo) ? `spy4x/ringmaster` : repo
+  return isRepo(repo) || /^spy4x\/ringmaster(-next|-prototype)$/.test(repo) ? REPO : repo
 }
 
 /** How many repositories the lead runs worked in, from their `owner/repo#n` references. */
@@ -144,15 +148,18 @@ export function countProjects(issues: readonly string[]): number {
 }
 
 /**
- * One key per pull request: lower case, the rebuild's old name `ringmaster-next` under today's
- * `ringmaster`, and `ringmaster` named before {@link RENAME_AT} as the prototype it was then.
+ * One key per pull request: lower case, the rebuild's old name `ringmaster-next` and its new name
+ * `issuemill` under today's {@link REPO}, and `ringmaster` named before {@link RENAME_AT} as the
+ * prototype it was then.
  */
 export function prKey(url: string, at: Date): string {
   const key = url.trim().toLowerCase().replace(/\/+$/, ``)
-  const next = key.replace(`/spy4x/ringmaster-next/`, `/spy4x/ringmaster/`)
-  if (next !== key) return next
-  if (key.includes(`/spy4x/ringmaster/`) && at.getTime() < Date.parse(RENAME_AT)) {
-    return key.replace(`/spy4x/ringmaster/`, `/spy4x/ringmaster-prototype/`)
+  const today = `/${REPO}/`
+  for (const other of [`/spy4x/ringmaster-next/`, `/${NEW_REPO}/`]) {
+    if (key.includes(other)) return key.replace(other, today)
+  }
+  if (key.includes(today) && at.getTime() < Date.parse(RENAME_AT)) {
+    return key.replace(today, `/spy4x/ringmaster-prototype/`)
   }
   return key
 }

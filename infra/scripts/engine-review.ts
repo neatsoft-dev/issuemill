@@ -24,6 +24,7 @@ import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
+import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
 /** The `engine:review` task's permissions; `engine-review.test.ts` holds the task to them. */
 export const PERMISSIONS = [
@@ -31,7 +32,7 @@ export const PERMISSIONS = [
   `-E`,
   `-N=$DB_HOST:$DB_PORT`,
   `-R`,
-  `-W=$HOME/.local/state/ringmaster-next/runs`,
+  `-W=$HOME/${RUNS_DIR}`,
   `--allow-run=systemctl,systemd-run,deno,claude`,
 ] as const
 

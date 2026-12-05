@@ -17,12 +17,13 @@ import { type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-qu
 import { byDue } from "../../libs/server/engine-queue/plan.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
 import { tmpParent } from "./engine-experiment.ts"
+import { REPO } from "../../libs/domain/engine/machine-names.ts"
 
 /** The `website:numbers-issue` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-W`, `--allow-run=gh`] as const
 
 /** The repository the issue goes in. */
-export const REPO = `spy4x/ringmaster`
+export { REPO }
 
 /** The hidden line that marks the refresh issue; the body starts after `<!-- agent -->`. */
 export const MARKER = `<!-- website-numbers-refresh -->`

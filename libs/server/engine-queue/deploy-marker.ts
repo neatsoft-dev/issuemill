@@ -15,6 +15,7 @@ import {
   type ReadJsonResult,
 } from "@spy4x/platform/server/atomic-json"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
+import { STATE_DIR } from "@domain/engine"
 
 /**
  * How long a marker counts: the update unit's `TimeoutStartSec=45min`, after which systemd has
@@ -30,7 +31,7 @@ export const DeployMarker = type({
 export type DeployMarker = typeof DeployMarker.infer
 
 /** Where the marker lives on a host whose home folder is `home`. */
-export const deployMarkerPath = (home: string) => `${home}/.local/state/ringmaster-next/deploying`
+export const deployMarkerPath = (home: string) => `${home}/${STATE_DIR}/deploying`
 
 /** What reading the marker found; `error` is a read that failed for another reason than absence. */
 export type MarkerRead = ReadJsonResult<DeployMarker> | { kind: `error`; reason: string }

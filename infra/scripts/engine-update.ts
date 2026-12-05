@@ -29,6 +29,14 @@ import {
   removeDeployMarker,
   writeDeployMarker,
 } from "../../libs/server/engine-queue/deploy-marker.ts"
+import {
+  CHECKOUT_DIR,
+  engineUnit,
+  isRepoOrigin,
+  REPO,
+  SHARE_DIR,
+  STATE_DIR,
+} from "../../libs/domain/engine/machine-names.ts"
 import { ghCli, type GitHub, type MainCommit } from "../../libs/server/engine-queue/github.ts"
 import {
   canceled,
@@ -44,11 +52,7 @@ import {
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh,deno`] as const
 
 /** The one repository this job deploys. A constant: never read from GitHub text. */
-export const REPO = `spy4x/ringmaster`
-
-/** What `git remote get-url origin` may print for {@link REPO}, over SSH or HTTPS. */
-const ORIGIN_URL =
-  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)spy4x\/ringmaster(?:\.git)?$/
+export { REPO }
 
 /** A full commit id, the only shape of one that reaches a command line. */
 const COMMIT = /^[0-9a-f]{40}$/
@@ -218,7 +222,7 @@ export function decide(facts: Facts): UpdateAction {
       `${short} failed to deploy ${state.failures} times; waiting for a newer commit`,
     )
   }
-  if (!ORIGIN_URL.test(facts.originUrl)) {
+  if (!isRepoOrigin(facts.originUrl)) {
     return skip(SkipReason.Origin, `the checkout's origin is not ${REPO}`)
   }
   if (facts.branch !== `main`) {
@@ -464,7 +468,7 @@ async function switchToMain(deps: UpdateDeps): Promise<void> {
 }
 
 /** Where a push sends the reader to learn why. */
-const READ_WHY = `Read why: journalctl --user -u ringmaster-next-engine-update.service`
+const READ_WHY = `Read why: journalctl --user -u ${engineUnit(`update`)}`
 
 /** Sends one push through `engine:push` and logs it; answers whether it went out. Fail-open. */
 async function push(deps: UpdateDeps, flags: string[], title: string, body: string) {
@@ -583,12 +587,12 @@ export function updatePaths(env: EnvReader): UpdatePaths {
   const home = env.get(`HOME`)
   const root = env.get(`ENGINE_CODE_ROOT`)
   const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) ||
-    (home && `${home}/.local/share/ringmaster-next/checkout`)
+    (home && `${home}/${SHARE_DIR}/checkout`)
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
-    (home && `${home}/.local/state/ringmaster-next/engine-update.json`)
+    (home && `${home}/${STATE_DIR}/engine-update.json`)
   const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))
   if (!checkout || !state || !marker) throw new Error(`Missing environment variable: HOME`)
-  return { checkout, key: root ? `${root}/ringmaster/${AGE_KEY}` : null, state, marker }
+  return { checkout, key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null, state, marker }
 }
 
 /** What a pass needs from this host: `exec` runs each command, `fs` reads and writes files. */

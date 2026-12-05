@@ -24,6 +24,7 @@ Deno.test("v_red_main leaves out the renamed repository's rows on both sides, no
   const renamed = [
     { ...red, repo: `spy4x/ringmaster-next` },
     { ...red, repo: `spy4x/ringmaster-prototype`, prs: `b` },
+    { ...red, repo: `spy4x/issuemill`, prs: `c` },
   ]
   expect(diffRows(`v_red_main`, renamed, [red])).toEqual({ onlySqlite: [], onlyPostgres: [] })
   const seed = { ...red, repo: `acme/seed` }

@@ -19,6 +19,7 @@ import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, runsDir } from "./engine-run.ts"
+import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
 /** The `engine:retro` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [
@@ -26,7 +27,7 @@ export const PERMISSIONS = [
   `-E`,
   `-N=$DB_HOST:$DB_PORT`,
   `-R`,
-  `-W=$HOME/.local/state/ringmaster-next/runs`,
+  `-W=$HOME/${RUNS_DIR}`,
   `--allow-run=systemctl,systemd-run`,
 ] as const
 

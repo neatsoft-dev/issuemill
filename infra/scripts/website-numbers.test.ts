@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { NEW_REPO } from "../../libs/domain/engine/machine-names.ts"
 import {
   buildNumbers,
   countOutcomes,
@@ -106,6 +107,17 @@ Deno.test(`keys spy4x/ringmaster before the rename as the prototype and ringmast
   expect(prKey(`https://github.com/spy4x/RingMaster-Next/pull/5`, before)).toBe(
     `https://github.com/spy4x/ringmaster/pull/5`,
   )
+})
+
+Deno.test(`keys and counts spy4x/issuemill as today's spy4x/ringmaster`, () => {
+  for (const at of [before, after]) {
+    expect(prKey(`https://github.com/spy4x/IssueMill/pull/5`, at)).toBe(
+      `https://github.com/spy4x/ringmaster/pull/5`,
+    )
+  }
+  const lookAlike = `https://github.com/${NEW_REPO}2/pull/5`
+  expect(prKey(lookAlike, after)).toBe(lookAlike)
+  expect(countProjects([`spy4x/issuemill#1`, `spy4x/ringmaster#2`, `${NEW_REPO}2#3`])).toBe(2)
 })
 
 Deno.test(`percentiles interpolate between ranks as percentile_cont does`, () => {

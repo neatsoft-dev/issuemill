@@ -35,6 +35,7 @@ import type postgres from "postgres"
 import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
 import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
@@ -65,7 +66,7 @@ const OLD_STATE = `/.local/state/agent-run`
 /** Where run folders go: `ENGINE_RUNS_DIR`, or `~/.local/state/ringmaster-next/runs`. */
 export function runsDir(env: EnvReader): string {
   const home = env.get(`HOME`)
-  const dir = env.get(`ENGINE_RUNS_DIR`) ?? (home && `${home}/.local/state/ringmaster-next/runs`)
+  const dir = env.get(`ENGINE_RUNS_DIR`) ?? (home && `${home}/${RUNS_DIR}`)
   if (!dir || !dir.startsWith(`/`)) throw new Error(`ENGINE_RUNS_DIR (or HOME) must be absolute`)
   if (home && (dir + `/`).startsWith(`${home}${OLD_STATE}/`)) {
     throw new Error(`ENGINE_RUNS_DIR is inside the old instance's ${OLD_STATE}`)

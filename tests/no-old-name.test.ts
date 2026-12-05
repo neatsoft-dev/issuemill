@@ -5,7 +5,8 @@
  *
  * This test reads every text file git tracks and fails on the capitalized name anywhere in it,
  * code identifiers included (`IconRingmaster`). The lowercase machine names (the repository
- * `spy4x/ringmaster`, paths, systemd units, `RINGMASTER_*` variables) are a later rename and pass.
+ * `spy4x/ringmaster`, paths, systemd units, `RINGMASTER_*` variables) are a later rename and pass;
+ * the engine's live in `libs/domain/engine/machine-names.ts`.
  */
 
 import { expect } from "@std/expect"

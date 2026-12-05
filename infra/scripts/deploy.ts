@@ -45,6 +45,7 @@ import { error, log, success } from "./+lib.ts"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
+import { engineUnit } from "../../libs/domain/engine/machine-names.ts"
 
 /** The env file used when no argument names one. */
 export const DEFAULT_ENV_FILE = "infra/envs/.env.prod"
@@ -285,8 +286,7 @@ export interface DeployStep {
  * the new code; never fails the deploy.
  */
 export const UNITS_COMMAND = `(systemctl --user daemon-reload && ` +
-  `systemctl --user try-restart ringmaster-next-engine-dispatcher.service ` +
-  `ringmaster-next-engine-chat.service) || true`
+  `systemctl --user try-restart ${engineUnit(`dispatcher`)} ${engineUnit(`chat`)}) || true`
 
 /**
  * Builds the deploy steps from the env file's values. Runs nothing.
