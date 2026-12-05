@@ -36,6 +36,7 @@ import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
+import { readPushStatus } from "@server/engine-pushes/state.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
@@ -296,6 +297,8 @@ app.route(
     chat: (id, now) => readChat(sql, id, now),
     chats: (now, run) => readChats(sql, run, now),
     overview: () => allProjectsOverview.get(ALL_PROJECTS),
+    pushes: () => readPushStatus(sql),
+    roleOf: (userId) => liveUserRole(sql, userId),
     // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).
     project: async (_now, name, viewer) =>
       scopedPage(

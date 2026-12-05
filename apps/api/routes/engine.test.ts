@@ -8,6 +8,7 @@ import {
   type EngineChatList,
   type EngineOverview,
   type EngineProjectList,
+  type EnginePushStatus,
   type EngineRunList,
   type EngineRunPage,
   type EngineSpend,
@@ -36,6 +37,7 @@ import {
   GROUP_NOT_FOUND,
   PROJECT_NOT_FOUND,
   PROJECTS_QUERY_INVALID,
+  PUSHES_ADMIN_ONLY,
   RUN_NOT_FOUND,
   runId,
   RUNS_CURSOR_INVALID,
@@ -115,6 +117,18 @@ const PROJECT_LIST: EngineProjectList = {
 /** A group the fake reads as one the person is no member of. */
 const OTHER_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530f01`
 
+const PUSH_STATUS: EnginePushStatus = {
+  state: {
+    on: true,
+    host: `ntfy.example.org`,
+    topic: `engine-test`,
+    live: false,
+    reason: null,
+    recordedAt: NOW.toISOString(),
+  },
+  test: null,
+}
+
 function buildApp(
   auth: APIContext["Variables"]["auth"] | null,
   failing = false,
@@ -188,6 +202,15 @@ function buildApp(
       calls.push([`digest`, id])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === DIGEST_ID ? digestPage : null)
+    },
+    pushes: () => {
+      calls.push([`pushes`])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(PUSH_STATUS)
+    },
+    roleOf: (userId) => {
+      calls.push([`roleOf`, userId])
+      return Promise.resolve(auth?.user.role ?? null)
     },
   })
   return {
@@ -955,5 +978,47 @@ describe(`engine chat reads`, () => {
     const { app } = buildApp(operator, true)
     expect((await getChat(app, CHAT_ID)).status).toBe(500)
     expect((await getChats(app)).status).toBe(500)
+  })
+})
+
+describe(`push status route`, () => {
+  const getPushes = (app: ReturnType<typeof buildApp>[`app`], headers = sameOriginHeaders) =>
+    app.request(`${API_URL}/engine/pushes`, { headers })
+
+  it(`answers the recorded push state to an administrator, with their role read live`, async () => {
+    const { app, calls } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.ADMIN } }))
+    const response = await getPushes(app)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(PUSH_STATUS)
+    expect(calls).toEqual([[`roleOf`, 7], [`pushes`]])
+  })
+
+  it(`answers 403 ENGINE_ADMIN_ONLY below administrator and reads nothing`, async () => {
+    for (const role of [UserRole.OPERATOR, UserRole.SUPERVISOR]) {
+      const { app, calls } = buildApp(buildAuthData({ user: { id: 7, role } }))
+      const response = await getPushes(app)
+
+      expect(response.status, String(role)).toBe(403)
+      expect(await apiError(response)).toMatchObject({
+        message: PUSHES_ADMIN_ONLY,
+        reason: `ENGINE_ADMIN_ONLY`,
+      })
+      expect(calls).toEqual([[`roleOf`, 7]])
+    }
+  })
+
+  it(`answers 404 to a viewer and 401 without a session, reading nothing`, async () => {
+    const viewer = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    expect((await getPushes(viewer.app)).status).toBe(404)
+    expect(viewer.calls).toEqual([])
+    const signedOut = buildApp(null)
+    expect((await getPushes(signedOut.app, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    expect(signedOut.calls).toEqual([])
+  })
+
+  it(`answers 500 when the read fails`, async () => {
+    const { app } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.ADMIN } }), true)
+    expect((await getPushes(app)).status).toBe(500)
   })
 })

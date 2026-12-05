@@ -11,6 +11,7 @@ import {
   type EngineChatList,
   type EngineOverview,
   type EngineProjectList,
+  type EnginePushStatus,
   type EngineRunList,
   type EngineRunPage,
   type EngineSpend,
@@ -26,7 +27,7 @@ import {
   SpendQuery,
   spendRange,
 } from "@domain/engine"
-import { canOpenAdmin, type Language, type UserRole } from "@domain/identity"
+import { canOpenAdmin, canSteerEngine, type Language, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
 import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
@@ -50,6 +51,9 @@ export const RUNS_CURSOR_INVALID = `This list's next page can't be read. Reload 
 
 /** The answer to anyone below operator: the engine's pages do not exist for them. */
 export const ENGINE_NOT_FOUND = `Not found`
+
+/** The answer to an operator or supervisor asking for the push state, which names the topic. */
+export const PUSHES_ADMIN_ONLY = `Only an administrator can see the push settings.`
 
 /** The answer to a project name that is not valid, or that no project with a page has. */
 export const PROJECT_NOT_FOUND = ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND
@@ -109,6 +113,10 @@ export interface EngineRouteDependencies {
   chats(now: Date, run: string | null): Promise<EngineChatList>
   /** Reads the overview of all projects as of `now`. */
   overview(now: Date): Promise<EngineOverview>
+  /** Reads the recorded push state and the latest test push request. */
+  pushes(): Promise<EnginePushStatus>
+  /** The person's role read live, never from the session; `null` when they are gone or blocked. */
+  roleOf(userId: number): Promise<UserRole | null>
   /**
    * Reads one project's page as of `now`; `null` when no project of that name has a page, or when
    * `viewer` is not a member of its group (docs/engine-projects.md, "Groups").
@@ -192,6 +200,12 @@ export interface EngineRouteDependencies {
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read.
+ * - `GET /pushes` answers the {@link EnginePushStatus} (docs/engine-pushes.md, "Push state and test
+ *   pushes"): whether pushes are on as the dispatcher last recorded it, with the server's host and
+ *   the topic, never the token, and the latest test push request with its outcome. Only an
+ *   administrator, their role read live as `engine.pause.set` reads it, gets it; an operator or
+ *   supervisor gets 403 `ENGINE_ADMIN_ONLY` without a read, since the topic is all anyone needs to
+ *   subscribe to it on a public ntfy server.
  * - `GET /digests?before=<id>` answers a {@link DigestList}: 30 stored daily digests, newest first,
  *   each without its text or facts, and `next`, the id to pass as `before` for the next page
  *   (`null` on the last). A `before` that is no UUID answers 400 `DIGESTS_QUERY_INVALID` without a
@@ -303,6 +317,15 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const name = RepositoryName(c.req.param(`name`))
       if (typeof name !== `string`) return invalidName(c)
       return c.json({ name, state: await dependencies.checkProject(name) })
+    })
+    .get(`/pushes`, async (c) => {
+      if (!canSteerEngine(await dependencies.roleOf(c.get(`auth`)!.user.id))) {
+        return errorResponse(c, `forbidden`, {
+          message: PUSHES_ADMIN_ONLY,
+          reason: `ENGINE_ADMIN_ONLY`,
+        })
+      }
+      return c.json(await dependencies.pushes())
     })
 }
 

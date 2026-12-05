@@ -383,3 +383,41 @@ Deno.test(`every poll beats the watchdog first, and a failed beat stops nothing`
     `refresh`,
   ])
 })
+
+Deno.test(`each poll does its push work, even one with no pass, and a failure is logged`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  let polls = 0
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    pushes: () => {
+      seen.push(`pushes`)
+      return polls === 1 ? Promise.reject(new Error(`no table`)) : Promise.resolve()
+    },
+    read: () => {
+      seen.push(`read`)
+      // No free slot after the first poll: those polls start no pass.
+      return Promise.resolve(signals([], polls === 0))
+    },
+    pass: () => {
+      seen.push(`pass`)
+      return Promise.resolve()
+    },
+    now: () => polls * POLL_MS,
+    sleep: () => {
+      if (++polls === 3) controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([
+    `pushes`,
+    `read`,
+    `pass`,
+    `pushes`,
+    `dispatcher: push work failed: no table`,
+    `read`,
+    `pushes`,
+    `read`,
+  ])
+})

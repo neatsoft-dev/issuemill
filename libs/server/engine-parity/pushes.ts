@@ -25,6 +25,8 @@ export const KIND_NAMES: Record<PushKind, string> = {
   [PushKind.Good]: `good`,
   [PushKind.Ask]: `ask`,
   [PushKind.Digest]: `digest`,
+  // The old engine had no test push; the parity report never counts one.
+  [PushKind.Test]: `test`,
 }
 
 /** One push the old engine sent: an `engine_pushes` row, with its run's name when it names one. */
@@ -289,7 +291,8 @@ export function pushesSection(inputs: PushInputs): PushesSection {
   const unexplained = lines.filter((line) => !line.explained).length
   const count = (kind: string, side: Item[`side`]) =>
     inside.filter((push) => push.kind === kind && push.side === side).length
-  const kinds = [...new Set([...Object.values(KIND_NAMES), ...inside.map((push) => push.kind)])]
+  const compared = Object.values(KIND_NAMES).filter((kind) => kind !== KIND_NAMES[PushKind.Test])
+  const kinds = [...new Set([...compared, ...inside.map((push) => push.kind)])]
     .map((kind) => ({ kind, old: count(kind, `old`), new: count(kind, `new`) }))
   return {
     clean: unexplained === 0,

@@ -183,6 +183,11 @@ export function decide(memo: Memo, signals: Signals, now: number): { pass: boole
 export interface DispatcherDeps {
   /** Brings the usage reading up to date, so the pass this poll may start can trust it. */
   refreshUsage(): Promise<void>
+  /**
+   * Records the push state and sends the test pushes asked for (docs/engine-pushes.md, "Push state
+   * and test pushes"), on every poll, whether or not a pass runs; without it, nothing does.
+   */
+  pushes?(): Promise<void>
   /** This poll's signals; throws when the mirror cannot be read. */
   read(): Promise<Signals>
   /** Run one pass to its end. */
@@ -199,8 +204,8 @@ export interface DispatcherDeps {
  * Poll and start passes until `signal` aborts, one pass at a time: the next poll waits for the
  * pass to end, and an abort during a pass stops the loop after it. Each poll first beats the
  * watchdog, then refreshes the usage reading; a failed beat or refresh is logged and that poll goes
- * on, and an abort during the refresh ends the loop. A failed read or pass is logged and the loop
- * goes on.
+ * on, and an abort during the refresh ends the loop. Then it does the push work, whose failure is
+ * logged too. A failed read or pass is logged and the loop goes on.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
   let memo = START
@@ -215,6 +220,9 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
       deps.log(`dispatcher: usage not refreshed: ${reason}`)
     }
     if (signal.aborted) break
+    await deps.pushes?.().catch((error) =>
+      deps.log(`dispatcher: push work failed: ${error instanceof Error ? error.message : error}`)
+    )
     try {
       const next = decide(memo, await deps.read(), deps.now())
       memo = next.memo

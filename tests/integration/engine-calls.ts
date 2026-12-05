@@ -24,6 +24,7 @@ import { setProjectReview } from "@server/engine-settings/review.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { setPriorities } from "@server/engine-settings/priorities.ts"
+import { requestTestPush } from "@server/engine-pushes/state.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { fakeEngineDependencies } from "../../apps/api/_testing/fake-engine-dependencies.ts"
@@ -51,6 +52,7 @@ import {
   EngineProjectLiveCommand,
   EngineProjectReviewCommand,
   EngineProjectStopCommand,
+  EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
 } from "../../apps/api/cqrs/commands.ts"
@@ -73,6 +75,7 @@ import {
   createEngineProjectLiveHandler,
   createEngineProjectReviewHandler,
   createEngineProjectStopHandler,
+  createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
 } from "../../apps/api/features/engine/handlers.ts"
@@ -139,6 +142,7 @@ export function engineCalls(
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     setPriorities: (value, expected, actor, at) => setPriorities(app, value, expected, actor, at),
+    requestTestPush: (actor, at) => requestTestPush(app, actor, at),
     now,
   })
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
@@ -160,6 +164,7 @@ export function engineCalls(
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
+  bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({
     operations: createEngineOperations({
       answer: (command) => bus.execute(command),
@@ -181,6 +186,7 @@ export function engineCalls(
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
       setPriorities: (command) => bus.execute(command),
+      requestTestPush: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: () => {},

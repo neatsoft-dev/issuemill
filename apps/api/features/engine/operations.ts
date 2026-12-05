@@ -12,6 +12,7 @@ import type {
   ProjectLiveChange,
   ProjectReviewChange,
   ProjectStopChange,
+  TestPushRequest,
   WaitingAnswer,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
@@ -36,6 +37,7 @@ import {
   EngineProjectLiveCommand,
   EngineProjectReviewCommand,
   EngineProjectStopCommand,
+  EnginePushTestCommand,
   EngineRunMessageCommand,
   type EngineRunMessageResult,
   EngineRunStopCommand,
@@ -47,6 +49,7 @@ export interface EngineOperationDependencies {
   addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
   answer(command: EngineAnswerCommand): Promise<WaitingAnswer>
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
+  requestTestPush(command: EnginePushTestCommand): Promise<TestPushRequest>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
@@ -206,6 +209,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setPriorities(
           new EnginePrioritiesSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.push.test": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.requestTestPush(
+          new EnginePushTestCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
   }

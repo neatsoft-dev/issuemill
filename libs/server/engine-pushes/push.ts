@@ -15,6 +15,8 @@ export enum PushKind {
   Ask = 3,
   /** The daily report (docs/engine-report.md): priority default. */
   Digest = 4,
+  /** A test push the owner asked for (docs/engine-pushes.md, "Test pushes"): priority default. */
+  Test = 5,
 }
 
 /** One push to send. */

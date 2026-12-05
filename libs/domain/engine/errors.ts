@@ -10,6 +10,7 @@ import {
   MAX_PRESSURE_PERCENT,
 } from "./load-limits.ts"
 import { PAUSE_REASON_MAX, PAUSE_UNTIL_MAX_DAYS, type PauseErrorCode } from "./pause.ts"
+import type { PushTestErrorCode } from "./push-state.ts"
 import {
   MAX_WAIT_HOURS,
   MAX_WEIGHT,
@@ -53,6 +54,7 @@ export type EngineErrorCode =
   | AccountErrorCode
   | GroupLimitErrorCode
   | PauseErrorCode
+  | PushTestErrorCode
   | CeilingErrorCode
   | LoadLimitsErrorCode
   | PrioritiesErrorCode
@@ -109,6 +111,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   PAUSE_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
+  PUSH_TEST_INVALID: `A test push takes no options. Nothing was asked for.`,
   PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
   PROJECT_CHECKS_INVALID:
     `List at most ${REQUIRED_CHECKS_MAX} check names of 1 to ${CHECK_NAME_MAX} characters each, ` +

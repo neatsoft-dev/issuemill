@@ -154,6 +154,9 @@ updates the demo in the same PR:
 - **The engine's own priorities** (`project_priorities` and `engine_priority_policy`,
   [engine-queue.md](engine-queue.md#set-the-priorities)) are wiped like the rest and seeded with
   nothing: a demo server runs no engine.
+- **The push state and test pushes** (`engine_push_state` and `engine_push_tests`,
+  [engine-pushes.md](engine-pushes.md#push-state-and-test-pushes)) are wiped like the rest and
+  seeded with nothing: a demo server runs no dispatcher, so the read answers no state.
 - **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
   [engine-queue.md](engine-queue.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.

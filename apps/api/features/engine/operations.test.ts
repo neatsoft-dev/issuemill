@@ -49,6 +49,7 @@ import {
   EngineProjectLiveCommand,
   EngineProjectReviewCommand,
   EngineProjectStopCommand,
+  EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
 } from "../../cqrs/commands.ts"
@@ -73,6 +74,7 @@ import {
   createEngineProjectLiveHandler,
   createEngineProjectReviewHandler,
   createEngineProjectStopHandler,
+  createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
 } from "./handlers.ts"
@@ -104,6 +106,7 @@ const CHAT_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e01`
 const BUSY_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e02`
 const UNKNOWN_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e03`
 const TURN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e11`
+const TEST_PUSH_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530f01`
 const STOP_NOW: RunStop = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
 type Audit = { userId: number; requestId: string | null }
@@ -167,6 +170,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const reviewSets: [string, boolean, Audit][] = []
   const reviewed = new Set<string>()
   const ceilingSets: [number, number, Audit][] = []
+  const testPushes: [Audit, Date][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, Date][] = []
   const registered = new Set(Object.keys(STATES))
@@ -402,6 +406,16 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       accounts.set(name, value)
       return Promise.resolve({ outcome: `set` as const, change })
     },
+    requestTestPush: (actor: Audit, at: Date) => {
+      testPushes.push([actor, at])
+      return Promise.resolve({
+        id: TEST_PUSH_ID,
+        requestedAt: at.toISOString(),
+        doneAt: null,
+        sent: null,
+        detail: null,
+      })
+    },
     setCeiling: (value: number, expected: number, actor: Audit) => {
       ceilingSets.push([value, expected, actor])
       const current = ceiling
@@ -458,6 +472,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
+  bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: createEngineOperations({
@@ -480,6 +495,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
       setPriorities: (command) => bus.execute(command),
+      requestTestPush: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
@@ -521,8 +537,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     ceilingSets,
     loadLimitSets,
     prioritySets,
+    testPushes,
     logged,
     writes: () => [
+      testPushes,
       answers,
       undos,
       stops,
@@ -588,6 +606,7 @@ describe(`engine operations`, () => {
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
+      requestTestPush: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
@@ -609,6 +628,7 @@ describe(`engine operations`, () => {
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
       [`engine.priorities.set`, `command`],
+      [`engine.push.test`, `command`],
     ])
   })
 
@@ -745,6 +765,7 @@ const WRITES = [
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
+  [`engine.push.test`, json({})],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -2136,5 +2157,39 @@ describe(`engine.priorities.set over POST /api/call`, () => {
     const short = prioritiesBody({ ...PRIORITIES, order: [`seed`] })
     expect(await refusal(await call(`engine.priorities.set`, short)))
       .toMatchObject(refused(400, `PRIORITIES_INVALID`))
+  })
+})
+
+describe(`engine.push.test over POST /api/call`, () => {
+  it(`records a test push request by the caller at the clock's time and answers it`, async () => {
+    const { call, testPushes } = harness()
+    const response = await call(`engine.push.test`, json({}))
+    expect(await response.json()).toEqual({
+      result: {
+        id: TEST_PUSH_ID,
+        requestedAt: NOW.toISOString(),
+        doneAt: null,
+        sent: null,
+        detail: null,
+      },
+    })
+    expect(testPushes.map(([actor, at]) => [actor.userId, at])).toEqual([[USER, NOW]])
+  })
+
+  it(`records once per idempotency key: the same key replays the first answer`, async () => {
+    const { call, testPushes } = harness()
+    const first = await (await call(`engine.push.test`, json({}), `push-1`)).json()
+    const again = await (await call(`engine.push.test`, json({}), `push-1`)).json()
+    expect(again).toEqual(first)
+    expect(testPushes).toHaveLength(1)
+  })
+
+  it(`answers 400 PUSH_TEST_INVALID for any payload but an empty object, asking nothing`, async () => {
+    const { call, testPushes } = harness()
+    for (const body of [json({ topic: `other` }), `null`, `[]`, `"go"`]) {
+      expect(await refusal(await call(`engine.push.test`, body)), body)
+        .toMatchObject(refused(400, `PUSH_TEST_INVALID`))
+    }
+    expect(testPushes).toEqual([])
   })
 })

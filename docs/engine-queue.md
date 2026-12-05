@@ -496,6 +496,9 @@ through the host's default `claude` login, which is assumed to be `personal`
 ignores the rest, the session line too (Claude Code 2.1.331 prints none). No weekly line is a
 failed read. It tries at most once every 6 minutes, also after a failure. A failed read or write
 is one `dispatcher: usage not refreshed` line, keeps the stored reading and never skips the poll.
+Then it records whether pushes are on and sends the test pushes the API recorded
+([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a
+`dispatcher:` line too and never skips the poll.
 
 ### Dry run
 

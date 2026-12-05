@@ -24,8 +24,10 @@ import {
   ProjectName,
   ProjectReviewBody,
   ProjectStopBody,
+  PushTestBody,
   RunMessageBody,
   StopRunBody,
+  type TestPushRequest,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
@@ -68,6 +70,7 @@ import type {
   EngineProjectLiveCommand,
   EngineProjectReviewCommand,
   EngineProjectStopCommand,
+  EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
   EngineWritePayload,
@@ -92,6 +95,8 @@ export interface EngineHandlerDependencies {
   now?: () => Date
   /** The group of project `name` now; `null` when it has none, or no project has the name. */
   projectGroupOf(name: string): Promise<string | null>
+  /** Records a test push request at `at`, or answers the one that waits already. */
+  requestTestPush(actor: AnswerActor, at: Date): Promise<TestPushRequest>
   /** The role of the live, unblocked person `userId`; `null` when there is none. */
   roleOf(userId: number): Promise<UserRole | null>
   /**
@@ -837,5 +842,23 @@ export function createEnginePrioritiesSetHandler(
     if (result.outcome === `invalid`) throw new EngineError(`PRIORITIES_INVALID`)
     if (result.outcome === `changed`) throw new EngineError(`PRIORITIES_CHANGED`, result.current)
     return result.change
+  }
+}
+
+/**
+ * `engine.push.test`: asks the engine on the host to send a test push on its next poll, with `{}`,
+ * and answers the {@link TestPushRequest}: a new one, or the one that waits already, so asking
+ * again before it goes out sends one push. Any other payload is `PUSH_TEST_INVALID`.
+ */
+export function createEnginePushTestHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EnginePushTestCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    if (PushTestBody(data.payload) instanceof type.errors) {
+      throw new EngineError(`PUSH_TEST_INVALID`)
+    }
+    return await dependencies.requestTestPush(actor, now())
   }
 }

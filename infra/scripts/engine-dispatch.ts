@@ -14,13 +14,16 @@
  * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
  * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its
  * bump PR is closed or its version is on JSR (`release-stop.ts`), and
- * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
- * the ntfy server: the host of `ENGINE_NTFY_URL`, which the task appends to its network permission
+ * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) and
+ * each test push asked for before it goes to the ntfy server: the host of `ENGINE_NTFY_URL`, which
+ * the task appends to its network permission
  * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`), or else `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the
  * owner's accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
  * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}). Once a day, before a pass,
- * it sweeps the worktrees of ended PRs (`close-out.ts`, `sweepWorktrees`).
+ * it sweeps the worktrees of ended PRs (`close-out.ts`, `sweepWorktrees`). Each poll, pass or
+ * none, it records whether pushes are on and sends the test pushes the API recorded
+ * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes").
  *
  * @module
  */
@@ -73,6 +76,7 @@ import {
 import { offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
+import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/state.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import {
@@ -80,6 +84,7 @@ import {
   hostEngineDeps,
   hostFiles,
   hostPusher,
+  hostReadAccounts,
   hostScan,
   readEvents,
   runsDir,
@@ -197,6 +202,15 @@ export async function main(signal: AbortSignal): Promise<number> {
     ]
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
+    const pushes = () =>
+      pushStatePoll({
+        env: processEnv,
+        readAccounts: hostReadAccounts(processEnv),
+        store: pushStateStore(sql),
+        send: (test) => push(test, null),
+        now: () => new Date(),
+        log: console.error,
+      })
     const recordAccounts = accountsRecorder({
       signedIn: () => offeredAccounts(hostAccountFiles, home),
       save: saveAccounts(sql),
@@ -228,6 +242,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         await recordAccounts()
         await refresh()
       },
+      pushes,
       read: () => readSignals(sql),
       pass: async () => {
         await sweep()

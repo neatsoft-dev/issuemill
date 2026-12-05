@@ -26,6 +26,7 @@ import type {
   ProjectReviewChange,
   ProjectStopChange,
   RunStop,
+  TestPushRequest,
   WaitingAnswer,
 } from "@domain/engine"
 export interface UserProfileUpdatePayload {
@@ -282,5 +283,11 @@ export class EngineLoadLimitsSetCommand implements Command<EngineWritePayload, L
 /** An administrator sets the new engine's own project priorities (docs/engine-queue.md). */
 export class EnginePrioritiesSetCommand implements Command<EngineWritePayload, PrioritiesChange> {
   __resultType?: PrioritiesChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator asks the engine for a test push (docs/engine-pushes.md, "Test pushes"). */
+export class EnginePushTestCommand implements Command<EngineWritePayload, TestPushRequest> {
+  __resultType?: TestPushRequest
   constructor(public data: EngineWritePayload) {}
 }

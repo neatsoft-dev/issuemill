@@ -204,10 +204,15 @@ export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
     env,
     now: () => new Date(),
     fetch: globalThis.fetch,
-    readAccounts: async () =>
-      new TextDecoder().decode(await hostFiles.readText(accountsFile(env), ACCOUNTS_MAX_BYTES)),
+    readAccounts: hostReadAccounts(env),
     scan: hostScan(env),
   })
+}
+
+/** Reads the account tokens file ({@link accountsFile}) on this host; throws when it cannot. */
+export function hostReadAccounts(env: EnvReader): () => Promise<string> {
+  return async () =>
+    new TextDecoder().decode(await hostFiles.readText(accountsFile(env), ACCOUNTS_MAX_BYTES))
 }
 
 /** The longest event log the rescue of a run with no answer reads. */

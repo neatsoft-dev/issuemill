@@ -46,7 +46,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   views, the day's spend, and the queue's, the pushes', the red main's and the daily report's
   differences, each explained or not, with a verdict.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, the guard that keeps every
-  instance but the live one off the owner's real topic, and `engine:push`.
+  instance but the live one off the owner's real topic, `engine:push`, and the push state and test
+  pushes the API reads and asks for.
 - [The website's numbers](website-numbers.md): the real counts the public website shows, where
   each comes from, the weekly issue that refreshes them and how a page shows one.
 - [Engine report](engine-report.md): the daily report from the mirror's tables, printed, stored and

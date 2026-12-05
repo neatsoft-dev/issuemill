@@ -55,6 +55,7 @@ import {
   EngineProjectLiveCommand,
   EngineProjectReviewCommand,
   EngineProjectStopCommand,
+  EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
   OnboardingMarkCommand,
@@ -136,6 +137,7 @@ import { engineProjectGroupHandler } from "@api/cqrs/command-handlers/engine-pro
 import { engineCeilingSetHandler } from "@api/cqrs/command-handlers/engine-ceiling-set.ts"
 import { engineLoadLimitsSetHandler } from "@api/cqrs/command-handlers/engine-load-limits-set.ts"
 import { enginePrioritiesSetHandler } from "@api/cqrs/command-handlers/engine-priorities-set.ts"
+import { enginePushTestHandler } from "@api/cqrs/command-handlers/engine-push-test.ts"
 import { preferencesGetHandler } from "@api/cqrs/query-handlers/preferences-get.ts"
 import { preferencesSaveHandler } from "@api/cqrs/command-handlers/preferences-save.ts"
 import { preferencesDeviceHandler } from "@api/cqrs/command-handlers/preferences-device.ts"
@@ -314,6 +316,7 @@ commandBus.register(EngineProjectGroupCommand, engineProjectGroupHandler)
 commandBus.register(EngineCeilingSetCommand, engineCeilingSetHandler)
 commandBus.register(EngineLoadLimitsSetCommand, engineLoadLimitsSetHandler)
 commandBus.register(EnginePrioritiesSetCommand, enginePrioritiesSetHandler)
+commandBus.register(EnginePushTestCommand, enginePushTestHandler)
 commandBus.register(PreferencesSaveCommand, preferencesSaveHandler)
 commandBus.register(PreferencesDeviceCommand, preferencesDeviceHandler)
 commandBus.register(GroupCreateCommand, groupCreateHandler)

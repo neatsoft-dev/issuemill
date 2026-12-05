@@ -1,5 +1,6 @@
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
+import { requestTestPush } from "@server/engine-pushes/state.ts"
 import { sendChat } from "@server/engine-runs/chat-request.ts"
 import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
@@ -34,6 +35,7 @@ export const engineDependencies: EngineHandlerDependencies = {
   answer: (input, actor) => answerRow(sql, input, actor),
   messageRun: (id, text, actor, at) => sendMessage(sql, id, text, actor, at),
   projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
+  requestTestPush: (actor, at) => requestTestPush(sql, actor, at),
   roleOf: (userId) => liveUserRole(sql, userId),
   scopeOf: async (userId) => readGroupScope(sql, userId, await liveUserRole(sql, userId)),
   sendChat: (question, actor, at) => sendChat(sql, question, actor, at),

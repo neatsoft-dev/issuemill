@@ -56,7 +56,7 @@ too.
    scan that cannot run (no `gitleaks`, over 60 seconds), sends `Push held back` instead, with a
    body that says to read it on the machine.
 4. **The send**, with `NtfyClient` from `@spy4x/integrations`: priority urgent for an urgent push,
-   default for good news and asks, retried for up to 20 seconds. The client makes the title
+   default for every other kind, retried for up to 20 seconds. The client makes the title
    header-safe, so a non-ASCII character arrives as `?` ([spy4x/ts-libs#928](https://github.com/spy4x/ts-libs/issues/928)). A body is cut to 4096 bytes, where ntfy would
    turn it into an attachment.
 5. **The record.** A push ntfy took is a row in `pushes` (`2026_12_16_0009_engine_pushes.sql`):
@@ -109,6 +109,47 @@ trouble pushes, "gh failed" and "nothing to start"
 
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.
+
+## Push state and test pushes
+
+Only the host can tell whether a push can go out: the API's container has no account tokens file.
+So the dispatcher works it out on every poll, whether or not a pass runs, and the API reads what it
+recorded.
+
+**The state** is the one row of `engine_push_state`
+(`t_2026_12_05_002100_engine_push_state.sql`): on or off, the server's host (with its port, never
+the URL, which can carry `user:pass@`), the topic, whether it is the live topic, the guard's reason
+when off, and `recorded_at`, the last poll that wrote it. It is the [guard](#settings) run on the
+dispatcher's environment and account tokens file, exactly as a push would run it. The token is never
+stored. A poll that changes what the row says sends an engine change hint; one that only renews
+`recorded_at` does not.
+
+### Test pushes
+
+`engine.push.test` asks the engine for a test push. It takes `{}` and nothing else
+(`PUSH_TEST_INVALID` otherwise), needs an administrator as [`engine.pause.set`](engine-pause.md)
+does (`ENGINE_ADMIN_ONLY` below that, 401 signed out), and goes through the socket or
+`POST /api/call/engine.push.test` with an idempotency key: a retry with the same key replays the
+first answer. It records a row in `engine_push_tests` (a UUID v7 id, `requested_at`,
+`requested_by`) and answers it. While one waits (`done_at` empty), a new ask answers the waiting
+one and adds none; a partial unique index lets only one wait, so two asks at once add one row.
+
+On its next poll the dispatcher claims every waiting row (`UPDATE … WHERE done_at IS NULL …
+RETURNING`, so of two dispatchers only one gets a row), sends each one push of kind test through
+the path above, and records `sent` and `detail`: `sent to ENGINE_NTFY_TOPIC`, or the guard's reason
+when pushes are off. A test push is not good news, so the daily cap never holds it back. A claimed
+row has `done_at` set before the send, so a crash in between leaves it with `sent` empty and never
+sends it twice. A detail never shows the token nor a URL's `user:pass@`.
+
+All of this fails open: a write or read that fails is one `dispatcher:` log line (`push state not
+recorded`, `test pushes not read`, `test push <id> outcome not recorded`) and never stops the poll.
+
+**The read.** `GET /api/engine/pushes` answers `{ state, test }`: the recorded state (`null` before
+the first poll) and the latest test request with its outcome (`null` when none was asked). It is
+for administrators only, its role read live (403 `ENGINE_ADMIN_ONLY` for an operator or supervisor,
+404 below operator as every engine read), since the topic is enough to subscribe on a public ntfy
+server. A state change, a new request and an outcome each send an engine change hint, so an open
+page reads it again.
 
 ## Next
 

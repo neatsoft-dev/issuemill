@@ -18,6 +18,7 @@ export function fakeEngineDependencies(
     answer: missing(`answer`),
     messageRun: missing(`messageRun`),
     projectGroupOf: missing(`projectGroupOf`),
+    requestTestPush: missing(`requestTestPush`),
     roleOf: missing(`roleOf`),
     scopeOf: missing(`scopeOf`),
     sendChat: missing(`sendChat`),

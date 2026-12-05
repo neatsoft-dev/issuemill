@@ -2653,7 +2653,7 @@ CREATE TABLE queue_plan (
 CREATE TABLE pushes (
     id UUID PRIMARY KEY,
     at TIMESTAMPTZ(3) NOT NULL,
-    -- 1 urgent, 2 good, 3 ask, 4 digest.
+    -- 1 urgent, 2 good, 3 ask, 4 digest, 5 test.
     kind INT2 NOT NULL,
     -- The title sent: `Push held back` when the secret scan held the text back.
     title TEXT NOT NULL,
@@ -2661,7 +2661,7 @@ CREATE TABLE pushes (
     run_id UUID REFERENCES runs (id) ON DELETE SET NULL,
     -- Sent to the live topic after the handover; FALSE while it is the test topic.
     live BOOLEAN NOT NULL,
-    CONSTRAINT pushes_kind_check CHECK (kind BETWEEN 1 AND 4)
+    CONSTRAINT pushes_kind_check CHECK (kind BETWEEN 1 AND 5)
 );
 
 CREATE INDEX pushes_by_kind ON pushes (kind, at);
@@ -2847,6 +2847,38 @@ CREATE TABLE engine_ceiling (
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
+
+-- Whether the engine's pushes are on, as the dispatcher saw it on its last poll
+-- (docs/engine-pushes.md, "Push state and test pushes"). One row at most. On: the ntfy server's host,
+-- never the URL or the token, and the topic. Off: the guard's reason.
+CREATE TABLE engine_push_state (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    enabled BOOLEAN NOT NULL,
+    host TEXT,
+    topic TEXT,
+    live BOOLEAN NOT NULL,
+    reason TEXT,
+    recorded_at TIMESTAMPTZ(3) NOT NULL,
+    CONSTRAINT engine_push_state_shape CHECK (
+        (enabled AND host IS NOT NULL AND topic IS NOT NULL AND reason IS NULL)
+        OR (NOT enabled AND host IS NULL AND topic IS NULL AND reason IS NOT NULL AND NOT live)
+    )
+);
+
+-- One row per test push asked for. `done_at` is set when a dispatcher claims it; `sent` and
+-- `detail` are what came of it, NULL until recorded. At most one waits.
+CREATE TABLE engine_push_tests (
+    id UUID PRIMARY KEY,
+    requested_at TIMESTAMPTZ(3) NOT NULL,
+    requested_by INT4,
+    done_at TIMESTAMPTZ(3),
+    sent BOOLEAN,
+    detail TEXT,
+    CONSTRAINT engine_push_tests_detail_check CHECK (char_length(detail) <= 500)
+);
+
+CREATE UNIQUE INDEX engine_push_tests_one_pending ON engine_push_tests ((TRUE)) WHERE done_at IS NULL;
+CREATE INDEX engine_push_tests_by_time ON engine_push_tests (requested_at);
 
 -- Each project stopped from the API (docs/engine-projects.md, "Stop a project"), with why: a pass
 -- with a live project starts no run there. Clearing the stop deletes the row.

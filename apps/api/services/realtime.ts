@@ -166,6 +166,7 @@ const ENGINE_ERROR_CODES: Record<
   GROUP_LIMIT_CHANGED: "conflict",
   PAUSE_INVALID: "bad_request",
   PAUSE_CHANGED: "conflict",
+  PUSH_TEST_INVALID: "bad_request",
   PROJECT_LIVE_INVALID: "bad_request",
   PROJECT_CHECKS_INVALID: "bad_request",
   PROJECT_STOP_INVALID: "bad_request",

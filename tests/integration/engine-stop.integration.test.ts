@@ -97,6 +97,8 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     checkProject: () => Promise.reject(new Error(`not checked here`)),
     digests: () => Promise.reject(new Error(`not read here`)),
     digest: () => Promise.reject(new Error(`not read here`)),
+    pushes: () => Promise.reject(new Error(`not read here`)),
+    roleOf: () => Promise.reject(new Error(`not read here`)),
   })
   const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
   const mounted = mountRoute(`/engine`, route, auth)
