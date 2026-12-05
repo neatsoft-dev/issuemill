@@ -73,8 +73,12 @@ export const OWNER_ACTION = [`blocked`, `declined`]
 
 /** The part of a JSR package's `meta.json` that says which versions exist. */
 const JsrMeta = type({ versions: { "[string]": { "yanked?": `boolean` } } })
-/** The part of a Woodpecker pipeline read. The pattern keeps a long or odd status out of a reason. */
-const Pipeline = type({ status: /^[a-z_-]{1,32}$/ })
+/** A Woodpecker status. The pattern keeps a long or odd status out of a reason. */
+const Status = type(/^[a-z_-]{1,32}$/)
+/** The part of a Woodpecker pipeline read. */
+const Pipeline = type({ status: Status, "event?": `string`, "ref?": `string` })
+/** Final states Woodpecker gives a push pipeline when a newer push replaces it. */
+const REPLACED = [`killed`, `skipped`]
 /** The most pages {@link pipelinesMet} reads for one entry: 500 pipelines. */
 export const PIPELINE_PAGES = 10
 /** The part of Woodpecker's repository lookup read. */
@@ -221,7 +225,8 @@ export async function woodpecker(
 /**
  * The status of the Woodpecker pipeline at `url`, or `null`: an address on another host, no token,
  * a network error, a timeout, a redirect, a non-2xx answer, one over {@link ANSWER_MAX_BYTES} or one
- * of another shape.
+ * of another shape. A `push` pipeline that ended {@link REPLACED} answers the status of the newer
+ * one that replaced it, when {@link replacement} finds one.
  */
 async function pipelineStatus(host: ConditionHost, url: string): Promise<string | null> {
   const [, id, number] = pipelineUrl().exec(url) ?? []
@@ -230,7 +235,40 @@ async function pipelineStatus(host: ConditionHost, url: string): Promise<string 
     const token = await tokenOf(host)
     if (!token) return null
     const pipeline = Pipeline(await woodpecker(host, token, `repos/${id}/pipelines/${number}`))
-    return pipeline instanceof type.errors ? null : pipeline.status
+    if (pipeline instanceof type.errors) return null
+    const { status, event, ref } = pipeline
+    if (!REPLACED.includes(status) || event !== `push` || !ref) return status
+    return await replacement(host, token, id, Number(number), ref) ?? status
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The status of the newest `push` pipeline of `ref` numbered above `number` on page 1 of
+ * repository `id`'s pipeline list (50, newest first), the one that replaced pipeline `number`.
+ * `null` when the page lists none, cannot be read (see {@link woodpecker}) or has another shape,
+ * or that pipeline's status is missing or odd. One bounded read, whatever the page holds.
+ */
+async function replacement(
+  host: ConditionHost,
+  token: string,
+  id: string,
+  number: number,
+  ref: string,
+): Promise<string | null> {
+  try {
+    const list = PipelinePage(
+      await woodpecker(host, token, `repos/${id}/pipelines?perPage=50&page=1`),
+    )
+    if (list instanceof type.errors) return null
+    const newer = list.filter((pipeline) =>
+      pipeline.number > number && pipeline.event === `push` && pipeline.ref === ref
+    )
+    if (newer.length === 0) return null
+    const newest = newer.reduce((a, b) => (b.number > a.number ? b : a))
+    const status = Status(newest.status)
+    return status instanceof type.errors ? null : status
   } catch {
     return null
   }

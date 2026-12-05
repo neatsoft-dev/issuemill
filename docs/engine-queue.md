@@ -400,6 +400,7 @@ neither it counts as met, as the old tick does.
 | A pipelines hold is unmet, or Woodpecker cannot read it         | Nothing: the item keeps waiting                                                       |
 | Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |
 | A watched pipeline is `blocked`, `declined` or ended otherwise  | Queues the item at rank 0 as a lead run on why it stopped, inside the project's limit |
+| A watched `push` pipeline ended `killed` or `skipped`, and a newer `push` pipeline of the same ref is on the newest page of 50 | Follows the newest such pipeline's status, as the rows above say; without one, or when the page cannot be read, the watched pipeline stopped |
 | A watched pipeline is created, pending, running or unreadable   | Keeps watching, and stops the watch once it is more than 3 hours old                  |
 | `watches` is not a list of pipeline watches                     | Wakes nothing and logs `pipeline watch of <issue> failed`                             |
 

@@ -201,6 +201,94 @@ Deno.test(`a pipeline answer past the size limit is cut off and is unreadable`, 
   expect(seen.cancelled).toBe(true)
 })
 
+/** Page 1 of repository 7's pipeline list, newest first. */
+const LIST = `https://ci.example.com/api/repos/7/pipelines?perPage=50&page=1`
+const MAIN = `refs/heads/main`
+/** A watched pipeline 41 of `event` on main ended `status`, beside the list answer `list`. */
+const replaced =
+  (status: string, list: () => Response | Promise<Response>, event = `push`) => (url: string) =>
+    url === API ? json({ number: 41, event, ref: MAIN, status }) : list()
+
+Deno.test(`a killed push pipeline a newer one on its branch passed reads as passed`, async () => {
+  const listed = [
+    { number: 43, event: `push`, ref: MAIN, status: `success` },
+    { number: 42, event: `push`, ref: MAIN, status: `killed` },
+  ]
+  const { calls, reads } = hostOf(replaced(`killed`, () => json(listed)))
+  expect(await reads.pipelineStatus(PIPELINE)).toBe(`success`)
+  expect(calls.map((call) => call.url)).toEqual([API, LIST])
+  expect(calls[1].init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
+})
+
+Deno.test(`a skipped push pipeline follows a newer one on its branch that still runs`, async () => {
+  const listed = [{ number: 42, event: `push`, ref: MAIN, status: `running` }]
+  const { reads } = hostOf(replaced(`skipped`, () => json(listed)))
+  expect(await reads.pipelineStatus(PIPELINE)).toBe(`running`)
+})
+
+Deno.test(`a killed push pipeline takes the failure of the newer one on its branch`, async () => {
+  const listed = [{ number: 42, event: `push`, ref: MAIN, status: `failure` }]
+  const { reads } = hostOf(replaced(`killed`, () => json(listed)))
+  expect(await reads.pipelineStatus(PIPELINE)).toBe(`failure`)
+})
+
+Deno.test(`a killed push pipeline stays killed without a newer one of its branch and event`, async () => {
+  const lists = [
+    [{ number: 42, event: `push`, ref: `refs/heads/feature`, status: `success` }],
+    [{ number: 42, event: `cron`, ref: MAIN, status: `success` }],
+    [{ number: 40, event: `push`, ref: MAIN, status: `success` }],
+    [],
+  ]
+  for (const listed of lists) {
+    expect(await hostOf(replaced(`killed`, () => json(listed))).reads.pipelineStatus(PIPELINE))
+      .toBe(`killed`)
+  }
+})
+
+Deno.test(`a skipped push pipeline stays skipped when the list cannot be read`, async () => {
+  const answers = [
+    () => json([{ number: 42, event: `push`, ref: MAIN, status: `success` }], 500),
+    () => json({ number: 42 }),
+    () => json([{ number: `42`, event: `push`, ref: MAIN, status: `success` }]),
+    () => json([{ number: 42, event: `push`, ref: MAIN, status: `SUCCESS` }]),
+    () => new Response(`<html>`),
+    () => Promise.reject(new TypeError(`refused`)),
+    () => oversized(ANSWER_MAX_BYTES * 2).response,
+  ]
+  for (const answer of answers) {
+    expect(await hostOf(replaced(`skipped`, answer)).reads.pipelineStatus(PIPELINE))
+      .toBe(`skipped`)
+  }
+})
+
+Deno.test(`a full list page costs one read and its newest matching pipeline wins`, async () => {
+  const listed = Array.from({ length: 50 }, (_, i) => ({
+    number: 91 - i,
+    event: `push`,
+    ref: MAIN,
+    status: i === 0 ? `pending` : `killed`,
+  }))
+  const { calls, reads } = hostOf(replaced(`killed`, () => json(listed.toReversed())))
+  expect(await reads.pipelineStatus(PIPELINE)).toBe(`pending`)
+  expect(calls.map((call) => call.url)).toEqual([API, LIST])
+})
+
+Deno.test(`a killed tag pipeline stays killed and reads no list`, async () => {
+  const listed = [{ number: 42, event: `tag`, ref: MAIN, status: `success` }]
+  const { calls, reads } = hostOf(replaced(`killed`, () => json(listed), `tag`))
+  expect(await reads.pipelineStatus(PIPELINE)).toBe(`killed`)
+  expect(calls.map((call) => call.url)).toEqual([API])
+})
+
+Deno.test(`a push pipeline that passed or failed keeps its status and reads no list`, async () => {
+  const listed = [{ number: 42, event: `push`, ref: MAIN, status: `running` }]
+  for (const status of [`success`, `failure`]) {
+    const { calls, reads } = hostOf(replaced(status, () => json(listed)))
+    expect(await reads.pipelineStatus(PIPELINE)).toBe(status)
+    expect(calls.map((call) => call.url)).toEqual([API])
+  }
+})
+
 /** Three green `pull_request_metadata` pipelines of acme/seed numbered above 100. */
 const HOLD = `pipelines acme/seed pull_request_metadata 3 after 100`
 const LOOKUP = `https://ci.example.com/api/repos/lookup/acme/seed`
