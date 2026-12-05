@@ -23,8 +23,8 @@ Deno.test(`the engine:run task has the permissions the units' commands get`, asy
   expect(flags).toEqual([...PERMISSIONS])
 })
 
-Deno.test(`runs live under ringmaster-next, never in the old instance's state`, () => {
-  expect(runsDir(env({ HOME: `/home/me` }))).toBe(`/home/me/.local/state/ringmaster-next/runs`)
+Deno.test(`runs live under issuemill, never in the old instance's state`, () => {
+  expect(runsDir(env({ HOME: `/home/me` }))).toBe(`/home/me/.local/state/issuemill/runs`)
   expect(runsDir(env({ HOME: `/home/me`, ENGINE_RUNS_DIR: `/tmp/runs/` }))).toBe(`/tmp/runs`)
   for (const dir of [`/home/me/.local/state/agent-run`, `/home/me/.local/state/agent-run/x`]) {
     expect(() => runsDir(env({ HOME: `/home/me`, ENGINE_RUNS_DIR: dir }))).toThrow(`old instance`)

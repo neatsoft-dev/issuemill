@@ -6,7 +6,7 @@ import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue
 import { PERMISSIONS } from "./engine-tick.ts"
 import { BEAT_COMMAND, watchdogBeat } from "./engine-dispatch.ts"
 
-const UNIT = `infra/systemd/ringmaster-next-engine-dispatcher.service`
+const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
 
 /** The values of `key` in a unit file, in order. */
 function values(unit: string, key: string): string[] {
@@ -100,8 +100,8 @@ Deno.test(`the engine:dispatch task may start runs, read usage, the account toke
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,jsr.io,ntfy-cloud.antonshubin.com<net-hosts>`,
-    `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying`,
-    `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
+    `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying`,
+    `-W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker`,
   ])
   expect(script).toBe(`./infra/scripts/engine-dispatch.ts`)
@@ -125,7 +125,7 @@ Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks, write onl
     `-N=$DB_HOST:$DB_PORT,jsr.io<net-hosts>`,
   ])
   expect(flags.filter((flag) => flag.startsWith(`-W`))).toEqual([
-    `-W=$HOME/.local/state/ringmaster-next/runs`,
+    `-W=$HOME/.local/state/issuemill/runs`,
   ])
   expect(script).toBe(`./infra/scripts/engine-tick.ts`)
 })

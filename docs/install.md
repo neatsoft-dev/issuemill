@@ -147,8 +147,8 @@ Then sign `gh` in with it, let `git` use it, and write the copy the systemd unit
 ```sh
 gh auth login --with-token   # paste the token, then Enter and Ctrl-D
 gh auth setup-git
-mkdir -p ~/.config/ringmaster-next
-(umask 077 && printf 'GH_TOKEN=%s\n' "$(gh auth token)" > ~/.config/ringmaster-next/github.env)
+mkdir -p ~/.config/issuemill
+(umask 077 && printf 'GH_TOKEN=%s\n' "$(gh auth token)" > ~/.config/issuemill/github.env)
 ```
 
 Lead runs use `gh`'s own login; the units use `github.env`
@@ -188,14 +188,14 @@ them from the checkout, so they find it by their own path:
 ```sh
 for unit in engine-mirror.service engine-mirror.timer engine-dispatcher.service \
   engine-dispatcher-failed.service; do
-  systemctl --user link "$PWD/infra/systemd/ringmaster-next-$unit"
+  systemctl --user link "$PWD/infra/systemd/issuemill-$unit"
 done
-systemctl --user enable --now ringmaster-next-engine-mirror.timer
-systemctl --user start ringmaster-next-engine-mirror.service
-systemctl --user enable --now ringmaster-next-engine-dispatcher.service
+systemctl --user enable --now issuemill-engine-mirror.timer
+systemctl --user start issuemill-engine-mirror.service
+systemctl --user enable --now issuemill-engine-dispatcher.service
 ```
 
-Check: `journalctl --user -u ringmaster-next-engine-mirror -n 5` shows
+Check: `journalctl --user -u issuemill-engine-mirror -n 5` shows
 `"msg":"engine-mirror checkouts","checkouts":1`. A fresh installation has no old engine, so the
 line before it says `engine-mirror skipped`. Through `su` or `sudo`, set
 `XDG_RUNTIME_DIR=/run/user/$(id -u)` first, or `systemctl --user` cannot reach your session.
@@ -245,7 +245,7 @@ A project starts in shadow mode: the engine only records what it would start. St
 dispatcher, so setting the project live starts nothing yet, and ask what a pass would decide:
 
 ```sh
-systemctl --user stop ringmaster-next-engine-dispatcher.service
+systemctl --user stop issuemill-engine-dispatcher.service
 deno task engine:settings set live on --project shop
 deno task engine:tick --dry-run
 ```
@@ -258,7 +258,7 @@ shop`, fix the labels or limits, and run it again.
 When it looks right, start the dispatcher. Its next pass starts the first lead run:
 
 ```sh
-systemctl --user start ringmaster-next-engine-dispatcher.service
+systemctl --user start issuemill-engine-dispatcher.service
 ```
 
 Follow it on **Now** in the app.

@@ -125,7 +125,7 @@ async function rig(pushMs?: number) {
     async leftovers() {
       const trees = (await git(main, `worktree`, `list`, `--porcelain`)).split(`\n`)
         .filter((line) => line.startsWith(`worktree `))
-      const pins = join(home, `.local`, `state`, `ringmaster-next`, `pins`)
+      const pins = join(home, `.local`, `state`, `issuemill`, `pins`)
       const kept = await Array.fromAsync(Deno.readDir(pins)).catch(() => [])
       const refs = await git(main, `for-each-ref`, `refs/ringmaster-next`)
       return { trees: trees.length, kept: kept.length, refs }

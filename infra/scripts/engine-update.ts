@@ -502,7 +502,7 @@ async function recordSkip(
     const since = new Date(after.held.since).toISOString()
     const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
       READ_WHY
-    if (await push(deps, [], `ringmaster-next: update stuck`, body)) {
+    if (await push(deps, [], `issuemill: update stuck`, body)) {
       after = { ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } }
     }
   }
@@ -547,7 +547,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
     if (next.push) {
       const body = `The engine update could not deploy ${short} of ${REPO} ` +
         `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`
-      await push(deps, [`--urgent`], `ringmaster-next: deploy failed`, body)
+      await push(deps, [`--urgent`], `issuemill: deploy failed`, body)
     }
     if (failed === null) return { success: true, output: `deployed ${short}` }
     return {

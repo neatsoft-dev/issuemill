@@ -12,7 +12,7 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
 ## What it does
 
 1. `start` adds a row to `runs` (status `running`), writes the brief to the run's folder, and
-   starts the unit `ringmaster-next-run-<id>.service` with `systemd-run --user`.
+   starts the unit `issuemill-run-<id>.service` with `systemd-run --user`.
 2. The unit's main process is `engine:run supervise <id>`. It runs `claude -p` in an empty
    environment plus the variables in "Variables" (below), with the brief on its input and its
    stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
@@ -119,7 +119,7 @@ deno task engine:run wait <id>
 | Variable          | Default                                | Meaning                                   |
 | ----------------- | -------------------------------------- | ----------------------------------------- |
 | `DB_*`            | `infra/envs/.env`                      | This instance's Postgres                  |
-| `ENGINE_RUNS_DIR` | `~/.local/state/ringmaster-next/runs`  | Where run folders go; absolute            |
+| `ENGINE_RUNS_DIR` | `~/.local/state/issuemill/runs`  | Where run folders go; absolute            |
 | `ENGINE_ENV_FILE` | `infra/envs/.env` of this checkout     | The file the units read the DB login from |
 | `ENGINE_HARNESS`  | `shipped`                              | The agents and rules a run gets ("The harness") |
 
@@ -439,7 +439,7 @@ text) and a change notice (`t_2026_11_28_182931_chats.sql`). A follow-up locks i
 before the busy check, so two follow-ups at once record one and refuse the other.
 
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
-`ringmaster-next-engine-chat.service`, installed as
+`issuemill-engine-chat.service`, installed as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;
 `libs/server/engine-runs/chat-starter.ts`). Every 5 seconds a pass:
 
@@ -450,7 +450,7 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
 2. counts the chat runs that are running: at two, it starts nothing, and the next turns wait for a
    later pass.
 3. starts a read run for each of the oldest unanswered turns, up to two running in all: named
-   `chat`, on `opus` at `medium` effort, in `~/apps/ringmaster-next`, with a 900-second deadline, a
+   `chat`, on `opus` at `medium` effort, in `~/apps/issuemill`, with a 900-second deadline, a
    $2 budget, 40 turns and nothing allowed beyond the read tools (`allow` is empty, so no shell
    and no database). The brief carries the data instead. A first turn's brief
    (`chat-brief.md`) holds the question, then the asked-about run's row, its answer and its
@@ -541,10 +541,11 @@ spent so far. The Runs page still reads only the mirror. The daily charts read t
 
 The old engine (`agent-run`, in [acme/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) keeps
 running on the same machine. The new one shares nothing with it: its units are
-`ringmaster-next-run-*`, never `agent-run-*`; its state is under `ringmaster-next`, and
+`issuemill-run-*`, never `agent-run-*`; its state is under `issuemill`, and
 `ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.
 These machine names (the repository, the folders and the unit names) live in one module,
-`libs/domain/engine/machine-names.ts`, for the rename to Issuemill to change at once.
+`libs/domain/engine/machine-names.ts`, with the old `ringmaster-next` names the cutover and its
+rollback still need ([homelab-engine-jobs.md](homelab-engine-jobs.md#cutover-to-issuemill)).
 
 ## The systemd proof
 

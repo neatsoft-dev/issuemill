@@ -33,7 +33,7 @@ safe to run again.
 `gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
 in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
 dispatcher, the engine update, the transcript import, the daily report and the numbers issue) read
-`GH_TOKEN` from `~/.config/ringmaster-next/github.env` instead. Without the file they fall back to
+`GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
 the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
 
 Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
@@ -41,14 +41,14 @@ which replace the token. `printf` is a shell builtin, so the token never shows i
 `umask` keeps the file readable by this user alone:
 
 ```sh
-mkdir -p ~/.config/ringmaster-next
-(umask 077 && printf 'GH_TOKEN=%s\n' "$(gh auth token)" > ~/.config/ringmaster-next/github.env)
+mkdir -p ~/.config/issuemill
+(umask 077 && printf 'GH_TOKEN=%s\n' "$(gh auth token)" > ~/.config/issuemill/github.env)
 ```
 
 Check that a unit signs in without the keyring; it prints `spy4x`:
 
 ```sh
-systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/ringmaster-next/github.env" gh api user --jq .login
+systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/issuemill/github.env" gh api user --jq .login
 ```
 
 Lead runs start from an empty environment and still use the keyring.
@@ -65,22 +65,22 @@ mode the pass starts a lead run per `start` row, and only while `runs-dashboard.
 Install or refresh it; `restart` makes a running dispatcher load the new code:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher-failed.service"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-dispatcher.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-dispatcher-failed.service"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-dispatcher.service
-systemctl --user restart ringmaster-next-engine-dispatcher.service
+systemctl --user enable --now issuemill-engine-dispatcher.service
+systemctl --user restart issuemill-engine-dispatcher.service
 ```
 
 Check that it runs and read its passes, one `dispatcher:` line each with the tick's JSON:
 
 ```sh
-systemctl --user status ringmaster-next-engine-dispatcher.service --no-pager
-journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
+systemctl --user status issuemill-engine-dispatcher.service --no-pager
+journalctl --user -u issuemill-engine-dispatcher.service -n 20 --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
+To stop it, `systemctl --user disable --now issuemill-engine-dispatcher.service`. It ends
 after the pass it is in. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
 hands the dispatcher one SIGTERM.
@@ -92,22 +92,22 @@ Two cases send one urgent push each through `deno task engine:push`
 
 - **It crash-loops.** systemd restarts a crashed dispatcher 30 seconds later. Past 5 starts in 10
   minutes it stops restarting, the unit fails, and its `OnFailure=` starts
-  `ringmaster-next-engine-dispatcher-failed.service`, which sends `ringmaster-next: dispatcher
+  `issuemill-engine-dispatcher-failed.service`, which sends `issuemill: dispatcher
   stopped`. Once the cause is fixed, start it again with
-  `systemctl --user reset-failed ringmaster-next-engine-dispatcher.service` and
-  `systemctl --user start ringmaster-next-engine-dispatcher.service`.
+  `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
+  `systemctl --user start issuemill-engine-dispatcher.service`.
 - **It hangs.** Every poll pings the unit's watchdog with `systemd-notify`. A poll that has not
   ended in 30 minutes gets the dispatcher killed and restarted, and its `ExecStopPost=` sends
-  `ringmaster-next: dispatcher hung`.
+  `issuemill: dispatcher hung`.
 
 A push that cannot go out, such as one [the guard](engine-pushes.md#settings) holds back, fails
 neither unit; its JSON line is in the journal. Check that the failure unit is linked and that the
 dispatcher runs under its watchdog and start limit:
 
 ```sh
-systemctl --user cat ringmaster-next-engine-dispatcher-failed.service --no-pager
-systemctl --user show ringmaster-next-engine-dispatcher.service -p OnFailure -p WatchdogUSec -p StartLimitBurst -p RestartMode
-journalctl --user -u ringmaster-next-engine-dispatcher-failed.service -n 5 --no-pager
+systemctl --user cat issuemill-engine-dispatcher-failed.service --no-pager
+systemctl --user show issuemill-engine-dispatcher.service -p OnFailure -p WatchdogUSec -p StartLimitBurst -p RestartMode
+journalctl --user -u issuemill-engine-dispatcher-failed.service -n 5 --no-pager
 ```
 
 `OnFailure` names the failure unit, `WatchdogUSec` reads `30min`, `StartLimitBurst` `5` and
@@ -123,28 +123,28 @@ and that row only.
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.timer"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-report.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-report.timer"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-report.timer
+systemctl --user enable --now issuemill-engine-report.timer
 ```
 
 Make one report now and read it:
 
 ```sh
-systemctl --user start ringmaster-next-engine-report.service
-journalctl --user -u ringmaster-next-engine-report.service -n 80 --no-pager
+systemctl --user start issuemill-engine-report.service
+journalctl --user -u issuemill-engine-report.service -n 80 --no-pager
 ```
 
 Check that the timer is scheduled and the last report succeeded:
 
 ```sh
-systemctl --user list-timers ringmaster-next-engine-report.timer
-systemctl --user status ringmaster-next-engine-report.service --no-pager
+systemctl --user list-timers issuemill-engine-report.timer
+systemctl --user status issuemill-engine-report.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-report.timer`. The old engine's
+To stop it, `systemctl --user disable --now issuemill-engine-report.timer`. The old engine's
 report is untouched either way.
 
 ## The daily retro
@@ -161,29 +161,29 @@ The brief's template is this repository's `libs/server/engine-lessons/retro-brie
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-retro.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-retro.timer"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-retro.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-retro.timer"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-retro.timer
+systemctl --user enable --now issuemill-engine-retro.timer
 ```
 
 Run one retro now and read what it did (a stop's line, or the started run's id and unit; the run is
 on the runs page):
 
 ```sh
-systemctl --user start ringmaster-next-engine-retro.service
-journalctl --user -u ringmaster-next-engine-retro.service -n 120 --no-pager
+systemctl --user start issuemill-engine-retro.service
+journalctl --user -u issuemill-engine-retro.service -n 120 --no-pager
 ```
 
 Check that the timer is scheduled and the last retro succeeded:
 
 ```sh
-systemctl --user list-timers ringmaster-next-engine-retro.timer
-systemctl --user status ringmaster-next-engine-retro.service --no-pager
+systemctl --user list-timers issuemill-engine-retro.timer
+systemctl --user status issuemill-engine-retro.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
+To stop it, `systemctl --user disable --now issuemill-engine-retro.timer`. The old engine's
 retro is untouched either way.
 
 ## The daily product review
@@ -198,29 +198,29 @@ product's checkout, in `infra/envs/.env.signals`, not in the engine's env file.
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-review.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-review.timer"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-review.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-review.timer"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-review.timer
+systemctl --user enable --now issuemill-engine-review.timer
 ```
 
 Run one review now and read what it did (one line per project: a stop, or the started run's id
 and unit):
 
 ```sh
-systemctl --user start ringmaster-next-engine-review.service
-journalctl --user -u ringmaster-next-engine-review.service -n 120 --no-pager
+systemctl --user start issuemill-engine-review.service
+journalctl --user -u issuemill-engine-review.service -n 120 --no-pager
 ```
 
 Check that the timer is scheduled and the last review succeeded:
 
 ```sh
-systemctl --user list-timers ringmaster-next-engine-review.timer
-systemctl --user status ringmaster-next-engine-review.service --no-pager
+systemctl --user list-timers issuemill-engine-review.timer
+systemctl --user status issuemill-engine-review.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-review.timer`, or turn a
+To stop it, `systemctl --user disable --now issuemill-engine-review.timer`, or turn a
 project's review off on its page.
 
 ## The weekly numbers issue
@@ -235,29 +235,29 @@ and reads no database.
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-website-numbers.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-website-numbers.timer"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-website-numbers.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-website-numbers.timer"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-website-numbers.timer
+systemctl --user enable --now issuemill-website-numbers.timer
 ```
 
 Open or update this week's issue now and read the result line (`created` or `edited`, the issue,
 and a warning when more than one is open):
 
 ```sh
-systemctl --user start ringmaster-next-website-numbers.service
-journalctl --user -u ringmaster-next-website-numbers.service -n 40 --no-pager
+systemctl --user start issuemill-website-numbers.service
+journalctl --user -u issuemill-website-numbers.service -n 40 --no-pager
 ```
 
 Check that the timer is scheduled and the last run succeeded:
 
 ```sh
-systemctl --user list-timers ringmaster-next-website-numbers.timer
-systemctl --user status ringmaster-next-website-numbers.service --no-pager
+systemctl --user list-timers issuemill-website-numbers.timer
+systemctl --user status issuemill-website-numbers.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-website-numbers.timer`. An issue it
+To stop it, `systemctl --user disable --now issuemill-website-numbers.timer`. An issue it
 opened stays open until a pull request closes it.
 
 ## The chat starter
@@ -270,17 +270,17 @@ dispatcher, whose passes take minutes. A deploy restarts it when it runs, so it 
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-chat.service"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-chat.service"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-chat.service
+systemctl --user enable --now issuemill-engine-chat.service
 ```
 
 Check that it runs and read what it started (one line per run, and one per failed pass):
 
 ```sh
-systemctl --user status ringmaster-next-engine-chat.service --no-pager
-journalctl --user -u ringmaster-next-engine-chat.service -n 50 --no-pager
+systemctl --user status issuemill-engine-chat.service --no-pager
+journalctl --user -u issuemill-engine-chat.service -n 50 --no-pager
 ```
 
 Run one pass by hand, for example while the service is stopped; it exits 1 when the pass failed:
@@ -289,7 +289,7 @@ Run one pass by hand, for example while the service is stopped; it exits 1 when 
 DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:chat --once
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-chat.service`; the questions
+To stop it, `systemctl --user disable --now issuemill-engine-chat.service`; the questions
 asked meanwhile wait, and the next start answers them.
 
 ## The engine update
@@ -297,7 +297,7 @@ asked meanwhile wait, and the next start answers them.
 A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
 merges changes how it runs within minutes.
 
-The update works in a clone of its own, `~/.local/share/ringmaster-next/checkout`
+The update works in a clone of its own, `~/.local/share/issuemill/checkout`
 (`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/ringmaster`,
 where sessions and the owner work. No session or editor should open the clone. A file left in the
 main checkout, or a branch switch there, no longer stops a deploy, as it did for four days in
@@ -327,9 +327,9 @@ Each pass, `deno task engine:update`:
 Lead runs live in their own units and survive the deploy, so a pass never waits for them. The unit
 is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.
 
-A run unit loads its code from `~/apps/ringmaster-next`, the folder the deploy rewrites, so no run
+A run unit loads its code from `~/apps/issuemill`, the folder the deploy rewrites, so no run
 starts during a deploy. Right before step 4 the pass writes the deploy marker,
-`~/.local/state/ringmaster-next/deploying` (the commit and since when, `deploy-marker.ts`), and
+`~/.local/state/issuemill/deploying` (the commit and since when, `deploy-marker.ts`), and
 removes it however the deploy ends; a marker it cannot write deploys nothing that pass. The unit's
 `ExecStopPost=` removes it too, after a pass killed at `TimeoutStartSec=45min` or by `systemctl
 stop`. While the marker is fresh the dispatcher starts and merges nothing
@@ -338,10 +338,10 @@ limit, is ignored, so one left behind never stops the engine for good. A run tha
 deploy can still fail its `finish`; the dispatcher then runs that `finish` itself
 ([engine-runs.md](engine-runs.md)), so the run keeps its answer.
 
-The state file is `~/.local/state/ringmaster-next/engine-update.json`: the deployed commit, the
+The state file is `~/.local/state/issuemill/engine-update.json`: the deployed commit, the
 commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so
 the next green pass deploys. A deploy that fails counts one failure; the second failure of one
-commit sends one urgent push, `ringmaster-next: deploy failed`, through `engine:push`
+commit sends one urgent push, `issuemill: deploy failed`, through `engine:push`
 ([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
 sooner, delete the state file.
 
@@ -355,7 +355,7 @@ The file also holds why the update is stuck: the skip reason of the last pass (a
 that reason first held. The reason is a key, not the text, so checks that still run while `main`
 moves count as one hold. When one reason has held for an hour while `origin/main` is ahead of the
 deployed commit, the pass sends a push (a pass that fails cannot tell whether `main` is ahead,
-so failing for an hour pushes either way), `ringmaster-next: update stuck`, naming the reason and
+so failing for an hour pushes either way), `issuemill: update stuck`, naming the reason and
 since when, and sends it again every 24 hours while the hold lasts; a push that fails is sent
 again the next pass. From that hour on, the daily report opens with `Deploys stopped since <time>:
 <reason>`. A new reason starts a new hold, and a
@@ -366,10 +366,10 @@ hold does not write the file.
 A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for
 itself. A pass that cannot run at all (the script does not load: a syntax or import error, a wrong
 task flag) exits 1 and fails the unit, whose `OnFailure=` starts
-`ringmaster-next-engine-update-failed.service`. Its handler,
+`issuemill-engine-update-failed.service`. Its handler,
 `infra/scripts/engine-update-failed.sh`, is plain `sh` and loads nothing of the update. It
-records when the failing streak began in `~/.local/state/ringmaster-next/engine-update-broken`,
-and an hour in sends one urgent push, `ringmaster-next: update cannot run`, once per streak; a
+records when the failing streak began in `~/.local/state/issuemill/engine-update-broken`,
+and an hour in sends one urgent push, `issuemill: update cannot run`, once per streak; a
 push that fails goes out on the next failure. Any pass that runs ends the streak and deletes the
 file; deleting it by hand starts a new streak, which pushes again an hour on. A reported failure
 therefore shows the unit as succeeded; its JSON line still says `"success":false`.
@@ -380,12 +380,12 @@ none, to GitHub for the clone and to `spy4x@localhost` for the deploy.
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update.timer"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update-failed.service"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-update.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-update.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-update-failed.service"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-update.timer
+systemctl --user enable --now issuemill-engine-update.timer
 ```
 
 Check that the timer is scheduled and read the last passes. Each pass ends in one JSON line: a pass
@@ -394,14 +394,14 @@ that deployed nothing says why, as in
 `deployed 1a2b3c4`; a failure has `"success":false` and the step that failed.
 
 ```sh
-systemctl --user list-timers ringmaster-next-engine-update.timer
-journalctl --user -u ringmaster-next-engine-update.service -n 20 --no-pager
-cat ~/.local/state/ringmaster-next/engine-update.json
-systemctl --user show ringmaster-next-engine-update.service -p OnFailure -p SuccessExitStatus
+systemctl --user list-timers issuemill-engine-update.timer
+journalctl --user -u issuemill-engine-update.service -n 20 --no-pager
+cat ~/.local/state/issuemill/engine-update.json
+systemctl --user show issuemill-engine-update.service -p OnFailure -p SuccessExitStatus
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-update.timer`. A deploy in
-progress finishes; stop it too with `systemctl --user stop ringmaster-next-engine-update.service`.
+To stop it, `systemctl --user disable --now issuemill-engine-update.timer`. A deploy in
+progress finishes; stop it too with `systemctl --user stop issuemill-engine-update.service`.
 
 ## Read and change the settings
 
@@ -503,12 +503,64 @@ timer stopped, once no run is going:
    origin), then `git remote set-url origin git@github.com:spy4x/ringmaster.git` in the checkout,
    unpause and start the timer. Without the new origin the update refuses with an Origin reason.
 
-The instance keeps its names: the `ringmaster-next-*` units, `~/apps/ringmaster-next`, its state and
-config folders and its image. The mirror's `engine_*` tables keep the old engine's names, so in
+That rename kept the instance's names: the `ringmaster-next-*` units, `~/apps/ringmaster-next`, its
+state and config folders and its image. The next one, below, moved the units and folders. The
+mirror's `engine_*` tables keep the old engine's names, so in
 `engine_pr_stats` `ringmaster` names the prototype in rows checked before the rename and this
 repository in rows checked after it. The retro views read `engine_pr_stats` through
 `v_pr_stats`, which maps the names by the cutover date
 ([engine-mirror-views.md](engine-mirror-views.md#the-views)).
+
+## Cutover to Issuemill
+
+`deno task engine:cutover` (`infra/scripts/engine-cutover.ts`) moves the live engine from
+`ringmaster-next` to `issuemill`: it stops the old timers, the dispatcher and the chat starter,
+waits up to 4 hours for every run to end, renames `spy4x/ringmaster` to `spy4x/issuemill`, has the
+old update service deploy `main` until the new unit files are there, moves `~/apps`,
+`~/.local/state`, `~/.local/share` and `~/.config` from `ringmaster-next` to `issuemill` with a
+link left at each old path, swaps the unit links, enables the units that were enabled, waits for a
+run to start and comments the outcome on spy4x/issuemill#850. Each step it finds done already is
+skipped, so a rerun after a kill finishes the job. A folder that exists under both names refuses
+the run before anything changes. Runs still going at the deadline, or a deploy that never lands,
+start the old engine again with its update timer stopped and send an urgent push; rerun later.
+
+1. Stop the old update timer before the cutover PR merges, so the old engine never deploys the
+   renamed unit files under its own running units:
+   `systemctl --user stop ringmaster-next-engine-update.timer`.
+2. Merge the PR, then start the script from a clone of `main` outside every folder it moves:
+
+   ```sh
+   git clone --depth 1 git@github.com:spy4x/ringmaster.git /tmp/issuemill-cutover
+   systemd-run --user --unit=issuemill-cutover -p RuntimeMaxSec=6h \
+     -p EnvironmentFile="$HOME/.config/ringmaster-next/github.env" \
+     --setenv=HOME="$HOME" \
+     --setenv=PATH="$HOME/.local/bin:$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin" \
+     --setenv=DB_HOST=127.0.0.1 --setenv=DB_PORT=5442 \
+     --working-directory=/tmp/issuemill-cutover "$HOME/.deno/bin/deno" task engine:cutover
+   journalctl --user -u issuemill-cutover -f
+   ```
+
+   The calling shell expands `$HOME`, so the unit gets absolute paths; `deno` is not in
+   `/usr/bin` on the host. If the old update timer deployed this `main` anyway, its unit files
+   are gone and systemd lists the old units as `bad`: the script then links the old units it
+   finds and enables the set the host had enabled (dispatcher, chat and the import, mirror,
+   report, retro and update timers), or the set a killed run stored in `cutover.json`.
+
+3. Exit 0 and a comment on #850 mean done. Then run `repair` on the Woodpecker repository
+   (`~/sync/code/dotfiles/tools/woodpecker-api.sh repos/<id>/repair -X POST`), as after the
+   2026-11-28 rename above, so Woodpecker takes the new name and the engine's
+   `repos/lookup/spy4x/issuemill` finds it. The links at the old paths stay until
+   `PATH_ON_SERVER` in `infra/envs/.env.prod.age` names `~/apps/issuemill`, because every deploy
+   copies that file over the deployed `.env` and rsyncs to its path.
+
+The rollback runs the same script with `--rollback` from a clone of the cutover commit, since
+reverted `main` no longer has it. Stop `issuemill-engine-update.timer`, merge the revert, then start
+it as above with `--unit=issuemill-rollback`, `-p EnvironmentFile="$HOME/.config/issuemill/github.env"`
+and `"$HOME/.deno/bin/deno" task engine:cutover --rollback`. It records the units enabled under
+`issuemill` in `cutover.json` in the state folder, deploys the reverted `main`, removes the links,
+moves the folders back and enables the same units under `ringmaster-next`. The
+repository keeps its new name, which GitHub redirects from the old one, unless
+`--rename-repo-back` is passed too. On a machine never cut over it changes nothing.
 
 ## Next
 

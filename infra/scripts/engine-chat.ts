@@ -2,7 +2,7 @@
  * `deno task engine:chat`: the chat starter (docs/engine-runs.md, "Chat questions"). Every 5
  * seconds a pass starts a read run for each unanswered chat turn, at most two at once, through the
  * run lifecycle `engine:run` uses, which launches the run's unit with `systemd-run` and writes its
- * brief under `~/.local/state/ringmaster-next/runs`. `--once` runs one pass and exits, 1 when it
+ * brief under `~/.local/state/issuemill/runs`. `--once` runs one pass and exits, 1 when it
  * failed. SIGINT or SIGTERM ends the loop after the pass in hand. It reaches only Postgres and may
  * run `systemctl` and `systemd-run`, nothing else.
  *

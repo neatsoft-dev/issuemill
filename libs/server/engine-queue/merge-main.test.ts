@@ -95,7 +95,7 @@ async function rig() {
     async leftovers() {
       const trees = (await git(main, `worktree`, `list`, `--porcelain`)).split(`\n`)
         .filter((line) => line.startsWith(`worktree `))
-      const scratch = join(home, `.local`, `state`, `ringmaster-next`, `pins`)
+      const scratch = join(home, `.local`, `state`, `issuemill`, `pins`)
       const kept = await Array.fromAsync(Deno.readDir(scratch)).catch(() => [])
       const refs = await git(main, `for-each-ref`, `refs/ringmaster-next`)
       return { trees: trees.length, kept: kept.length, refs }
@@ -141,7 +141,7 @@ Deno.test(`a conflict in deno.lock alone takes main's lock, settles it and pushe
     expect(await r.file(`deno.lock`)).toBe(`lock main`)
     expect(await r.file(`a.txt`)).toBe(`a on the branch`)
     expect(installs.map(([, frozen]) => frozen)).toEqual([false, true])
-    expect(installs[0][0]).toContain(join(r.home, `.local`, `state`, `ringmaster-next`, `pins`))
+    expect(installs[0][0]).toContain(join(r.home, `.local`, `state`, `issuemill`, `pins`))
     expect(await r.leftovers()).toEqual(CLEAN)
   } finally {
     await r.cleanup()

@@ -25,12 +25,12 @@ const SPEC: UnitSpec = {
 
 const props = (argv: string[]) => argv.flatMap((word, i) => argv[i - 1] === `-p` ? [word] : [])
 
-Deno.test(`the unit is ringmaster-next-run-<id>, never the old agent-run-<id>`, () => {
+Deno.test(`the unit is issuemill-run-<id>, never the old agent-run-<id>`, () => {
   const argv = unitCommand(SPEC)
   expect(argv.slice(0, 3)).toEqual([
     `systemd-run`,
     `--user`,
-    `--unit=ringmaster-next-run-${RUN.id}.service`,
+    `--unit=issuemill-run-${RUN.id}.service`,
   ])
   expect(argv.join(` `)).not.toContain(`agent-run-`)
 })
@@ -102,7 +102,7 @@ Deno.test(`stop waits for the unit unless asked not to`, async () => {
   const runner = systemdRunner(fake.spawn)
   await runner.stop(RUN.id, { wait: true })
   await runner.stop(RUN.id, { wait: false })
-  const unit = `ringmaster-next-run-${RUN.id}.service`
+  const unit = `issuemill-run-${RUN.id}.service`
   expect(fake.calls).toEqual([
     [`systemctl`, `--user`, `stop`, unit],
     [`systemctl`, `--user`, `--no-block`, `stop`, unit],
@@ -126,7 +126,7 @@ Deno.test(`status reads systemctl show: alive while active, gone once collected`
     `systemctl`,
     `--user`,
     `show`,
-    `ringmaster-next-run-${RUN.id}.service`,
+    `issuemill-run-${RUN.id}.service`,
   ])
 })
 

@@ -30,7 +30,7 @@ if [ -n "$AGENT_RUN_ID" ]; then
     esac
   done
 fi
-runs=${ENGINE_RUNS_DIR:-$HOME/.local/state/ringmaster-next/runs}
+runs=${ENGINE_RUNS_DIR:-$HOME/.local/state/issuemill/runs}
 # The id and the paths go into Deno's permission lists, where a comma would add an entry: only a
 # UUID-shaped id, an absolute runs folder and paths without commas are labelled.
 case $AGENT_RUN_ID in *[!0-9a-fA-F-]*) label= ;; esac

@@ -2,7 +2,7 @@
  * The deploy marker (docs/homelab-engine-jobs.md, "The engine update"): a small JSON file the
  * engine update writes right before it deploys and removes however the deploy ends. While it is
  * fresh, the dispatcher's start guard (`guard`, `starter.ts`) starts and merges nothing, because a
- * run unit started during the deploy could load a half-written `~/apps/ringmaster-next`. A marker
+ * run unit started during the deploy could load a half-written `~/apps/issuemill`. A marker
  * older than {@link DEPLOY_MARKER_MAX_MS} is ignored, so one left behind never stops the engine for
  * good.
  *

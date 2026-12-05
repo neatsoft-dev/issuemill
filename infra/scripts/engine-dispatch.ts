@@ -9,7 +9,7 @@
  * `claude`, which reads the usage of `personal` through the host's default login, with no token
  * (`usage-reader.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
- * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, where a recorded release's
+ * (`merge-main.ts`), both in `~/.local/state/issuemill/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
  * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
  * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its

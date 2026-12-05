@@ -50,7 +50,7 @@ function memoryFs(files = new Map<string, string>(), failing = new Set<string>()
 }
 
 Deno.test(`the marker lives in the engine's state folder`, () => {
-  expect(PATH).toBe(`/home/someone/.local/state/ringmaster-next/deploying`)
+  expect(PATH).toBe(`/home/someone/.local/state/issuemill/deploying`)
 })
 
 Deno.test(`a missing marker allows starts`, async () => {

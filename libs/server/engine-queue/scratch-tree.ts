@@ -153,7 +153,7 @@ export interface Tree {
 
 /**
  * Runs `work` in a detached worktree of `spec.repo`'s main checkout at `spec.at`, after fetching
- * `spec.fetch`, in a fresh temporary folder under `<home>/.local/state/ringmaster-next/pins`, the
+ * `spec.fetch`, in a fresh temporary folder under `<home>/.local/state/issuemill/pins`, the
  * one folder the dispatcher may write there for this. The worktree, the refs the fetch wrote and
  * the folder are removed on every path. Fetching into refs of its own, never `FETCH_HEAD`, keeps
  * it from racing another fetch in the shared checkout.

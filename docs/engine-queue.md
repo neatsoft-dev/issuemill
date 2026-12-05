@@ -428,7 +428,7 @@ pull request by `ENGINE_OWNER`, from the repository itself, that closes the issu
 branch from that data; `main`, `master`, or a name with a character outside a short safe set or
 one `git` would read as an option or a range, stops the bump before any git command, and the name
 never enters the reason, not even in `git`'s own error output. In a detached worktree of the main checkout
-`/srv/code/<repo>`, in a fresh folder under `~/.local/state/ringmaster-next/pins` that it always
+`/srv/code/<repo>`, in a fresh folder under `~/.local/state/issuemill/pins` that it always
 removes, it moves every exact pin of the awaited package below that version in each tracked
 `deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
 stays as written, a package pinned above the awaited version anywhere is left out, and no pin is
@@ -1231,8 +1231,8 @@ The dispatcher may run `gh`, `git`, `deno`, `timeout`, `/usr/bin/cat`, `systemct
 and `claude`, `docker`, which removes the containers of a run whose unit ended without its `finish`,
 and nothing else; `git` pushes a dead run's unpushed work and a [pin bump](#pin-bump),
 which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
-the account tokens file, the lead brief, the runs folder `~/.local/state/ringmaster-next/runs` (a
-dead run's event log) and the pins folder `~/.local/state/ringmaster-next/pins`, writes only those
+the account tokens file, the lead brief, the runs folder `~/.local/state/issuemill/runs` (a
+dead run's event log) and the pins folder `~/.local/state/issuemill/pins`, writes only those
 two folders, and reaches only Postgres, the ntfy server, `jsr.io` and the host of
 `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`); the commands it runs are not held
 to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
@@ -1359,7 +1359,7 @@ Two leads work on one repository at once, so a PR whose gate passed often confli
 lead's PR merges. Merge on green then merges the base branch into it in code (`merge-main.ts`,
 ported from the old engine's `mergeBase`), with a merge commit, never a rebase or a force push. It
 works in a detached worktree of the main checkout `/srv/code/<repo>` at the gate's head, in a
-temporary folder under `~/.local/state/ringmaster-next/pins` that is removed on every path, shared
+temporary folder under `~/.local/state/issuemill/pins` that is removed on every path, shared
 with the pin bump (`scratch-tree.ts`).
 
 | What the merge finds                                                         | Result                                   |

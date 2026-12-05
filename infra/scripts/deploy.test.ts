@@ -509,8 +509,8 @@ Deno.test("planDeploy reloads the engine units after the app starts, without fai
     args: [
       "h",
       `(systemctl --user daemon-reload && ` +
-      `systemctl --user try-restart ringmaster-next-engine-dispatcher.service ` +
-      `ringmaster-next-engine-chat.service) || true`,
+      `systemctl --user try-restart issuemill-engine-dispatcher.service ` +
+      `issuemill-engine-chat.service) || true`,
     ],
   })
 })

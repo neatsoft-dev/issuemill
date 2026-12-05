@@ -19,28 +19,28 @@ A systemd user timer copies the old engine's data into this instance's Postgres 
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-mirror.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-mirror.timer"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-mirror.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-mirror.timer"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-mirror.timer
+systemctl --user enable --now issuemill-engine-mirror.timer
 ```
 
 Run one pass now and read its report:
 
 ```sh
-systemctl --user start ringmaster-next-engine-mirror.service
-journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager
+systemctl --user start issuemill-engine-mirror.service
+journalctl --user -u issuemill-engine-mirror.service -n 20 --no-pager
 ```
 
 Check that the timer is scheduled and the last pass succeeded:
 
 ```sh
-systemctl --user list-timers ringmaster-next-engine-mirror.timer
-systemctl --user status ringmaster-next-engine-mirror.service --no-pager
+systemctl --user list-timers issuemill-engine-mirror.timer
+systemctl --user status issuemill-engine-mirror.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-mirror.timer`. The old engine
+To stop it, `systemctl --user disable --now issuemill-engine-mirror.timer`. The old engine
 and its file are untouched either way.
 
 ### The checkouts for "Add project"
@@ -54,7 +54,7 @@ A repository cloned a moment ago can be added after the next pass, or after a pa
 as above. Its report ends with one line, `engine-mirror checkouts`, with the number recorded:
 
 ```sh
-journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager | grep checkouts
+journalctl --user -u issuemill-engine-mirror.service -n 20 --no-pager | grep checkouts
 ```
 
 ## The transcript import
@@ -67,29 +67,29 @@ in as the user who runs the timer.
 Install or refresh it:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-import.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-import.timer"
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-import.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-import.timer"
 systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-import.timer
+systemctl --user enable --now issuemill-engine-import.timer
 ```
 
 Run one pass now and read its report, one JSON line with the files, lines, rows it changed and PRs
 it read:
 
 ```sh
-systemctl --user start ringmaster-next-engine-import.service
-journalctl --user -u ringmaster-next-engine-import.service -n 20 --no-pager
+systemctl --user start issuemill-engine-import.service
+journalctl --user -u issuemill-engine-import.service -n 20 --no-pager
 ```
 
 Check that the timer is scheduled and the last pass succeeded:
 
 ```sh
-systemctl --user list-timers ringmaster-next-engine-import.timer
-systemctl --user status ringmaster-next-engine-import.service --no-pager
+systemctl --user list-timers issuemill-engine-import.timer
+systemctl --user status issuemill-engine-import.service --no-pager
 ```
 
-To stop it, `systemctl --user disable --now ringmaster-next-engine-import.timer`. The transcripts
+To stop it, `systemctl --user disable --now issuemill-engine-import.timer`. The transcripts
 are untouched either way.
 
 ## Next

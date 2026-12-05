@@ -17,7 +17,7 @@ What the review reads (the Umami website, the product's database, the log and me
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`
 says, never here.
 
-The job runs from the timer `ringmaster-next-engine-review.timer` at 07:00 local time, before the
+The job runs from the timer `issuemill-engine-review.timer` at 07:00 local time, before the
 09:00 digest. Install it once on the host, as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-daily-product-review) says.
 
@@ -89,7 +89,7 @@ need not be switched on.
 Run it on the host from the deployed checkout:
 
 ```sh
-cd ~/apps/ringmaster-next && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed
+cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed
 ```
 
 The task reaches only the database, writes only the runs folder and runs only `systemctl`,

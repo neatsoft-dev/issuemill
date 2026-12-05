@@ -1,5 +1,5 @@
 /**
- * The runner on systemd: each run is a transient user unit `ringmaster-next-run-<id>.service`,
+ * The runner on systemd: each run is a transient user unit `issuemill-run-<id>.service`,
  * started with `systemd-run --user`. The unit outlives whoever started it, systemd stops it at
  * `RuntimeMaxSec`, and `KillMode=control-group` kills every process the run started. Commands go
  * through `runCommand`, so the tests pass a fake spawner.

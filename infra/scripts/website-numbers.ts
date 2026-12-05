@@ -15,7 +15,7 @@ import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { WebsiteNumbers } from "../../apps/mpa/numbers.ts"
-import { isRepo, NEW_REPO, REPO } from "../../libs/domain/engine/machine-names.ts"
+import { isRepo, OLD_REPO, REPO } from "../../libs/domain/engine/machine-names.ts"
 
 /** The `website:numbers` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [
@@ -135,7 +135,7 @@ export function countOutcomes(rows: readonly StatusRow[]): Record<Outcome | `tot
 
 /**
  * A repository under one name across its renames: the prototype and the rebuild (2026-11-28) are
- * one, and so is Issuemill, its name to come.
+ * one, and so is Issuemill, its name since the cutover.
  */
 function product(repo: string): string {
   return isRepo(repo) || /^spy4x\/ringmaster(-next|-prototype)$/.test(repo) ? REPO : repo
@@ -148,20 +148,19 @@ export function countProjects(issues: readonly string[]): number {
 }
 
 /**
- * One key per pull request: lower case, the rebuild's old name `ringmaster-next` and its new name
- * `issuemill` under today's {@link REPO}, and `ringmaster` named before {@link RENAME_AT} as the
- * prototype it was then.
+ * One key per pull request: lower case, the rebuild's first name `ringmaster-next` under today's
+ * {@link REPO}, and {@link OLD_REPO} under it too, except when named before {@link RENAME_AT}: then
+ * it was the prototype.
  */
 export function prKey(url: string, at: Date): string {
   const key = url.trim().toLowerCase().replace(/\/+$/, ``)
   const today = `/${REPO}/`
-  for (const other of [`/spy4x/ringmaster-next/`, `/${NEW_REPO}/`]) {
-    if (key.includes(other)) return key.replace(other, today)
-  }
-  if (key.includes(today) && at.getTime() < Date.parse(RENAME_AT)) {
-    return key.replace(today, `/spy4x/ringmaster-prototype/`)
-  }
-  return key
+  const first = `/spy4x/ringmaster-next/`
+  if (key.includes(first)) return key.replace(first, today)
+  const old = `/${OLD_REPO}/`
+  if (!key.includes(old)) return key
+  const before = at.getTime() < Date.parse(RENAME_AT)
+  return key.replace(old, before ? `/spy4x/ringmaster-prototype/` : today)
 }
 
 /**

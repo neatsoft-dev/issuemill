@@ -4,7 +4,7 @@
 # it loads; a merged syntax or import error, or a wrong task flag, makes deno exit 1 every pass and
 # nothing pushes. This script loads nothing of the update, so it still runs then.
 #
-#   failed  run by ringmaster-next-engine-update-failed.service, the update unit's OnFailure=.
+#   failed  run by issuemill-engine-update-failed.service, the update unit's OnFailure=.
 #           The stamp file holds when the failing streak began, and `pushed` on its second line
 #           once the push went out. An hour into the streak it sends one urgent push.
 #   ok      run by the update unit's ExecStartPost=, after a pass that ran: ends the streak.
@@ -12,7 +12,7 @@
 # Env: ENGINE_UPDATE_BROKEN, the stamp file; ENGINE_UPDATE_NOW, epoch seconds (tests).
 set -eu
 
-stamp=${ENGINE_UPDATE_BROKEN:-$HOME/.local/state/ringmaster-next/engine-update-broken}
+stamp=${ENGINE_UPDATE_BROKEN:-$HOME/.local/state/issuemill/engine-update-broken}
 hour=3600
 
 case ${1:-} in
@@ -57,8 +57,8 @@ if [ $((now - since)) -lt $hour ] || [ "$pushed" = pushed ]; then exit 0; fi
 
 # A push that fails leaves the stamp unmarked, so the next failed pass tries again.
 # The installation's own tasks: this script lives in its infra/scripts.
-if deno task --config="$(dirname "$0")/../../deno.jsonc" engine:push --urgent --title "ringmaster-next: update cannot run" \
-  "The engine update unit has failed every pass for an hour without reporting, so the update script likely cannot load and main is not deployed. Read why: journalctl --user -u ringmaster-next-engine-update -n 50 --no-pager"; then
+if deno task --config="$(dirname "$0")/../../deno.jsonc" engine:push --urgent --title "issuemill: update cannot run" \
+  "The engine update unit has failed every pass for an hour without reporting, so the update script likely cannot load and main is not deployed. Read why: journalctl --user -u issuemill-engine-update -n 50 --no-pager"; then
   write_stamp "$since" pushed
 fi
 exit 0

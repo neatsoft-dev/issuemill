@@ -212,7 +212,7 @@ async function rig() {
     async leftovers() {
       const trees = (await git(main, `worktree`, `list`, `--porcelain`)).split(`\n`)
         .filter((line) => line.startsWith(`worktree `))
-      const pins = join(home, `.local`, `state`, `ringmaster-next`, `pins`)
+      const pins = join(home, `.local`, `state`, `issuemill`, `pins`)
       const kept = await Array.fromAsync(Deno.readDir(pins)).catch(() => [])
       const refs = await git(main, `for-each-ref`, `refs/ringmaster-next`)
       return { trees: trees.length, kept: kept.length, refs }
@@ -506,7 +506,7 @@ Deno.test(`passing checks tag the squash commit, push the tag and move the relea
     ])
     const dirs = r.state.log.filter((line) => line.startsWith(`in `))
     expect(dirs.length).toBe(2)
-    expect(dirs[0]).toContain(join(r.home, `.local`, `state`, `ringmaster-next`, `pins`))
+    expect(dirs[0]).toContain(join(r.home, `.local`, `state`, `issuemill`, `pins`))
     const order = r.state.log.map((line) => line.split(` `).slice(0, 2).join(` `))
     expect(order.indexOf(`save tagged`)).toBe(order.length - 1)
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)

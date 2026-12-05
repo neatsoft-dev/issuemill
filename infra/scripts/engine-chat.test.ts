@@ -4,7 +4,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-chat.ts"
 
-const UNIT = `infra/systemd/ringmaster-next-engine-chat.service`
+const UNIT = `infra/systemd/issuemill-engine-chat.service`
 
 Deno.test(`the engine:chat task reaches only Postgres, writes only the runs folder and runs only systemctl and systemd-run`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
@@ -18,7 +18,7 @@ Deno.test(`the engine:chat task reaches only Postgres, writes only the runs fold
     `-E`,
     `-N=$DB_HOST:$DB_PORT`,
     `-R`,
-    `-W=$HOME/.local/state/ringmaster-next/runs`,
+    `-W=$HOME/.local/state/issuemill/runs`,
     `--allow-run=systemctl,systemd-run`,
   ])
   expect(words.at(-1)).toBe(`./infra/scripts/engine-chat.ts`)

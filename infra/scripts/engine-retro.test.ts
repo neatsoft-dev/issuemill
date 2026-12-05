@@ -25,20 +25,20 @@ Deno.test(`the engine:retro task reaches only Postgres, writes only the runs fol
     `-E`,
     `-N=$DB_HOST:$DB_PORT`,
     `-R`,
-    `-W=$HOME/.local/state/ringmaster-next/runs`,
+    `-W=$HOME/.local/state/issuemill/runs`,
     `--allow-run=systemctl,systemd-run`,
   ])
 })
 
 Deno.test(`the retro unit only starts the run, with claude on its PATH`, async () => {
-  const unit = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-retro.service`)
+  const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-retro.service`)
   expect(unit).toMatch(/^TimeoutStartSec=2min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:/m)
   expect(unit).not.toMatch(/shadow/i)
 })
 
 Deno.test(`the retro unit reads this repository's brief, which names only tasks defined here`, async () => {
-  const unit = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-retro.service`)
+  const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-retro.service`)
   // %Y is the unit file's real folder, the installation's infra/systemd.
   const dir = unit.match(/^Environment=ENGINE_BRIEFS_DIR=%Y\/\.\.\/\.\.\/(.+)$/m)?.[1]
   expect(dir).toBe(`libs/server/engine-lessons`)

@@ -122,7 +122,7 @@ The daily retro, in this order:
    `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.
 4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
-   `~/apps/ringmaster-next`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
+   `~/apps/issuemill`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
    the read-only query, `systemctl --user` and `journalctl --user` reads, the live checkout's
    commit, branch and local changes (three exact `git` commands, no wildcard), `gh` issue and pull
@@ -136,7 +136,7 @@ expires anything, on a stopped day too. Without the template, when Postgres fail
 start answers a failure, it exits with 1 as well. It takes no arguments.
 
 The task may reach only Postgres, read files, write only the runs folder
-(`~/.local/state/ringmaster-next/runs`) and run only `systemctl`, which reads the old engine's
+(`~/.local/state/issuemill/runs`) and run only `systemctl`, which reads the old engine's
 state, and `systemd-run`, which launches the run's unit. The run lives in that unit with its own
 deadline, so the task returns at once. A daily unit runs it at 00:05:
 [install it](homelab-engine-jobs.md#the-daily-retro).

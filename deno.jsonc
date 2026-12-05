@@ -187,11 +187,11 @@
       "description": "Records one ask of the new engine, what waits on the owner; a new decision sends one push (docs/engine-asks.md)"
     },
     "engine:tick": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts) -R=./infra/envs/.env.accounts$(test -n \"$ENGINE_ACCOUNTS_FILE\" && echo \",$ENGINE_ACCOUNTS_FILE\") -W=$HOME/.local/state/ringmaster-next/runs --allow-run=gh,/usr/bin/cat,gitleaks ./infra/scripts/engine-tick.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts) -R=./infra/envs/.env.accounts$(test -n \"$ENGINE_ACCOUNTS_FILE\" && echo \",$ENGINE_ACCOUNTS_FILE\") -W=$HOME/.local/state/issuemill/runs --allow-run=gh,/usr/bin/cat,gitleaks ./infra/scripts/engine-tick.ts",
       "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing; --dry-run prints them and keeps nothing (docs/engine-queue.md)"
     },
     "engine:dispatch": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,jsr.io,ntfy-cloud.antonshubin.com$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts) -R=./infra/envs/.env.accounts$(test -n \"$ENGINE_ACCOUNTS_FILE\" && echo \",$ENGINE_ACCOUNTS_FILE\"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying -W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,jsr.io,ntfy-cloud.antonshubin.com$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts) -R=./infra/envs/.env.accounts$(test -n \"$ENGINE_ACCOUNTS_FILE\" && echo \",$ENGINE_ACCOUNTS_FILE\"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
       "description": "Runs the new engine's dispatcher until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, while the old engine is stopped (docs/engine-queue.md)"
     },
     "engine:shadow-report": {
@@ -223,15 +223,19 @@
       "description": "Runs a PR's Facts commands from the lead's local facts file in its worktree at its head and rewrites the Facts block of its body: <pr-number> <facts-file> [--worktree <dir>] (docs/engine-runs.md)"
     },
     "engine:review": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/ringmaster-next/runs --allow-run=systemctl,systemd-run,deno,claude ./infra/scripts/engine-review.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,deno,claude ./infra/scripts/engine-review.ts",
       "description": "Runs the daily product review: for each project whose review is on, runs its checkout's deno task signals and starts one read run on its checkout's self-improve brief, unless a stop holds; --dry-run <project> prints what it would file instead (docs/engine-review.md)"
     },
     "engine:retro": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/ringmaster-next/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-retro.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-retro.ts",
       "description": "Runs the new engine's daily retro: expires lessons, then starts one read-only retro run on its brief unless the old engine may run, the engine is paused, the budget or usage is spent, or a retro started in the last 20 hours (docs/engine-lessons.md)"
     },
+    "engine:cutover": {
+      "command": "deno run --no-prompt -E -R=$HOME/apps/ringmaster-next,$HOME/apps/issuemill,$HOME/.local/state/ringmaster-next,$HOME/.local/state/issuemill -W=$HOME/.local/state/ringmaster-next,$HOME/.local/state/issuemill --allow-run=systemctl,gh,git,deno,stat,mv,ln,unlink ./infra/scripts/engine-cutover.ts",
+      "description": "Moves the live engine from ringmaster-next to Issuemill, or back with --rollback; started once by hand from a clone (docs/homelab-engine-jobs.md, \"Cutover to Issuemill\")"
+    },
     "engine:chat": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/ringmaster-next/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-chat.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-chat.ts",
       "description": "Runs the chat starter until stopped: every 5 seconds a read run answers each unanswered chat question, at most two at once; --once runs one pass (docs/engine-runs.md)"
     },
     "engine:parity": {

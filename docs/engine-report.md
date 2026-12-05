@@ -156,7 +156,7 @@ digest. The output then ends with
 `Push skipped: ENGINE_PUSHES_LIVE is not true, so this instance pushes no digest.`
 
 The daily unit runs `engine:report --since 24h --ntfy` at 09:00 local time
-(`infra/systemd/ringmaster-next-engine-report.timer`, missed runs caught up on boot):
+(`infra/systemd/issuemill-engine-report.timer`, missed runs caught up on boot):
 [install and enable it](homelab-engine-jobs.md#the-daily-report).
 
 ## Next

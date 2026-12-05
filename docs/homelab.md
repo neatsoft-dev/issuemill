@@ -14,7 +14,7 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | What               | Value                                                                    |
 | ------------------ | ------------------------------------------------------------------------ |
 | Compose project    | `ringmaster` (containers `ringmaster-api`, `ringmaster-db` and the rest) |
-| Directory          | `/home/spy4x/apps/ringmaster-next`, outside Syncthing                    |
+| Directory          | `/home/spy4x/apps/issuemill`, outside Syncthing                    |
 | The SPA and API    | `https://ringmaster.antonshubin.com`                                     |
 | The admin app      | `https://ringmaster-admin.antonshubin.com`                               |
 | The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
@@ -81,7 +81,7 @@ While it is stopped, both hosts answer with an error and Gatus alerts. Start it 
 from a worktree that may be deleted:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next && deno task proxy:start
+cd /home/spy4x/apps/issuemill && deno task proxy:start
 ```
 
 ## Deploy again
@@ -102,7 +102,7 @@ This machine runs Fedora with SELinux on, and the web push key the deploy makes
 was deleted), give it the container label and restart the API and the worker:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next &&
+cd /home/spy4x/apps/issuemill &&
   chcon -t container_file_t infra/configs/vapid.json &&
   docker restart ringmaster-api ringmaster-worker
 ```
@@ -158,7 +158,7 @@ were rehearsed on 2026-11-12 on the live stack, and the original data was put ba
 The owner is the only operator. To make one, on this machine:
 
 ```sh
-cd /home/spy4x/apps/ringmaster-next &&
+cd /home/spy4x/apps/issuemill &&
   deno task compose exec worker deno task operator:create <address>
 ```
 

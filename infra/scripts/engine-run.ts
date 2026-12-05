@@ -1,7 +1,7 @@
 /**
  * `deno task engine:run <command>`: the new engine's runs (docs/engine-runs.md). Wires the run
  * lifecycle to this host: Postgres from the `DB_*` variables, systemd user units, and the runs
- * folder `ENGINE_RUNS_DIR` (`~/.local/state/ringmaster-next/runs` by default). Prints one JSON line
+ * folder `ENGINE_RUNS_DIR` (`~/.local/state/issuemill/runs` by default). Prints one JSON line
  * and exits with the command's code.
  *
  * The only module that touches `node:fs` and the Deno binary's path: the lifecycle takes ports.
@@ -63,7 +63,7 @@ export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run`
 /** The old instance's state; the runs folder may never be inside it. */
 const OLD_STATE = `/.local/state/agent-run`
 
-/** Where run folders go: `ENGINE_RUNS_DIR`, or `~/.local/state/ringmaster-next/runs`. */
+/** Where run folders go: `ENGINE_RUNS_DIR`, or `~/.local/state/issuemill/runs`. */
 export function runsDir(env: EnvReader): string {
   const home = env.get(`HOME`)
   const dir = env.get(`ENGINE_RUNS_DIR`) ?? (home && `${home}/${RUNS_DIR}`)

@@ -17,12 +17,12 @@ command -v docker >/dev/null || fail "no docker for the throwaway Postgres"
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TMP=$(mktemp -d)
-NAME="ringmaster-next-proof-$$"
+NAME="issuemill-proof-$$"
 IDS=()
 cleanup() {
   for id in "${IDS[@]}"; do
-    systemctl --user stop "ringmaster-next-run-$id.service" >/dev/null 2>&1 || true
-    systemctl --user reset-failed "ringmaster-next-run-$id.service" >/dev/null 2>&1 || true
+    systemctl --user stop "issuemill-run-$id.service" >/dev/null 2>&1 || true
+    systemctl --user reset-failed "issuemill-run-$id.service" >/dev/null 2>&1 || true
   done
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   [ -n "$TMP" ] && [ -d "$TMP" ] && find "$TMP" -delete
@@ -82,7 +82,7 @@ start_run() {
 
 unit_gone() {
   local state
-  state=$(systemctl --user show "ringmaster-next-run-$1.service" -p LoadState --value)
+  state=$(systemctl --user show "issuemill-run-$1.service" -p LoadState --value)
   [ "$state" = not-found ] || fail "unit of $1 is still $state"
 }
 

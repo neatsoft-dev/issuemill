@@ -2,7 +2,7 @@
  * `deno task engine:retro`: the new engine's daily retro (docs/engine-lessons.md). Wires the
  * command to Postgres from the `DB_*` variables, the brief templates in `ENGINE_BRIEFS_DIR` and
  * the run lifecycle `engine:run` uses, which launches the run's unit with `systemd-run` and writes
- * its brief under `~/.local/state/ringmaster-next/runs`. It may run `systemctl`, which reads the old
+ * its brief under `~/.local/state/issuemill/runs`. It may run `systemctl`, which reads the old
  * engine's state, and `systemd-run`, nothing else. Prints the outcome and exits with its code.
  *
  * @module

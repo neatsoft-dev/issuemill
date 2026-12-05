@@ -18,13 +18,13 @@ Deno.test(`the engine:review task reaches only the database, writes only the run
     `-E`,
     `-N=$DB_HOST:$DB_PORT`,
     `-R`,
-    `-W=$HOME/.local/state/ringmaster-next/runs`,
+    `-W=$HOME/.local/state/issuemill/runs`,
     `--allow-run=systemctl,systemd-run,deno,claude`,
   ])
 })
 
 Deno.test(`the review unit only starts the runs, with claude and deno on its PATH`, async () => {
-  const unit = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-review.service`)
+  const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-review.service`)
   expect(unit).toMatch(/^TimeoutStartSec=30min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:%h\/\.deno\/bin:/m)
   expect(unit).toMatch(
@@ -33,7 +33,7 @@ Deno.test(`the review unit only starts the runs, with claude and deno on its PAT
 })
 
 Deno.test(`the review timer runs at 07:00 and catches up a missed day`, async () => {
-  const timer = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-review.timer`)
+  const timer = await Deno.readTextFile(`infra/systemd/issuemill-engine-review.timer`)
   expect(timer).toMatch(/^OnCalendar=\*-\*-\* 07:00$/m)
   expect(timer).toMatch(/^Persistent=true$/m)
 })

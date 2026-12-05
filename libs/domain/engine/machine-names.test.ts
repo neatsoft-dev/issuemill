@@ -4,7 +4,9 @@ import {
   engineUnit,
   isRepo,
   isRepoOrigin,
-  NEW_REPO,
+  OLD_APP_DIR,
+  OLD_REPO,
+  OLD_UNIT_PREFIX,
   REPO,
   RUNS_DIR,
   runUnit,
@@ -12,16 +14,17 @@ import {
   STATE_DIR,
 } from "./machine-names.ts"
 
-Deno.test(`the machine names keep today's values until the cutover`, () => {
-  expect([REPO, NEW_REPO]).toEqual([`spy4x/ringmaster`, `spy4x/issuemill`])
+Deno.test(`the machine names are Issuemill's, with the checkout and the old names kept`, () => {
+  expect([REPO, OLD_REPO]).toEqual([`spy4x/issuemill`, `spy4x/ringmaster`])
   expect([STATE_DIR, SHARE_DIR, RUNS_DIR, CHECKOUT_DIR]).toEqual([
-    `.local/state/ringmaster-next`,
-    `.local/share/ringmaster-next`,
-    `.local/state/ringmaster-next/runs`,
+    `.local/state/issuemill`,
+    `.local/share/issuemill`,
+    `.local/state/issuemill/runs`,
     `ringmaster`,
   ])
-  expect(runUnit(`r1`)).toBe(`ringmaster-next-run-r1.service`)
-  expect(engineUnit(`dispatcher`)).toBe(`ringmaster-next-engine-dispatcher.service`)
+  expect(runUnit(`r1`)).toBe(`issuemill-run-r1.service`)
+  expect(engineUnit(`dispatcher`)).toBe(`issuemill-engine-dispatcher.service`)
+  expect([OLD_APP_DIR, OLD_UNIT_PREFIX]).toEqual([`ringmaster-next`, `ringmaster-next`])
 })
 
 Deno.test(`isRepo accepts this repository under its old and new name, in any case`, () => {
@@ -36,7 +39,7 @@ Deno.test(`isRepo rejects past names, other owners and look-alikes`, () => {
     `spy4x/ringmaster-prototype`,
     `evil/ringmaster`,
     `evil/issuemill`,
-    `${NEW_REPO}2`,
+    `${REPO}2`,
     ``,
   ]
   for (const slug of others) expect(isRepo(slug)).toBe(false)
@@ -58,7 +61,7 @@ Deno.test(`isRepoOrigin accepts both names over SSH and HTTPS, with or without .
 Deno.test(`isRepoOrigin rejects other repositories, hosts and trailing text`, () => {
   const rejected = [
     `git@github.com:spy4x/ringmaster-prototype.git`,
-    `git@github.com:${NEW_REPO}2.git`,
+    `git@github.com:${REPO}2.git`,
     `git@github.com:evil/issuemill.git`,
     `https://evil.example/spy4x/issuemill.git`,
     `https://github.com/spy4x/issuemill.git\nx`,

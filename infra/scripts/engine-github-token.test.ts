@@ -5,7 +5,7 @@ import { parse } from "@std/jsonc"
 import { KEPT_ENV } from "../../libs/server/engine-runs/run.ts"
 
 /** The token file every unit that runs `gh` reads; docs/homelab-engine-jobs.md says how to write it. */
-const TOKEN_FILE = `%h/.config/ringmaster-next/github.env`
+const TOKEN_FILE = `%h/.config/issuemill/github.env`
 
 /** The values of `key` in a unit file, in order. */
 function values(unit: string, key: string): string[] {
@@ -40,11 +40,11 @@ Deno.test(`every engine unit that runs gh signs in from the token file, which ne
   const units = await ghUnits()
   // The four the issue names: a unit that drops out of this list has stopped running gh.
   expect(units.map((unit) => unit.name)).toEqual([
-    `ringmaster-next-engine-dispatcher.service`,
-    `ringmaster-next-engine-import.service`,
-    `ringmaster-next-engine-report.service`,
-    `ringmaster-next-engine-update.service`,
-    `ringmaster-next-website-numbers.service`,
+    `issuemill-engine-dispatcher.service`,
+    `issuemill-engine-import.service`,
+    `issuemill-engine-report.service`,
+    `issuemill-engine-update.service`,
+    `issuemill-website-numbers.service`,
   ])
   for (const unit of units) {
     // `-`: a missing file falls back to the keyring instead of failing the unit.

@@ -70,12 +70,12 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
     [
       `another repository`,
       { originUrl: `git@github.com:someone/ringmaster.git` },
-      [Origin, `the checkout's origin is not spy4x/ringmaster`],
+      [Origin, `the checkout's origin is not spy4x/issuemill`],
     ],
     [
       `the prototype's repository`,
       { originUrl: `git@github.com:spy4x/ringmaster-prototype.git` },
-      [Origin, `the checkout's origin is not spy4x/ringmaster`],
+      [Origin, `the checkout's origin is not spy4x/issuemill`],
     ],
     [
       `another branch off main`,
@@ -106,7 +106,7 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
     [
       `not on GitHub`,
       { checks: { missing: true } },
-      [Checks, `aaaaaaa is not among the newest commits of spy4x/ringmaster on GitHub`],
+      [Checks, `aaaaaaa is not among the newest commits of spy4x/issuemill on GitHub`],
     ],
     [
       `unreadable checks`,
@@ -167,7 +167,7 @@ const no = (code = 1, stderr = ``): RunCommandResult => ({
 const CLONE = `/h/clone`
 const MAIN_KEY = `/code/ringmaster/.age/key.txt`
 const CLONE_KEY = `${CLONE}/.age/key.txt`
-const CLONE_COMMAND = `git clone --quiet git@github.com:spy4x/ringmaster.git ${CLONE}`
+const CLONE_COMMAND = `git clone --quiet git@github.com:spy4x/issuemill.git ${CLONE}`
 
 /** A disk on which the clone exists already. */
 const cloned = (files: Record<string, string> = {}) =>
@@ -555,7 +555,7 @@ const holding = (held: Held | null, over: Partial<UpdateState> = {}): UpdateStat
 })
 /** The stuck pushes a fake host ran: `engine:push` with that title and no `--urgent`. */
 const stuckPushes = (ran: string[]) =>
-  ran.filter((key) => key.startsWith(`deno task engine:push --title ringmaster-next: update stuck`))
+  ran.filter((key) => key.startsWith(`deno task engine:push --title issuemill: update stuck`))
 
 Deno.test(`a first skip starts a hold at now and pushes nothing`, async () => {
   const { deps, ran, written } = host(DIRTY)
@@ -584,7 +584,7 @@ Deno.test(`a hold of 60 minutes pushes once, not urgent, and records the push`, 
   expect(pushes).toHaveLength(1)
   expect(pushes[0]).toContain(DIRTY_WHY)
   expect(pushes[0]).toContain(`since 2026-11-27T12:00:00.000Z`)
-  expect(pushes[0]).toContain(`journalctl --user -u ringmaster-next-engine-update.service`)
+  expect(pushes[0]).toContain(`journalctl --user -u issuemill-engine-update.service`)
   expect(ran.some((key) => key.includes(`--urgent`))).toBe(false)
   expect(written).toEqual([holding({ ...dirtySince(T0, true), pushedAt: T0 + HOLD_MS })])
 })
@@ -830,10 +830,10 @@ const env = (values: Record<string, string>) => ({ get: (name: string) => values
 
 Deno.test(`the checkout is the update's own clone under HOME, not the main checkout in the code root`, () => {
   expect(updatePaths(env({ HOME: `/h`, ENGINE_CODE_ROOT: `/srv/code` }))).toEqual({
-    checkout: `/h/.local/share/ringmaster-next/checkout`,
+    checkout: `/h/.local/share/issuemill/checkout`,
     key: `/srv/code/ringmaster/.age/key.txt`,
-    state: `/h/.local/state/ringmaster-next/engine-update.json`,
-    marker: `/h/.local/state/ringmaster-next/deploying`,
+    state: `/h/.local/state/issuemill/engine-update.json`,
+    marker: `/h/.local/state/issuemill/deploying`,
   })
 })
 
@@ -991,7 +991,7 @@ Deno.test(`the engine:update task may run git, gh and deno and no other program`
   expect(flags).toEqual([...PERMISSIONS])
 })
 
-const UNIT = `infra/systemd/ringmaster-next-engine-update.service`
+const UNIT = `infra/systemd/issuemill-engine-update.service`
 // %Y is the unit file's real folder, so the handler is the installation's own copy.
 const HANDLER = `/bin/sh %Y/../scripts/engine-update-failed.sh`
 
@@ -1034,6 +1034,6 @@ Deno.test(`the deploy marker expires when the update unit kills its pass`, async
 Deno.test(`the update unit removes the deploy marker however its pass ends`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `ExecStopPost`)).toEqual([
-    `-/usr/bin/rm -f %h/.local/state/ringmaster-next/deploying`,
+    `-/usr/bin/rm -f %h/.local/state/issuemill/deploying`,
   ])
 })
