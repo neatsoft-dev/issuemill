@@ -25,7 +25,7 @@ import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
 import type { RedMain } from "./red-main.ts"
-import { projectOf, repoOf, TEXT_MAX } from "./refs.ts"
+import { projectOf, repoOf, TEXT_MAX, underRepo } from "./refs.ts"
 import { noLeadRoom, type Slot } from "./room.ts"
 import { type BriefItem, guard, oneLine, type StarterDeps } from "./starter.ts"
 
@@ -186,8 +186,12 @@ export function mergeCandidates(
       .map(({ issue }) => issue),
   )
   const rows = [...items]
-  const builtFor = (pr: string) =>
-    rows.find(({ merges }) => merges?.some((merge) => merge.pr === pr))?.issue ?? null
+  // A run stored the PR under the name `gh pr create` printed, a renamed repository's new one.
+  const builtFor = ({ pr, listedAs }: GatePassed) =>
+    rows.find(({ merges }) =>
+      merges?.some((merge) => underRepo(merge.pr, repoOf(pr), listedAs) === pr)
+    )
+      ?.issue ?? null
   return found
     .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
     .map((pr) => {
@@ -200,7 +204,7 @@ export function mergeCandidates(
         fixesRedMain: redFix === pr.item,
         redFix,
         live: isLive,
-        builtFor: builtFor(pr.pr),
+        builtFor: builtFor(pr),
         checks: rules.get(projectOf(pr.item)) ?? NO_RULE,
         failurePause: inputs.paused,
       }
@@ -734,8 +738,8 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
     await deps.github.dropWip(pr.pr, decided.title)
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
-  const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor)
-  const why = await issuesHold(deps.github, pr.pr, issues)
+  const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
+  const why = await issuesHold(deps.github, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   if (!pr.live) return [`${pr.pr} would merge at ${head}`]
@@ -770,11 +774,12 @@ const UNWANTED: ReadonlyMap<string, string> = new Map([
  * gone; or another open PR by the owner that closes one of them, since two PRs for one issue need a
  * person to choose. An issue closed as completed holds nothing: the work may still land. Another
  * author's PR never merges here, so it holds nothing either. A failed read holds. Reads nothing
- * when `pr` has no issue.
+ * when `pr` has no issue. Another PR's closing issues listed under a renamed repository's new
+ * name count under `pr`'s.
  */
 async function issuesHold(
   github: Pick<GitHub, `issueClosure` | `closingPulls`>,
-  pr: string,
+  { pr, listedAs }: GatePassed,
   issues: readonly string[],
 ): Promise<string | null> {
   if (issues.length === 0) return null
@@ -791,7 +796,8 @@ async function issuesHold(
   for (const other of pulls) {
     const ref = `${repo}#${other.number}`
     if (ref === pr || other.author?.login !== install().owner) continue
-    const same = prIssues(ref, other.closingIssuesReferences, null).find((i) => issues.includes(i))
+    const same = prIssues(ref, other.closingIssuesReferences, null, listedAs)
+      .find((i) => issues.includes(i))
     if (same) return `${ref} is open for the same issue ${same}`
   }
   return null

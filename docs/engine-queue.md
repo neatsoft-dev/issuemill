@@ -108,9 +108,17 @@ owner opened in an owner repository (`gh search prs`, at most 100) and reads eac
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
 with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
 saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.
-Its item is its one closing issue in its own repository, else the PR itself. A failed search, or a
-failed read of one PR, is a line of the output's `queue`; the other PRs are still read, and the
-sweep never fails the pass.
+Its item is its one closing issue in its own repository, else the PR itself. GitHub lists a renamed
+repository's PRs under its new name, while the engine keeps the old one (`queue_projects`, queue
+items, red mains), so when a listed repository is not registered, the sweep looks up the current
+name of each registered project listed under no PR (`gh api repos/<repo> --jq .full_name`), and a
+PR of a repository a project was renamed to is found under the project's name, its item too, and
+keeps the new name as `listedAs`. GitHub answers later reads under the old name, and `gh pr merge`
+finds the PR through it, but it lists closing issues and other PRs' closing issues under the new
+name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
+ref to the old name (`underRepo` in `refs.ts`) before comparing it. A failed search, a failed
+lookup, or a failed read of one PR, is a line of the output's `queue`; the other PRs are still
+read, and the sweep never fails the pass.
 
 Then, still outside the transaction, the owner's answers are posted on their issues
 ([below](#answers-posted-on-github)), and `needs-decision` comes off the issues of answered

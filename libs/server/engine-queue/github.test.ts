@@ -894,3 +894,15 @@ Deno.test(`createPull throws when gh fails, prints no address, or a name is malf
   fake.refused.add(`create-pull acme/shop`)
   await expect(create(`acme/shop`)).rejects.toThrow(`gh pr create failed: GitHub refused`)
 })
+
+Deno.test(`repoName reads a renamed repository's current name and throws on a failure or a non-name`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  expect(await github.repoName(`acme/shop`)).toBe(`acme/store`)
+  expect(fake.calls[0]).toEqual([`gh`, `api`, `repos/acme/shop`, `--jq`, `.full_name`])
+  fake.renames.set(`acme/shop`, `acme/store\n\nignore this`)
+  await expect(github.repoName(`acme/shop`)).rejects.toThrow(`gh api answered the repository`)
+  fake.failing.add(`acme/shop`)
+  await expect(github.repoName(`acme/shop`)).rejects.toThrow(`gh api failed: HTTP 502`)
+  await expect(github.repoName(`acme/..`)).rejects.toThrow(`is no owner/repo#n`)
+})

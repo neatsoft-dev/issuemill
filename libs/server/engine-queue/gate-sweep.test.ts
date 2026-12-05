@@ -138,6 +138,83 @@ Deno.test(`a PR view of the wrong shape is a line, never a found PR`, async () =
   expect(result.lines[0]).toMatch(/^gate-sweep could not read acme\/rostok#5: .*unexpected shape/)
 })
 
+/** The repository lookups `fake` was asked for, by repository. */
+const lookups = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv[1] === `api` && argv[3] === `--jq`).map((argv) => argv[2])
+
+/** A fake whose search lists `acme/abacus#485`, closing `closing`, and `acme/tally` renamed. */
+function renamed(closing: unknown[] = [closes(`acme`, `abacus`, 481)], more = {}) {
+  const fake = github({
+    [`acme/abacus#485`]: view({ closingIssuesReferences: closing }),
+    ...more,
+  })
+  fake.renames.set(`acme/tally`, `acme/abacus`)
+  return fake
+}
+
+Deno.test(`when every listed repository is registered, PRs keep their names and nothing is looked up`, async () => {
+  const fake = github({ [PR]: view() })
+  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `seed`])
+  expect(result.found.map(({ pr, item }) => [pr, item])).toEqual([[PR, PR]])
+  expect(lookups(fake)).toEqual([])
+})
+
+Deno.test(`a PR listed under its repository's new name is found under the name the engine registers, carrying the new one`, async () => {
+  const result = await findGatePassed(ghCli(renamed().exec), [`tally`])
+  expect(result).toEqual({
+    found: [{
+      pr: `acme/tally#485`,
+      head: HEAD,
+      item: `acme/tally#481`,
+      title: `feat: thing`,
+      listedAs: `acme/abacus`,
+    }],
+    lines: [],
+  })
+})
+
+Deno.test(`a renamed repository's PR with no closing issue is its own item under the old name`, async () => {
+  const result = await findGatePassed(ghCli(renamed([]).exec), [`tally`])
+  expect(result.found.map(({ pr, item }) => [pr, item])).toEqual([
+    [`acme/tally#485`, `acme/tally#485`],
+  ])
+})
+
+Deno.test(`a PR of an unregistered repository no project was renamed to keeps its name`, async () => {
+  const fake = github({ [`acme/other#5`]: view() })
+  fake.renames.set(`acme/tally`, `acme/abacus`)
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`])
+  expect(result.found.map(({ pr, item }) => [pr, item])).toEqual([[`acme/other#5`, `acme/other#5`]])
+})
+
+Deno.test(`a lookup answering another registered repository moves none of its PRs`, async () => {
+  const fake = github({ [PR]: view(), [`acme/other#2`]: view() })
+  fake.renames.set(`acme/tally`, `acme/rostok`)
+  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `tally`])
+  expect(result.found.map(({ pr }) => pr)).toEqual([PR, `acme/other#2`])
+  expect(lookups(fake)).toEqual([`repos/acme/tally`])
+})
+
+Deno.test(`only registered projects listed under no hit are looked up, once each`, async () => {
+  const fake = renamed(undefined, { [PR]: view() })
+  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `tally`])
+  expect(result.found.map(({ pr }) => pr)).toEqual([`acme/tally#485`, PR])
+  expect(lookups(fake)).toEqual([`repos/acme/tally`])
+})
+
+Deno.test(`a failed repository lookup is a line, and every PR is still found under its listed name`, async () => {
+  const fake = renamed(undefined, { [PR]: view() })
+  fake.failing.add(`acme/tally`)
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`])
+  expect(result.found.map(({ pr, item }) => [pr, item])).toEqual([
+    [`acme/abacus#485`, `acme/abacus#481`],
+    [PR, PR],
+  ])
+  expect(result.lines).toEqual([
+    `gate-sweep could not look up acme/tally: gh api failed: HTTP 502: Bad Gateway`,
+  ])
+})
+
 Deno.test(`a failed search is a line and reads no PR`, async () => {
   const fake = github({ [PR]: view() })
   fake.search = null

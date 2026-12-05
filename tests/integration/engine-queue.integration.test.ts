@@ -1783,6 +1783,33 @@ Deno.test(`paused, the gate sweep reads nothing and writes no row`, async () => 
   })
 })
 
+Deno.test(`the gate sweep records a renamed repository's PR under the project the engine registers`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('tally', TRUE, ${NOW})`
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    fake.search = [{ number: 485, repository: { nameWithOwner: `acme/abacus` }, url: `x` }]
+    fake.gateViews.set(`acme/abacus#485`, {
+      ...fake.gateViews.get(GATE_PR) as object,
+      closingIssuesReferences: [{
+        number: 481,
+        repository: { name: `abacus`, owner: { login: `acme` } },
+      }],
+    })
+    fake.renames.set(`acme/tally`, `acme/abacus`)
+    await tick(deps(sql, fake))
+    expect(await gateRows(sql)).toEqual([[
+      DecisionKind.WouldStart,
+      `acme/tally#481`,
+      `tally`,
+      0,
+      `gate-sweep: acme/tally#485 passed its gate on ${HEAD.slice(0, 7)}, so merge on green ` +
+      `takes acme/tally#481`,
+    ]])
+  })
+})
+
 /** Sets shop off shadow mode with a lead limit of `leads`, already planned. */
 async function liveShop(sql: postgres.Sql, leads = 1) {
   await project(sql, SHOP, leads)

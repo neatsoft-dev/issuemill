@@ -5,7 +5,7 @@ import { expect } from "@std/expect"
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { DELIVERY_PULL_JQ, ghCli, type MainCommit, woodpeckerHooksJq } from "./github.ts"
-import { gatePassedHead } from "./gate-sweep.ts"
+import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type CheckRule,
@@ -321,6 +321,17 @@ Deno.test(`a PR is built for the queue item whose stored merge entries name it`,
   expect(mergeCandidates([found], inputs(), LIVE, [], items.slice(0, 2))[0].builtFor).toBeNull()
 })
 
+Deno.test(`a renamed repository's PR is built for the item whose stored merge names it under the new name`, () => {
+  const renamed = {
+    ...found,
+    pr: `acme/tally#485`,
+    item: `acme/tally#485`,
+    listedAs: `acme/abacus`,
+  }
+  const items = [{ issue: `acme/tally#481`, merges: [{ pr: `acme/abacus#485`, head: HEAD }] }]
+  expect(mergeCandidates([renamed], inputs(), LIVE, [], items)[0].builtFor).toBe(`acme/tally#481`)
+})
+
 Deno.test(`a pass the owner paused hands over no PR`, () => {
   expect(mergeCandidates([found], inputs({ paused: `owner away` }), LIVE, [])).toEqual([])
 })
@@ -375,6 +386,41 @@ Deno.test(`on a live red main the fix PR merges on green and another PR is held 
     `merge-green: ${PR} merged at aaaaaaa`,
     `merge-green: acme/rostok#6 held: main is red at ddddddd; fix issue ${fix}`,
   ])
+})
+
+Deno.test(`a fix PR the sweep found under its repository's new name merges while the old name's main is red`, async () => {
+  const sweep = fakeGh()
+  sweep.search = [{ number: 485, repository: { nameWithOwner: `acme/abacus` }, url: `x` }]
+  const closing = [{ number: 481, repository: { name: `abacus`, owner: { login: `acme` } } }]
+  sweep.gateViews.set(`acme/abacus#485`, {
+    ...view({ closingIssuesReferences: closing }),
+    url: `x`,
+  })
+  sweep.renames.set(`acme/tally`, `acme/abacus`)
+  const { found } = await findGatePassed(ghCli(sweep.exec), [`tally`])
+  const own = [{ repo: `acme/tally`, pipeline: 1182, issue: `acme/tally#481` }]
+  const rules = new Map([[`tally`, MERGING]])
+  const prs = mergeCandidates(found, inputs(), new Set([`tally`]), [], [], own, rules)
+  expect(prs.map(({ fixesRedMain }) => fixesRedMain)).toEqual([true])
+  const { fake, log, writes } = await run(prs, (fake) => {
+    fake.mainCommits.set(`acme/tally`, [commit(`FAILURE`)])
+    // GitHub answers the PR's closing issues under the new name, read through the old one.
+    fake.mergeViews.set(`acme/tally#485`, view({ closingIssuesReferences: closing }))
+    fake.restIssues.set(`acme/tally#481`, {
+      number: 481,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/acme/tally`,
+    })
+    fake.views.set(`acme/tally#481`, fake.view(issue(481, [`in-progress`]), `acme/tally`))
+    fake.closingPulls.set(`acme/tally`, [])
+  })
+  expect(writes).toEqual([mergeOf(`485`, `acme/tally`)])
+  expect(log).toEqual([
+    `merge-green: acme/tally#485 merged at aaaaaaa`,
+    `merge-green: removed in-progress from acme/tally#481`,
+    `merge-green: commented the merge on acme/tally#481`,
+  ])
+  expect(fake.views.get(`acme/tally#481`)?.labels).toEqual([])
 })
 
 // Row 4: a failed read.
@@ -1744,6 +1790,30 @@ Deno.test(`another open PR by the owner for the same issue holds the merge, nami
     ]))
   expect(writes).toEqual([])
   expect(log).toEqual([`merge-green: ${PR} held: ${REPO}#6 is open for the same issue ${REPO}#1`])
+})
+
+Deno.test(`another open PR of a renamed repository for the same issue, listed under the new name, holds the merge`, async () => {
+  const pr = candidate({ pr: `acme/tally#485`, item: `acme/tally#481`, listedAs: `acme/abacus` })
+  const { log, writes } = await run([pr], (fake) => {
+    fake.mainCommits.set(`acme/tally`, GREEN_MAIN)
+    fake.mergeViews.set(pr.pr, view({ closingIssuesReferences: [closingRef(481, `acme/abacus`)] }))
+    fake.restIssues.set(`acme/tally#481`, {
+      number: 481,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/acme/tally`,
+    })
+    fake.closingPulls.set(`acme/tally`, [
+      {
+        number: 486,
+        author: { login: `acme` },
+        closingIssuesReferences: [closingRef(481, `acme/abacus`)],
+      },
+    ])
+  })
+  expect(writes).toEqual([])
+  expect(log).toEqual([
+    `merge-green: acme/tally#485 held: acme/tally#486 is open for the same issue acme/tally#481`,
+  ])
 })
 
 Deno.test(`another open PR by someone else for the same issue does not hold the merge`, async () => {

@@ -19,7 +19,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { type Exec, GH_TIMEOUT_MS, type GitHub, type MergeView } from "./github.ts"
 import { readOwnProjects } from "./own-settings.ts"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
-import { ISSUE_REF, repoOf } from "./refs.ts"
+import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import {
   type ActiveRun,
   git,
@@ -42,16 +42,22 @@ export interface CheckoutPorts {
 /**
  * The issues of `pr`: those it closes on GitHub in its own repository, then `builtFor`, the issue
  * its queue item names, when it lives there too; each once. A closing issue in another repository
- * belongs to that repository's own work, so it is left out. Pure.
+ * belongs to that repository's own work, so it is left out. A closing issue GitHub lists under
+ * `listedAs`, the PR repository's new name after a rename, counts as one under its name. Pure.
  */
 export function prIssues(
   pr: string,
   closing: MergeView[`closingIssuesReferences`],
   builtFor: string | null,
+  listedAs?: string,
 ): string[] {
   const repo = repoOf(pr)
   const refs = (closing ?? []).map((closed) =>
-    `${closed.repository.owner.login}/${closed.repository.name}#${closed.number}`
+    underRepo(
+      `${closed.repository.owner.login}/${closed.repository.name}#${closed.number}`,
+      repo,
+      listedAs,
+    )
   )
   if (builtFor) refs.push(builtFor)
   return [...new Set(refs)].filter((ref) => ref !== pr && repoOf(ref) === repo)

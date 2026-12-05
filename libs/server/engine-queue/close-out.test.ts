@@ -119,6 +119,27 @@ Deno.test(`a PR's issues are its closing issues in its repository and the issue 
   expect(prIssues(PR, [], PR)).toEqual([])
 })
 
+/** A closing issue reference `n` in `owner/repo`, as `gh` gives it. */
+const closingIn = (repo: string, n: number) => ({
+  number: n,
+  repository: { name: repo.split(`/`)[1], owner: { login: repo.split(`/`)[0] } },
+})
+
+Deno.test(`a renamed repository's PR keeps a closing issue GitHub lists under the new name, under the registered one`, () => {
+  expect(prIssues(`acme/tally#485`, [closingIn(`acme/abacus`, 481)], null, `acme/abacus`))
+    .toEqual([`acme/tally#481`])
+})
+
+Deno.test(`a renamed repository's PR keeps a closing issue listed under the registered name as it is`, () => {
+  expect(prIssues(`acme/tally#485`, [closingIn(`acme/tally`, 481)], null, `acme/abacus`))
+    .toEqual([`acme/tally#481`])
+})
+
+Deno.test(`a renamed repository's PR still drops a closing issue of a third repository`, () => {
+  expect(prIssues(`acme/tally#485`, [closingIn(`acme/seed`, 481)], null, `acme/abacus`))
+    .toEqual([])
+})
+
 // The issues.
 
 Deno.test(`an issue with in-progress loses the label and gets the merge comment`, async () => {

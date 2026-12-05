@@ -20,7 +20,7 @@ import type { GateView, GitHub } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
-import { ISSUE_REF, projectOf, TEXT_MAX } from "./refs.ts"
+import { ISSUE_REF, projectOf, TEXT_MAX, underRepo } from "./refs.ts"
 
 /** How often the gate sweep reads GitHub, at most: 10 minutes. */
 export const SWEEP_EVERY_MS = 10 * 60_000
@@ -64,6 +64,12 @@ export interface GatePassed {
   /** The PR's one closing issue in its own repository, else the PR itself. */
   item: string
   title: string
+  /**
+   * The name GitHub lists the PR's repository under when GitHub renamed it, `owner/repo`; absent
+   * when it is the registered one in `pr`. GitHub answers later reads (closing issues, other PRs)
+   * under this name, and a run stored the PR under it ({@link underRepo}).
+   */
+  listedAs?: string
 }
 
 /** What the sweep found: the gate-passed PRs, and one line per failure. */
@@ -86,12 +92,45 @@ export function itemOf(pr: string, view: GateView): string {
 }
 
 /**
+ * The name the engine registers each renamed repository under, by the name GitHub lists it under
+ * now. Nothing is looked up when every listed repository is registered. Otherwise each registered
+ * project listed under no hit is looked up once ({@link GitHub.repoName}), and kept only when its
+ * current name is listed and registered under no project, so an answer can never move a registered
+ * repository's PRs. A failed lookup is a line in `lines`.
+ */
+async function registeredNames(
+  github: GitHub,
+  listed: ReadonlySet<string>,
+  registered: readonly string[],
+  lines: string[],
+): Promise<Map<string, string>> {
+  const known = new Set(registered.map((project) => `${install().owner}/${project}`))
+  const names = new Map<string, string>()
+  if ([...listed].every((repo) => known.has(repo))) return names
+  for (const old of known) {
+    if (listed.has(old)) continue
+    try {
+      const current = await github.repoName(old)
+      if (listed.has(current) && !known.has(current)) names.set(current, old)
+    } catch (error) {
+      lines.push(`${GATE_SOURCE} could not look up ${old}: ${message(error)}`)
+    }
+  }
+  return names
+}
+
+/**
  * Lists the owner's open PRs and reads each one: a PR by the owner whose newest gate marker
  * ({@link gatePassedHead}) names its head is found. A hit that is no `<owner>/repo#n` is passed
- * over. A failed read of one PR is a line and the rest go on; a failed search is a line. Never
+ * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
+ * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
+ * it. A failed read of one PR is a line and the rest go on; a failed search is a line. Never
  * throws.
  */
-export async function findGatePassed(github: GitHub): Promise<SweepFound> {
+export async function findGatePassed(
+  github: GitHub,
+  registered: readonly string[] = [],
+): Promise<SweepFound> {
   const out: SweepFound = { found: [], lines: [] }
   let hits
   try {
@@ -100,16 +139,26 @@ export async function findGatePassed(github: GitHub): Promise<SweepFound> {
     out.lines.push(`${GATE_SOURCE} could not list the open PRs: ${message(error)}`)
     return out
   }
-  for (const hit of hits) {
+  const own = hits.filter((hit) => {
     const pr = `${hit.repository.nameWithOwner}#${hit.number}`
-    if (!ISSUE_REF.test(pr) || !isOwnRef(pr)) continue
+    return ISSUE_REF.test(pr) && isOwnRef(pr)
+  })
+  const listed = new Set(own.map((hit) => hit.repository.nameWithOwner))
+  const names = await registeredNames(github, listed, registered, out.lines)
+  for (const hit of own) {
+    const pr = `${hit.repository.nameWithOwner}#${hit.number}`
+    const listedAs = hit.repository.nameWithOwner
+    const old = names.get(listedAs)
+    const registeredRef = (ref: string) => old ? underRepo(ref, old, listedAs) : ref
     try {
       const view = await github.gateView(pr)
       const head = view.headRefOid
       if (view.author?.login !== install().owner || gatePassedHead(view.comments ?? []) !== head) {
         continue
       }
-      out.found.push({ pr, head, item: itemOf(pr, view), title: view.title })
+      const item = registeredRef(itemOf(pr, view))
+      const hit = { pr: registeredRef(pr), head, item, title: view.title }
+      out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)
     }
@@ -123,12 +172,14 @@ export async function findGatePassed(github: GitHub): Promise<SweepFound> {
  * lead runs ({@link pauseStopsMerges}), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
+ * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs.
  * Never throws: a database failure is a line too.
  */
 export async function sweepGates(
   deps: { sql: postgres.Sql; github: GitHub },
   now: Date,
 ): Promise<SweepFound> {
+  let registered: string[]
   try {
     if (pauseStopsMerges(await readPassPause(deps.sql))) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
@@ -137,10 +188,12 @@ export async function sweepGates(
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`
     if (won.length === 0) return { found: [], lines: [] }
+    const rows = await deps.sql<{ project: string }[]>`SELECT project FROM queue_projects`
+    registered = rows.map((row) => row.project)
   } catch (error) {
     return { found: [], lines: [`${GATE_SOURCE} failed: ${message(error)}`] }
   }
-  return await findGatePassed(deps.github)
+  return await findGatePassed(deps.github, registered)
 }
 
 /**

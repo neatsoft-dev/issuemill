@@ -532,6 +532,9 @@ export interface IssueClosure {
 /** The `--jq` filter that prints an issue's state and the reason it closed, on one line. */
 export const CLOSURE_JQ = `.state+" "+(.state_reason//"")`
 
+/** The filter {@link GitHub.repoName} reads a repository's current `owner/name` with. */
+export const REPO_NAME_JQ = `.full_name`
+
 /** The most open issues {@link GitHub.listIssues} reads: a list this long may be cut short. */
 export const ISSUES_MAX = 1000
 
@@ -561,6 +564,11 @@ export interface GitHub {
   waitingPulls(repo: string): Promise<WaitingPull[]>
   /** The open pull requests `owner` opened in its own repositories, at most 100. */
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
+  /**
+   * The repository's current `owner/name`, which differs from `repo` once GitHub renamed it. Throws
+   * when the read fails or the answer is no `owner/name`.
+   */
+  repoName(repo: string): Promise<string>
   /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
   gateView(ref: string): Promise<GateView>
   /**
@@ -869,6 +877,17 @@ export function ghCli(exec: Exec): GitHub {
         ],
         SearchedPull.array(),
       ),
+    async repoName(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_NAME_JQ]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+      const name = out.stdout.trim()
+      if (!ISSUE_REF.test(`${name}#1`)) {
+        throw new Error(`gh api answered the repository "${name.slice(0, 40)}"`)
+      }
+      return name
+    },
     gateView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)

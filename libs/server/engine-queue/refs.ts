@@ -185,6 +185,15 @@ export function projectOf(ref: string): string {
 /** The repository of `owner/repo#n`. */
 export const repoOf = (ref: string): string => ref.slice(0, ref.indexOf(`#`))
 
+/**
+ * `ref` under `repo` when it names `listedAs`, the name GitHub lists a renamed `repo` under now;
+ * any other ref as it is. `acme/abacus#5` under `acme/tally` listed as `acme/abacus` is
+ * `acme/tally#5`.
+ */
+export function underRepo(ref: string, repo: string, listedAs?: string): string {
+  return listedAs && repoOf(ref) === listedAs ? `${repo}${ref.slice(ref.indexOf(`#`))}` : ref
+}
+
 /** The GitHub address of the pull request `owner/repo#n`; any other text is answered as it is. */
 export function pullUrl(ref: string): string {
   const [, repo, n] = ISSUE_REF.exec(ref) ?? []

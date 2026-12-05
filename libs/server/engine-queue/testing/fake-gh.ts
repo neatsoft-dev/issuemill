@@ -17,6 +17,7 @@ import {
   type MainCommit,
   MERGE_PR_FIELDS,
   RAW_FILE,
+  REPO_NAME_JQ,
   TITLED_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
@@ -98,6 +99,11 @@ export interface FakeGh {
   waitingPulls: Map<string, unknown[]>
   /** What `gh search prs` lists for the gate sweep; `null` makes the search fail. */
   search: unknown[] | null
+  /**
+   * Each renamed repository's current `owner/name` by its old one, as `gh api repos/<repo> --jq
+   * .full_name` answers it; a repository not here answers its own name, one in `failing` fails.
+   */
+  renames: Map<string, string>
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
@@ -225,6 +231,7 @@ export function fakeGh(): FakeGh {
     waitingIssues: new Map(),
     waitingPulls: new Map(),
     search: [],
+    renames: new Map(),
     gateViews: new Map(),
     mergeViews: new Map(),
     prStates: new Map(),
@@ -572,6 +579,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return json(blocker)
   }
   const path = args[1] ?? ``
+  const named = /^repos\/([^/]+\/[^/]+)$/.exec(path)
+  if (named && args[2] === `--jq` && args[3] === REPO_NAME_JQ) {
+    if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)
+    return done(`${fake.renames.get(named[1]) ?? named[1]}\n`)
+  }
   const contents = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(path)
   if (contents && args[2] === `-H` && args[3] === RAW_FILE) {
     if (fake.failing.has(contents[1])) return failed(`HTTP 502: Bad Gateway`)
