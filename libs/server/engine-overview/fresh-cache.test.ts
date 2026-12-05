@@ -3,13 +3,22 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { createFreshCache } from "./fresh-cache.ts"
 
-/** A cache whose reads wait until the test settles them, on a clock the test moves. */
+/**
+ * A cache whose reads wait until the test settles them, on a clock the test moves. `running()` is
+ * the most reads that were under way at one time.
+ */
 function setup() {
   const reads: { key: string; resolve(value: number): void; reject(error: Error): void }[] = []
   const errors: unknown[] = []
   let time = 0
+  let open = 0
+  let most = 0
   const cache = createFreshCache<number>(
-    (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })),
+    (key) => {
+      most = Math.max(most, ++open)
+      return new Promise<number>((resolve, reject) => reads.push({ key, resolve, reject }))
+        .finally(() => open--)
+    },
     {
       maxAgeMs: 100,
       maxServedAgeMs: 1000,
@@ -18,7 +27,7 @@ function setup() {
       now: () => time,
     },
   )
-  return { cache, reads, errors, tick: (ms: number) => time += ms }
+  return { cache, reads, errors, tick: (ms: number) => time += ms, running: () => most }
 }
 
 /** Lets settled reads finish their bookkeeping. */
@@ -94,14 +103,64 @@ describe(`fresh cache`, () => {
     const before = cache.get(`a`)
     cache.invalidate()
     const after = cache.get(`a`)
-    expect(reads).toHaveLength(2)
-    reads[1].resolve(2)
     reads[0].resolve(1)
     expect(await before).toBe(1)
+    await settle()
+    const during = cache.get(`a`)
+    reads[1].resolve(2)
+    expect(await during).toBe(2)
     expect(await after).toBe(2)
     await settle()
     expect(await cache.get(`a`)).toBe(2)
     expect(reads).toHaveLength(2)
+  })
+
+  it(`starts no second read while one from before a change runs, and reads once it ends`, async () => {
+    const { cache, reads, running } = setup()
+    const before = cache.get(`a`)
+    cache.invalidate()
+    const after = cache.get(`a`)
+    expect(reads).toHaveLength(1)
+    reads[0].resolve(1)
+    await before
+    await settle()
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await after).toBe(2)
+    expect(running()).toBe(1)
+  })
+
+  it(`shares the one waiting read with every later request, warm and change`, async () => {
+    const { cache, reads, running } = setup()
+    void cache.get(`a`)
+    cache.invalidate()
+    const first = cache.get(`a`)
+    cache.warm(`a`)
+    cache.invalidate()
+    const second = cache.get(`a`)
+    expect(reads).toHaveLength(1)
+    reads[0].resolve(1)
+    await settle()
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await Promise.all([first, second])).toEqual([2, 2])
+    await settle()
+    expect(await cache.get(`a`)).toBe(2)
+    expect(reads).toHaveLength(2)
+    expect(running()).toBe(1)
+  })
+
+  it(`starts the waiting read when the read before the change fails`, async () => {
+    const { cache, reads } = setup()
+    const before = cache.get(`a`)
+    cache.invalidate()
+    const after = cache.get(`a`)
+    reads[0].reject(new Error(`database down`))
+    await expect(before).rejects.toThrow(`database down`)
+    await settle()
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await after).toBe(2)
   })
 
   it(`keeps the last answer when a background read fails, and reports it`, async () => {

@@ -2527,30 +2527,38 @@ ORDER BY k.day DESC, k.kind;
 -- merged them and GitHub closed the issue. It lands on the day the last merged PR the new engine
 -- names for it merged, or on the day its row was last updated when it names none. A PR it names
 -- matches `v_pr_stats` by repository and number, `spy4x/ringmaster-next` read as
--- `spy4x/ringmaster`. A new-engine run costs its `estimate_micros` until its `cost_micros` is
--- known. `red_main` counts red periods per repository of `v_pr_stats`: a settled merge
--- (`success`, `failure` or `error` on main) that is red after a green one, or the first settled
--- merge, starts one on its day; any other `main_ci` is skipped.
-CREATE OR REPLACE VIEW v_goal AS
+-- `spy4x/ringmaster`. Its own PRs are joined once, not looked up per queue item
+-- (spy4x/ringmaster#875).
+CREATE VIEW v_goal_merged AS
 WITH
-own_done AS (
-  SELECT q.issue, COALESCE((
-      SELECT max(p.merged_at) FROM v_own_prs x JOIN v_pr_stats p
-        ON lower(p.url) = regexp_replace(x.url,
-          '^https://github\.com/spy4x/ringmaster-next/pull/([0-9]+)$',
-          'https://github.com/spy4x/ringmaster/pull/\1')
-      WHERE x.issue = lower(q.issue) AND p.state = 'MERGED'), q.updated_at) AS at
-  FROM queue_items q
+own AS (
+  SELECT x.issue, max(p.merged_at) AS merged_at
+  FROM v_own_prs x JOIN v_pr_stats p
+    ON lower(p.url) = regexp_replace(x.url,
+      '^https://github\.com/spy4x/ringmaster-next/pull/([0-9]+)$',
+      'https://github.com/spy4x/ringmaster/pull/\1')
+  WHERE p.state = 'MERGED'
+  GROUP BY 1),
+own_done AS MATERIALIZED (
+  SELECT q.issue, COALESCE(own.merged_at, q.updated_at) AS at
+  FROM queue_items q LEFT JOIN own ON own.issue = lower(q.issue)
   WHERE q.last_run_status IS NOT NULL
     AND q.project IN (SELECT project FROM queue_projects WHERE NOT shadow)
-    AND (q.status = 6 OR (q.status = 3 AND q.reason = 'closed' AND q.merges IS NOT NULL))),
-done AS (
-  SELECT engine_local_day(at) AS day, COUNT(*) AS merged_issues FROM (
-    SELECT q.updated_at AS at FROM engine_queue q WHERE q.status = 'done'
-      AND NOT EXISTS (SELECT 1 FROM own_done o WHERE lower(o.issue) = lower(q.issue))
-    UNION ALL
-    SELECT at FROM own_done) d
-  GROUP BY 1),
+    AND (q.status = 6 OR (q.status = 3 AND q.reason = 'closed' AND q.merges IS NOT NULL)))
+SELECT engine_local_day(at) AS day, COUNT(*) AS merged_issues FROM (
+  SELECT q.updated_at AS at FROM engine_queue q WHERE q.status = 'done'
+    AND NOT EXISTS (SELECT 1 FROM own_done o WHERE lower(o.issue) = lower(q.issue))
+  UNION ALL
+  SELECT at FROM own_done) d
+GROUP BY 1;
+
+-- `merged_issues` comes from `v_goal_merged`. A new-engine run costs its `estimate_micros` until
+-- its `cost_micros` is known. `red_main` counts red periods per repository of `v_pr_stats`: a
+-- settled merge (`success`, `failure` or `error` on main) that is red after a green one, or the
+-- first settled merge, starts one on its day; any other `main_ci` is skipped.
+CREATE OR REPLACE VIEW v_goal AS
+WITH
+done AS (SELECT day, merged_issues FROM v_goal_merged),
 own_runs AS (
   SELECT o.* FROM runs o WHERE NOT EXISTS (SELECT 1 FROM engine_runs r WHERE r.id = o.id)),
 spend AS (

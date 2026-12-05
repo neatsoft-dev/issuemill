@@ -27,8 +27,9 @@ export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<num
 }
 
 /**
- * The key figures: merged issues (`v_goal`) and spend in micros over 7 and 30 engine days, runs started
- * today, runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal` has no
+ * The key figures: merged issues (`v_goal_merged`, the days `v_goal` counts them on, without the
+ * cost of the rest of `v_goal`) and spend in micros over 7 and 30 engine days, runs started today,
+ * runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal_merged` has no
  * project, so a project's figures come from its runs instead ({@link projectKpis}). The new
  * engine's runs count in the spend, the runs started today and the runs running now, and in every
  * figure of a project. The overall merged figures count both engines' issues, as `v_goal` does;
@@ -48,7 +49,7 @@ export async function readKpis(
     SELECT
       COALESCE(SUM(merged_issues) FILTER (WHERE day >= ${days[23]}), 0)::float8 AS merged7,
       COALESCE(SUM(merged_issues), 0)::float8 AS merged30
-    FROM v_goal WHERE day >= ${days[0]}`
+    FROM v_goal_merged WHERE day >= ${days[0]}`
   // Spend sums `cost_micros` by the same engine day `v_goal` groups it by, as an exact `int8`.
   const [runs] = await sql<
     { today: number; running: number; failed: number; cost7Micros: string; cost30Micros: string }[]

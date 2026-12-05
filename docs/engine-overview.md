@@ -181,6 +181,9 @@ Two copies keep these pages fast:
   memory. An answer older than 15 seconds is served at once while a new read replaces it. An answer older
   than 5 minutes is not served: the request waits for a new read, while the page shows the device's
   copy. An `engine_change` outdates every answer, so a read after the hint waits for current data.
+  At most one read of a page runs at a time: when a change arrives while a read from before it
+  runs, one new read waits for that one to end and every request until then shares it, so a slow
+  read is never run several times at once ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)).
 - **On the device.** The SPA keeps the last answer in the signed-in person's read cache. The page
   draws it at once and replaces it when the server answers. A refused read takes it off the screen
   and deletes it, and so does sign-out.

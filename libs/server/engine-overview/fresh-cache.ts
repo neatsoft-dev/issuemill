@@ -28,16 +28,23 @@ export interface FreshCache<T> {
   warm(key: string): void
 }
 
+const noop = () => {}
+
 interface Entry<T> {
   answer?: { value: T; readAt: number }
   outdated: boolean
   flight?: { promise: Promise<T>; generation: number }
+  /** The read that starts once `flight`, from before a change, settles. */
+  queued?: Promise<T>
 }
 
 /**
- * A cache over `read`. Concurrent requests for a key share one read. An answer past `maxAgeMs` is
- * served while a new read replaces it. An answer past `maxServedAgeMs`, or outdated by
- * {@link FreshCache.invalidate}, is never served. A failed background read keeps the last answer.
+ * A cache over `read`. At most one read of a key runs at a time, and concurrent requests share it.
+ * After {@link FreshCache.invalidate}, a read that started before the change is not shared: one new
+ * read waits for it to settle, failed or not, then starts, and every request and warm until then
+ * shares that one. An answer past `maxAgeMs` is served while a new read replaces it. An answer past
+ * `maxServedAgeMs`, or outdated by a change, is never served, and neither is the value of a read
+ * that started before the change. A failed background read keeps the last answer.
  */
 export function createFreshCache<T>(
   read: (key: string) => Promise<T>,
@@ -57,7 +64,19 @@ export function createFreshCache<T>(
   }
 
   function refresh(key: string, entry: Entry<T>): Promise<T> {
-    if (entry.flight?.generation === generation) return entry.flight.promise
+    if (entry.queued) return entry.queued
+    const { flight } = entry
+    if (!flight) return start(key, entry)
+    if (flight.generation === generation) return flight.promise
+    const queued = flight.promise.then(noop, noop).then(() => {
+      entry.queued = undefined
+      return start(key, entry)
+    })
+    entry.queued = queued
+    return queued
+  }
+
+  function start(key: string, entry: Entry<T>): Promise<T> {
     const started = generation
     const promise = read(key).then((value) => {
       if (started === generation) {

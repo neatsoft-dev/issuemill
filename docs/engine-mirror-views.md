@@ -120,6 +120,14 @@ The old file names these repositories as it checked them, so `engine:compare` le
 out on both sides (`ROWS_BY_DESIGN`) and compares every other repository's. `--tables` still
 compares `pr_stats` row by row.
 
+Migration `t_2026_12_04_221358_goal_merged_view.sql` adds `v_goal_merged` (`day`,
+`merged_issues`), the per-day count of merged issues `v_goal` had, and `v_goal` reads it
+([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)). It finds each
+new-engine issue's merged PRs in one join instead of a subquery per queue item, which took 11.8
+seconds on this instance's rows. Every column, type and row of `v_goal` stays as it was. The
+overview's key figures read `v_goal_merged`, so they no longer compute the whole of `v_goal`.
+`engine:compare` does not compare it, since the old file has no such view.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.
