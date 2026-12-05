@@ -29,9 +29,12 @@ const FORBIDDEN =
 
 /**
  * The only files that may hold them, each by its exact path: a new migration is checked like any
- * other file. The two migrations are history, applied on every database; the third is this test.
+ * other file. The two migrations are history, applied on every database; the third is Lighthouse
+ * CI's own lock, which records the npm `uuid` package as one of its dependencies and runs only in
+ * the `lighthouse` CI step (apps/mpa/lighthouse/run.sh); the fourth is this test.
  */
 export const ALLOWED: ReadonlySet<string> = new Set([
+  "apps/mpa/lighthouse/lhci.lock",
   "libs/server/db/migrations/2026_08_18_0002_personal_group_backfill.sql",
   "libs/server/db/migrations/2026_10_03_0001_idempotency_claim_token.sql",
   "tests/no-uuid-v4.test.ts",
@@ -205,7 +208,7 @@ Deno.test("the UUID version 4 guard checks a new migration and lets the two old 
   const old = "libs/server/db/migrations/2026_10_03_0001_idempotency_claim_token.sql"
   expect(offendersIn([[next, sql], [old, sql]])).toEqual([`${next}:1: gen_random_uuid`])
   // No entry allows a directory.
-  for (const path of ALLOWED) expect(path).toMatch(/\.(sql|ts)$/)
+  for (const path of ALLOWED) expect(path).toMatch(/\.(sql|ts|lock)$/)
 })
 
 Deno.test("the UUID version 4 guard lets a secret that waits on the owner through on its one line only", () => {

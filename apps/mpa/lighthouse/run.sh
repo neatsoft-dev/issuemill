@@ -74,7 +74,7 @@ timeout -k 5 2400 nginx -p "$SCRATCH" -e stderr -c "$PWD/$HERE/nginx.conf" -g 'd
 PIDS+=($!)
 wait_for nginx "${PIDS[-1]}" http://127.0.0.1:48411/health
 
-CONFIG="$HERE/lighthouserc.json"
+CONFIG="$PWD/$HERE/lighthouserc.json"
 if [ "$PAGES" = quick ]; then
   CONFIG="$SCRATCH/lighthouserc.json"
   # Woodpecker's list of the pull request's changed files decides whether performance fails the
@@ -82,7 +82,20 @@ if [ "$PAGES" = quick ]; then
   deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/lighthouserc.json" "$CONFIG" "${CI_PIPELINE_FILES:-}"
 fi
 
-# Outside deno.lock: Lighthouse CI's own dependencies include the npm `uuid` package, which
-# tests/no-uuid-v4.test.ts refuses in any tracked file. The version is pinned here, and the
-# repository's minimum dependency age still holds for everything it pulls in.
-deno run -A --no-lock npm:@lhci/cli@0.15.1 autorun --config="$CONFIG"
+# Lighthouse CI runs from its own frozen lock, lhci.lock, so a fresh upstream npm release cannot
+# break this step: an unlocked run resolved every transitive version anew, and the minimum
+# dependency age refused one younger than a day. The lock is kept apart from deno.lock because
+# Lighthouse CI depends on the npm `uuid` package, which tests/no-uuid-v4.test.ts refuses
+# everywhere but in lhci.lock. `--no-config` keeps the workspace out of it: with deno.jsonc the
+# lock would copy every workspace dependency and go stale on each change to them. To bump
+# Lighthouse CI, change the version here and regenerate the lock from the repository root with
+# `deno cache --no-config --minimum-dependency-age=1440 --lock=apps/mpa/lighthouse/lhci.lock
+# npm:@lhci/cli@<version>` after deleting the old one; the age flag keeps deno.jsonc's rule.
+# Lighthouse CI starts Lighthouse under Node, which finds packages only in a node_modules folder.
+# Without the config, Deno makes that folder in the working directory, so Lighthouse CI runs in
+# a scratch one instead of the repository's node_modules, and its .lighthouseci links back here.
+mkdir -p .lighthouseci "$SCRATCH/lhci"
+ln -s "$PWD/.lighthouseci" "$SCRATCH/lhci/.lighthouseci"
+LOCK="$PWD/$HERE/lhci.lock"
+(cd "$SCRATCH/lhci" && deno run -A --no-config --node-modules-dir=auto --lock="$LOCK" --frozen \
+  npm:@lhci/cli@0.15.1 autorun --config="$CONFIG")
