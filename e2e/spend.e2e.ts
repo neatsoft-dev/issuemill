@@ -204,6 +204,23 @@ test.describe("Spend", () => {
           }
         }
       }
+
+      // On a 375 px phone the month's name sits on one line beside its arrows (spy4x/ringmaster#861).
+      await page.emulateMedia({ colorScheme: "light" })
+      await page.setViewportSize({ width: 375, height: 2400 })
+      await gotoApp(page, `/spend`, figures)
+      const stepper = page.getByRole("group", { name: "Month" })
+      const arrows = await stepper.getByRole("button", { name: "Previous month" }).boundingBox()
+      const name = await stepper.locator("[aria-live=polite]").boundingBox()
+      expect(arrows, `the previous-month arrow has a box`).not.toBeNull()
+      expect(name, `the month's name has a box`).not.toBeNull()
+      const nameMiddle = name!.y + name!.height / 2
+      expect(nameMiddle, `the month's name sits beside its arrows, 375 px`)
+        .toBeGreaterThan(arrows!.y)
+      expect(nameMiddle, `the month's name sits beside its arrows, 375 px`)
+        .toBeLessThan(arrows!.y + arrows!.height)
+      expect(name!.height, `the month's name fits on one line, 375 px`)
+        .toBeLessThan(arrows!.height)
     } finally {
       await cleanup(request, email)
     }
