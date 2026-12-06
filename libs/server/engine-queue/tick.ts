@@ -206,10 +206,9 @@ async function check(
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Dropped, reason: `gh could not read it` }
   if (view.state !== `OPEN`) return { kind: DecisionKind.Dropped, reason: `closed` }
-  const inMilestone = item.source.startsWith(`milestone:`) || isUnblock(item.source)
   const stale = !ours && isUnblock(item.source) && hasLabel(view, `in-progress`) &&
     (await staleClaims(github, repoOf(item.issue), [view], now)).length > 0
-  if (!isCandidate(view, inMilestone, ours || stale)) {
+  if (!isCandidate(view, ours || stale)) {
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
   }
   if (direct) return { stale }

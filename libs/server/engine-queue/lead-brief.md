@@ -76,8 +76,8 @@ rules appended to your system prompt define it.
   `waiting` on it. This issue keeps the work in its own repository; when that work needs more than
   one PR, it still narrows to the first of them and files its later steps as above. Before you
   file any issue, search the repository's open issues for one that changes the same source module,
-  leaving out those labelled `manual`, `needs-decision`, `p4-low` or `p5-someday`, because the
-  queue must not wait on or build them for this link. Link the new issue to the newest match with
+  leaving out those labelled `manual`, `needs-decision`, `p4-low` or `p5-someday`, because a link
+  would pull that later work ahead of this issue. Link the new issue to the newest match with
   `agent-run link <new> --blocked-by <open>`, because two PRs built on one module at once conflict
   after review. Translation catalogs, routes, the nav and shared docs count as no module: leads
   resolve those conflicts key by key.

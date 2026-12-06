@@ -226,7 +226,7 @@ The rest runs in one transaction; another tick running at the same time makes th
    is queued, there is no plan yet, the list of focus repositories changed, a focus repository's
    current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
-   its order: an issue raised from `p4-low` to `p3-medium` waits for the next plan. Before that,
+   its order: an issue whose `needs-decision` label is removed waits for the next plan. Before that,
    a live project's items whose stored merges landed leave merging ([Merges that
    landed](#merges-that-landed)). Next, the pass reads the state of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one

@@ -22,12 +22,12 @@ import { issue } from "./testing/sample.ts"
 const fixes = (...issues: Issue[]) => [{ repo: `acme/dotfiles`, issues }]
 const none = new Set<string>()
 
-Deno.test(`low priorities count only inside a milestone, other authors and claims never`, () => {
-  expect(isCandidate(issue(1, [`p4-low`]), false)).toBe(false)
-  expect(isCandidate(issue(1, [`p4-low`]), true)).toBe(true)
-  expect(isCandidate({ ...issue(1), author: { login: `stranger` } }, true)).toBe(false)
-  expect(isCandidate(issue(1, [`in-progress`]), true)).toBe(false)
-  expect(isCandidate(issue(1, [`needs-decision`]), true)).toBe(false)
+Deno.test(`every priority counts, other authors and claims never`, () => {
+  expect(isCandidate(issue(1, [`p4-low`]))).toBe(true)
+  expect(isCandidate(issue(1, [`p5-someday`]))).toBe(true)
+  expect(isCandidate({ ...issue(1), author: { login: `stranger` } })).toBe(false)
+  expect(isCandidate(issue(1, [`in-progress`]))).toBe(false)
+  expect(isCandidate(issue(1, [`needs-decision`]))).toBe(false)
 })
 
 Deno.test(`milestones run due first, undated last`, () => {
@@ -116,6 +116,27 @@ Deno.test(`the backlog waits until no milestone has work, and never holds a mile
   const waiting = new Set([`acme/shop#1`, `acme/shop#2`, `acme/shop#3`])
   expect(buildPlan(focus, [], waiting)).toEqual([
     { issue: `acme/shop#4`, title: `Issue 4`, source: `backlog` },
+  ])
+})
+
+Deno.test(`the backlog plans p4-low after every p3-medium issue and p5-someday last`, () => {
+  const focus = {
+    repo: `acme/shop`,
+    issues: [
+      issue(7, [`p4-low`]),
+      issue(1, [`p5-someday`]),
+      issue(2, [`p4-low`]),
+      issue(3, [`p3-medium`]),
+      issue(4),
+    ],
+    milestones: [],
+  }
+  expect(buildPlan(focus, [], none).map((c) => [c.issue, c.source])).toEqual([
+    [`acme/shop#3`, `backlog`],
+    [`acme/shop#4`, `backlog`],
+    [`acme/shop#2`, `backlog`],
+    [`acme/shop#7`, `backlog`],
+    [`acme/shop#1`, `backlog`],
   ])
 })
 
@@ -370,9 +391,9 @@ Deno.test(`a plan 7 days old plans again, one a millisecond younger does not`, a
 })
 
 Deno.test(`an in-progress issue is planned only when the claim is passed over, other labels never`, () => {
-  expect(isCandidate(issue(1, [`in-progress`]), false, true)).toBe(true)
-  expect(isCandidate(issue(1, [`in-progress`, `manual`]), false, true)).toBe(false)
-  expect(isCandidate(issue(1, [`p4-low`]), false, true)).toBe(false)
+  expect(isCandidate(issue(1, [`in-progress`]), true)).toBe(true)
+  expect(isCandidate(issue(1, [`in-progress`, `manual`]), true)).toBe(false)
+  expect(isCandidate(issue(1, [`p4-low`, `manual`]), true)).toBe(false)
   const focus = {
     repo: `acme/shop`,
     issues: [issue(1, [`in-progress`, `p1-critical`]), issue(2, [`in-progress`]), issue(3)],

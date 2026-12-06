@@ -382,7 +382,7 @@ export async function queueBlockers(
       if (!issue || issue.state !== `OPEN`) continue
       const stale = hasLabel(issue, `in-progress`) &&
         (await staleClaims(github, repoOf(ref), [issue], now)).length > 0
-      if (!isCandidate(issue, true, stale)) continue
+      if (!isCandidate(issue, stale)) continue
       const source = `${UNBLOCK}${root}`
       if (row) {
         if (row.status === QueueStatus.Dropped) {

@@ -409,12 +409,12 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
     await planned(sql)
-    // A is queued; the older X is raised from p4-low to p3-medium after the plan.
+    // A is queued; the older X loses `needs-decision` after the plan.
     const a = issue(5)
-    const fake = github(a, issue(1, [`p4-low`]))
+    const fake = github(a, issue(1, [`needs-decision`]))
     const first = await tick(deps(sql, fake))
     expect(first?.lines).toEqual([`planned 1 item(s): no queued item`])
-    const raised = issue(1, [`p3-medium`])
+    const raised = issue(1)
     fake.issues.set(SHOP, [a, raised])
     fake.views.set(`${SHOP}#1`, fake.view(raised, SHOP))
     const second = await tick(deps(sql, fake))
@@ -422,7 +422,7 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
       [DecisionKind.WouldStart, `${SHOP}#5`],
     ])
     expect(second?.lines).toEqual([])
-    // A new p1-critical issue plans again, and the raised X joins the plan with it.
+    // A new p1-critical issue plans again, and the freed X joins the plan with it.
     const urgent = issue(9, [`p1-critical`])
     fake.issues.set(SHOP, [a, raised, urgent])
     fake.views.set(`${SHOP}#9`, fake.view(urgent, SHOP))

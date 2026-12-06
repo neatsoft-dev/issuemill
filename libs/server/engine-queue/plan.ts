@@ -13,8 +13,8 @@ import { type QueueItem, QueueStatus } from "./queue.ts"
 
 /** Labels that keep an issue out of the queue everywhere. */
 const NEVER = [`manual`, `needs-decision`, `in-progress`]
-/** Labels that keep an issue out of the queue outside a milestone. */
-const LOW = [`p4-low`, `p5-someday`]
+/** The backlog's levels after `p3-medium`, in the order they are planned. */
+const LATER = [`p4-low`, `p5-someday`]
 /** Sources that stay ahead of every other candidate, in this order, whatever an order says. */
 const FIRST = [`p1`, `p1-tooling`]
 /** A plan this old is made again, whatever changed. */
@@ -57,16 +57,15 @@ export function byDue(milestones: readonly Milestone[]): Milestone[] {
 }
 
 /**
- * Whether an issue may be queued: by the owner (`ENGINE_OWNER`), without `manual`, `needs-decision` or
- * `in-progress`, and outside a milestone not at `p4-low` or `p5-someday`. `ours` passes over
- * `in-progress`: the old engine's own claim, or a stale one.
+ * Whether an issue may be queued: by the owner (`ENGINE_OWNER`), without `manual`,
+ * `needs-decision` or `in-progress`, at any priority. `ours` passes over `in-progress`: the old
+ * engine's own claim, or a stale one.
  */
-export function isCandidate(issue: Issue, inMilestone: boolean, ours = false): boolean {
+export function isCandidate(issue: Issue, ours = false): boolean {
   if (issue.author.login !== install().owner) return false
   const labels = issue.labels.map((label) => label.name)
   const never = ours ? NEVER.filter((name) => name !== `in-progress`) : NEVER
-  if (labels.some((name) => never.includes(name))) return false
-  return inMilestone || !labels.some((name) => LOW.includes(name))
+  return !labels.some((name) => never.includes(name))
 }
 
 const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
@@ -78,9 +77,10 @@ const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
  * `milestone:<title>` when in the milestone planned below; `p2-high` tooling fixes; the
  * due-first milestone that still has an issue not settled (later ones when it has none); only
  * when no milestone has such an issue, the focus repository's backlog: issues in no milestone at
- * `p2-high`, `p3-medium` or no priority. An issue in a milestone that is not the current one is
- * never planned. `settled` holds the issues no run can take now ({@link settledIssues}); `ours`
- * the issues whose `in-progress` label is passed over (`resumable` in `stale.ts`).
+ * `p2-high`, `p3-medium` or no priority, then `p4-low`, then `p5-someday`. An issue in a milestone
+ * that is not the current one is never planned. `settled` holds the issues no run can take now
+ * ({@link settledIssues}); `ours` the issues whose `in-progress` label is passed over
+ * (`resumable` in `stale.ts`).
  */
 export function buildPlan(
   focus: FocusState,
@@ -91,8 +91,7 @@ export function buildPlan(
   const plan: Candidate[] = []
   const seen = new Set<string>()
   const key = (repo: string, issue: Issue) => `${repo}#${issue.number}`
-  const fits = (repo: string, issue: Issue, inMilestone: boolean) =>
-    isCandidate(issue, inMilestone, ours.has(key(repo, issue)))
+  const fits = (repo: string, issue: Issue) => isCandidate(issue, ours.has(key(repo, issue)))
   const add = (repo: string, issue: Issue, source: string) => {
     const id = key(repo, issue)
     if (seen.has(id)) return
@@ -104,13 +103,13 @@ export function buildPlan(
   const fixes = tooling.filter((group) => group.repo !== focus.repo).flatMap(tag)
   const urgent = oldestFirst([...tag(focus), ...fixes])
   for (const { repo, issue } of urgent) {
-    if (hasLabel(issue, `p1-critical`) && fits(repo, issue, false)) add(repo, issue, `p1`)
+    if (hasLabel(issue, `p1-critical`) && fits(repo, issue)) add(repo, issue, `p1`)
   }
   for (const { repo, issue } of urgent) {
-    if (hasLabel(issue, `p1-tooling`) && fits(repo, issue, false)) add(repo, issue, `p1-tooling`)
+    if (hasLabel(issue, `p1-tooling`) && fits(repo, issue)) add(repo, issue, `p1-tooling`)
   }
   for (const { repo, issue } of oldestFirst(fixes)) {
-    if (hasLabel(issue, `p2-high`) && fits(repo, issue, false)) add(repo, issue, `tooling`)
+    if (hasLabel(issue, `p2-high`) && fits(repo, issue)) add(repo, issue, `tooling`)
   }
   // A `p1-tooling` issue of the milestone planned below is milestone work: it counts as the
   // milestone's open work, and its source says so, so the tick never holds it behind its siblings
@@ -118,7 +117,7 @@ export function buildPlan(
   const obstacles = new Set(plan.filter((c) => c.source === `p1-tooling`).map((c) => c.issue))
   for (const milestone of byDue(focus.milestones)) {
     const issues = oldestFirst(focus.issues).filter((issue) =>
-      issue.milestone?.title === milestone.title && fits(focus.repo, issue, true)
+      issue.milestone?.title === milestone.title && fits(focus.repo, issue)
     )
     const open = issues.some((issue) => {
       const id = key(focus.repo, issue)
@@ -133,11 +132,15 @@ export function buildPlan(
     }
     return plan
   }
-  for (const issue of oldestFirst(focus.issues)) {
-    if (issue.milestone !== null) continue
+  const backlog = oldestFirst(focus.issues).filter((issue) =>
+    issue.milestone === null && fits(focus.repo, issue)
+  )
+  const level = (issue: Issue) => {
     const priority = issue.labels.find((label) => /^p\d-/.test(label.name))?.name
-    const level = priority === undefined || [`p2-high`, `p3-medium`].includes(priority)
-    if (level && fits(focus.repo, issue, false)) add(focus.repo, issue, `backlog`)
+    return priority === undefined ? 0 : LATER.indexOf(priority) + 1
+  }
+  for (const rank of [0, 1, 2]) {
+    for (const issue of backlog) if (level(issue) === rank) add(focus.repo, issue, `backlog`)
   }
   return plan
 }
@@ -264,7 +267,7 @@ export async function planHashes(
 ): Promise<PlanHashes> {
   const urgent = [...focus, ...tooling].flatMap(({ repo, issues }) =>
     issues.filter((issue) =>
-      isCandidate(issue, false) &&
+      isCandidate(issue) &&
       (hasLabel(issue, `p1-critical`) || hasLabel(issue, `p1-tooling`) ||
         (install().toolingRepos.includes(repo) && hasLabel(issue, `p2-high`)))
     ).map((issue) => `${repo}#${issue.number}`)
@@ -280,7 +283,7 @@ export async function planHashes(
  * Why the queue must be planned again, or `null` to keep its order, as the old engine decides:
  * no queued item; no plan yet; another list of focus repositories; another current milestone or
  * set of its issues; another set of urgent candidates; a plan {@link PLAN_MAX_AGE_MS} old. Any
- * other change, such as an issue raised from `p4-low` to `p3-medium`, waits for one of these.
+ * other change, such as an issue whose `needs-decision` label is removed, waits for one of these.
  */
 export function replanReason(
   queued: number,
