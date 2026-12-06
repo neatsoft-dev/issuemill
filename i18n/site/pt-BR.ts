@@ -461,7 +461,7 @@ export default {
   "Security.stopLimit":
     "<b>Limites diários.</b> Cada conta do Claude tem um <limit>limite diário</limit> em dólares. Quando ele é atingido, nenhuma execução nova começa nessa conta até o dia seguinte; uma execução que já está rodando termina. Uma conta nova começa em US$ 0, então nada roda até você definir um limite.",
   "Security.stopPause":
-    "<b>Pausa.</b> A página Limites pausa novas execuções, até um horário que você escolhe ou até você retomar. O {site} também se pausa sozinho quando duas execuções lead seguidas falham, e avisa você.",
+    "<b>Pausa.</b> A página Limites pausa novas execuções, até um horário que você escolhe ou até você retomar. O {site} também se pausa sozinho por um tempo quando duas execuções lead seguidas falham, depois tenta de novo e avisa você se elas continuarem falhando.",
   "Security.stopNow":
     "<b>Parar.</b> A página de uma execução permite pará-la agora ou pedir que ela conclua o trabalho em até 10 minutos.",
   "Security.reviewTitle": "O revisor, a CI e o que eles podem deixar passar",

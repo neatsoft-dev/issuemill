@@ -2,7 +2,8 @@
 
 Pause or resume the new engine in this instance from [Limits](limits-page.md#what-it-shows), which
 sends the command below after a confirmation, or through the API directly. The engine
-also pauses itself after two failed lead runs in a row ([below](#the-engine-pauses-itself)).
+also pauses itself for a while after two failed lead runs in a row
+([below](#the-engine-pauses-itself)).
 
 **You need:** an account with the administrator role and its second factor. Anyone else signed in
 gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
@@ -52,7 +53,9 @@ A pause with an `until` ends by itself: a pass whose clock is at or past that ti
 and starts work again, with no one resuming it. Nothing deletes the row or writes an audit row when
 the time passes; the row stays until the next set. That set treats it as no pause: its `expected`
 must be `null`, a resume answers 200 and writes nothing, and a new pause overwrites the old reason
-and end. Now, the admin overview and the daily report show the pause only while it is in force.
+and end. The one exception: a lead run that ends well removes the engine's own pause once it ran
+out ([below](#the-engine-pauses-itself)). Now, the admin overview and the daily report show the
+pause only while it is in force.
 
 Limits sets an end by default: its pause dialog offers 30 minutes, 1, 2, 4 or 8 hours (1 hour
 checked), tomorrow 09:00 in the browser's time zone, or "Until I resume", which sends no end
@@ -69,12 +72,24 @@ When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run 
 it did too, the engine sets this pause itself, so a broken brief, token or checkout does not spend
 the night's budget one failed run after another. Stopped runs (a stop, a shutdown, a reboot) are
 skipped: they cost no attempt. Read, write and planning runs never count. The reason is
-`two lead runs failed in a row, the last <run id>`, the audit row's actor is empty (the engine,
-not a person), and one urgent push titled `Issuemill paused` names the reason, both runs with
-their issues, and how to resume. Resuming stays yours: the call above, with `value` `null` and
-`expected` the reason. This pause has no end. When the engine is paused already, for any reason and
-until any time ahead, nothing is written and no push goes out; a pause past its end counts as none,
-so this one replaces it. `finish` checks this after every run it closes, and so does `status` for a run
+`two lead runs failed in a row, the last <run id>`, and the audit row's actor is empty (the engine,
+not a person).
+
+The pause ends by itself, and the engine then starts leads again
+([above](#a-pause-until-a-time)). The first one lasts 15 minutes. When the next lead run fails
+too, the engine pauses again for twice as long: 30 minutes, 1 hour, 2 hours, then 4 hours each
+time. So a fault that passes, such as a network outage, costs minutes, and one that stays costs
+one failed lead run per wait. The wait starts at 15 minutes again after a lead run that ends well
+once the pause ran out, after a resume, and after any pause you set: each removes or replaces the
+row the engine reads the last wait from (`pauseOnTwoFailures` in
+`libs/server/engine-runs/failure-pause.ts`).
+
+A pause of 15 or 30 minutes sends no push. From 1 hour on, each pause sends one urgent push titled
+`Issuemill paused`, which names the reason, both runs with their issues, when leads start again
+and how to resume before that: the call above, with `value` `null` and `expected` the reason. A
+push that fails is not sent again; the next pause sends its own. When the engine is paused already,
+for any reason and until any time ahead, nothing is written and no push goes out. `finish` checks
+this after every run it closes, and so does `status` for a run
 whose unit died; a check that fails leaves the run closed and records an error event (or a log
 line). A pass with a live project then stops with `paused: <reason>` as its decision.
 

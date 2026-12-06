@@ -37,7 +37,7 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
    ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
    ([claims](engine-queue.md#claims)). After two failed lead runs in a row it pauses the engine
-   ([engine pause](engine-pause.md#the-engine-pauses-itself)). A run with no result that systemd
+   for a while ([engine pause](engine-pause.md#the-engine-pauses-itself)). A run with no result that systemd
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
    prints `stopping`) ends `stopped`, not `failed`, so its issue loses no attempt and starts again
    after the boot. A second `finish` changes and sends nothing. The unit's

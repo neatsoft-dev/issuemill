@@ -6,6 +6,7 @@ import {
   failurePausePush,
   failurePauseReason,
   isFailurePause,
+  nextFailureWait,
   pauseStopsMerges,
 } from "./failure-pause.ts"
 import { RunStatus } from "./run.ts"
@@ -30,19 +31,38 @@ Deno.test(`every pause but the failure pause stops merges, and no pause stops no
   expect(pauseStopsMerges(null)).toBe(false)
 })
 
-Deno.test(`the failure pause's push is urgent and names the reason, both runs and how to resume`, () => {
+const MINUTE = 60_000
+
+Deno.test(`the first wait after failed leads is 15 minutes`, () => {
+  expect(nextFailureWait(null)).toBe(15 * MINUTE)
+})
+
+Deno.test(`each wait is twice the one before it, up to 4 hours`, () => {
+  const waits = [15 * MINUTE]
+  for (let step = 0; step < 6; step++) waits.push(nextFailureWait(waits.at(-1)!))
+  expect(waits.map((wait) => wait / MINUTE)).toEqual([15, 30, 60, 120, 240, 240, 240])
+})
+
+Deno.test(`a wait before that is a little off a step still doubles to a whole step`, () => {
+  expect(nextFailureWait(15 * MINUTE + 800)).toBe(30 * MINUTE)
+  expect(nextFailureWait(60 * MINUTE - 800)).toBe(120 * MINUTE)
+  expect(nextFailureWait(0)).toBe(15 * MINUTE)
+})
+
+Deno.test(`the failure pause's push is urgent and names the reason, both runs, when leads start again and how to resume`, () => {
   const reason = failurePauseReason(LAST)
   const push = failurePausePush(reason, [
     { id: LAST, issue: `spy4x/seed#2`, status: RunStatus.Budget },
     { id: FIRST, issue: null, status: RunStatus.Timeout },
-  ])
+  ], new Date(`2026-12-06T10:00:00.000Z`))
   expect(push.kind).toBe(PushKind.Urgent)
   expect(push.title).toBe(`Issuemill paused`)
   expect(push.body.split(`\n`)).toEqual([
     reason,
     `Run ${LAST} on spy4x/seed#2: budget`,
     `Run ${FIRST} on no issue: timeout`,
-    `Resume: engine.pause.set with { "value": null, "expected": "${reason}" } ` +
+    `It starts leads again by itself at 2026-12-06T10:00:00.000Z.`,
+    `Resume now: engine.pause.set with { "value": null, "expected": "${reason}" } ` +
     `(docs/engine-pause.md).`,
   ])
 })

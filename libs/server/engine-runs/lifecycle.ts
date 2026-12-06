@@ -617,8 +617,8 @@ async function deniedOf(
  * or the estimate when no result came) and the end time. The call that closes the run then sends
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
- * run was refused, moves the queue item the run claimed, and pauses the engine after two failed
- * lead runs in a row ({@link pauseOnTwoFailures}). A run with no result that systemd cut off while
+ * run was refused, moves the queue item the run claimed, and pauses the engine for a while after
+ * two failed lead runs in a row ({@link pauseOnTwoFailures}). A run with no result that systemd cut off while
  * the machine shuts down ends stopped. A second call changes and sends nothing.
  *
  * @param gone systemd's result of a unit that ended without its `finish`, when

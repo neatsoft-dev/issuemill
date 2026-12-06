@@ -469,7 +469,7 @@ export default {
   "Security.stopLimit":
     "<b>Tageslimits.</b> Jedes Claude-Konto hat ein <limit>Tageslimit</limit> in Dollar. Ist es erreicht, startet auf diesem Konto bis zum nächsten Tag kein neuer Lauf; ein Lauf, der schon läuft, wird fertig. Ein neues Konto startet bei 0 $, also läuft nichts, bis du ein Limit festlegst.",
   "Security.stopPause":
-    "<b>Pause.</b> Die Seite „Limits“ pausiert neue Läufe, bis zu einem Zeitpunkt deiner Wahl oder bis du sie fortsetzt. {site} pausiert sich auch selbst, wenn zwei Lead-Läufe hintereinander fehlschlagen, und sagt dir Bescheid.",
+    "<b>Pause.</b> Die Seite „Limits“ pausiert neue Läufe, bis zu einem Zeitpunkt deiner Wahl oder bis du sie fortsetzt. {site} pausiert sich auch selbst für eine Weile, wenn zwei Lead-Läufe hintereinander fehlschlagen, versucht es dann erneut und sagt dir Bescheid, wenn sie weiter fehlschlagen.",
   "Security.stopNow":
     "<b>Stopp.</b> Auf der Seite eines Laufs kannst du ihn sofort stoppen oder ihn bitten, innerhalb von 10 Minuten zum Abschluss zu kommen.",
   "Security.reviewTitle": "Der Reviewer, die CI und was sie übersehen können",

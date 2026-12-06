@@ -1662,29 +1662,126 @@ async function endedLead(
 
 const pausePushes = (w: World) => w.pushed.filter(([push]) => push.title === `Issuemill paused`)
 
+/** The pause row's wait in whole minutes (from when it was set to its end), `null` with no end. */
+async function pauseWait(sql: postgres.Sql): Promise<number | null | undefined> {
+  const [row] = await sql<{ until: Date | null; updatedAt: Date }[]>`
+    SELECT until, updated_at AS "updatedAt" FROM engine_pause`
+  if (!row) return undefined
+  return row.until && Math.round((row.until.getTime() - row.updatedAt.getTime()) / 60_000)
+}
+
+/** Leaves a failure pause of `minutes` that ran out a second ago, as leads that failed before did. */
+async function waitedOut(sql: postgres.Sql, minutes: number): Promise<void> {
+  const until = new Date(Date.now() - 1000)
+  await sql`INSERT INTO engine_pause (reason, until, updated_at) VALUES (
+    ${failurePauseReason(uuidV7())}, ${until}, ${new Date(until.getTime() - minutes * 60_000)}
+  )`
+}
+
 const pauseAudits = (sql: postgres.Sql) =>
   sql<{ actorUserId: number | null; details: Record<string, string | null> }[]>`
     SELECT actor_user_id AS "actorUserId", details FROM audit_events
     WHERE event_kind = ${PAUSE_SET_EVENT} ORDER BY id`
 
-Deno.test(`two failed lead runs in a row pause the engine, audited as the engine, with one urgent push`, async () => {
+Deno.test(`two failed lead runs in a row pause the engine for 15 minutes, audited as the engine, with no push`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    const first = await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `spy4x/seed#1`)
     expect(await readOwnPause(sql)).toBeNull()
     const second = await endedLead(w, `spy4x/seed#2`)
     const reason = failurePauseReason(second)
     expect(await readOwnPause(sql)).toBe(reason)
-    expect(await pauseAudits(sql)).toEqual([
-      { actorUserId: null, details: { old: null, new: reason, oldUntil: null, until: null } },
-    ])
+    expect(await pauseWait(sql)).toBe(15)
+    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_pause`
+    expect(await pauseAudits(sql)).toEqual([{
+      actorUserId: null,
+      details: { old: null, new: reason, oldUntil: null, until: until.toISOString() },
+    }])
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+// spy4x/issuemill#932: a short network fault paused the engine for a day, and its push was lost.
+Deno.test(`leads that fail again after a wait double it, and from an hour on each wait sends an urgent push`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await waitedOut(sql, 15)
+    const first = await endedLead(w, `spy4x/seed#1`)
+    const second = await endedLead(w, `spy4x/seed#2`)
+    expect(await readOwnPause(sql)).toBe(failurePauseReason(second))
+    expect(await pauseWait(sql)).toBe(30)
+    expect(pausePushes(w)).toEqual([])
+    // That wait runs out, and the next lead fails too.
+    await sql`UPDATE engine_pause
+      SET until = now() - interval '1 second', updated_at = now() - interval '1801 seconds'`
+    const third = await endedLead(w, `spy4x/seed#3`)
+    expect(await readOwnPause(sql)).toBe(failurePauseReason(third))
+    expect(await pauseWait(sql)).toBe(60)
     const pushes = pausePushes(w)
     expect(pushes.length).toBe(1)
     const [[push, runId]] = pushes
     expect(push.kind).toBe(PushKind.Urgent)
-    expect(runId).toBe(second)
+    expect(runId).toBe(third)
+    expect(push.body).toContain(`Run ${third} on spy4x/seed#3: failed`)
     expect(push.body).toContain(`Run ${second} on spy4x/seed#2: failed`)
-    expect(push.body).toContain(`Run ${first} on spy4x/seed#1: failed`)
+    expect(push.body).not.toContain(first)
+    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_pause`
+    expect(push.body).toContain(`It starts leads again by itself at ${until.toISOString()}.`)
+  })
+})
+
+Deno.test(`the wait after failed leads never passes 4 hours, and still pushes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await waitedOut(sql, 240)
+    await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `spy4x/seed#2`)
+    expect(await pauseWait(sql)).toBe(240)
+    expect(pausePushes(w).length).toBe(1)
+  })
+})
+
+Deno.test(`a lead that ends well after a wait puts the next wait back to 15 minutes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await waitedOut(sql, 120)
+    await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
+    expect(await pauseWait(sql)).toBeUndefined()
+    expect(await pauseAudits(sql)).toEqual([])
+    await endedLead(w, `spy4x/seed#2`)
+    await endedLead(w, `spy4x/seed#3`)
+    expect(await pauseWait(sql)).toBe(15)
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a lead that ends well leaves a pause in force and the owner's past pause as they are`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const reason = failurePauseReason(uuidV7())
+    const ahead = new Date(Date.now() + 3_600_000)
+    await setPause(sql, reason, null, { userId: null, requestId: null }, ahead)
+    await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
+    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([{ reason, until: ahead }])
+    const past = new Date(Date.now() - 1000)
+    await sql`UPDATE engine_pause SET reason = 'owner away', until = ${past}`
+    await endedLead(w, `spy4x/seed#2`, `success`, resultLine())
+    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([
+      { reason: `owner away`, until: past },
+    ])
+  })
+})
+
+Deno.test(`a resume puts the next wait back to 15 minutes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await waitedOut(sql, 120)
+    await endedLead(w, `spy4x/seed#1`)
+    const second = await endedLead(w, `spy4x/seed#2`)
+    expect(await pauseWait(sql)).toBe(240)
+    await setPause(sql, null, failurePauseReason(second), { userId: null, requestId: null })
+    await endedLead(w, `spy4x/seed#3`)
+    expect(await pauseWait(sql)).toBe(15)
   })
 })
 
@@ -1718,7 +1815,7 @@ Deno.test(`a stopped lead between two failed ones does not break the streak`, as
     expect(await readOwnPause(sql)).toBeNull()
     const last = await endedLead(w, `spy4x/seed#3`)
     expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
-    expect(pausePushes(w).length).toBe(1)
+    expect(await pauseWait(sql)).toBe(15)
   })
 })
 
@@ -1883,25 +1980,29 @@ Deno.test(`an engine paused until a time ahead is neither written nor pushed by 
   })
 })
 
-Deno.test(`a pause past its end is replaced by the failure pause, which has no end`, async () => {
+Deno.test(`the owner's pause past its end is replaced by a failure pause of 15 minutes`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await sql`INSERT INTO engine_pause (reason, until)
-      VALUES ('owner away', ${new Date(Date.now() - 3_600_000)})`
+    await sql`INSERT INTO engine_pause (reason, until, updated_at) VALUES
+      ('owner away', ${new Date(Date.now() - 3_600_000)}, ${new Date(Date.now() - 7_200_000)})`
     await endedLead(w, `spy4x/seed#1`)
     const last = await endedLead(w, `spy4x/seed#2`)
     const reason = failurePauseReason(last)
-    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([{ reason, until: null }])
-    expect(await pauseAudits(sql)).toEqual([
-      { actorUserId: null, details: { old: null, new: reason, oldUntil: null, until: null } },
-    ])
-    expect(pausePushes(w).length).toBe(1)
+    expect(await readOwnPause(sql)).toBe(reason)
+    expect(await pauseWait(sql)).toBe(15)
+    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_pause`
+    expect(await pauseAudits(sql)).toEqual([{
+      actorUserId: null,
+      details: { old: null, new: reason, oldUntil: null, until: until.toISOString() },
+    }])
+    expect(pausePushes(w)).toEqual([])
   })
 })
 
 Deno.test(`a second finish of the run that paused the engine sends no second push`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
+    await waitedOut(sql, 30)
     await endedLead(w, `spy4x/seed#1`)
     const last = await endedLead(w, `spy4x/seed#2`)
     await finished(w, last)
@@ -1933,6 +2034,7 @@ Deno.test(`a failure pause that throws in finish leaves the run closed and recor
 Deno.test(`a lead whose unit died after a failed lead pauses the engine`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
+    await waitedOut(sql, 30)
     await endedLead(w, `spy4x/seed#1`)
     const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
     w.runner.states.set(dead, { alive: false, result: `signal` })
