@@ -518,8 +518,17 @@ than 6 minutes (a run's or its own), it reads that account's weekly usage with
 through the host's default `claude` login, which is assumed to be `personal`
 ([Accounts](#accounts)). It takes the line starting `Current week (all models): N% used` and
 ignores the rest, the session line too (Claude Code 2.1.331 prints none). No weekly line is a
-failed read. It tries at most once every 6 minutes, also after a failure. A failed read or write
-is one `dispatcher: usage not refreshed` line, keeps the stored reading and never skips the poll.
+failed read. After a success it waits 6 minutes; after a failed read or write it tries again
+1 minute later, up to 3 times; when those 3 retries fail too, it waits 6 minutes once, then the
+retries start again, until a success resets the count. A failed read or write keeps the stored reading, never skips the poll and is
+one `dispatcher: usage not refreshed: <reason>` line, where the reason is one of these:
+
+- `claude -p /usage timed out after 60 s`: the read was killed.
+- `claude -p /usage failed with exit code <n>: <last stderr line>`: it exited non-zero or never
+  started; the stderr part, at most 200 characters, is left out when stderr is empty.
+- `claude -p /usage printed no weekly line`: it exited 0 without the weekly line.
+- The error message of a start or a database write that threw.
+
 Then it records whether pushes are on and sends the test pushes the API recorded
 ([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a
 `dispatcher:` line too and never skips the poll.

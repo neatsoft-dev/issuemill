@@ -18,6 +18,10 @@ import { saveUsage } from "@server/engine-runs/usage.ts"
 export const USAGE_READ_EVERY_MS = 6 * 60_000
 /** How long one read may take before it is killed. */
 export const USAGE_READ_TIMEOUT_MS = 60_000
+/** How soon a failed attempt (read or save) is tried again, instead of {@link USAGE_READ_EVERY_MS}. */
+export const USAGE_RETRY_MS = 60_000
+/** How many retries in a row a failed attempt gets before one {@link USAGE_READ_EVERY_MS} wait. */
+export const USAGE_RETRIES = 3
 
 const USAGE_COMMAND = [`claude`, `-p`, `/usage`, `--no-session-persistence`]
 const WEEKLY_LINE = /^Current week \(all models\): (\d{1,3})% used/m
@@ -44,13 +48,30 @@ Total code changes:    0 lines added, 0 lines removed
 Usage:                 0 input, 0 output, 0 cache read, 0 cache write
 `
 
+/** A weekly usage in percent, or why the read gave none, worded for the dispatcher's log. */
+export type WeeklyRead = { success: true; output: number } | { success: false; error: string }
+
 /**
  * Reads the weekly usage through `run` with the host's default login, so `run` adds no token to
- * the child's environment; `null` when the command fails or prints no weekly line.
+ * the child's environment. A failure says which of three it was: the timeout fired, the command
+ * exited non-zero or never started (with its last stderr line), or it printed no weekly line.
  */
-export async function readWeekly(run: Exec): Promise<number | null> {
-  const result = await run(USAGE_COMMAND, { signal: AbortSignal.timeout(USAGE_READ_TIMEOUT_MS) })
-  return result.success ? parseWeekly(result.stdout) : null
+export async function readWeekly(run: Exec): Promise<WeeklyRead> {
+  const signal = AbortSignal.timeout(USAGE_READ_TIMEOUT_MS)
+  const result = await run(USAGE_COMMAND, { signal })
+  const command = `claude -p /usage`
+  if (signal.aborted) {
+    return { success: false, error: `${command} timed out after ${USAGE_READ_TIMEOUT_MS / 1000} s` }
+  }
+  if (!result.success) {
+    const line = result.stderr.split(`\n`).map((text) => text.trim()).filter(Boolean).at(-1)
+    const tail = line ? `: ${line.slice(0, 200)}` : ``
+    return { success: false, error: `${command} failed with exit code ${result.code}${tail}` }
+  }
+  const weekly = parseWeekly(result.stdout)
+  return weekly === null
+    ? { success: false, error: `${command} printed no weekly line` }
+    : { success: true, output: weekly }
 }
 
 /** What the refresher needs from the database. */
@@ -95,9 +116,11 @@ export interface UsageRefresherDeps {
 /**
  * A function to call on every poll. While a live project runs on {@link USAGE_ACCOUNT} and no
  * reading of it is younger than {@link USAGE_READ_EVERY_MS} (a run's or this one's), it reads that
- * account's weekly usage through the default login and stores it, at most once per
- * {@link USAGE_READ_EVERY_MS}: the last attempt is remembered, failed ones too. A time ahead of the
- * clock counts as old. Rejects when the read or the database fails, and then stores nothing new;
+ * account's weekly usage through the default login and stores it. The next attempt waits
+ * {@link USAGE_READ_EVERY_MS} after a success, {@link USAGE_RETRY_MS} after a failed read or save,
+ * and {@link USAGE_READ_EVERY_MS} once after every {@link USAGE_RETRIES} retries in a row failed,
+ * then the retries start again; a success resets that count. A time ahead of the clock counts as old. Rejects when the read or the
+ * database fails, with the reason {@link readWeekly} gives, and then stores nothing new;
  * the old reading stays and goes stale, which holds no project: `accountStop` in stops.ts checks
  * only the sign-in and a refusal hold. No
  * other account is ever read here: its setup token prints only the cost summary
@@ -105,19 +128,24 @@ export interface UsageRefresherDeps {
  */
 export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
   let lastAttempt: Date | null = null
-  const recent = (at: Date) => {
+  let failures = 0
+  const recent = (at: Date, ms: number) => {
     const age = deps.now().getTime() - at.getTime()
-    return age >= 0 && age < USAGE_READ_EVERY_MS
+    return age >= 0 && age < ms
   }
   return async () => {
-    if (lastAttempt && recent(lastAttempt)) return
+    const wait = failures % (USAGE_RETRIES + 1) === 0 ? USAGE_READ_EVERY_MS : USAGE_RETRY_MS
+    if (lastAttempt && recent(lastAttempt, wait)) return
     if (!(await deps.store.accounts()).includes(USAGE_ACCOUNT)) return
     const readAt = await deps.store.readAt()
-    if (readAt && recent(readAt)) return
+    if (readAt && recent(readAt, USAGE_READ_EVERY_MS)) return
     lastAttempt = deps.now()
-    const weekly = await readWeekly(deps.run)
-    if (weekly === null) throw new Error(`claude -p /usage failed or printed no usage`)
-    await deps.store.save(weekly, deps.now())
+    // Counted as failed until the save is done, so a throw anywhere below counts.
+    failures++
+    const read = await readWeekly(deps.run)
+    if (!read.success) throw new Error(read.error)
+    await deps.store.save(read.output, deps.now())
+    failures = 0
   }
 }
 
