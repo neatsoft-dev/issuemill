@@ -71,3 +71,9 @@ export function groupLimitStop(name: string, todayMicros: number, limitUsd: numb
   const today = (todayMicros / MICROS_PER_USD).toFixed(2)
   return `group ${name} spent $${today} today, its $${limitUsd} daily limit`
 }
+
+/**
+ * Why nothing of a deleted group `name`'s projects and accounts starts: its limit no longer
+ * counts, and no other group's does, so they stay held until it is restored or they move.
+ */
+export const deletedGroupStop = (name: string): string => `group ${name} was deleted`

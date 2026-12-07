@@ -11,10 +11,12 @@ import { UserMFAStatus, UserRole } from "@domain/identity"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import {
   readAccountGroupHold,
+  readAccountGroups,
   readGroupHolds,
   readGroupScope,
   readHeldGroups,
   readLimitsSum,
+  readProjectGroups,
 } from "@server/engine-settings/groups.ts"
 import { readBanner } from "@server/engine-overview/banner.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
@@ -193,6 +195,35 @@ Deno.test(`a run with no project counts against the group of the account it ran 
     )
     expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBeNull()
     expect(await readAccountGroupHold(app, `nobody`, NOW)).toBeNull()
+  })
+})
+
+Deno.test(`a deleted group's projects and accounts start nothing, named by that group, and run again once it is restored`, async () => {
+  await withSchema(async (sql, app) => {
+    const { other } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${other}`
+    const client = { account: `client`, group: { id: other, name: OTHER_GROUP } }
+    const live = async () => {
+      expect((await readProjectGroups(app)).get(`clientapp`)).toEqual(client)
+      expect((await readAccountGroups(app)).get(`client`)).toEqual(client.group)
+      expect([...await readGroupHolds(app, NOW)]).toEqual([])
+      expect(await readAccountGroupHold(app, `client`, NOW)).toBeNull()
+    }
+    await live()
+
+    await sql`UPDATE groups SET deleted_at = now() WHERE id = ${other}`
+    expect((await readProjectGroups(app)).has(`clientapp`)).toBe(false)
+    expect((await readAccountGroups(app)).has(`client`)).toBe(false)
+    expect([...await readGroupHolds(app, NOW)]).toEqual([
+      [`clientapp`, `group ${OTHER_GROUP} was deleted`],
+    ])
+    expect(await readAccountGroupHold(app, `client`, NOW)).toBe(`group ${OTHER_GROUP} was deleted`)
+    // The live group's account and an account in no group stay as they were.
+    expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBeNull()
+    expect(await readAccountGroupHold(app, `nobody`, NOW)).toBeNull()
+
+    await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${other}`
+    await live()
   })
 })
 

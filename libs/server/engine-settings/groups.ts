@@ -14,6 +14,7 @@ import {
   accountOutsideGroup,
   CEILING_SET_EVENT,
   DEFAULT_ACCOUNT,
+  deletedGroupStop,
   GROUP_LIMIT_SET_EVENT,
   type GroupChoice,
   type GroupLimit,
@@ -130,18 +131,26 @@ export async function readSelectedScope(
   return { rows: { groups: new Set([group]), unassigned: choices.unassigned }, choices }
 }
 
-/** Every account that belongs to a group, account to group. */
+/**
+ * Every account that belongs to a live group, account to group. An account of a deleted group is
+ * not here: it belongs to none until the group is restored ({@link readAccountGroupHold} holds it).
+ */
 export async function readAccountGroups(sql: postgres.Sql): Promise<Map<string, GroupRef>> {
   const rows = await sql<{ account: string; id: string; name: string }[]>`
-    SELECT a.account, g.id, g.name FROM account_groups a JOIN groups g ON g.id = a.group_id`
+    SELECT a.account, g.id, g.name FROM account_groups a JOIN groups g ON g.id = a.group_id
+     WHERE g.deleted_at IS NULL`
   return new Map(rows.map((row) => [row.account, { id: row.id, name: row.name }]))
 }
 
-/** Every project with an account, project to its account and group. */
+/**
+ * Every project with an account in a live group, project to its account and group. A project of
+ * a deleted group is not here: it shows no group, and {@link readGroupHolds} holds it.
+ */
 export async function readProjectGroups(sql: postgres.Sql): Promise<Map<string, ProjectGroup>> {
   const rows = await sql<{ project: string; account: string; id: string; name: string }[]>`
     SELECT p.project, p.account, g.id, g.name
-      FROM project_accounts p JOIN groups g ON g.id = p.group_id`
+      FROM project_accounts p JOIN groups g ON g.id = p.group_id
+     WHERE g.deleted_at IS NULL`
   return new Map(
     rows.map((
       row,
@@ -449,7 +458,8 @@ export async function readHeldGroups(sql: postgres.Sql, now: Date): Promise<Grou
 /**
  * Why nothing of each project starts at `now`, by project, for the projects whose group's spend
  * today has reached its daily limit (`groupLimitStop`); a project of another group is not here.
- * A group with no limit set has 0, so its projects start nothing.
+ * A group with no limit set has 0, so its projects start nothing. A project whose group is
+ * deleted starts nothing either (`deletedGroupStop`): no limit counts for it any more.
  */
 export async function readGroupHolds(sql: postgres.Sql, now: Date): Promise<Map<string, string>> {
   const owners = await readProjectGroups(sql)
@@ -460,13 +470,18 @@ export async function readGroupHolds(sql: postgres.Sql, now: Date): Promise<Map<
     const stop = groupLimitStop(group.name, spend.get(group.id) ?? 0, limits.get(group.id) ?? 0)
     if (stop !== null) holds.set(project, stop)
   }
+  const orphans = await sql<{ project: string; name: string }[]>`
+    SELECT p.project, g.name FROM project_accounts p JOIN groups g ON g.id = p.group_id
+     WHERE g.deleted_at IS NOT NULL`
+  for (const { project, name } of orphans) holds.set(project, deletedGroupStop(name))
   return holds
 }
 
 /**
- * Why nothing that signs in as Claude account `account` starts at `now` (`groupLimitStop`), or
- * `null`: its group's spend today has not reached that group's daily limit, or it is in no group.
- * A run of no project, such as the retro, is held by it.
+ * Why nothing that signs in as Claude account `account` starts at `now` (`groupLimitStop`, or
+ * `deletedGroupStop` when its group is deleted), or `null`: its group's spend today has not
+ * reached that group's daily limit, or it is in no group. A run of no project, such as the retro,
+ * is held by it.
  */
 export async function readAccountGroupHold(
   sql: postgres.Sql,
@@ -474,7 +489,12 @@ export async function readAccountGroupHold(
   now: Date,
 ): Promise<string | null> {
   const group = (await readAccountGroups(sql)).get(account)
-  if (group === undefined) return null
+  if (group === undefined) {
+    const [deleted] = await sql<{ name: string }[]>`
+      SELECT g.name FROM account_groups a JOIN groups g ON g.id = a.group_id
+       WHERE a.account = ${account} AND g.deleted_at IS NOT NULL`
+    return deleted ? deletedGroupStop(deleted.name) : null
+  }
   const limit = (await readLimitsByGroup(sql)).get(group.id) ?? 0
   return groupLimitStop(group.name, (await readGroupSpendToday(sql, now)).get(group.id) ?? 0, limit)
 }

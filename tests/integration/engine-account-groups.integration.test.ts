@@ -6,7 +6,9 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { UserRole } from "@domain/identity"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { setProjectAccount } from "@server/engine-settings/account.ts"
 import {
   readGroupChoices,
   readGroupScope,
@@ -480,4 +482,79 @@ Deno.test(`a person sees and changes only their own groups' accounts and project
       { account: `client` },
     ])
   })
+})
+
+/** Waits until `condition` holds, polling, or fails after five seconds. */
+async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error(`${what} never happened`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+Deno.test(`a project's account set writes its audit row and notice, and one whose row vanishes before the write answers not_found and writes nothing`, async () => {
+  const listener = postgres({ ...buildPostgresOptions(requireDbConnection()), max: 1 })
+  try {
+    await withSchema(async (sql, app) => {
+      const { admin } = await twoGroups(sql)
+      await accountInGroup(sql, `loose`)
+      const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
+      const seen: number[] = []
+      // Only this schema's hints: integration files running in parallel announce on the same channel.
+      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+        const notice = JSON.parse(payload)
+        if (notice.schema === schema) seen.push(notice.changed)
+      })
+      /** Every notice so far: Postgres delivers in commit order, so after the marker, all of them. */
+      const notices = async () => {
+        await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, ${
+          JSON.stringify({ changed: -1, schema })
+        })`
+        await until(() => Promise.resolve(seen.includes(-1)), `the marker notice`)
+        const found = seen.filter((changed) => changed !== -1)
+        seen.length = 0
+        return found
+      }
+      const audit = () =>
+        sql`SELECT details FROM audit_events WHERE event_kind = 'project.account_set'`
+      const actor = { userId: admin, requestId: null }
+
+      expect((await setProjectAccount(app, `shop`, `loose`, `neatsoft`, actor, null)).outcome)
+        .toBe(`set`)
+      expect(await audit()).toEqual([{
+        details: { project: `shop`, old: `neatsoft`, new: `loose` },
+      }])
+      expect(await notices()).toEqual([1])
+
+      // A second connection locks shop's row, so the set's reads pass and its UPDATE waits on it.
+      let release!: () => void
+      const released = new Promise<void>((resolve) => release = resolve)
+      let holder!: (pid: number) => void
+      const held = new Promise<number>((resolve) => holder = resolve)
+      const remover = sql.begin(async (tx) => {
+        const [{ pid }] = await tx<{ pid: number }[]>`
+          SELECT pg_backend_pid() AS pid FROM project_accounts WHERE project = 'shop' FOR UPDATE`
+        holder(pid)
+        await released
+        await tx`DELETE FROM project_accounts WHERE project = 'shop'`
+      })
+      const pid = await held
+      const setting = setProjectAccount(app, `shop`, `neatsoft`, `loose`, actor, null)
+      await until(
+        async () =>
+          (await sql`SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`)
+            .length > 0,
+        `the set waiting on the locked row`,
+      )
+      release()
+      await remover
+
+      expect(await setting).toEqual({ outcome: `not_found` })
+      expect(await audit()).toHaveLength(1)
+      expect(await notices()).toEqual([])
+    })
+  } finally {
+    await listener.end({ timeout: 5 })
+  }
 })

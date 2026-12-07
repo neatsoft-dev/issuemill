@@ -183,7 +183,7 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
 /**
  * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
  * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
- * group's daily limit (`readGroupHolds`) added, read
+ * group's daily limit or its group's deletion (`readGroupHolds`) added, read
  * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
  * set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not

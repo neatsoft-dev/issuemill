@@ -103,7 +103,8 @@ export async function saveOfferedAccounts(
 /**
  * Sets `project`'s account to `value` when the account now is `expected`, in one transaction with
  * its `project.account_set` audit row (`{ project, old, new }`) and a change notice. A project with
- * no page, or whose group `scope` does not see, is `not_found`; one with no account yet belongs to
+ * no page, whose group `scope` does not see, or whose account row is gone by the time it is
+ * written, is `not_found`; one with no account yet belongs to
  * no group and is `no_group` (it gets one by a move, `setProjectGroup`); a `value` equal to the
  * account now is `unchanged`, whatever `expected` says, so a retried set answers as it did; another
  * account than `expected` is `changed` with the account now; a `value` the host has no sign-in for
@@ -136,10 +137,12 @@ export async function setProjectAccount(
     const [owned] = await db`
       SELECT 1 FROM account_groups WHERE account = ${value} AND group_id = ${row.group}`
     if (!owned) return { outcome: `other_group` }
-    await db`
+    const updated = await db`
       UPDATE project_accounts
          SET account = ${value}, updated_by = ${actor.userId}, updated_at = now()
        WHERE project = ${project}`
+    // Its row went between the read above and this write: nothing to set, so nothing to record.
+    if (updated.count === 0) return { outcome: `not_found` }
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (

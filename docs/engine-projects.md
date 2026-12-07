@@ -137,7 +137,9 @@ like the lead limit. The answers, in order:
 | 200    |                         | `{ name, account, previous }`.                                           |
 
 A change writes the `project_accounts` row, an `audit_events` row of kind `project.account_set`
-with `{ project, old, new }`, and an engine change notification, in one transaction. Runs going
+with `{ project, old, new }`, and an engine change notification, in one transaction. A project
+whose `project_accounts` row is removed while the command runs answers 404 and writes none of
+them. Runs going
 now keep the account they started on (`runs.account`); the next one signs in as the new one.
 
 ## Groups
