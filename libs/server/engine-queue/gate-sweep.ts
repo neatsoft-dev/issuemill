@@ -96,7 +96,8 @@ export function itemOf(pr: string, view: GateView): string {
  * now. Nothing is looked up when every listed repository is registered. Otherwise each registered
  * project listed under no hit is looked up once ({@link GitHub.repoName}), and kept only when its
  * current name is listed and registered under no project, so an answer can never move a registered
- * repository's PRs. A failed lookup is a line in `lines`.
+ * repository's PRs. When several registered projects were renamed to one repository, the first in
+ * `registered` names its PRs. A failed lookup is a line in `lines`.
  */
 async function registeredNames(
   github: GitHub,
@@ -111,7 +112,9 @@ async function registeredNames(
     if (listed.has(old)) continue
     try {
       const current = await github.repoName(old)
-      if (listed.has(current) && !known.has(current)) names.set(current, old)
+      if (listed.has(current) && !known.has(current) && !names.has(current)) {
+        names.set(current, old)
+      }
     } catch (error) {
       lines.push(`${GATE_SOURCE} could not look up ${old}: ${message(error)}`)
     }
@@ -172,7 +175,9 @@ export async function findGatePassed(
  * after failed lead runs holds it ({@link pauseStopsMerges}), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
- * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs.
+ * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
+ * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
+ * its PRs are merged and not only judged.
  * Never throws: a database failure is a line too.
  */
 export async function sweepGates(
@@ -188,7 +193,8 @@ export async function sweepGates(
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`
     if (won.length === 0) return { found: [], lines: [] }
-    const rows = await deps.sql<{ project: string }[]>`SELECT project FROM queue_projects`
+    const rows = await deps.sql<{ project: string }[]>`
+      SELECT project FROM queue_projects ORDER BY shadow, project`
     registered = rows.map((row) => row.project)
   } catch (error) {
     return { found: [], lines: [`${GATE_SOURCE} failed: ${message(error)}`] }

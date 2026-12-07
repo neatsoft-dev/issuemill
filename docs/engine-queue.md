@@ -113,7 +113,9 @@ repository's PRs under its new name, while the engine keeps the old one (`queue_
 items, red mains), so when a listed repository is not registered, the sweep looks up the current
 name of each registered project listed under no PR (`gh api repos/<repo> --jq .full_name`), and a
 PR of a repository a project was renamed to is found under the project's name, its item too, and
-keeps the new name as `listedAs`. GitHub answers later reads under the old name, and `gh pr merge`
+keeps the new name as `listedAs`. When two registered projects were renamed to the same repository,
+the PR is found under the one off shadow mode, else the first by name, so merge on green merges it
+and does not only say what it would do. GitHub answers later reads under the old name, and `gh pr merge`
 finds the PR through it, but it lists closing issues and other PRs' closing issues under the new
 name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
 ref to the old name (`underRepo` in `refs.ts`) before comparing it. A failed search, a failed

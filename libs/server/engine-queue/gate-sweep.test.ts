@@ -202,6 +202,19 @@ Deno.test(`only registered projects listed under no hit are looked up, once each
   expect(lookups(fake)).toEqual([`repos/acme/tally`])
 })
 
+Deno.test(`two registered projects renamed to one repository: the one registered first names its PRs`, async () => {
+  const cases = [
+    { registered: [`tally`, `tally-next`], pr: `acme/tally#485` },
+    { registered: [`tally-next`, `tally`], pr: `acme/tally-next#485` },
+  ]
+  for (const { registered, pr } of cases) {
+    const fake = renamed()
+    fake.renames.set(`acme/tally-next`, `acme/abacus`)
+    const result = await findGatePassed(ghCli(fake.exec), registered)
+    expect(result.found.map((found) => found.pr)).toEqual([pr])
+  }
+})
+
 Deno.test(`a failed repository lookup is a line, and every PR is still found under its listed name`, async () => {
   const fake = renamed(undefined, { [PR]: view() })
   fake.failing.add(`acme/tally`)

@@ -1810,6 +1810,26 @@ Deno.test(`the gate sweep records a renamed repository's PR under the project th
   })
 })
 
+Deno.test(`the gate sweep records a PR of a repository two projects were renamed to under the live one`, async () => {
+  await withSchema(async (sql) => {
+    // The shadow project is stored first and sorts first by name: only its mode puts it last.
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('abacus-old', TRUE, ${NOW})`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('tally', FALSE, ${NOW})`
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    fake.search = [{ number: 485, repository: { nameWithOwner: `acme/abacus` }, url: `x` }]
+    fake.gateViews.set(`acme/abacus#485`, fake.gateViews.get(GATE_PR) as object)
+    fake.renames.set(`acme/tally`, `acme/abacus`)
+    fake.renames.set(`acme/abacus-old`, `acme/abacus`)
+    await tick(deps(sql, fake))
+    expect((await gateRows(sql)).map(([, issue, project]) => [issue, project])).toEqual([
+      [`acme/tally#485`, `tally`],
+    ])
+  })
+})
+
 /** Sets shop off shadow mode with a lead limit of `leads`, already planned. */
 async function liveShop(sql: postgres.Sql, leads = 1) {
   await project(sql, SHOP, leads)
