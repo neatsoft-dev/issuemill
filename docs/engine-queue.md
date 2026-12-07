@@ -118,7 +118,8 @@ the PR is found under the one off shadow mode, else the first by name, so merge 
 and does not only say what it would do. GitHub answers later reads under the old name, and `gh pr merge`
 finds the PR through it, but it lists closing issues and other PRs' closing issues under the new
 name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
-ref to the old name (`underRepo` in `refs.ts`) before comparing it. A failed search, a failed
+ref to the old name (`underRepo` in `refs.ts`) before comparing it, as the queue build does with
+"blocked by" lists. A failed search, a failed
 lookup, or a failed read of one PR, is a line of the output's `queue`; the other PRs are still
 read, and the sweep never fails the pass.
 
@@ -264,7 +265,12 @@ The rest runs in one transaction; another tick running at the same time makes th
    old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
    items the plan no longer holds are dropped, waiting items stay waiting. Then each planned item
    GitHub shows "blocked by" an open issue waits on it, whatever its project's room: one `gh`
-   call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Then
+   call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. GitHub
+   lists a renamed repository's blockers under its new name: when a blocker's repository is not
+   the item's, the read looks up the item's repository's current name (`gh api repos/<repo> --jq
+   .full_name`, at most once per repository and process) and names each blocker listed under it
+   with the item's repository, so a blocker in the same repository waits its turn and is never
+   queued again under the new name. A failed lookup counts as a list `gh` cannot read. Then
    each condition wake queues its issue. Every tick, planned or not, what
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
@@ -289,7 +295,11 @@ The rest runs in one transaction; another tick running at the same time makes th
    would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
    in the order of [the ranking](#the-ranking)), then gets one row:
-   - `skipped`, checked first, before the load hold, any slot or the ceiling: the old tick merges
+   - `skipped`, checked before everything else and any GitHub read: its project has no row in
+     `queue_projects`, `engine_projects` or `projects_added` (reason
+     `its project <name> is not registered`), so no run can start for it and it takes no slot, a
+     handoff or a merge to finish included;
+   - `skipped`, checked next, before the load hold, any slot or the ceiling: the old tick merges
      its PR in code when the checks pass (its old queue row has `merges` set and is `queued`, or
      `waiting` and queued again by the old `requeueWaiting` in the same pass, read for a project in
      shadow mode only), or its new queue row has `merges`, so it takes no slot;
@@ -366,8 +376,9 @@ The rest runs in one transaction; another tick running at the same time makes th
      minutes of it. One GraphQL call reads the newest 100 label removals and comments; a
      failed read holds nothing and is a line of the output's `queue`
      ([spy4x/ringmaster#606](https://github.com/spy4x/ringmaster/issues/606));
-   - `start` when its project is off shadow mode, else `would_start`: either takes a slot in its
-     project and under the ceiling, as a started run would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
+   - `start` when its project is off shadow mode, else `would_start` (its project is registered, by
+     the first check): either takes a slot in its project and under the ceiling, as a started run
+     would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and
      names the condition. A `start` of new work (no handoff, no merge to finish) reads the issue's
      newest 100 cross-references first, in one GraphQL call (`referenced.ts`): when a merged pull

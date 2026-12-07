@@ -388,6 +388,17 @@ export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
 }
 
 /**
+ * The projects with a `queue_projects`, an `engine_projects` (the mirrored registry) or a
+ * `projects_added` (added on this instance) row.
+ */
+export async function registeredProjects(sql: postgres.Sql): Promise<Set<string>> {
+  const rows = await sql<{ project: string }[]>`
+    SELECT project FROM queue_projects UNION SELECT name FROM engine_projects
+    UNION SELECT name FROM projects_added`
+  return new Set(rows.map((row) => row.project))
+}
+
+/**
  * Each project's rule for the checks on a PR's head, from its `queue_projects` row. A project
  * without a row has none here, and merge on green gives it `NO_RULE`.
  */

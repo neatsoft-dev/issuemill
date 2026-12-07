@@ -82,6 +82,7 @@ import {
   DecisionKind,
   isUnblock,
   MERGING,
+  notRegistered,
   oldQueueHolds,
   type ParkedEvent,
   type QueueItem,
@@ -112,6 +113,7 @@ import {
   readReleaseSteps,
   recordLoadHold,
   recordParked,
+  registeredProjects,
   saveBlockerStates,
   saveItem,
   savePlan,
@@ -298,11 +300,13 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * items queued again first), with the woken items put in it. A pass the load hold does not hold
  * reads the lower limits: over one, only the focus gets planning runs and new work starts only for
  * the focus. The planning runs it would start (`planners.ts`), `would_plan` or `skipped`; then each
- * queued item, the focus's first and each group by rank: `skipped` (the old tick merges its PR or
- * finishes its release in code, its row `queued` with merges or an unfinished release, or `waiting`
- * with either and queued again by the old `requeueWaiting`, checked first; its pipeline watch has
- * not settled, checked next; its project is in shadow mode and its old queue
- * row is `done`, `blocked`, or `waiting` and not queued again, checked next; outside the focus with
+ * queued item, the focus's first and each group by rank: `skipped` (its project has no
+ * `queue_projects`, `engine_projects` or `projects_added` row, checked before all else and any
+ * GitHub read; the old tick merges its PR or finishes its release in code, its row `queued` with
+ * merges or an unfinished release, or `waiting` with either and queued again by the old
+ * `requeueWaiting`, checked next; its pipeline watch has not settled, checked next; its project is
+ * in shadow mode and its old queue row is `done`, `blocked`, or `waiting` and not queued again,
+ * checked next; outside the focus with
  * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
  * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
  * item without a handoff or a merge to finish while its project's milestone has work
@@ -468,6 +472,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
         for (const decision of await unrecordedRefusals(tx, planned)) decide(decision)
       }
       const counts = await pass(rows, deps.github, inputs, live, {
+        registered: await registeredProjects(tx),
         started,
         ours: built.ours,
         stale: built.stale,
@@ -630,6 +635,8 @@ async function buildQueue(
 
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */
 interface PassState {
+  /** The projects registered in any of the three tables ({@link registeredProjects}). */
+  registered: ReadonlySet<string>
   started: Slot[]
   ours: ReadonlySet<string>
   /** The focus repositories' stale claims. */
@@ -713,6 +720,12 @@ async function pass(
   const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
   const loadHeld = state.held
   for (const item of queued) {
+    // First of all, before any GitHub read: no run can start for it, so it takes no slot.
+    if (!state.registered.has(item.project)) {
+      decide({ kind: DecisionKind.Skipped, reason: notRegistered(item.project), ...of(item) })
+      skipped++
+      continue
+    }
     const handoff = item.handoff ?? inputs.handoffs.get(item.issue)
     const storedMerges = item.merges !== null
     const wake = state.wakes.woken.get(item.issue)
@@ -732,7 +745,7 @@ async function pass(
             state.wakes.published,
             state.now,
           ) !== null)
-    // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
+    // Next, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue) || storedMerges || (requeued && waitingMerge)) {
       const reason = releasing.has(item.issue) && !withMerges.has(item.issue) && !storedMerges
         ? RELEASING

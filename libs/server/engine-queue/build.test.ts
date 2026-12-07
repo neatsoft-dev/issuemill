@@ -553,6 +553,23 @@ Deno.test(`a focus item replan puts in waiting gets its blocker in another repos
   })
 })
 
+Deno.test(`a renamed repository's issue waits on a same-repository blocker GitHub lists under the new name, and queues nothing`, async () => {
+  const fake = fakeGh()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.blockedBy.set(`acme/shop#1`, [blocker(`acme/store`, 3)])
+  fake.views.set(`acme/store#3`, fake.view(issue(3), `acme/store`))
+  const rows = rowsOf()
+  const github = ghCli(fake.exec)
+  replan(rows, plan(`acme/shop#1`), NO_MERGES)
+  await waitOnBlockers(rows, github, plan(`acme/shop#1`), NO_MERGES)
+  expect(rows.items.get(`acme/shop#1`)).toMatchObject({
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/shop#3`],
+  })
+  expect(await queueBlockers(rows, github, [`acme/shop`], NOW)).toEqual([])
+  expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
+})
+
 Deno.test(`a waiting item whose own issue is closed is dropped, with its waits and handoff`, () => {
   const waiting = (ref: string, rank: number, over: Partial<QueueItem> = {}) =>
     item(ref, {

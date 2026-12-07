@@ -148,6 +148,12 @@ export const anotherRunWorks = (issue: string) => `another run works on ${issue}
  */
 export const oldQueueHolds = (status: string) => `the old queue holds it ${status}`
 
+/**
+ * Why an item of a project with no `queue_projects`, `engine_projects` or `projects_added` row is
+ * skipped: no run can start for it, so it takes no lead slot (spy4x/ringmaster#931).
+ */
+export const notRegistered = (project: string) => `its project ${project} is not registered`
+
 /** The issues whose next run finishes a merge the old tick handed over, by the old queue's flag. */
 export interface MergeRuns {
   /** `merge_after`: the merge went green and has steps after it. */

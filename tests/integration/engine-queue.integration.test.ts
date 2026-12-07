@@ -23,6 +23,7 @@ import {
   anotherRunWorks,
   DecisionKind,
   MERGING,
+  notRegistered,
   oldQueueHolds,
   QueueStatus,
   RED_MAIN_KINDS,
@@ -950,9 +951,12 @@ Deno.test(`old items blocked, done or claimed settle their milestone, so the pla
 Deno.test(`in a full project, a blocked item waits from its plan on and its blocker elsewhere would start first`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
+    await project(sql, SEED, 1, 1)
     await planned(sql)
+    await planned(sql, SEED)
     await run(sql)
     const fake = github(issue(1, [`p1-critical`]), issue(2))
+    fake.issues.set(SEED, [])
     fake.blockedBy.set(`${SHOP}#1`, [
       { number: 4, state: `open`, repository_url: `https://api.github.com/repos/acme/seed` },
     ])
@@ -998,6 +1002,121 @@ Deno.test(`the tick never runs anything but gh, in shadow mode or off it`, async
     expect(fake.calls.length).toBeGreaterThan(0)
     expect(fake.calls.filter((argv) => argv[0] !== `gh`)).toEqual([])
     expect(await sql`SELECT COUNT(*)::INT AS n FROM engine_runs`).toEqual(runs)
+  })
+})
+
+const SEED = `acme/seed`
+
+/**
+ * One tick under a ceiling of 1, with shop registered, its #1 blocked by seed#4 (queued first as
+ * its blocker) and its #2 next; `arrange` registers seed or not. Answers each item's decision.
+ */
+async function seedBlocks(sql: postgres.Sql, arrange: (fake: FakeGh) => Promise<unknown>) {
+  await project(sql, SHOP, 5)
+  await planned(sql)
+  await meta(sql, `max_leads`, `1`)
+  const fake = github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))
+  fake.blockedBy.set(`${SHOP}#1`, [
+    { number: 4, state: `open`, repository_url: `https://api.github.com/repos/${SEED}` },
+  ])
+  fake.views.set(`${SEED}#4`, fake.view(issue(4, [`p4-low`]), SEED))
+  await arrange(fake)
+  await tick(deps(sql, fake))
+  return (await decisions(sql)).filter((d) => d.issue !== null).map((d) => [
+    d.kind,
+    d.issue,
+    ...d.kind === DecisionKind.Skipped && d.issue !== `${SHOP}#1` ? [d.reason] : [],
+  ])
+}
+
+Deno.test(`an item of a project live in queue_projects starts`, async () => {
+  await withSchema(async (sql) => {
+    expect(
+      await seedBlocks(sql, async (fake) => {
+        await project(sql, SEED, 2, 1)
+        await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+          VALUES ('seed', FALSE, ${NOW})`
+        await ownUsage(sql)
+        fake.issues.set(SEED, [])
+      }),
+    ).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.Start, `${SEED}#4`],
+    ])
+  })
+})
+
+Deno.test(`an item of a project only queue_projects holds, in shadow mode, would start`, async () => {
+  await withSchema(async (sql) => {
+    expect(
+      await seedBlocks(sql, () =>
+        sql`INSERT INTO queue_projects (project, shadow, updated_at)
+          VALUES ('seed', TRUE, ${NOW})`),
+    ).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.WouldStart, `${SEED}#4`],
+    ])
+  })
+})
+
+Deno.test(`an item of a project only engine_projects holds would start`, async () => {
+  await withSchema(async (sql) => {
+    expect(
+      await seedBlocks(sql, async (fake) => {
+        await project(sql, SEED, 2, 1)
+        fake.issues.set(SEED, [])
+      }),
+    ).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.WouldStart, `${SEED}#4`],
+    ])
+  })
+})
+
+Deno.test(`an item of a project only projects_added holds would start`, async () => {
+  await withSchema(async (sql) => {
+    expect(
+      await seedBlocks(sql, async () => {
+        await sql`INSERT INTO projects_added (name, repo) VALUES ('seed', ${SEED})`
+      }),
+    ).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.WouldStart, `${SEED}#4`],
+    ])
+  })
+})
+
+Deno.test(`an item of an unregistered project is skipped and takes no slot under the ceiling`, async () => {
+  await withSchema(async (sql) => {
+    expect(await seedBlocks(sql, () => Promise.resolve())).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
+      [DecisionKind.WouldStart, `${SHOP}#2`],
+    ])
+  })
+})
+
+Deno.test(`an item of an unregistered project is skipped even when it finishes a merge`, async () => {
+  await withSchema(async (sql) => {
+    expect(
+      await seedBlocks(sql, () => oldItem(sql, `${SEED}#4`, { merges: { pr: 12 } })),
+    ).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
+      [DecisionKind.WouldStart, `${SHOP}#2`],
+    ])
+  })
+})
+
+Deno.test(`an item of an unregistered project is skipped even when it holds a handoff`, async () => {
+  await withSchema(async (sql) => {
+    expect(
+      await seedBlocks(sql, () => oldItem(sql, `${SEED}#4`, { handoff: `Next: open the PR.` })),
+    ).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
+      [DecisionKind.WouldStart, `${SHOP}#2`],
+    ])
   })
 })
 
@@ -1508,8 +1627,11 @@ Deno.test(`a stale claim and the old engine's own claim are planned and would st
 Deno.test(`an unblock item outside the focus checks its own stale claim`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
+    await project(sql, SEED, 1, 1)
     await planned(sql)
+    await planned(sql, SEED)
     const fake = github(issue(1, [`p1-critical`]))
+    fake.issues.set(SEED, [])
     fake.blockedBy.set(`${SHOP}#1`, [
       { number: 4, state: `open`, repository_url: `https://api.github.com/repos/acme/seed` },
     ])
@@ -4064,7 +4186,6 @@ Deno.test(`the inputs name queued watches without merges`, async () => {
   })
 })
 
-const SEED = `acme/seed`
 const OKO = `acme/oko`
 /** CPU pressure between the default lower limit of 20 and the upper limit of 40. */
 const BETWEEN = signals(30, 0)
@@ -4171,6 +4292,8 @@ Deno.test(`between the limits a blocker the focus reaches through a chain starts
 Deno.test(`between the limits an unblock item whose root is in the focus starts`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)
+    await project(sql, OKO, 5, 2)
+    await planned(sql, OKO)
     const fake = open(open(github(P1(1)), OKO, issue(3)), SEED, P1(2))
     fake.blockedBy.set(`${SHOP}#1`, [blocker(OKO, 3)])
     await tick(deps(sql, fake, BETWEEN))

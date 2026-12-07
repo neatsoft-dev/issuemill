@@ -94,6 +94,70 @@ Deno.test(`only open blockers count, by their repository`, async () => {
   expect(await github.openBlockedBy(REF)).toEqual([`acme/seed#9`])
 })
 
+/** An open blocked-by entry for `repo#n`. */
+const openBlocker = (repo: string, n: number) => ({
+  number: n,
+  state: `open`,
+  repository_url: `https://api.github.com/repos/${repo}`,
+})
+/** The `gh` calls that read a repository's current name. */
+const nameReads = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`.full_name`))
+
+Deno.test(`blockers in the queried repository come as answered, without reading its name`, async () => {
+  const { fake, github } = setup()
+  fake.blockedBy.set(REF, [openBlocker(`acme/shop`, 4), openBlocker(`acme/shop`, 5)])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/shop#4`, `acme/shop#5`])
+  expect(nameReads(fake)).toEqual([])
+})
+
+Deno.test(`a blocker GitHub lists under the queried repository's new name is mapped back to it`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.blockedBy.set(REF, [openBlocker(`acme/store`, 4)])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/shop#4`])
+})
+
+Deno.test(`a blocker in another repository stays as answered when the queried one was not renamed`, async () => {
+  const { fake, github } = setup()
+  fake.blockedBy.set(REF, [openBlocker(`acme/seed`, 4)])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/seed#4`])
+  expect(nameReads(fake).length).toBe(1)
+})
+
+Deno.test(`only blockers under the new name are mapped; a third repository's stay as answered`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.blockedBy.set(REF, [openBlocker(`acme/store`, 4), openBlocker(`acme/seed`, 9)])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/shop#4`, `acme/seed#9`])
+})
+
+Deno.test(`openBlockedBy throws when the queried repository's name cannot be read`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(`acme/shop`)
+  fake.blockedBy.set(REF, [openBlocker(`acme/store`, 4)])
+  await expect(github.openBlockedBy(REF)).rejects.toThrow(`gh api failed: HTTP 502`)
+})
+
+Deno.test(`openBlockedBy reads a repository's name once per GitHub instance`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.blockedBy.set(REF, [openBlocker(`acme/store`, 4)])
+  fake.blockedBy.set(`acme/shop#6`, [openBlocker(`acme/store`, 7)])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/shop#4`])
+  expect(await github.openBlockedBy(`acme/shop#6`)).toEqual([`acme/shop#7`])
+  expect(nameReads(fake).length).toBe(1)
+})
+
+Deno.test(`openBlockedBy keeps each repository's own name in its cache`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.renames.set(`acme/seed`, `acme/sprout`)
+  fake.blockedBy.set(REF, [openBlocker(`acme/store`, 4)])
+  fake.blockedBy.set(`acme/seed#6`, [openBlocker(`acme/sprout`, 7), openBlocker(`acme/store`, 8)])
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/shop#4`])
+  expect(await github.openBlockedBy(`acme/seed#6`)).toEqual([`acme/seed#7`, `acme/store#8`])
+})
+
 Deno.test(`an open pull request, a closed issue or an unreadable one is no open issue`, async () => {
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, { ...fake.view(issue(1)), url: `https://github.com/x/pull/1` })

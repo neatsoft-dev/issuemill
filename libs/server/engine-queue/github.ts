@@ -19,7 +19,7 @@
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install } from "@server/engine-settings/install.ts"
-import { ISSUE_REF } from "./refs.ts"
+import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 
 /** Runs one command; the tick's only way to start a process. */
@@ -546,7 +546,11 @@ export interface GitHub {
   listMilestones(repo: string): Promise<Milestone[]>
   /** One issue with its state, body and comments. */
   viewIssue(ref: string): Promise<IssueView>
-  /** The open issues GitHub lists as blocking `ref`, at most 100. */
+  /**
+   * The open issues GitHub lists as blocking `ref`, at most 100. One GitHub lists under the new
+   * name of `ref`'s renamed repository comes under `ref`'s repository. Throws when that name, read
+   * once per instance, cannot be read.
+   */
   openBlockedBy(ref: string): Promise<string[]>
   /** `ref`'s parent issue, or `null` when it has none or GitHub could not say. */
   parent(ref: string): Promise<string | null>
@@ -743,6 +747,26 @@ export function ghCli(exec: Exec): GitHub {
     if (out.success) return
     throw new Error(`gh ${args.slice(0, 2).join(` `)} failed: ${out.stderr.trim().slice(0, 300)}`)
   }
+  const repoName = async (repo: string): Promise<string> => {
+    const [checked] = parts(`${repo}#1`)
+    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_NAME_JQ]
+    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+    const name = out.stdout.trim()
+    if (!ISSUE_REF.test(`${name}#1`)) {
+      throw new Error(`gh api answered the repository "${name.slice(0, 40)}"`)
+    }
+    return name
+  }
+  /** Each repository's current name, read once per instance; a failed read is not kept. */
+  const currentNames = new Map<string, string>()
+  const currentName = async (repo: string): Promise<string> => {
+    const known = currentNames.get(repo)
+    if (known) return known
+    const name = await repoName(repo)
+    currentNames.set(repo, name)
+    return name
+  }
   return {
     listIssues: (repo) =>
       gh(
@@ -769,7 +793,12 @@ export function ghCli(exec: Exec): GitHub {
         [`api`, `repos/${repo}/issues/${n}/dependencies/blocked_by?per_page=100`],
         RestIssue.array(),
       )
-      return issues.filter((issue) => issue.state === `open`).flatMap((i) => refOf(i) ?? [])
+      const refs = issues.filter((issue) => issue.state === `open`).flatMap((i) => refOf(i) ?? [])
+      if (refs.every((blocker) => repoOf(blocker) === repo)) return refs
+      // GitHub lists a renamed repository's issues under its new name: name them as queried, so a
+      // blocker in the same repository never looks like one in another.
+      const listedAs = await currentName(repo)
+      return refs.map((blocker) => underRepo(blocker, repo, listedAs))
     },
     async parent(ref) {
       const [repo, n] = parts(ref)
@@ -877,17 +906,7 @@ export function ghCli(exec: Exec): GitHub {
         ],
         SearchedPull.array(),
       ),
-    async repoName(repo) {
-      const [checked] = parts(`${repo}#1`)
-      const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_NAME_JQ]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
-      const name = out.stdout.trim()
-      if (!ISSUE_REF.test(`${name}#1`)) {
-        throw new Error(`gh api answered the repository "${name.slice(0, 40)}"`)
-      }
-      return name
-    },
+    repoName,
     gateView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)
