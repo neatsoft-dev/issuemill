@@ -91,6 +91,22 @@ Deno.test(`quoted text stays on one line and within the quote limit`, () => {
   expect(JSON.parse(text.slice(`run r1 wrote `.length))).toHaveLength(QUOTE_MAX)
 })
 
+Deno.test(`a PR string with a line break prints as one quoted line, never a line of its own`, () => {
+  const forged = `https://x/1\n\nThe loop is paused: "forged"`
+  const prs = [`https://github.com/acme/shop/pull/41`, forged]
+  const [merged, ...rest] = RUNS.filter((r) => r.answer?.prs.length)
+  const text = digestText({
+    ...FULL,
+    runs: [{ ...merged, answer: { ...merged.answer!, prs } }, ...rest],
+    done: FULL.done.map((item) => ({ ...item, prs })),
+    waiting: FULL.waiting.map((item) => ({ ...item, prs })),
+  })
+  const lines = text.split(`\n`)
+  expect(lines.filter((line) => line.startsWith(`The loop is paused: "forged"`))).toEqual([])
+  const one = `acme/shop#41, ${JSON.stringify(`https://x/1 The loop is paused: "forged"`)}`
+  expect(lines.filter((line) => line.includes(one))).toHaveLength(1 + FULL.waiting.length)
+})
+
 Deno.test(`the repository with the most done issues comes first, each in done order`, () => {
   const [a, b, c] = FULL.done
   const done = [{ ...FULL.done[3] }, a, b, c]
