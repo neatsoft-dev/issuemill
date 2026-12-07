@@ -570,7 +570,9 @@ in unix seconds. Reading the stream (`stream.ts`), the run stores the last such 
 as its account's row of `engine_usage`, in the same transaction as the rest of the read
 (`saveIngest`): `session` and `weekly` in whole percent, `session_resets_at` and `weekly_resets_at`,
 and `read_at`, the read's time. The event may leave a window out; then the stored window stays
-while its reset time is still ahead, and reads 0 with no reset time after.
+while its reset time is still ahead, and reads 0 with no reset time after. The event carries no
+time, so an older reading read late cannot overwrite a newer one: a reading whose window resets
+before the stored one, or at the same time with a lower percent, leaves the row as it is.
 
 `personal` also has a weekly fallback ([When a pass runs](#when-a-pass-runs)): its
 `claude -p /usage` read through the host's default login, which is assumed to be the `personal`

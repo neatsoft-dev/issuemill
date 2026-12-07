@@ -50,7 +50,7 @@ import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { readEvents } from "@server/engine-runs/stream.ts"
-import { saveUsage } from "@server/engine-runs/usage.ts"
+import { saveUsage, type UsageReading, type UsageWindow } from "@server/engine-runs/usage.ts"
 import {
   rateLimitLine,
   SESSION_RESETS_AT,
@@ -515,6 +515,69 @@ Deno.test(`a later reading replaces the one row, also one dated in the future`, 
     expect(await sql`SELECT account, session, weekly, read_at FROM engine_usage`).toEqual([
       { account: `personal`, session: 0, weekly: 40, read_at: later },
     ])
+  })
+})
+
+Deno.test(`an older reading saved after a newer one leaves the newer one stored`, async () => {
+  const R = WEEKLY_RESETS_AT
+  const R2 = new Date(R.getTime() + 7 * 24 * 3_600_000)
+  const S = SESSION_RESETS_AT
+  const later = new Date(NOW.getTime() + 60_000)
+  const w = (percent: number, resetsAt: Date | null) => ({ percent, resetsAt })
+  const weeklyOnly = (window: UsageWindow) => ({ session: null, weekly: window })
+  type Row = [number, number, Date | null, Date | null, Date]
+  const cases: [string, UsageReading | null, UsageReading, Row][] = [
+    [`lower percent, same window`, weeklyOnly(w(72, R)), weeklyOnly(w(50, R)), [
+      0,
+      72,
+      null,
+      R,
+      NOW,
+    ]],
+    [`higher percent, same window`, weeklyOnly(w(50, R)), weeklyOnly(w(72, R)), [
+      0,
+      72,
+      null,
+      R,
+      later,
+    ]],
+    [`equal reading`, weeklyOnly(w(72, R)), weeklyOnly(w(72, R)), [0, 72, null, R, later]],
+    [`earlier window`, weeklyOnly(w(10, R2)), weeklyOnly(w(90, R)), [0, 10, null, R2, NOW]],
+    [`later window`, weeklyOnly(w(72, R)), weeklyOnly(w(5, R2)), [0, 5, null, R2, later]],
+    [
+      `one older window`,
+      { session: w(80, S), weekly: w(50, R) },
+      { session: w(30, S), weekly: w(10, R2) },
+      [80, 50, S, R, NOW],
+    ],
+    [`fallback, no reset time`, weeklyOnly(w(72, R)), weeklyOnly(w(10, null)), [
+      0,
+      10,
+      null,
+      R,
+      later,
+    ]],
+    [`no stored row`, null, weeklyOnly(w(10, R)), [0, 10, null, R, later]],
+    [
+      `left-out window`,
+      weeklyOnly(w(72, R2)),
+      { session: w(30, S), weekly: null },
+      [30, 72, S, R2, later],
+    ],
+  ]
+  await withSchema(async (sql) => {
+    // One account per case, named after it, so every case is compared at once.
+    for (const [name, stored, incoming] of cases) {
+      if (stored) await saveUsage(sql, name, stored, NOW)
+      await saveUsage(sql, name, incoming, later)
+    }
+    const rows = await sql<{ account: string }[]>`
+      SELECT account, session, weekly, session_resets_at, weekly_resets_at, read_at
+      FROM engine_usage`
+    const stored = new Map(rows.map(({ account, ...row }) => [account, Object.values(row)]))
+    expect(cases.map(([name]) => [name, stored.get(name)])).toEqual(
+      cases.map(([name, , , expected]) => [name, expected]),
+    )
   })
 })
 

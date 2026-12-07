@@ -19,10 +19,14 @@ export interface UsageReading {
 }
 
 /**
- * Stores `reading`, taken at `at`, as `account`'s row; the last write wins, so a row dated ahead
- * of the clock is replaced too. A window the reading leaves out keeps the stored one while that
- * has not reset by `at`, and reads 0 after; a window without a reset time keeps the stored reset
- * time while it lies after `at`.
+ * Stores `reading`, taken at `at`, as `account`'s row, also over a row dated ahead of the clock.
+ * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
+ * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
+ *
+ * The event has no time of its own, so a late-read reading is told apart by its windows: within
+ * one window usage only grows. A reading is older, and leaves the row untouched, when a window it
+ * carries with a reset time resets before the stored one, or at the same time with a lower
+ * percent. An equal reading is saved, so `read_at` stays fresh.
  */
 export async function saveUsage(
   sql: postgres.Sql,
@@ -49,5 +53,12 @@ export async function saveUsage(
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly END, 0),
       weekly_resets_at = COALESCE(${weeklyReset},
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly_resets_at END),
-      read_at = excluded.read_at`
+      read_at = excluded.read_at
+    WHERE NOT (
+      excluded.session_resets_at IS NOT NULL AND u.session_resets_at IS NOT NULL AND (
+        u.session_resets_at > excluded.session_resets_at OR
+        (u.session_resets_at = excluded.session_resets_at AND u.session > excluded.session))
+      OR excluded.weekly_resets_at IS NOT NULL AND u.weekly_resets_at IS NOT NULL AND (
+        u.weekly_resets_at > excluded.weekly_resets_at OR
+        (u.weekly_resets_at = excluded.weekly_resets_at AND u.weekly > excluded.weekly)))`
 }
