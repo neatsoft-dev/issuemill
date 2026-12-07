@@ -1,10 +1,48 @@
 /**
  * The GitHub port of a dry pass (`dryTick`, docs/engine-queue.md, "Dry run"): reads go through,
- * every write is refused before it reaches `gh`.
+ * every other method is refused before it reaches `gh`.
  *
  * @module
  */
 import type { GitHub } from "./github.ts"
+
+/**
+ * Every method of {@link GitHub} that only reads. A method missing here is refused, so a write
+ * added to {@link GitHub} later is refused too.
+ */
+export const GITHUB_READS = [
+  `listIssues`,
+  `listMilestones`,
+  `viewIssue`,
+  `openBlockedBy`,
+  `parent`,
+  `isOpenIssue`,
+  `isOpen`,
+  `openPullRequests`,
+  `inProgressSince`,
+  `waitingIssues`,
+  `waitingPulls`,
+  `ownOpenPulls`,
+  `repoName`,
+  `gateView`,
+  `closes`,
+  `issueState`,
+  `prState`,
+  `blockerStates`,
+  `mergedReferences`,
+  `labelHistory`,
+  `mergeView`,
+  `bumpView`,
+  `mainCommits`,
+  `mainFile`,
+  `stepIssues`,
+  `openIssueByTitle`,
+  `pendingChecks`,
+  `issueClosure`,
+  `closingPulls`,
+  `issueWithMarker`,
+  `pullsOnBranch`,
+] as const satisfies readonly (keyof GitHub)[]
 
 /** Every method of {@link GitHub} that changes something on GitHub. */
 export const GITHUB_WRITES = [
@@ -22,14 +60,16 @@ export const GITHUB_WRITES = [
 ] as const satisfies readonly (keyof GitHub)[]
 
 /**
- * `github` with each of {@link GITHUB_WRITES} answering a rejection that names it, so a dry pass
- * that would write fails instead; every read is `github`'s own.
+ * `github` with each method off {@link GITHUB_READS} answering a rejection that names it, so a dry
+ * pass that would write fails instead; every read, and every property that is no function (such
+ * as an absent `then`), is `github`'s own.
  */
 export function readOnlyGitHub(github: GitHub): GitHub {
-  const writes = new Set<string | symbol>(GITHUB_WRITES)
+  const reads = new Set<string | symbol>(GITHUB_READS)
   return new Proxy(github, {
     get(target, key, receiver) {
-      if (!writes.has(key)) return Reflect.get(target, key, receiver)
+      const value = Reflect.get(target, key, receiver)
+      if (reads.has(key) || typeof value !== `function`) return value
       return () => Promise.reject(new Error(`a dry run writes nothing to GitHub: ${String(key)}`))
     },
   })

@@ -28,7 +28,7 @@ import { join } from "@std/path"
 import type postgres from "postgres"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import type { GitHub } from "./github.ts"
-import { type CheckRule, checksHold, NO_RULE, redChecks } from "./merge-green.ts"
+import { type CheckRule, checksHold, MERGING_OFF, NO_RULE, redChecks } from "./merge-green.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
 import { checkRepo, SHA, VERSION } from "./release-bump.ts"
@@ -149,7 +149,9 @@ const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) 
 /**
  * Moves the `bump-pr` release `r` to `checks` and answers what happened, in lines. A bump PR
  * GitHub shows merged at the saved head is adopted; an open one is squash-merged at that head when
- * its checks are green, then read again for its squash commit. Never throws: an unreadable PR, a
+ * its checks are green, then read again for its squash commit. While the project's merging on
+ * green is off (`r.checks.merging`), an open one is only a line and the row stays as it is, so the
+ * release waits for a person to merge it, however long that takes. Never throws: an unreadable PR, a
  * state GitHub has not settled and unfinished checks are a wait, which fails the row past
  * `PENDING_MS` since it entered `bump-pr`; a refused merge is retried, up to `MAX_ATTEMPTS` times;
  * a closed PR, a moved head, a PR the tick would not merge and a red check fail it at once.
@@ -183,6 +185,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       return [`${name}: adopted the merge of ${pr} as ${commit}`]
     }
     if (view.state !== `OPEN`) throw new Error(`${pr} is ${view.state.slice(0, 40)}`)
+    // Held for the person with no clock: a wait would fail the row past PENDING_MS.
+    if (!r.checks.merging) return [`${name}: ${pr} held: ${MERGING_OFF}`]
     if (view.author?.login !== install().owner) {
       throw new Error(`the author of ${pr} is not ${install().owner}`)
     }

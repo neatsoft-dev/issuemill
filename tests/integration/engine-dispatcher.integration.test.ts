@@ -1730,6 +1730,9 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
 Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async () => {
   await withSchema(async (sql) => {
     await project(sql, `acme/shop`, 1)
+    // Merging on green is on, so only shadow mode holds the merge.
+    await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+      VALUES ('shop', TRUE, TRUE, ${NOW})`
     const fake = gatePassedGh()
     const { deps, calls } = starter(sql, () => Promise.resolve())
     await startingPass(

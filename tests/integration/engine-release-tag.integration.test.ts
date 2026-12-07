@@ -53,8 +53,8 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql, migrationNames())
     for (const project of [`ringmaster-next`, `seed`]) {
-      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-        VALUES (${project}, ${project === `seed`}, ${NOW})`
+      await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+        VALUES (${project}, ${project === `seed`}, true, ${NOW})`
     }
     await body(sql)
   } finally {
@@ -298,6 +298,22 @@ Deno.test(`one pass merges a green bump PR and ends at tag-build with the tag on
     })
     expect(h.tags).toEqual(new Map([[`v1.5.0`, SQUASH]]))
     expect([h.merges(), h.checks(), h.pushes()]).toEqual([1, 1, 1])
+  })
+})
+
+Deno.test(`a green bump PR of a project whose merge_on_green is off stays open and its release untouched`, async () => {
+  await withSchema(async (sql) => {
+    await sql`UPDATE queue_projects SET merge_on_green = false WHERE project = 'ringmaster-next'`
+    const id = await release(sql, `bump-pr`)
+    const before = await row(sql, id)
+    const gh = fakeGh()
+    greenPr(gh)
+    const h = host(gh)
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0: ${PR} held: merging on green is off for this project`,
+    ])
+    expect(await row(sql, id)).toEqual(before)
+    expect([h.merges(), h.checks(), h.pushes()]).toEqual([0, 0, 0])
   })
 })
 

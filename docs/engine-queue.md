@@ -505,8 +505,9 @@ Then it records whether pushes are on and sends the test pushes the API recorded
 `deno task engine:tick --dry-run` prints what a pass would decide now, and why, keeping nothing:
 `{ "dryRun": true, "decisions": [...], "queue": [...] }`. It is the tick's own pass (`dryTick` in
 `tick.ts`), so it runs the same decision code as a real one. Its transaction rolls back at the end, so no
-decision, queue row, claim or change notice stays, and its GitHub port refuses every write
-(`readOnlyGitHub` in `read-only.ts`): a pass that would write fails with `a dry run writes
+decision, queue row, claim or change notice stays, and its GitHub port passes only the methods on
+its read list and refuses every other, a write added later too (`readOnlyGitHub` in
+`read-only.ts`): a pass that would write fails with `a dry run writes
 nothing to GitHub: <method>` instead. It skips the steps that run before the transaction and
 write outside it (the "Waiting on you" read, the gate sweep, the owner's answers and notes) and
 the pin bump, so what those would add shows only on the next real pass.
@@ -616,7 +617,7 @@ its first green PRs wait for the person to look. While it is off, a green, gate-
 would merge stays open, with the line `<repo>#<n> held: merging on green is off for this project`.
 Everything before the merge still happens: `[WIP]` is dropped, a red pipeline is restarted, a
 lead run is started for a red or stuck PR, and main is merged into a conflicting one. A release's
-bump PR is not held by it ([The release's merge and tag](#the-releases-merge-and-tag)). The
+bump PR is held too, until a person merges it ([The release's merge and tag](#the-releases-merge-and-tag)). The
 switch is set with `engine:settings set merge-on-green on --project <name>` or the `merging` key
 of `engine.project.checks` ([Set a project's checks](engine-projects.md#set-a-projects-checks)).
 The migration `t_2026_12_03_220223_queue_projects_merge_on_green.sql` turned it on for every
@@ -962,6 +963,7 @@ run on the merged commit.
 | `MERGED` at the saved head with a merge commit        | Adopts it: a crash after the merge. `merge_commit` saved, `stage = 'checks'`, no merge |
 | `MERGED` with no merge commit yet                     | One line, a wait                                                                  |
 | `CLOSED`, or its head is not the saved `head`         | Fails                                                                             |
+| Open, and the project's merging on green is off       | `… : <pr> held: merging on green is off for this project`, no merge and no wait: the row stays as it is until a person merges the PR, which the pass then adopts |
 | By someone other than `ENGINE_OWNER`, a draft, or `[WIP]`    | Fails                                                                             |
 | Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait                                    |
 | Every check finished and one failed                   | Fails, naming the red checks                                                      |

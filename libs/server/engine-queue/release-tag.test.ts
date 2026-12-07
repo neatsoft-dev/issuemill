@@ -5,7 +5,7 @@ import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
-import { type CheckRule, NO_CI, NO_RULE } from "./merge-green.ts"
+import { type CheckRule, MERGING_OFF, NO_CI, NO_RULE } from "./merge-green.ts"
 import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
 import {
   checkAndTag,
@@ -68,7 +68,13 @@ const RECIPE = {
   jsr: [`@spy4x/preact-ui`],
 }
 
-/** A release of {@link REPO} 1.4.3 with its bump PR {@link PR} at {@link HEAD}. */
+/** The rule of a project with no required check whose merging on green is on. */
+const MERGING: CheckRule = { ...NO_RULE, merging: true }
+
+/**
+ * A release of {@link REPO} 1.4.3 with its bump PR {@link PR} at {@link HEAD}, in a project that
+ * merges on green.
+ */
 const release = (over: Partial<MergingRelease> = {}): MergingRelease => ({
   id: `0193a1b2-0000-7000-8000-000000000001`,
   repo: REPO,
@@ -81,7 +87,7 @@ const release = (over: Partial<MergingRelease> = {}): MergingRelease => ({
   error: null,
   attempts: 0,
   since: null,
-  checks: NO_RULE,
+  checks: MERGING,
   ...over,
 })
 
@@ -368,12 +374,12 @@ Deno.test(`a bump PR whose checks are unfinished, missing or required and not gr
     const required: CheckRule = {
       required: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
       withoutCi: false,
-      merging: false,
+      merging: true,
     }
     const cases: [CheckRule, unknown, string][] = [
-      [NO_RULE, [{ name: `ci`, state: `PENDING` }], `1 check(s) are not green`],
-      [NO_RULE, [], NO_CI],
-      [NO_RULE, null, NO_CI],
+      [MERGING, [{ name: `ci`, state: `PENDING` }], `1 check(s) are not green`],
+      [MERGING, [], NO_CI],
+      [MERGING, null, NO_CI],
       [required, [], `its head has no checks`],
       [
         required,
@@ -393,8 +399,35 @@ Deno.test(`a bump PR with no checks merges when its project allows merging witho
   withRig(async (r) => {
     r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))
     r.gh.squashes.set(PR, r.squash)
-    await r.merge({ checks: { required: [], withoutCi: true, merging: false } })
+    await r.merge({ checks: { required: [], withoutCi: true, merging: true } })
     expect(r.merges().length).toBe(1)
+  }))
+
+Deno.test(`a green bump PR of a project whose merging on green is off is held for the person, unmerged and never failed`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view())
+    r.gh.squashes.set(PR, r.squash)
+    for (const since of [null, before(PENDING_MS * 10)]) {
+      expect(await r.merge({ checks: NO_RULE, since })).toEqual([
+        `${NAME}: ${PR} held: ${MERGING_OFF}`,
+      ])
+    }
+    expect(r.state.saved).toEqual({})
+    expect(r.merges()).toEqual([])
+  }))
+
+Deno.test(`while the project's merging on green is off, a bump PR merged by hand is adopted and a closed one fails`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view({ state: `MERGED`, mergeCommit: { oid: r.squash } }))
+    expect(await r.merge({ checks: NO_RULE })).toEqual([
+      `${NAME}: adopted the merge of ${PR} as ${r.squash}`,
+    ])
+    expect(r.state.saved).toEqual({ merged: r.squash })
+    r.state.saved = {}
+    r.gh.bumpViews.set(PR, view({ state: `CLOSED` }))
+    await r.merge({ checks: NO_RULE })
+    expect(r.state.saved).toEqual({ failed: `the bump-pr step stopped: ${PR} was closed unmerged` })
+    expect(r.merges()).toEqual([])
   }))
 
 Deno.test(`a green bump PR is squash-merged at the saved head and its squash commit moves it to checks`, () =>
