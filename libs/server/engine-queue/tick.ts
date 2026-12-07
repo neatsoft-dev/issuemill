@@ -104,6 +104,7 @@ import {
   checkRules,
   expireClaims,
   insertDecisions,
+  keptLine,
   liveProjects,
   lockTick,
   readItems,
@@ -133,6 +134,9 @@ import {
   type Wakes,
   wokenReason,
 } from "./wakes.ts"
+
+/** The decisions about one item's row that a pass leaves unrecorded when it keeps that row. */
+const ROW_KINDS = [DecisionKind.Skipped, DecisionKind.Waiting, DecisionKind.Dropped]
 
 /** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
 export const NEEDS_MAX = 50
@@ -382,7 +386,9 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
   const run = deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     // Before the rows are read and the stops, so a paused pass frees an expired claim too.
-    for (const issue of await expireClaims(tx, now)) lines.push(`lease expired: ${issue}`)
+    const expired = await expireClaims(tx, now)
+    if (!expired) lines.push(`lease expiry left for the next pass: a claim changed during the pass`)
+    for (const issue of expired ?? []) lines.push(`lease expired: ${issue}`)
     // Before the stops too, so a paused pass applies an answer, and the rows below show its item.
     lines.push(...await applyAnswers(tx, now, answers.ready))
     lines.push(...await applyDone(tx, now, answers.ready))
@@ -456,7 +462,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
-      await landWatches(tx, rows, wakes, now)
+      lines.push(...await landWatches(tx, rows, wakes, now))
       headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
       // A planning run is new work: a held pass starts none, and between the limits only the focus's.
       if (!held) {
@@ -492,14 +498,21 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
         if (end) stop(end)
       }
     }
+    const kept = new Set<string>()
     for (const issue of rows.changed) {
       const item = rows.items.get(issue)!
       // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
       if (!await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue))) {
-        lines.push(`kept ${issue} as it changed during the pass`)
+        kept.add(issue)
+        lines.push(keptLine(issue))
       }
     }
-    await insertDecisions(tx, tickId, decisions, now)
+    // A kept row's skip, wait or drop was not saved, so it is not recorded either; a start is, as
+    // the starter still acts on it, guarded by its conditional claim.
+    const recorded = decisions.filter((decision) =>
+      !(decision.issue && kept.has(decision.issue) && ROW_KINDS.includes(decision.kind))
+    )
+    await insertDecisions(tx, tickId, recorded, now)
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     const own = liveMains(await readRedStreaks(tx), live)
@@ -606,12 +619,10 @@ async function buildQueue(
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
   const related = await readRelatedTargets(tx, BLOCKER_STATES_MAX)
   const refreshed = await refreshBlockers(rows, github, related)
-  if (refreshed.states) {
-    const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
-    await saveBlockerStates(tx, waiting, refreshed.states, now)
-  }
+  const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
   const lines = [
     ...refreshed.lines,
+    ...refreshed.states ? await saveBlockerStates(tx, waiting, refreshed.states, now) : [],
     ...dropClosedWaiting(rows, [...focus, ...tooling]),
     ...await requeueWaiting(rows, refreshed.states, [...focus, ...tooling], published, now),
   ]

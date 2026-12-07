@@ -21,6 +21,7 @@ import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
 import { ISSUE_REF, projectOf, pullUrl, repoOf, TEXT_MAX } from "./refs.ts"
 import type { Rows } from "./build.ts"
+import { keptLine, unlessChanged } from "./store.ts"
 
 /** The reason of an item whose PRs merged with steps left after the merge. */
 export const AFTER_MERGE = `its PRs merged; steps after the merge are left`
@@ -219,8 +220,9 @@ const lead = (
  * it. A queued result clears the merges, takes rank 0 and adds its section to the handoff; `done`
  * clears the merges only. The update holds only while the row is queued with merges, so a second
  * call changes nothing. With the update, each release to record gets its `queue_releases` row, at
- * most one per merged PR (`source`). Answers one line per item that left merging or whose read
- * failed, and one per release recorded.
+ * most one per merged PR (`source`). A row that changed after `tx` first read keeps that change and
+ * its merges, and records no release ({@link unlessChanged}). Answers one line per item that left
+ * merging, whose read failed or whose row changed, and one per release recorded.
  */
 export async function landMerges(
   tx: postgres.TransactionSql,
@@ -250,11 +252,13 @@ export async function landMerges(
       ? item.handoff
       : handoffWith(item.handoff, landed.handoff.slice(0, TEXT_MAX))
     const rank = landed.status === QueueStatus.Queued ? 0 : item.rank
-    const { count } = await tx`
-      UPDATE queue_items SET merges = NULL, status = ${landed.status}, reason = ${reason},
-        handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
-      WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`
-    if (count !== 1) continue
+    const updated = await unlessChanged(tx, async (inner) =>
+      await inner`
+        UPDATE queue_items SET merges = NULL, status = ${landed.status}, reason = ${reason},
+          handoff = ${handoff}, rank = ${rank}, updated_at = ${now}
+        WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued} AND merges IS NOT NULL`)
+    if (!updated) lines.push(keptLine(item.issue))
+    if (updated?.count !== 1) continue
     Object.assign(item, { merges: null, status: landed.status, reason, handoff, rank })
     lines.push(`landed: ${item.issue}: ${reason}`)
     for (const release of landed.releases) {
@@ -359,7 +363,8 @@ export async function releasedLanding(
  * release has ended and one is `failed` or `resolved`, it goes to a lead ({@link stoppedLanding}).
  * Any release still unfinished leaves the item as it is. The update holds only while the row is
  * still queued on its releases, and the row is mirrored into `rows` so the same pass decides on
- * it. A failed read of the issue's state is a line and leaves the item for the next pass.
+ * it. A failed read of the issue's state, or a row that changed after `tx` first read
+ * ({@link unlessChanged}), is a line and leaves the item for the next pass.
  */
 export async function landReleases(
   tx: postgres.TransactionSql,
@@ -397,12 +402,14 @@ export async function landReleases(
       ? item.handoff
       : handoffWith(item.handoff, landed.handoff.slice(0, TEXT_MAX))
     const rank = landed.status === QueueStatus.Queued ? 0 : item.rank
-    const { count } = await tx`
-      UPDATE queue_items SET status = ${landed.status}, reason = ${reason}, handoff = ${handoff},
-        rank = ${rank}, updated_at = ${now}
-      WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued}
-        AND reason = ${RELEASE_RECORDED}`
-    if (count !== 1) continue
+    const updated = await unlessChanged(tx, async (inner) =>
+      await inner`
+        UPDATE queue_items SET status = ${landed.status}, reason = ${reason}, handoff = ${handoff},
+          rank = ${rank}, updated_at = ${now}
+        WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued}
+          AND reason = ${RELEASE_RECORDED}`)
+    if (!updated) lines.push(keptLine(item.issue))
+    if (updated?.count !== 1) continue
     Object.assign(item, { status: landed.status, reason, handoff, rank })
     lines.push(`landed: ${item.issue}: ${reason}`)
   }

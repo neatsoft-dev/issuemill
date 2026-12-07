@@ -31,7 +31,7 @@ import {
   TEXT_MAX,
 } from "./refs.ts"
 import type { PinBump } from "./pin-bump.ts"
-import { liveProjects } from "./store.ts"
+import { keptLine, liveProjects, unlessChanged } from "./store.ts"
 
 /** How long one JSR read may take before it counts as not published. */
 export const JSR_TIMEOUT_MS = 10_000
@@ -666,27 +666,32 @@ export function watchLanding(wake: Pick<Wake, `after` | `why` | `steps`>): {
  * Moves each settled watch of the new queue onto its row ({@link watchLanding}): the watches are
  * cleared, the reason set and the section added to the handoff, so the next brief carries them. The
  * update holds only while the row is queued with its watches, so a second call changes nothing; the
- * row in `rows` takes the same reason, so a later save keeps it.
+ * row in `rows` takes the same reason, so a later save keeps it. A row that changed after `tx` first
+ * read keeps that change and its watches ({@link unlessChanged}). Answers one line per such row.
  */
 export async function landWatches(
   tx: postgres.TransactionSql,
   rows: Rows,
   wakes: Wakes,
   now: Date,
-): Promise<void> {
+): Promise<string[]> {
+  const lines: string[] = []
   for (const wake of wakes.woken.values()) {
     const item = rows.items.get(wake.issue)
     if (!wake.steps || !item) continue
     const landing = watchLanding(wake)
     const reason = landing.reason.slice(0, TEXT_MAX)
     const handoff = handoffWith(item.handoff, landing.section.slice(0, TEXT_MAX))
-    const { count } = await tx`
-      UPDATE queue_items SET watches = NULL, reason = ${reason},
-        handoff = ${handoff},
-        rank = 0, updated_at = ${now}
-      WHERE issue = ${wake.issue} AND status = ${QueueStatus.Queued} AND watches IS NOT NULL`
-    if (count === 1) Object.assign(item, { reason, handoff, rank: 0 })
+    const updated = await unlessChanged(tx, async (inner) =>
+      await inner`
+        UPDATE queue_items SET watches = NULL, reason = ${reason},
+          handoff = ${handoff},
+          rank = 0, updated_at = ${now}
+        WHERE issue = ${wake.issue} AND status = ${QueueStatus.Queued} AND watches IS NOT NULL`)
+    if (!updated) lines.push(keptLine(wake.issue))
+    if (updated?.count === 1) Object.assign(item, { reason, handoff, rank: 0 })
   }
+  return lines
 }
 
 /** A run that finishes a merge: `after` when its watch passed, so it skips the project's limit. */

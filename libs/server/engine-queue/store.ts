@@ -102,24 +102,38 @@ export async function saveItem(
 const SERIALIZATION_FAILURE = `40001`
 
 /**
- * {@link saveItem} for a pass that must outlive one stale row. A row that changed after the pass
- * first read (its run ended and settled it, `settle.ts`) refuses the write; that write alone is
- * undone, the row stays as the later writer left it, and the next pass reads it. Answers whether
- * the row was saved.
+ * Runs `write` in a savepoint of the pass's `tx`, for a write that must not lose the pass. A row
+ * that changed after the pass first read (a run settled it, a planning run re-ranked it) refuses the
+ * write; that write alone is undone, `tx` stays usable, the row stays as the later writer left it,
+ * and the next pass reads it. Answers what `write` answered, or `null` when it was undone. Any other
+ * error is thrown.
  */
+export async function unlessChanged<T>(
+  tx: postgres.TransactionSql,
+  write: (inner: postgres.TransactionSql) => Promise<T>,
+): Promise<T | null> {
+  try {
+    return await tx.savepoint(write) as T
+  } catch (error) {
+    if ((error as { code?: string }).code !== SERIALIZATION_FAILURE) throw error
+    return null
+  }
+}
+
+/** The line of a pass that left `issue`'s row as a later writer changed it ({@link unlessChanged}). */
+export const keptLine = (issue: string) => `kept ${issue} as it changed during the pass`
+
+/** {@link saveItem} through {@link unlessChanged}. Answers whether the row was saved. */
 export async function saveUnlessChanged(
   tx: postgres.TransactionSql,
   item: QueueItem,
   now: Date,
   clearHandoff = false,
 ): Promise<boolean> {
-  try {
-    await tx.savepoint((inner) => saveItem(inner, item, now, clearHandoff))
+  return await unlessChanged(tx, async (inner) => {
+    await saveItem(inner, item, now, clearHandoff)
     return true
-  } catch (error) {
-    if ((error as { code?: string }).code !== SERIALIZATION_FAILURE) throw error
-    return false
-  }
+  }) ?? false
 }
 
 /**
@@ -224,20 +238,25 @@ export async function recordParked(
  * item further. The row is queued again, or blocked at {@link MAX_ATTEMPTS}. Either way it keeps
  * its `run_id`, so the tick still reads a lead's `in-progress` label on the issue as this item's own
  * claim, and its handoff. A claim with no row in `runs` counts as not running. Answers the issues,
- * sorted.
+ * sorted, or `null` when a claimed row changed after `tx` first read ({@link unlessChanged}): then
+ * nothing expires, and the next pass tries again.
  */
-export async function expireClaims(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
-  const rows = await tx<{ issue: string }[]>`
-    UPDATE queue_items q SET
-      status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
-        ELSE ${QueueStatus.Queued}::int2 END,
-      attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
-    WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
-      AND NOT EXISTS (
-        SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}
-      )
-    RETURNING q.issue`
-  return rows.map((row) => row.issue).sort()
+export async function expireClaims(
+  tx: postgres.TransactionSql,
+  now: Date,
+): Promise<string[] | null> {
+  const rows = await unlessChanged(tx, async (inner) =>
+    await inner<{ issue: string }[]>`
+      UPDATE queue_items q SET
+        status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
+          ELSE ${QueueStatus.Queued}::int2 END,
+        attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
+      WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
+        AND NOT EXISTS (
+          SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}
+        )
+      RETURNING q.issue`)
+  return rows && rows.map((row) => row.issue).sort()
 }
 
 /**
@@ -489,28 +508,39 @@ export async function readRelatedTargets(
  * `build.ts`) in `issue_links` at `now`: every recorded link to a refreshed issue, "blocked by" or
  * "related", takes its state, and each of `waiting`'s links to one is recorded, so the report and
  * the run page read it with no GitHub call of their own. A ref `states` lacks keeps what was
- * recorded.
+ * recorded. A link a run wrote after `tx` first read (`saveIssueLink` in `engine-runs/store.ts`)
+ * is newer and stays as that run wrote it ({@link unlessChanged}). Answers one line per write left.
  */
 export async function saveBlockerStates(
   tx: postgres.TransactionSql,
   waiting: readonly Pick<QueueItem, `issue` | `waitsOn`>[],
   states: ReadonlyMap<string, { open: boolean; title: string | null }>,
   now: Date,
-): Promise<void> {
+): Promise<string[]> {
+  const lines: string[] = []
   for (const [ref, state] of states) {
-    await tx`UPDATE issue_links SET open = ${state.open}, at = ${now}
-      WHERE lower(to_issue) = ${ref}`
+    const done = await unlessChanged(
+      tx,
+      async (inner) =>
+        await inner`UPDATE issue_links SET open = ${state.open}, at = ${now}
+        WHERE lower(to_issue) = ${ref}`,
+    )
+    if (!done) lines.push(`kept the links to ${ref} as one changed during the pass`)
   }
   for (const item of waiting) {
     for (const ref of item.waitsOn) {
       const state = states.get(ref.toLowerCase())
       if (!state) continue
       const title = state.title?.slice(0, BLOCKER_TITLE_MAX) ?? null
-      await tx`
-        INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-        VALUES (${item.issue}, ${ref}, 'blocked_by', ${state.open}, ${title}, ${now})
-        ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
-        SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title), at = EXCLUDED.at`
+      const done = await unlessChanged(tx, async (inner) =>
+        await inner`
+          INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+          VALUES (${item.issue}, ${ref}, 'blocked_by', ${state.open}, ${title}, ${now})
+          ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
+          SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title),
+            at = EXCLUDED.at`)
+      if (!done) lines.push(`kept the link ${item.issue} → ${ref} as it changed during the pass`)
     }
   }
+  return lines
 }

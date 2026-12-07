@@ -28,7 +28,8 @@ const LIVE = new Set([`ringmaster-next`])
 
 /**
  * A transaction that records each update's values and each release insert's, and answers
- * `count`. `json` passes its value through, so an insert records the recipe itself.
+ * `count`. `json` passes its value through, so an insert records the recipe itself; a savepoint
+ * runs its writes on the same transaction.
  */
 function fakeTx(count = 1) {
   const updates: unknown[][] = []
@@ -38,6 +39,7 @@ function fakeTx(count = 1) {
     return Promise.resolve({ count })
   }
   tx.json = (value: unknown) => value
+  tx.savepoint = (write: (inner: typeof tx) => unknown) => write(tx)
   return { tx: tx as unknown as postgres.TransactionSql, updates, inserts }
 }
 
@@ -495,6 +497,7 @@ async function settle(setup: ReleasedSetup) {
     updates.push(values)
     return Promise.resolve({ count: 1 })
   }
+  tx.savepoint = (write: (inner: typeof tx) => unknown) => write(tx)
   const lines = await landReleases(
     tx as unknown as postgres.TransactionSql,
     rows,

@@ -37,6 +37,7 @@ import {
   readItems,
   redHeads,
   saveItem,
+  unlessChanged,
   unrecordedRefusals,
 } from "@server/engine-queue/store.ts"
 import {
@@ -1651,28 +1652,59 @@ Deno.test(`a tick that read a row before it was claimed cannot overwrite the cla
 })
 
 /**
- * `sql` whose next tick finds `ISSUE`'s row settled by its run after the pass first read the
- * queue, as when a lead run ends during a pass.
+ * `sql` whose next tick sees `write` committed by another process after the pass first read, as
+ * when a lead run ends or a planning run re-ranks the queue during a pass.
  */
-function settledDuringPass(sql: postgres.Sql): postgres.Sql {
-  let settled = false
+function writtenDuringPass(
+  sql: postgres.Sql,
+  write: (other: postgres.Sql) => Promise<unknown>,
+): postgres.Sql {
+  let written = false
   // deno-lint-ignore no-explicit-any
   const begin = (...args: any[]) => {
-    if (settled || typeof args[0] !== `string` || !args[0].includes(`REPEATABLE READ`)) {
+    if (written || typeof args[0] !== `string` || !args[0].includes(`REPEATABLE READ`)) {
       // deno-lint-ignore no-explicit-any
       return (sql.begin as any)(...args)
     }
-    settled = true
+    written = true
     return sql.begin(args[0], async (tx) => {
       await tx`SELECT 1 FROM queue_items`
-      await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}, reason = 'asked the owner',
-        lease_until = NULL WHERE issue = ${ISSUE}`
+      await write(sql)
       return await args[1](tx)
     })
   }
   return new Proxy(sql, {
     get: (target, key) => key === `begin` ? begin : Reflect.get(target, key),
   })
+}
+
+/** Settles `ISSUE`'s row as its run does when it ends asking the owner. */
+const settleIssue = (other: postgres.Sql) =>
+  other`UPDATE queue_items SET status = ${QueueStatus.Waiting}, reason = 'asked the owner',
+    lease_until = NULL WHERE issue = ${ISSUE}`
+
+/** Re-ranks `ISSUE`'s row as a planning run that ends does (`rerank` in `apply-plan.ts`). */
+const rerankIssue = (other: postgres.Sql) =>
+  other`UPDATE queue_items SET rank = 7, reason = 'planned again' WHERE issue = ${ISSUE}`
+
+/**
+ * One pass at {@link NOW} whose tick runs on `tickSql` and reads `github`; answers the lines it
+ * logged that hold the tick's result, so the last one is that result.
+ */
+async function passWith(
+  sql: postgres.Sql,
+  tickSql: postgres.Sql,
+  github = tickDeps(sql, NOW).github,
+): Promise<string[]> {
+  const log: string[] = []
+  const { deps } = starter(sql, () => Promise.resolve())
+  await freshUsage(sql, NOW)
+  await startingPass(
+    { ...tickDeps(sql, NOW), sql: tickSql, github },
+    { ...deps, now: () => NOW },
+    (text) => log.push(text),
+  )
+  return log.filter((text) => text.startsWith(`dispatcher: {`))
 }
 
 Deno.test(`a pass keeps its work when a run settles its item during the pass`, async () => {
@@ -1683,13 +1715,7 @@ Deno.test(`a pass keeps its work when a run settles its item during the pass`, a
     expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
     // Gives the next pass a write for the claimed row: the title GitHub has.
     await sql`UPDATE queue_items SET title = 'Old title' WHERE issue = ${ISSUE}`
-    const log: string[] = []
-    await freshUsage(sql, NOW)
-    await startingPass(
-      { ...tickDeps(sql, NOW), sql: settledDuringPass(sql) },
-      { ...deps, now: () => NOW },
-      (text) => log.push(text),
-    )
+    const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
     expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
     expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
     const [row] = await sql`SELECT status, reason, title FROM queue_items WHERE issue = ${ISSUE}`
@@ -1697,6 +1723,150 @@ Deno.test(`a pass keeps its work when a run settles its item during the pass`, a
       status: QueueStatus.Waiting,
       reason: `asked the owner`,
       title: `Old title`,
+    })
+  })
+})
+
+Deno.test(`a write a changed row refuses is undone alone, and any other error is thrown`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const stale = Object.assign(new Error(`could not serialize access`), { code: `40001` })
+    await sql.begin(async (tx) => {
+      const saved = await unlessChanged(tx, async (inner) => {
+        await inner`UPDATE queue_items SET title = 'Saved' WHERE issue = ${ISSUE}`
+        return true
+      })
+      expect(saved).toBe(true)
+      const lost = await unlessChanged(tx, async (inner) => {
+        await inner`UPDATE queue_items SET title = 'Lost' WHERE issue = ${ISSUE}`
+        throw stale
+      })
+      expect(lost).toBe(null)
+      await expect(unlessChanged(tx, () => Promise.reject(new Error(`no database`)))).rejects
+        .toThrow(`no database`)
+      await expect(unlessChanged(tx, async (inner) => await inner`SELECT 1 / 0`)).rejects
+        .toThrow(`division by zero`)
+    })
+    const [row] = await sql`SELECT title, rank FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({ title: `Saved`, rank: 1 })
+  })
+})
+
+Deno.test(`a pass fails when a save fails with an error other than a changed row`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await sql.unsafe(`
+      CREATE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'refused by the test' USING ERRCODE = 'check_violation'; END $$;
+      CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON queue_items
+        FOR EACH ROW EXECUTE FUNCTION refuse_write();`)
+    const log = await passWith(sql, sql)
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":false,"error":/)
+    expect(log.at(-1)).toContain(`refused by the test`)
+  })
+})
+
+Deno.test(`a pass keeps a planning run's new rank and still records the item's start`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    // `Fix it` is not the title GitHub has, so the pass saves the row.
+    await queueRow(sql, QueueStatus.Queued)
+    const log = await passWith(sql, writtenDuringPass(sql, rerankIssue))
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    const [row] = await sql`SELECT rank, reason, title FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({ rank: 7, reason: `planned again`, title: `Fix it` })
+    const kinds = await sql`SELECT kind FROM tick_decisions WHERE issue = ${ISSUE}`
+    expect(kinds.map((decision) => decision.kind)).toEqual([DecisionKind.Start])
+  })
+})
+
+Deno.test(`a pass records no drop of an item a planning run re-ranks during the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Queued)
+    const gh = shopGh()
+    gh.views.set(ISSUE, { ...gh.view(issue(1, [`p1-critical`]), `acme/shop`), state: `CLOSED` })
+    const log = await passWith(sql, writtenDuringPass(sql, rerankIssue), ghCli(gh.exec))
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    const [row] = await sql`SELECT status, rank FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({ status: QueueStatus.Queued, rank: 7 })
+    expect([...await sql`SELECT kind FROM tick_decisions WHERE issue = ${ISSUE}`]).toEqual([])
+  })
+})
+
+const RELEASE_ENTRY = { pr: `acme/libs#7`, head: `a`.repeat(40), release: `minor` }
+
+Deno.test(`a pass leaves a merged item for the next pass when a planning run re-ranks it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Queued)
+    await sql`UPDATE queue_items SET merges = ${sql.json([RELEASE_ENTRY])} WHERE issue = ${ISSUE}`
+    const gh = shopGh()
+    gh.prStates.set(RELEASE_ENTRY.pr, { state: `MERGED` })
+    gh.mainFiles.set(
+      `acme/libs:.ringmaster/release.json`,
+      JSON.stringify({
+        bump: [`deno`, `task`, `bump`, `{version}`],
+        checks: [[`deno`, `task`, `check`]],
+        tag: `v{version}`,
+        jsr: [`@acme/libs`],
+      }),
+    )
+    const log = await passWith(sql, writtenDuringPass(sql, rerankIssue), ghCli(gh.exec))
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    const [row] = await sql`SELECT rank, reason, merges FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({ rank: 7, reason: `planned again`, merges: [RELEASE_ENTRY] })
+    expect([...await sql`SELECT 1 FROM queue_releases`]).toEqual([])
+  })
+})
+
+Deno.test(`a pass keeps the blocker links a run writes during the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Waiting)
+    await sql`UPDATE queue_items SET waits_on = ${
+      sql.array([`acme/shop#2`, `acme/shop#3`])
+    } WHERE issue = ${ISSUE}`
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+      VALUES (${ISSUE}, 'acme/shop#2', 'blocked_by', true, 'Two', ${NOW})`
+    const gh = shopGh()
+    for (const n of [2, 3]) gh.views.set(`acme/shop#${n}`, gh.view(issue(n), `acme/shop`))
+    // The run that ends waiting links both blockers (`saveIssueLink` in `engine-runs/store.ts`).
+    const linked = async (other: postgres.Sql) => {
+      await other`UPDATE issue_links SET title = 'Two, from the run'`
+      await other`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+        VALUES (${ISSUE}, 'acme/shop#3', 'blocked_by', true, 'Three, from the run', ${NOW})`
+    }
+    const log = await passWith(sql, writtenDuringPass(sql, linked), ghCli(gh.exec))
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toContain(`kept the links to acme/shop#2 as one changed during the pass`)
+    expect(log.at(-1)).toContain(
+      `kept the link ${ISSUE} → acme/shop#3 as it changed during the pass`,
+    )
+    expect((await issueLinks(sql)).map((link) => link.title)).toEqual([
+      `Two, from the run`,
+      `Three, from the run`,
+    ])
+  })
+})
+
+Deno.test(`a pass leaves a lease expiry to the next pass when the claim changes during it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toContain(
+      `lease expiry left for the next pass: a claim changed during the pass`,
+    )
+    const [row] = await sql`SELECT status, reason, attempts FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({
+      status: QueueStatus.Waiting,
+      reason: `asked the owner`,
+      attempts: 0,
     })
   })
 })

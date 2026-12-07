@@ -130,10 +130,22 @@ decisions ([below](#answered-decisions)).
 The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
 
-The transaction reads the queue as it was when the pass began. A lead run that ends during the
-pass settles its own row (`settle.ts`), and the pass then leaves that row as the run wrote it, with
-the line `kept <item> as it changed during the pass`; everything else the pass decided is kept, and
-the next pass reads the row.
+The transaction reads the queue as it was when the pass began. Another process can change a row
+the pass then writes: a lead run that ends settles its row (`settle.ts`) and links its blockers, and
+a planning run that ends re-ranks the queue. The pass then drops only its own write of that row,
+leaves the row as the other process wrote it, keeps everything else it decided, and the next pass
+reads the row again:
+
+- a queue row it saves, lands after a merge or a release, or clears of a settled watch: the line
+  `kept <item> as it changed during the pass`. A merge it did not land records no release. The
+  pass's `skipped`, `waiting` or `dropped` decision about that row is not recorded either; a start
+  still is, as the start's own claim checks the row again.
+- a blocker link: `kept the links to <blocker> as one changed during the pass`, or
+  `kept the link <item> → <blocker> as it changed during the pass`.
+- the expired claims: `lease expiry left for the next pass: a claim changed during the pass`, and
+  none expires in this pass.
+
+Any other database error still fails the whole pass, which starts nothing.
 
 1. **The gate-passed PRs**, before the stops, as the old engine adopts them at any limit. A PR
    head adopted before is left alone. One whose item a running run works on is `skipped`
