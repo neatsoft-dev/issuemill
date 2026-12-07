@@ -18,8 +18,8 @@ import {
 } from "./retro.ts"
 import { KINDS, TEMPLATE } from "./testing/facts.ts"
 
-const STATE = `/home/owner/.local/state/ringmaster-next/runs`
-const CWD = `/home/owner/apps/ringmaster-next`
+const STATE = `/home/owner/.local/state/issuemill/runs`
+const CWD = `/home/owner/apps/issuemill`
 const NOW = new Date(`2026-11-20T17:05:00.000Z`)
 const HOUR = 3_600_000
 const TEMPLATE_FILE: Record<string, string> = { [`/old/src/${RETRO_TEMPLATE}`]: TEMPLATE }

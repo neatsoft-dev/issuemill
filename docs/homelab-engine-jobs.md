@@ -496,24 +496,24 @@ second factor: the command runs on the host with database access, like every set
 
 On 2026-11-28 `spy4x/ringmaster` became `spy4x/ringmaster-prototype` (archived) and
 `spy4x/ringmaster-next` became `spy4x/ringmaster`. The cutover, in this order, with the engine
-paused (`deno task engine:settings set pause "<reason>"` in `~/apps/ringmaster-next`) and the update
+paused (`deno task engine:settings set pause "<reason>"` in the deployed app folder) and the update
 timer stopped, once no run is going:
 
 1. Rename both repositories on GitHub, the prototype first, and archive it. Run `repair` on both
    Woodpecker repositories (`POST repos/<id>/repair`), since the engine finds them by name.
-2. Move `~/sync/code/ringmaster` to `ringmaster-prototype` and `~/sync/code/ringmaster-next` to
+2. Move `~/sync/code/ringmaster` to `ringmaster-prototype` and the `ringmaster-next` checkout to
    `ringmaster`, the same under `~/sync/code/worktrees/`. Then, in each moved main checkout, pass
    every moved worktree to `git worktree repair`, as in
    `git -C ~/sync/code/ringmaster worktree repair ~/sync/code/worktrees/ringmaster/*/*`.
-   A symlink `~/sync/code/ringmaster-next` → `ringmaster` keeps open sessions working.
+   A symlink at the old checkout's path, pointing to `ringmaster`, kept open sessions working.
 3. Rewrite the database: `infra/scripts/rename-ringmaster.sql`, as its header says. Its
    `rename-ringmaster-undo.sql` reverses it.
 4. Merge the PR that renames the code, run the update once (the old code still checks the old
    origin), then `git remote set-url origin git@github.com:spy4x/ringmaster.git` in the checkout,
    unpause and start the timer. Without the new origin the update refuses with an Origin reason.
 
-That rename kept the instance's names: the `ringmaster-next-*` units, `~/apps/ringmaster-next`, its
-state and config folders and its image. The next one, below, moved the units and folders. The
+That rename kept the instance's names: the `ringmaster-next-*` units, its app, state and config
+folders and its image. The next one, below, moved the units and folders. The
 mirror's `engine_*` tables keep the old engine's names, so in
 `engine_pr_stats` `ringmaster` names the prototype in rows checked before the rename and this
 repository in rows checked after it. The retro views read `engine_pr_stats` through
@@ -558,12 +558,13 @@ start the old engine again with its update timer stopped and send an urgent push
 3. Exit 0 and a comment on #850 mean done. Then run `repair` on the Woodpecker repository
    (`~/sync/code/dotfiles/tools/woodpecker-api.sh repos/<id>/repair -X POST`), as after the
    2026-11-28 rename above, so Woodpecker takes the new name and the engine's
-   `repos/lookup/spy4x/issuemill` finds it. The links at the old paths stay until
-   `PATH_ON_SERVER` in `infra/envs/.env.prod.age` names `~/apps/issuemill`, because every deploy
-   copies that file over the deployed `.env` and rsyncs to its path.
+   `repos/lookup/spy4x/issuemill` finds it. `PATH_ON_SERVER` in `infra/envs/.env.prod.age` names
+   `~/apps/issuemill`, and every deploy copies that file over the deployed `.env` and rsyncs to
+   its path, so no deploy needs the links at the old paths.
 
-The rollback runs the same script with `--rollback` from a clone of the cutover commit, since
-reverted `main` no longer has it. Stop `issuemill-engine-update.timer`, merge the revert, then start
+The `engine:cutover` task on `main` no longer reaches the old folders, so a rerun or a rollback
+runs from a clone of the cutover commit (`8226f431`). The rollback runs the script with
+`--rollback`. Stop `issuemill-engine-update.timer`, merge the revert, then start
 it as above with `--unit=issuemill-rollback`, `-p EnvironmentFile="$HOME/.config/issuemill/github.env"`
 and `"$HOME/.deno/bin/deno" task engine:cutover --rollback`. It records the units enabled under
 `issuemill` in `cutover.json` in the state folder, deploys the reverted `main`, removes the links,

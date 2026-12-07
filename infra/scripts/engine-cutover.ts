@@ -42,16 +42,15 @@ import {
 /** The folders under `$HOME` that carry the app's name. */
 const ROOTS = [`apps`, `.local/state`, `.local/share`, `.config`] as const
 
-/** The `engine:cutover` task's permissions; the test holds the task to them. */
+/**
+ * The `engine:cutover` task's permissions; the test holds the task to them. They no longer reach
+ * the old folders, so a rerun or a rollback runs from a clone of the cutover commit.
+ */
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
-  `-R=${
-    [`apps`, `.local/state`].flatMap((root) =>
-      [OLD_APP_DIR, APP_DIR].map((app) => `$HOME/${root}/${app}`)
-    ).join(`,`)
-  }`,
-  `-W=$HOME/.local/state/${OLD_APP_DIR},$HOME/.local/state/${APP_DIR}`,
+  `-R=$HOME/apps/${APP_DIR},$HOME/.local/state/${APP_DIR}`,
+  `-W=$HOME/.local/state/${APP_DIR}`,
   `--allow-run=systemctl,gh,git,deno,stat,mv,ln,unlink`,
 ] as const
 

@@ -405,7 +405,7 @@ function retro(sql: postgres.Sql, now = T0) {
         start: (input) => start(deps, input),
         now: () => now,
         state: RUNS_DIR,
-        cwd: `/home/owner/apps/ringmaster-next`,
+        cwd: `/home/owner/apps/issuemill`,
       }),
   }
 }

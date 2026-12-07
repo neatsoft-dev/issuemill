@@ -203,7 +203,7 @@ function fake(
       now += ms
       return Promise.resolve()
     },
-    cwd: `/home/u/apps/ringmaster-next`,
+    cwd: `/home/u/apps/issuemill`,
     log: (line) => f.logs.push(line),
   }
   return f
@@ -224,7 +224,7 @@ Deno.test(`the summary is a Haiku read run's answer, waited for until it ends`, 
     mode: RunMode.Read,
     model: `haiku`,
     allow: [],
-    cwd: `/home/u/apps/ringmaster-next`,
+    cwd: `/home/u/apps/issuemill`,
   })
   expect(input.brief).toBe(summaryBrief(summaryInput(QUIET)))
   expect(f.sleeps).toHaveLength(2)

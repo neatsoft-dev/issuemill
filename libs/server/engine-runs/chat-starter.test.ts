@@ -88,7 +88,7 @@ function world() {
       return Promise.resolve()
     },
     templates: TEMPLATES,
-    cwd: `/home/owner/apps/ringmaster-next`,
+    cwd: `/home/owner/apps/issuemill`,
   }
   return { state, deps }
 }
@@ -119,7 +119,7 @@ Deno.test(`every chat run is a read run with no tool allowed and its own limits`
     mode: RunMode.Read,
     model: `opus`,
     effort: `medium`,
-    cwd: `/home/owner/apps/ringmaster-next`,
+    cwd: `/home/owner/apps/issuemill`,
     deadlineSec: CHAT_DEADLINE_SEC,
     budgetMicros: CHAT_BUDGET_MICROS,
     maxTurns: CHAT_MAX_TURNS,

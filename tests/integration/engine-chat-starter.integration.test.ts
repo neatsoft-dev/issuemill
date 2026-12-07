@@ -68,7 +68,7 @@ function ports(sql: postgres.Sql) {
       return { code: 0, body: { success: true, output: { id: input.id } } }
     },
     templates: TEMPLATES,
-    cwd: `/home/owner/apps/ringmaster-next`,
+    cwd: `/home/owner/apps/issuemill`,
   }
   return { deps, started, failing }
 }
