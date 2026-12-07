@@ -2,7 +2,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
-import { createEngineSpendStore, type EngineSpendRead } from "./engine-spend.ts"
+import { createEngineSpendStore, engineSpendPath, type EngineSpendRead } from "./engine-spend.ts"
 import { memoryDevice } from "./memory-reads.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
@@ -16,7 +16,7 @@ const spendOf = (range: DateRange) => ({ range, todayMicros: 1_000_000 }) as unk
 
 /** A store whose reads wait until the test settles them, in any order. */
 function store() {
-  const pending: { range: DateRange; settle: (read: EngineSpendRead) => void }[] = []
+  const pending: { range: DateRange | null; settle: (read: EngineSpendRead) => void }[] = []
   const data = createEngineSpendStore({
     read: (range) => new Promise((settle) => pending.push({ range, settle })),
   })
@@ -86,6 +86,54 @@ describe(`engine spend store`, () => {
     await tick()
     await tick()
     expect(failing.error.value).toBe(`offline`)
+  })
+
+  it(`reads the current month with no range, and again on every refresh`, () => {
+    const { data, pending } = store()
+    data.open(null)
+    void data.refresh()
+    expect(pending.map((read) => read.range)).toEqual([null, null])
+  })
+
+  it(`drops the current month's answer once the page moves to a named month, and back`, async () => {
+    const { data, pending } = store()
+    data.open(null)
+    data.open(OCTOBER)
+    pending[1].settle({ ok: true, spend: spendOf(OCTOBER) })
+    pending[0].settle({ ok: true, spend: spendOf(NOVEMBER) })
+    await tick()
+    expect(data.spend.value).toEqual(spendOf(OCTOBER))
+    data.open(null)
+    data.open(OCTOBER)
+    pending[2].settle({ ok: true, spend: spendOf(NOVEMBER) })
+    await tick()
+    expect(data.spend.value).toEqual(spendOf(OCTOBER))
+  })
+
+  it(`keeps a failure of the current month's read on reopening it, and forgets it on a named month`, async () => {
+    const { data, pending } = store()
+    data.open(null)
+    pending[0].settle({ ok: false, error: `Server error` })
+    await tick()
+    expect(data.error.value).toBe(`Server error`)
+    data.open(null)
+    expect(data.error.value).toBe(`Server error`)
+    data.open(OCTOBER)
+    expect(data.error.value).toBeNull()
+    pending[2].settle({ ok: false, error: `Server error` })
+    await tick()
+    data.open(null)
+    expect(data.error.value).toBeNull()
+  })
+})
+
+describe(`the Spend read's address`, () => {
+  it(`names no day for the current month, so the engine picks it in its own zone`, () => {
+    expect(engineSpendPath(null)).toBe(`/api/engine/spend`)
+  })
+
+  it(`names the first and the last day of a named month`, () => {
+    expect(engineSpendPath(OCTOBER)).toBe(`/api/engine/spend?from=2026-10-01&to=2026-10-31`)
   })
 })
 
@@ -169,5 +217,42 @@ describe(`engine spend store on the device`, () => {
     await tick()
     expect(data.spend.value).toBeNull()
     expect(copies.size).toBe(0)
+  })
+
+  it(`shows the device's copy of the current month at once, under its own key, until the server answers`, async () => {
+    const { data, pending, save, copies } = onDevice()
+    save(READ_KEYS.engineSpendCurrent, { ...spendOf(NOVEMBER), todayMicros: 1 })
+    data.open(null)
+    await tick()
+    expect(data.spend.value).toEqual({ ...spendOf(NOVEMBER), todayMicros: 1 })
+    pending[0]({ ok: true, spend: spendOf(NOVEMBER) })
+    await tick()
+    expect(data.spend.value).toEqual(spendOf(NOVEMBER))
+    expect(copies.get(READ_KEYS.engineSpendCurrent)?.value).toEqual(spendOf(NOVEMBER))
+    expect(copies.has(keyOf(NOVEMBER))).toBe(false)
+  })
+
+  it(`never lets the current month's copy replace its answer already shown`, async () => {
+    const { data, pending, save } = onDevice()
+    data.open(null)
+    pending[0]({ ok: true, spend: spendOf(NOVEMBER) })
+    await tick()
+    save(READ_KEYS.engineSpendCurrent, { ...spendOf(NOVEMBER), todayMicros: 1 })
+    void data.refresh()
+    await tick()
+    expect(data.spend.value).toEqual(spendOf(NOVEMBER))
+  })
+
+  it(`drops the current month's spend shown when the server refuses this person`, async () => {
+    const { data, pending, copies } = onDevice()
+    data.open(null)
+    pending[0]({ ok: true, spend: spendOf(NOVEMBER) })
+    await tick()
+    void data.refresh()
+    pending[1]({ ok: false, error: `Forbidden`, status: 403, code: `forbidden` })
+    await tick()
+    expect(data.spend.value).toBeNull()
+    expect(data.error.value).toBe(`Forbidden`)
+    expect(copies.has(READ_KEYS.engineSpendCurrent)).toBe(false)
   })
 })

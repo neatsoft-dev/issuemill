@@ -3,12 +3,13 @@ import { useEffect } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { currentPeriod, type Period, periodOf, PeriodUnit } from "@spy4x/time/period"
-import { Redirect, useLocation } from "wouter-preact"
+import { Redirect, useLocation, useSearchParams } from "wouter-preact"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { SpendScreen } from "@ui/spend-screen.tsx"
 import { SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineSpendStore as store } from "../state/engine-spend.ts"
+import { preferencesState } from "../state/preferences.ts"
 import { sessionState } from "../state/session.ts"
 
 const network = createOnlineStatus()
@@ -16,9 +17,13 @@ const network = createOnlineStatus()
 /** A month as the address writes it: `2026-11`. */
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
+/** The month an address's `month` names, or empty for none or one that does not exist. */
+const monthOf = (value: string | null) => MONTH.test(value ?? ``) ? value! : ``
+
 /**
- * The month `month` names, or the current month in `timeZone`, the engine's, when it names none:
- * an address with a month that does not exist shows the current one.
+ * The month `month` names, or the current month in `timeZone` when it names none: the engine's
+ * zone, or the viewer's until the first answer names it. An address with a month that does not
+ * exist shows the current one.
  */
 export function spendPeriod(month: string, now: Date, timeZone: string): Period {
   return MONTH.test(month)
@@ -41,22 +46,22 @@ export function monthParam(period: Period, now: Date, timeZone: string): string 
 export function SpendView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
-  const month = useSignal<string | number | null>(``)
+  const [search] = useSearchParams()
+  // Taken from the address at once, so the first read is already the month it names.
+  const month = useSignal<string | number | null>(monthOf(search.get(`month`)))
   useUrlFilters({
-    month: {
-      signal: month,
-      urlParam: `month`,
-      initialValue: ``,
-      parser: (value) => MONTH.test(value ?? ``) ? value! : ``,
-    },
+    month: { signal: month, urlParam: `month`, initialValue: ``, parser: monthOf },
   })
   const now = new Date()
-  // The engine's zone comes with its spend; before the first read, its default, UTC, stands in.
-  const timeZone = store.spend.value?.timeZone ?? `UTC`
-  const period = spendPeriod(String(month.value ?? ``), now, timeZone)
+  // The engine's zone comes with its spend; before the first answer, the viewer's stands in.
+  const timeZone = store.spend.value?.timeZone ?? preferencesState.format.value.timeZone
+  const named = String(month.value ?? ``)
+  const period = spendPeriod(named, now, timeZone)
+  // Keyed on the address, so the zone of an answer never starts a second read. No month asks the
+  // engine for its current month, which it picks in its own zone.
   useEffect(
-    () => operator ? store.open({ from: period.from, to: period.to }) : undefined,
-    [operator, period.from],
+    () => operator ? store.open(named ? { from: period.from, to: period.to } : null) : undefined,
+    [operator, named],
   )
   useEffect(() => network.watch(), [])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />

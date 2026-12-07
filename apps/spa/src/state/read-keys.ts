@@ -27,6 +27,8 @@ export const READ_KEYS = {
   engineRuns: (query: string) => `engine-runs:${query}`,
   /** Spend for one range of days. */
   engineSpend: (from: string, to: string) => `engine-spend:${from}:${to}`,
+  /** Spend for the current month, which the engine picks in its own zone. */
+  engineSpendCurrent: "engine-spend:current",
   /** One run's page. */
   engineRun: (runId: string) => `engine-run:${runId}`,
   /** One chat with its answers. */

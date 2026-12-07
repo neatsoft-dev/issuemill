@@ -18,6 +18,9 @@ const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
 const ADMIN = 4
 
+/** The Spend read, with a query for a named month or none for the current one. */
+const SPEND_READ = (url: URL) => url.pathname === "/api/engine/spend"
+
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 
@@ -64,8 +67,12 @@ async function press(page: Page, key: string): Promise<void> {
  */
 async function serveSpend(route: Route, limitsUsd = 200): Promise<void> {
   const url = new URL(route.request().url())
-  const from = url.searchParams.get("from")!
-  const to = url.searchParams.get("to")!
+  // No query asks for the current month, which the engine picks; here, the UTC one.
+  const today = new Date()
+  const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))
+  const last = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0))
+  const from = url.searchParams.get("from") ?? first.toISOString().slice(0, 10)
+  const to = url.searchParams.get("to") ?? last.toISOString().slice(0, 10)
   const days = [1, 2, 3].map((d) => `${from.slice(0, 8)}0${d}`)
   const now = new Date().toISOString()
   await route.fulfill({
@@ -146,12 +153,14 @@ test.describe("Spend", () => {
       await expect(page.locator("[data-e2e=spend-error]")).toHaveCount(0)
 
       const asked: string[] = []
-      await page.route("**/api/engine/spend?*", (route) => {
+      await page.route(SPEND_READ, (route) => {
         asked.push(new URL(route.request().url()).search)
         return serveSpend(route)
       })
       const figures = page.locator("[data-e2e=spend-figures]")
       await gotoApp(page, `/spend`, figures)
+      // The current month is one read that names no day: the engine picks it in its own zone.
+      expect(asked).toEqual([""])
       await expect(figures).toContainText("$42 of $200")
       await expect(page.locator("[data-e2e=spend-group-limits]")).toHaveText("Group limits $200")
       await expect(page.locator("[data-e2e=spend-daily] [data-chart-reference]")).toHaveCount(1)
@@ -179,6 +188,7 @@ test.describe("Spend", () => {
       await expect.poll(() => asked.at(-1)).toContain(`from=${month}-01`)
       await press(page, "t")
       await expect(page).toHaveURL(/\/spend$/)
+      await expect.poll(() => asked.at(-1)).toBe("")
 
       // All limits, beside the group limits, opens Limits.
       await page.locator("[data-e2e=spend-limits-link]").click()
@@ -231,7 +241,7 @@ test.describe("Spend", () => {
     try {
       await signUpAdmin(request, email)
       await signIn(page, email, password)
-      await page.route("**/api/engine/spend?*", (route) => serveSpend(route, 0))
+      await page.route(SPEND_READ, (route) => serveSpend(route, 0))
       const figures = page.locator("[data-e2e=spend-figures]")
       await gotoApp(page, `/spend`, figures)
       await expect(figures).toContainText("Spent today")

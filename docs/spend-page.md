@@ -12,7 +12,7 @@ where time was lost.
 | Where                    | What                                                                              |
 | ------------------------ | --------------------------------------------------------------------------------- |
 | SPA, `/spend`            | The page. The rail's "Spend", `g s`, and the palette's "Go to spend" (or "cost", "budget", "money", "usage") open it. `/spend?month=2026-11` shows that month; no `month` shows the current one. |
-| `GET /api/engine/spend`  | The SPA's read, `?from=YYYY-MM-DD&to=YYYY-MM-DD`. Anyone below operator gets 404, and no read. |
+| `GET /api/engine/spend`  | The SPA's read, `?from=YYYY-MM-DD&to=YYYY-MM-DD` for a named month, no query for the current one. Anyone below operator gets 404, and no read. |
 
 The admin app has no Spend page: its counterpart waits for the owner's word (`AGENTS.md`).
 
@@ -23,8 +23,9 @@ From the top:
 1. **The month picker.** It changes only the sections below the figures. `[` and `]` step a month
    back and forward, `t` comes back to this month. A month is the engine's calendar month in
    `ENGINE_TIME_ZONE`, as every engine day is; the read answers the zone as `timeZone`, and until
-   it arrives the browser's zone stands in. Its name follows the app's locale, as the page's
-   dates do.
+   it arrives the person's own zone names the month shown. With no month in the address the page
+   asks for the current month without naming its days, so the engine picks it in its zone and the
+   page reads once. Its name follows the app's locale, as the page's dates do.
 2. **The figures, as of now, whatever the month.** "Spent today", "$42 of $300": the lead's runs
    that started on today's engine day against the sum of the daily limits of the groups that own a
    Claude account, a run of the new engine at its cost or, without one, at its estimate. Under the
