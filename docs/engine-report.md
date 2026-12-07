@@ -139,9 +139,11 @@ of the rest, and each agent text cut to 300 characters (`libs/server/engine-repo
 The call is a read run named `digest-summary` on Haiku, started through the run lifecycle as the
 retro is, so it shows on the Runs page with its cost. It has a 90-second deadline and $0.25 budget,
 and the report waits at most 2 minutes for it. A run that cannot start, ends other than done, still
-runs after the wait, names an issue the facts do not, or says nothing waits while something does
-gives no summary: the digest is stored and pushed without one, and standard error says
-`digest summary skipped: <why>`. A summary is cut at a sentence end to 1200 characters.
+runs after the wait, names an issue the facts do not, says in any words that nothing waits while
+something does, or leaves out the issue of a listed item waiting on the owner or of a listed failed
+run gives no summary: the digest is stored and pushed without one, and standard error says
+`digest summary skipped: <why>`. A summary is cut at a sentence end to 1200 characters, and an
+issue named only past the cut counts as left out.
 
 ## The push
 

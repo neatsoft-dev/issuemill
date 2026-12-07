@@ -102,13 +102,79 @@ Deno.test(`a long summary is cut at a sentence end to the cap`, () => {
   expect(cleanSummary(`  \n\n `, input)).toBeNull()
 })
 
+/** A quiet night's input with `waiting` waiting on the owner and `failed` failed runs. */
+function night(waiting: (string | null)[], failed: (string | null)[] = []) {
+  return {
+    ...summaryInput(QUIET),
+    waitingOnYou: waiting.map((issue) => ({ kind: `needs_owner` as const, issue, text: `Pick` })),
+    failedRuns: failed.map((issue) => ({ issue, status: `failed` })),
+  }
+}
+
 Deno.test(`a summary that names an issue the data lacks, or denies a wait, is refused`, () => {
-  const input = summaryInput(FULL)
+  const input = night([`acme/shop#11`])
   expect(cleanSummary(`acme/shop#11 needs a chart library.`, input)).toBe(
     `acme/shop#11 needs a chart library.`,
   )
-  expect(cleanSummary(`acme/shop#999 needs you.`, input)).toBeNull()
-  expect(cleanSummary(`Merged 4. ${NOTHING_WAITS}`, input)).toBeNull()
+  expect(cleanSummary(`acme/shop#11 and acme/shop#999 need you.`, input)).toBeNull()
+  expect(cleanSummary(`acme/shop#11 needs you. ${NOTHING_WAITS}`, input)).toBeNull()
+})
+
+Deno.test(`a summary that names every item waiting on the owner is kept`, () => {
+  expect(cleanSummary(`o/r#1 needs you.`, night([`o/r#1`]))).toBe(`o/r#1 needs you.`)
+})
+
+Deno.test(`a summary that leaves out an item waiting on the owner is refused`, () => {
+  expect(cleanSummary(`Merged 2 issues.`, night([`o/r#1`]))).toBeNull()
+})
+
+Deno.test(`an item waiting on the owner without an issue need not be named`, () => {
+  expect(cleanSummary(`Merged 2 issues.`, night([null]))).toBe(`Merged 2 issues.`)
+})
+
+Deno.test(`a summary that names every failed run is kept`, () => {
+  expect(cleanSummary(`o/r#2 failed.`, night([], [`o/r#2`]))).toBe(`o/r#2 failed.`)
+})
+
+Deno.test(`a summary that leaves out a failed run is refused`, () => {
+  expect(cleanSummary(`Merged 2 issues.`, night([], [`o/r#2`]))).toBeNull()
+})
+
+Deno.test(`a failed run without an issue need not be named`, () => {
+  expect(cleanSummary(`Merged 2 issues.`, night([], [null]))).toBe(`Merged 2 issues.`)
+})
+
+Deno.test(`an item named only past the length cap counts as left out`, () => {
+  const answer = `${`One short sentence here. `.repeat(100)}o/r#1 needs you.`
+  expect(cleanSummary(answer, night([`o/r#1`]))).toBeNull()
+})
+
+Deno.test(`saying nothing waits is kept when nothing waits`, () => {
+  expect(cleanSummary(NOTHING_WAITS, night([]))).toBe(NOTHING_WAITS)
+})
+
+Deno.test(`any sentence saying nothing waits is refused while something does`, () => {
+  const sayings = [
+    NOTHING_WAITS,
+    `nothing is waiting on you.`,
+    `Nothing needs you today.`,
+    `No items wait on you.`,
+    `Nothing needs your attention.`,
+  ]
+  for (const saying of sayings) {
+    expect(cleanSummary(`o/r#1 failed. ${saying}`, night([`o/r#1`]))).toBeNull()
+  }
+})
+
+Deno.test(`a "nothing" in another sentence than the wait is kept`, () => {
+  const texts = [
+    `No issues merged. o/r#1 needs you.`,
+    `No issues merged; o/r#1 needs you.`,
+    `Nothing merged. o/r#1 waits on you.`,
+  ]
+  for (const text of texts) {
+    expect(cleanSummary(text, night([`o/r#1`]))).toBe(text)
+  }
 })
 
 interface Fake {

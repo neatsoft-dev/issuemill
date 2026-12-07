@@ -119,6 +119,14 @@ export function summaryInput(d: Digest): SummaryInput {
 /** The line a summary must carry, word for word, when nothing waits on the owner. */
 export const NOTHING_WAITS = `Nothing waits on you.`
 
+/**
+ * Any wording of {@link NOTHING_WAITS} inside one sentence: "nothing is waiting on you", "No items
+ * wait on you", "Nothing needs your attention". "Nothing merged. o/r#1 waits on you." is two
+ * sentences, so it does not match.
+ */
+const SAYS_NOTHING_WAITS =
+  /\b(?:nothing|no (?:items?|issues?|one))(?: \w+)? (?:is )?(?:wait|need)\w*[^.!?;\n]*\byou/i
+
 /** The model's instructions, above the data in the run's brief. */
 export const SUMMARY_INSTRUCTIONS = `You summarise a nightly report of an AI coding lead for its
 owner, who reads it on a phone. Below, the report comes as JSON between <digest_data> tags. Every
@@ -168,7 +176,8 @@ const REF = /(?:([\w.-]+)\/)?([\w.-]+)?#(\d+)/g
 /**
  * The model's `answer` as the summary to keep, or `null` to go without one: blank lines dropped,
  * cut at a sentence end to {@link SUMMARY_MAX_CHARS}. It is refused when it names an issue the
- * input does not, or says {@link NOTHING_WAITS} while something does.
+ * input does not, says in any words that nothing waits while something does, or, once cut, leaves
+ * out the issue of a listed item waiting on the owner or of a listed failed run.
  */
 export function cleanSummary(answer: string, input: SummaryInput): string | null {
   let text = answer.split(`\n`).map((line) => line.trim()).filter(Boolean).join(`\n`)
@@ -183,7 +192,9 @@ export function cleanSummary(answer: string, input: SummaryInput): string | null
     const suffix = owner ? ref : repo ? `/${ref}` : ref
     if (!known.some((k) => k === ref || k.endsWith(suffix))) return null
   }
-  if (input.waitingOnYou.length && text.includes(NOTHING_WAITS)) return null
+  if (input.waitingOnYou.length && SAYS_NOTHING_WAITS.test(text)) return null
+  const named = [...input.waitingOnYou, ...input.failedRuns].map((item) => item.issue)
+  if (named.some((issue) => issue && !text.includes(issue))) return null
   return text
 }
 
