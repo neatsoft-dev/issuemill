@@ -153,7 +153,10 @@ test.describe("Add project", () => {
       )
       const failed = page.locator("[data-e2e=project-add-accounts-error]")
       await gotoApp(page, `/projects/new`, failed)
-      await expect(failed).toContainText("The accounts on this machine were not read")
+      // A 500 is no refusal (`isRefusal` of `@spy4x/realtime/read-cache`), and the page is online.
+      await expect(failed).toContainText(
+        "The accounts on this machine were not read: the server could not be reached, or it failed.",
+      )
       await expect(page.getByText("Reading the accounts on this machine")).toHaveCount(0)
       // "Try again" once, on the button: the message above it does not say it too.
       const said = (await failed.innerText()).split("Try again").length - 1

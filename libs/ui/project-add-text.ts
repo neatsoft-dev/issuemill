@@ -16,8 +16,11 @@ export const PROJECT_ADD_TEXT = {
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
   accountInGroup: (account: string, group: string) => `${account} · ${group}`,
   accountsLoading: `Reading the accounts on this machine…`,
-  // Without the API's words: for a server fault they end in "Try again", which the button says.
-  accountsFailed: `The accounts on this machine were not read.`,
+  // None says "Try again": the button under it does.
+  accountsRefused: `The accounts on this machine were not read: the server refused to show them.`,
+  accountsOffline: `The accounts on this machine were not read: this device is offline.`,
+  accountsUnreachable:
+    `The accounts on this machine were not read: the server could not be reached, or it failed.`,
   retry: `Try again`,
   noAccounts:
     `No account of your groups has a sign-in on this machine. Run claude-as <name> --setup, assign it to a group on Limits, then reload this page.`,
@@ -79,6 +82,18 @@ export function projectAddMessage({ kind, name }: ProjectAddError): string {
     case `no_group`:
       return `That account belongs to no group yet. Assign it to one on Limits, or choose another.`
   }
+}
+
+/**
+ * Why the accounts were not read: the server refused, or it was not reached, which on a device
+ * with no network is the device's doing.
+ */
+export function accountsFailedMessage(
+  failure: `refused` | `unreachable`,
+  offline: boolean,
+): string {
+  if (failure === `refused`) return PROJECT_ADD_TEXT.accountsRefused
+  return offline ? PROJECT_ADD_TEXT.accountsOffline : PROJECT_ADD_TEXT.accountsUnreachable
 }
 
 /** The toast after an add, before the person lands on the project's page. */

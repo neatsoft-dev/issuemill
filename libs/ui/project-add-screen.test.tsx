@@ -253,37 +253,70 @@ describe("ProjectAddScreen", () => {
       <ProjectAddScreen
         {...pageProps(calls, {
           accounts: null,
-          accountsError: "Network error",
+          accountsFailure: "unreachable",
           onAccountsRetry: () => void calls.push(["retry"]),
         })}
       />,
-    )
-    expect(find("[data-e2e=project-add-accounts-error]").textContent).toContain(
-      "The accounts on this machine were not read.",
     )
     expect(document.body.textContent).not.toContain("Reading the accounts on this machine")
     await click("[data-e2e=project-add-accounts-retry]")
     expect(calls).toEqual([["retry"]])
   })
 
-  it("says Try again once when the accounts were not read: on the button only", async () => {
-    // What the SPA passes for a server fault (`i18n/errors/en.ts`, `Code.internal`).
-    const SERVER_FAULT = "Something went wrong on our side. Try again."
+  // Each says why, and none says "Try again": the button alone does.
+  const failures: [
+    string,
+    Pick<ProjectAddScreenProps, "accountsFailure" | "offline">,
+    string,
+  ][] = [
+    [
+      "the server refused, online",
+      { accountsFailure: "refused", offline: false },
+      "The accounts on this machine were not read: the server refused to show them.",
+    ],
+    [
+      "the server refused, offline",
+      { accountsFailure: "refused", offline: true },
+      "The accounts on this machine were not read: the server refused to show them.",
+    ],
+    [
+      "unreachable while offline",
+      { accountsFailure: "unreachable", offline: true },
+      "The accounts on this machine were not read: this device is offline.",
+    ],
+    [
+      "unreachable while online",
+      { accountsFailure: "unreachable", offline: false },
+      "The accounts on this machine were not read: the server could not be reached, or it failed.",
+    ],
+  ]
+  for (const [when, props, message] of failures) {
+    it(`says why the accounts were not read when ${when}, and Try again once`, async () => {
+      await mount(
+        <ProjectAddScreen
+          {...pageProps([], { accounts: null, ...props, onAccountsRetry: () => {} })}
+        />,
+      )
+      const box = find("[data-e2e=project-add-accounts-error]").textContent ?? ""
+      expect(box).toContain(message)
+      expect(box.split("Try again").length - 1).toBe(1)
+    })
+  }
+
+  it("shows no error box while the accounts are read and none failed", async () => {
     await mount(
-      <ProjectAddScreen
-        {...pageProps([], {
-          accounts: null,
-          accountsError: SERVER_FAULT,
-          onAccountsRetry: () => {},
-        })}
-      />,
+      <ProjectAddScreen {...pageProps([], { accounts: null, accountsFailure: null })} />,
     )
-    const box = find("[data-e2e=project-add-accounts-error]").textContent ?? ""
-    expect(box.split("Try again").length - 1).toBe(1)
+    expect(document.querySelector("[data-e2e=project-add-accounts-error]")).toBeNull()
+    expect(document.body.textContent).toContain("Reading the accounts on this machine")
   })
 
   it("moves focus to the checked chip once the accounts arrive after Try again", async () => {
-    const failed = { accounts: null, accountsError: "down", onAccountsRetry: () => {} }
+    const failed = {
+      accounts: null,
+      accountsFailure: "unreachable" as const,
+      onAccountsRetry: () => {},
+    }
     await mount(<ProjectAddScreen {...pageProps([], failed)} />)
     await click("[data-e2e=project-add-accounts-retry]")
     await mount(
@@ -295,7 +328,11 @@ describe("ProjectAddScreen", () => {
   })
 
   it("moves focus to the first chip after Try again when none is checked", async () => {
-    const failed = { accounts: null, accountsError: "down", onAccountsRetry: () => {} }
+    const failed = {
+      accounts: null,
+      accountsFailure: "unreachable" as const,
+      onAccountsRetry: () => {},
+    }
     await mount(<ProjectAddScreen {...pageProps([], failed)} />)
     await click("[data-e2e=project-add-accounts-retry]")
     await mount(

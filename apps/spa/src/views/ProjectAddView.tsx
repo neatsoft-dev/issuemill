@@ -112,7 +112,7 @@ export function ProjectAddView() {
       onValueChange={change}
       accounts={accounts}
       groupOf={groupOf}
-      accountsError={read ? null : engineProjectsStore.error.value}
+      accountsFailure={read ? null : engineProjectsStore.failure.value}
       onAccountsRetry={() => void engineProjectsStore.refresh()}
       account={account}
       onAccountChange={setPicked}

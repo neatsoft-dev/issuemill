@@ -993,7 +993,7 @@ function ProjectNames({ names }: { names: readonly string[] }): JSX.Element {
     <>
       {T.accountProjects}
       {names.map((name, index) => (
-        <Fragment key={name}>
+        <Fragment key={`${index}:${name}`}>
           {` `}
           <span class="inline-block max-w-full wrap-anywhere" data-e2e="limits-account-project">
             <bdi translate={false}>{name}</bdi>

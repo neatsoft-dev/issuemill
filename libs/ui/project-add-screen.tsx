@@ -12,6 +12,7 @@ import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import { FORM_WIDTH } from "./tag-editor-screen.tsx"
 import {
   ACCOUNT_ERRORS,
+  accountsFailedMessage,
   FIELD_ERRORS,
   PROJECT_ADD_TEXT as TEXT,
   type ProjectAddError,
@@ -25,11 +26,11 @@ export interface ProjectAddScreenProps {
   /** The accounts the host has a sign-in for, by name; `null` while they are read. */
   accounts?: readonly string[] | null
   /**
-   * Why the accounts were not read, while `accounts` is `null`; `null` or absent for none. Only
-   * whether it is set shows: the API's words for a server fault end in "Try again", as the button.
+   * Why the accounts were not read, while `accounts` is `null`: the server refused, or it could
+   * not be reached; `null` or absent for none. With `offline`, unreachable says the device is.
    */
-  accountsError?: string | null
-  /** Reads the accounts again, after `accountsError`. */
+  accountsFailure?: `refused` | `unreachable` | null
+  /** Reads the accounts again, after `accountsFailure`. */
   onAccountsRetry?: () => void
   /** Each offered account's group by name; an account absent shows no group. */
   groupOf?: Readonly<Record<string, string>>
@@ -60,7 +61,7 @@ export interface ProjectAddScreenProps {
  */
 export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
   const { value, onValueChange, error, refusals, pending, offline = false, onAdd, navigate } = props
-  const { accounts = null, accountsError = null, account = ``, onAccountChange, groupOf = {} } =
+  const { accounts = null, accountsFailure = null, account = ``, onAccountChange, groupOf = {} } =
     props
   const box = useRef<HTMLDivElement>(null)
   const chips = (accounts?.length ?? 0) > 0
@@ -126,10 +127,10 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                 onInput={(e) => onValueChange(e.currentTarget.value)}
               />
             </Field>
-            {accounts === null && accountsError !== null
+            {accounts === null && accountsFailure !== null
               ? (
                 <div class="flex flex-col items-start gap-3" data-e2e="project-add-accounts-error">
-                  <ErrorState message={TEXT.accountsFailed} />
+                  <ErrorState message={accountsFailedMessage(accountsFailure, offline)} />
                   <Button
                     variant="secondary"
                     onClick={() => {

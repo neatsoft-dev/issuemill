@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
+// The development checks the SPA loads (`apps/spa/src/main.tsx`), such as a key used twice.
+import "preact/debug"
 import { act } from "preact/test-utils"
 import { type LoadLimits, type ProjectListRow, Provider, type SettingChanges } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
@@ -382,6 +384,7 @@ describe(`The accounts`, () => {
     expect(text(`limits-account-warning`)).toBe(
       `No sign-in on this machine: its projects start nothing.`,
     )
+    expect(one(`limits-account-warning`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(one(`limits-account-not-read`)?.textContent ?? null).toBeNull()
     expect(text(`limits-account-row`)).not.toContain(`No recent run reported its usage.`)
   })
@@ -410,6 +413,35 @@ describe(`The accounts`, () => {
     expect(text(`limits-account-projects`)).toBe(
       `Projects: ringmaster-next, shop, a-very-long-project-name-for-the-row`,
     )
+  })
+
+  it(`draws a project name listed twice twice, with no duplicate key`, async () => {
+    const row = (projects: string[]) => ({
+      accounts: [{
+        name: `neatsoft`,
+        signedIn: true,
+        group: null,
+        projects,
+        usage: null,
+        hold: null,
+      }],
+    })
+    const errors: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => void errors.push(args)
+    try {
+      await mount(row([`seed`, `seed`, `shop`]))
+      await mount(row([`shop`, `seed`, `seed`]))
+    } finally {
+      console.error = error
+    }
+    expect(all(`limits-account-project`).map((name) => name.textContent)).toEqual([
+      `shop,`,
+      `seed,`,
+      `seed`,
+    ])
+    // preact/debug, which the SPA loads in development, says so for a key used twice.
+    expect(errors.filter((args) => String(args[0]).includes(`same key`))).toEqual([])
   })
 
   it(`names each account's group, and offers an unassigned one its groups on a line of their own on a phone`, async () => {
@@ -544,26 +576,6 @@ describe(`The accounts`, () => {
     expect(text).toContain(`No recent run reported its usage.`)
     // Its own direction, so a right-to-left page keeps the full stop at the end of the English.
     expect(one(`limits-account-not-read`)?.getAttribute(`dir`)).toBe(`auto`)
-  })
-
-  it(`shows only the no-sign-in line, not the not-read one, for an account with neither`, async () => {
-    await mount({
-      accounts: [{
-        name: `personal`,
-        signedIn: false,
-        group: null,
-        projects: [`seed`],
-        usage: null,
-        hold: null,
-      }],
-    })
-    const row = document.querySelector(`[data-e2e="limits-account-row"]`)
-    const text = (row?.textContent ?? ``).replace(/\s+/g, ` `)
-    expect(one(`limits-account-warning`)?.textContent).toBe(
-      `No sign-in on this machine: its projects start nothing.`,
-    )
-    expect(one(`limits-account-warning`)?.getAttribute(`dir`)).toBe(`auto`)
-    expect(text).not.toContain(`No recent run reported its usage.`)
   })
 
   describe(`each account's numbers`, () => {
