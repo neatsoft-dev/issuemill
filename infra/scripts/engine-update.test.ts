@@ -315,8 +315,8 @@ const BRANCH_READ = `git symbolic-ref --quiet --short HEAD`
 const CHECKOUT_MAIN = `git checkout --quiet main`
 
 /** A host whose checkout is on a detached head until `git checkout main` runs. */
-function detached(answers: Record<string, RunCommandResult> = {}) {
-  const fake = host({ [BRANCH_READ]: no(1), ...answers })
+function detached(answers: Record<string, RunCommandResult> = {}, commits?: MainCommit[]) {
+  const fake = host({ [BRANCH_READ]: no(1), ...answers }, commits)
   const run = fake.deps.run
   fake.deps.run = (argv, ms) =>
     argv.join(` `) === BRANCH_READ && fake.ran.includes(CHECKOUT_MAIN)
@@ -515,6 +515,25 @@ Deno.test(`a pass whose chosen commit the checkout cannot fast-forward to deploy
   expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
 })
 
+Deno.test(`a detached head at a red origin/main goes back to main and deploys the older green commit`, async () => {
+  // The head is in origin/main but past the target: asking whether the target holds it says no.
+  const commits = main([NEW, `FAILURE`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
+  const toMid = `git merge-base --is-ancestor HEAD ${MID}`
+  const fake = detached({ [toMid]: no(1) }, commits)
+  const run = fake.deps.run
+  // Once on main, the head is the local main, which can fast-forward to the target.
+  fake.deps.run = (argv, ms) =>
+    argv.join(` `) === toMid && fake.ran.includes(CHECKOUT_MAIN)
+      ? (fake.ran.push(toMid), Promise.resolve(ok()))
+      : run(argv, ms)
+  expect(await updatePass(fake.deps)).toEqual({ success: true, output: `deployed ddddddd` })
+  expect(fake.ran.filter((key) => key === CHECKOUT_MAIN)).toHaveLength(1)
+  expect(fake.ran.slice(-3)).toEqual([
+    `git merge --ff-only --quiet ${MID}`,
+    ...DEPLOY_STEPS.slice(1),
+  ])
+})
+
 Deno.test(`a deploy that fails twice for one commit pushes once and is not tried again`, async () => {
   const { deps, ran, written } = host({ "deno task deploy": no(1, `ssh: refused`) })
   const first = await updatePass(deps)
@@ -618,6 +637,9 @@ Deno.test(`deploys count as stopped once a hold has lasted an hour, and never wi
 
 Deno.test(`a hold pushed before the repeat existed pushes again a day after its first push was due`, async () => {
   const { deps, ran, clock } = host(DIRTY, undefined, holding(dirtySince(T0, true)))
+  clock.now = T0 + HOLD_MS + REPEAT_MS - MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toEqual([])
   clock.now = T0 + HOLD_MS + REPEAT_MS
   await updatePass(deps)
   expect(stuckPushes(ran)).toHaveLength(1)
