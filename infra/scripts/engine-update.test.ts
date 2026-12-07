@@ -572,9 +572,11 @@ const holding = (held: Held | null, over: Partial<UpdateState> = {}): UpdateStat
   held,
   ...over,
 })
-/** The stuck pushes a fake host ran: `engine:push` with that title and no `--urgent`. */
+/** The stuck pushes a fake host ran: urgent `engine:push` with that title. */
 const stuckPushes = (ran: string[]) =>
-  ran.filter((key) => key.startsWith(`deno task engine:push --title issuemill: update stuck`))
+  ran.filter((key) =>
+    key.startsWith(`deno task engine:push --urgent --title issuemill: update stuck`)
+  )
 
 Deno.test(`a first skip starts a hold at now and pushes nothing`, async () => {
   const { deps, ran, written } = host(DIRTY)
@@ -595,7 +597,7 @@ Deno.test(`a hold of 59 minutes pushes nothing and keeps its start`, async () =>
   expect(written).toEqual([])
 })
 
-Deno.test(`a hold of 60 minutes pushes once, not urgent, and records the push`, async () => {
+Deno.test(`a hold of 60 minutes pushes once, urgent, and records the push`, async () => {
   const { deps, ran, written, clock } = host(DIRTY, undefined, holding(dirtySince(T0)))
   clock.now = T0 + HOLD_MS
   expect((await updatePass(deps)).success).toBe(true)
@@ -604,7 +606,6 @@ Deno.test(`a hold of 60 minutes pushes once, not urgent, and records the push`, 
   expect(pushes[0]).toContain(DIRTY_WHY)
   expect(pushes[0]).toContain(`since 2026-11-27T12:00:00.000Z`)
   expect(pushes[0]).toContain(`journalctl --user -u issuemill-engine-update.service`)
-  expect(ran.some((key) => key.includes(`--urgent`))).toBe(false)
   expect(written).toEqual([holding({ ...dirtySince(T0, true), pushedAt: T0 + HOLD_MS })])
 })
 
@@ -723,6 +724,44 @@ Deno.test(`a stuck push that fails is not recorded and goes out next pass`, asyn
   await updatePass(deps)
   expect(stuckPushes(ran)).toHaveLength(2)
   expect((await deps.readState()).held?.pushed).toBe(true)
+})
+
+/** The `engine-update push` line a stuck push answered by `result` logs. */
+async function stuckPushLog(result: RunCommandResult) {
+  const { deps, lines, clock } = host(
+    { ...DIRTY, "deno task engine:push": result },
+    undefined,
+    holding(dirtySince(T0)),
+  )
+  clock.now = T0 + HOLD_MS
+  await updatePass(deps)
+  return lines.map((line) => JSON.parse(line)).find((line) => line.msg === `engine-update push`)
+}
+const ECHO = `Task engine:push deno run engine-push.ts`
+const failed = (stdout: string) => ({ ...no(1, ECHO), stdout })
+
+Deno.test(`a stuck push that goes out logs no error`, async () => {
+  const line = await stuckPushLog(ok(`{"success":true}\n`))
+  expect(line).toEqual({
+    msg: `engine-update push`,
+    title: `issuemill: update stuck`,
+    success: true,
+  })
+})
+
+Deno.test(`a held stuck push logs the error engine:push answered, not the task echo`, async () => {
+  const held = `held: 3 good-news pushes went out today`
+  const line = await stuckPushLog(failed(`{"success":false,"error":"${held}"}\n`))
+  expect(line.error).toBe(held)
+})
+
+Deno.test(`a failed push with no JSON answer logs what the task said`, async () => {
+  expect((await stuckPushLog(failed(``))).error).toBe(ECHO)
+  expect((await stuckPushLog(failed(`not json\n`))).error).toBe(ECHO)
+})
+
+Deno.test(`a failed push whose JSON answer has no error text logs what the task said`, async () => {
+  expect((await stuckPushLog(failed(`{"success":false,"error":3}\n`))).error).toBe(ECHO)
 })
 
 Deno.test(`a pass that fails for an hour pushes once and still fails`, async () => {

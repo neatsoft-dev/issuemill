@@ -480,9 +480,20 @@ async function push(deps: UpdateDeps, flags: string[], title: string, body: stri
     msg: `engine-update push`,
     title,
     success: result.success,
-    ...(result.success ? {} : { error: said(result) }),
+    ...(result.success ? {} : { error: answered(result) ?? said(result) }),
   }))
   return result.success
+}
+
+/** The `error` of the JSON line `engine:push` printed last, such as why the cap held it. */
+function answered(result: RunCommandResult): string | undefined {
+  const last = result.stdout.trim().split(`\n`).at(-1) ?? ``
+  try {
+    const { error } = JSON.parse(last)
+    return typeof error === `string` ? error.slice(0, 400) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -502,7 +513,7 @@ async function recordSkip(
     const since = new Date(after.held.since).toISOString()
     const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
       READ_WHY
-    if (await push(deps, [], `issuemill: update stuck`, body)) {
+    if (await push(deps, [`--urgent`], `issuemill: update stuck`, body)) {
       after = { ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } }
     }
   }

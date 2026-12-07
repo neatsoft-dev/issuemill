@@ -364,8 +364,10 @@ that reason first held. The reason is a key, not the text, so checks that still 
 moves count as one hold. When one reason has held for an hour while `origin/main` is ahead of the
 deployed commit, the pass sends a push (a pass that fails cannot tell whether `main` is ahead,
 so failing for an hour pushes either way), `issuemill: update stuck`, naming the reason and
-since when, and sends it again every 24 hours while the hold lasts; a push that fails is sent
-again the next pass. From that hour on, the daily report opens with `Deploys stopped since <time>:
+since when, and sends it again every 24 hours while the hold lasts. The push is urgent, so the
+daily cap on good-news pushes never holds it. A push that fails is sent again the next pass, and
+its `engine-update push` log line carries the error `engine:push` answered, or what the task said
+when it gave no answer. From that hour on, the daily report opens with `Deploys stopped since <time>:
 <reason>`. A new reason starts a new hold, and a
 successful deploy clears it, so a later skip pushes again. Main deployed already, or a commit
 skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
