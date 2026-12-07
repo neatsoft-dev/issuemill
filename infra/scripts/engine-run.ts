@@ -307,7 +307,9 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
 
 /** Runs one command and answers its exit code. */
 export async function main(args: string[], env: EnvReader = processEnv): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(env))
+  // One connection: every running run has a supervisor, and each connects to Postgres directly,
+  // so a pool of the usual size takes three of its 30 connections per run (docs/stack.md).
+  const sql = createSqlFromEnv(postgresEnv(env), { max: 1 })
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
     return 1

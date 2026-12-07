@@ -115,7 +115,9 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   const schema = `engine_runs_test_${uuidV7().replaceAll(`-`, ``)}`
   const sql = postgres({
     ...settings,
-    max: 4,
+    // One connection, as a run's supervisor has (`engine-run.ts`): a query sent to the pool from
+    // inside a transaction waits for that transaction's connection, and the test hangs.
+    max: 1,
     connection: { options: `-c search_path=${schema}` },
     onnotice: () => {},
   })

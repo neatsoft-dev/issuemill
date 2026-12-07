@@ -76,10 +76,12 @@ connections to Postgres among them, lending one for each transaction.
 | `migrate`                        | Postgres    | 1, while it runs                          | The runner's advisory lock belongs to one session              |
 | postgres-exporter, backup        | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
 | PgBouncer to Postgres            | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
+| A run's supervisor (`engine:run`) | Postgres    | 1 per running run                         | It runs on the host, where only Postgres' port is published    |
 
 PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. 20 to
 PgBouncer plus the direct ones leave a few of Postgres' 30 free for a `psql` session; raise
-`max_connections` before raising `PGBOUNCER_POOL_SIZE`. The API reads PgBouncer's address from
+`max_connections` before raising `PGBOUNCER_POOL_SIZE`. Every running run adds one connection, so
+the lead ceiling counts against the same 30. The API reads PgBouncer's address from
 `DB_HOST` and Postgres' from `DB_DIRECT_HOST` and `DB_DIRECT_PORT`; with those unset, as in the
 local browser run and CI, which have no PgBouncer, the listener uses `DB_HOST`.
 
