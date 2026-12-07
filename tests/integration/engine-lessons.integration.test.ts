@@ -13,12 +13,7 @@ import {
   lessonLines,
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
-import {
-  FAILURE_PAUSE,
-  main as retroCli,
-  RETRO_DATABASE,
-  retroReads,
-} from "@server/engine-lessons/retro.ts"
+import { main as retroCli, RETRO_DATABASE, retroReads } from "@server/engine-lessons/retro.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
@@ -448,7 +443,7 @@ Deno.test(`the retro starts one read run on its brief and sends no push and no r
   })
 })
 
-Deno.test(`the own pause stops the retro after the expiry, unless two ticks failed; the mirror's is not read`, async () => {
+Deno.test(`the own pause stops the retro after the expiry, whatever its text; the mirror's is not read`, async () => {
   await withSchema(async (sql) => {
     await added(sql, [`--kind`, `stale`, `gone`], new Date(T0.getTime() - 8 * DAY))
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'switched')`
@@ -457,9 +452,11 @@ Deno.test(`the own pause stops the retro after the expiry, unless two ticks fail
       code: 0,
       text: `Expired 1 lessons.\nretro: paused: paused by hand`,
     })
-    await sql`UPDATE engine_pause SET reason = ${`${FAILURE_PAUSE}: runs x, y`}`
-    expect((await retro(sql).run()).text).toContain(`retro: started`)
-    expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(1)
+    await sql`UPDATE engine_pause SET reason = 'two tick runs failed in a row'`
+    expect((await retro(sql).run()).text).toBe(
+      `Expired 0 lessons.\nretro: paused: two tick runs failed in a row`,
+    )
+    expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(0)
   })
 })
 

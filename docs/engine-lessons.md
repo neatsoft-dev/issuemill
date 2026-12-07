@@ -104,9 +104,10 @@ The daily retro, in this order:
    with 0, starting nothing:
    - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state
      cannot be read;
-   - the engine's own pause (`engine_pause`) while it is in force, unless it starts with `two tick
-     runs failed in a row`: the retro runs to fix that. A pause whose `until` has passed has ended,
-     and the mirror's pause is not read;
+   - the engine's own pause (`engine_pause`) while it is in force, whatever its text: only the
+     owner sets it, since failing leads hold their account instead
+     ([engine-pause.md](engine-pause.md#a-failing-account-is-held)). A pause whose `until` has
+     passed has ended, and the mirror's pause is not read;
    - the group of the Claude account the retro runs on reached its daily limit today, with the
      retro's own earlier runs counted for that group ([Daily dollar limits](engine-budget.md));
    - a run named `retro` started in the last 20 hours, running or ended, unless it failed or

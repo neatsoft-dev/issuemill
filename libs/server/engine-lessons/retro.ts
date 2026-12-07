@@ -19,9 +19,6 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 
-/** The pause the engine sets after two failed tick runs; it does not stop the retro. */
-export const FAILURE_PAUSE = `two tick runs failed in a row`
-
 /**
  * The retro template's file name, in the {@link briefsDir} folder: this folder's `retro-brief.md`,
  * which names only this engine's commands and tables.
@@ -153,9 +150,12 @@ export function briefsDir(env: EnvReader): string {
   return dir.replace(/\/+$/, ``)
 }
 
-/** Why a pause stops the retro, or null: any pause, unless two failed tick runs set it. */
+/**
+ * Why a pause stops the retro, or null: every pause does, whatever its text, because only the
+ * owner sets the new engine's pause (`engine_pause`); a failing account is held, never paused.
+ */
 export function retroStop(paused: string | null): string | null {
-  return paused && !paused.startsWith(FAILURE_PAUSE) ? `paused: ${paused}` : null
+  return paused ? `paused: ${paused}` : null
 }
 
 /**

@@ -8,7 +8,6 @@ import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 import {
   briefsDir,
-  FAILURE_PAUSE,
   main,
   RETRO_ALLOW,
   RETRO_COMMANDS,
@@ -175,15 +174,18 @@ Deno.test(`the engine's own pause stops the retro`, async () => {
   await stopsWith({ pause: `paused by hand` }, `paused: paused by hand`)
 })
 
-Deno.test(`a pause set by two failed tick runs does not stop the retro`, async () => {
-  await starts({ pause: `${FAILURE_PAUSE} (runs a, b)` })
+Deno.test(`a hand pause worded as the old engine's failure pause stops the retro`, async () => {
+  const pause = `two tick runs failed in a row`
+  await stopsWith({ pause }, `paused: ${pause}`)
 })
 
-Deno.test(`only a pause that starts with the failure text lets the retro run`, () => {
+Deno.test(`every pause stops the retro, whatever its text; no pause or an empty one does not`, () => {
   expect(retroStop(null)).toBeNull()
   expect(retroStop(``)).toBeNull()
-  expect(retroStop(FAILURE_PAUSE)).toBeNull()
-  expect(retroStop(`note: ${FAILURE_PAUSE}`)).toBe(`paused: note: ${FAILURE_PAUSE}`)
+  expect(retroStop(`two tick runs failed in a row`)).toBe(`paused: two tick runs failed in a row`)
+  expect(retroStop(`two lead runs failed in a row, the last x`)).toBe(
+    `paused: two lead runs failed in a row, the last x`,
+  )
 })
 
 Deno.test(`its account's group at its daily limit stops the retro`, async () => {
