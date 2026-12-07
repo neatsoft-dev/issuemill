@@ -104,6 +104,14 @@ Deno.test("a named spec runs that file only, not a spec whose name ends in its n
   }
 })
 
+Deno.test("a named spec does not run a path that goes on after its name", () => {
+  const exists = (path: string): boolean => path === `e2e/limits.e2e.ts`
+  const [pass] = planPasses([`e2e/limits.e2e.ts`], undefined, exists)
+  const copy = `/repo/e2e/results/.local-1`
+  expect(playwrightPicks(pass.args[0], `${copy}/limits.e2e.tsx`)).toBe(false)
+  expect(playwrightPicks(pass.args[0], `${copy}/limits.e2e.ts-snapshots/x.png`)).toBe(false)
+})
+
 Deno.test("a path that names no existing spec file is passed on as it is, to both passes", () => {
   expect(planPasses([`e2e/missing.e2e.ts`], undefined, isSpecFile)).toEqual([
     { server: `dev`, specs: `other`, args: [`e2e/missing.e2e.ts`] },
