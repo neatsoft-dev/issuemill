@@ -97,7 +97,9 @@ export function itemOf(pr: string, view: GateView): string {
  * project listed under no hit is looked up once ({@link GitHub.repoName}), and kept only when its
  * current name is listed and registered under no project, so an answer can never move a registered
  * repository's PRs. When several registered projects were renamed to one repository, the first in
- * `registered` names its PRs. A failed lookup is a line in `lines`.
+ * `registered` names its PRs. A failed lookup is a line in `lines` and ends the lookups: the
+ * failed project may own a name a later one would claim, so the names found before it stay and the
+ * rest keep their listed names until the next sweep.
  */
 async function registeredNames(
   github: GitHub,
@@ -117,6 +119,7 @@ async function registeredNames(
       }
     } catch (error) {
       lines.push(`${GATE_SOURCE} could not look up ${old}: ${message(error)}`)
+      break
     }
   }
   return names

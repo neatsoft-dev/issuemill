@@ -758,13 +758,19 @@ export function ghCli(exec: Exec): GitHub {
     }
     return name
   }
-  /** Each repository's current name, read once per instance; a failed read is not kept. */
-  const currentNames = new Map<string, string>()
-  const currentName = async (repo: string): Promise<string> => {
+  /**
+   * Each repository's current name, read once per instance: callers asking while the read runs
+   * share it, and a failed read is dropped so the next call reads again.
+   */
+  const currentNames = new Map<string, Promise<string>>()
+  const currentName = (repo: string): Promise<string> => {
     const known = currentNames.get(repo)
     if (known) return known
-    const name = await repoName(repo)
+    const name = repoName(repo)
     currentNames.set(repo, name)
+    name.catch(() => {
+      if (currentNames.get(repo) === name) currentNames.delete(repo)
+    })
     return name
   }
   return {

@@ -148,6 +148,32 @@ Deno.test(`openBlockedBy reads a repository's name once per GitHub instance`, as
   expect(nameReads(fake).length).toBe(1)
 })
 
+Deno.test(`concurrent openBlockedBy calls share one read of a repository's name`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  const refs = [3, 6, 8].map((n) => `acme/shop#${n}`)
+  for (const [i, ref] of refs.entries()) {
+    fake.blockedBy.set(ref, [openBlocker(`acme/store`, i + 10)])
+  }
+  expect(await Promise.all(refs.map((ref) => github.openBlockedBy(ref)))).toEqual([
+    [`acme/shop#10`],
+    [`acme/shop#11`],
+    [`acme/shop#12`],
+  ])
+  expect(nameReads(fake).length).toBe(1)
+})
+
+Deno.test(`a failed read of a repository's name is retried by the next call`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.blockedBy.set(REF, [openBlocker(`acme/store`, 4)])
+  fake.failing.add(`acme/shop`)
+  await expect(github.openBlockedBy(REF)).rejects.toThrow(`gh api failed: HTTP 502`)
+  fake.failing.delete(`acme/shop`)
+  expect(await github.openBlockedBy(REF)).toEqual([`acme/shop#4`])
+  expect(nameReads(fake).length).toBe(2)
+})
+
 Deno.test(`openBlockedBy keeps each repository's own name in its cache`, async () => {
   const { fake, github } = setup()
   fake.renames.set(`acme/shop`, `acme/store`)

@@ -228,6 +228,30 @@ Deno.test(`a failed repository lookup is a line, and every PR is still found und
   ])
 })
 
+Deno.test(`after a failed lookup, a project registered later names no PR of the repository`, async () => {
+  const fake = renamed(undefined, { [PR]: view() })
+  fake.renames.set(`acme/tally-next`, `acme/abacus`)
+  fake.failing.add(`acme/tally`)
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`, `tally-next`])
+  expect(result.found.map(({ pr, item }) => [pr, item])).toEqual([
+    [`acme/abacus#485`, `acme/abacus#481`],
+    [PR, PR],
+  ])
+  expect(result.lines).toEqual([
+    `gate-sweep could not look up acme/tally: gh api failed: HTTP 502: Bad Gateway`,
+  ])
+})
+
+Deno.test(`a failed lookup of a later project keeps the name the first one claimed`, async () => {
+  const fake = renamed(undefined, { [PR]: view() })
+  fake.failing.add(`acme/tally-next`)
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`, `tally-next`])
+  expect(result.found.map(({ pr }) => pr)).toEqual([`acme/tally#485`, PR])
+  expect(result.lines).toEqual([
+    `gate-sweep could not look up acme/tally-next: gh api failed: HTTP 502: Bad Gateway`,
+  ])
+})
+
 Deno.test(`a failed search is a line and reads no PR`, async () => {
   const fake = github({ [PR]: view() })
   fake.search = null
