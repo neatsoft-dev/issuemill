@@ -125,6 +125,7 @@ export const LIMITS_TEXT = {
   accountRead: `Read`,
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,
   accountHeld: `Refused at its usage limit. Its projects wait until`,
+  accountFailHeld: `Two lead runs failed in a row. Its projects wait until`,
   /** Leads the account's project names, each drawn whole after it. */
   accountProjects: `Projects:`,
   accountNoProjects: `No project runs on it.`,
@@ -166,7 +167,7 @@ export const LIMITS_TEXT = {
   /** In a project's row, which holds two settings, each line names its own. */
   leadLimitChangedBy: `Lead limit changed by`,
   liveChangedBy: `Live changed by`,
-  /** Who, when the engine made the change itself (its failure pause). */
+  /** Who, when the engine made the change itself (an old failure pause). */
   byEngine: `the engine`,
   /** Who, when the account that made it was deleted since. */
   byDeleted: `a deleted account`,

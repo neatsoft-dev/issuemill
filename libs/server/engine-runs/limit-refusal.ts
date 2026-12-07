@@ -1,7 +1,7 @@
 /**
  * A run Anthropic refused at its account's usage limit (spy4x/ringmaster#365): read from the
  * end of its `events.jsonl`, it ends `limited` instead of failed, costs its item no attempt, does
- * not count toward the failure pause, and holds only its account until the reset
+ * not count toward its account's failure hold, and holds only its account until the reset
  * (docs/engine-runs.md, "A refusal at the usage limit").
  *
  * Claude Code says so twice in its `stream-json` output: a `rate_limit_event` whose
@@ -128,7 +128,8 @@ export const STDERR_TAIL_LINES = 200
  * last usage reading (`engine_usage`) when its weekly window is not full; else the next weekly
  * reset (the reading's, else the one the run's earlier events named); else one hour. A named reset
  * already past holds nothing and answers `null`. One row per account, so a later refusal replaces
- * the earlier one, but never shortens a hold still running. Idempotent: the same refusal recorded
+ * the earlier one, but never shortens a hold still running; a hold after failed leads
+ * (`holdOnTwoFailures`) that ends later stays one, and else becomes this refusal's. Idempotent: the same refusal recorded
  * twice leaves the same row. Answers the hold's end.
  */
 export async function holdAccount(
@@ -155,6 +156,8 @@ export async function holdAccount(
     VALUES (${account}, ${until}, ${runId})
     ON CONFLICT (account) DO UPDATE SET
       until = GREATEST(engine_account_holds.until, EXCLUDED.until),
+      failures_wait_ms = CASE WHEN EXCLUDED.until >= engine_account_holds.until THEN NULL
+        ELSE engine_account_holds.failures_wait_ms END,
       run_id = EXCLUDED.run_id,
       created_at = now()
     RETURNING until`

@@ -250,13 +250,31 @@ describe(`AllGroupsScreen`, () => {
         read: {
           ...READ,
           accounts: [
-            account(`work`, CLIENT, { hold: { until, reason: `usage limit` } }),
+            account(`work`, CLIENT, { hold: { until, reason: `usage limit`, failures: false } }),
             account(`home`, PERSONAL),
           ],
         },
       })
       expect(text(`all-groups-hold`)).toBe(`${L.accountHeld} ${formats.dateTime(until)}.`)
       expect(one(`all-groups-hold`)?.querySelector(`time`)?.getAttribute(`dateTime`)).toBe(until)
+      expect(subtitle()).toBe(`1 of 2 accounts held`)
+    })
+
+    // spy4x/issuemill#937: failed leads hold only their own account.
+    it(`says until when two failed lead runs hold an account and counts it held`, async () => {
+      const until = `2026-11-29T14:00:00.000Z`
+      await mount({
+        read: {
+          ...READ,
+          accounts: [
+            account(`work`, CLIENT, { hold: { until, reason: `failed`, failures: true } }),
+            account(`home`, PERSONAL),
+          ],
+        },
+      })
+      expect(text(`all-groups-hold`)).toBe(
+        `Two lead runs failed in a row. Its projects wait until ${formats.dateTime(until)}.`,
+      )
       expect(subtitle()).toBe(`1 of 2 accounts held`)
     })
 
@@ -430,7 +448,9 @@ describe(`AllGroupsScreen`, () => {
         read: {
           ...read,
           accounts: [
-            account(`work`, CLIENT, { hold: { until: `2026-11-29T14:00:00.000Z`, reason: `x` } }),
+            account(`work`, CLIENT, {
+              hold: { until: `2026-11-29T14:00:00.000Z`, reason: `x`, failures: false },
+            }),
             account(`loose`, null),
           ],
         },

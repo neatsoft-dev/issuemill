@@ -168,8 +168,8 @@ export async function findGatePassed(
 
 /**
  * The GitHub half, as of `now`, outside any transaction: skipped while the pass is paused (the own
- * pause with a live project, else the old engine's), unless the engine paused itself after failed
- * lead runs ({@link pauseStopsMerges}), or when the last sweep started under
+ * pause with a live project, else the old engine's), unless an old pause the engine set itself
+ * after failed lead runs holds it ({@link pauseStopsMerges}), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs.

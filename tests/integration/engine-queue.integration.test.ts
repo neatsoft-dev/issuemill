@@ -6,7 +6,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
-import { limitHold } from "@domain/engine"
+import { failureHold, limitHold } from "@domain/engine"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-main.ts"
 import {
@@ -2138,6 +2138,33 @@ Deno.test(`personal refused at its usage limit holds only its own projects`, asy
         DecisionKind.Skipped,
         `acme/seed#2`,
         accountHeld(limitHold(`personal`, until.toISOString())),
+      ],
+    ])
+  })
+})
+
+// spy4x/issuemill#937: failed leads on one account paused every account.
+Deno.test(`personal held after two failed lead runs holds only its own projects, and says so`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await project(sql, `acme/seed`, 1, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    const until = new Date(NOW.getTime() + 15 * 60_000)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
+      VALUES ('personal', ${until}, ${uuidV7()}, ${15 * 60_000})`
+    await signedIn(sql, `neatsoft`)
+    await onNeatsoft(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.issues.set(`acme/seed`, [issue(2, [`p1-critical`])])
+    fake.views.set(`acme/seed#2`, fake.view(issue(2, [`p1-critical`]), `acme/seed`))
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Start, `${SHOP}#1`, `next in the queue: p1`],
+      [
+        DecisionKind.Skipped,
+        `acme/seed#2`,
+        accountHeld(failureHold(`personal`, until.toISOString())),
       ],
     ])
   })

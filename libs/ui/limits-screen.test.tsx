@@ -487,7 +487,11 @@ describe(`The accounts`, () => {
         group: null,
         projects: [`seed`],
         usage: { session: 100, weekly: 60, readAt: READ_AT },
-        hold: { until, reason: `Anthropic refused a run of personal at its usage limit` },
+        hold: {
+          until,
+          reason: `Anthropic refused a run of personal at its usage limit`,
+          failures: false,
+        },
       }],
     })
     expect(text(`limits-account-hold`)).toBe(
@@ -500,6 +504,25 @@ describe(`The accounts`, () => {
     // An expected wait, not a fault: the warning tone, never the danger red of a missing sign-in.
     expect(one(`limits-account-hold`)?.className).toContain(`text-warning`)
     expect(one(`limits-account-warning`)?.textContent ?? null).toBeNull()
+  })
+
+  // spy4x/issuemill#937: failed leads hold only their own account.
+  it(`says a hold after two failed lead runs is one, with the time it ends`, async () => {
+    const until = `2026-11-13T03:00:00.000Z`
+    await mount({
+      accounts: [{
+        name: `chatgpt`,
+        signedIn: true,
+        group: null,
+        projects: [`seed`],
+        usage: null,
+        hold: { until, reason: `two lead runs of chatgpt failed in a row`, failures: true },
+      }],
+    })
+    expect(text(`limits-account-hold`)).toBe(
+      `Two lead runs failed in a row. Its projects wait until ${formats.dateTime(until)}.`,
+    )
+    expect(one(`limits-account-hold`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(until)
   })
 
   it(`gives personal no warning when its usage is unknown`, async () => {

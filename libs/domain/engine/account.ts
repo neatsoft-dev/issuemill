@@ -182,8 +182,11 @@ export interface AccountUsage {
   projects: string[]
   /** Its last usage reading in percent and when, ISO 8601; `null` before the first one. */
   usage: { session: number; weekly: number; readAt: string } | null
-  /** The limit refusal that holds it now, with its end, ISO 8601; `null` for none. */
-  hold: { until: string; reason: string } | null
+  /**
+   * The hold on it now, with its end, ISO 8601; `null` for none. `failures`: a hold after two
+   * failed lead runs, else a limit refusal's.
+   */
+  hold: { until: string; reason: string; failures: boolean } | null
   /** Its runs, merged PRs and spend today and in 7 days; absent from an older server: no line. */
   stats?: AccountStats
   /**

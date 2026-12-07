@@ -36,8 +36,8 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
    and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
    ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
-   ([claims](engine-queue.md#claims)). After two failed lead runs in a row it pauses the engine
-   for a while ([engine pause](engine-pause.md#the-engine-pauses-itself)). A run with no result that systemd
+   ([claims](engine-queue.md#claims)). After two failed lead runs in a row of one account it holds
+   that account for a while ([engine pause](engine-pause.md#a-failing-account-is-held)). A run with no result that systemd
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
    prints `stopping`) ends `stopped`, not `failed`, so its issue loses no attempt and starts again
    after the boot. A second `finish` changes and sends nothing. The unit's
@@ -80,7 +80,7 @@ A run can also be stopped from the API: [From the API](#from-the-api).
 `wait` exits with 124 when the run still runs at its timeout. `status` and the dispatcher close a
 row whose unit is gone without a `finish`. After a stop, or when it started before the machine's
 last boot (the `btime` of `/proc/stat`), it ends `stopped`, moves the queue item it claimed, and
-counts toward the [failure pause](engine-pause.md#the-engine-pauses-itself). The dispatcher cannot
+counts toward no [failure hold](engine-pause.md#a-failing-account-is-held). The dispatcher cannot
 read `/proc/stat`, so for it the boot time is unknown and a pre-boot run takes the next path.
 Otherwise they run the `finish` it missed, with the unit's systemd result, so a run that answered
 before its `finish` died (a deploy rewrote its code) ends with its answer's status, pushes and
@@ -470,7 +470,7 @@ sign-in token, a project without an account) records a failed `chat` run with th
 error event and links it, so the owner sees why and can ask again, and the turn is not tried every
 pass. No pause and no daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
 It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
-(`settleRun`), and the failure pause counts only lead runs.
+(`settleRun`), and the failure hold counts only lead runs.
 
 Two reads give the chats back (`libs/server/engine-runs/chat-read.ts`), with the same guards as
 every engine read (`apps/api/routes/engine.ts`): a session with the second factor, and anyone

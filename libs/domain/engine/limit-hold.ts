@@ -65,3 +65,10 @@ const capped = (until: Date, now: Date): Date =>
 /** Why an account's projects wait while a limit refusal holds it, ISO `until`. */
 export const limitHold = (account: string, until: string): string =>
   `Anthropic refused a run of ${account} at its usage limit; it waits until ${until}`
+
+/**
+ * Why an account's projects wait after two of its lead runs failed in a row (spy4x/issuemill#937),
+ * ISO `until`.
+ */
+export const failureHold = (account: string, until: string): string =>
+  `two lead runs of ${account} failed in a row; it waits until ${until}`

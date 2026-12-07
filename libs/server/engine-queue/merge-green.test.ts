@@ -1383,7 +1383,7 @@ Deno.test(`a red PR waits, unrecorded, while the engine is paused`, async () => 
   ])
 })
 
-// The engine's own failure pause (docs/engine-pause.md, "The engine pauses itself").
+// An old failure pause the engine set itself (docs/engine-pause.md, "A failing account is held").
 
 /** The fakes of a pass the engine paused itself, its room stopped as the tick stops it. */
 const failurePaused = (over: Partial<Fakes> = {}): Fakes => ({

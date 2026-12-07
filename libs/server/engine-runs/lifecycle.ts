@@ -21,7 +21,7 @@ import type { AccountFilesPort } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths } from "./agent.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
-import { pauseOnTwoFailures } from "./failure-pause.ts"
+import { holdOnTwoFailures } from "./failure-pause.ts"
 import { finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
@@ -617,8 +617,8 @@ async function deniedOf(
  * or the estimate when no result came) and the end time. The call that closes the run then sends
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
- * run was refused, moves the queue item the run claimed, and pauses the engine for a while after
- * two failed lead runs in a row ({@link pauseOnTwoFailures}). A run with no result that systemd cut off while
+ * run was refused, moves the queue item the run claimed, and holds the run's account for a while
+ * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result that systemd cut off while
  * the machine shuts down ends stopped. A second call changes and sends nothing.
  *
  * @param gone systemd's result of a unit that ended without its `finish`, when
@@ -719,11 +719,11 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())
     }
     try {
-      const paused = await pauseOnTwoFailures(deps.sql, deps.push, ended)
-      if (paused) pushes.push(paused)
+      const held = await holdOnTwoFailures(deps.sql, deps.push, ended)
+      if (held) pushes.push(held)
     } catch (error) {
       // As with the asks: the run stays closed, and the event says what failed.
-      pauseError = `the failure pause was not checked: ${(error as Error).message}`.slice(0, 300)
+      pauseError = `the failure hold was not checked: ${(error as Error).message}`.slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, pauseError, deps.now())
     }
   }
@@ -783,7 +783,7 @@ async function stopNow(
  * the unit's systemd result, so an answer it left in its events still counts, pushes and asks; a
  * finish that throws or fails is logged and the row is closed as failed instead. A row under a
  * minute old, or one whose unit systemd cannot report, is kept rather than guessed. A closed row
- * then counts toward the failure pause ({@link pauseOnTwoFailures}); a failed check is logged.
+ * then counts toward its account's failure hold ({@link holdOnTwoFailures}); a failed check is logged.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -825,9 +825,9 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
         logError(`run.settle_failed`, run.id, error)
       }
       try {
-        await pauseOnTwoFailures(deps.sql, deps.push, ended)
+        await holdOnTwoFailures(deps.sql, deps.push, ended)
       } catch (error) {
-        logError(`run.failure_pause_failed`, run.id, error)
+        logError(`run.failure_hold_failed`, run.id, error)
       }
     }
   }

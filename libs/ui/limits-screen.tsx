@@ -894,7 +894,7 @@ function AccountList(
                     ? null
                     : (
                       <span class="text-sm text-warning" dir="auto" data-e2e="limits-account-hold">
-                        {`${T.accountHeld} `}
+                        {`${account.hold.failures ? T.accountFailHeld : T.accountHeld} `}
                         <time dir="auto" dateTime={account.hold.until}>
                           {format.dateTime(account.hold.until)}
                         </time>.

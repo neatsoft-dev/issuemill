@@ -113,7 +113,7 @@ Deno.test(`a change by a person with no name reads their sign-in address`, async
 
 Deno.test(`a pause with neither actor nor request reads as the engine`, async () => {
   await withSchema(async (sql, app) => {
-    // As the failure pause sets it (libs/server/engine-runs/failure-pause.ts).
+    // As the old failure pause set it, before failed leads held only their account.
     const set = await setPause(sql, `two runs failed`, null, { userId: null, requestId: null })
     expect(set.outcome).toBe(`set`)
     expect((await changes(app)).pause).toMatchObject({ by: null, engine: true })

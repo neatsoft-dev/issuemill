@@ -15,7 +15,7 @@ import { readOwnIdleHolds } from "./idle-hold.ts"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
 import { projectOf } from "./refs.ts"
 import { readRanking } from "./standings.ts"
-import { accountStop } from "./stops.ts"
+import { type AccountHold, accountStop } from "./stops.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
 /** One `engine_usage` row: one account's reading, with each window's reset when known. */
@@ -38,13 +38,14 @@ export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
 }
 
 /**
- * The end of each account's last limit refusal hold (`engine_account_holds`, written by
- * `holdAccount` in `engine-runs/limit-refusal.ts`); one that has passed has ended.
+ * Each account's last hold (`engine_account_holds`): a limit refusal's, written by `holdAccount` in
+ * `engine-runs/limit-refusal.ts`, or one after two failed lead runs, written by `holdOnTwoFailures`
+ * in `engine-runs/failure-pause.ts`; one that has passed has ended.
  */
-export async function readLimitHolds(sql: postgres.Sql): Promise<Map<string, Date>> {
-  const rows = await sql<{ account: string; until: Date }[]>`
-    SELECT account, until FROM engine_account_holds`
-  return new Map(rows.map((row) => [row.account, row.until]))
+export async function readAccountHolds(sql: postgres.Sql): Promise<Map<string, AccountHold>> {
+  const rows = await sql<{ account: string; until: Date; failures: boolean }[]>`
+    SELECT account, until, failures_wait_ms IS NOT NULL AS failures FROM engine_account_holds`
+  return new Map(rows.map((row) => [row.account, { until: row.until, failures: row.failures }]))
 }
 
 /** The own pause in force: its reason and its end, `null` for none. */
@@ -206,10 +207,10 @@ export async function ownInputs(
     ),
   )
   const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
-  const refused = await readLimitHolds(tx)
+  const held = await readAccountHolds(tx)
   const accountHolds = new Map<string, string>()
   for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
-    const hold = accountStop(account, offered.has(account), refused.get(account), now)
+    const hold = accountStop(account, offered.has(account), held.get(account), now)
     if (hold !== null) accountHolds.set(account, hold)
   }
   const ceiling = await readOwnCeiling(tx)

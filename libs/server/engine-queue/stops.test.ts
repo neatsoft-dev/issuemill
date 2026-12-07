@@ -31,11 +31,22 @@ Deno.test(`an account holds on no sign-in, and never on its usage percentages`, 
 
 Deno.test(`a refusal's hold stops the account until it ends`, () => {
   const until = new Date(NOW.getTime() + 3_600_000)
-  expect(accountStop(`neatsoft`, true, until, NOW)).toBe(
+  const hold = { until, failures: false }
+  expect(accountStop(`neatsoft`, true, hold, NOW)).toBe(
     `Anthropic refused a run of neatsoft at its usage limit; it waits until ${until.toISOString()}`,
   )
-  expect(accountStop(`neatsoft`, true, until, until)).toBe(null)
-  expect(accountStop(`neatsoft`, false, until, NOW)).toBe(`No sign-in for account neatsoft`)
+  expect(accountStop(`neatsoft`, true, hold, until)).toBe(null)
+  expect(accountStop(`neatsoft`, false, hold, NOW)).toBe(`No sign-in for account neatsoft`)
+})
+
+// spy4x/issuemill#937: failed leads hold only their own account.
+Deno.test(`a failure hold stops the account until it ends and says two of its leads failed`, () => {
+  const until = new Date(NOW.getTime() + 15 * 60_000)
+  const hold = { until, failures: true }
+  expect(accountStop(`chatgpt`, true, hold, NOW)).toBe(
+    `two lead runs of chatgpt failed in a row; it waits until ${until.toISOString()}`,
+  )
+  expect(accountStop(`chatgpt`, true, hold, until)).toBe(null)
 })
 
 Deno.test(`a project is held by its own account only, never personal's, and its stop comes first`, () => {

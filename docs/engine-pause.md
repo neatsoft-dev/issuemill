@@ -1,9 +1,9 @@
 # Pause the engine
 
 Pause or resume the new engine in this instance from [Limits](limits-page.md#what-it-shows), which
-sends the command below after a confirmation, or through the API directly. The engine
-also pauses itself for a while after two failed lead runs in a row
-([below](#the-engine-pauses-itself)).
+sends the command below after a confirmation, or through the API directly. Failed lead runs pause
+nothing: two in a row on one account hold only that account for a while
+([below](#a-failing-account-is-held)).
 
 **You need:** an account with the administrator role and its second factor. Anyone else signed in
 gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
@@ -53,9 +53,7 @@ A pause with an `until` ends by itself: a pass whose clock is at or past that ti
 and starts work again, with no one resuming it. Nothing deletes the row or writes an audit row when
 the time passes; the row stays until the next set. That set treats it as no pause: its `expected`
 must be `null`, a resume answers 200 and writes nothing, and a new pause overwrites the old reason
-and end. The one exception: a lead run that ends well removes the engine's own pause once it ran
-out ([below](#the-engine-pauses-itself)). Now, the admin overview and the daily report show the
-pause only while it is in force.
+and end. Now, the admin overview and the daily report show the pause only while it is in force.
 
 Limits sets an end by default: its pause dialog offers 30 minutes, 1, 2, 4 or 8 hours (1 hour
 checked), tomorrow 09:00 in the browser's time zone, or "Until I resume", which sends no end
@@ -66,41 +64,45 @@ the projects read's `pauseUntil` (`readProjectList`) for the own pause, and the 
 when an end passes, so the SPA's stores for Limits and Now read again one second after it
 (`watchPauseEnd` in `apps/spa/src/state/pause-end.ts`), showing the pause ended at once.
 
-## The engine pauses itself
+## A failing account is held
 
-When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run that ended before
-it did too, the engine sets this pause itself, so a broken brief, token or checkout does not spend
-the night's budget one failed run after another. Stopped runs (a stop, a shutdown, a reboot) are
-skipped: they cost no attempt. Read, write and planning runs never count. The reason is
-`two lead runs failed in a row, the last <run id>`, and the audit row's actor is empty (the engine,
-not a person).
+When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run of the same account
+that ended before it did too, the engine holds that account, so a broken sign-in, adapter or
+checkout does not spend its budget one failed run after another. The other accounts go on
+(https://github.com/spy4x/issuemill/issues/937). Stopped runs (a stop, a shutdown, a reboot) and
+runs refused at the usage limit are skipped: they cost no attempt. Read, write and planning runs
+never count. The hold is the account's row in `engine_account_holds`, the table a refusal at the
+usage limit writes too ([engine-runs.md](engine-runs.md#a-refusal-at-the-usage-limit)), with
+`failures_wait_ms` set to the wait. The tick skips that account's projects with
+`its account is held: two lead runs of <account> failed in a row; it waits until <time>`, and
+Limits and All groups say "Two lead runs failed in a row. Its projects wait until <time>." under
+the account. The engine's pause is not touched.
 
-The pause ends by itself, and the engine then starts leads again
-([above](#a-pause-until-a-time)). The first one lasts 15 minutes. When the next lead run fails
-too, the engine pauses again for twice as long: 30 minutes, 1 hour, 2 hours, then 4 hours each
+The hold ends by itself. The first one lasts 15 minutes. When the account's next lead run fails
+too, the engine holds it again for twice as long: 30 minutes, 1 hour, 2 hours, then 4 hours each
 time. So a fault that passes, such as a network outage, costs minutes, and one that stays costs
-one failed lead run per wait. The wait starts at 15 minutes again after a lead run that ends well
-once the pause ran out, after a resume, and after any pause you set: each removes or replaces the
-row the engine reads the last wait from (`pauseOnTwoFailures` in
-`libs/server/engine-runs/failure-pause.ts`).
+one failed lead run per wait. The wait starts at 15 minutes again after a lead run of that account
+that ends well once the hold ran out, which deletes the row, and after a refusal that ends later,
+which turns the row into the refusal's hold (`holdOnTwoFailures` in
+`libs/server/engine-runs/failure-pause.ts`, `holdAccount` in `limit-refusal.ts`). No call lifts a
+hold early.
 
-A pause of 15 or 30 minutes sends no push. From 1 hour on, each pause sends one urgent push titled
-`Issuemill paused`, which names the reason, both runs with their issues, when leads start again
-and how to resume before that: the call above, with `value` `null` and `expected` the reason. A
-push that fails is not sent again; the next pause sends its own. When the engine is paused already,
-for any reason and until any time ahead, nothing is written and no push goes out. `finish` checks
-this after every run it closes, and so does `status` for a run
-whose unit died; a check that fails leaves the run closed and records an error event (or a log
-line). A pass with a live project then stops with `paused: <reason>` as its decision.
+A hold of 15 or 30 minutes sends no push. From 1 hour on, each hold sends one urgent push titled
+`Issuemill held <account>`, which names the reason, both runs with their issues, and when the
+account's leads start again. A push that fails is not sent again; the next hold sends its own.
+While the account is held already, for either reason, nothing is written and no push goes out.
+`finish` checks this after every run it closes, and so does `status` for a run whose unit died; a
+check that fails leaves the run closed and records an error event (or a log line).
 
-What this pause still does: merge on green keeps merging gate-passed PRs whose checks are green,
-and drops `[WIP]` from their titles first, because a merge spends no budget. Everything that starts
-work waits until you resume: lead runs, pipeline restarts, merges of main into a branch and the
-red-main step ([engine-queue.md](engine-queue.md#merge-on-green)). The engine tells its own pause
-from yours by the reason text (`isFailurePause` in `libs/server/engine-runs/failure-pause.ts`). Any
-pause you set stops merges too.
+Before that issue the engine paused itself instead, with the reason
+`two lead runs failed in a row, the last <run id>`. Nothing writes that pause any more; one set
+before the deploy ends by itself within 4 hours. Until then merge on green keeps merging
+gate-passed PRs whose checks are green under it, because a merge spends no budget, while
+everything that starts work waits (`isFailurePause` in
+`libs/server/engine-runs/failure-pause.ts`, [engine-queue.md](engine-queue.md#merge-on-green)).
+Any pause you set stops merges too.
 
-Any pause, yours or the engine's own, also holds releases: no bump PR opens and no release tag is
+Any pause, yours or an old one of the engine, also holds releases: no bump PR opens and no release tag is
 pushed, because a published version cannot be taken back. Each pass logs
 `dispatcher: release steps wait: the engine is paused: <reason>`
 ([engine-queue.md](engine-queue.md#the-releases-bump-pr)).

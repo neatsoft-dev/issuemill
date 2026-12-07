@@ -2939,12 +2939,14 @@ CREATE TABLE engine_accounts (
         CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3)
 );
 
--- The last limit refusal of each account: no run of it starts before `until`.
+-- The last hold of each account: no run of it starts before `until`. `failures_wait_ms` NULL: a
+-- limit refusal's hold; set: a hold after two failed lead runs, of that many milliseconds.
 CREATE TABLE engine_account_holds (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     until TIMESTAMPTZ(3) NOT NULL,
     run_id UUID NOT NULL,
-    created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    failures_wait_ms INTEGER CHECK (failures_wait_ms > 0)
 );
 
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a

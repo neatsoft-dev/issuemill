@@ -23,7 +23,14 @@ import {
 import { ingest } from "@server/engine-runs/ingest.ts"
 import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
-import { accountOutsideGroup, noAccount, PAUSE_SET_EVENT, Provider, RunMode } from "@domain/engine"
+import {
+  accountOutsideGroup,
+  failureHold,
+  noAccount,
+  PAUSE_SET_EVENT,
+  Provider,
+  RunMode,
+} from "@domain/engine"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -39,8 +46,8 @@ import {
   STOP_POLL_MS,
 } from "@server/engine-runs/run.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
-import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
+import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { deliverMessages, messageFile, messageText } from "@server/engine-runs/message-request.ts"
 import { askPush } from "@server/engine-runs/push-request.ts"
@@ -1643,7 +1650,7 @@ Deno.test(`a gone unit whose finish throws is closed as failed and logged, and t
   })
 })
 
-// The pause after two failed lead runs.
+// The hold on an account after two of its lead runs failed (spy4x/issuemill#937).
 
 /** A lead run on `issue` that ends through `finish`: no answer unless `line`, after `result`. */
 async function endedLead(
@@ -1652,30 +1659,46 @@ async function endedLead(
   result = `exit-code`,
   line?: string,
   mode = RunMode.Lead,
+  input = INPUT,
 ): Promise<string> {
-  const id = await started(w, { ...INPUT, id: uuidV7(), mode, issue: issue ?? undefined })
+  const id = await started(w, { ...input, id: uuidV7(), mode, issue: issue ?? undefined })
   if (line) w.files.append(runFiles(RUNS_DIR, id).events, `${line}\n`)
   w.clock.at += 1000
   await finished(w, id, result)
   return id
 }
 
-const pausePushes = (w: World) => w.pushed.filter(([push]) => push.title === `Issuemill paused`)
+const holdPushes = (w: World) =>
+  w.pushed.filter(([push]) => push.title.startsWith(`Issuemill held`))
 
-/** The pause row's wait in whole minutes (from when it was set to its end), `null` with no end. */
-async function pauseWait(sql: postgres.Sql): Promise<number | null | undefined> {
-  const [row] = await sql<{ until: Date | null; updatedAt: Date }[]>`
-    SELECT until, updated_at AS "updatedAt" FROM engine_pause`
-  if (!row) return undefined
-  return row.until && Math.round((row.until.getTime() - row.updatedAt.getTime()) / 60_000)
-}
+/**
+ * Each account's hold row: its wait in whole minutes from when it was set to its end, and the wait
+ * it records, in minutes, `null` for a limit refusal's hold.
+ */
+const accountHolds = async (sql: postgres.Sql) =>
+  (await sql<{ account: string; until: Date; createdAt: Date; waitMs: number | null }[]>`
+    SELECT account, until, created_at AS "createdAt", failures_wait_ms AS "waitMs"
+    FROM engine_account_holds ORDER BY account`).map((row) => ({
+    account: row.account,
+    minutes: Math.round((row.until.getTime() - row.createdAt.getTime()) / 60_000),
+    failures: row.waitMs === null ? null : row.waitMs / 60_000,
+  }))
 
-/** Leaves a failure pause of `minutes` that ran out a second ago, as leads that failed before did. */
-async function waitedOut(sql: postgres.Sql, minutes: number): Promise<void> {
-  const until = new Date(Date.now() - 1000)
-  await sql`INSERT INTO engine_pause (reason, until, updated_at) VALUES (
-    ${failurePauseReason(uuidV7())}, ${until}, ${new Date(until.getTime() - minutes * 60_000)}
-  )`
+/**
+ * Leaves `account` a hold that ends `endsIn` ms from now (negative: ran out), as earlier failed
+ * leads did (a wait of `minutes`) or a limit refusal did (`minutes` `null`).
+ */
+async function heldBefore(
+  sql: postgres.Sql,
+  minutes: number | null,
+  endsIn = -1000,
+  account = `personal`,
+): Promise<Date> {
+  const until = new Date(Date.now() + endsIn)
+  const wait = minutes === null ? null : minutes * 60_000
+  await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, created_at)
+    VALUES (${account}, ${until}, ${uuidV7()}, ${wait}, ${new Date(until.getTime() - 60_000)})`
+  return until
 }
 
 const pauseAudits = (sql: postgres.Sql) =>
@@ -1683,124 +1706,146 @@ const pauseAudits = (sql: postgres.Sql) =>
     SELECT actor_user_id AS "actorUserId", details FROM audit_events
     WHERE event_kind = ${PAUSE_SET_EVENT} ORDER BY id`
 
-Deno.test(`two failed lead runs in a row pause the engine for 15 minutes, audited as the engine, with no push`, async () => {
+Deno.test(`two failed lead runs of an account hold it for 15 minutes, with no push, and pause no engine`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    expect(await readOwnPause(sql)).toBeNull()
+    expect(await accountHolds(sql)).toEqual([])
     const second = await endedLead(w, `spy4x/seed#2`)
-    const reason = failurePauseReason(second)
-    expect(await readOwnPause(sql)).toBe(reason)
-    expect(await pauseWait(sql)).toBe(15)
-    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_pause`
-    expect(await pauseAudits(sql)).toEqual([{
-      actorUserId: null,
-      details: { old: null, new: reason, oldUntil: null, until: until.toISOString() },
-    }])
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
+    const [{ runId }] = await sql<{ runId: string }[]>`
+      SELECT run_id AS "runId" FROM engine_account_holds`
+    expect(runId).toBe(second)
+    expect(await readOwnPause(sql)).toBeNull()
+    expect(await pauseAudits(sql)).toEqual([])
+    expect(holdPushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a failed lead of one account and then one of another hold neither, and the first's next failure holds only it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `acme/client-app#1`, `exit-code`, undefined, RunMode.Lead, NEATSOFT_INPUT)
+    expect(await accountHolds(sql)).toEqual([])
+    await endedLead(w, `spy4x/seed#2`)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
   })
 })
 
 // spy4x/issuemill#932: a short network fault paused the engine for a day, and its push was lost.
-Deno.test(`leads that fail again after a wait double it, and from an hour on each wait sends an urgent push`, async () => {
+Deno.test(`an account's leads that fail again after a wait double it, and from an hour on each wait sends an urgent push naming it`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await waitedOut(sql, 15)
+    await heldBefore(sql, 15)
     const first = await endedLead(w, `spy4x/seed#1`)
     const second = await endedLead(w, `spy4x/seed#2`)
-    expect(await readOwnPause(sql)).toBe(failurePauseReason(second))
-    expect(await pauseWait(sql)).toBe(30)
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 30, failures: 30 }])
+    expect(holdPushes(w)).toEqual([])
     // That wait runs out, and the next lead fails too.
-    await sql`UPDATE engine_pause
-      SET until = now() - interval '1 second', updated_at = now() - interval '1801 seconds'`
+    await sql`UPDATE engine_account_holds SET until = ${new Date(Date.now() - 1000)}`
     const third = await endedLead(w, `spy4x/seed#3`)
-    expect(await readOwnPause(sql)).toBe(failurePauseReason(third))
-    expect(await pauseWait(sql)).toBe(60)
-    const pushes = pausePushes(w)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 60, failures: 60 }])
+    const pushes = holdPushes(w)
     expect(pushes.length).toBe(1)
     const [[push, runId]] = pushes
     expect(push.kind).toBe(PushKind.Urgent)
+    expect(push.title).toBe(`Issuemill held personal`)
     expect(runId).toBe(third)
+    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_account_holds`
+    expect(push.body).toContain(failureHold(`personal`, until.toISOString()))
     expect(push.body).toContain(`Run ${third} on spy4x/seed#3: failed`)
     expect(push.body).toContain(`Run ${second} on spy4x/seed#2: failed`)
     expect(push.body).not.toContain(first)
-    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_pause`
-    expect(push.body).toContain(`It starts leads again by itself at ${until.toISOString()}.`)
+    expect(push.body).toContain(`It starts leads of personal again at ${until.toISOString()}.`)
+    expect(await readOwnPause(sql)).toBeNull()
   })
 })
 
-Deno.test(`the wait after failed leads never passes 4 hours, and still pushes`, async () => {
+Deno.test(`the wait after an account's failed leads never passes 4 hours, and still pushes`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await waitedOut(sql, 240)
+    await heldBefore(sql, 240)
     await endedLead(w, `spy4x/seed#1`)
     await endedLead(w, `spy4x/seed#2`)
-    expect(await pauseWait(sql)).toBe(240)
-    expect(pausePushes(w).length).toBe(1)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 240, failures: 240 }])
+    expect(holdPushes(w).length).toBe(1)
   })
 })
 
-Deno.test(`a lead that ends well after a wait puts the next wait back to 15 minutes`, async () => {
+Deno.test(`a failure hold or a limit hold in force is neither changed nor pushed by two failed leads`, async () => {
+  for (const minutes of [60, null]) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const until = await heldBefore(sql, minutes, 3_600_000)
+      await endedLead(w, `spy4x/seed#1`)
+      await endedLead(w, `spy4x/seed#2`)
+      expect(await sql`SELECT until, failures_wait_ms AS "waitMs" FROM engine_account_holds`)
+        .toEqual([{ until, waitMs: minutes && minutes * 60_000 }])
+      expect(holdPushes(w)).toEqual([])
+    })
+  }
+})
+
+Deno.test(`a limit hold that ran out is followed by a failure hold of 15 minutes`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await waitedOut(sql, 120)
+    await heldBefore(sql, null)
+    await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `spy4x/seed#2`)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
+  })
+})
+
+Deno.test(`a lead that ends well after a failure hold ran out puts the next wait back to 15 minutes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await heldBefore(sql, 120)
     await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
-    expect(await pauseWait(sql)).toBeUndefined()
-    expect(await pauseAudits(sql)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([])
     await endedLead(w, `spy4x/seed#2`)
     await endedLead(w, `spy4x/seed#3`)
-    expect(await pauseWait(sql)).toBe(15)
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
+    expect(holdPushes(w)).toEqual([])
   })
 })
 
-Deno.test(`a lead that ends well leaves a pause in force and the owner's past pause as they are`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    const reason = failurePauseReason(uuidV7())
-    const ahead = new Date(Date.now() + 3_600_000)
-    await setPause(sql, reason, null, { userId: null, requestId: null }, ahead)
-    await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
-    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([{ reason, until: ahead }])
-    const past = new Date(Date.now() - 1000)
-    await sql`UPDATE engine_pause SET reason = 'owner away', until = ${past}`
-    await endedLead(w, `spy4x/seed#2`, `success`, resultLine())
-    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([
-      { reason: `owner away`, until: past },
-    ])
-  })
+Deno.test(`a lead that ends well keeps a failure hold in force, a limit hold, and another account's hold`, async () => {
+  for (
+    const [minutes, endsIn, account] of [
+      [60, 3_600_000, `personal`],
+      [null, -1000, `personal`],
+      [60, -1000, `neatsoft`],
+    ] as const
+  ) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const until = await heldBefore(sql, minutes, endsIn, account)
+      await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
+      expect(await sql`SELECT account, until FROM engine_account_holds`).toEqual([
+        { account, until },
+      ])
+    })
+  }
 })
 
-Deno.test(`a resume puts the next wait back to 15 minutes`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    await waitedOut(sql, 120)
-    await endedLead(w, `spy4x/seed#1`)
-    const second = await endedLead(w, `spy4x/seed#2`)
-    expect(await pauseWait(sql)).toBe(240)
-    await setPause(sql, null, failurePauseReason(second), { userId: null, requestId: null })
-    await endedLead(w, `spy4x/seed#3`)
-    expect(await pauseWait(sql)).toBe(15)
-  })
-})
-
-Deno.test(`one failed lead run with no lead before it pauses nothing`, async () => {
+Deno.test(`one failed lead run with no lead before it holds nothing`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    expect(await readOwnPause(sql)).toBeNull()
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([])
+    expect(holdPushes(w)).toEqual([])
   })
 })
 
-Deno.test(`a failed lead run after a done one pauses nothing`, async () => {
+Deno.test(`a failed lead run after a done one holds nothing`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
     await endedLead(w, `spy4x/seed#2`)
-    expect(await readOwnPause(sql)).toBeNull()
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([])
+    expect(holdPushes(w)).toEqual([])
   })
 })
 
@@ -1812,10 +1857,9 @@ Deno.test(`a stopped lead between two failed ones does not break the streak`, as
     await addEvent(sql, stopped, RunEventKind.Stop, `owner`, w.deps.now())
     w.clock.at += 1000
     expect((await finished(w, stopped)).status).toBe(RunStatus.Stopped)
-    expect(await readOwnPause(sql)).toBeNull()
-    const last = await endedLead(w, `spy4x/seed#3`)
-    expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
-    expect(await pauseWait(sql)).toBe(15)
+    expect(await accountHolds(sql)).toEqual([])
+    await endedLead(w, `spy4x/seed#3`)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
   })
 })
 
@@ -1834,13 +1878,12 @@ Deno.test(`two leads refused at the usage limit end limited, and a reset already
     expect((await getRun(sql, first))!.status).toBe(RunStatus.Limited)
     const second = await endedLead(w, `spy4x/seed#2`, `exit-code`, REFUSAL)
     expect((await getRun(sql, second))!.status).toBe(RunStatus.Limited)
-    expect(await readOwnPause(sql)).toBeNull()
-    expect(pausePushes(w)).toEqual([])
+    expect(holdPushes(w)).toEqual([])
     // The reset the fixture's refusal names is before T0: that window has reset, so no hold.
     expect(await holds(sql)).toEqual([])
     // A refused lead then a failed one is no streak of two failures either.
     await endedLead(w, `spy4x/seed#3`)
-    expect(await readOwnPause(sql)).toBeNull()
+    expect(await holds(sql)).toEqual([])
   })
 })
 
@@ -1849,9 +1892,9 @@ Deno.test(`a lead refused at the usage limit between two failed ones does not br
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
     await endedLead(w, `spy4x/seed#2`, `exit-code`, REFUSAL)
-    expect(await readOwnPause(sql)).toBeNull()
-    const last = await endedLead(w, `spy4x/seed#3`)
-    expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
+    expect(await accountHolds(sql)).toEqual([])
+    await endedLead(w, `spy4x/seed#3`)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
   })
 })
 
@@ -1931,41 +1974,61 @@ Deno.test(`a later refusal with a nearer reset leaves a longer hold as it is`, a
   })
 })
 
-Deno.test(`a timed-out lead and a lead over its budget pause the engine`, async () => {
+/** A refusal that names a reset `hours` after T0. */
+const rejectedIn = (hours: number) =>
+  JSON.stringify({
+    type: `rate_limit_event`,
+    rate_limit_info: {
+      status: `rejected`,
+      resetsAt: Math.floor(T0.getTime() / 1000) + hours * 3600,
+    },
+  })
+
+Deno.test(`a refusal that ends before a failure hold keeps that hold as it is`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const until = new Date(T0.getTime() + 5 * 3_600_000)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
+      VALUES ('personal', ${until}, ${uuidV7()}, ${3_600_000})`
+    await endedLead(w, `spy4x/seed#1`, `exit-code`, rejectedIn(1))
+    expect(await sql`SELECT until, failures_wait_ms AS "waitMs" FROM engine_account_holds`)
+      .toEqual([{ until, waitMs: 3_600_000 }])
+  })
+})
+
+Deno.test(`a refusal that ends after a failure hold turns it into a limit hold`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
+      VALUES ('personal', ${new Date(T0.getTime() + 1_800_000)}, ${uuidV7()}, ${3_600_000})`
+    await endedLead(w, `spy4x/seed#1`, `exit-code`, rejectedIn(2))
+    expect(await sql`SELECT until, failures_wait_ms AS "waitMs" FROM engine_account_holds`)
+      .toEqual([{ until: new Date(T0.getTime() + 2 * 3_600_000), waitMs: null }])
+  })
+})
+
+Deno.test(`a timed-out lead and a lead over its budget hold their account`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`, `timeout`)
     const budget = resultLine({ subtype: `error_max_budget_usd`, structured_output: undefined })
     const last = await endedLead(w, `spy4x/seed#2`, `success`, budget)
     expect((await getRun(sql, last))!.status).toBe(RunStatus.Budget)
-    expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
   })
 })
 
-Deno.test(`two failed runs that are not leads pause nothing`, async () => {
+Deno.test(`two failed runs that are not leads hold nothing`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, null, `exit-code`, undefined, RunMode.Write)
     await endedLead(w, null, `exit-code`, undefined, RunMode.Write)
-    expect(await readOwnPause(sql)).toBeNull()
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([])
+    expect(holdPushes(w)).toEqual([])
   })
 })
 
-Deno.test(`an engine paused already is neither written nor pushed by two failed leads`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    await setPause(sql, `owner away`, null, { userId: null, requestId: null })
-    await endedLead(w, `spy4x/seed#1`)
-    await endedLead(w, `spy4x/seed#2`)
-    expect(await readOwnPause(sql)).toBe(`owner away`)
-    expect((await pauseAudits(sql)).length).toBe(1)
-    expect(pausePushes(w)).toEqual([])
-  })
-})
-
-// The failure pause reads the wall clock, so these ends are set from it.
-Deno.test(`an engine paused until a time ahead is neither written nor pushed by two failed leads`, async () => {
+Deno.test(`the owner's pause neither stops a failure hold nor is touched by one`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const until = new Date(Date.now() + 86_400_000)
@@ -1976,81 +2039,79 @@ Deno.test(`an engine paused until a time ahead is neither written nor pushed by 
       { reason: `owner away`, until },
     ])
     expect((await pauseAudits(sql)).length).toBe(1)
-    expect(pausePushes(w)).toEqual([])
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
   })
 })
 
-Deno.test(`the owner's pause past its end is replaced by a failure pause of 15 minutes`, async () => {
+Deno.test(`a second finish of the run that held its account sends no second push`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await sql`INSERT INTO engine_pause (reason, until, updated_at) VALUES
-      ('owner away', ${new Date(Date.now() - 3_600_000)}, ${new Date(Date.now() - 7_200_000)})`
+    await heldBefore(sql, 30)
     await endedLead(w, `spy4x/seed#1`)
     const last = await endedLead(w, `spy4x/seed#2`)
-    const reason = failurePauseReason(last)
-    expect(await readOwnPause(sql)).toBe(reason)
-    expect(await pauseWait(sql)).toBe(15)
-    const [{ until }] = await sql<{ until: Date }[]>`SELECT until FROM engine_pause`
-    expect(await pauseAudits(sql)).toEqual([{
-      actorUserId: null,
-      details: { old: null, new: reason, oldUntil: null, until: until.toISOString() },
-    }])
-    expect(pausePushes(w)).toEqual([])
-  })
-})
-
-Deno.test(`a second finish of the run that paused the engine sends no second push`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    await waitedOut(sql, 30)
-    await endedLead(w, `spy4x/seed#1`)
-    const last = await endedLead(w, `spy4x/seed#2`)
+    const before = await sql`SELECT * FROM engine_account_holds`
     await finished(w, last)
-    expect(pausePushes(w).length).toBe(1)
-    expect((await pauseAudits(sql)).length).toBe(1)
+    expect(holdPushes(w).length).toBe(1)
+    expect(await sql`SELECT * FROM engine_account_holds`).toEqual(before)
   })
 })
 
-Deno.test(`a failure pause that throws in finish leaves the run closed and records what failed`, async () => {
+Deno.test(`checks of one failed lead that race write its account's hold once and push once`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    await sql`DROP TABLE engine_pause`
+    const last = await endedLead(w, `spy4x/seed#2`)
+    // The 15-minute hold those two wrote ran out as a 30-minute one, so the next one pushes.
+    await sql`DELETE FROM engine_account_holds`
+    await heldBefore(sql, 30)
+    const run = (await getRun(sql, last))!
+    const checks = Array.from({ length: 8 }, () => holdOnTwoFailures(sql, w.deps.push, run))
+    await Promise.all(checks)
+    expect(holdPushes(w).map(([, runId]) => runId)).toEqual([last])
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 60, failures: 60 }])
+  })
+})
+
+Deno.test(`a failure hold that throws in finish leaves the run closed and records what failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    await sql`DROP TABLE engine_account_holds`
     const id = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
     w.env.set(`SERVICE_RESULT`, `exit-code`)
     const { body } = await finish(w.deps, id)
     expect(body).toMatchObject({ success: true, output: { id, status: `failed` } })
     const error = (body as { output: { pauseError: string } }).output.pauseError
-    expect(error).toMatch(/^the failure pause was not checked: /)
+    expect(error).toMatch(/^the failure hold was not checked: /)
     expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
     const events = await runEvents(sql, id)
     expect(events.filter((e) => e.kind === RunEventKind.Error).map((e) => e.detail)).toEqual([
       error,
     ])
-    expect(pausePushes(w)).toEqual([])
+    expect(holdPushes(w)).toEqual([])
   })
 })
 
-Deno.test(`a lead whose unit died after a failed lead pauses the engine`, async () => {
+Deno.test(`a lead whose unit died after a failed lead holds its account`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await waitedOut(sql, 30)
+    await heldBefore(sql, 30)
     await endedLead(w, `spy4x/seed#1`)
     const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
     w.runner.states.set(dead, { alive: false, result: `signal` })
     w.clock.at += 61_000
     await activeRuns(w.deps)
     expect((await getRun(sql, dead))!.status).toBe(RunStatus.Failed)
-    expect(await readOwnPause(sql)).toBe(failurePauseReason(dead))
-    expect(pausePushes(w).length).toBe(1)
+    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 60, failures: 60 }])
+    expect(holdPushes(w).length).toBe(1)
   })
 })
 
-Deno.test(`a failure pause that throws for a dead lead is recorded on it and the run stays closed`, async () => {
+Deno.test(`a failure hold that throws for a dead lead is recorded on it and the run stays closed`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    await sql`DROP TABLE engine_pause`
+    await sql`DROP TABLE engine_account_holds`
     const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
     w.runner.states.set(dead, { alive: false, result: `signal` })
     w.clock.at += 61_000
@@ -2058,7 +2119,7 @@ Deno.test(`a failure pause that throws for a dead lead is recorded on it and the
     expect((await getRun(sql, dead))!.status).toBe(RunStatus.Failed)
     const errors = (await runEvents(sql, dead)).filter((e) => e.kind === RunEventKind.Error)
     expect(errors.map((e) => e.detail)).toEqual([
-      expect.stringMatching(/^the failure pause was not checked: /),
+      expect.stringMatching(/^the failure hold was not checked: /),
     ])
   })
 })

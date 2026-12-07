@@ -5,7 +5,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { NO_FILTERS, weeklyPace } from "@domain/engine"
+import { failureHold, limitHold, NO_FILTERS, weeklyPace } from "@domain/engine"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
@@ -824,6 +824,30 @@ Deno.test(`Limits shows an account's weekly window from a stored reading of any 
       resetsAt: at(30).toISOString(),
       left: 62,
       pace: weeklyPace(38, at(30), now),
+    })
+  })
+})
+
+// spy4x/issuemill#937: a hold after failed leads is told from a refusal at the usage limit.
+Deno.test(`Limits tells an account held after two failed leads from one refused at its usage limit`, async () => {
+  await withSchema(async (sql, app) => {
+    const now = new Date(FIXTURE_NOW)
+    const until = new Date(now.getTime() + 15 * 60_000)
+    const personal = async () =>
+      (await readProjectList(app, now)).accounts?.find((row) => row.name === `personal`)?.hold
+    await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
+      VALUES ('personal', ${until}, ${uuidV7()}, ${15 * 60_000})`
+    const iso = until.toISOString()
+    expect(await personal()).toEqual({
+      until: iso,
+      reason: failureHold(`personal`, iso),
+      failures: true,
+    })
+    await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
+    expect(await personal()).toEqual({
+      until: iso,
+      reason: limitHold(`personal`, iso),
+      failures: false,
     })
   })
 })

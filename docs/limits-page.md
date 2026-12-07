@@ -89,7 +89,9 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   "On pace · week resets in 3 days", or,
   once the reset has passed, "Week reset 3 hours ago · no run has read it since"; no line while the
   reset is unknown or more than a week ahead. An account its agent refused at its usage limit shows
-  a warning line "Refused at its usage limit. Its projects wait until <time>." Its
+  a warning line "Refused at its usage limit. Its projects wait until <time>."; one held after two
+  failed lead runs in a row shows "Two lead runs failed in a row. Its projects wait until <time>."
+  ([engine-pause.md](engine-pause.md#a-failing-account-is-held)). Its
   projects wrap between names, and inside a name only when it is wider than the row
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
@@ -101,7 +103,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - **Who changed it last**: under the pause, the ceiling and the load limits, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in
-  address; "the engine" when nobody made it (the engine pauses itself after failed runs), and "a
+  address; "the engine" when nobody made it (an old pause the engine set itself after failed runs), and "a
   deleted account" when the account is gone. When is relative ("3 days ago"), the exact time on
   hover. A setting never changed in this instance has no line.
 - **All groups**, before the last row: a row "Runs, spend and holds of every group" with the

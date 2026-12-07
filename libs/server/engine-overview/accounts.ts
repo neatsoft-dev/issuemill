@@ -4,9 +4,10 @@ import {
   type AccountUsage,
   accountWeek,
   DEFAULT_ACCOUNT,
+  failureHold,
   limitHold,
 } from "@domain/engine"
-import { ownUsage, readLimitHolds } from "@server/engine-queue/own-settings.ts"
+import { ownUsage, readAccountHolds } from "@server/engine-queue/own-settings.ts"
 import { readAccountProviders, readProjectAccounts } from "@server/engine-settings/account.ts"
 import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
 import { accountStats, readAccountRuns } from "./account-stats.ts"
@@ -17,7 +18,7 @@ import { accountStats, readAccountRuns } from "./account-stats.ts"
  * order of `names` and its usage reading at `now`, shown as information. A reading 15 minutes old
  * or more, or dated ahead ({@link ownUsage}), is none, so the page never shows an old reading as
  * current. `personal` is always listed,
- * since a run of no project signs in as it. Each comes with the limit refusal's hold in force at
+ * since a run of no project signs in as it. Each comes with the hold in force at
  * `now`, if any, and its runs, merged PRs and spend today and in 7 days ({@link accountStats}),
  * read for every account at once in one query, and its weekly window from the stored reading of
  * any age ({@link accountWeek}), as the ranking reads it. Names only: no token is read here.
@@ -49,7 +50,7 @@ export async function readAccountUsage(
         FROM engine_usage`)
       .map((row) => [row.account, row]),
   )
-  const holds = await readLimitHolds(db)
+  const holds = await readAccountHolds(db)
   const used = names.flatMap((project) => accountOf(accounts, project) ?? [])
   const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys()])
   const seen = [...all].filter((name) => inScope(scope, groups.get(name)?.id ?? null))
@@ -64,7 +65,9 @@ export async function readAccountUsage(
       weekly_resets_at: row.weeklyResetsAt,
     }, now)
     const held = holds.get(name)
-    const until = held && held > now ? held.toISOString() : null
+    const hold = held && held.until > now
+      ? { until: held.until.toISOString(), failures: held.failures }
+      : null
     return {
       name,
       signedIn: offered.has(name),
@@ -72,7 +75,10 @@ export async function readAccountUsage(
       group: groups.get(name) ?? null,
       projects: names.filter((project) => accountOf(accounts, project) === name),
       usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
-      hold: until ? { until, reason: limitHold(name, until) } : null,
+      hold: hold && {
+        ...hold,
+        reason: (hold.failures ? failureHold : limitHold)(name, hold.until),
+      },
       stats: stats.get(name)!,
       week: row ? accountWeek(row.weekly, row.weeklyResetsAt, now) : null,
     }

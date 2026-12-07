@@ -54,7 +54,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. A project with no registration has no repository and is left out of both. |
-| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, or one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), holds only the projects on that account; the others go on. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
+| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account; the others go on. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -99,9 +99,9 @@ pass; what it did is the output's `waiting`.
 
 Then, also outside the transaction, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
-pause with a live project, else by the old engine's). The one exception is the pause the engine
-sets itself after two failed lead runs
-([engine-pause.md](engine-pause.md#the-engine-pauses-itself)): the sweep still runs then, so merge
+pause with a live project, else by the old engine's). The one exception is an old pause the engine
+set itself after two failed lead runs, before it held only the failing account
+([engine-pause.md](engine-pause.md#a-failing-account-is-held)): the sweep still runs then, so merge
 on green can merge. It
 stores the sweep's time first, so an overlapping tick reads nothing, then lists every open PR the
 owner opened in an owner repository (`gh search prs`, at most 100) and reads each one (`gh pr
@@ -535,7 +535,10 @@ the one the run's earlier events named), else one hour. It never lasts longer th
 (`libs/domain/engine/limit-hold.ts`). The hold is one row per account in
 `engine_account_holds`, replaced by the next refusal, which never shortens a hold still running.
 The item the run claimed goes back to `queued` with no attempt counted, and the run counts toward
-no failure pause. The Limits page shows the hold and its end under the account.
+no failure hold. Two failed lead runs in a row hold their account in the same table, with its
+`failures_wait_ms` set ([engine-pause.md](engine-pause.md#a-failing-account-is-held)); a refusal
+that ends later turns such a hold into its own. The Limits page shows the hold, which of the two it
+is and its end under the account.
 
 Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
 run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
@@ -603,8 +606,8 @@ failure there is one log line and the pass goes on.
 After its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
 (`merge-green.ts`). Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
 happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
-no running run holds its item, and the pass did not just decide to start a run on that item. The
-engine's own failure pause is the exception to "not paused": a merge costs no budget, so a
+no running run holds its item, and the pass did not just decide to start a run on that item. An old
+failure pause the engine set itself, before it held only the failing account, is the exception to "not paused": a merge costs no budget, so a
 gate-passed PR still drops `[WIP]` and merges then. Anything that starts work stays held: a red PR
 gets no restart and no lead run, and a conflicting PR gets no merge of main. Its line says
 `held: the engine paused itself, so it starts no work: <reason>`. A stuck PR finds no room for a
@@ -902,7 +905,7 @@ Each pass of the dispatcher, after the merges and outside the tick's transaction
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
 pause and then the start guard ([when a pass runs](#when-a-pass-runs)). While any pause holds,
-the owner's or the engine's own ([engine-pause.md](engine-pause.md#the-engine-pauses-itself)),
+the owner's or an old one of the engine ([engine-pause.md](engine-pause.md#a-failing-account-is-held)),
 or the old engine may run, or a fresh deploy marker is there, both wait, with one line
 `dispatcher: release steps wait: <why>`, and touch no row. Of the `queued` rows whose issue's
 project is live, the oldest of each repository opens, by `created_at` and then `id`, unless a

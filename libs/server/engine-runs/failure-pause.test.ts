@@ -3,7 +3,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import {
-  failurePausePush,
+  failureHoldPush,
   failurePauseReason,
   isFailurePause,
   nextFailureWait,
@@ -49,20 +49,17 @@ Deno.test(`a wait before that is a little off a step still doubles to a whole st
   expect(nextFailureWait(0)).toBe(15 * MINUTE)
 })
 
-Deno.test(`the failure pause's push is urgent and names the reason, both runs, when leads start again and how to resume`, () => {
-  const reason = failurePauseReason(LAST)
-  const push = failurePausePush(reason, [
+Deno.test(`the failure hold's push is urgent and names the account, the reason, both runs and when its leads start again`, () => {
+  const push = failureHoldPush(`chatgpt`, [
     { id: LAST, issue: `spy4x/seed#2`, status: RunStatus.Budget },
     { id: FIRST, issue: null, status: RunStatus.Timeout },
   ], new Date(`2026-12-06T10:00:00.000Z`))
   expect(push.kind).toBe(PushKind.Urgent)
-  expect(push.title).toBe(`Issuemill paused`)
+  expect(push.title).toBe(`Issuemill held chatgpt`)
   expect(push.body.split(`\n`)).toEqual([
-    reason,
+    `two lead runs of chatgpt failed in a row; it waits until 2026-12-06T10:00:00.000Z`,
     `Run ${LAST} on spy4x/seed#2: budget`,
     `Run ${FIRST} on no issue: timeout`,
-    `It starts leads again by itself at 2026-12-06T10:00:00.000Z.`,
-    `Resume now: engine.pause.set with { "value": null, "expected": "${reason}" } ` +
-    `(docs/engine-pause.md).`,
+    `It starts leads of chatgpt again at 2026-12-06T10:00:00.000Z.`,
   ])
 })

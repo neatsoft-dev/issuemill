@@ -155,7 +155,8 @@ export interface MergeCandidate extends GatePassed {
   /** Its project's rule for the checks on its head. */
   checks: CheckRule
   /**
-   * The engine's own failure pause in force (`failure-pause.ts`), or `null`. While it holds, the PR
+   * The engine's own failure pause in force (`failure-pause.ts`), or `null`; nothing writes one
+   * any more, but one written before the account hold can last up to 4 hours. While it holds, the PR
    * may still drop `[WIP]` and merge, but nothing that starts work runs: no pipeline restart, no
    * merge of its base branch and no lead run.
    */

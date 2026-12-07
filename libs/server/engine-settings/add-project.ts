@@ -16,7 +16,7 @@ import { install } from "./install.ts"
 
 /**
  * Who writes, for the audit row: the signed-in operator and the request, or `null` for both when
- * the engine writes on its own (it pauses itself after two failed lead runs).
+ * the engine writes on its own (it paused itself after two failed lead runs before it held only the failing account).
  */
 export interface ProjectActor {
   userId: number | null
