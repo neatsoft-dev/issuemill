@@ -8,7 +8,7 @@ import {
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import { type EngineAcrossProjects, projectLabel } from "@domain/engine"
 import type { ProjectPages } from "./engine-overview-cards.tsx"
-import { count, duration, percent, runStatus, TEXT, usdMicros } from "./engine-overview-text.ts"
+import { count, duration, percent, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import { projectPath } from "./progressive.tsx"
 
@@ -29,20 +29,23 @@ export function EngineAcrossCards(
 ): JSX.Element {
   const t = useAppText()
   const ended = across.outcomes.reduce((sum, outcome) => sum + outcome.runs, 0)
+  const noneThisWeek = t.t(`EngineOverview.noneThisWeek`)
+  const costColumn = t.t(`EngineOverview.costColumn`)
+  const timeColumn = t.t(`EngineOverview.timeColumn`)
   return (
     <>
       <Ranked
-        title={TEXT.spendTitle}
-        empty={TEXT.noSessions}
+        title={t.t(`EngineOverview.spendTitle`)}
+        empty={t.t(`EngineOverview.noSessions`)}
         dataE2E="engine-spend"
         bars={{
-          ariaLabel: TEXT.spendLabel,
+          ariaLabel: t.t(`EngineOverview.spendLabel`),
           format: usdMicros,
           navigate: pages?.navigate,
           columns: {
-            label: TEXT.projectColumn,
-            value: TEXT.costColumn,
-            extra: [{ label: TEXT.sessionsColumn, format: count }],
+            label: t.t(`EngineOverview.projectColumn`),
+            value: costColumn,
+            extra: [{ label: t.t(`EngineOverview.sessionsColumn`), format: count }],
           },
           data: across.spend.map((row) => ({
             label: projectLabel(row.project),
@@ -53,18 +56,18 @@ export function EngineAcrossCards(
         }}
       />
       <Ranked
-        title={TEXT.timeLostTitle}
-        empty={TEXT.noneThisWeek}
+        title={t.t(`EngineOverview.timeLostTitle`)}
+        empty={noneThisWeek}
         dataE2E="engine-time-lost"
         bars={{
-          ariaLabel: TEXT.timeLostLabel,
+          ariaLabel: t.t(`EngineOverview.timeLostLabel`),
           format: (minutes) => duration(minutes * 60),
           columns: {
-            label: TEXT.whatColumn,
-            value: TEXT.timeColumn,
+            label: t.t(`EngineOverview.whatColumn`),
+            value: timeColumn,
             extra: [
-              { label: TEXT.tokensColumn, format: count },
-              { label: TEXT.costColumn, format: usdMicros },
+              { label: t.t(`EngineOverview.tokensColumn`), format: count },
+              { label: costColumn, format: usdMicros },
             ],
           },
           data: across.timeLost.map((row) => ({
@@ -76,39 +79,43 @@ export function EngineAcrossCards(
         }}
       />
       <Ranked
-        title={TEXT.slowStepsTitle}
-        empty={TEXT.noneThisWeek}
+        title={t.t(`EngineOverview.slowStepsTitle`)}
+        empty={noneThisWeek}
         dataE2E="engine-slow-steps"
         bars={{
-          ariaLabel: TEXT.slowStepsLabel,
+          ariaLabel: t.t(`EngineOverview.slowStepsLabel`),
           format: duration,
           columns: {
-            label: TEXT.stepColumn,
-            value: TEXT.timeColumn,
+            label: t.t(`EngineOverview.stepColumn`),
+            value: timeColumn,
             extra: [{
-              label: TEXT.resultColumn,
-              format: (failed) => failed ? TEXT.stepFailed : TEXT.stepOk,
+              label: t.t(`EngineOverview.resultColumn`),
+              format: (failed) =>
+                failed ? t.t(`EngineOverview.stepFailed`) : t.t(`EngineOverview.stepOk`),
             }],
           },
           data: across.slowSteps.map((step) => ({
             label: step.tool,
-            note: TEXT.stepNote(projectLabel(step.project), step.run),
+            note: t.t(`EngineOverview.stepNote`, {
+              project: projectLabel(step.project),
+              run: step.run,
+            }),
             value: step.sec,
             values: [step.failed ? 1 : 0],
           })),
         }}
       />
       <Ranked
-        title={TEXT.outcomesTitle}
-        empty={TEXT.noOutcomes}
+        title={t.t(`EngineOverview.outcomesTitle`)}
+        empty={t.t(`EngineOverview.noOutcomes`)}
         dataE2E="engine-outcomes"
         bars={{
-          ariaLabel: TEXT.outcomesLabel,
+          ariaLabel: t.t(`EngineOverview.outcomesLabel`),
           format: count,
           columns: {
-            label: TEXT.outcomeColumn,
-            value: TEXT.runsColumn,
-            extra: [{ label: TEXT.shareColumn, format: percent }],
+            label: t.t(`EngineOverview.outcomeColumn`),
+            value: t.t(`EngineOverview.runsColumn`),
+            extra: [{ label: t.t(`EngineOverview.shareColumn`), format: percent }],
           },
           data: across.outcomes.map((outcome) => ({
             label: runStatus(outcome.status, t).text,
@@ -136,12 +143,13 @@ function Ranked(
     }
   },
 ): JSX.Element {
+  const t = useAppText()
   return (
     <WidgetCard
       title={title}
       status={bars.data.length === 0 ? `empty` : `ready`}
       size="full"
-      loadingLabel={TEXT.loading}
+      loadingLabel={t.t(`Now.loading`)}
       emptyLabel={empty}
       dataE2E={dataE2E}
     >

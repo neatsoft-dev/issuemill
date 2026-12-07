@@ -19,10 +19,10 @@ import {
 } from "@domain/engine"
 import {
   duration,
+  issueNumber,
   queueStatus,
   runName,
   runStatus,
-  TEXT,
   usd,
   usdMicros,
 } from "./engine-overview-text.ts"
@@ -81,7 +81,7 @@ export function EngineRunsTable(
   const t = useAppText()
   return (
     <DataTable<EngineRun, `id`>
-      caption={TEXT.runsTitle}
+      caption={t.t(`EngineOverview.runsTitle`)}
       captionHidden
       mode="server"
       rows={runs}
@@ -92,25 +92,31 @@ export function EngineRunsTable(
       columns={[
         {
           id: `run`,
-          header: TEXT.runColumn,
+          header: t.t(`EngineOverview.runColumn`),
           render: (run) => <RunCell run={run} now={now} links={links} pages={pages} />,
         },
         {
           // Status and cost share a column: three columns do not fit a 390 px phone.
           id: `status`,
-          header: TEXT.statusCostColumn,
+          header: t.t(`EngineOverview.statusCostColumn`),
           align: `right`,
           render: (run) => (
             <div class="flex flex-col items-end gap-1">
               <EngineStatus label={runStatus(run.status, t)} />
               {expensiveRun(run.costMicros)
-                ? <Badge text={TEXT.over(usd(RUN_ALERT_USD))} color="red" type="filled" />
+                ? (
+                  <Badge
+                    text={t.t(`EngineOverview.over`, { amount: usd(RUN_ALERT_USD) })}
+                    color="red"
+                    type="filled"
+                  />
+                )
                 : null}
               {run.status === `running` && run.costMicros === 0
                 ? (
                   <span>
                     <span aria-hidden="true">–</span>
-                    <span class="sr-only">{TEXT.noSpendYet}</span>
+                    <span class="sr-only">{t.t(`EngineOverview.noSpendYet`)}</span>
                   </span>
                 )
                 : <span class="tabular-nums">{usdMicros(run.costMicros)}</span>}
@@ -139,9 +145,13 @@ function RunCell(
   const details = [
     run.issue ? when : null,
     duration((end - Date.parse(run.startedAt)) / 1000),
-    run.reviewRounds ? TEXT.reviewRounds(run.reviewRounds) : null,
-    run.ciWaitSec ? TEXT.ciWait(duration(run.ciWaitSec)) : null,
-    run.parent ? TEXT.picksUpFrom(run.parentIssue) : null,
+    run.reviewRounds ? t.t(`EngineOverview.reviewRounds`, { count: run.reviewRounds }) : null,
+    run.ciWaitSec ? t.t(`EngineOverview.ciWait`, { time: duration(run.ciWaitSec) }) : null,
+    run.parent
+      ? run.parentIssue
+        ? t.t(`EngineOverview.picksUpFromRun`, { issue: issueNumber(run.parentIssue) })
+        : t.t(`EngineOverview.picksUpFromEarlier`)
+      : null,
   ].filter(Boolean)
   return (
     <div class="flex min-w-0 flex-col gap-1">
@@ -176,9 +186,10 @@ function RunCell(
 
 /** The open queue items: the issue, why it stopped, its PRs and what it waits on, and its status. */
 export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] }): JSX.Element {
+  const t = useAppText()
   return (
     <DataTable<EngineQueueItem, `issue`>
-      caption={TEXT.queueTable}
+      caption={t.t(`EngineOverview.queueTable`)}
       captionHidden
       mode="server"
       rows={items}
@@ -186,11 +197,11 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
       onSortChange={() => {}}
       rowKey={(item) => item.issue}
       rowDataE2E="engine-queue-item"
-      empty={<p class="text-sm text-muted">{TEXT.noneOpen}</p>}
+      empty={<p class="text-sm text-muted">{t.t(`EngineOverview.noneOpen`)}</p>}
       columns={[
         {
           id: `item`,
-          header: TEXT.issueColumn,
+          header: t.t(`EngineOverview.issueColumn`),
           render: (item) => (
             <div class="flex min-w-0 flex-col gap-1">
               <span class="line-clamp-2 wrap-anywhere">
@@ -199,7 +210,12 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
               {item.reason || item.attempts
                 ? (
                   <span class="line-clamp-3 text-xs text-muted wrap-anywhere">
-                    {[item.reason, item.attempts ? TEXT.attempts(item.attempts) : null]
+                    {[
+                      item.reason,
+                      item.attempts
+                        ? t.t(`EngineOverview.attempts`, { count: item.attempts })
+                        : null,
+                    ]
                       .filter(Boolean).join(` · `)}
                   </span>
                 )
@@ -210,7 +226,7 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
                     {item.prs.length
                       ? (
                         <InlineLinks
-                          label={TEXT.prs(item.prs.length)}
+                          label={t.t(`EngineOverview.prs`, { count: item.prs.length })}
                           links={item.prs.map((url, i) => <PrLink key={i} url={url} />)}
                         />
                       )
@@ -219,7 +235,7 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
                     {item.waitsOn.length
                       ? (
                         <InlineLinks
-                          label={TEXT.waitsOn}
+                          label={t.t(`EngineOverview.waitsOn`)}
                           links={item.waitsOn.map((issue, i) => (
                             <IssueLink
                               key={i}
@@ -237,8 +253,8 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
         },
         {
           id: `status`,
-          header: TEXT.statusColumn,
-          render: (item) => <EngineStatus label={queueStatus(item.status, item.reason)} />,
+          header: t.t(`EngineOverview.statusColumn`),
+          render: (item) => <EngineStatus label={queueStatus(item.status, item.reason, t)} />,
         },
       ]}
     />
@@ -258,6 +274,7 @@ export function EngineWaitingCard(
     pages?: ProjectPages
   },
 ): JSX.Element {
+  const t = useAppText()
   const checked = waiting.checkedAt
   const stale = checked !== null && now - Date.parse(checked) > WAITING_STALE_MS
   // An answered row stays listed, but only the unanswered ones still wait on the owner.
@@ -268,39 +285,51 @@ export function EngineWaitingCard(
   const checkedLine = checked && !stale
     ? (
       <>
-        {TEXT.checkedGitHub} <When at={checked} now={now} />.
+        {t.t(`EngineOverview.checkedGitHub`)} <When at={checked} now={now} />.
       </>
     )
     : null
   const caption = waiting.rows.length === 0 ? checkedLine ?? undefined : (
     <>
-      {project === null ? TEXT.waitingCount(open, projects) : `${TEXT.items(open)}.`}
+      {project === null
+        ? t.t(`EngineOverview.waitingCount`, {
+          items: t.t(`EngineOverview.items`, { count: open }),
+          projects: t.t(`EngineOverview.projectCount`, { count: projects }),
+        })
+        : t.t(`EngineOverview.itemsLine`, { count: open })}
       {checkedLine ? <>{` `}{checkedLine}</> : null}
     </>
   )
   return (
     <WidgetCard
-      title={TEXT.waitingTitle}
+      title={t.t(`EngineOverview.waitingTitle`)}
       caption={caption}
       status="ready"
       size="full"
-      loadingLabel={TEXT.loading}
+      loadingLabel={t.t(`Now.loading`)}
       dataE2E="engine-waiting"
     >
       <div class="flex flex-col gap-4">
         {checked === null
-          ? <Notice tone="info" title={TEXT.neverCheckedTitle}>{TEXT.neverCheckedBody}</Notice>
+          ? (
+            <Notice tone="info" title={t.t(`EngineOverview.neverCheckedTitle`)}>
+              {t.t(`EngineOverview.neverCheckedBody`)}
+            </Notice>
+          )
           : null}
         {stale
           ? (
             <Notice tone="warning">
-              {TEXT.lastChecked} <When at={checked!} now={now} />. {TEXT.staleTail}
+              {t.t(`EngineOverview.lastChecked`)} <When at={checked!} now={now} />.{` `}
+              {t.t(`EngineOverview.staleTail`)}
             </Notice>
           )
           : null}
         {waiting.failures.map((failure) => (
           <Notice key={failure.repo} tone="warning" class="wrap-anywhere">
-            {TEXT.couldNotRead(failure.repo)} <When at={failure.at} now={now} />. {TEXT.missingTail}
+            {t.t(`EngineOverview.couldNotRead`, { repo: failure.repo })}
+            {` `}
+            <When at={failure.at} now={now} />. {t.t(`EngineOverview.missingTail`)}
           </Notice>
         ))}
         {waiting.rows.length === 0
@@ -308,8 +337,8 @@ export function EngineWaitingCard(
             ? (
               <p class="text-sm text-muted">
                 {project === null
-                  ? TEXT.nothingWaiting
-                  : TEXT.nothingWaitingIn(projectLabel(project))}
+                  ? t.t(`Now.nothingNeedsYou`)
+                  : t.t(`EngineOverview.nothingWaitingIn`, { project: projectLabel(project) })}
               </p>
             )
             : null
@@ -324,6 +353,7 @@ export function EngineWaitingCard(
 function WaitingGroups(
   { rows, now, pages }: { rows: readonly WaitingRow[]; now: number; pages?: ProjectPages },
 ): JSX.Element {
+  const t = useAppText()
   // Rows come oldest first, so a group's first row is its oldest and groups keep that order.
   const groups = new Map<string, WaitingRow[]>()
   for (const row of rows) groups.set(row.project, [...groups.get(row.project) ?? [], row])
@@ -336,7 +366,9 @@ function WaitingGroups(
           <section key={project} class="flex flex-col gap-1" data-e2e="engine-waiting-group">
             <h3 class="flex flex-wrap items-baseline gap-x-2 font-medium wrap-anywhere">
               <ProjectName name={project} pages={pages} />
-              <span class="text-sm font-normal text-muted">{TEXT.items(items.length)}</span>
+              <span class="text-sm font-normal text-muted">
+                {t.t(`EngineOverview.items`, { count: items.length })}
+              </span>
             </h3>
             <WaitingList rows={items.slice(0, WAITING_PER_GROUP)} now={now} />
             {more > 0
@@ -347,10 +379,17 @@ function WaitingGroups(
                     href={projectPath(project)}
                     navigate={pages?.navigate}
                   >
-                    {TEXT.moreOnPage(more, projectLabel(project))}
+                    {t.t(`EngineOverview.moreOnPage`, {
+                      count: more,
+                      project: projectLabel(project),
+                    })}
                   </Link>
                 )
-                : <p class="text-sm text-muted">{TEXT.more(more)}</p>
+                : (
+                  <p class="text-sm text-muted">
+                    {t.t(`EngineOverview.more`, { count: more })}
+                  </p>
+                )
               : null}
           </section>
         )

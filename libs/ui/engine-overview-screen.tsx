@@ -1,4 +1,5 @@
 import type { JSX } from "preact"
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import { Kpi, KpiGrid } from "@spy4x/preact-charts/kpi"
 import { LineChart } from "@spy4x/preact-charts/line-chart"
 import { useFormat, When } from "@spy4x/preact-ui/format"
@@ -28,7 +29,7 @@ import {
   type ProjectPages,
   type RunLinks,
 } from "./engine-overview-cards.tsx"
-import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
+import { kindName, queueCounts, runNameAt, usd, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 
@@ -78,7 +79,7 @@ export function EngineOverviewScreen(
     overview,
     error,
     onRetry,
-    title = TEXT.title,
+    title,
     links,
     project = null,
     notFound = false,
@@ -86,20 +87,23 @@ export function EngineOverviewScreen(
     action,
   }: EngineOverviewScreenProps,
 ): JSX.Element {
-  const back = project === null ? undefined : { href: RINGMASTER_PATHS.now, label: TEXT.title }
+  const t = useAppText()
+  const back = project === null
+    ? undefined
+    : { href: RINGMASTER_PATHS.now, label: t.t(`Now.title`) }
   if (project !== null && notFound) {
     return (
       <Stack gap="lg">
         <PageHeader
-          title={TEXT.notFoundTitle}
+          title={t.t(`EngineOverview.notFoundTitle`)}
           back={back}
           navigate={navigate}
           titleDataE2E="engine-overview-title"
         />
         <div class="flex max-w-prose flex-col gap-4" data-e2e="engine-project-missing">
-          <p class="wrap-anywhere">{TEXT.notFoundBody(project)}</p>
+          <p class="wrap-anywhere">{t.t(`EngineOverview.notFoundBody`, { name: project })}</p>
           <Link class={`${LINK} ${TAP} self-start`} href={RINGMASTER_PATHS.now} navigate={navigate}>
-            {TEXT.allProjects}
+            {t.t(`EngineOverview.allProjects`)}
           </Link>
         </div>
       </Stack>
@@ -108,8 +112,10 @@ export function EngineOverviewScreen(
   return (
     <Stack gap="lg">
       <PageHeader
-        title={project === null ? title : projectLabel(project)}
-        subtitle={project === null ? TEXT.subtitle : TEXT.projectSubtitle(projectLabel(project))}
+        title={project === null ? title ?? t.t(`Now.title`) : projectLabel(project)}
+        subtitle={project === null
+          ? t.t(`Now.subtitle`)
+          : t.t(`EngineOverview.projectSubtitle`, { project: projectLabel(project) })}
         back={back}
         navigate={navigate}
         action={action}
@@ -119,14 +125,14 @@ export function EngineOverviewScreen(
         ? error
           ? (
             <ReadFailure
-              message={`${TEXT.error} ${error}`}
+              message={`${t.t(`Now.errorPage`)} ${error}`}
               onRetry={onRetry}
-              retryLabel={TEXT.retry}
+              retryLabel={t.t(`Now.retry`)}
               boxDataE2E="engine-overview-error"
             />
           )
           : (
-            <div role="status" aria-label={TEXT.loading} data-e2e="engine-overview-loading">
+            <div role="status" aria-label={t.t(`Now.loading`)} data-e2e="engine-overview-loading">
               <LoadingSkeleton rows={8} />
             </div>
           )
@@ -142,6 +148,7 @@ function OverviewBody(
     navigate?: Navigate
   },
 ): JSX.Element {
+  const t = useAppText()
   const now = Date.parse(overview.now)
   const { project } = overview
   const pages: ProjectPages | undefined = navigate
@@ -153,18 +160,22 @@ function OverviewBody(
         ? <ProjectLinks pages={pages} />
         : null}
       {overview.empty
-        ? <Notice tone="info" title={TEXT.noRunsTitle}>{TEXT.noRunsBody}</Notice>
+        ? (
+          <Notice tone="info" title={t.t(`EngineOverview.noRunsTitle`)}>
+            {t.t(`EngineOverview.noRunsBody`)}
+          </Notice>
+        )
         : <NeedsYou overview={overview} />}
       <EngineWaitingCard waiting={overview.waiting} now={now} project={project} pages={pages} />
       {project === null ? <TodayCard overview={overview} /> : null}
       <Kpis overview={overview} />
       <WidgetCard
-        title={TEXT.runsTitle}
-        caption={TEXT.runsCaption}
+        title={t.t(`EngineOverview.runsTitle`)}
+        caption={t.t(`EngineOverview.runsCaption`)}
         status={overview.runs.length === 0 ? `empty` : `ready`}
         size="full"
-        loadingLabel={TEXT.loading}
-        emptyLabel={TEXT.noRunsTitle}
+        loadingLabel={t.t(`Now.loading`)}
+        emptyLabel={t.t(`EngineOverview.noRunsTitle`)}
         dataE2E="engine-runs"
       >
         <EngineRunsTable
@@ -176,12 +187,12 @@ function OverviewBody(
       </WidgetCard>
       <DailyCard overview={overview} />
       <WidgetCard
-        title={TEXT.queueTitle}
-        caption={queueCounts(overview.queue.counts) || undefined}
+        title={t.t(`EngineOverview.queueTitle`)}
+        caption={queueCounts(overview.queue.counts, t) || undefined}
         status={Object.keys(overview.queue.counts).length === 0 ? `empty` : `ready`}
         size="full"
-        loadingLabel={TEXT.loading}
-        emptyLabel={TEXT.noneOpen}
+        loadingLabel={t.t(`Now.loading`)}
+        emptyLabel={t.t(`EngineOverview.noneOpen`)}
         dataE2E="engine-queue"
       >
         <EngineQueueTable items={overview.queue.open} />
@@ -195,13 +206,16 @@ function OverviewBody(
 
 /** Every project with a page, each linked to it. */
 function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
+  const t = useAppText()
   return (
     <nav
       aria-labelledby="engine-projects-label"
       class="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm"
       data-e2e="engine-projects"
     >
-      <span id="engine-projects-label" class="font-medium text-muted">{TEXT.projects}</span>
+      <span id="engine-projects-label" class="font-medium text-muted">
+        {t.t(`EngineOverview.projects`)}
+      </span>
       <ul class="flex flex-wrap gap-x-4 gap-y-2">
         {pages.pages.map((name) => (
           <li key={name} class="wrap-anywhere">
@@ -219,28 +233,29 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
  * budget.
  */
 function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
+  const t = useAppText()
   const spent = usdMicros(overview.todayMicros)
   const limitsUsd = overview.banner.limitsUsd
   return (
     <WidgetCard
-      title={TEXT.todayTitle}
+      title={t.t(`EngineOverview.todayTitle`)}
       status="ready"
       size="stat"
-      loadingLabel={TEXT.loading}
+      loadingLabel={t.t(`Now.loading`)}
       dataE2E="engine-today"
     >
       {limitsUsd <= 0 ? <p class="text-sm tabular-nums" data-e2e="engine-today-usd">{spent}</p> : (
         <>
           <Progress
             id="engine-today-spent"
-            label={TEXT.spent}
+            label={t.t(`EngineOverview.spent`)}
             value={overview.todayMicros}
             max={usdToMicros(limitsUsd)}
             showValue={false}
             tone={spendTone(heldGroups(overview.banner).length)}
           />
           <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
-            {TEXT.spentOf(spent, usd(limitsUsd))}
+            {t.t(`EngineOverview.spentOf`, { used: spent, limit: usd(limitsUsd) })}
           </p>
         </>
       )}
@@ -249,12 +264,17 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
 }
 
 function NeedsYou({ overview }: { overview: EngineOverview }): JSX.Element {
+  const t = useAppText()
   const banner = needsYou(overview.banner)
   if (!banner) {
-    return <p class="text-sm text-muted" data-e2e="engine-needs-you">{TEXT.nothingNeedsYou}</p>
+    return (
+      <p class="text-sm text-muted" data-e2e="engine-needs-you">
+        {t.t(`EngineOverview.nothingNeedsYou`)}
+      </p>
+    )
   }
   return (
-    <Notice tone={banner.tone} title={TEXT.needsYou} data-e2e="engine-needs-you">
+    <Notice tone={banner.tone} title={t.t(`EngineOverview.needsYou`)} data-e2e="engine-needs-you">
       <ul class="flex list-disc flex-col gap-1 ps-4">
         {banner.items.map((item, i) => (
           <li key={i}>
@@ -273,29 +293,34 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
     case `paused`:
       return (
         <>
-          <strong>{TEXT.pausedLead}</strong> {item.reason}. {TEXT.pausedTail}
+          <strong>{t.t(`EngineOverview.pausedLead`)}</strong> {item.reason}.{` `}
+          {t.t(`EngineOverview.pausedTail`)}
         </>
       )
     case `run`: {
       const when = `${format.dayMonth(item.run.startedAt)} ${format.time(item.run.startedAt)}`
+      const name = runNameAt(item.run, when, t)
+      const amount = usdMicros(item.run.costMicros)
       return (
         <>
-          {runNameAt(item.run, when, t)} {item.failed ? TEXT.failed : null}
-          {item.failed && item.expensive ? TEXT.and : null}
-          {item.expensive ? TEXT.cost(usdMicros(item.run.costMicros)) : null}.
+          {item.failed && item.expensive
+            ? t.t(`EngineOverview.runFailedCost`, { name, amount })
+            : item.failed
+            ? t.t(`EngineOverview.runFailed`, { name })
+            : t.t(`EngineOverview.runCost`, { name, amount })}
         </>
       )
     }
     case `stalls`:
-      return <>{TEXT.stalls(item.count)}</>
+      return <>{t.t(`EngineOverview.stalls`, { count: item.count })}</>
     case `stale-import`:
       return item.lastImport
         ? (
           <>
-            {TEXT.nothingImportedSince} <When at={item.lastImport} now={now} />.
+            {t.t(`EngineOverview.nothingImportedSince`)} <When at={item.lastImport} now={now} />.
           </>
         )
-        : <>{TEXT.noSessions}</>
+        : <>{t.t(`EngineOverview.noSessions`)}</>
   }
 }
 
@@ -303,30 +328,44 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
 export function perHundred(
   merged: number,
   costMicros: number,
+  t: Translator<string>,
   money: (micros: number) => string = usdMicros,
 ): { value: string; sub: string } {
-  return merged === 0 || costMicros === 0 ? { value: `–`, sub: TEXT.noMerged } : {
+  return merged === 0 || costMicros === 0 ? { value: `–`, sub: t.t(`EngineOverview.noMerged`) } : {
     value: ((merged / (costMicros / MICROS_PER_USD)) * 100).toFixed(1),
-    sub: TEXT.mergedFor(merged, money(costMicros)),
+    sub: t.t(`Now.mergedFor`, { count: merged, cost: money(costMicros) }),
   }
 }
 
 function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
+  const t = useAppText()
   const k = overview.kpis
-  const week = perHundred(k.merged7, k.cost7Micros)
-  const month = perHundred(k.merged30, k.cost30Micros)
+  const week = perHundred(k.merged7, k.cost7Micros, t)
+  const month = perHundred(k.merged30, k.cost30Micros, t)
   return (
-    <section aria-label={TEXT.keyFigures} data-e2e="engine-kpis">
+    <section aria-label={t.t(`EngineOverview.keyFigures`)} data-e2e="engine-kpis">
       <KpiGrid minWidth="9rem">
-        <Kpi tone="neutral" label={TEXT.merged7} value={week.value} sub={week.sub} />
-        <Kpi tone="neutral" label={TEXT.merged30} value={month.value} sub={month.sub} />
+        <Kpi tone="neutral" label={t.t(`Now.merged7`)} value={week.value} sub={week.sub} />
         <Kpi
           tone="neutral"
-          label={TEXT.runsToday}
-          value={k.runsToday}
-          sub={k.runningNow > 0 ? TEXT.runningNow(k.runningNow) : TEXT.noneRunning}
+          label={t.t(`EngineOverview.merged30`)}
+          value={month.value}
+          sub={month.sub}
         />
-        <Kpi tone="neutral" label={TEXT.failed7} value={k.failed7} sub={TEXT.failedHint} />
+        <Kpi
+          tone="neutral"
+          label={t.t(`EngineOverview.runsToday`)}
+          value={k.runsToday}
+          sub={k.runningNow > 0
+            ? t.t(`EngineOverview.runningNow`, { count: k.runningNow })
+            : t.t(`EngineOverview.noneRunning`)}
+        />
+        <Kpi
+          tone="neutral"
+          label={t.t(`EngineOverview.failed7`)}
+          value={k.failed7}
+          sub={t.t(`EngineOverview.failedHint`)}
+        />
       </KpiGrid>
     </section>
   )
@@ -335,20 +374,21 @@ function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
 function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
   // The days are the engine's calendar days, so each label is that day as it is written.
   const day = useFormat().utc()
+  const t = useAppText()
   const { days, kinds } = overview.daily
   const limits = overview.banner.limitsUsd
   return (
     <WidgetCard
-      title={TEXT.dailyTitle}
+      title={t.t(`EngineOverview.dailyTitle`)}
       status={Object.keys(kinds).length === 0 ? `empty` : `ready`}
       size="full"
-      loadingLabel={TEXT.loading}
-      emptyLabel={TEXT.noSessions}
+      loadingLabel={t.t(`Now.loading`)}
+      emptyLabel={t.t(`EngineOverview.noSessions`)}
       dataE2E="engine-daily"
     >
       <LineChart
         series={Object.entries(kinds).map(([kind, values]) => ({
-          name: Object.hasOwn(KIND_NAMES, kind) ? KIND_NAMES[kind] : kind,
+          name: kindName(kind, t),
           points: days.map((x, i) => ({ x, y: (values[i] ?? 0) / MICROS_PER_USD })),
         }))}
         xFormat={(x) => day.dayMonth(typeof x === `string` ? `${x}T12:00:00Z` : x)}
@@ -362,10 +402,12 @@ function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
         ]}
         // With no group limit the sum is 0: a "Group limits $0" line would read as a blown budget.
         referenceValue={limits > 0 ? limits : undefined}
-        referenceLabel={limits > 0 ? TEXT.limitsLine(usd(limits)) : undefined}
+        referenceLabel={limits > 0
+          ? t.t(`EngineOverview.limitsLine`, { amount: usd(limits) })
+          : undefined}
         ariaLabel={overview.project === null
-          ? TEXT.dailyLabel
-          : TEXT.dailyLabelOf(projectLabel(overview.project))}
+          ? t.t(`EngineOverview.dailyLabel`)
+          : t.t(`EngineOverview.dailyLabelOf`, { project: projectLabel(overview.project) })}
         height={220}
       />
     </WidgetCard>

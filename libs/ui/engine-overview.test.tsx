@@ -10,14 +10,16 @@ import { act } from "preact/test-utils"
 import { renderToString } from "preact-render-to-string"
 import type { EngineAcrossProjects, EngineOverview, EngineRun, WaitingRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ADMIN_ENGLISH, ENGLISH, PSEUDO } from "./i18n-testing.ts"
 import {
   EngineOverviewScreen,
   type EngineOverviewScreenProps,
   perHundred,
 } from "./engine-overview-screen.tsx"
 import { spendTone } from "./engine-parts.tsx"
-import { duration, queueCounts, TEXT, usd } from "./engine-overview-text.ts"
+import { duration, queueCounts, queueStatus, usd } from "./engine-overview-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -158,7 +160,7 @@ describe(`EngineOverviewScreen`, () => {
           overview={null}
           error={null}
           onRetry={() => {}}
-          title={TEXT.adminTitle}
+          title={ADMIN_ENGLISH.t(`AdminNav.engine`)}
           links={LINKS}
         />
       </FormatContext.Provider>,
@@ -352,6 +354,74 @@ describe(`EngineOverviewScreen`, () => {
   it(`shows a kind of session named __proto__ as its own series without failing`, () => {
     const daily = { days: [`2026-11-12`], kinds: JSON.parse(`{"__proto__":[1000000]}`) }
     expect(() => html(overview({ daily }))).not.toThrow()
+  })
+})
+
+describe(`EngineOverviewScreen in another language`, () => {
+  /** The overview's text rendered in `en-XA`, whose every catalog message is marked `⟦ ⟧`. */
+  const pseudo = (data: EngineOverview) =>
+    text(renderToString(
+      <I18nContext.Provider value={PSEUDO}>
+        <FormatContext.Provider value={formats}>
+          <EngineOverviewScreen overview={data} error={null} onRetry={() => {}} links={LINKS} />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+    ))
+  const waiting = (rows: WaitingRow[]) => ({ rows, checkedAt: ago(3), failures: [] })
+
+  it(`translates the card titles, the queue's counts and the kinds of session`, () => {
+    const markup = pseudo(overview())
+    expect(markup).toContain(PSEUDO.t(`EngineOverview.runsTitle`))
+    expect(markup).toContain(PSEUDO.t(`EngineOverview.queueTitle`))
+    expect(markup).toContain(PSEUDO.t(`QueueCount.blocked`, { count: 1 }))
+    expect(markup).toContain(PSEUDO.t(`SessionKind.headless`))
+    expect(markup).not.toContain(`Lead runs`)
+  })
+
+  it(`words one waiting item in the singular and two in the plural`, () => {
+    const one = pseudo(overview({ waiting: waiting([row()]) }))
+    expect(one).toContain(PSEUDO.t(`EngineOverview.waitingCount`, {
+      items: PSEUDO.t(`EngineOverview.items`, { count: 1 }),
+      projects: PSEUDO.t(`EngineOverview.projectCount`, { count: 1 }),
+    }))
+    const two = pseudo(overview({ waiting: waiting([row(), row({ project: `shop` })]) }))
+    expect(two).toContain(PSEUDO.t(`EngineOverview.waitingCount`, {
+      items: PSEUDO.t(`EngineOverview.items`, { count: 2 }),
+      projects: PSEUDO.t(`EngineOverview.projectCount`, { count: 2 }),
+    }))
+    expect(PSEUDO.t(`EngineOverview.items`, { count: 1 }))
+      .not.toBe(PSEUDO.t(`EngineOverview.items`, { count: 2 }).replace(`2`, `1`))
+  })
+
+  it(`translates a queue item's status and a blocked row's mark`, () => {
+    const markup = pseudo(overview({
+      waiting: waiting([row({ kind: `blocked`, ask: false })]),
+    }))
+    expect(markup).toContain(PSEUDO.t(`QueueStatus.waiting`))
+    expect(markup).toContain(PSEUDO.t(`QueueStatus.blocked`))
+  })
+})
+
+describe(`queueStatus`, () => {
+  it(`gives each known status its own words and line`, () => {
+    for (const status of [`blocked`, `waiting`, `claimed`, `queued`] as const) {
+      const label = queueStatus(status, null, PSEUDO)
+      expect(label.text).toBe(PSEUDO.t(`QueueStatus.${status}`))
+      expect(label.title).toBe(PSEUDO.t(`QueueStatus.${status}Line`))
+    }
+  })
+
+  it(`marks a claimed or queued item parked when its reason says so, never a blocked one`, () => {
+    expect(queueStatus(`queued`, `parked: slow CI`, PSEUDO)).toEqual({
+      text: PSEUDO.t(`RunStatus.parked`),
+      status: `parked`,
+      title: PSEUDO.t(`RunStatus.parkedLine`),
+    })
+    expect(queueStatus(`blocked`, `parked: slow CI`, PSEUDO).status).toBe(`blocked`)
+  })
+
+  it(`shows an unknown status as its own word`, () => {
+    expect(queueStatus(`odd`, null, PSEUDO)).toEqual({ text: `odd`, status: `queued` })
   })
 })
 
@@ -583,7 +653,16 @@ describe(`dashboard formats`, () => {
   })
 
   it(`puts known queue statuses first, then the rest`, () => {
-    expect(queueCounts({ odd: 2, done: 1, blocked: 3 })).toBe(`3 blocked · 1 done · 2 odd`)
+    expect(queueCounts({ odd: 2, done: 1, blocked: 3 }, ENGLISH)).toBe(`3 blocked · 1 done · 2 odd`)
+  })
+
+  it(`writes each queue count in the interface language, with its count formatted`, () => {
+    expect(queueCounts({ odd: 2, done: 1200 }, PSEUDO)).toBe(
+      `${PSEUDO.t(`QueueCount.done`, { count: 1200 })} · ${
+        PSEUDO.t(`QueueCount.other`, { count: 2, status: `odd` })
+      }`,
+    )
+    expect(PSEUDO.t(`QueueCount.done`, { count: 1200 })).toContain(`1,200`)
   })
 
   it(`colours the spend bar danger only while a group is held, whatever the share`, () => {
@@ -591,7 +670,9 @@ describe(`dashboard formats`, () => {
   })
 
   it(`gives merged per $100 to one decimal`, () => {
-    expect(perHundred(3, 60_000_000)).toEqual({ value: `5.0`, sub: `3 issues for $60` })
+    expect(perHundred(3, 60_000_000, ENGLISH)).toEqual({ value: `5.0`, sub: `3 issues for $60` })
+    expect(perHundred(1, 50_000_000, ENGLISH).sub).toBe(`1 issue for $50`)
+    expect(perHundred(0, 0, ENGLISH)).toEqual({ value: `–`, sub: `No merged issues yet` })
   })
 })
 

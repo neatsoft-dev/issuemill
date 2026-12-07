@@ -1,6 +1,6 @@
 /**
- * The "Add project" page's words. English only, as the rest of Issuemill's screens
- * (`engine-overview-text.ts`): the page joins the catalogs when Issuemill is translated.
+ * The "Add project" page's words. English only, as other Issuemill screens still are
+ * (`project-text.ts`): the page joins the catalogs when it is translated.
  *
  * @module
  */

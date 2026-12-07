@@ -5,6 +5,7 @@
  *
  * @module
  */
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { GraphEdge, GraphNode } from "@spy4x/preact-charts/dependency-graph"
 import { type EngineQueueItem, issueNumber, issueUrl, projectOf } from "@domain/engine"
 import { queueStatus } from "./engine-overview-text.ts"
@@ -44,6 +45,7 @@ export interface QueueRelations {
 export function queueRelations(
   items: readonly EngineQueueItem[],
   project: string,
+  t: Translator<string>,
 ): QueueRelations | null {
   const ordered = queueOrder(items)
   const key = (issue: string) => issue.toLowerCase()
@@ -105,7 +107,7 @@ export function queueRelations(
   const nodes = [
     ...ordered.filter((item) => onEdge.has(key(item.issue))).map((item) => ({
       ...node(key(item.issue), item.issue, item.title),
-      badge: queueStatus(item.status, item.reason).text,
+      badge: queueStatus(item.status, item.reason, t).text,
       tone: item.status === `blocked`
         ? `warning`
         : item.status === `claimed`

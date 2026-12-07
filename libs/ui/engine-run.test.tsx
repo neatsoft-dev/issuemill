@@ -492,8 +492,8 @@ describe(`run page text`, () => {
         { text: `Running`, status: `running` },
       ])
     expect(runStatus(`crashed`, EN)).toEqual({ text: `crashed`, status: `stopped` })
-    expect(queueStatus(`blocked`, null).status).toBe(`blocked`)
-    expect(queueStatus(`queued`, `parked: slow CI`).status).toBe(`parked`)
+    expect(queueStatus(`blocked`, null, EN).status).toBe(`blocked`)
+    expect(queueStatus(`queued`, `parked: slow CI`, EN).status).toBe(`parked`)
     const markup = html({ run: page({ status: `budget`, endedAt: NOW }) })
     expect(markup).toMatch(/<span aria-hidden="true" class="[^"]*text-danger[^"]*"><svg/)
     expect(text(markup)).toContain(`Out of budget`)

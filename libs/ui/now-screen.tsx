@@ -646,7 +646,7 @@ function Today(
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
   const merged = merged7 > 0 && cost7Micros > 0
     ? {
-      value: perHundred(merged7, cost7Micros).value,
+      value: perHundred(merged7, cost7Micros, t).value,
       sub: t.t(`Now.mergedFor`, { count: merged7, cost: centsMicros(cost7Micros) }),
     }
     : null

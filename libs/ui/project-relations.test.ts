@@ -2,7 +2,11 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineQueueItem, QueueBlocker } from "@domain/engine"
-import { queueRelations } from "./project-relations.ts"
+import { ENGLISH } from "./i18n-testing.ts"
+import { queueRelations as relations } from "./project-relations.ts"
+
+const queueRelations = (items: EngineQueueItem[], project: string) =>
+  relations(items, project, ENGLISH)
 
 const item = (
   n: number,

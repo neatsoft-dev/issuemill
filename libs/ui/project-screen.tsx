@@ -344,7 +344,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   const unanswered = overview.waiting.rows.length -
     overview.waiting.rows.filter((row) => row.answer !== null).length
   const queue = queueOrder(overview.queue.open)
-  const relations = queueRelations(queue, project)
+  const relations = queueRelations(queue, project, t)
   const recent = overview.runs.slice(0, RECENT_RUNS_SHOWN)
   // The project's page has no answer panel: a "Needs you" row opens its run or its GitHub item.
   const needsTargets = waiting.map((row): CursorRow => {
@@ -852,7 +852,8 @@ function Relations(
  * issues it waits on are links of their own above it.
  */
 function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps }): JSX.Element {
-  const label = queueStatus(item.status, item.reason)
+  const t = useAppText()
+  const label = queueStatus(item.status, item.reason, t)
   const reason = item.status === `blocked` && item.reason ? item.reason : null
   return (
     <CursorRowBox cursor={cursor} e2e="project-queue-row">

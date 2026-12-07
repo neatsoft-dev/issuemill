@@ -34,7 +34,8 @@ import {
   projectLabel,
   type TimeLost,
 } from "@domain/engine"
-import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
+import { duration, KIND_ORDER, kindName, usd, usdMicros } from "./engine-overview-text.ts"
+import { useAppText } from "./i18n.ts"
 import {
   LINK,
   OfflineCopy,
@@ -85,9 +86,6 @@ const TAP = `min-h-11 sm:min-h-9`
 
 /** One hue for every bar: each list ranks one measure, so a colour per rank would say nothing. */
 const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
-
-/** The kinds of session in the order the legend and the table list them. */
-const KIND_ORDER = Object.keys(KIND_NAMES)
 
 export interface SpendScreenProps {
   /** The last read, or `null` while none has arrived. Kept while offline. */
@@ -307,6 +305,7 @@ function awaitingImport(spend: EngineSpend): boolean {
  * nothing was spent, or that its spend waits for the import ({@link awaitingImport}).
  */
 function MonthSections({ spend, month }: { spend: EngineSpend; month: string }): JSX.Element {
+  const t = useAppText()
   const format = useFormat()
   const { daily, byProject, slowSteps, timeLost } = spend
   const kinds = KIND_ORDER.filter((kind) => Object.hasOwn(daily.kinds, kind))
@@ -330,9 +329,12 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
               ariaLabel={SPEND_TEXT.byProjectLabel(month)}
               format={usdMicros}
               columns={{
-                label: TEXT.projectColumn,
-                value: TEXT.costColumn,
-                extra: [{ label: TEXT.sessionsColumn, format: (n) => format.number(n) }],
+                label: t.t(`EngineOverview.projectColumn`),
+                value: t.t(`EngineOverview.costColumn`),
+                extra: [{
+                  label: t.t(`EngineOverview.sessionsColumn`),
+                  format: (n) => format.number(n),
+                }],
               }}
               data={byProject.map((row) => ({
                 label: projectLabel(row.project),
@@ -356,16 +358,20 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
               ariaLabel={SPEND_TEXT.slowStepsLabel(month)}
               format={duration}
               columns={{
-                label: TEXT.stepColumn,
-                value: TEXT.timeColumn,
+                label: t.t(`EngineOverview.stepColumn`),
+                value: t.t(`EngineOverview.timeColumn`),
                 extra: [{
-                  label: TEXT.resultColumn,
-                  format: (failed) => failed ? TEXT.stepFailed : TEXT.stepOk,
+                  label: t.t(`EngineOverview.resultColumn`),
+                  format: (failed) =>
+                    failed ? t.t(`EngineOverview.stepFailed`) : t.t(`EngineOverview.stepOk`),
                 }],
               }}
               data={slowSteps.map((step) => ({
                 label: step.tool,
-                note: TEXT.stepNote(projectLabel(step.project), step.run),
+                note: t.t(`EngineOverview.stepNote`, {
+                  project: projectLabel(step.project),
+                  run: step.run,
+                }),
                 value: step.sec,
                 values: [step.failed ? 1 : 0],
               }))}
@@ -389,7 +395,8 @@ function Daily(
   const day = useFormat().utc()
   const { days } = spend.daily
   const dayText = (x: string) => day.dayMonth(`${x}T12:00:00Z`)
-  const name = (kind: string) => Object.hasOwn(KIND_NAMES, kind) ? KIND_NAMES[kind] : kind
+  const t = useAppText()
+  const name = (kind: string) => kindName(kind, t)
   const limits = spend.limitsUsd
   return (
     <Section title={SPEND_TEXT.dailyTitle} headingLevel={2} data-e2e="spend-daily">
@@ -414,7 +421,9 @@ function Daily(
         ]}
         // With no group limit the sum is 0: a "Group limits $0" line would read as a blown budget.
         referenceValue={limits > 0 ? limits : undefined}
-        referenceLabel={limits > 0 ? TEXT.limitsLine(usd(limits)) : undefined}
+        referenceLabel={limits > 0
+          ? t.t(`EngineOverview.limitsLine`, { amount: usd(limits) })
+          : undefined}
         ariaLabel={SPEND_TEXT.dailyLabel(month)}
         dataTable={false}
         height={220}
@@ -453,13 +462,14 @@ function Daily(
 
 /** Time lost, as a table in a closed `<details>`: what, how long, and its tokens and cost. */
 function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }): JSX.Element {
+  const t = useAppText()
   const format = useFormat()
   const tokens = (n: number | null) => n === null ? `–` : format.number(n)
   const cost = (n: number | null) => n === null ? `–` : usdMicros(n)
   const meta = (row: TimeLost) =>
     [
-      row.tokens === null ? null : `${TEXT.tokensColumn} ${tokens(row.tokens)}`,
-      row.micros === null ? null : `${TEXT.costColumn} ${cost(row.micros)}`,
+      row.tokens === null ? null : `${t.t(`EngineOverview.tokensColumn`)} ${tokens(row.tokens)}`,
+      row.micros === null ? null : `${t.t(`EngineOverview.costColumn`)} ${cost(row.micros)}`,
     ].filter(Boolean).join(` · `)
   return (
     <details class="group/lost" data-e2e="spend-time-lost">
@@ -475,10 +485,14 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
         caption={SPEND_TEXT.timeLostCaption(month)}
         captionClass="sr-only"
         headerSlot={[
-          <th key="what" scope="col" class="text-start">{TEXT.whatColumn}</th>,
-          <th key="time" scope="col" class="text-end">{TEXT.timeColumn}</th>,
-          <th key="tokens" scope="col" class="text-end max-sm:hidden">{TEXT.tokensColumn}</th>,
-          <th key="cost" scope="col" class="text-end max-sm:hidden">{TEXT.costColumn}</th>,
+          <th key="what" scope="col" class="text-start">{t.t(`EngineOverview.whatColumn`)}</th>,
+          <th key="time" scope="col" class="text-end">{t.t(`EngineOverview.timeColumn`)}</th>,
+          <th key="tokens" scope="col" class="text-end max-sm:hidden">
+            {t.t(`EngineOverview.tokensColumn`)}
+          </th>,
+          <th key="cost" scope="col" class="text-end max-sm:hidden">
+            {t.t(`EngineOverview.costColumn`)}
+          </th>,
         ]}
         bodyKeys={spend.timeLost.map((row) => row.label)}
         bodySlots={spend.timeLost.map((row) => [

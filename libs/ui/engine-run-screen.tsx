@@ -47,14 +47,7 @@ import {
   PrLink,
   ReadFailure,
 } from "./engine-parts.tsx"
-import {
-  duration,
-  runNameAt,
-  runStatus,
-  TEXT,
-  usdMicros,
-  waitingBadge,
-} from "./engine-overview-text.ts"
+import { duration, runNameAt, runStatus, usdMicros, waitingBadge } from "./engine-overview-text.ts"
 import {
   endedLine,
   eventTitle,
@@ -239,10 +232,10 @@ function useWhen(): (at: string) => string {
 
 /** A run's page, with its loading, error and not-found states. Read-only. */
 export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
-  const { run, failure, missing, onRetry, overviewTitle = TEXT.title, overviewHref, navigate } =
-    props
-  const when = useWhen()
   const t = useAppText()
+  const { run, failure, missing, onRetry, overviewHref, navigate } = props
+  const overviewTitle = props.overviewTitle ?? t.t(`Now.title`)
+  const when = useWhen()
   const root = useRef<HTMLDivElement>(null)
   const retried = useRef(false)
   // Once a retry brings the run, focus goes to its title: the Try again button is gone.

@@ -142,7 +142,7 @@ export function EngineStatus({ label }: { label: StatusLabel }): JSX.Element {
  */
 export function WaitingKind({ kind }: { kind: string }): JSX.Element {
   const t = useAppText()
-  if (kind === `blocked`) return <EngineStatus label={queueStatus(`blocked`, null)} />
+  if (kind === `blocked`) return <EngineStatus label={queueStatus(`blocked`, null, t)} />
   const badge = waitingBadge(kind, t)
   return <Badge text={badge.text} color={badge.color} type="outline" />
 }

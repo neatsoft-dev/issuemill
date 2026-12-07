@@ -1,9 +1,10 @@
 /**
- * The dashboard's words and number formats, kept as the old engine's dashboard wrote them, so the
- * two read the same during the handover. A run's status words, their lines and the run mode names
- * come from the `i18n/app` catalog (`RunStatus.*`, `RunName.*`), and {@link duration} takes the
- * interface language from the translated chat and run pages; the rest is English until the
- * dashboard joins the catalogs.
+ * The dashboard's number formats, kept as the old engine's dashboard wrote them, so the two read
+ * the same during the handover, and the labels it builds from the `i18n/app` catalog: a run's and
+ * a queue item's status (`RunStatus.*`, `QueueStatus.*`), the queue's counts (`QueueCount.*`), the
+ * kinds of session (`SessionKind.*`) and the run names (`RunName.*`). The screens read the
+ * dashboard's own words from the catalog too (`EngineOverview.*`). Money, counts and percents stay
+ * in `en-US`; {@link duration} takes the interface language.
  *
  * @module
  */
@@ -82,10 +83,6 @@ const countFormat = new Intl.NumberFormat(`en-US`)
 /** A count with thousands separators: "12,400". */
 export const count = (value: number): string => countFormat.format(value)
 
-/** "1 item", "3 items". */
-export const plural = (n: number, one: string, many = `${one}s`): string =>
-  `${n} ${n === 1 ? one : many}`
-
 // A run's names live in the domain, because the server's search matches them in the reader's
 // language (spy4x/ringmaster#600).
 export { issueNumber, modeName, runName }
@@ -144,41 +141,53 @@ export function runStatus(status: string, t: Translator<string>): StatusLabel {
 /** The order of the queue's counts; any other status follows. */
 export const QUEUE_COUNT_ORDER = [`blocked`, `waiting`, `queued`, `claimed`, `done`, `dropped`]
 
-/** "2 blocked · 5 queued · 30 done". */
-export function queueCounts(counts: Record<string, number>): string {
+/** The `i18n/app` key of each known status's count, such as "2 blocked". */
+const QUEUE_COUNTS: Record<string, string> = {
+  blocked: `QueueCount.blocked`,
+  waiting: `QueueCount.waiting`,
+  queued: `QueueCount.queued`,
+  claimed: `QueueCount.claimed`,
+  done: `QueueCount.done`,
+  dropped: `QueueCount.dropped`,
+}
+
+/** "2 blocked · 5 queued · 30 done"; an unknown status keeps its own word. */
+export function queueCounts(counts: Record<string, number>, t: Translator<string>): string {
   const known = QUEUE_COUNT_ORDER.filter((status) => counts[status])
   const other = Object.keys(counts).filter((status) => !QUEUE_COUNT_ORDER.includes(status))
-  return [...known, ...other].map((status) => `${counts[status]} ${status}`).join(` · `)
+  return [...known, ...other].map((status) =>
+    Object.hasOwn(QUEUE_COUNTS, status)
+      ? t.t(QUEUE_COUNTS[status], { count: counts[status] })
+      : t.t(`QueueCount.other`, { count: counts[status], status })
+  ).join(` · `)
 }
 
-/** A queue item's mark, with its one-line meaning as the project page shows it under the mark. */
-const QUEUE_STATUS: Record<string, StatusLabel> = {
-  blocked: {
-    text: `Blocked`,
-    status: `blocked`,
-    title: `Failed twice. Needs you to look before it runs again.`,
-  },
-  waiting: {
-    text: `Waiting`,
-    status: `waiting`,
-    title: `Waits on other work. Back in the queue once that closes or the issue changes.`,
-  },
-  claimed: { text: `Claimed`, status: `claimed`, title: `A run has taken it.` },
-  queued: { text: `Queued`, status: `queued`, title: `Waits for a free lead slot.` },
+/**
+ * Each known queue status's mark, with the `i18n/app` keys of its words and of its one-line
+ * meaning, which the project page shows under the mark.
+ */
+const QUEUE_STATUS: Record<string, { status: StatusMarkStatus; text: string; title: string }> = {
+  blocked: { status: `blocked`, text: `QueueStatus.blocked`, title: `QueueStatus.blockedLine` },
+  waiting: { status: `waiting`, text: `QueueStatus.waiting`, title: `QueueStatus.waitingLine` },
+  claimed: { status: `claimed`, text: `QueueStatus.claimed`, title: `QueueStatus.claimedLine` },
+  queued: { status: `queued`, text: `QueueStatus.queued`, title: `QueueStatus.queuedLine` },
 }
 
-const PARKED: StatusLabel = {
-  text: `Parked`,
-  status: `parked`,
-  title: `Stopped early on purpose. The next run picks up from its handoff.`,
-}
-
-/** A queue item's mark: "Parked" for a claimed or queued item whose reason says it was parked. */
-export function queueStatus(status: string, reason: string | null): StatusLabel {
-  if (/^parked/i.test(reason ?? ``) && status !== `blocked` && status !== `waiting`) return PARKED
-  return Object.hasOwn(QUEUE_STATUS, status)
-    ? QUEUE_STATUS[status]
-    : { text: status, status: `queued` }
+/**
+ * A queue item's mark: "Parked" for a claimed or queued item whose reason says it was parked, with
+ * the parked run's words and line; an unknown status shows its own word.
+ */
+export function queueStatus(
+  status: string,
+  reason: string | null,
+  t: Translator<string>,
+): StatusLabel {
+  if (/^parked/i.test(reason ?? ``) && status !== `blocked` && status !== `waiting`) {
+    return { text: t.t(`RunStatus.parked`), status: `parked`, title: t.t(`RunStatus.parkedLine`) }
+  }
+  if (!Object.hasOwn(QUEUE_STATUS, status)) return { text: status, status: `queued` }
+  const known = QUEUE_STATUS[status]
+  return { text: t.t(known.text), status: known.status, title: t.t(known.title) }
 }
 
 /** Each known kind's badge, with the `i18n/app` key of its word. */
@@ -202,113 +211,17 @@ export function waitingBadge(kind: string, t: Translator<string>): KindLabel {
   return { text: t.t(known.text), color: known.color }
 }
 
-/** The names of the kinds of session in the spend chart. */
-export const KIND_NAMES: Record<string, string> = {
-  interactive: `Interactive`,
-  headless: `Headless`,
-  subagent: `Subagents`,
+/** The `i18n/app` key of each known kind of session's name, in the spend charts' order. */
+const KIND_NAMES: Record<string, string> = {
+  interactive: `SessionKind.interactive`,
+  headless: `SessionKind.headless`,
+  subagent: `SessionKind.subagent`,
 }
 
-/** Every fixed string of Now and of a project's page. */
-export const TEXT = {
-  title: `Now`,
-  adminTitle: `Engine`,
-  subtitle: `What runs now and what needs you`,
-  loading: `Loading Now`,
-  retry: `Try again`,
-  error: `Couldn't load Now. Check your connection, then try again.`,
-  noRunsTitle: `No runs yet.`,
-  noRunsBody: `The database is ready. The lead starts a run on the next tick, every 30 minutes.`,
-  nothingNeedsYou: `No alarms.`,
-  needsYou: `Alarms`,
-  pausedLead: `The lead is paused:`,
-  pausedTail: `No new lead starts until the pause is lifted.`,
-  failed: `failed`,
-  and: ` and `,
-  cost: (amount: string) => `cost ${amount}`,
-  stalls: (count: number) =>
-    `${plural(count, `session`)} stalled for 10 minutes or more in the last 24 hours.`,
-  nothingImportedSince: `Nothing imported since`,
-  noSessions: `No sessions imported yet.`,
-  todayTitle: `Today's spend`,
-  spent: `Spent`,
-  spentOf: (used: string, limit: string) => `${used} of ${limit}`,
-  keyFigures: `Key figures`,
-  merged7: `Merged per $100, 7 days`,
-  merged30: `Merged per $100, 30 days`,
-  noMerged: `No merged issues yet`,
-  mergedFor: (merged: number, cost: string) => `${plural(merged, `issue`)} for ${cost}`,
-  runsToday: `Runs today`,
-  runningNow: (count: number) => `${count} running now`,
-  noneRunning: `None running`,
-  failed7: `Failed runs, 7 days`,
-  failedHint: `2 in a row pause the lead`,
-  runsTitle: `Lead runs`,
-  runsCaption: `Last 20, newest first`,
-  runColumn: `Run`,
-  statusCostColumn: `Status, cost`,
-  over: (amount: string) => `Over ${amount}`,
-  noSpendYet: `No spend yet`,
-  reviewRounds: (count: number) => plural(count, `review round`),
-  ciWait: (time: string) => `CI wait ${time}`,
-  picksUpFrom: (parentIssue: string | null) =>
-    `picks up from ${parentIssue ? `the run on ${issueNumber(parentIssue)}` : `an earlier run`}`,
-  dailyTitle: `Spend per day, 30 days`,
-  dailyLabel: `Spend per day for the last 30 days, by kind of session`,
-  limitsLine: (amount: string) => `Group limits ${amount}`,
-  queueTitle: `Queue`,
-  queueTable: `Open queue items`,
-  issueColumn: `Issue`,
-  statusColumn: `Status`,
-  noneOpen: `None open.`,
-  attempts: (count: number) => `${count} of 2 failed`,
-  prs: (count: number) => count > 1 ? `PRs` : `PR`,
-  waitsOn: `Waits on`,
-  waitingTitle: `Needs you`,
-  waitingCount: (items: number, projects: number) =>
-    `${plural(items, `item`)} in ${plural(projects, `project`)}.`,
-  checkedGitHub: `Checked GitHub`,
-  neverCheckedTitle: `Can't show what needs you`,
-  neverCheckedBody: `The lead hasn't checked GitHub yet. This list fills in after its next tick.`,
-  lastChecked: `Last checked`,
-  staleTail: `The tick may have stopped, so this list may be out of date.`,
-  couldNotRead: (repo: string) => `Couldn't read GitHub for ${repo}`,
-  missingTail: `Its items may be missing.`,
-  nothingWaiting: `Nothing needs you.`,
-  items: (count: number) => plural(count, `item`),
-  more: (count: number) => `${count} more`,
-  moreOnPage: (count: number, project: string) => `${count} more on ${project}'s page`,
-  nothingWaitingIn: (project: string) => `Nothing in ${project} needs you.`,
-  projectSubtitle: (project: string) => `Runs, queue and spend for ${project}`,
-  dailyLabelOf: (project: string) =>
-    `Spend per day for the last 30 days, by kind of session, ${project} only`,
-  projects: `Projects`,
-  notFoundTitle: `Project not found`,
-  notFoundBody: (name: string) => `No project is called "${name}".`,
-  allProjects: `Go to all projects`,
-  goToNow: `Go to Now`,
-  spendTitle: `Spend by project, 7 days`,
-  spendLabel: `Spend by project, last 7 days`,
-  projectColumn: `Project`,
-  costColumn: `Cost`,
-  sessionsColumn: `Sessions`,
-  noneThisWeek: `None in the last 7 days.`,
-  timeLostTitle: `Time lost, 7 days`,
-  timeLostLabel: `Time lost in the last 7 days`,
-  whatColumn: `What`,
-  timeColumn: `Time`,
-  tokensColumn: `Tokens`,
-  slowStepsTitle: `Slowest steps, 7 days`,
-  slowStepsLabel: `Slowest steps in the last 7 days`,
-  stepColumn: `Step`,
-  resultColumn: `Result`,
-  stepFailed: `Failed`,
-  stepOk: `OK`,
-  stepNote: (project: string, run: string) => `${project} · ${run}`,
-  outcomesTitle: `Run outcomes, 7 days`,
-  outcomesLabel: `How the runs of the last 7 days ended`,
-  outcomeColumn: `Outcome`,
-  runsColumn: `Runs`,
-  shareColumn: `Share`,
-  noOutcomes: `No run ended in the last 7 days.`,
-} as const
+/** The known kinds of session, in the order the spend charts list them. */
+export const KIND_ORDER: readonly string[] = Object.keys(KIND_NAMES)
+
+/** A kind of session's name in the spend charts; an unknown kind shows as it is. */
+export function kindName(kind: string, t: Translator<string>): string {
+  return Object.hasOwn(KIND_NAMES, kind) ? t.t(KIND_NAMES[kind]) : kind
+}

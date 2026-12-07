@@ -1,13 +1,15 @@
 /**
- * A project's page's words (spy4x/ringmaster-prototype#287), in the spec's copy. English only, as the rest of
- * Issuemill's screens (`engine-overview-text.ts`): the page joins the catalogs when Issuemill is
+ * A project's page's words (spy4x/ringmaster-prototype#287), in the spec's copy. English only, as
+ * other Issuemill screens still are (`limits-text.ts`): the page joins the catalogs when it is
  * translated.
  *
  * @module
  */
 import type { EngineQueueItem } from "@domain/engine"
-import { plural } from "./engine-overview-text.ts"
 import { LEAD_LIMIT_RAISED } from "./lead-limit-text.ts"
+
+/** "1 issue", "3 issues": English only, until this page joins the catalogs. */
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
 /** The highest lead limit the stepper offers, the API's `MAX_PROJECT_LEADS`. */
 export const LEAD_LIMIT_MAX = 10

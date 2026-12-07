@@ -2,8 +2,8 @@ import type { JSX } from "preact"
 import { useEffect } from "preact/hooks"
 import { IconGrid } from "@spy4x/preact-icons"
 import { EngineOverviewScreen } from "@ui/engine-overview-screen.tsx"
-import { TEXT } from "@ui/engine-overview-text.ts"
 import { EngineRunScreen } from "@ui/engine-run-screen.tsx"
+import { useAdminText } from "@ui/i18n.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import {
   createEngineRunState,
@@ -38,6 +38,7 @@ function engineStates(context: AdminContext) {
 
 /** The same read-only overview as the SPA's dashboard, read when the page opens. */
 function EngineView({ context }: { context: AdminContext }): JSX.Element {
+  const t = useAdminText()
   const state = engineStates(context).overview
   useEffect(() => void state.refresh(), [state])
   const read = state.read.value
@@ -46,7 +47,7 @@ function EngineView({ context }: { context: AdminContext }): JSX.Element {
       overview={read.overview}
       error={read.error}
       onRetry={() => void state.refresh()}
-      title={TEXT.adminTitle}
+      title={t.t(`AdminNav.engine`)}
       links={{ runHref: engineRunHref, navigate: context.navigate }}
     />
   )
@@ -56,6 +57,7 @@ function EngineView({ context }: { context: AdminContext }): JSX.Element {
 function EngineRunView(
   { context, params }: { context: AdminContext; params: Record<string, string> },
 ): JSX.Element {
+  const t = useAdminText()
   const state = engineStates(context).run
   const id = params.id ?? ``
   useEffect(() => void state.load(id), [state, id])
@@ -68,7 +70,7 @@ function EngineRunView(
       failure={current && read.error !== null ? `unreachable` : null}
       missing={current && read.missing ? id : null}
       onRetry={() => void state.load(id)}
-      overviewTitle={TEXT.adminTitle}
+      overviewTitle={t.t(`AdminNav.engine`)}
       overviewHref={ENGINE_PATH}
       runHref={engineRunHref}
       navigate={context.navigate}
