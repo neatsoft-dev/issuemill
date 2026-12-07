@@ -277,7 +277,9 @@ Every run, the unit and `claude` alike, gets:
 - **Container removal at the end.** `finish`, however the run ended, removes every container
   labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f`). A
   docker that is missing or fails records one error event, `removing containers failed: …`, and
-  `finish` goes on.
+  `finish` goes on. A container without the label outlives the run: one started by any other
+  docker command, by a command whose global options the shim cannot parse, by a Compose project
+  the shim left alone, or by a tool that calls the Docker API without the shim.
 
 `deno task engine:agent-run` is what a lead's brief calls `agent-run`. A lead works in another
 repository's checkout, so the brief spells out the whole command, with the live checkout's paths.
