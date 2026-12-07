@@ -30,6 +30,7 @@ import {
 } from "./limits-screen.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
 import { LIMITS_TEXT } from "./limits-text.ts"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name: `shop`,
@@ -682,6 +683,20 @@ describe(`The accounts`, () => {
       await mount({ accounts: [{ ...account, week: { resetsAt: at(-3), left: 62, pace: 0 } }] })
       expect(pace()?.getAttribute(`data-state`)).toBe(`reset`)
       expect(text()).toBe(`Week reset 3 hours ago · no run has read it since`)
+    })
+
+    it(`says the week reset, not behind pace, once the reset has passed on an account behind pace`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: { resetsAt: at(-3), left: 62, pace: 2 } }] })
+      expect(pace()?.getAttribute(`data-state`)).toBe(`reset`)
+      expect(text()).toBe(`Week reset 3 hours ago · no run has read it since`)
+    })
+
+    it(`counts a reset more than two days past in days`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: { resetsAt: at(-50), left: 62, pace: 0 } }] })
+      expect(pace()?.getAttribute(`data-state`)).toBe(`reset`)
+      expect(text()).toBe(`Week reset 2 days ago · no run has read it since`)
     })
 
     it(`draws no pace line while the reset is unknown, or from an older server's read`, async () => {
@@ -1371,7 +1386,7 @@ describe(`The Limits page's other states`, () => {
     expect(loading[0].getAttribute(`role`)).toBe(`status`)
     expect(loading[0].getAttribute(`aria-label`)).toBe(`Loading limits`)
     expect(loading[0].children.length).toBe(0)
-    await act(() => time.tick(299))
+    await act(() => time.tick(SKELETON_DELAY_MS - 1))
     expect(loading[0].children.length).toBe(0)
     await act(() => time.tick(1))
     expect(loading[0].children.length).toBe(1)

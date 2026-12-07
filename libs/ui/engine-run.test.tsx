@@ -599,6 +599,8 @@ describe(`EngineRunScreen in a browser`, () => {
     await act(() => time.tick(120_000))
     expect(figures()).toContain(`· 1 h ·`)
     expect(figures()).not.toContain(`2 h`)
+    // Unmounted under the fake clock that set its timers, before `using` restores the real one.
+    await act(() => render(null, root))
   })
 
   /** Draws the screen again in `root` with new props, as the app does when its store changes. */

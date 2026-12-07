@@ -25,6 +25,7 @@ import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -464,7 +465,7 @@ describe(`Runs' states`, () => {
     using time = new FakeTime()
     await mount({ runs: null })
     expect(one(`runs-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(299))
+    await act(() => time.tick(SKELETON_DELAY_MS - 1))
     expect(one(`runs-loading`)?.children.length).toBe(0)
     await act(() => time.tick(1))
     expect(one(`runs-loading`)?.children.length).toBeGreaterThan(0)

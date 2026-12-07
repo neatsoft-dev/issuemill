@@ -22,6 +22,7 @@ import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import { LEAD_LIMIT_ID, ProjectScreen, type ProjectScreenProps } from "./project-screen.tsx"
 import { PROJECT_TEXT } from "./project-text.ts"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -913,7 +914,7 @@ describe(`A project's other states`, () => {
     using time = new FakeTime()
     await mount({ overview: null })
     expect(one(`project-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(299))
+    await act(() => time.tick(SKELETON_DELAY_MS - 1))
     expect(one(`project-loading`)?.children.length).toBe(0)
     await act(() => time.tick(1))
     expect(one(`project-loading`)?.children.length).toBe(1)

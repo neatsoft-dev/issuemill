@@ -21,7 +21,7 @@ import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { age, failedBody, firstLine } from "./now-text.ts"
+import { age, failedBody, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -714,7 +714,7 @@ describe(`Now while loading, failing and offline`, () => {
     using time = new FakeTime()
     await mount({ overview: null })
     expect(one(`now-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(299))
+    await act(() => time.tick(SKELETON_DELAY_MS - 1))
     expect(one(`now-loading`)?.children.length).toBe(0)
     await act(() => time.tick(1))
     expect(one(`now-loading`)?.children.length).toBe(1)

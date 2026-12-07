@@ -18,6 +18,7 @@ import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
 import { parseBudget } from "./budget-field.tsx"
 import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T05:00:00.000Z`
 const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }
@@ -396,7 +397,7 @@ describe(`Spend's month`, () => {
     expect(text(`spend-figures`)).toContain(`$42 of $200`)
     expect(one(`spend-daily`)).toBeNull()
     expect(one(`spend-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(300))
+    await act(() => time.tick(SKELETON_DELAY_MS))
     expect(one(`spend-loading`)?.children.length).toBeGreaterThan(0)
   })
 })
@@ -406,7 +407,7 @@ describe(`Spend's states`, () => {
     using time = new FakeTime()
     await mount({ spend: null })
     expect(one(`spend-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(299))
+    await act(() => time.tick(SKELETON_DELAY_MS - 1))
     expect(one(`spend-loading`)?.children.length).toBe(0)
     await act(() => time.tick(1))
     expect(one(`spend-loading`)?.children.length).toBeGreaterThan(0)

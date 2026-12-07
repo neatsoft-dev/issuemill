@@ -21,6 +21,7 @@ import {
 } from "./all-groups-screen.tsx"
 import { ALL_GROUPS_TEXT as T } from "./all-groups-text.ts"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const CLIENT: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Client A` }
 const PERSONAL: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d02`, name: `Personal` }
@@ -312,7 +313,7 @@ describe(`AllGroupsScreen`, () => {
       const status = one(`limits-loading`)
       expect(status?.getAttribute(`role`)).toBe(`status`)
       expect(status?.getAttribute(`aria-label`)).toBe(T.loading)
-      await act(() => time.tick(300))
+      await act(() => time.tick(SKELETON_DELAY_MS))
       expect(status?.children.length).toBeGreaterThan(0)
       expect(subtitle()).toBeNull()
     })
