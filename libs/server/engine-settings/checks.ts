@@ -44,18 +44,25 @@ const same = (a: ProjectChecks, b: ProjectChecks) =>
   a.withoutCi === b.withoutCi && a.merging === b.merging &&
   a.required.length === b.required.length && a.required.every((name, i) => name === b.required[i])
 
+/** The fields of a check rule a set changes; a missing field keeps the project's value. */
+export interface CheckRuleChange {
+  required?: readonly string[]
+  withoutCi?: boolean
+  merging?: boolean
+}
+
 /**
- * Sets `project`'s check rule to `rule`, its names without repeats in their order, in one
- * transaction with its `project.checks_set` audit row (`{ project, old, new }`) and a change
- * notice. A `rule` without `merging` keeps the project's merge on green switch as it is. A project
- * with no page is `not_found`; the same rule again is `unchanged`. Neither writes anything, so a
- * set sent twice logs once. A new row stays in shadow mode. Two sets of one project take one lock.
- * `project` and the names reach SQL only as values.
+ * Sets the fields `rule` has of `project`'s check rule, its names without repeats in their order,
+ * in one transaction with its `project.checks_set` audit row (`{ project, old, new }`) and a change
+ * notice. A field `rule` leaves out keeps the value read under the project's lock, so two sets of
+ * different fields at once both stay. A project with no page is `not_found`; the same rule again
+ * is `unchanged`. Neither writes anything, so a set sent twice logs once. A new row stays in shadow
+ * mode. `project` and the names reach SQL only as values.
  */
 export async function setProjectChecks(
   sql: postgres.Sql,
   project: string,
-  rule: { required: readonly string[]; withoutCi: boolean; merging?: boolean },
+  rule: CheckRuleChange,
   actor: ProjectActor,
 ): Promise<SetProjectChecksOutcome> {
   return await sql.begin(async (tx) => {
@@ -64,8 +71,8 @@ export async function setProjectChecks(
     if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
     const previous = await readProjectChecks(db, project)
     const next: ProjectChecks = {
-      required: [...new Set(rule.required)],
-      withoutCi: rule.withoutCi,
+      required: [...new Set(rule.required ?? previous.required)],
+      withoutCi: rule.withoutCi ?? previous.withoutCi,
       merging: rule.merging ?? previous.merging,
     }
     const change = { name: project, ...next, previous }

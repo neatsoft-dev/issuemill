@@ -8,6 +8,7 @@ import {
   readInstall,
   readTimeZone,
 } from "./install.ts"
+import { ownerCasingWarning, warnOwnerCasing } from "./install.ts"
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 const BASE = { ENGINE_OWNER: `acme`, ENGINE_CODE_ROOT: `/home/u/sync/code` }
@@ -116,4 +117,46 @@ Deno.test(`only the owner's references are its own, whatever a look-alike login`
   expect(ownerRepo(`shop`)).toBe(`acme/shop`)
   expect(checkoutOf(`acme/shop`)).toBe(`/home/u/sync/code/shop`)
   expect(checkoutOf(`shop`)).toBe(`/home/u/sync/code/shop`)
+})
+
+Deno.test(`an owner that differs from GitHub's login only by case gets a warning naming both`, () => {
+  const warning = ownerCasingWarning(`Acme`, `acme`)
+  expect(warning).toContain(`ENGINE_OWNER is Acme`)
+  expect(warning).toContain(`GitHub spells it acme`)
+  expect(ownerCasingWarning(`acme`, `acme`)).toBeNull()
+  expect(ownerCasingWarning(`acme`, `acme-corp`)).toContain(`GitHub's login for acme is acme-corp`)
+})
+
+/** A fake `run` that answers `result` (or throws `Error` when it is one) and records its calls. */
+function fakeRun(result: { success: boolean; stdout: string } | Error) {
+  const calls: { argv: string[]; signal: AbortSignal }[] = []
+  const run = (argv: string[], { signal }: { signal: AbortSignal }) => {
+    calls.push({ argv, signal })
+    return result instanceof Error ? Promise.reject(result) : Promise.resolve(result)
+  }
+  return { run, calls }
+}
+
+Deno.test(`the start-up owner check asks gh for the login, with a deadline, and warns once on a wrong case`, async () => {
+  expect(TEST_INSTALL.owner).toBe(`acme`)
+  const { run, calls } = fakeRun({ success: true, stdout: `Acme\n` })
+  const logs: string[] = []
+  await warnOwnerCasing(run, (line) => logs.push(line))
+  expect(calls.map(({ argv }) => argv)).toEqual([[`gh`, `api`, `users/acme`, `--jq`, `.login`]])
+  expect(calls[0].signal).toBeInstanceOf(AbortSignal)
+  expect(logs).toEqual([expect.stringContaining(`GitHub spells it Acme`)])
+})
+
+Deno.test(`the start-up owner check logs nothing for the right case and never throws`, async () => {
+  for (
+    const result of [
+      { success: true, stdout: `acme\n` },
+      { success: false, stdout: `` },
+      new Error(`gh is missing`),
+    ]
+  ) {
+    const logs: string[] = []
+    await warnOwnerCasing(fakeRun(result).run, (line) => logs.push(line))
+    expect(logs).toEqual([])
+  }
 })

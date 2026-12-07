@@ -148,6 +148,29 @@ Deno.test(`a new project does not merge on green until its switch is on, and a r
   })
 })
 
+Deno.test(`two concurrent sets of different check fields both survive, and a field left out keeps its value`, async () => {
+  await withSchema(async (sql, app) => {
+    await bareGroup(sql, `Mine`)
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('seed', 'spy4x/seed', now(), 0)`
+    const first = await setProjectChecks(app, `seed`, { required: [`ci`], withoutCi: true }, ACTOR)
+    expect(first.outcome).toBe(`set`)
+    const outcomes = await Promise.all([
+      setProjectChecks(app, `seed`, { merging: true }, ACTOR),
+      setProjectChecks(app, `seed`, { required: [`ci`, `browser`] }, ACTOR),
+    ])
+    expect(outcomes.map(({ outcome }) => outcome)).toEqual([`set`, `set`])
+    expect(await readProjectChecks(app, `seed`)).toEqual({
+      required: [`ci`, `browser`],
+      withoutCi: true,
+      merging: true,
+    })
+    const [{ count }] = await sql<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM audit_events WHERE event_kind = 'project.checks_set'`
+    expect(count).toBe(3)
+  })
+})
+
 Deno.test(`the migration keeps merging on for every project of a running installation, and its limits`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)

@@ -197,3 +197,43 @@ export const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]
 export function isOwnRef(ref: string): boolean {
   return new RegExp(`^${escape(install().owner)}/[\\w.-]+(?:[#@]|$)`).test(ref)
 }
+
+/**
+ * Why `owner` (`ENGINE_OWNER`) is not `login`, GitHub's spelling of that user, or null when they
+ * are the same. The engine compares logins exactly, so a wrong case trusts and merges nothing.
+ */
+export function ownerCasingWarning(owner: string, login: string): string | null {
+  if (owner === login) return null
+  if (owner.toLowerCase() === login.toLowerCase()) {
+    return `ENGINE_OWNER is ${owner}, but GitHub spells it ${login}: the engine compares logins ` +
+      `exactly, so it trusts and merges nothing until ENGINE_OWNER is ${login}`
+  }
+  return `ENGINE_OWNER is ${owner}, but GitHub's login for ${owner} is ${login}`
+}
+
+/** How long the start-up owner check waits for `gh`. */
+const OWNER_CHECK_TIMEOUT_MS = 15_000
+
+/**
+ * Asks GitHub for the owner's login through `run` (`gh api users/<owner>`) and logs
+ * {@link ownerCasingWarning} when it differs. Fail-open: a failed or missing `gh`, or an owner
+ * that cannot be read, logs nothing and does not throw.
+ */
+export async function warnOwnerCasing(
+  run: (argv: string[], options: { signal: AbortSignal }) => Promise<{
+    success: boolean
+    stdout: string
+  }>,
+  log: (line: string) => void,
+): Promise<void> {
+  try {
+    const owner = install().owner
+    const signal = AbortSignal.timeout(OWNER_CHECK_TIMEOUT_MS)
+    const result = await run([`gh`, `api`, `users/${owner}`, `--jq`, `.login`], { signal })
+    const login = result.stdout.trim()
+    const warning = result.success && login ? ownerCasingWarning(owner, login) : null
+    if (warning) log(warning)
+  } catch {
+    // The check only warns; the engine runs without it.
+  }
+}

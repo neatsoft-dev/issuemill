@@ -61,7 +61,12 @@ import {
 import { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
 import { readLeadLimit, setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 import { readProjectLive, setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
-import { readProjectChecks, setProjectChecks, type SetProjectChecksOutcome } from "./checks.ts"
+import {
+  type CheckRuleChange,
+  readProjectChecks,
+  setProjectChecks,
+  type SetProjectChecksOutcome,
+} from "./checks.ts"
 import { readLoadLimits, setLoadLimits, type SetLoadLimitsOutcome } from "./load-limits.ts"
 import { setPause, type SetPauseOutcome } from "./pause.ts"
 import { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"
@@ -146,10 +151,10 @@ export interface SettingsStore {
     live: boolean,
     actor: ProjectActor,
   ): Promise<SetProjectLiveOutcome>
-  /** Sets a project's check rule; a rule without `merging` keeps the project's switch. */
+  /** Sets the fields of a project's check rule that `rule` has; a missing field keeps its value. */
   setProjectChecks(
     project: string,
-    rule: Omit<ProjectChecks, `merging`> & { merging?: boolean },
+    rule: CheckRuleChange,
     actor: ProjectActor,
   ): Promise<SetProjectChecksOutcome>
   setProjectStop(
@@ -336,19 +341,21 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
 }
 
 /**
- * A part of a project's check rule: `change` makes the new rule from the value and the rule in
- * force, whose other part it keeps. The value need not match what was read: the rule has no
+ * One field of a project's check rule, `parse`d from the value: the rule read with the new field
+ * must pass the API's body, but only that field is sent, so the store keeps the other fields as
+ * they are when it writes and a concurrent set of another field is not lost. It has no
  * `expected`, as a live set has none.
  */
-function projectChecks(
-  change: (input: { value: string; rule: ProjectChecks }) => Record<string, unknown>,
+function projectChecks<K extends keyof ProjectChecks>(
+  field: K,
+  parse: (value: string) => unknown,
 ): Setting {
   return {
     perProject: true,
     async set({ store, state, value, project, actor }) {
-      const rule = projectIn(state, project).checks
-      const body = checked(ProjectChecksBody, change({ value, rule }), `PROJECT_CHECKS_INVALID`)
-      const result = await store.setProjectChecks(project, body, actor)
+      const rule = { ...projectIn(state, project).checks, [field]: parse(value) }
+      const body = checked(ProjectChecksBody, rule, `PROJECT_CHECKS_INVALID`)
+      const result = await store.setProjectChecks(project, { [field]: body[field] }, actor)
       if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
       return result.change
     },
@@ -438,12 +445,12 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
-  checks: projectChecks(({ value, rule }) => ({
-    ...rule,
-    required: value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
-  })),
-  "merge-without-ci": projectChecks(({ value, rule }) => ({ ...rule, withoutCi: onOff(value) })),
-  "merge-on-green": projectChecks(({ value, rule }) => ({ ...rule, merging: onOff(value) })),
+  checks: projectChecks(
+    `required`,
+    (value) => value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
+  ),
+  "merge-without-ci": projectChecks(`withoutCi`, onOff),
+  "merge-on-green": projectChecks(`merging`, onOff),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {

@@ -209,38 +209,30 @@ Deno.test(`a project setting finds the project by repo and sends its value now a
   ])
 })
 
-Deno.test(`checks sets a project's required checks, comma-separated, and keeps its CI switch`, async () => {
+Deno.test(`checks sends only a project's required checks, comma-separated`, async () => {
   const { store, calls } = fakeStore()
   const line = `set checks ci/circleci: test-linux, ci --project acme/ringmaster-next`
   expect((await run(line, store)).code).toBe(0)
   expect((await run(`set checks off --project seed`, store)).code).toBe(0)
   expect(calls.map(({ name, args }) => [name, ...args.slice(0, 2)])).toEqual([
-    [`setProjectChecks`, `ringmaster-next`, {
-      required: [`ci/circleci: test-linux`, `ci`],
-      withoutCi: false,
-      merging: true,
-    }],
-    [`setProjectChecks`, `seed`, { required: [], withoutCi: true, merging: false }],
+    [`setProjectChecks`, `ringmaster-next`, { required: [`ci/circleci: test-linux`, `ci`] }],
+    [`setProjectChecks`, `seed`, { required: [] }],
   ])
 })
 
-Deno.test(`merge-without-ci switches a project's CI switch and keeps its required checks`, async () => {
+Deno.test(`merge-without-ci sends only a project's CI switch`, async () => {
   const { store, calls } = fakeStore()
   expect((await run(`set merge-without-ci on --project ringmaster-next`, store)).code).toBe(0)
-  expect(calls[0].args.slice(0, 2)).toEqual([`ringmaster-next`, {
-    required: [`ci/woodpecker/pr/ci`],
-    withoutCi: true,
-    merging: true,
-  }])
+  expect(calls[0].args.slice(0, 2)).toEqual([`ringmaster-next`, { withoutCi: true }])
 })
 
-Deno.test(`merge-on-green switches a project's merging and keeps the rest of its rule`, async () => {
+Deno.test(`merge-on-green sends only a project's merging switch`, async () => {
   const { store, calls } = fakeStore()
   expect((await run(`set merge-on-green on --project seed`, store)).code).toBe(0)
   expect((await run(`set merge-on-green off --project ringmaster-next`, store)).code).toBe(0)
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
-    [`seed`, { required: [], withoutCi: true, merging: true }],
-    [`ringmaster-next`, { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: false }],
+    [`seed`, { merging: true }],
+    [`ringmaster-next`, { merging: false }],
   ])
 })
 

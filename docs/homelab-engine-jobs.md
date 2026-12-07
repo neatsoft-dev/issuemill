@@ -445,7 +445,8 @@ ones a set from the page writes, and the value is checked by the same rules with
 messages. Every setter but four also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page. `live`, `checks`,
 `merge-without-ci` and `merge-on-green` take no `expected`: they write the new value whatever the
-setting holds. A refusal, an unknown setting or project and a bad value print `"success":false`
+setting holds. The last three send only the field they change, so two of them run at once on one
+project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`.
 

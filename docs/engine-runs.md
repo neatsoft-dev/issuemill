@@ -219,7 +219,7 @@ or malformed value stops it there with a message that names the variable.
 
 | Variable               | Required | Meaning                                                                                  |
 | ---------------------- | -------- | ---------------------------------------------------------------------------------------- |
-| `ENGINE_OWNER`         | yes      | The one trusted GitHub login: its issues are queued, its PRs merge, its comments count    |
+| `ENGINE_OWNER`         | yes      | The one trusted GitHub login: its issues are queued, its PRs merge, its comments count; the dispatcher warns at start when GitHub spells it otherwise (case counts) |
 | `ENGINE_TOOLING_REPOS` | no       | Repositories of tooling and flow fixes, `owner/repo`, comma-separated                    |
 | `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts (`<root>/<repo name>`) and the lead runs       |
 | `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |

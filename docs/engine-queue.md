@@ -528,7 +528,8 @@ Then it records whether pushes are on and sends the test pushes the API recorded
 `{ "dryRun": true, "decisions": [...], "queue": [...] }`. It is the tick's own pass (`dryTick` in
 `tick.ts`), so it runs the same decision code as a real one. Its transaction rolls back at the end, so no
 decision, queue row, claim or change notice stays, and its GitHub port passes only the methods on
-its read list and refuses every other, a write added later too (`readOnlyGitHub` in
+its read list and refuses every other, a write added later too, except the methods every object
+inherits, such as `toString` (`readOnlyGitHub` in
 `read-only.ts`): a pass that would write fails with `a dry run writes
 nothing to GitHub: <method>` instead. It skips the steps that run before the transaction and
 write outside it (the "Waiting on you" read, the gate sweep, the owner's answers and notes) and

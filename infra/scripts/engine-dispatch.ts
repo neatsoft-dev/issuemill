@@ -78,6 +78,7 @@ import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/state.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import {
   hostAccountFiles,
@@ -163,6 +164,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     console.error(`dispatcher: Missing environment variable: DB_HOST`)
     return 1
   }
+  await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
   try {
     const scratch = {
       run: (argv: string[], { signal, cwd }: { signal: AbortSignal; cwd?: string }) =>

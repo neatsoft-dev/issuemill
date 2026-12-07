@@ -38,6 +38,37 @@ Deno.test(`a read-only GitHub passes every read through to gh`, () => {
   for (const name of GITHUB_READS) expect(github[name]).toBe(inner[name])
 })
 
+Deno.test(`a read-only GitHub turns into a string with Object.prototype's own methods`, () => {
+  const github = readOnlyGitHub(ghCli(fakeGh().exec))
+  expect(String(github)).toBe(`[object Object]`)
+  expect(`${github}`).toBe(`[object Object]`)
+  expect(github.valueOf()).toBe(github)
+})
+
+Deno.test(`a read-only GitHub still refuses a write inherited from a class prototype`, async () => {
+  class ClassGitHub {
+    viewIssue() {
+      return Promise.resolve(`read`)
+    }
+    mergePull() {
+      return Promise.resolve(`merged`)
+    }
+  }
+  const github = readOnlyGitHub(new ClassGitHub() as unknown as GitHub)
+  await expect(github.viewIssue(`acme/rostok#1`)).resolves.toBe(`read`)
+  await expect(github.mergePull(`acme/rostok#1`, `abc`)).rejects.toThrow(
+    `a dry run writes nothing to GitHub: mergePull`,
+  )
+})
+
+Deno.test(`a read-only GitHub refuses an own toString that is not Object.prototype's`, async () => {
+  const github = readOnlyGitHub(
+    { ...ghCli(fakeGh().exec), toString: () => `written` } as unknown as GitHub,
+  )
+  const call = (github as unknown as { toString: () => unknown }).toString
+  await expect(call()).rejects.toThrow(`a dry run writes nothing to GitHub: toString`)
+})
+
 Deno.test(`a read-only GitHub is not thenable`, () => {
   const github = readOnlyGitHub(ghCli(fakeGh().exec))
   expect((github as unknown as { then?: unknown }).then).toBeUndefined()
