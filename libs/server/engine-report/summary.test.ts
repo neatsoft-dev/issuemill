@@ -128,6 +128,14 @@ Deno.test(`a summary that leaves out an item waiting on the owner is refused`, (
   expect(cleanSummary(`Merged 2 issues.`, night([`o/r#1`]))).toBeNull()
 })
 
+Deno.test(`a longer issue number does not count as naming a shorter one`, () => {
+  expect(cleanSummary(`o/r#12 needs you.`, night([`o/r#1`, `o/r#12`]))).toBeNull()
+  expect(cleanSummary(`o/r#12 failed.`, night([], [`o/r#1`, `o/r#12`]))).toBeNull()
+  expect(cleanSummary(`o/r#1 and o/r#12 need you.`, night([`o/r#1`, `o/r#12`]))).toBe(
+    `o/r#1 and o/r#12 need you.`,
+  )
+})
+
 Deno.test(`an item waiting on the owner without an issue need not be named`, () => {
   expect(cleanSummary(`Merged 2 issues.`, night([null]))).toBe(`Merged 2 issues.`)
 })
@@ -160,6 +168,8 @@ Deno.test(`any sentence saying nothing waits is refused while something does`, (
     `Nothing needs you today.`,
     `No items wait on you.`,
     `Nothing needs your attention.`,
+    `Nobody waits on you.`,
+    `Nothing is currently waiting on you.`,
   ]
   for (const saying of sayings) {
     expect(cleanSummary(`o/r#1 failed. ${saying}`, night([`o/r#1`]))).toBeNull()
@@ -171,6 +181,11 @@ Deno.test(`a "nothing" in another sentence than the wait is kept`, () => {
     `No issues merged. o/r#1 needs you.`,
     `No issues merged; o/r#1 needs you.`,
     `Nothing merged. o/r#1 waits on you.`,
+    `Nothing needs a retry. o/r#1 waits on you.`,
+    `Nothing needs a retry; o/r#1 waits on you.`,
+    `Nothing needs a retry! o/r#1 waits on you.`,
+    `Nothing needs a retry? o/r#1 waits on you.`,
+    `Nothing needs a retry\no/r#1 waits on you.`,
   ]
   for (const text of texts) {
     expect(cleanSummary(text, night([`o/r#1`]))).toBe(text)

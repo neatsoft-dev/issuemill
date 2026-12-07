@@ -120,12 +120,13 @@ export function summaryInput(d: Digest): SummaryInput {
 export const NOTHING_WAITS = `Nothing waits on you.`
 
 /**
- * Any wording of {@link NOTHING_WAITS} inside one sentence: "nothing is waiting on you", "No items
- * wait on you", "Nothing needs your attention". "Nothing merged. o/r#1 waits on you." is two
- * sentences, so it does not match.
+ * Any wording of {@link NOTHING_WAITS} inside one sentence: "nothing is waiting on you", "Nobody
+ * waits on you", "Nothing is currently waiting on you", "Nothing needs your attention". In
+ * "Nothing needs a retry. o/r#1 waits on you." the "you" sits in the next sentence, so it does
+ * not match.
  */
 const SAYS_NOTHING_WAITS =
-  /\b(?:nothing|no (?:items?|issues?|one))(?: \w+)? (?:is )?(?:wait|need)\w*[^.!?;\n]*\byou/i
+  /\b(?:nothing|nobody|no (?:items?|issues?|one))(?: \w+){0,2} (?:wait|need)\w*[^.!?;\n]*\byou/i
 
 /** The model's instructions, above the data in the run's brief. */
 export const SUMMARY_INSTRUCTIONS = `You summarise a nightly report of an AI coding lead for its
@@ -193,8 +194,9 @@ export function cleanSummary(answer: string, input: SummaryInput): string | null
     if (!known.some((k) => k === ref || k.endsWith(suffix))) return null
   }
   if (input.waitingOnYou.length && SAYS_NOTHING_WAITS.test(text)) return null
+  const said = new Set([...text.matchAll(REF)].map((m) => m[0]))
   const named = [...input.waitingOnYou, ...input.failedRuns].map((item) => item.issue)
-  if (named.some((issue) => issue && !text.includes(issue))) return null
+  if (named.some((issue) => issue && !said.has(issue))) return null
   return text
 }
 
