@@ -90,7 +90,8 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:
    `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. A measurement
    issue whose target was met is closed with `gh issue close`, as step 3 says. Kinds with no new
-   lesson for 7 days were already closed as `expired` before you started.
+   lesson in the 7 days up to a day after the previous retro were already closed as `expired`
+   before you started, so days the machine was off do not count.
 
 ## Lesson kinds
 

@@ -61,7 +61,8 @@ const refused = (reason: string): LessonAction => ({ refused: `refused: ${reason
 /**
  * Splits and checks the arguments, as the old `lesson` and `closeKind` did, in their order. A flag
  * takes the next argument unless that starts with `--`. The words left over are the detail or the
- * reason; `close --reason Filed #9` leaves `#9` behind `close`, and it belongs to the reason.
+ * reason. Only a first argument `close` closes a kind, so a detail may start with the word "close";
+ * `close --reason Filed #9` leaves `#9` behind `close`, and it belongs to the reason.
  */
 export function lessonAction(args: readonly string[]): LessonAction {
   const flags = new Map<string, string>()
@@ -79,15 +80,14 @@ export function lessonAction(args: readonly string[]): LessonAction {
     flags.set(name, value)
     i++
   }
-  const text = words.join(` `).trim()
-  const [first, ...more] = text.split(` `)
-  if (first === `close` && flags.has(`reason`)) {
+  if (args[0] === `close`) {
+    if (!flags.has(`reason`)) return refused(`lesson close needs --kind <kind> --reason <text>`)
     const kind = flags.get(`kind`) ?? ``
-    const reason = [flags.get(`reason`), ...more].join(` `).trim()
+    const reason = [flags.get(`reason`), ...words.slice(1)].join(` `).trim()
     if (!kind || !reason) return refused(`lesson close needs --kind and --reason`)
     return { closeKind: { kind, reason } }
   }
-  if (first === `close`) return refused(`lesson close needs --kind <kind> --reason <text>`)
+  const text = words.join(` `).trim()
   if (!text) return refused(`a lesson needs a detail or a reason`)
   const close = flags.get(`close`)
   if (close !== undefined) return { close: { id: close, reason: text } }

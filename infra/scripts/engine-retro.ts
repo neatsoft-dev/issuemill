@@ -49,16 +49,18 @@ export async function main(args: string[]): Promise<number> {
   try {
     const engine = hostEngineDeps(sql, processEnv)
     const now = () => new Date()
+    const reads = retroReads(sql, now)
     const outcome = await retroCli(args, {
       env: processEnv,
-      expire: () => expireLessons(sql, now()),
+      // Before the new retro starts, so the last retro is the previous one.
+      expire: async () => expireLessons(sql, now(), await reads.lastRetro()),
       oldEngineState: () =>
         oldEngineState((argv) =>
           runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })
         ),
       deployRefusal: () =>
         deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
-      ...retroReads(sql, now),
+      ...reads,
       kinds: () => lessonKinds(sql, null),
       readText: (path) => runtimeFileSystem.readText(path),
       start: (input) => start(engine, input),

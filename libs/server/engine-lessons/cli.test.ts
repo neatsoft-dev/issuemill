@@ -85,6 +85,12 @@ Deno.test(`close --kind --reason keeps the words after close as part of the reas
   })
 })
 
+Deno.test(`a detail that starts with the word close adds a lesson, with or without --reason`, () => {
+  const add = { kind: `flaky-test`, minutes: null, tokens: null, detail: `close button flaked` }
+  expect(action(`--kind flaky-test close button flaked`)).toEqual({ add })
+  expect(action(`--kind flaky-test --reason x close button flaked`)).toEqual({ add })
+})
+
 Deno.test(`close without --reason, or without --kind, is refused`, () => {
   expect(action(`close --kind k`)).toEqual(
     refused(`lesson close needs --kind <kind> --reason <text>`),

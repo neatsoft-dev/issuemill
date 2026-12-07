@@ -109,10 +109,20 @@ export async function closeKind(sql: postgres.Sql, kind: string, reason: string)
 
 /**
  * Closes every open lesson of a kind with no lesson, open or closed, in the
- * {@link LESSON_EXPIRY_DAYS} days before `now`, with reason `expired`. Answers how many it closed.
+ * {@link LESSON_EXPIRY_DAYS} days before the window's end, with reason `expired`. Answers how many
+ * it closed. The window ends a day after `lastRetro`, the previous retro's start, or at `now` when
+ * that is earlier or there was none: days the machine was off, with no retro, count for nothing.
  */
-export async function expireLessons(sql: postgres.Sql, now: Date): Promise<number> {
-  const since = new Date(now.getTime() - LESSON_EXPIRY_DAYS * 86_400_000)
+export async function expireLessons(
+  sql: postgres.Sql,
+  now: Date,
+  lastRetro: Date | null,
+): Promise<number> {
+  const day = 86_400_000
+  const end = lastRetro === null
+    ? now.getTime()
+    : Math.min(now.getTime(), lastRetro.getTime() + day)
+  const since = new Date(end - LESSON_EXPIRY_DAYS * day)
   const done = await sql`UPDATE lessons SET status = 'closed', closed_reason = 'expired'
     WHERE status = 'open' AND kind NOT IN (SELECT kind FROM lessons WHERE at >= ${since})`
   return done.count

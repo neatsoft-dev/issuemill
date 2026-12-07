@@ -260,7 +260,7 @@ Deno.test(`the expiry closes the open lessons of kinds with no lesson for 7 days
     await added(sql, [`--kind`, `kept`, `old`], old)
     const recent = await added(sql, [`--kind`, `kept`, `recent`], new Date(T0.getTime() - DAY))
     await lesson(sql, [`--close`, recent, `fixed`])
-    expect(await expireLessons(sql, T0)).toBe(2)
+    expect(await expireLessons(sql, T0, null)).toBe(2)
     const all = await rows(sql)
     const status = (detail: string) => all.find((row) => row.detail === detail)
     expect(status(`a`)).toMatchObject({ status: `closed`, closed_reason: `expired` })
@@ -269,7 +269,29 @@ Deno.test(`the expiry closes the open lessons of kinds with no lesson for 7 days
       expect(status(detail)!.status).toBe(`open`)
     }
     expect(status(`recent`)!.closed_reason).toBe(`fixed`)
-    expect(await expireLessons(sql, T0)).toBe(0)
+    expect(await expireLessons(sql, T0, null)).toBe(0)
+  })
+})
+
+Deno.test(`the expiry window ends a day after the previous retro, so days off count for nothing`, async () => {
+  await withSchema(async (sql) => {
+    const ago = (days: number) => new Date(T0.getTime() - days * DAY)
+    const cases = [
+      { lastRetro: null, seen: 8, expired: 1 },
+      { lastRetro: ago(1), seen: 8, expired: 1 },
+      // The machine was off: the window is the 7 days before lastRetro + 1 day.
+      { lastRetro: ago(10), seen: 8, expired: 0 },
+      { lastRetro: ago(10), seen: 17, expired: 1 },
+      // A previous retro less than a day ago, or after `now`, leaves the window ending at `now`.
+      { lastRetro: ago(0.5), seen: 8, expired: 1 },
+      { lastRetro: ago(-1), seen: 8, expired: 1 },
+    ]
+    for (const { lastRetro, seen, expired } of cases) {
+      await sql`DELETE FROM lessons`
+      await added(sql, [`--kind`, `k`, `detail`], ago(seen))
+      const row = { lastRetro, seen, expired: await expireLessons(sql, T0, lastRetro) }
+      expect(row).toEqual({ lastRetro, seen, expired })
+    }
   })
 })
 
@@ -379,7 +401,7 @@ function retro(sql: postgres.Sql, now = T0) {
     run: () =>
       retroCli([], {
         env: { get: (name) => name === `ENGINE_BRIEFS_DIR` ? `/old/src` : undefined },
-        expire: () => expireLessons(sql, now),
+        expire: async () => expireLessons(sql, now, await retroReads(sql, () => now).lastRetro()),
         oldEngineState: () => Promise.resolve(`inactive\n`),
         deployRefusal: () => Promise.resolve(null),
         ...retroReads(sql, () => now),

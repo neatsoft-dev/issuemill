@@ -97,7 +97,9 @@ ENGINE_BRIEFS_DIR=$PWD/libs/server/engine-lessons deno task engine:retro
 The daily retro, in this order:
 
 1. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
-   closed, from the last 7 days.
+   closed, from the 7 days before the window's end. The window ends a day after the previous
+   retro started, or now when that is earlier or no retro ran, so days the machine was off do not
+   count.
 2. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
    with 0, starting nothing:
    - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state
