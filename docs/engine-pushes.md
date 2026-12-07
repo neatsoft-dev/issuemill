@@ -25,7 +25,9 @@ permission names the host of `ENGINE_NTFY_URL` too (`infra/scripts/engine-net-ho
 account tokens file, only the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read. No token is
 ever printed, and an invalid setting is refused by its name, never its value. The `engine:tick` and
 `engine:dispatch` tasks may read `infra/envs/.env.accounts` and, when `ENGINE_ACCOUNTS_FILE` is set
-in the task's environment, that file too.
+in `infra/envs/.env` or in the shell (which wins), that file too
+(`infra/scripts/engine-read-paths.ts`). A path with a comma or white space is refused: the task
+gets no read permission for it and prints one line saying so.
 
 **The guard.** It keeps any instance but the live one off the owner's real topic. No request is
 made, and the command says why, when:

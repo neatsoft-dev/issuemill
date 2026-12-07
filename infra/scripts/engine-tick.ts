@@ -38,7 +38,7 @@ export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
   `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`,
-  `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE")`,
+  `-R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts)`,
   `-W=$HOME/${RUNS_DIR}`,
   `--allow-run=gh,/usr/bin/cat,gitleaks`,
 ] as const

@@ -37,12 +37,12 @@ export const PROJECT_ENTITY = `project`
 const ADD_LOCK = 4_900_198
 
 /**
- * Adds `name` as `<owner>/<name>` (the trusted login, `ENGINE_OWNER`) on `account` in that account's group when {@link checkProject} says
- * `free`, the host has a sign-in for `account` and `scope` sees its group (`not_offered`
- * otherwise; `no_group` for an account no group owns yet), in one transaction with its
- * `project_accounts` row, its `project.added` audit row and a change notice that refreshes open
- * dashboards. Adding it again answers `exists` and writes nothing, also when two adds race: they
- * take one lock, and the insert does nothing on a conflict.
+ * Adds `name` as `<owner>/<name>` (the trusted login, `ENGINE_OWNER`) on `account` in that
+ * account's group when {@link checkProject} says `free`, the host has a sign-in for `account`
+ * and `scope` sees its group (`not_offered` otherwise; `no_group` for an account no group owns
+ * yet), in one transaction with its `project_accounts` row, its `project.added` audit row and a
+ * change notice that refreshes open dashboards. Adding it again answers `exists` and writes
+ * nothing, also when two adds race: they take one lock, and the insert does nothing on a conflict.
  */
 export async function addProject(
   sql: postgres.Sql,

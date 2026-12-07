@@ -16,7 +16,7 @@ const flagsOf = (command: string): string[] =>
   (command.replace(/--env-file=\$\(.*?\) /g, ``).match(/(?:\$\([^)]*\)|\S)+/g) ?? [])
     .filter((word) => word.startsWith(`-`))
 
-Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks and no other program`, async () => {
+Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks and no other program, and read the accounts file the env file names`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -24,6 +24,10 @@ Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks and no oth
   expect(flags).toEqual(flagsOf(PERMISSIONS.join(` `)))
   expect(flags).toContain(
     `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`,
+  )
+  // The accounts file comes from the env file too, so a hand run reads the one it names.
+  expect(flags).toContain(
+    `-R=./infra/envs/.env.accounts$(deno run --no-prompt -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts)`,
   )
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
     `--allow-run=gh,/usr/bin/cat,gitleaks`,

@@ -238,10 +238,16 @@ still does), no pipeline address is recognised, nothing asks Woodpecker anything
 green resends no webhook.
 
 The engine's day (today's spend, the daily limits, "Focus today", the Spend page's months and the
-views' `engine_local_day`) is a calendar day in `ENGINE_TIME_ZONE`. The API stores the zone in
-`engine_time_zone` at its start, so the views count the same days as the code; a zone the runtime
-does not know stops the API and every engine command at its start. Only a name is taken: Postgres
-reads an offset such as `+07:00` with east and west swapped.
+views' `engine_local_day`) is a calendar day in `ENGINE_TIME_ZONE`. At its start the API stores
+the zone in `engine_time_zone` and makes it the database's default `issuemill.time_zone` setting,
+so the views count the same days as the code; `engine_local_day` reads the setting and falls back
+to the table only on a connection without it. A pooled connection opened before a zone change
+keeps the old zone until it reconnects: PgBouncer's server connections outlive an API restart and
+last up to an hour, so dashboard days follow the new zone within that hour. The engine commands
+open fresh ones. A zone the runtime
+does not know, or either write failing, stops the API at its start, and a zone it does not know
+stops every engine command at its start. Only a name is taken: Postgres reads an offset such as
+`+07:00` with east and west swapped.
 
 The owner also owns every registered repository, `<owner>/<project>`. The gate sweep counts a
 review result only in a comment by `ENGINE_OWNER`: a bot that posts under another login is not

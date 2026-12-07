@@ -80,13 +80,25 @@ Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throw
 const NET_HOSTS =
   `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`
 
-/** The permission flags of `task`, without the env file's flag; {@link NET_HOSTS} is shortened. */
+/**
+ * The command that appends `ENGINE_ACCOUNTS_FILE` to the engine tasks' read permission
+ * (`engine-read-paths.ts`), with the env file the task itself reads, so a hand run reads the file
+ * that `infra/envs/.env` names.
+ */
+const READ_PATHS =
+  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts)`
+
+/** `flag` with {@link NET_HOSTS} and {@link READ_PATHS} shortened. */
+const shorten = (flag: string) =>
+  flag.replace(NET_HOSTS, `<net-hosts>`).replace(READ_PATHS, `<read-paths>`)
+
+/** The permission flags of `task`, without the env file's flag, {@link shorten}ed. */
 async function flagsOf(task: string): Promise<{ flags: string[]; script: string | undefined }> {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
   // A `$(…)` inside a flag holds spaces, so a word runs on until the substitution closes.
-  const words = config.tasks[task].command.replace(NET_HOSTS, `<net-hosts>`)
+  const words = shorten(config.tasks[task].command)
     .replace(/--env-file=\$\(.*?\) /, ``).match(/(?:\$\([^)]*\)|\S)+/g) ?? []
   return {
     flags: words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`)),
@@ -100,7 +112,7 @@ Deno.test(`the engine:dispatch task may start runs, read usage, the account toke
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,jsr.io,ntfy-cloud.antonshubin.com<net-hosts>`,
-    `-R=./infra/envs/.env.accounts$(test -n "$ENGINE_ACCOUNTS_FILE" && echo ",$ENGINE_ACCOUNTS_FILE"),$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying`,
+    `-R=./infra/envs/.env.accounts<read-paths>,$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying`,
     `-W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks,docker`,
   ])
@@ -115,9 +127,12 @@ Deno.test(`the engine:dispatch task may read every brief the starter reads`, asy
   }
 })
 
-Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks, write only the runs folder, and run no other program`, async () => {
+Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks, read the accounts files the env file names, write only the runs folder, and run no other program`, async () => {
   const { flags, script } = await flagsOf(`engine:tick`)
-  expect(flags).toEqual(PERMISSIONS.map((flag) => flag.replace(NET_HOSTS, `<net-hosts>`)))
+  expect(flags).toEqual(PERMISSIONS.map(shorten))
+  expect(flags.filter((flag) => flag.startsWith(`-R`))).toEqual([
+    `-R=./infra/envs/.env.accounts<read-paths>`,
+  ])
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
     `--allow-run=gh,/usr/bin/cat,gitleaks`,
   ])

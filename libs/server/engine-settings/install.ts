@@ -155,8 +155,9 @@ export function engineTimeZone(): string {
 }
 
 /**
- * Stores {@link engineTimeZone} in `engine_time_zone`, which `engine_local_day` reads, so the views
- * count the same days as the code. Writes only a changed value.
+ * Stores {@link engineTimeZone} in `engine_time_zone`, which `engine_local_day` reads when the
+ * connection has no `issuemill.time_zone` ({@link publishTimeZone}), so the views count the same
+ * days as the code. Writes only a changed value.
  */
 export async function recordTimeZone(sql: postgres.Sql): Promise<void> {
   const zone = engineTimeZone()
@@ -165,6 +166,25 @@ export async function recordTimeZone(sql: postgres.Sql): Promise<void> {
     ON CONFLICT (id) DO UPDATE SET zone = EXCLUDED.zone
     WHERE engine_time_zone.zone IS DISTINCT FROM EXCLUDED.zone
   `
+}
+
+/**
+ * Makes {@link engineTimeZone} the database's default `issuemill.time_zone`, which
+ * `engine_local_day` reads before `engine_time_zone`, without a table read per row. Only
+ * connections opened afterwards get it: a pooled connection keeps the zone it started with until it
+ * reconnects. Database-wide, so never for a test's schema. Throws before any SQL when the zone is
+ * no IANA name, since `ALTER DATABASE` takes no bind parameters.
+ */
+export async function publishTimeZone(sql: postgres.Sql): Promise<void> {
+  const zone = engineTimeZone()
+  if (readTimeZone({ get: () => zone }) !== zone) {
+    throw new Error(`ENGINE_TIME_ZONE must be an IANA time zone name, such as Europe/Berlin`)
+  }
+  const [{ name }] = await sql<{ name: string }[]>`SELECT current_database() AS name`
+  const database = `"${name.replaceAll(`"`, `""`)}"`
+  await sql.unsafe(
+    `ALTER DATABASE ${database} SET issuemill.time_zone TO '${zone.replaceAll(`'`, `''`)}'`,
+  )
 }
 
 /** The repository name of `owner/repo`, or the whole text without a slash. */

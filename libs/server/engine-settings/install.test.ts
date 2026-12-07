@@ -1,12 +1,15 @@
 import { TEST_INSTALL } from "./testing.ts"
 import { expect } from "@std/expect"
+import type postgres from "postgres"
 import {
   checkoutOf,
   engineTimeZone,
   isOwnRef,
   ownerRepo,
+  publishTimeZone,
   readInstall,
   readTimeZone,
+  setInstall,
 } from "./install.ts"
 import { ownerCasingWarning, warnOwnerCasing } from "./install.ts"
 
@@ -83,6 +86,24 @@ Deno.test(`a time zone the runtime does not know stops the read, naming the vari
   for (const zone of [`Mars/Base`, `+07:00`, `UTC+7`, `Europe/Berlin\nX`]) {
     expect(() => readInstall(env({ ...BASE, ENGINE_TIME_ZONE: zone }))).toThrow(`ENGINE_TIME_ZONE`)
   }
+})
+
+Deno.test(`publishTimeZone refuses a zone that is no IANA name before it sends any SQL`, async () => {
+  const sent: unknown[] = []
+  const record = (...args: unknown[]) => {
+    sent.push(args)
+    return Promise.resolve([{ name: `issuemill` }])
+  }
+  const sql = Object.assign(record, { unsafe: record }) as unknown as postgres.Sql
+  try {
+    for (const zone of [`Europe/Berlin'; DROP TABLE runs; --`, `+07:00`, ``, ` UTC`, `Mars/Base`]) {
+      setInstall({ ...TEST_INSTALL, timeZone: zone })
+      await expect(publishTimeZone(sql)).rejects.toThrow(`ENGINE_TIME_ZONE`)
+    }
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+  expect(sent).toEqual([])
 })
 
 Deno.test(`the engine's zone is the installation's, as the tests set it`, () => {

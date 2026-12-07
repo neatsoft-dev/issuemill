@@ -1875,7 +1875,8 @@ CREATE TABLE engine_session_prs (
 -- The dashboard's views, with the old names and columns, giving the same values as SQLite does on
 -- the same rows (`deno task engine:compare` checks it). Where the two engines differ:
 --   - SQLite's date(x, 'localtime') uses the machine's zone. `engine_local_day` uses the engine's,
---     ENGINE_TIME_ZONE as engine_time_zone holds it, so every session gives one day.
+--     ENGINE_TIME_ZONE as the `issuemill.time_zone` setting or else engine_time_zone holds it, so
+--     every session gives one day.
 --   - SQLite's LIKE ignores ASCII case, so these views use ILIKE.
 --   - SQLite sorts NULL first, so a descending order here says NULLS LAST.
 --   - julianday() and round() are reproduced bit for bit by `engine_julianday` and `engine_round`.
@@ -1912,11 +1913,19 @@ CREATE TABLE engine_time_zone (
     zone TEXT NOT NULL
 );
 
--- SQLite's date(at, 'localtime'), in the engine's zone: engine_time_zone's, else UTC. Called, and
--- the table read, once per row: the subquery keeps Postgres from folding it into the query.
+-- engine_time_zone's zone, else UTC. A function of its own, so engine_local_day holds no subquery.
+CREATE FUNCTION engine_stored_time_zone() RETURNS TEXT
+LANGUAGE sql STABLE PARALLEL SAFE
+RETURN COALESCE((SELECT zone FROM engine_time_zone), 'UTC');
+
+-- SQLite's date(at, 'localtime'), in the engine's zone: the `issuemill.time_zone` setting, which
+-- the API makes the database's default (`publishTimeZone`), else engine_stored_time_zone(), read
+-- only when the setting is unset or empty. Neither STRICT nor a subquery, so Postgres folds it into
+-- the query instead of calling it per row; a NULL time still gives NULL.
 CREATE FUNCTION engine_local_day(at TIMESTAMPTZ) RETURNS TEXT
-LANGUAGE sql STABLE STRICT PARALLEL SAFE
-RETURN to_char(at AT TIME ZONE COALESCE((SELECT zone FROM engine_time_zone), 'UTC'), 'YYYY-MM-DD');
+LANGUAGE sql STABLE PARALLEL SAFE
+RETURN to_char(at AT TIME ZONE COALESCE(NULLIF(current_setting('issuemill.time_zone', true), ''),
+  engine_stored_time_zone()), 'YYYY-MM-DD');
 
 -- Replaced after `queue_projects` below by one that reads the new engine's `runs` too.
 CREATE VIEW v_session_kind AS
