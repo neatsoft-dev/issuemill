@@ -4,9 +4,9 @@ import type { ComponentChildren, JSX } from "preact"
 import { useFormat } from "@spy4x/preact-ui/format"
 import type { CompareFact } from "../compare-data.ts"
 import { glossaryPath, type GlossaryTermId } from "../glossary.ts"
-import { websiteValues } from "../numbers.ts"
 import { SITE_NAME } from "../site.tsx"
 import { useSite } from "../use-site.tsx"
+import { useWebsiteValues } from "../use-website-values.ts"
 
 /** Each tag the comparison wording uses, and the glossary term its first use links to. */
 const TERMS: Readonly<Record<string, GlossaryTermId>> = {
@@ -31,7 +31,7 @@ const TERMS: Readonly<Record<string, GlossaryTermId>> = {
  */
 export function useCompareText(): (key: string) => JSX.Element {
   const { href, rich } = useSite()
-  const values = { site: SITE_NAME, ...websiteValues(useFormat()) }
+  const values = { site: SITE_NAME, ...useWebsiteValues() }
   const tags = Object.fromEntries(
     Object.entries(TERMS).map(([tag, id]) => [
       tag,

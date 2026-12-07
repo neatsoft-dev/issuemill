@@ -3,9 +3,7 @@
 import type { JSX } from "preact"
 import type { Context } from "@spy4x/preact-server"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { formatMoney } from "@spy4x/platform/universal/money"
 import { Button } from "@spy4x/preact-ui/button"
-import { useFormat } from "@spy4x/preact-ui/format"
 import { InnerPage, innerPageJsonLd } from "../../../components/inner-page.tsx"
 import { termLinks } from "../../../components/term-links.tsx"
 import {
@@ -16,9 +14,9 @@ import {
   topicPath,
 } from "../../../how-it-works-data.ts"
 import { localePath, siteTranslator } from "../../../languages.ts"
-import { websiteNumber } from "../../../numbers.ts"
 import { SITE_NAME, SiteFrame } from "../../../site.tsx"
 import { SiteLanguage, useSite } from "../../../use-site.tsx"
+import { useWebsiteValues } from "../../../use-website-values.ts"
 import { define, type State } from "../../../utils.ts"
 import { DEVELOPERS_PATH } from "../how-it-works.tsx"
 
@@ -74,45 +72,14 @@ export const handler = define.handlers({
   },
 })
 
-/**
- * The numbers a topic's example quotes, read from `numbers.json` and written in the page's
- * language, or `undefined` when one is missing: the example is then left out. It reads the date
- * formatter inside `SiteFrame`, which sets it to the page's language.
- */
-function useExampleNumbers(): Record<string, string> | undefined {
-  const { language } = useSite()
-  const format = useFormat().utc()
-  const runs = websiteNumber((n) => n.runs?.total)
-  const picked = {
-    runs,
-    projects: websiteNumber((n) => n.projects),
-    merged: websiteNumber((n) => n.mergedPrs?.total),
-    blocked: websiteNumber((n) => n.runs?.blocked),
-    median: websiteNumber((n) => n.costPerMergedPr?.medianCents),
-    p90: websiteNumber((n) => n.costPerMergedPr?.p90Cents),
-  }
-  if (!runs || Object.values(picked).some((number) => !number)) return undefined
-  const count = (value = 0) => new Intl.NumberFormat(language).format(value)
-  const usd = (cents = 0) => formatMoney(cents, `USD`, language)
-  return {
-    from: format.date(runs.from),
-    to: format.date(runs.to),
-    runs: count(picked.runs?.value),
-    projects: count(picked.projects?.value),
-    merged: count(picked.merged?.value),
-    blocked: count(picked.blocked?.value),
-    median: usd(picked.median?.value),
-    p90: usd(picked.p90?.value),
-  }
-}
-
 /** The page: its question and answer, then what you see, how it decides and what it does not do. */
 function TopicPage({ topic }: { topic: Topic }): JSX.Element {
   const { t, href, rich } = useSite()
   const terms = termLinks(href)
   const values = { site: SITE_NAME }
-  const numbers = useExampleNumbers()
-  const sections = topic.sections.filter(({ id }) => id !== `example` || numbers)
+  // The example quotes the numbers, so it shows only while `numbers.json` has them all.
+  const numbers = useWebsiteValues()
+  const sections = topic.sections.filter(({ id }) => id !== `example` || `runs` in numbers)
   return (
     <InnerPage
       crumbs={[{ label: t.t(`Hiw.crumb`), path: HOW_IT_WORKS_PATH }]}

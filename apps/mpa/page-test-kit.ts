@@ -6,6 +6,9 @@ import Layout from "./routes/_layout.tsx"
 import { pageMiddleware } from "./middleware.ts"
 import { SITE_PAGES } from "./pages.ts"
 import type { State } from "./utils.ts"
+import type { WebsiteNumbers } from "./numbers.ts"
+import { WebsiteNumbersContext } from "./use-website-values.ts"
+import { h } from "preact"
 import { walk } from "@std/fs"
 import { fromFileUrl, relative, toFileUrl } from "@std/path"
 
@@ -34,9 +37,17 @@ export interface TestRoute {
 
 /**
  * The given routes behind the website's middleware (no API; the newsletter off unless
- * `newsletter` is true), in its layout, and a function that fetches one address from them.
+ * `newsletter` is true), in its layout, and a function that fetches one address from them. The
+ * pages quote `numbers` instead of `numbers.json` when it is given.
  */
-export function pageApp(routes: readonly TestRoute[], { newsletter = false } = {}) {
+export function pageApp(
+  routes: readonly TestRoute[],
+  { newsletter = false, numbers }: { newsletter?: boolean; numbers?: WebsiteNumbers } = {},
+) {
+  const layout = numbers
+    ? (props: Parameters<typeof Layout>[0]) =>
+      h(WebsiteNumbersContext.Provider, { value: numbers }, h(Layout, props))
+    : Layout
   let app = new App<State>()
     .use(
       pageMiddleware(
@@ -46,7 +57,7 @@ export function pageApp(routes: readonly TestRoute[], { newsletter = false } = {
       ),
     )
     .appWrapper(view(AppWrapper))
-    .layout(`*`, view(Layout))
+    .layout(`*`, view(layout))
   for (const { path, component, get } of routes) {
     for (const address of [path, `/:lang${path}`]) {
       app = component ? app.route(address, { component: view(component) }) : app.get(address, get)

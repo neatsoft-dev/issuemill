@@ -7,6 +7,7 @@ import { GLOSSARY_TERMS, glossaryPath, type GlossaryTermId } from "../glossary.t
 import { type CostRow, servicePath, serviceValues, THIRD_PARTY } from "../services.ts"
 import { SITE_NAME } from "../site.tsx"
 import { useSite } from "../use-site.tsx"
+import { useWebsiteNumbers } from "../use-website-values.ts"
 
 /** A text link inside a sentence. */
 export const TEXT_LINK = `font-medium text-primary underline underline-offset-4`
@@ -25,7 +26,7 @@ export interface ServiceText {
  */
 export function useServiceText(): ServiceText {
   const { href, rich } = useSite()
-  const values = { ...serviceValues(useFormat()), site: SITE_NAME }
+  const values = { ...serviceValues(useFormat(), useWebsiteNumbers()), site: SITE_NAME }
   const term = (id: GlossaryTermId) => (text: string) => (
     <a href={href(glossaryPath(id))} class={TEXT_LINK}>{text}</a>
   )

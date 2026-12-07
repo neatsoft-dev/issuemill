@@ -3,7 +3,7 @@
 // it was read), and every string of the pages as a literal key of the `site` catalog.
 import type { Formatters } from "@spy4x/time/format"
 import type { ContactService } from "./contact-path.ts"
-import { websiteNumber } from "./numbers.ts"
+import { type WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
 
 /**
  * Where the services live, in the default language. `/services` itself has no page: the site's
@@ -81,11 +81,17 @@ export function money(format: Formatters, cents: number, currency: `USD` | `EUR`
   })
 }
 
-/** Every price and fact a service page's strings fill in, written for the page's language. */
-export function serviceValues(format: Formatters): Record<string, string> {
+/**
+ * Every price and fact a service page's strings fill in, written for the page's language, with
+ * the run numbers of `numbers` ({@link websiteValues}): those are missing when any number is.
+ */
+export function serviceValues(
+  format: Formatters,
+  numbers: WebsiteNumbers = websiteNumbers,
+): Record<string, string> {
   const { claude, server } = THIRD_PARTY
   return {
-    ...runValues(format),
+    ...websiteValues(format, numbers),
     setup: money(format, PRICES.setup),
     pilot: money(format, PRICES.pilot),
     managed: money(format, PRICES.managedFrom),
@@ -108,31 +114,6 @@ export const RUN_NUMBER_KEYS: ReadonlySet<string> = new Set([
   `Service.limitRuns`,
   `Service.setupProof`,
 ])
-
-/**
- * The owner's own run numbers from `numbers.json`, written by `format`, with the dates they cover;
- * empty when any is missing, so no line quotes a number without its period.
- */
-export function runValues(format: Formatters): Record<string, string> {
-  const runs = websiteNumber((n) => n.runs?.total)
-  const picked = [
-    [`runs`, runs],
-    [`projects`, websiteNumber((n) => n.projects)],
-    [`done`, websiteNumber((n) => n.runs?.done)],
-    [`parked`, websiteNumber((n) => n.runs?.parked)],
-    [`waiting`, websiteNumber((n) => n.runs?.waiting)],
-    [`blocked`, websiteNumber((n) => n.runs?.blocked)],
-    [`failed`, websiteNumber((n) => n.runs?.failed)],
-  ] as const
-  const median = websiteNumber((n) => n.costPerMergedPr?.medianCents)
-  if (!runs || !median || picked.some(([, number]) => !number)) return {}
-  return {
-    ...Object.fromEntries(picked.map(([key, number]) => [key, format.number(number?.value ?? 0)])),
-    median: format.number(median.value / 100, { style: `currency`, currency: `USD` }),
-    from: format.utc().date(runs.from),
-    to: format.utc().date(runs.to),
-  }
-}
 
 /** One offer of a service, as its `Offer` in the structured data. */
 export interface ServiceOffer {

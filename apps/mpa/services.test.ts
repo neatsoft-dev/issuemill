@@ -131,6 +131,17 @@ describe(`the service pages`, () => {
     expect(main(html)).toContain(`${asked} stopped to ask me a question`)
   })
 
+  it(`leaves out the lines that quote the run numbers, with no placeholder, while numbers.json lacks one`, async () => {
+    const lacking = pageApp([{ path: `/services/:slug`, get: serviceHandlers(true).GET }], {
+      numbers: { ...websiteNumbers, projects: undefined },
+    })
+    const quote = `stopped to ask me a question`
+    expect(main((await open(servicePath(`setup`))).html)).toContain(quote)
+    const body = main((await lacking(servicePath(`setup`))).html)
+    expect(body).not.toMatch(/\{\w+\}/)
+    expect(body).not.toContain(quote)
+  })
+
   it(`fills every number on every service page in every language`, async () => {
     for (const language of SITE_LANGUAGES) {
       for (const slug of SERVICE_SLUGS) {

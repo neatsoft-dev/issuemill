@@ -2,7 +2,6 @@
 // catalog, named in `compare-data.ts`.
 import type { JSX } from "preact"
 import { HttpError } from "@spy4x/preact-server"
-import { useFormat } from "@spy4x/preact-ui/format"
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { CompareFacts, useCompareText } from "../../../components/compare-facts.tsx"
@@ -19,9 +18,9 @@ import {
   RUN_NUMBER_KEYS,
 } from "../../../compare-data.ts"
 import { siteTranslator } from "../../../languages.ts"
-import { websiteValues } from "../../../numbers.ts"
 import { SITE_NAME, SiteFrame } from "../../../site.tsx"
 import { SiteLanguage, useSite } from "../../../use-site.tsx"
+import { useWebsiteValues } from "../../../use-website-values.ts"
 import { define } from "../../../utils.ts"
 
 /** A comparison page's title and description in the language of `t`. */
@@ -88,7 +87,7 @@ function ComparePageBody({ page }: { page: ComparePage }): JSX.Element {
   const { t } = useSite()
   const text = useCompareText()
   // The lines that quote the run numbers show only while `numbers.json` has them all.
-  const counted = `runs` in websiteValues(useFormat())
+  const counted = `runs` in useWebsiteValues()
   const shown = (key: string) => counted || !RUN_NUMBER_KEYS.has(key)
   return (
     <InnerPage

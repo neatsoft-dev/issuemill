@@ -187,6 +187,16 @@ describe(`a topic page of How it works`, () => {
     }
   })
 
+  it(`leaves the example out, with no placeholder, while numbers.json lacks a number`, async () => {
+    const lacking = pageApp([{ path: `${HOW_IT_WORKS_PATH}/:slug`, get: topic.GET }], {
+      numbers: { ...websiteNumbers, projects: undefined },
+    })
+    expect(main((await get(topicPath(`queue`))).html)).toContain(`id="example"`)
+    const body = main((await lacking(topicPath(`queue`))).html)
+    expect(body).not.toMatch(/\{\w+\}/)
+    expect(body).not.toContain(`id="example"`)
+  })
+
   it(`answers 404 with the way back for a slug that has no page, one inherited from Object too`, async () => {
     for (const slug of [`no-such-topic`, `constructor`, `issue-queue`]) {
       const { status, html } = await get(localePath(`de`, `${HOW_IT_WORKS_PATH}/${slug}`))

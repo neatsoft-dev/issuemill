@@ -120,6 +120,17 @@ describe(`the comparison pages`, () => {
     expect(main(html)).toContain(`${asked} stopped to ask me a question`)
   })
 
+  it(`leaves out the lines that quote the run numbers, with no placeholder, while numbers.json lacks one`, async () => {
+    const lacking = pageApp([{ path: `${COMPARE_PATH}/:slug`, get: comparison.GET }], {
+      numbers: { ...websiteNumbers, projects: undefined },
+    })
+    const quote = `stopped to ask me a question`
+    expect(main((await get(comparePath(`hire-a-developer`))).html)).toContain(quote)
+    const body = main((await lacking(comparePath(`hire-a-developer`))).html)
+    expect(body).not.toMatch(/\{\w+\}/)
+    expect(body).not.toContain(quote)
+  })
+
   it(`fills every number on every comparison in every language`, async () => {
     for (const language of SITE_LANGUAGES) {
       for (const { slug } of COMPARE_PAGES) {
