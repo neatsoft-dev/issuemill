@@ -421,7 +421,7 @@ neither it counts as met, as the old tick does.
 | A pipelines hold is unmet, or Woodpecker cannot read it         | Nothing: the item keeps waiting                                                       |
 | Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |
 | A watched pipeline is `blocked`, `declined` or ended otherwise  | Queues the item at rank 0 as a lead run on why it stopped, inside the project's limit |
-| A watched `push` pipeline ended `killed` or `skipped`, and a newer `push` pipeline of the same ref is on the newest page of 50 | Follows the newest such pipeline's status, as the rows above say; without one, or when the page cannot be read, the watched pipeline stopped |
+| A watched `push` pipeline ended `killed` or `skipped`, and a newer `push` pipeline of the same ref is on the newest page of 50 | Follows the newest such pipeline's status, as the rows above say; without one, or when the page cannot be read, the watched pipeline stopped, with the reason `<pipeline> was skipped` for a skipped one |
 | A watched pipeline is created, pending, running or unreadable   | Keeps watching, and stops the watch once it is more than 3 hours old                  |
 | `watches` is not a list of pipeline watches                     | Wakes nothing and logs `pipeline watch of <issue> failed`                             |
 
@@ -430,7 +430,11 @@ in place of the mirrored row's. When they settle, the row's watches are cleared 
 written onto it, as the old tick does: a pass names the `after` steps in the reason
 (`<pipeline> passed; now: <after>`) and adds a `## Pipeline passed` section to the handoff, and a
 stop gives the failure as the reason and adds `## Pipeline watch stopped`. The next lead run's
-brief carries both.
+brief carries both. A row that holds both merges and watches is merged first: its watches are
+neither read nor settled until the tick has cleared its merges. A new plan that no longer lists an
+item keeps it queued while its watches are not cleared. The 3-hour clock keeps running while the
+engine is paused: a pipeline still running after 3 hours is stuck either way, and a stopped watch
+only queues a lead run, which the pause holds.
 
 ### Pin bump
 

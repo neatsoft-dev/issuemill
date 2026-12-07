@@ -251,14 +251,16 @@ export async function requeueWaiting(
  * ({@link MergeRuns}) keeps its reason and `waitsOn`, and one at rank 0 keeps the `waitsOn` its
  * parked run named, so {@link queueBlockers} still walks it. A queued item the plan
  * no longer holds is dropped as `no longer a candidate` and loses its handoff, unless it is an
- * unblock item, has `merge_after`, holds merges a parked run stored or is in `releasing` (a release
- * the tick cuts); `merge_stopped` alone does not keep it, as in the old `replan`.
+ * unblock item, has `merge_after`, holds merges a parked run stored, is in `releasing` (a release
+ * the tick cuts) or in `watching` (a pipeline watch not cleared yet, which a drop would lose with
+ * its follow-up steps); `merge_stopped` alone does not keep it, as in the old `replan`.
  */
 export function replan(
   rows: Rows,
   plan: readonly Candidate[],
   merges: MergeRuns,
   releasing: readonly string[] = [],
+  watching: ReadonlySet<string> = new Set(),
 ): void {
   const { items, changed } = rows
   for (const [index, candidate] of plan.entries()) {
@@ -289,7 +291,7 @@ export function replan(
     if (
       item.status !== QueueStatus.Queued || planned.has(item.issue) || isUnblock(item.source) ||
       merges.mergeAfter.includes(item.issue) || item.merges !== null ||
-      releasing.includes(item.issue)
+      releasing.includes(item.issue) || watching.has(item.issue)
     ) continue
     item.status = QueueStatus.Dropped
     item.reason = `no longer a candidate`

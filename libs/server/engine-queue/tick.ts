@@ -452,7 +452,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
       const wakes = await readWakes(tx, deps.conditions, now)
-      const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now, releasing)
+      const built = await buildQueue(tx, rows, deps.github, inputs, wakes, now, releasing)
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
@@ -565,18 +565,19 @@ async function releaseDecisions(
  * {@link replanReason} gives a reason, and then puts each planned item GitHub shows blocked in
  * `waiting` ({@link waitOnBlockers}), else keeps its order; then queues what waiting work waits
  * on and copies the `exclusive` label, every tick. The plan keeps the items of `releasing`
- * ({@link unfinishedReleases}). Answers what it read, the issues whose `in-progress` label may be
- * passed over (`ours`) and the stale claims.
+ * ({@link unfinishedReleases}) and those with a pipeline watch in `wakes`. Answers what it read,
+ * the issues whose `in-progress` label may be passed over (`ours`) and the stale claims.
  */
 async function buildQueue(
   tx: postgres.TransactionSql,
   rows: Rows,
   github: GitHub,
   inputs: Inputs,
-  published: ReadonlySet<string>,
+  wakes: Wakes,
   now: Date,
   releasing: readonly string[],
 ) {
+  const { published } = wakes
   const focus: FocusState[] = []
   for (const repo of inputs.focus) {
     const issues = await github.listIssues(repo)
@@ -623,7 +624,15 @@ async function buildQueue(
       ours,
       inputs.repoAccounts,
     )
-    replan(rows, plan, inputs, releasing)
+    // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
+    const watched = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
+    replan(
+      rows,
+      plan,
+      inputs,
+      releasing,
+      new Set([...wakes.unsettled, ...watched.map((w) => w.issue)]),
+    )
     await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs))

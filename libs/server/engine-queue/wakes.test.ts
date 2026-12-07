@@ -542,9 +542,17 @@ Deno.test(`a blocked or declined pipeline stops the watch as the owner's action`
 })
 
 Deno.test(`any other final status stops the watch`, () => {
-  for (const status of [`failure`, `error`, `killed`, `skipped`]) {
+  for (const status of [`failure`, `error`, `killed`]) {
     expect(settle([status])).toEqual({ after: false, why: `${PIPELINE}0 ended ${status}` })
   }
+})
+
+Deno.test(`a skipped pipeline no newer push replaced stops the watch as skipped, not ended`, () => {
+  expect(settle([`skipped`])).toEqual({ after: false, why: `${PIPELINE}0 was skipped` })
+})
+
+Deno.test(`a watch may stay pending for exactly 3 hours`, () => {
+  expect(MAX_WATCH_MS).toBe(3 * 60 * 60 * 1000)
 })
 
 Deno.test(`a created, pending, running or unreadable pipeline keeps the watch open`, () => {

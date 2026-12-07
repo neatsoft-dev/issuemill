@@ -3960,11 +3960,45 @@ Deno.test(`a run's watch still running keeps its item skipped as watching`, asyn
   })
 })
 
-Deno.test(`an item the old tick merges in code stays skipped when its watch settled`, async () => {
+Deno.test(`an item the old tick merges in code stays skipped and its watch is not read`, async () => {
   await withSchema(async (sql) => {
     const over = { merges: { pr: 12 }, watches: watch() }
-    const { rows } = await wakeTick(sql, over, pipeline(`success`))
+    const { calls, counted } = counting(pipeline(`success`))
+    const { rows } = await wakeTick(sql, over, counted)
     expect(rows[0]).toEqual([DecisionKind.Skipped, `${SHOP}#1`, MERGING])
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test(`a run's watch waits while its row still holds merges: the merge goes first`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const merges = [{ pr: `${SHOP}#8`, head: `a`.repeat(40) }]
+    await settledRow(sql, `${SHOP}#1`, { merges, watches: watch({ pendingSince: NOW_ISO }) })
+    const { calls, counted } = counting(pipeline(`success`))
+    const result = await tick(deps(sql, github(P1(1), P1(2)), signals(), counted))
+    const [row] = await sql`SELECT watches, reason FROM queue_items WHERE issue = ${`${SHOP}#1`}`
+    expect(row).toEqual({ watches: watch({ pendingSince: NOW_ISO }), reason: null })
+    expect(calls).toEqual([])
+    expect(result?.lines.some((line) => line.startsWith(`pipeline watch of ${SHOP}#1`)))
+      .toBe(false)
+  })
+})
+
+Deno.test(`a new plan keeps a queued item whose run's watch has not settled`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await settledRow(sql, `${SHOP}#1`, { watches: watch({ pendingSince: NOW_ISO }) })
+    const fake = github(P1(1), P1(2), P1(3))
+    fake.issues.set(SHOP, [P1(1), P1(2)])
+    await tick(deps(sql, fake, signals(), pipeline(`running`)))
+    fake.issues.set(SHOP, [P1(3)])
+    await tick(deps(sql, fake, signals(), pipeline(`running`)))
+    const [row] = await sql`SELECT status, watches FROM queue_items WHERE issue = ${`${SHOP}#1`}`
+    expect(row).toEqual({ status: QueueStatus.Queued, watches: watch({ pendingSince: NOW_ISO }) })
+    expect((await items(sql)).find((each) => each.issue === `${SHOP}#2`)?.status)
+      .toBe(QueueStatus.Dropped)
   })
 })
 

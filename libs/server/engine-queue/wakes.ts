@@ -1,11 +1,11 @@
 /**
- * The conditions the old tick wakes a parked item on that need no GitHub read (docs/engine-queue.md,
- * "The queue"): a JSR version it waits for is published, its start date arrived or Woodpecker lists
- * the green pipelines its pipelines hold asks for (`requeueMet` in `src/agent-queue.ts`), or the
- * Woodpecker pipelines it watches settled (`watchPipelines` in `src/merge-ready.ts`). The tick
- * reads them from the mirror's `engine_queue` and `engine_releases` and the new engine's
- * `queue_releases`, and asks JSR and Woodpecker
- * through {@link ConditionReads}. Both answers are untrusted: each is cut at
+ * The conditions the old tick wakes a parked item on that need no GitHub read
+ * (docs/engine-queue.md, "The queue"): a JSR version it waits for is published, its start date
+ * arrived or Woodpecker lists the green pipelines its pipelines hold asks for (`requeueMet` in
+ * `src/agent-queue.ts`), or the Woodpecker pipelines it watches settled (`watchPipelines` in
+ * `src/merge-ready.ts`). The tick reads them from the mirror's `engine_queue` and
+ * `engine_releases` and the new engine's `queue_releases`, and asks JSR and Woodpecker through
+ * {@link ConditionReads}. Both answers are untrusted: each is cut at
  * {@link ANSWER_MAX_BYTES} and has a deadline, and a read that fails counts as not published, not
  * met or unreadable.
  *
@@ -224,9 +224,9 @@ export async function woodpecker(
 
 /**
  * The status of the Woodpecker pipeline at `url`, or `null`: an address on another host, no token,
- * a network error, a timeout, a redirect, a non-2xx answer, one over {@link ANSWER_MAX_BYTES} or one
- * of another shape. A `push` pipeline that ended {@link REPLACED} answers the status of the newer
- * one that replaced it, when {@link replacement} finds one.
+ * a network error, a timeout, a redirect, a non-2xx answer, one over {@link ANSWER_MAX_BYTES} or
+ * one of another shape. A `push` pipeline that ended {@link REPLACED} answers the status of the
+ * newer one that replaced it, when {@link replacement} finds one.
  */
 async function pipelineStatus(host: ConditionHost, url: string): Promise<string | null> {
   const [, id, number] = pipelineUrl().exec(url) ?? []
@@ -281,7 +281,8 @@ async function replacement(
  * that reaches the baseline (false). After {@link PIPELINE_PAGES} pages with neither it answers
  * true: 500 newer pipelines mean the data exists, and a hold forever would be silent. A pipeline
  * that a new one pushes onto the next page counts once. `null` when the entry is malformed, there
- * is no token, or the lookup or a page cannot be read (see {@link woodpecker}) or has another shape.
+ * is no token, or the lookup or a page cannot be read (see {@link woodpecker}) or has another
+ * shape.
  */
 async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean | null> {
   const match = PIPELINES_REF.exec(entry)
@@ -356,9 +357,12 @@ export const hostConditions = (host: ConditionHost): ConditionReads => ({
 /**
  * How one item's watches settled, or `null` while they have not, as the old `settleWatches` reads
  * them; `statuses` holds each pipeline's status by address (`null`: unreadable). Every pipeline
- * passed, or the list is empty: `after`. One ended any other way, or is not final yet
- * ({@link RUNNING}) or unreadable more than {@link MAX_WATCH_MS} after its `pendingSince`: stopped, which a pipeline
- * still running does not hold back. A watch without a readable `pendingSince` never times out.
+ * passed, or the list is empty: `after`. One ended any other way (`skipped`: it was skipped, as no
+ * newer push replaced it), or is not final yet ({@link RUNNING}) or unreadable more than
+ * {@link MAX_WATCH_MS} after its `pendingSince`: stopped, which a pipeline still running does not
+ * hold back. A watch without a readable `pendingSince` never times out. The clock keeps running
+ * while the engine is paused: a pipeline still running after 3 hours is stuck either way, and a
+ * stopped watch only queues a lead run, which the pause holds.
  */
 export function settleWatches(
   watches: readonly PipelineWatch[],
@@ -372,6 +376,8 @@ export function settleWatches(
     if (status === `success`) continue
     if (status !== null && OWNER_ACTION.includes(status)) {
       reasons.push(`${pipeline} is ${status} in Woodpecker, which only the owner can move on`)
+    } else if (status === `skipped`) {
+      reasons.push(`${pipeline} was skipped`)
     } else if (status !== null && !RUNNING.includes(status)) {
       reasons.push(`${pipeline} ended ${status}`)
     } else if (pendingSince && now.getTime() - Date.parse(pendingSince) > MAX_WATCH_MS) {
@@ -407,7 +413,10 @@ async function releaseUnfinished(tx: postgres.TransactionSql, ref: string): Prom
   })
 }
 
-/** Runs `read` over the distinct `keys`, {@link READ_POOL} at a time; a read that throws is `fallback`. */
+/**
+ * Runs `read` over the distinct `keys`, {@link READ_POOL} at a time; a read that throws is
+ * `fallback`.
+ */
 async function readAll<T>(
   keys: ReadonlySet<string>,
   read: (key: string) => Promise<T>,
@@ -429,19 +438,23 @@ interface WakeRow {
   status: string
   watches: unknown
   waitsOn: unknown
+  /** Whether the row still holds merges: its watch waits until the tick merged them. */
+  merging: boolean
 }
 
 /**
- * What the old queue's `queued` and `waiting` rows wake on now, each distinct JSR version, pipeline
- * and pipelines hold read once. A live project's old rows add nothing: its `waits_on` comes from the
- * new queue's waiting rows instead (`carry-over.ts`), and its watches from the new queue's queued
- * rows. A settled watch wakes its row before anything else does, as the old
- * tick settles watches first; then the first entry of `waits_on` that holds names the wake: a
+ * What the old queue's `queued` and `waiting` rows wake on now, each distinct JSR version,
+ * pipeline and pipelines hold read once. A live project's old rows add nothing: its `waits_on`
+ * comes from the new queue's waiting rows instead (`carry-over.ts`), and its watches from the new
+ * queue's queued rows. A settled watch wakes its row before anything else does, as the old tick
+ * settles watches first; then the first entry of `waits_on` that holds names the wake: a
  * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
- * waiting), or a start date arrived at `now`, which needs no read. A published version whose release
- * is unfinished wakes nothing by itself. A `watches` value of another shape wakes nothing and adds
- * a line. The watches a run stored on a queued row of the new queue are read too, in place of the
- * mirrored row's; their wake carries the watches' `after` steps.
+ * waiting), or a start date arrived at `now`, which needs no read. A published version whose
+ * release is unfinished wakes nothing by itself. A `watches` value of another shape wakes nothing
+ * and adds a line. The watches a run stored on a queued row of the new queue are read too, in
+ * place of the mirrored row's; their wake carries the watches' `after` steps. A row that still
+ * holds merges keeps its watch unsettled and unread: the tick merges first. This differs from the
+ * old `watchPipelines`, which settles such a watch while its merges are still pending.
  */
 export async function readWakes(
   tx: postgres.TransactionSql,
@@ -449,7 +462,8 @@ export async function readWakes(
   now: Date,
 ): Promise<Wakes> {
   const old = await tx<WakeRow[]>`
-    SELECT issue, title, source, rank, status, watches, waits_on AS "waitsOn" FROM engine_queue
+    SELECT issue, title, source, rank, status, watches, waits_on AS "waitsOn",
+      merges IS NOT NULL AS merging FROM engine_queue
      WHERE status IN ('queued', 'waiting')
        AND (watches IS NOT NULL OR (status = 'waiting' AND waits_on IS NOT NULL))
      ORDER BY issue`
@@ -457,8 +471,9 @@ export async function readWakes(
   const live = await liveProjects(tx)
   const isLive = (issue: string) => live.has(projectOf(issue))
   const ownWaiting = (await tx<WakeRow[]>`
-    SELECT issue, title, source, rank, 'waiting' AS status, NULL AS watches, waits_on AS "waitsOn"
-      FROM queue_items WHERE status = ${QueueStatus.Waiting} AND cardinality(waits_on) > 0
+    SELECT issue, title, source, rank, 'waiting' AS status, NULL AS watches, waits_on AS "waitsOn",
+      false AS merging FROM queue_items
+     WHERE status = ${QueueStatus.Waiting} AND cardinality(waits_on) > 0
      ORDER BY issue`).filter((row) => isLive(row.issue))
   const ownWaits = new Map(ownWaiting.map((row) => [row.issue, stringList(row.waitsOn)]))
   const kept = old.filter((row) => !isLive(row.issue))
@@ -467,15 +482,13 @@ export async function readWakes(
     .sort((a, b) => a.issue.localeCompare(b.issue))
   // A run's watch the new queue stored stands in for the mirrored row's, which stops changing once
   // the old engine is off.
-  const own = await tx<
-    { issue: string; title: string; source: string; rank: number; watches: unknown }[]
-  >`
-    SELECT issue, title, source, rank, watches FROM queue_items
+  const own = await tx<Omit<WakeRow, `status` | `waitsOn`>[]>`
+    SELECT issue, title, source, rank, watches, merges IS NOT NULL AS merging FROM queue_items
      WHERE status = ${QueueStatus.Queued} AND watches IS NOT NULL ORDER BY issue`
   const ownIssues = new Set(own.map((row) => row.issue))
   for (const row of own) {
     const mirrored = rows.find((each) => each.issue === row.issue)
-    if (mirrored) mirrored.watches = row.watches
+    if (mirrored) Object.assign(mirrored, { watches: row.watches, merging: row.merging })
     else rows.push({ ...row, status: `queued`, waitsOn: null })
   }
   const lines: string[] = []
@@ -483,6 +496,10 @@ export async function readWakes(
   const watchesOf = new Map<string, PipelineWatch[]>()
   for (const row of rows) {
     if (row.watches === null) continue
+    if (row.merging) {
+      unsettled.add(row.issue)
+      continue
+    }
     const watches = Watches(row.watches)
     if (watches instanceof type.errors) {
       unsettled.add(row.issue)

@@ -112,6 +112,19 @@ Deno.test(`a queued item whose release the tick cuts stays when the plan no long
   })
 })
 
+Deno.test(`a queued item with a pipeline watch stays, with its handoff, when the plan no longer holds it`, () => {
+  const rows = rowsOf(
+    item(`acme/seed#1`, { handoff: `H` }),
+    item(`acme/seed#2`, { handoff: `H` }),
+  )
+  replan(rows, plan(), NO_MERGES, [], new Set([`acme/seed#1`]))
+  expect(rows.items.get(`acme/seed#1`)).toMatchObject({ status: QueueStatus.Queued, handoff: `H` })
+  expect(rows.items.get(`acme/seed#2`)).toMatchObject({
+    status: QueueStatus.Dropped,
+    reason: `no longer a candidate`,
+  })
+})
+
 Deno.test(`a dropped item that finishes a merge is queued again by a plan that lists it`, () => {
   const rows = rowsOf(item(`acme/seed#1`, { status: QueueStatus.Dropped, reason: `closed` }))
   replan(rows, plan(`acme/seed#1`), { mergeAfter: [`acme/seed#1`], mergeStopped: [] })
