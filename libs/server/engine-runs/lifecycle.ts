@@ -719,7 +719,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())
     }
     try {
-      const held = await holdOnTwoFailures(deps.sql, deps.push, ended)
+      const held = await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
       if (held) pushes.push(held)
     } catch (error) {
       // As with the asks: the run stays closed, and the event says what failed.
@@ -825,7 +825,7 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
         logError(`run.settle_failed`, run.id, error)
       }
       try {
-        await holdOnTwoFailures(deps.sql, deps.push, ended)
+        await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
       } catch (error) {
         logError(`run.failure_hold_failed`, run.id, error)
       }

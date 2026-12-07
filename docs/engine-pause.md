@@ -84,8 +84,9 @@ time. So a fault that passes, such as a network outage, costs minutes, and one t
 one failed lead run per wait. The wait starts at 15 minutes again after a lead run of that account
 that ends well once the hold ran out, which deletes the row, and after a refusal that ends later,
 which turns the row into the refusal's hold (`holdOnTwoFailures` in
-`libs/server/engine-runs/failure-pause.ts`, `holdAccount` in `limit-refusal.ts`). No call lifts a
-hold early.
+`libs/server/engine-runs/failure-pause.ts`, `holdAccount` in `limit-refusal.ts`). A lead run that
+ends well while the hold is still in force, because it started before the hold, leaves the wait
+as it is: its success says little about the fault. No call lifts a hold early.
 
 A hold of 15 or 30 minutes sends no push. From 1 hour on, each hold sends one urgent push titled
 `Issuemill held <account>`, which names the reason, both runs with their issues, and when the

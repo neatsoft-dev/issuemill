@@ -113,7 +113,7 @@ export async function holdOnTwoFailures(
   sql: postgres.Sql,
   push: Pusher,
   run: Run,
-  now = new Date(),
+  now: Date,
 ): Promise<PushOutcome | null> {
   if (run.mode !== RunMode.Lead || SKIPPED_ENDS.includes(run.status)) return null
   const account = run.account ?? DEFAULT_ACCOUNT
