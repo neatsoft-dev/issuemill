@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { ADMIN_MODULES } from "./modules/registry.ts"
-import { adminShortcutRows } from "./shortcuts.ts"
+import { ADMIN_GO_KEYS, adminShortcutRows, LIST_FILTER_MODULES } from "./shortcuts.ts"
 import { adminText } from "./i18n.ts"
 
 /** The blog's own pages' `g` sequences, next to the modules'. */
@@ -52,6 +52,12 @@ describe("admin keyboard shortcuts", () => {
       .toEqual(expect.arrayContaining(["j", "k", "t", "o", "p", "s", "e"]))
     expect(rows("/blog/0195f0b4-3c1e-7a00-8000-000000000001").list.some((row) => row.keys === "j"))
       .toBe(false)
+  })
+
+  it("names only registered modules in its go-keys and list filters", () => {
+    const registered = ADMIN_MODULES.map((module) => module.id)
+    expect(registered).toEqual(expect.arrayContaining(Object.keys(ADMIN_GO_KEYS)))
+    expect(registered).toEqual(expect.arrayContaining([...LIST_FILTER_MODULES]))
   })
 
   it("lists the g sequences of the modules shown, in the rail's order", () => {
