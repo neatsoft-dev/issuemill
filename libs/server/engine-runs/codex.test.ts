@@ -5,6 +5,7 @@ import { Provider, RunMode } from "@domain/engine"
 import { codexAgent } from "./agent.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import {
+  CODEX_ANSWER_SCHEMA,
   codexArgs,
   codexModel,
   findSessionFile,
@@ -154,8 +155,78 @@ Deno.test(`the command line runs codex exec with the run's model, effort, schema
     `-`,
   ])
   expect(codexAgent.runFiles(PATHS)).toEqual([
-    { path: `/state/runs/id/answer-schema.json`, text: JSON.stringify(RESULT_JSON_SCHEMA) },
+    { path: `/state/runs/id/answer-schema.json`, text: JSON.stringify(CODEX_ANSWER_SCHEMA) },
   ])
+})
+
+/** Every object schema inside `schema`, the root included, with its path. */
+function objects(schema: unknown, path = `$`): [string, Record<string, unknown>][] {
+  if (schema === null || typeof schema !== `object`) return []
+  const node = schema as Record<string, unknown>
+  const own: [string, Record<string, unknown>][] = node.type === `object` ? [[path, node]] : []
+  const props = Object.entries((node.properties ?? {}) as Record<string, unknown>)
+  return [
+    ...own,
+    ...props.flatMap(([key, value]) => objects(value, `${path}.${key}`)),
+    ...objects(node.items, `${path}[]`),
+    ...((node.anyOf ?? []) as unknown[]).flatMap((branch, i) => objects(branch, `${path}|${i}`)),
+  ]
+}
+
+Deno.test(`every object in Codex's schema lists all its properties as required and no others`, () => {
+  const found = objects(CODEX_ANSWER_SCHEMA)
+  expect(found.length).toBeGreaterThan(5)
+  for (const [path, node] of found) {
+    expect({ path, extra: node.additionalProperties }).toEqual({ path, extra: false })
+    expect({ path, required: node.required }).toEqual({
+      path,
+      required: Object.keys(node.properties as object),
+    })
+  }
+})
+
+Deno.test(`Codex's schema gives every value a type and keeps an optional field as or-null`, () => {
+  const text = JSON.stringify(CODEX_ANSWER_SCHEMA)
+  expect(text).not.toContain(`{}`)
+  const props = (CODEX_ANSWER_SCHEMA as { properties: Record<string, { anyOf?: unknown[] }> })
+    .properties
+  for (const key of [`merge`, `order`, `relations`, `waits_on`, `watch`]) {
+    expect(props[key].anyOf).toContainEqual({ type: `null` })
+  }
+  // A field that was required already keeps its shape.
+  expect(props.summary).toEqual({ type: `string` })
+})
+
+Deno.test(`the schema Claude Code gets keeps its optional fields optional`, () => {
+  const schema = RESULT_JSON_SCHEMA as { required: string[]; additionalProperties?: unknown }
+  expect(schema.required).not.toContain(`merge`)
+  expect(schema.additionalProperties).toBeUndefined()
+})
+
+Deno.test(`an answer with a __proto__ key is read as an outcome, never a throw`, () => {
+  const text = `{"__proto__":{"a":1},${JSON.stringify(ANSWER).slice(1)}`
+  const facts = readCodexEvents([message(text)], CODEX_RUN)
+  expect(facts.outcome?.result).toMatchObject({ ...ANSWER, subtype: `success` })
+})
+
+Deno.test(`a null Codex writes for an optional field is dropped before the answer is checked`, () => {
+  const answer = {
+    ...ANSWER,
+    status: `parked`,
+    merge: [{ pr: `o/r#1`, head: `abc`, after: null }],
+    watch: null,
+    order: null,
+    relations: [{ from: `a`, to: `b`, kind: `blocked_by`, reason: null }],
+    waits_on: null,
+  }
+  const facts = readCodexEvents([message(JSON.stringify(answer))], CODEX_RUN)
+  expect(facts.outcome?.result).toEqual({
+    ...ANSWER,
+    status: `parked`,
+    merge: [{ pr: `o/r#1`, head: `abc` }],
+    relations: [{ from: `a`, to: `b`, kind: `blocked_by` }],
+    subtype: `success`,
+  })
 })
 
 Deno.test(`each Claude tier runs as its Codex model, and a gpt- model as itself`, () => {

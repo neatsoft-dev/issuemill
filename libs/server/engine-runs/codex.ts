@@ -86,9 +86,80 @@ export function codexArgs(
   ]
 }
 
+/** A JSON Schema node, as `RunAnswer.toJsonSchema()` writes it. */
+type SchemaNode = Record<string, unknown>
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === `object` && !Array.isArray(value)
+
+/** Whether `node` itself accepts null: a null type or a null branch, never a nested field's. */
+const acceptsNull = (node: SchemaNode): boolean =>
+  node.type === `null` || (Array.isArray(node.type) && node.type.includes(`null`)) ||
+  (Array.isArray(node.anyOf) && node.anyOf.some((branch) => acceptsNull(branch)))
+
+/**
+ * `schema` in the shape OpenAI's strict structured outputs accept, which `codex exec
+ * --output-schema` sends: every object has `additionalProperties: false` and lists all its
+ * properties in `required`, so a field that was optional becomes "or null", and a value of any
+ * type (`{}`) becomes a string or null.
+ */
+function strictSchema(schema: SchemaNode): SchemaNode {
+  if (Object.keys(schema).length === 0) return { type: [`string`, `null`] }
+  const node: SchemaNode = { ...schema }
+  if (isRecord(node.items)) node.items = strictSchema(node.items)
+  if (Array.isArray(node.anyOf)) node.anyOf = node.anyOf.map((branch) => strictSchema(branch))
+  if (isRecord(node.properties)) {
+    const required = new Set((node.required ?? []) as string[])
+    const properties = Object.fromEntries(
+      Object.entries(node.properties).map(([key, value]) => {
+        const strict = strictSchema(value as SchemaNode)
+        const nullable = required.has(key) || acceptsNull(strict)
+        return [key, nullable ? strict : { anyOf: [strict, { type: `null` }] }]
+      }),
+    )
+    node.properties = properties
+    node.required = Object.keys(properties)
+    node.additionalProperties = false
+  }
+  return node
+}
+
+/**
+ * The answer schema Codex gets: {@link RESULT_JSON_SCHEMA} made strict, since OpenAI refuses an
+ * object without `additionalProperties: false` (spy4x/issuemill#936). Claude Code keeps the
+ * original, whose optional fields stay optional.
+ */
+export const CODEX_ANSWER_SCHEMA = strictSchema(RESULT_JSON_SCHEMA as SchemaNode)
+
+/**
+ * `value` without the nulls strict mode made Codex write for fields `schema` has as optional, so
+ * `RunAnswer` reads them as absent. A null in a required field stays: it is the answer's own.
+ */
+function dropOptionalNulls(value: unknown, schema: SchemaNode): unknown {
+  if (Array.isArray(value)) {
+    return isRecord(schema.items)
+      ? value.map((item) => dropOptionalNulls(item, schema.items as SchemaNode))
+      : value
+  }
+  if (!isRecord(value)) return value
+  const object = Array.isArray(schema.anyOf)
+    ? (schema.anyOf as SchemaNode[]).find((branch) => isRecord(branch.properties))
+    : schema
+  if (!object || !isRecord(object.properties)) return value
+  const properties = object.properties as Record<string, SchemaNode>
+  const required = new Set((object.required ?? []) as string[])
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, item]) => item !== null || required.has(key))
+      .map((
+        [key, item],
+      ) => [key, Object.hasOwn(properties, key) ? dropOptionalNulls(item, properties[key]) : item]),
+  )
+}
+
 /** The files `codexArgs` names, which the supervisor writes before `codex` starts. */
 export const codexRunFiles = (dir: string) => [
-  { path: answerSchemaFile(dir), text: JSON.stringify(RESULT_JSON_SCHEMA) },
+  { path: answerSchemaFile(dir), text: JSON.stringify(CODEX_ANSWER_SCHEMA) },
 ]
 
 /** The sign-in folder of Codex account `account`, used as its `CODEX_HOME`. */
@@ -243,7 +314,11 @@ export function readCodexEvents(lines: readonly string[], run: Run): StreamFacts
       lastMessage = `prose`
       continue
     }
-    facts.outcome = toOutcome({ type: `result`, subtype: `success`, structured_output: answer })
+    facts.outcome = toOutcome({
+      type: `result`,
+      subtype: `success`,
+      structured_output: dropOptionalNulls(answer, RESULT_JSON_SCHEMA as SchemaNode),
+    })
     if (typeof answer.summary === `string` && answer.summary.trim()) {
       facts.activity = answer.summary.trim().slice(0, ACTIVITY_MAX)
     }

@@ -33,8 +33,12 @@ the set changes. Remove one of the two folders to offer it again.
 
 ## Codex
 
-Built from Codex's documented output, not from a run on the engine's host. What its docs leave open
-is listed under "Unconfirmed".
+Built from Codex's documented output; only the answer schema has been tried against a real
+`codex exec` (codex-cli 0.174.0, 2026-12-06). What its docs leave open is listed under
+"Unconfirmed".
+
+**Install.** `codex` must be in a folder on a run's `PATH`, such as `~/.local/bin`: a run cannot
+find one in `~/.npm-global/bin` and ends with "codex exited with 127".
 
 **Sign-in.** An account is signed in when its folder `~/.config/codex-<name>/` holds an
 `auth.json`, as `CODEX_HOME=~/.config/codex-<name> codex login` writes it. The engine lists the
@@ -52,7 +56,11 @@ codex exec --json -m <model> -c model_reasoning_effort="<effort>" \
 ```
 
 The brief comes on standard input. The supervisor writes `answer-schema.json`, the run's answer
-schema, into the run's folder first. The hooks are Claude Code's own stop-flag and message hooks.
+schema, into the run's folder first. OpenAI checks it in strict mode and refuses it otherwise, so
+Codex gets a strict copy of Claude Code's schema (`CODEX_ANSWER_SCHEMA`): every object lists all
+its properties as required with `additionalProperties: false`, an optional field becomes "or null",
+and the engine drops those nulls before it checks the answer. The hooks are Claude Code's own
+stop-flag and message hooks.
 
 **Guards.** A Claude write run loads the owner's Claude Code settings and `harness-rules` mod, so
 some guards hold even with permissions bypassed. Codex loads neither. The engine puts the mod's
@@ -102,8 +110,6 @@ shows.
 - Whether `-c hooks=…` with an inline table reaches `codex exec`, and whether its hooks run under
   `exec` at all. Without them a Codex run never sees the stop flag or the owner's messages: a
   graceful stop then waits out its grace period and becomes a stop at once.
-- Whether `--output-schema` is strict. A strict schema needs every property required; the answer
-  schema has optional ones.
 - Whether `turn.completed`'s usage is the thread's total or the turn's, and whether it counts a
   subagent's tokens. The estimate assumes the total, as Codex's source has it.
 - Whether `cached_input_tokens` is part of `input_tokens` and reasoning part of `output_tokens`, as
