@@ -67,6 +67,7 @@ Deno.test("limits only the groups whose files depend on nothing but their import
   expect(GROUPS.filter(selectable).flatMap((group) => group.paths)).toEqual([
     ...GROUPS[0].paths,
     ...groupOf(`apps/spa/src/offline/index.test.ts`)!.paths,
+    `apps/api/services/db-direct.test.ts`,
     `tests/ci-git-fetch.test.ts`,
     `tests/load/group-plan.test.ts`,
   ])

@@ -6,7 +6,6 @@
  *
  * @module
  */
-import { createSqlFromEnv } from "@spy4x/server/db"
 import {
   exitProcess,
   processArgs,
@@ -14,7 +13,7 @@ import {
   workingDirectory,
 } from "@spy4x/platform/server/process"
 import { main as askCli } from "../../libs/server/engine-asks/cli.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostPusher } from "./engine-run.ts"
 
 /**
@@ -25,7 +24,7 @@ export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run=
 
 /** Records one ask and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv)
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
     return 1

@@ -10,7 +10,6 @@
  * @module
  */
 import { delay } from "@std/async/delay"
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { idleWorktrees, sweptRepos } from "../../libs/server/engine-queue/close-out.ts"
@@ -25,7 +24,7 @@ import { digestSummary } from "../../libs/server/engine-report/summary.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { getRun } from "../../libs/server/engine-runs/store.ts"
 import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { hostEngineDeps, hostPusher } from "./engine-run.ts"
 import { readUpdateState, stoppedDeploys, updatePaths } from "./engine-update.ts"
@@ -46,7 +45,7 @@ export const PERMISSIONS = [
 
 /** Prints the report for `args` and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv)
   if (!sql) {
     console.log(`Missing environment variable: DB_HOST`)
     return 1

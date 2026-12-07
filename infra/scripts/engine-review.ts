@@ -8,7 +8,6 @@
  *
  * @module
  */
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -22,7 +21,7 @@ import {
 } from "../../libs/server/engine-review/review.ts"
 import { readProjectReviews } from "../../libs/server/engine-review/settings.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
@@ -70,7 +69,7 @@ export async function main(args: string[]): Promise<number> {
     console.log(`Missing environment variable: HOME`)
     return 1
   }
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv)
   if (!sql) {
     console.log(`Missing environment variable: DB_HOST`)
     return 1

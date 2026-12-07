@@ -21,7 +21,6 @@ import {
 } from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
-import { createSqlFromEnv } from "@spy4x/server/db"
 import {
   type EnvReader,
   exitProcess,
@@ -47,7 +46,7 @@ import { install } from "../../libs/server/engine-settings/install.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
 import { DOCKER_TIMEOUT_MS, runFiles } from "../../libs/server/engine-runs/run.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The checkout this script runs from. */
 const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)
@@ -307,9 +306,9 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
 
 /** Runs one command and answers its exit code. */
 export async function main(args: string[], env: EnvReader = processEnv): Promise<number> {
-  // One connection: every running run has a supervisor, and each connects to Postgres directly,
-  // so a pool of the usual size takes three of its 30 connections per run (docs/stack.md).
-  const sql = createSqlFromEnv(postgresEnv(env), { max: 1 })
+  // One connection: every running run has a supervisor, and each connects to Postgres directly
+  // (docs/stack.md, "Database connections").
+  const sql = createHostSql(env)
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
     return 1

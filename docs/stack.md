@@ -63,27 +63,48 @@ Defined in `infra/compose/`:
 
 ## Database connections
 
-Postgres allows 30 connections (`max_connections=30` in `compose.shared.yml`). Each API process and
+Postgres allows 64 connections (`max_connections=64` in `compose.shared.yml`). Each API process and
 the worker keep a pool of up to 10 connections, so a second API replica or a second worker would
 use them up. PgBouncer stands between: the apps connect to it, and it shares a fixed number of
 connections to Postgres among them, lending one for each transaction.
 
-| Client                           | Connects to | Pool                                      | Why                                                            |
-| -------------------------------- | ----------- | ----------------------------------------- | -------------------------------------------------------------- |
-| API queries (`sql`)              | PgBouncer   | 10 per API process                        | Ordinary queries and transactions                              |
-| Worker                           | PgBouncer   | 10                                        | Ordinary queries; its `pg_notify` runs inside a transaction    |
-| API `LISTEN` (`listenSql`)       | Postgres    | 1 per API process                         | A listener needs one session for as long as it runs            |
-| `migrate`                        | Postgres    | 1, while it runs                          | The runner's advisory lock belongs to one session              |
-| postgres-exporter, backup        | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
-| PgBouncer to Postgres            | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
+| Client                            | Connects to | Pool                                      | Why                                                            |
+| --------------------------------- | ----------- | ----------------------------------------- | -------------------------------------------------------------- |
+| API queries (`sql`)               | PgBouncer   | 10 per API process                        | Ordinary queries and transactions                              |
+| Worker                            | PgBouncer   | 10                                        | Ordinary queries; its `pg_notify` runs inside a transaction    |
+| API `LISTEN` (`listenSql`)        | Postgres    | 1 per API process                         | A listener needs one session for as long as it runs            |
+| `migrate`                         | Postgres    | 1, while it runs                          | The runner's advisory lock belongs to one session              |
+| postgres-exporter, backup         | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
+| PgBouncer to Postgres             | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
 | A run's supervisor (`engine:run`) | Postgres    | 1 per running run                         | It runs on the host, where only Postgres' port is published    |
+| Other engine processes            | Postgres    | 1 each; 2 for dispatch, tick and import   | They run on the host too                                       |
 
-PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. 20 to
-PgBouncer plus the direct ones leave a few of Postgres' 30 free for a `psql` session; raise
-`max_connections` before raising `PGBOUNCER_POOL_SIZE`. Every running run adds one connection, so
-the lead ceiling counts against the same 30. The API reads PgBouncer's address from
-`DB_HOST` and Postgres' from `DB_DIRECT_HOST` and `DB_DIRECT_PORT`; with those unset, as in the
-local browser run and CI, which have no PgBouncer, the listener uses `DB_HOST`.
+The other engine processes are the dispatcher (`engine:dispatch`, which also runs the tick), the
+chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`, `engine:mirror`,
+`engine:report`, `engine:retro`, `engine:review`, `website:numbers`), the failure notices'
+`engine:push`, and the commands a lead or the owner runs, such as `engine:agent-run` and
+`engine:settings`. Each takes its pool from `createHostSql` (`apps/api/services/db-direct.ts`).
+The dispatcher, `engine:tick` and `engine:import` hold a session lock on a connection of their own
+while they query, so they get a second one.
+
+PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. Postgres'
+connections, at most:
+
+- 34 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
+  `migrate` and a `psql` session 1 each (5); the dispatcher 2 and the chat starter 1 (3); the
+  timer jobs that can overlap, `engine:import` 2, `engine:mirror` 1, and on Mondays at 09:00
+  `engine:report` and `website:numbers` 1 each (5); and one failure notice (1).
+- 2 for every run that runs: its supervisor, and the one command its agent runs at a time. This
+  counts every kind of run: lead runs, chat runs, the daily retro and one review run per project
+  whose review is on (`engine:review`).
+
+With 64, that leaves room for 14 runs at once, 62 connections: a lead ceiling of 12 with two
+other runs beside it. The lead ceiling counts only lead runs, and Limits allows up to 99 or none,
+so a higher ceiling, or more reviewed projects, needs `max_connections` raised again, 2 for each
+run more, and the memory settings must still fit `DB_MEM_LIMIT` (`tests/compose-postgres.test.ts`).
+Raise `max_connections` before raising `PGBOUNCER_POOL_SIZE`. The API reads PgBouncer's address
+from `DB_HOST` and Postgres' from `DB_DIRECT_HOST` and `DB_DIRECT_PORT`; with those unset, as in
+the local browser run and CI, which have no PgBouncer, the listener uses `DB_HOST`.
 
 Transaction mode means a session setting lasts one transaction only: use `SET LOCAL` inside
 `sql.begin`, never `SET`, a session advisory lock or `LISTEN` on `sql`. postgres.js prepares every

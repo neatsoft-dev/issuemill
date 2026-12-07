@@ -9,7 +9,6 @@
  *
  * @module
  */
-import { createSqlFromEnv } from "@spy4x/server/db"
 import {
   type EnvReader,
   exitProcess,
@@ -19,7 +18,7 @@ import {
 } from "@spy4x/platform/server/process"
 import { compareTables, compareViews } from "../../libs/server/engine-mirror/compare.ts"
 import { readTimeZone } from "../../libs/server/engine-settings/install.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
 
 /** One comparison; answers the exit code. */
@@ -30,7 +29,7 @@ export async function main(
   const tables = args.includes(`--tables`)
   // SQLite's date(x, 'localtime') reads the process's zone: the engine's, as the views count days.
   Deno.env.set(`TZ`, readTimeZone(env))
-  const sql = createSqlFromEnv(postgresEnv(env))
+  const sql = createHostSql(env)
   if (!sql) {
     writeStderr(`Missing environment variable: DB_HOST\n`)
     return 1

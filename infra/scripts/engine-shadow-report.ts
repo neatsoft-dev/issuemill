@@ -6,20 +6,19 @@
  *
  * @module
  */
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import {
   main as reportCli,
   readReportInputs,
 } from "../../libs/server/engine-queue/shadow-report-cli.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The `engine:shadow-report` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`] as const
 
 /** Prints the report for `args` and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv)
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
     return 1

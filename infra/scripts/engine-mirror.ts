@@ -12,7 +12,6 @@
  */
 import { DatabaseSync } from "node:sqlite"
 import type postgres from "postgres"
-import { createSqlFromEnv } from "@spy4x/server/db"
 import {
   type EnvReader,
   exitProcess,
@@ -26,7 +25,7 @@ import {
   recordCheckouts,
   scanCheckouts,
 } from "../../libs/server/engine-mirror/checkouts.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The old engine's SQLite file. Required: there is no default, so no run guesses a file. */
 export function engineSqlitePath(env: EnvReader = processEnv): string {
@@ -108,7 +107,7 @@ export async function pass(
 
 /** The task's entry point: {@link pass} against the Postgres the `DB_*` variables name. */
 export async function main(env: EnvReader = processEnv): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(env))
+  const sql = createHostSql(env)
   if (!sql) {
     writeStderr(`Missing environment variable: DB_HOST\n`)
     return 1

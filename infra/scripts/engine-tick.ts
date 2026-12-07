@@ -10,7 +10,6 @@
  *
  * @module
  */
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -29,7 +28,7 @@ import {
   tagPipeline,
 } from "../../libs/server/engine-queue/wakes.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { accountsFile, hostScan } from "./engine-run.ts"
 
@@ -101,7 +100,7 @@ export async function main(args: string[]): Promise<number> {
     console.log(JSON.stringify({ success: false, error: (error as Error).message }))
     return 1
   }
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv, HOST_LOCK_POOL_MAX)
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
     return 1

@@ -55,7 +55,7 @@ Each profile in `COMPOSE_PROFILES` starts one optional part of the stack.
 | `DB_NAME`                                    | The database's name.                                                                      | `app`        | [Restore](restore.md)                      |
 | `DB_USER`                                    | The database user. PgBouncer logs in with it too.                                         | `app`        |                                            |
 | `DB_PASS`                                    | The database password. PgBouncer logs in with it too.                                     | secret       | [Deploy](deploy.md#the-env-file)           |
-| `PGBOUNCER_POOL_SIZE`                        | How many connections PgBouncer keeps to Postgres. Keep it under 30 minus the direct ones. | `20`         | [The stack](stack.md#database-connections) |
+| `PGBOUNCER_POOL_SIZE`                        | How many connections PgBouncer keeps to Postgres. Keep it under 64 minus the direct ones. | `20`         | [The stack](stack.md#database-connections) |
 | `PGBOUNCER_MAX_CLIENT_CONN`                  | How many connections PgBouncer accepts from the apps.                                     | `200`        | [The stack](stack.md#database-connections) |
 | `PGBOUNCER_CPU_LIMIT`, `PGBOUNCER_MEM_LIMIT` | PgBouncer's CPU and memory limit.                                                         | `0.5`, `64M` |                                            |
 

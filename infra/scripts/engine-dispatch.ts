@@ -29,7 +29,6 @@
  */
 import { delay } from "@std/async/delay"
 import { fromFileUrl } from "@std/path"
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { type EnvReader, exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -79,7 +78,7 @@ import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/state.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
   hostAccountFiles,
   hostEngineDeps,
@@ -159,7 +158,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     console.error(`dispatcher: Missing environment variable: HOME`)
     return 1
   }
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv, HOST_LOCK_POOL_MAX)
   if (!sql) {
     console.error(`dispatcher: Missing environment variable: DB_HOST`)
     return 1

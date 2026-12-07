@@ -19,13 +19,13 @@ services:
         '-c',
         'shared_buffers=${DB_SHARED_BUFFERS:-512MB}', # A quarter of the container's memory limit. The five DB_* defaults here fit DB_MEM_LIMIT=2048m; a larger limit sets them beside it (infra/envs/.env.example)
         '-c',
-        'work_mem=${DB_WORK_MEM:-16MB}', # Memory for sorting/hash joins per operation; 30 connections can each use it
+        'work_mem=${DB_WORK_MEM:-16MB}', # Memory for sorting/hash joins per operation; 64 connections can each use it
         '-c',
         'maintenance_work_mem=${DB_MAINTENANCE_WORK_MEM:-128MB}', # Memory for maintenance operations
         '-c',
         'effective_cache_size=${DB_EFFECTIVE_CACHE_SIZE:-1536MB}', # Shared buffers plus the page cache the limit leaves: three quarters of it
         '-c',
-        'max_connections=30', # Limit max client connections
+        'max_connections=64', # Limit max client connections; the worst case is in docs/stack.md, "Database connections"
         '-c',
         'wal_buffers=16MB', # Increase write-ahead log (WAL) buffers
         '-c',
@@ -104,8 +104,9 @@ services:
       - DB_PASSWORD=${DB_PASS}
       - AUTH_TYPE=scram-sha-256
       - POOL_MODE=transaction
-      # Connections to Postgres. With Postgres' max_connections=30 this leaves room for the
-      # LISTEN connection, migrate, postgres-exporter, the backup and a psql session.
+      # Connections to Postgres. With Postgres' max_connections=64 this leaves room for the
+      # LISTEN connection, migrate, postgres-exporter, the backup, a psql session and the engine's
+      # processes on the host (docs/stack.md, "Database connections").
       - DEFAULT_POOL_SIZE=${PGBOUNCER_POOL_SIZE:-20}
       - MAX_DB_CONNECTIONS=${PGBOUNCER_POOL_SIZE:-20}
       # Connections from the apps: 10 per API process, 10 per worker, 1 per one-off script.

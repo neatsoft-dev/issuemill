@@ -6,19 +6,18 @@
  *
  * @module
  */
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { main as agentRunCli } from "../../libs/server/engine-runs/agent-run.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The `engine:agent-run` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`, `--allow-run=gh`] as const
 
 /** Runs the command and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv)
   if (!sql) {
     console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
     return 1

@@ -10,7 +10,6 @@
  */
 import { delay } from "@std/async/delay"
 import { fromFileUrl } from "@std/path"
-import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
@@ -23,7 +22,7 @@ import {
 } from "../../libs/server/engine-runs/chat-starter.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
@@ -55,7 +54,7 @@ export async function main(args: string[], signal: AbortSignal): Promise<number>
     console.error(`usage: engine:chat [--once]`)
     return 2
   }
-  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  const sql = createHostSql(processEnv)
   if (!sql) {
     console.error(`chat: Missing environment variable: DB_HOST`)
     return 1

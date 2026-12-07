@@ -11,7 +11,6 @@
  */
 import { open, readdir, stat } from "node:fs/promises"
 import { join } from "@std/path"
-import { createSqlFromEnv } from "@spy4x/server/db"
 import {
   type EnvReader,
   exitProcess,
@@ -22,7 +21,7 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import type { TranscriptFiles } from "../../libs/server/engine-import/files.ts"
 import { importTranscripts } from "../../libs/server/engine-import/import.ts"
 import type { Gh } from "../../libs/server/engine-import/pr-stats.ts"
-import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 
 /** Runs `read`, answering null when the path does not exist. */
 async function orNull<T>(read: () => Promise<T>): Promise<T | null> {
@@ -81,7 +80,7 @@ export function projectsDir(env: EnvReader): string {
 
 /** One pass; answers the exit code. */
 export async function main(env: EnvReader = processEnv): Promise<number> {
-  const sql = createSqlFromEnv(postgresEnv(env))
+  const sql = createHostSql(env, HOST_LOCK_POOL_MAX)
   if (!sql) {
     writeStderr(`Missing environment variable: DB_HOST\n`)
     return 1
