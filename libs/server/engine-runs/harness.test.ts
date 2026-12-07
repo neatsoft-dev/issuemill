@@ -31,20 +31,26 @@ const env = (value?: string) => ({
   get: (name: string) => name === `ENGINE_HARNESS` ? value : undefined,
 })
 
-/** A file system holding exactly `files`, by absolute path. */
-function fakeFs(files: Record<string, string>): Pick<FileSystemPort, `readDir` | `readText`> {
+/**
+ * A file system holding exactly `files` and the symbolic links `links`, by absolute path. Like the
+ * runtime's, it lists a link as neither a file nor a folder, and a missing folder as empty.
+ */
+function fakeFs(
+  files: Record<string, string>,
+  links: string[] = [],
+): Pick<FileSystemPort, `readDir` | `readText`> {
   return {
     readText: (path) => Promise.resolve(files[path] ?? null),
     readDir(path) {
       const prefix = `${path}/`
-      const names = Object.keys(files).filter((file) => file.startsWith(prefix))
-      if (names.length === 0) return Promise.reject(new Error(`no folder ${path}`))
-      return Promise.resolve(names.map((file) => ({
-        name: file.slice(prefix.length),
-        isFile: true,
-        isDirectory: false,
-        isSymlink: false,
-      })))
+      const listed = (paths: string[], isFile: boolean) =>
+        paths.filter((file) => file.startsWith(prefix)).map((file) => ({
+          name: file.slice(prefix.length),
+          isFile,
+          isDirectory: false,
+          isSymlink: !isFile,
+        }))
+      return Promise.resolve([...listed(Object.keys(files), true), ...listed(links, false)])
     },
   }
 }
@@ -157,8 +163,11 @@ Deno.test(`a folder of the installation's own passes its own agents and rules`, 
 Deno.test(`a harness folder without rules, without agents or with a broken agent fails`, async () => {
   const dir = `/srv/h`
   await expect(readHarness(dir, fakeFs({}))).rejects.toThrow(`has no rules.md`)
-  await expect(readHarness(dir, fakeFs({ [`${dir}/rules.md`]: `x` })))
-    .rejects.toThrow(`has no agents folder`)
+  const unreadable = {
+    ...fakeFs({ [`${dir}/rules.md`]: `x` }),
+    readDir: () => Promise.reject(new Error(`no folder`)),
+  }
+  await expect(readHarness(dir, unreadable)).rejects.toThrow(`has no agents folder`)
   const broken = { [`${dir}/rules.md`]: `x`, [`${dir}/agents/a.md`]: `no front matter` }
   await expect(readHarness(dir, fakeFs(broken))).rejects.toThrow(`a.md`)
   const twice = {
@@ -167,6 +176,21 @@ Deno.test(`a harness folder without rules, without agents or with a broken agent
     [`${dir}/agents/b.md`]: AGENT,
   }
   await expect(readHarness(dir, fakeFs(twice))).rejects.toThrow(`name checker`)
+})
+
+Deno.test(`an agent file that is a symbolic link fails, naming the file`, async () => {
+  const dir = `/srv/h`
+  const files = { [`${dir}/rules.md`]: `x`, [`${dir}/agents/checker.md`]: AGENT }
+  await expect(readHarness(dir, fakeFs(files, [`${dir}/agents/linked.md`])))
+    .rejects.toThrow(`the agent file linked.md in ${dir}/agents is not a regular file`)
+})
+
+Deno.test(`a harness whose agents folder is missing, empty or holds no .md file fails`, async () => {
+  const dir = `/srv/h`
+  const rules = { [`${dir}/rules.md`]: `x` }
+  await expect(readHarness(dir, fakeFs(rules))).rejects.toThrow(`has no agent files`)
+  const notes = { ...rules, [`${dir}/agents/notes.txt`]: AGENT }
+  await expect(readHarness(dir, fakeFs(notes))).rejects.toThrow(`has no agent files`)
 })
 
 Deno.test(`a missing harness folder fails`, async () => {

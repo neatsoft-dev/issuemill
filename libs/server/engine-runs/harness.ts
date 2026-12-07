@@ -103,9 +103,10 @@ export function agentOf(file: string, text: string): [string, AgentDefinition] {
 }
 
 /**
- * Reads the harness in `dir`: every `agents/*.md` and `rules.md`. Throws when the folder, its
- * `agents` folder or a non-empty `rules.md` is missing, an agent file is wrong, or two files name
- * one agent, so a run never starts on half a harness.
+ * Reads the harness in `dir`: every `agents/*.md` and `rules.md`. Throws when the folder or a
+ * non-empty `rules.md` is missing, the `agents` folder is unreadable or holds no `.md` file, an
+ * agent file is not a regular file (a symbolic link) or is wrong, or two files name one agent, so a
+ * run never starts on half a harness.
  */
 export async function readHarness(
   dir: string,
@@ -118,10 +119,13 @@ export async function readHarness(
   const entries = await fs.readDir(agentsDir).catch(() => {
     throw new Error(`the harness in ${dir} has no agents folder`)
   })
-  const names = entries
-    .filter((entry) => entry.isFile && entry.name.endsWith(`.md`))
-    .map((entry) => entry.name)
-    .sort()
+  const md = entries.filter((entry) => entry.name.endsWith(`.md`))
+  const notFile = md.find((entry) => !entry.isFile)
+  if (notFile) {
+    throw new Error(`the agent file ${notFile.name} in ${agentsDir} is not a regular file`)
+  }
+  if (md.length === 0) throw new Error(`the harness in ${dir} has no agent files`)
+  const names = md.map((entry) => entry.name).sort()
   const agents: Record<string, AgentDefinition> = {}
   for (const file of names) {
     const text = await fs.readText(join(agentsDir, file))

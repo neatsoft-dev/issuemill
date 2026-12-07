@@ -189,7 +189,8 @@ harness in `harness/` at the repository root:
 The supervisor reads the folder when `claude` starts and passes every `agents/*.md` as
 `--agents '<json>'` and `rules.md` as `--append-system-prompt-file`. Agents and rules passed this
 way come on top of whatever the machine's `~/.claude` holds. Any other value, or a relative path, stops every engine command at its start; a
-folder without `rules.md` or `agents/`, or with a broken agent file, fails the run with an error
+folder without `rules.md`, without any `agents/*.md`, with an agent file that is a symbolic link
+or with a broken agent file, fails the run with an error
 event before `claude` starts. A read run (a chat question, the retro) gets no harness: it starts
 no agent and follows its brief alone. A Codex or Antigravity run gets no harness yet.
 
