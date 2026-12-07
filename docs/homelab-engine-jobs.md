@@ -324,6 +324,14 @@ Each pass, `deno task engine:update`:
 4. else fast-forwards the clone, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
 
+A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
+push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting
+leaves `push` off ([Activating a repository](woodpecker-ci-setup.md#activating-a-repository)).
+With it on, a day of merges every ten minutes and an hour-long CI queue cancelled every push
+pipeline before it started, and nothing deployed
+([#1034](https://github.com/spy4x/ringmaster/issues/1034)). Such a day shows as one hold, "the
+checks of … still run", and pushes `issuemill: update stuck` an hour on, as below.
+
 Lead runs live in their own units and survive the deploy, so a pass never waits for them. The unit
 is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.
 

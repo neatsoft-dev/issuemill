@@ -169,10 +169,10 @@ A cron run on `main` every night runs both workflows: `check`, `secrets`, the st
 `backup-restore`, `alert-rules`, `runtimes`), and in `ci-browser.yml` `browser`, the full
 `lighthouse` run and `e2e-full`. It skips the images, which the push to `main` built, and
 `e2e-smoke`, whose specs `e2e-full` runs too. The slow steps, `e2e-full` and the full Lighthouse
-run, run here rather than on each push to `main` for two reasons: the repository cancels a running
-push or pull-request pipeline when a newer one starts, but never a cron one, so the run finishes;
-and a merge no longer waits for them. A red nightly run is the sign that a merge broke something
-pull requests do not test. It blocks nothing.
+run, run here rather than on each push to `main` for two reasons: each push pipeline runs in its
+turn ([Activating a repository](#activating-a-repository)), so an hour of browser tests on every
+merge would hold the queue for hours on a busy day; and a merge no longer waits for them. A red
+nightly run is the sign that a merge broke something pull requests do not test. It blocks nothing.
 
 Woodpecker keeps crons on the server, not in the workflow files, so create it once per repository:
 
@@ -208,6 +208,16 @@ reads them.
    template.
 3. Check that a pull request without `[WIP]` in its title shows both statuses,
    `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser` (`gh pr checks <number>`).
+4. In the repository's settings, **Cancel previous pipelines**, keep `pull_request` and
+   `pull_request_metadata` and leave `push` off. The engine update deploys only a commit of `main`
+   whose push pipeline is green ([The engine update](homelab-engine-jobs.md#the-engine-update)).
+   With `push` on, Woodpecker cancels a waiting push pipeline whenever the next merge lands, so on
+   a busy day no commit of `main` turns green and nothing deploys
+   ([#1034](https://github.com/spy4x/ringmaster/issues/1034)). Woodpecker keeps this setting in
+   its database only, so set it again on a rebuilt CI server, with the API too:
+   `tools/woodpecker-api.sh repos/<repo id> -X PATCH -H 'Content-Type: application/json' -d
+   '{"cancel_previous_pipeline_events":["pull_request","pull_request_metadata"]}'` from the
+   dotfiles repository.
 
 ## Releases
 
