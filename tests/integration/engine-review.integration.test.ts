@@ -9,6 +9,7 @@ import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
 import {
   main as reviewCli,
   REVIEW_BUDGET_MICROS,
+  reviewAllow,
   reviewReads,
   SIGNALS_BRIEF,
 } from "@server/engine-review/review.ts"
@@ -64,27 +65,32 @@ const engine = (sql: postgres.Sql, now: Date, files = fakeFiles()) =>
     runsDir: RUNS_DIR,
   })
 
-/** Starts a run named `name` in `cwd` at `at`, then gives it `status` and `cost` when given. */
+/**
+ * Starts a run named `name` in `cwd` at `at`, by default as a review run starts (read mode, the
+ * review's tools), then gives it `status` and `cost` when given.
+ */
 async function run(
   sql: postgres.Sql,
-  { name = `review`, cwd = SEED, at = T0, status, cost }: {
+  { name = `review`, cwd = SEED, at = T0, status, cost, mode = RunMode.Read, allow }: {
     name?: string
     cwd?: string
     at?: Date
     status?: RunStatus
     cost?: number
+    mode?: RunMode
+    allow?: string[]
   } = {},
 ): Promise<string> {
   const outcome = await start(engine(sql, at), {
     name,
-    mode: RunMode.Read,
+    mode,
     model: `haiku`,
     effort: `low`,
     cwd,
     deadlineSec: 60,
     budgetMicros: REVIEW_BUDGET_MICROS,
     maxTurns: 5,
-    allow: [],
+    allow: allow ?? reviewAllow(`seed`),
     brief: `x`,
   })
   if (!outcome.body.success) throw new Error(outcome.body.error)
@@ -97,7 +103,12 @@ async function run(
 }
 
 /** The review command on `sql` at `now`, wired as `engine:review` wires it, the signals faked. */
-function review(sql: postgres.Sql, now: Date, files = fakeFiles()) {
+function review(
+  sql: postgres.Sql,
+  now: Date,
+  files = fakeFiles(),
+  signals = () => Promise.resolve({ code: 0, text: `written` }),
+) {
   return reviewCli([], {
     oldEngineState: () => Promise.resolve(`inactive\n`),
     deployRefusal: () => Promise.resolve(null),
@@ -105,7 +116,7 @@ function review(sql: postgres.Sql, now: Date, files = fakeFiles()) {
     reviews: () => readProjectReviews(sql),
     readText: (path) => Promise.resolve(path === `${SEED}/${SIGNALS_BRIEF}` ? BRIEF : null),
     exists: () => Promise.resolve(true),
-    signals: () => Promise.resolve({ code: 0, text: `written` }),
+    signals,
     start: (input) => start(engine(sql, now, files), input),
     ask: () => Promise.reject(new Error(`the job asked claude`)),
     now: () => now,
@@ -152,6 +163,87 @@ Deno.test(`the day's review cost sums finished reviews' cost and running ones' b
     await run(sql, { at: new Date(T0.getTime() - 25 * HOUR), status: RunStatus.Done, cost: 9 })
     await run(sql, { name: `retro`, at: T0, status: RunStatus.Done, cost: 5_000_000 })
     expect(await dayCost()).toBe(700_000 + REVIEW_BUDGET_MICROS)
+  })
+})
+
+Deno.test(`a run named review that is not a review run (write mode, or no review push) counts neither as the last review nor toward the cap`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    const { lastReview, dayCost } = reviewReads(sql, () => T0)
+    const unmarked = [
+      { mode: RunMode.Write },
+      { allow: reviewAllow(`seed`).filter((rule) => !rule.includes(`agent-run push`)) },
+    ]
+    const at = new Date(T0.getTime() - HOUR)
+    for (const shape of unmarked) {
+      await run(sql, { ...shape, at })
+      await run(sql, { ...shape, at, status: RunStatus.Done, cost: 9 })
+    }
+    expect(await lastReview(SEED)).toBeNull()
+    expect(await dayCost()).toBe(0)
+  })
+})
+
+Deno.test(`two reviews of one project run one after the other inside the lock`, async () => {
+  await withSchema(async (sql) => {
+    const { exclusive } = reviewReads(sql, () => T0)
+    const order: string[] = []
+    let release = () => {}
+    const held = new Promise<void>((resolve) => release = resolve)
+    const first = exclusive(`seed`, async () => {
+      order.push(`first in`)
+      await held
+      order.push(`first out`)
+    })
+    while (order.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
+    const second = exclusive(`seed`, () => Promise.resolve(order.push(`second in`)))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(order).toEqual([`first in`])
+    release()
+    await Promise.all([first, second])
+    expect(order).toEqual([`first in`, `first out`, `second in`])
+  })
+})
+
+Deno.test(`reviews of different projects do not wait on each other`, async () => {
+  await withSchema(async (sql) => {
+    const { exclusive } = reviewReads(sql, () => T0)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => release = resolve)
+    let entered = false
+    const first = exclusive(`seed`, async () => {
+      entered = true
+      await held
+    })
+    while (!entered) await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(await exclusive(`ledger`, () => Promise.resolve(`ran`))).toBe(`ran`)
+    release()
+    await first
+  })
+})
+
+Deno.test(`two jobs started at the same moment start one review`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO project_reviews (project, updated_by) VALUES (${`seed`}, 1)`
+    // Each job's signals task waits until both jobs passed their stop check, or one second: without
+    // the lock both pass it before either starts, with it the second waits for the first's start.
+    let arrived = 0
+    const both = async () => {
+      arrived++
+      const until = Date.now() + 1_000
+      while (arrived < 2 && Date.now() < until) await new Promise((ok) => setTimeout(ok, 10))
+      return { code: 0, text: `written` }
+    }
+    const outcomes = await Promise.all([
+      review(sql, T0, fakeFiles(), both),
+      review(sql, T0, fakeFiles(), both),
+    ])
+    expect(outcomes.map((outcome) => outcome.code)).toEqual([0, 0])
+    expect(outcomes.filter((outcome) => outcome.text.includes(`started`)).length).toBe(1)
+    expect(outcomes.filter((outcome) => outcome.text.includes(`one already ran`)).length).toBe(1)
+    const [{ count }] = await sql`SELECT count(*)::int AS count FROM runs`
+    expect(count).toBe(1)
   })
 })
 

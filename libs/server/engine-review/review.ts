@@ -4,8 +4,12 @@
  * `infra/agents/self-improve.md` tells an agent what to file. This is only its trigger: for each
  * project whose review is on, it runs that checkout's signals task itself, so no setting or token
  * reaches a run, then starts one read run in the checkout on the checkout's brief, unless a stop
- * holds. `--dry-run <project>` does the same with `claude` in the foreground and read-only tools,
- * starting no run. Every machine access is a port, so the tests start nothing.
+ * holds. The run's filing and commenting rules name the product's own repository (two gaps in
+ * docs/engine-review.md, "Tools"). One project's check
+ * and start hold a lock, so two jobs at once start one review. `--dry-run <project>` does the same
+ * with `claude` in the foreground and read-only tools, starting no run; it is the owner's own
+ * command, so it checks no stop and its cost is not counted. Every machine access is a port, so
+ * the tests start nothing.
  *
  * @module
  */
@@ -15,7 +19,7 @@ import { type } from "arktype"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
-import { checkoutOf, codeProject } from "@server/engine-settings/install.ts"
+import { checkoutOf, codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { retroStop } from "@server/engine-lessons/retro.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
@@ -25,7 +29,7 @@ import { READ_RUN_REFUSED } from "@server/engine-runs/claude-args.ts"
 /** The brief a Seed product ships for its agent, relative to its checkout. */
 export const SIGNALS_BRIEF = `infra/agents/self-improve.md`
 
-/** Every review run's name, which {@link ReviewDeps.lastReview} looks for. */
+/** Every review run's name; {@link reviewReads} looks for it with the run's mode and push rule. */
 export const REVIEW_NAME = `review`
 
 /** A project's review started this recently, unless it failed or hit the usage limit, stops the next. */
@@ -69,14 +73,24 @@ export const engineConfig = (): string => `${INSTALL_DIR}/deno.jsonc`
 export const pushCommand = (): string =>
   `deno task --config ${engineConfig()} engine:agent-run push`
 
-/** What a review run may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing and the push. */
-export function reviewAllow(): string[] {
+/** The push rule, which only a review run carries: {@link reviewReads} counts runs by it. */
+const pushRule = (): string => `Bash(${pushCommand()}:*)`
+
+/**
+ * What a review run of `project` may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing
+ * and commenting with `--repo <owner>/<project>`, the scan and the push. Claude Code reads `:*` as
+ * a space and then anything, so `--repo acme/seed:*` does not match `--repo acme/seed-other`. Not
+ * refused: a second `--repo` later in the command, and a comment given another repository's issue
+ * URL, which `gh` posts there whatever `--repo` says.
+ */
+export function reviewAllow(project: string): string[] {
+  const repo = ownerRepo(project)
   return [
     ...REVIEW_READ_ALLOW,
-    `Bash(gh issue create:*)`,
-    `Bash(gh issue comment:*)`,
+    `Bash(gh issue create --repo ${repo}:*)`,
+    `Bash(gh issue comment --repo ${repo}:*)`,
     `Bash(gitleaks stdin --redact)`,
-    `Bash(${pushCommand()}:*)`,
+    pushRule(),
   ]
 }
 
@@ -116,18 +130,46 @@ export interface ReviewDeps {
   signals(cwd: string, out: string): Promise<CommandAnswer>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
+  /** Runs `fn` while no other job runs it for `project`; a second caller waits. */
+  exclusive<T>(project: string, fn: () => Promise<T>): Promise<T>
   /** Runs `claude -p` in `cwd` with `args` and `brief` as its prompt, for a dry run. */
   ask(args: string[], brief: string, cwd: string): Promise<CommandAnswer>
   now(): Date
   home: string
 }
 
-/** The review's database reads. */
+/**
+ * The first key of the job's per-project lock. Not the switch's `REVIEW_LOCK`, which the switch
+ * holds as a transaction lock for its whole signals task.
+ */
+const REVIEW_JOB_LOCK = 4_900_724
+
+/**
+ * The review's database reads and its lock. A review run is a run named `review` in read mode
+ * that carries {@link pushRule}: `runs` has no kind column, and no other run carries that rule.
+ * The lock is a session-level advisory lock per project on a connection of its own, so the
+ * database must be Postgres itself, not a pooler in transaction mode.
+ */
 export function reviewReads(
   sql: postgres.Sql,
   now: () => Date,
-): Pick<ReviewDeps, `ownPause` | `groupHold` | `lastReview` | `dayCost`> {
+): Pick<ReviewDeps, `ownPause` | `groupHold` | `lastReview` | `dayCost` | `exclusive`> {
+  const marked = () =>
+    sql`name = ${REVIEW_NAME} AND mode = ${RunMode.Read} AND allow @> ${sql.array([pushRule()])}`
   return {
+    exclusive: async (project, fn) => {
+      const lock = await sql.reserve()
+      try {
+        await lock`SELECT pg_advisory_lock(${REVIEW_JOB_LOCK}, hashtext(${project}))`
+        try {
+          return await fn()
+        } finally {
+          await lock`SELECT pg_advisory_unlock(${REVIEW_JOB_LOCK}, hashtext(${project}))`
+        }
+      } finally {
+        lock.release()
+      }
+    },
     ownPause: () => readOwnPause(sql, now()),
     groupHold: async (cwd) => {
       const { account } = await readRunAccount(sql, codeProject(null, cwd))
@@ -136,7 +178,7 @@ export function reviewReads(
     lastReview: async (cwd) => {
       const [row] = await sql<{ at: Date | null }[]>`
         SELECT MAX(started_at) AS at FROM runs
-        WHERE name = ${REVIEW_NAME} AND cwd = ${cwd}
+        WHERE ${marked()} AND cwd = ${cwd}
           AND status NOT IN (${RunStatus.Failed}, ${RunStatus.Limited})`
       return row?.at ?? null
     },
@@ -145,7 +187,7 @@ export function reviewReads(
         SELECT SUM(CASE WHEN status = ${RunStatus.Running} THEN budget_micros
                         ELSE COALESCE(cost_micros, 0) END) AS micros
         FROM runs
-        WHERE name = ${REVIEW_NAME} AND started_at > ${new Date(now().getTime() - 86_400_000)}`
+        WHERE ${marked()} AND started_at > ${new Date(now().getTime() - 86_400_000)}`
       return Number(row?.micros ?? 0)
     },
   }
@@ -179,6 +221,8 @@ export async function projectStop(deps: ReviewDeps, cwd: string): Promise<string
 /** What the runner adds to the checkout's brief. */
 export interface RunnerNotes {
   project: string
+  /** The product's repository, `<owner>/<project>`, the only one the run may file in. */
+  repo: string
   date: string
   out: string
   push: string
@@ -187,8 +231,8 @@ export interface RunnerNotes {
 
 /**
  * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
- * written already, the push that replaces the product's own notifier, and, for a dry run, to file
- * nothing.
+ * written already, the `--repo` every filing and comment must name ({@link reviewAllow}), the push
+ * that replaces the product's own notifier, and, for a dry run, to file nothing.
  */
 export function reviewBrief(brief: string, notes: RunnerNotes): string {
   return [
@@ -199,6 +243,9 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `- Project \`${notes.project}\`, ${notes.date}.`,
     `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
     `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
+    `- File and comment only in \`${notes.repo}\`, with \`--repo\` right after the command: ` +
+    `\`gh issue create --repo ${notes.repo}\` and \`gh issue comment --repo ${notes.repo} ` +
+    `<number>\`, then the other flags. Any other form is refused.`,
     `- Notify the owner with \`${notes.push} "Decided: <issue title>" "<one sentence and the ` +
     `link>"\` instead of \`deno task signals:notify\`.`,
     ...(notes.dry
@@ -210,8 +257,8 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
   ].join(`\n`)
 }
 
-/** A review run of `cwd`'s project on `brief`. */
-export const reviewInput = (brief: string, cwd: string): StartInput => ({
+/** A review run of `project` in its checkout `cwd` on `brief`. */
+export const reviewInput = (brief: string, cwd: string, project: string): StartInput => ({
   name: REVIEW_NAME,
   mode: RunMode.Read,
   model: `opus`,
@@ -220,7 +267,7 @@ export const reviewInput = (brief: string, cwd: string): StartInput => ({
   deadlineSec: REVIEW_DEADLINE_SEC,
   budgetMicros: REVIEW_BUDGET_MICROS,
   maxTurns: REVIEW_MAX_TURNS,
-  allow: reviewAllow(),
+  allow: reviewAllow(project),
   brief,
 })
 
@@ -289,14 +336,17 @@ async function prepare(
     return { refused: `deno task signals exited ${signals.code}: ${tail(signals.text)}` }
   }
   const push = pushCommand()
-  return { cwd, brief: reviewBrief(brief, { project, date, out, push, dry }) }
+  const repo = ownerRepo(project)
+  return { cwd, brief: reviewBrief(brief, { project, repo, date, out, push, dry }) }
 }
 
 /**
  * The daily job: stops on {@link engineStop} with exit 0; else, for each project whose review is
- * on, skips it on {@link projectStop}, or gets its brief and bundle ready and starts its run. One
- * line per project. A checkout without the feature, a failed signals task or a failed start is
- * exit 1, after the other projects had their turn.
+ * on, skips it on {@link projectStop}, or gets its brief and bundle ready and starts its run, all
+ * inside {@link ReviewDeps.exclusive}, so a second job waits and then sees this one's run. One line
+ * per project. A name that is not a project's slug (`../x`, `a/b`) is refused before any path is
+ * built from it. Such a name, a checkout without the feature, a failed signals task or a failed
+ * start is exit 1, after the other projects had their turn.
  */
 async function live(deps: ReviewDeps): Promise<CommandAnswer> {
   const stop = await engineStop(deps)
@@ -306,18 +356,24 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
   const lines: string[] = []
   let code = 0
   for (const project of projects) {
+    if (ProjectName(project) instanceof type.errors) {
+      lines.push(`review ${project}: refused: not a project name`)
+      code = 1
+      continue
+    }
     try {
-      const cwd = projectCheckout(project)
-      const why = await deps.exists(cwd) ? await projectStop(deps, cwd) : null
-      if (why) {
-        lines.push(`review ${project}: ${why}`)
-        continue
-      }
-      const ready = await prepare(deps, project, false)
-      if (`refused` in ready) throw new Error(ready.refused)
-      const { body } = await deps.start(reviewInput(ready.brief, ready.cwd))
-      if (!body.success) throw new Error(body.error)
-      lines.push(`review ${project}: started ${JSON.stringify(body.output)}`)
+      lines.push(
+        await deps.exclusive(project, async () => {
+          const cwd = projectCheckout(project)
+          const why = await deps.exists(cwd) ? await projectStop(deps, cwd) : null
+          if (why) return `review ${project}: ${why}`
+          const ready = await prepare(deps, project, false)
+          if (`refused` in ready) throw new Error(ready.refused)
+          const { body } = await deps.start(reviewInput(ready.brief, ready.cwd, project))
+          if (!body.success) throw new Error(body.error)
+          return `review ${project}: started ${JSON.stringify(body.output)}`
+        }),
+      )
     } catch (error) {
       lines.push(`review ${project}: could not start: ${(error as Error).message}`)
       code = 1

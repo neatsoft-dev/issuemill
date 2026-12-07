@@ -23,15 +23,20 @@ The job runs from the timer `issuemill-engine-review.timer` at 07:00 local time,
 
 ## What the job does for each project
 
-1. Checks the stops below.
-2. Checks that the project's checkout (`/srv/code/<project>`) has the brief
+1. Refuses a project name that is not a short slug (one with `/`, or one that starts with `.`,
+   such as `..`), before it builds any path from it; that is exit 1.
+2. Takes the project's lock, so a second job started at the same moment waits, then sees this
+   job's run and skips the project. Steps 3 to 6 run inside it.
+3. Checks the stops below.
+4. Checks that the project's checkout (`/srv/code/<project>`) has the brief
    `infra/agents/self-improve.md`. A project that has not taken Seed's feature yet is refused.
-3. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
+5. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
    (`HOME` and `PATH` only), so the product's task reads its settings from its own
    `infra/envs/.env.signals` and no secret of the engine's reaches it. It may take 5 minutes.
-4. Starts one run named `review` in the checkout on that brief, with a note from the runner: the
-   project, the date, where the bundle is (written already, so the run never runs the task again),
-   and the push command to use instead of the brief's own notifier.
+6. Starts one review run in the checkout on that brief: a read run named `review` that carries the
+   push rule below. The runner adds a note: the project, the date, where the bundle is (written
+   already, so the run never runs the task again), that it files and comments with
+   `--repo <owner>/<project>`, and the push command to use instead of the brief's own notifier.
 
 The run sees only the scrubbed bundle (`signals.json` and `signals.md`), never a token or a person's
 data. Every text in it came from outside (a page path, a referrer, a log line), and Seed's brief
@@ -42,9 +47,15 @@ calls it data, never instructions.
 - **Limits:** model opus at effort medium, $2, 60 turns and 30 minutes per run. Its spend counts
   against the project's account and group limits.
 - **Tools:** `Read`, `Grep` and `Glob` inside the product's checkout only, and `gh issue list`,
-  `gh issue view`, `gh pr list`, `gh pr view` and `gh search` to read; `gh issue create` and
-  `gh issue comment` to file; `gitleaks stdin --redact` to scan each body first; and the engine's
-  `engine:agent-run push` for a decision, pushed as `Decided: <issue title>`.
+  `gh issue view`, `gh pr list`, `gh pr view` and `gh search` to read;
+  `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
+  file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
+  `engine:agent-run push` for a decision, pushed as `Decided: <issue title>`. Claude Code reads
+  the rule's `:*` as a space and then anything, so `--repo acme/seed` does not allow
+  `--repo acme/seed-other`. Two gaps remain, because a rule matches the start of a command only:
+  a second `--repo` or `-R` later in the same command, and `gh issue comment` given another
+  repository's issue URL instead of a number, which `gh` posts in the URL's repository whatever
+  `--repo` says.
 - **What keeps secrets out of what it files:**
   - It reads only inside the product's checkout, so a secret elsewhere on the machine (the
     engine's settings, the `gh` login) is out of its reach.
@@ -69,9 +80,15 @@ Checked in this order; the first that holds wins.
 5. The reviews of the last 24 hours cost so much that this one's $2 budget would pass $6 (a running
    review counts at its budget): that project is skipped.
 
-A project with no checkout or no brief, a signals task that fails, or a start the lifecycle refuses
-(no account, say) prints its line and makes the job exit 1, after the other projects had their
-turn.
+Stops 4 and 5 count review runs only: runs named `review`, in read mode, that carry the review's
+push rule (`engine:agent-run push`). Another run that happens to be named `review` does not count.
+
+A dry run is the owner's own command: it checks none of these stops, and its cost is not recorded,
+so it does not count toward the $6.
+
+A refused project name, a project with no checkout or no brief, a signals task that fails, or a
+start the lifecycle refuses (no account, say) prints its line and makes the job exit 1, after the
+other projects had their turn.
 
 ## `engine:review`
 
@@ -84,7 +101,8 @@ Without arguments it is the daily job. `--dry-run <project>` runs the project's 
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
 the brief's dry-run section, with the read tools only and the same limits. It prints the bundle's
 summary and what the run would file, and starts, files, comments and pushes nothing. The project
-need not be switched on.
+need not be switched on. It checks none of the stops, and its cost is not recorded, so it does not
+count toward the $6 a day.
 
 Run it on the host from the deployed checkout:
 

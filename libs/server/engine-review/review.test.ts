@@ -49,11 +49,15 @@ interface Calls {
   starts: StartInput[]
   signals: { cwd: string; out: string }[]
   asks: { args: string[]; brief: string; cwd: string }[]
+  /** Every path `exists` was asked about. */
+  exists: string[]
+  /** The lock, the stop's reads and the start, in the order they happened. */
+  order: string[]
 }
 
 /** The review over fakes. */
 function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
-  const calls: Calls = { starts: [], signals: [], asks: [] }
+  const calls: Calls = { starts: [], signals: [], asks: [], exists: [], order: [] }
   const text = (path: string): string | null => {
     const project = PROJECTS.find((name) => path.startsWith(`${cwdOf(name)}/`))
     if (!project || (facts.briefless ?? []).includes(project)) return null
@@ -68,18 +72,33 @@ function deps(facts: Facts = {}): { deps: ReviewDeps; calls: Calls } {
       deployRefusal: () => Promise.resolve(facts.deploy ?? null),
       ownPause: () => Promise.resolve(facts.pause ?? null),
       groupHold: (cwd) => Promise.resolve(facts.groupHold?.[cwd] ?? null),
-      lastReview: (cwd) => Promise.resolve(facts.lastReview?.[cwd] ?? null),
+      lastReview: (cwd) => {
+        calls.order.push(`last review ${cwd}`)
+        return Promise.resolve(facts.lastReview?.[cwd] ?? null)
+      },
       dayCost: () => Promise.resolve(facts.dayCost ?? 0),
       reviews: () => Promise.resolve(facts.reviews ?? PROJECTS),
       readText: (path) => Promise.resolve(text(path)),
-      exists: (path) => Promise.resolve(!(facts.missing ?? []).includes(path)),
+      exists: (path) => {
+        calls.exists.push(path)
+        return Promise.resolve(!(facts.missing ?? []).includes(path))
+      },
       signals: (cwd, out) => {
         calls.signals.push({ cwd, out })
         return Promise.resolve(facts.signals ?? { code: 0, text: `written` })
       },
       start: (input) => {
         calls.starts.push(input)
+        calls.order.push(`start ${input.cwd}`)
         return Promise.resolve(facts.start ?? STARTED)
+      },
+      exclusive: async (project, fn) => {
+        calls.order.push(`lock ${project}`)
+        try {
+          return await fn()
+        } finally {
+          calls.order.push(`unlock ${project}`)
+        }
       },
       ask: (args, brief, cwd) => {
         calls.asks.push({ args, brief, cwd })
@@ -110,7 +129,34 @@ Deno.test(`starts one read-only opus review run per project whose review is on, 
     budgetMicros: REVIEW_BUDGET_MICROS,
     maxTurns: 60,
   })
-  expect(input.allow).toEqual(reviewAllow())
+  expect(input.allow).toEqual(reviewAllow(`ledger`))
+  expect(calls.starts[1].allow).toEqual(reviewAllow(`seed`))
+})
+
+Deno.test(`each project's stop check and start happen inside that project's lock, so a second job waits and then sees the first's run`, async () => {
+  const { deps: d, calls } = deps({ reviews: [`seed`] })
+  expect((await main([], d)).code).toBe(0)
+  expect(calls.order).toEqual([
+    `lock seed`,
+    `last review ${cwdOf(`seed`)}`,
+    `start ${cwdOf(`seed`)}`,
+    `unlock seed`,
+  ])
+})
+
+Deno.test(`a project name from the database that is not a slug is refused with exit 1, builds no path, and the other projects still start`, async () => {
+  for (const bad of [`../x`, `..`, `a/b`]) {
+    const { deps: d, calls } = deps({ reviews: [bad, `seed`] })
+    expect(await main([], d)).toEqual({
+      code: 1,
+      text: `review ${bad}: refused: not a project name\n` +
+        `review seed: started {"id":"r1","unit":"u1"}`,
+    })
+    expect(calls.exists.every((path) => path.startsWith(cwdOf(`seed`)))).toBe(true)
+    expect(calls.signals.map((call) => call.cwd)).toEqual([cwdOf(`seed`)])
+    expect(calls.starts.map((input) => input.cwd)).toEqual([cwdOf(`seed`)])
+    expect(calls.order.filter((line) => line.startsWith(`lock`))).toEqual([`lock seed`])
+  }
 })
 
 Deno.test(`writes the day's bundle in each checkout first, and the brief is the checkout's own with the runner's notes after it`, async () => {
@@ -127,11 +173,13 @@ Deno.test(`writes the day's bundle in each checkout first, and the brief is the 
   expect(brief).toContain(`\`.signals/2026-12-02/signals.md\``)
   expect(brief).toContain(`Do not run \`deno task signals\` again.`)
   expect(brief).toContain(`\`${pushCommand()} "Decided: <issue title>"`)
+  expect(brief).toContain(`\`gh issue create --repo acme/seed\``)
+  expect(brief).toContain(`\`gh issue comment --repo acme/seed <number>\``)
   expect(brief).not.toContain(`dry run`)
 })
 
-Deno.test(`a review run may read, file, comment, scan and push, and nothing else`, () => {
-  expect(reviewAllow()).toEqual([
+Deno.test(`a review run may read, file and comment with its own product's --repo, scan and push, and nothing else`, () => {
+  expect(reviewAllow(`seed`)).toEqual([
     `Read(./**)`,
     `Grep(./**)`,
     `Glob(./**)`,
@@ -140,8 +188,8 @@ Deno.test(`a review run may read, file, comment, scan and push, and nothing else
     `Bash(gh pr list:*)`,
     `Bash(gh pr view:*)`,
     `Bash(gh search:*)`,
-    `Bash(gh issue create:*)`,
-    `Bash(gh issue comment:*)`,
+    `Bash(gh issue create --repo acme/seed:*)`,
+    `Bash(gh issue comment --repo acme/seed:*)`,
     `Bash(gitleaks stdin --redact)`,
     `Bash(deno task --config ${INSTALL_DIR}/deno.jsonc engine:agent-run push:*)`,
   ])
