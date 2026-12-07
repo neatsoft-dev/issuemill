@@ -243,6 +243,7 @@ Deno.test(`the loop runs one pass at a time and goes on after a failure`, async 
     `pass at 0`,
     `dispatcher: tick failed`,
     `dispatcher: database is away`,
+    `dispatcher: signals readable again`,
     `pass at ${3 * POLL_MS}`,
   ])
 })
@@ -419,5 +420,73 @@ Deno.test(`each poll does its push work, even one with no pass, and a failure is
     `read`,
     `pushes`,
     `read`,
+  ])
+})
+
+/**
+ * Runs one poll per entry of `reads`: a message makes that read fail with it, `null` reads free
+ * signals. Returns the log; a pass that throws `passError` logs it too.
+ */
+async function readLog(reads: (string | null)[], passError?: string): Promise<string[]> {
+  const controller = new AbortController()
+  const log: string[] = []
+  let now = 0
+  let polls = 0
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => {
+      const failure = reads[polls++]
+      if (polls === reads.length) controller.abort()
+      return failure === null ? Promise.resolve(signals([])) : Promise.reject(new Error(failure))
+    },
+    pass: () => passError ? Promise.reject(new Error(passError)) : Promise.resolve(),
+    now: () => now,
+    sleep: (ms) => {
+      now += ms
+      return Promise.resolve()
+    },
+    log: (text) => log.push(text),
+  }, controller.signal)
+  return log
+}
+
+Deno.test(`a read that fails on the first poll is logged`, async () => {
+  expect(await readLog([`no table`])).toEqual([`dispatcher: no table`])
+})
+
+Deno.test(`a read that fails twice with the same message is logged once`, async () => {
+  expect(await readLog([`no table`, `no table`])).toEqual([`dispatcher: no table`])
+})
+
+Deno.test(`a read failure with a new message is logged again`, async () => {
+  expect(await readLog([`no table`, `database is away`])).toEqual([
+    `dispatcher: no table`,
+    `dispatcher: database is away`,
+  ])
+})
+
+Deno.test(`the first good read after a failure logs the recovery`, async () => {
+  expect(await readLog([`no table`, null])).toEqual([
+    `dispatcher: no table`,
+    `dispatcher: signals readable again`,
+  ])
+})
+
+Deno.test(`good reads log nothing`, async () => {
+  expect(await readLog([null, null])).toEqual([])
+})
+
+Deno.test(`a second outage with the same message is logged again`, async () => {
+  expect(await readLog([`no table`, null, `no table`])).toEqual([
+    `dispatcher: no table`,
+    `dispatcher: signals readable again`,
+    `dispatcher: no table`,
+  ])
+})
+
+Deno.test(`a failed pass is logged and does not hide a read failure with its message`, async () => {
+  expect(await readLog([null, `database is away`], `database is away`)).toEqual([
+    `dispatcher: database is away`,
+    `dispatcher: database is away`,
   ])
 })

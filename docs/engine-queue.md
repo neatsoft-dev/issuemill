@@ -507,7 +507,9 @@ ceiling is not full, and some registered project runs fewer lead slots than its 
 the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
-copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
+copies the old engine every 5 minutes, so a pass can come that much after the old engine's. A
+failed read is one `dispatcher: <error>` line, logged once until a read succeeds again (`dispatcher:
+signals readable again`) or the error changes.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`. Then, while a live project runs on `personal` and no reading of it is younger

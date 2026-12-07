@@ -205,10 +205,13 @@ export interface DispatcherDeps {
  * pass to end, and an abort during a pass stops the loop after it. Each poll first beats the
  * watchdog, then refreshes the usage reading; a failed beat or refresh is logged and that poll goes
  * on, and an abort during the refresh ends the loop. Then it does the push work, whose failure is
- * logged too. A failed read or pass is logged and the loop goes on.
+ * logged too. A failed pass is logged and the loop goes on. A failed read is logged once, until a
+ * read succeeds again, which logs `dispatcher: signals readable again`, or the error changes.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
   let memo = START
+  /** The message of the read failure last logged; undefined while reads succeed. */
+  let readFailure: string | undefined
   while (!signal.aborted) {
     await deps.beat?.().catch((error) =>
       deps.log(`dispatcher: watchdog not told: ${error instanceof Error ? error.message : error}`)
@@ -223,8 +226,20 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
     await deps.pushes?.().catch((error) =>
       deps.log(`dispatcher: push work failed: ${error instanceof Error ? error.message : error}`)
     )
+    let signals: Signals
     try {
-      const next = decide(memo, await deps.read(), deps.now())
+      signals = await deps.read()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message !== readFailure) deps.log(`dispatcher: ${message}`)
+      readFailure = message
+      if (!signal.aborted) await deps.sleep(POLL_MS)
+      continue
+    }
+    if (readFailure !== undefined) deps.log(`dispatcher: signals readable again`)
+    readFailure = undefined
+    try {
+      const next = decide(memo, signals, deps.now())
       memo = next.memo
       if (next.pass) await deps.pass()
     } catch (error) {
