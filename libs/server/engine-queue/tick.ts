@@ -115,10 +115,10 @@ import {
   recordParked,
   registeredProjects,
   saveBlockerStates,
-  saveItem,
   savePlan,
   saveRedStreaks,
   saveReleaseSteps,
+  saveUnlessChanged,
   unrecordedRefusals,
 } from "./store.ts"
 import type { PinBump } from "./pin-bump.ts"
@@ -493,7 +493,11 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       }
     }
     for (const issue of rows.changed) {
-      await saveItem(tx, rows.items.get(issue)!, now, rows.handoffGone.has(issue))
+      const item = rows.items.get(issue)!
+      // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
+      if (!await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue))) {
+        lines.push(`kept ${issue} as it changed during the pass`)
+      }
     }
     await insertDecisions(tx, tickId, decisions, now)
     await recordParked(tx, parkedEvents, now)

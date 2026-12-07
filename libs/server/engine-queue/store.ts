@@ -98,6 +98,30 @@ export async function saveItem(
       updated_at = excluded.updated_at`
 }
 
+/** Postgres's code for a write that lost to one committed after the transaction first read. */
+const SERIALIZATION_FAILURE = `40001`
+
+/**
+ * {@link saveItem} for a pass that must outlive one stale row. A row that changed after the pass
+ * first read (its run ended and settled it, `settle.ts`) refuses the write; that write alone is
+ * undone, the row stays as the later writer left it, and the next pass reads it. Answers whether
+ * the row was saved.
+ */
+export async function saveUnlessChanged(
+  tx: postgres.TransactionSql,
+  item: QueueItem,
+  now: Date,
+  clearHandoff = false,
+): Promise<boolean> {
+  try {
+    await tx.savepoint((inner) => saveItem(inner, item, now, clearHandoff))
+    return true
+  } catch (error) {
+    if ((error as { code?: string }).code !== SERIALIZATION_FAILURE) throw error
+    return false
+  }
+}
+
 /**
  * Claims `issue`'s queued row for the run `runId` until `leaseUntil`. One conditional update, so of
  * two starters only one wins. Answers whether this call claimed it.

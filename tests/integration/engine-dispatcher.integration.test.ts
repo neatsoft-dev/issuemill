@@ -1587,6 +1587,57 @@ Deno.test(`a tick that read a row before it was claimed cannot overwrite the cla
   })
 })
 
+/**
+ * `sql` whose next tick finds `ISSUE`'s row settled by its run after the pass first read the
+ * queue, as when a lead run ends during a pass.
+ */
+function settledDuringPass(sql: postgres.Sql): postgres.Sql {
+  let settled = false
+  // deno-lint-ignore no-explicit-any
+  const begin = (...args: any[]) => {
+    if (settled || typeof args[0] !== `string` || !args[0].includes(`REPEATABLE READ`)) {
+      // deno-lint-ignore no-explicit-any
+      return (sql.begin as any)(...args)
+    }
+    settled = true
+    return sql.begin(args[0], async (tx) => {
+      await tx`SELECT 1 FROM queue_items`
+      await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}, reason = 'asked the owner',
+        lease_until = NULL WHERE issue = ${ISSUE}`
+      return await args[1](tx)
+    })
+  }
+  return new Proxy(sql, {
+    get: (target, key) => key === `begin` ? begin : Reflect.get(target, key),
+  })
+}
+
+Deno.test(`a pass keeps its work when a run settles its item during the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    await passAt(sql, NOW, deps)
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+    // Gives the next pass a write for the claimed row: the title GitHub has.
+    await sql`UPDATE queue_items SET title = 'Old title' WHERE issue = ${ISSUE}`
+    const log: string[] = []
+    await freshUsage(sql, NOW)
+    await startingPass(
+      { ...tickDeps(sql, NOW), sql: settledDuringPass(sql) },
+      { ...deps, now: () => NOW },
+      (text) => log.push(text),
+    )
+    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    const [row] = await sql`SELECT status, reason, title FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({
+      status: QueueStatus.Waiting,
+      reason: `asked the owner`,
+      title: `Old title`,
+    })
+  })
+})
+
 Deno.test(`saving a claimed row keeps its claim and writes its other fields`, async () => {
   await withSchema(async (sql) => {
     const runId = uuidV7()

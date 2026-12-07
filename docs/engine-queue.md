@@ -130,6 +130,11 @@ decisions ([below](#answered-decisions)).
 The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
 
+The transaction reads the queue as it was when the pass began. A lead run that ends during the
+pass settles its own row (`settle.ts`), and the pass then leaves that row as the run wrote it, with
+the line `kept <item> as it changed during the pass`; everything else the pass decided is kept, and
+the next pass reads the row.
+
 1. **The gate-passed PRs**, before the stops, as the old engine adopts them at any limit. A PR
    head adopted before is left alone. One whose item a running run works on is `skipped`
    (`gate-sweep left <pr>: a run holds <item>`) and not recorded, so the next sweep tries it again. Any other is
