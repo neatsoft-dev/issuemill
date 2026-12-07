@@ -117,8 +117,8 @@ any other flag takes its value with `=`, since an argument that does not start w
 a file.
 
 `deno task hooks:install` sets `core.hooksPath`, which git keeps in the config every worktree
-shares, so run it once. Before each push the hook runs `deno install --frozen`, as CI does, and
-then each task `check:all` depends on, one after another, in CI's locale (`en_US.UTF-8`) on the
+shares, so run it once. Before each push the hook runs `deno install --frozen` with CI's three
+attempts, and then each task `check:all` depends on, one after another, in CI's locale (`en_US.UTF-8`) on the
 working tree, not on the pushed commit, all in one `heavy.sh` slot when the machine has one
 (above). It refuses the push when any fails, so a stale `deno.lock` stops here instead of in CI,
 and ends its output with the red tasks and their failure lines, such as a failed test's name.

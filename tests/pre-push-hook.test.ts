@@ -2,7 +2,9 @@
 /**
  * `.githooks/pre-push` in a git repository of its own, pushing to a bare remote in a temp folder.
  * A fake `deno` first on PATH records each call and exits with the status the push asks for; its
- * `install` exits with the status of `FAKE_DENO_INSTALL_STATUS`, 0 unless the lockfile is stale.
+ * `install` fails while the log holds no more installs than `FAKE_DENO_INSTALL_FAILS`, then passes.
+ * A fake `sleep` there too logs its argument and returns at once, so the install's retries cost
+ * no time.
  * With `FAKE_DENO_RED` set, only that task fails instead, printing `FAKE_DENO_RED_OUTPUT`, on
  * stderr for `lint:check` and on stdout for the others. The repository holds the real
  * `infra/scripts/heavy.sh`, pointed at a fake limiter that counts its slots.
@@ -20,7 +22,10 @@ const FAKE_DENO = `#!/bin/sh
 export FAKE_DENO_DEPTH=1
 printf '%s LANG=%s LC_ALL=%s GIT_DIR=%s SLOT=%s\\n' "$*" "$LANG" "$LC_ALL" "$GIT_DIR" \\
   "$FAKE_HEAVY_SLOT" >> "$FAKE_DENO_LOG"
-[ "$1" = install ] && exit "$FAKE_DENO_INSTALL_STATUS"
+if [ "$1" = install ]; then
+  [ "$(grep -c '^install' "$FAKE_DENO_LOG")" -gt "$FAKE_DENO_INSTALL_FAILS" ]
+  exit
+fi
 [ -n "$FAKE_DENO_EDIT" ] && echo edited >> "$FAKE_DENO_EDIT"
 # As a test making a scratch repository does: with the hook's GIT_DIR it hits the pushing one.
 git init -q "$FAKE_DENO_SCRATCH" || exit 98
@@ -41,6 +46,10 @@ const FAKE_HEAVY = `#!/bin/sh
 echo slot >> "$FAKE_HEAVY_LOG"
 export FAKE_HEAVY_SLOT=1
 exec "$@"
+`
+
+const FAKE_SLEEP = `#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_SLEEP_LOG"
 `
 
 const call = (task: string, slot = ``) =>
@@ -74,6 +83,10 @@ interface Repo {
   installs(): Promise<string[]>
   /** Makes the fake `deno install --frozen` fail from now on, as a stale `deno.lock` does. */
   staleLock(): void
+  /** Makes the fake `deno install --frozen` fail `times` times, as a network blip does, then pass. */
+  flakyInstall(times: number): void
+  /** The fake sleep's arguments, one per call. */
+  sleeps(): Promise<string[]>
   /** From now on only `deno task <task>` fails, printing `output`; the other tasks pass. */
   red(task: string, output: string): void
   /** Makes the fake limiter exit with `code` from now on, without running the check. */
@@ -91,12 +104,15 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     for (const sub of [`bin`, `hooks`, `work`]) await Deno.mkdir(`${dir}/${sub}`)
     await Deno.writeTextFile(`${dir}/bin/deno`, FAKE_DENO, { mode: 0o755 })
     await Deno.writeTextFile(`${dir}/bin/heavy`, FAKE_HEAVY, { mode: 0o755 })
+    await Deno.writeTextFile(`${dir}/bin/sleep`, FAKE_SLEEP, { mode: 0o755 })
+    const sleepLog = `${dir}/sleep.log`
+    await Deno.writeTextFile(sleepLog, ``)
     await Deno.copyFile(HOOK, `${dir}/hooks/pre-push`)
     const log = `${dir}/deno.log`
     await Deno.writeTextFile(log, ``)
     const heavyLog = `${dir}/heavy.log`
     await Deno.writeTextFile(heavyLog, ``)
-    let installStatus = 0
+    let installFails = 0
     let red = { task: ``, output: `` }
     let limiterExit = ``
 
@@ -118,7 +134,8 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           FAKE_DENO_STATUS: String(checkStatus),
           FAKE_DENO_EDIT: editDuringCheck,
           FAKE_DENO_SCRATCH: `${dir}/scratch`,
-          FAKE_DENO_INSTALL_STATUS: String(installStatus),
+          FAKE_DENO_INSTALL_FAILS: String(installFails),
+          FAKE_SLEEP_LOG: sleepLog,
           FAKE_DENO_RED: red.task,
           FAKE_DENO_RED_OUTPUT: red.output,
           HEAVY_SH: `${dir}/bin/heavy`,
@@ -155,8 +172,12 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
       calls: async () => (await lines()).filter((line) => !line.startsWith(`install`)),
       installs: async () => (await lines()).filter((line) => line.startsWith(`install`)),
       staleLock: () => {
-        installStatus = 1
+        installFails = 1_000
       },
+      flakyInstall: (times) => {
+        installFails = times
+      },
+      sleeps: async () => (await Deno.readTextFile(sleepLog)).split(`\n`).filter(Boolean),
       red: (task, output) => {
         red = { task, output }
       },
@@ -309,17 +330,32 @@ for (
     }))
 }
 
-Deno.test(`a stale deno.lock refuses the push before the check runs`, () =>
+Deno.test(`a stale deno.lock refuses the push after three installs, before the check runs`, () =>
   withRepo(async (repo) => {
     await change(repo)
     repo.staleLock()
     const push = await repo.git([`push`, `origin`, `feature`], 0)
     expect(push.code).not.toBe(0)
-    expect(push.output).toContain(`Push refused: deno install --frozen failed`)
-    expect(push.output).toContain(`deno.lock`)
-    expect(await repo.installs()).toEqual([FROZEN_INSTALL])
+    expect(push.output).toContain(
+      `Push refused: the install failed (network or a stale deno.lock).`,
+    )
+    expect(push.output).toContain(`then commit deno.lock`)
+    expect(await repo.installs()).toEqual([FROZEN_INSTALL, FROZEN_INSTALL, FROZEN_INSTALL])
+    expect(await repo.sleeps()).toEqual([`10`, `30`])
     expect(await repo.calls()).toEqual([])
     expect(await repo.remoteSha(`feature`)).toBe(``)
+  }))
+
+Deno.test(`an install that fails once, as on a network blip, is retried and the push goes on`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    repo.flakyInstall(1)
+    const push = await repo.git([`push`, `origin`, `feature`], 0)
+    expect(push.code).toBe(0)
+    expect(await repo.installs()).toEqual([FROZEN_INSTALL, FROZEN_INSTALL])
+    expect(await repo.sleeps()).toEqual([`10`])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
+    expect(await repo.remoteSha(`feature`)).not.toBe(``)
   }))
 
 Deno.test(`the full check installs with a frozen lockfile first, as CI does`, () =>
