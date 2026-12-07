@@ -99,13 +99,15 @@ an `it` inside a `describe` is a step and never matches, and a file with a top-l
 `afterAll` has one top-level test, `global`. To run one such test, mark it `it.only` for the run and
 remove the `.only` before you commit: in a file with a top-level hook the run still passes, so a
 forgotten one would silently cut the file to that test. `deno task check` enforces it: its
-`only:check` step fails on any `.only` or `only: true` in a tracked test file. A filter that selects no test fails the task, so
-a miss never looks like a pass. `--verbose`, or `CI=true` as in CI, prints the whole output of every
-run. The test groups and their permissions are in `infra/scripts/test.ts`. A full run fails at once,
-naming the file, when a test file is in no group, so a new test never skips silently. On a
-Woodpecker pull request, `deno task test` and `deno task test:integration` run only the test files a
-change can affect ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without
-Woodpecker's variables, runs them all.
+`only:check` step fails on `it.only(`, `describe.only(` or `test.only(` (which covers
+`Deno.test.only(` and `test.describe.only(`) and on `only: true` in a tracked test file. A filter
+that selects no test fails the task, so a miss never looks like a pass. `--verbose`, or `CI=true`
+as in CI, prints the whole output of every run. The test groups and their permissions are in
+`infra/scripts/test.ts`. A full run fails at once, naming the file, when a test file is in no
+group, so a new test never skips silently. On a Woodpecker pull request, `deno task test` and
+`deno task test:integration` run only the test files a change can affect
+([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
+runs them all.
 
 `deno task test:integration` runs `tests/integration`; give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a

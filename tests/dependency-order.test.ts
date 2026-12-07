@@ -4,7 +4,10 @@
  * that each add a member add it at different lines and do not conflict. Each list is read from its
  * source, from its opening line to the first line that is only `}`: a member is a line indented by
  * two spaces that starts with a name, optionally after `readonly` and followed by type parameters
- * (`<T>`), then `(`, `:` or `?`; its JSDoc and the lines of a long signature are indented further.
+ * (`<T>`), then `(`, `:` or `?`; a shorthand property (`name,`); or a quoted key, read as its text.
+ * Its JSDoc and the lines of a long signature are indented further, or start with `/`, `*`, `)`,
+ * `]` or `}`. Any other two-space line, such as a spread (`...rest,`), fails the check, so a
+ * member is never skipped silently.
  */
 
 import { expect } from "@std/expect"
@@ -33,8 +36,15 @@ const LISTS = [
 ]
 
 const MEMBER = /^ {2}(?:readonly )?(\w+)\??(?:<.*?>)?[(:]/
+const SHORTHAND = /^ {2}(\w+),?$/
+const QUOTED = /^ {2}(["'])(.+?)\1\??:/
+/** A two-space line that is no member: a comment or the close of a long signature or value. */
+const NOT_MEMBER = /^ {2}[/*)\]}]/
 
-/** The member names of the list opened by line `opening` in `source`, in source order. */
+/**
+ * The member names of the list opened by line `opening` in `source`, in source order. Throws on a
+ * two-space-indented line it cannot read, such as a spread, so no member is skipped silently.
+ */
 function listMembers(source: string, opening: string): string[] {
   const lines = source.split(`\n`)
   const start = lines.indexOf(opening)
@@ -42,8 +52,12 @@ function listMembers(source: string, opening: string): string[] {
   const members: string[] = []
   for (const line of lines.slice(start + 1)) {
     if (line === `}`) return members
-    const member = MEMBER.exec(line)
+    if (!/^ {2}\S/.test(line) || NOT_MEMBER.test(line)) continue
+    const member = MEMBER.exec(line) ?? SHORTHAND.exec(line)
+    const quoted = QUOTED.exec(line)
     if (member) members.push(member[1])
+    else if (quoted) members.push(quoted[2])
+    else throw new Error(`"${opening}" has a line that is no member it can read: ${line}`)
   }
   throw new Error(`"${opening}" has no closing "}" line`)
 }
@@ -87,6 +101,26 @@ Deno.test(`listMembers reads an object literal's properties`, () => {
     `}`,
   ].join(`\n`)
   expect(listMembers(source, `export const sample: Sample = {`)).toEqual([`a`, `b`, `c`])
+})
+
+Deno.test(`listMembers reads shorthand properties`, () => {
+  const source = [`export const sample: Sample = {`, `  b,`, `  a: x,`, `  c`, `}`].join(`\n`)
+  expect(listMembers(source, `export const sample: Sample = {`)).toEqual([`b`, `a`, `c`])
+})
+
+Deno.test(`listMembers reads a quoted key's text`, () => {
+  const source = [
+    `export const sample: Sample = {`,
+    `  "b-c": x,`,
+    `  'a': y,`,
+    `}`,
+  ].join(`\n`)
+  expect(listMembers(source, `export const sample: Sample = {`)).toEqual([`b-c`, `a`])
+})
+
+Deno.test(`listMembers throws on a spread, which cannot be sorted`, () => {
+  const source = [`export const sample: Sample = {`, `  a: x,`, `  ...rest,`, `}`].join(`\n`)
+  expect(() => listMembers(source, `export const sample: Sample = {`)).toThrow(`  ...rest,`)
 })
 
 for (const { opening, file } of LISTS) {

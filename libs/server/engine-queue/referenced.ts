@@ -41,3 +41,19 @@ export async function mergedReferenceNote(
     return { note: null, line: `merged references of ${issue} not read: ${why.slice(0, 300)}` }
   }
 }
+
+/**
+ * The start's reason for `issue`: `why`, followed by the merged-reference note when the start is
+ * `fresh` new work on a live project and a merged pull request references the issue. A start that
+ * is not fresh reads nothing. `line` is the pass's line for a failed read, or `null`.
+ */
+export async function referencedReason(
+  fresh: boolean,
+  github: Pick<GitHub, `mergedReferences`>,
+  issue: string,
+  why: string,
+): Promise<{ line: string | null; reason: string }> {
+  if (!fresh) return { line: null, reason: why }
+  const { note, line } = await mergedReferenceNote(github, issue)
+  return { line, reason: note ? `${why}; ${note}` : why }
+}

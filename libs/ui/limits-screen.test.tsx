@@ -753,6 +753,7 @@ describe(`A group's daily limit field`, () => {
     expect(field()?.getAttribute(`aria-label`)).toBe(`Personal's daily limit in dollars`)
     expect(focused()).toBe(nameOf(field()))
     await press(`Escape`, field())
+    expect(focused()).toBe(nameOf(editButton()))
     await type(`150`)
     await press(`Enter`, field())
     await settle()
@@ -952,6 +953,22 @@ describe(`The group limits`, () => {
     await settle()
     expect(saved).toEqual([[OWN, 60]])
     expect(text(groupLimitEdit(OWN))).toContain(`Nothing was saved.`)
+  })
+
+  it(`closes a group's field opened by a click on Escape, saves nothing and gives focus back`, async () => {
+    const { saved, mounted } = mountGroups()
+    await mounted
+    await click(groupButton(NEW))
+    const input = groupField(NEW)!
+    await act(() => {
+      input.value = `40`
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+    await press(`Escape`, input)
+    await settle()
+    expect(groupField(NEW)).toBeNull()
+    expect(saved).toEqual([])
+    expect(focused()).toBe(nameOf(groupButton(NEW)))
   })
 
   it(`draws no group limits before a read carries them`, async () => {

@@ -10,8 +10,9 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * "Needs you" lists, it passes axe-core in light and dark at 390 and 1440 px, 36 things that need
  * the owner fit one desktop screen, the keyboard walks its rows, and a run the mirror adds shows up
  * without a reload, carried by the database notification and the socket's hint. A project's page
- * (`/projects/:name`) does the same. The old `/dashboard` addresses redirect, and Projects, Runs,
- * Spend and Limits open from the rail.
+ * (`/projects/:name`) does the same. An operator below admin (role 2) lands on Now too, which lists
+ * no waiting issue outside their groups and offers no answer on one. The old `/dashboard`
+ * addresses redirect, and Projects, Runs, Spend and Limits open from the rail.
  */
 
 const appBase = "http://app.localhost"
@@ -19,6 +20,8 @@ const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
 /** Admin: an operator sees only its groups' projects, and the e2e runs belong to none. */
 const ADMIN = 4
+/** Operator: below admin, so Now lists only its groups' projects. */
+const OPERATOR = 2
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -296,6 +299,35 @@ test.describe("the operator's Now", () => {
         await expect(page.locator(`[data-e2e="rail-shell-rail"] a[href="${path}"]`))
           .toHaveAttribute("aria-current", "page")
       }
+    } finally {
+      await unblock(request)
+      await cleanup(request, email)
+    }
+  })
+
+  test("an operator below admin lands on Now, which shows no waiting issue outside their groups and offers no answer", async ({ page, request }) => {
+    const email = `e2e-operator-${uuidV7().slice(-8)}@example.com`
+    const tag = uuidV7().slice(-8)
+    try {
+      const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
+        headers,
+        data: { email, password },
+      })
+      expect(signedUp.ok(), await signedUp.text()).toBe(true)
+      const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
+      expect(signedOut.ok(), await signedOut.text()).toBe(true)
+      const operator = await request.post(`${appBase}/api/test/set-role`, {
+        data: { login: email, role: OPERATOR },
+      })
+      expect(operator.ok(), await operator.text()).toBe(true)
+      // Waits on the owner, but in no group, so only an admin's Now lists it.
+      await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
+      await signIn(page, email, password)
+      await expect(page).toHaveURL(`/`)
+      await expect(page.locator("[data-e2e=now-title]")).toHaveText("Now")
+      await expect(page.locator("[data-e2e=now-first-line]")).toBeVisible()
+      await expect(page.locator("[data-e2e=now-needs-row]").filter({ hasText: tag })).toHaveCount(0)
+      await expect(page.locator("[data-e2e=now-answer-next]")).toHaveCount(0)
     } finally {
       await unblock(request)
       await cleanup(request, email)

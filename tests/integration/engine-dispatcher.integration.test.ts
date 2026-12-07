@@ -56,7 +56,7 @@ import {
   SESSION_RESETS_AT,
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
-import { hostTroubleDeps, sqlMarks } from "@server/engine-queue/trouble-pushes.ts"
+import { CI_STUCK_KEY, hostTroubleDeps, sqlMarks } from "@server/engine-queue/trouble-pushes.ts"
 import {
   doneKey,
   hostMilestoneDeps,
@@ -2204,5 +2204,16 @@ Deno.test(`a pass runs the release steps once a pause's end has passed`, async (
     )
     expect(calls).toBe(1)
     expect(log.some((line) => line.includes(`release steps wait`))).toBe(false)
+  })
+})
+
+Deno.test(`a pass the CI backlog does not hold ends the CI backlog episode`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    // An episode a held pass began; the trouble pushes see this pass's hold only if it is passed.
+    await sqlMarks(sql).set(CI_STUCK_KEY, JSON.stringify({ since: NOW, low: 9, pushed: true }))
+    const { deps } = starter(sql, () => Promise.resolve())
+    await passAt(sql, NOW, deps)
+    expect(await sqlMarks(sql).get(CI_STUCK_KEY)).toBe(null)
   })
 })

@@ -229,7 +229,13 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-update-failed.test.ts`,
       `infra/scripts/process-group.test.ts`,
       `infra/scripts/heavy.test.ts`,
+      `infra/scripts/only-check.test.ts`,
     ],
+  },
+  // Runs the .only check as a Deno subprocess in a temporary git repository.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
+    paths: [`infra/scripts/only-check.test.ts`],
   },
   // Runs infra/scripts/heavy.sh against fake limiters in a temp dir, and reads deno.jsonc's tasks.
   {

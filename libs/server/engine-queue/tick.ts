@@ -60,7 +60,7 @@ import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
 import { ownerHold } from "./owner-held.ts"
-import { mergedReferenceNote } from "./referenced.ts"
+import { referencedReason } from "./referenced.ts"
 import { fileNotes, sqlNoteStore } from "./owner-notes.ts"
 import { continueParked } from "./parked.ts"
 import {
@@ -882,9 +882,8 @@ async function pass(
     }
     const stale = state.stale.has(item.issue) || found.stale
     const why = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
-    const referenced = fresh ? await mergedReferenceNote(github, item.issue) : null
-    if (referenced?.line) state.lines.push(referenced.line)
-    const reason = referenced?.note ? `${why}; ${referenced.note}` : why
+    const { line, reason } = await referencedReason(fresh, github, item.issue, why)
+    if (line) state.lines.push(line)
     const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
     const cause = followUpCause(mergeRun, handoff)
     decide({

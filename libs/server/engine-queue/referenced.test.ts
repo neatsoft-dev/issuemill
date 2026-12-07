@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
-import { mergedReferenceNote, REFERENCES_NAMED } from "./referenced.ts"
+import { mergedReferenceNote, referencedReason, REFERENCES_NAMED } from "./referenced.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
 const ISSUE = `acme/ledger#410`
@@ -64,4 +64,37 @@ Deno.test(`an answer of another shape fails open too`, async () => {
   const found = await mergedReferenceNote(github, ISSUE)
   expect(found.note).toBeNull()
   expect(found.line).toContain(`unexpected shape`)
+})
+
+const WHY = `next in priority order`
+
+Deno.test(`a start that is not fresh new work reads nothing and keeps its reason`, async () => {
+  const { fake, github } = setup()
+  fake.references.set(ISSUE, [pull(411, true)])
+  expect(await referencedReason(false, github, ISSUE, WHY)).toEqual({ line: null, reason: WHY })
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`fresh new work a merged PR references gets the note after its reason`, async () => {
+  const { fake, github } = setup()
+  fake.references.set(ISSUE, [pull(411, true)])
+  expect(await referencedReason(true, github, ISSUE, WHY)).toEqual({
+    line: null,
+    reason: `${WHY}; a merged PR references it: acme/ledger#411`,
+  })
+})
+
+Deno.test(`fresh new work no merged PR references keeps its reason`, async () => {
+  const { fake, github } = setup()
+  fake.references.set(ISSUE, [pull(411, false)])
+  expect(await referencedReason(true, github, ISSUE, WHY)).toEqual({ line: null, reason: WHY })
+})
+
+Deno.test(`a failed read on fresh new work keeps its reason and returns the line`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(ISSUE)
+  expect(await referencedReason(true, github, ISSUE, WHY)).toEqual({
+    line: `merged references of ${ISSUE} not read: gh api graphql failed: HTTP 502`,
+    reason: WHY,
+  })
 })
