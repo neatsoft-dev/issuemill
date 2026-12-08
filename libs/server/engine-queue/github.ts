@@ -535,6 +535,33 @@ export const CLOSURE_JQ = `.state+" "+(.state_reason//"")`
 /** The filter {@link GitHub.repoName} reads a repository's current `owner/name` with. */
 export const REPO_NAME_JQ = `.full_name`
 
+/** The filter {@link GitHub.repoIdentity} reads a repository's id and current `owner/name` with. */
+export const REPO_IDENTITY_JQ = `"\\(.id) \\(.full_name)"`
+
+/** A repository's GitHub id, which a rename keeps, and its current `owner/name`. */
+export interface RepoIdentity {
+  id: number
+  name: string
+}
+
+/**
+ * Wraps a per-repository read so each repository is read once: callers asking while the read runs
+ * share it, and a failed read is dropped so the next call reads again.
+ */
+function oncePerRepo<T>(read: (repo: string) => Promise<T>): (repo: string) => Promise<T> {
+  const reads = new Map<string, Promise<T>>()
+  return (repo) => {
+    const known = reads.get(repo)
+    if (known) return known
+    const value = read(repo)
+    reads.set(repo, value)
+    value.catch(() => {
+      if (reads.get(repo) === value) reads.delete(repo)
+    })
+    return value
+  }
+}
+
 /** The most open issues {@link GitHub.listIssues} reads: a list this long may be cut short. */
 export const ISSUES_MAX = 1000
 
@@ -573,6 +600,11 @@ export interface GitHub {
    * when the read fails or the answer is no `owner/name`.
    */
   repoName(repo: string): Promise<string>
+  /**
+   * The repository's id and current `owner/name`, read once per instance. Throws when the read
+   * fails or the answer is no id and `owner/name`; the next call reads again.
+   */
+  repoIdentity(repo: string): Promise<RepoIdentity>
   /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
   gateView(ref: string): Promise<GateView>
   /**
@@ -758,21 +790,22 @@ export function ghCli(exec: Exec): GitHub {
     }
     return name
   }
-  /**
-   * Each repository's current name, read once per instance: callers asking while the read runs
-   * share it, and a failed read is dropped so the next call reads again.
-   */
-  const currentNames = new Map<string, Promise<string>>()
-  const currentName = (repo: string): Promise<string> => {
-    const known = currentNames.get(repo)
-    if (known) return known
-    const name = repoName(repo)
-    currentNames.set(repo, name)
-    name.catch(() => {
-      if (currentNames.get(repo) === name) currentNames.delete(repo)
-    })
-    return name
+  const readIdentity = async (repo: string): Promise<RepoIdentity> => {
+    const [checked] = parts(`${repo}#1`)
+    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_IDENTITY_JQ]
+    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+    const answer = out.stdout.trim()
+    const [, id, name] = answer.match(/^(\d+) ([\w.-]+\/[\w.-]+)$/) ?? []
+    if (!id) throw new Error(`gh api answered the repository "${answer.slice(0, 40)}"`)
+    return { id: Number(id), name }
   }
+  /**
+   * Each repository's current name and identity, read once per instance: callers asking while
+   * the read runs share it, and a failed read is dropped so the next call reads again.
+   */
+  const currentName = oncePerRepo(repoName)
+  const repoIdentity = oncePerRepo(readIdentity)
   return {
     listIssues: (repo) =>
       gh(
@@ -913,6 +946,7 @@ export function ghCli(exec: Exec): GitHub {
         SearchedPull.array(),
       ),
     repoName,
+    repoIdentity,
     gateView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)

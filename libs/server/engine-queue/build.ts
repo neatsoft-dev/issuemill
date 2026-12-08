@@ -6,6 +6,7 @@
  * @module
  */
 import { pooledMap } from "@std/async"
+import { asIs, type Canon } from "./aliases.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type BlockerState, type GitHub, type Issue, ISSUES_MAX } from "./github.ts"
@@ -304,7 +305,8 @@ export function replan(
 /**
  * Puts each item of `plan` that {@link replan} left queued in `waiting` while GitHub's "blocked by"
  * list shows an open issue, whatever its project's room, as the old engine's replan does: its
- * `waitsOn` holds those issues, sorted, and its reason says so. The lists are read
+ * `waitsOn` holds those issues under their registered names (`canon`), sorted, and its reason says
+ * so. The lists are read
  * {@link READ_POOL} at a time, one `gh` call per queued item. An item whose list `gh` cannot read
  * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns}),
  * whose gate already passed with its blockers open. "Needs first" text stays with the tick's own
@@ -316,6 +318,7 @@ export async function waitOnBlockers(
   github: GitHub,
   plan: readonly Candidate[],
   merges: MergeRuns,
+  canon: Canon = asIs,
 ): Promise<string[]> {
   const queued = plan.map((candidate) => rows.items.get(candidate.issue))
     .filter((item): item is QueueItem =>
@@ -329,7 +332,7 @@ export async function waitOnBlockers(
     const blockers = reads[index]
     if (!blockers?.length) continue
     item.status = QueueStatus.Waiting
-    item.waitsOn = [...new Set(blockers)].sort()
+    item.waitsOn = [...new Set(blockers.map(canon))].sort()
     item.reason = blockedReason(item.waitsOn)
     rows.changed.add(item.issue)
     lines.push(`${item.issue} waits: ${item.reason}`)
@@ -343,7 +346,8 @@ const BLOCKERS_LEFT = [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Don
 /**
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on in another
  * repository, so a focus project never stalls on another project's issue. Walks each waiting
- * item's `waitsOn`, and on through what those blockers wait on. Each open `<owner>/` issue found
+ * item's `waitsOn`, each ref under its registered name (`canon`), and on through what those
+ * blockers wait on. Each open `<owner>/` issue found
  * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
  * at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
@@ -359,6 +363,7 @@ export async function queueBlockers(
   github: GitHub,
   focus: readonly string[],
   now: Date,
+  canon: Canon = asIs,
 ): Promise<string[]> {
   const { items, changed } = rows
   const waits = (item: QueueItem) =>
@@ -372,7 +377,7 @@ export async function queueBlockers(
   const lines: string[] = []
   while (work.length > 0) {
     const { root, waitsOn } = work.shift()!
-    for (const ref of waitsOn) {
+    for (const ref of waitsOn.map(canon)) {
       if (!ISSUE_REF.test(ref) || !isOwnRef(ref) || seen.has(ref)) continue
       seen.add(ref)
       const row = items.get(ref)

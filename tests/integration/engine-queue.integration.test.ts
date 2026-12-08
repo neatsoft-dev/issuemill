@@ -385,6 +385,33 @@ Deno.test(`an item naming over 50 issues it needs first is skipped without askin
   })
 })
 
+Deno.test(`an issue under its repository's new name is queued once, under the registered name`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    // GitHub renamed shop to store. A stale row holds shop#2 under the new name, and shop#1 needs
+    // it first under that name too.
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at)
+      VALUES (${uuidV7()}, 'acme/store#2', 'store', 't', 'p1', 2, ${QueueStatus.Queued}, ${NOW},
+        ${NOW})`
+    const fake = github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))
+    fake.renames.set(SHOP, `acme/store`)
+    fake.views.set(`${SHOP}#1`, {
+      ...fake.view(issue(1, [`p1-critical`]), SHOP),
+      body: `Needs first: acme/store#2`,
+    })
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`renamed acme/store#2 to ${SHOP}#2`)
+    expect((await items(sql)).map((row) => row.issue)).toEqual([`${SHOP}#1`, `${SHOP}#2`])
+    const rows = await decisions(sql)
+    expect(rows.filter((row) => row.issue === `${SHOP}#1`).map((row) => row.waits_on)).toEqual([
+      [`${SHOP}#2`],
+    ])
+    expect(rows.filter((row) => !String(row.issue).startsWith(`${SHOP}#`))).toEqual([])
+  })
+})
+
 Deno.test(`an item whose "Needs first" names its open parent epic is not held by it`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
@@ -1235,6 +1262,7 @@ function readsOnly(fake: FakeGh): GitHub {
     `ownOpenPulls`,
     `gateView`,
     `closes`,
+    `repoIdentity`,
   ])
   return new Proxy(github, {
     get(target, name) {

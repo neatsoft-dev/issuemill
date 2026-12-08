@@ -1,8 +1,8 @@
 /// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { ghCli, PENDING_PULLS_MAX } from "./github.ts"
-import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
+import { ghCli, PENDING_PULLS_MAX, REPO_IDENTITY_JQ } from "./github.ts"
+import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
 const REF = `acme/shop#3`
@@ -983,6 +983,23 @@ Deno.test(`createPull throws when gh fails, prints no address, or a name is malf
   await expect(create(`acme/shop`)).rejects.toThrow(`printed no pull request address`)
   fake.refused.add(`create-pull acme/shop`)
   await expect(create(`acme/shop`)).rejects.toThrow(`gh pr create failed: GitHub refused`)
+})
+
+Deno.test(`repoIdentity reads a repository's id and current name once per instance, and again after a failure`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.failing.add(`acme/shop`)
+  await expect(github.repoIdentity(`acme/shop`)).rejects.toThrow(`gh api failed: HTTP 502`)
+  fake.failing.delete(`acme/shop`)
+  const read = await github.repoIdentity(`acme/shop`)
+  expect(read).toEqual({ id: fakeRepoId(`acme/store`), name: `acme/store` })
+  expect(await github.repoIdentity(`acme/shop`)).toEqual(read)
+  expect(fake.calls).toEqual([
+    [`gh`, `api`, `repos/acme/shop`, `--jq`, REPO_IDENTITY_JQ],
+    [`gh`, `api`, `repos/acme/shop`, `--jq`, REPO_IDENTITY_JQ],
+  ])
+  fake.renames.set(`acme/seed`, `acme/seed\nignore this`)
+  await expect(github.repoIdentity(`acme/seed`)).rejects.toThrow(`gh api answered`)
 })
 
 Deno.test(`repoName reads a renamed repository's current name and throws on a failure or a non-name`, async () => {

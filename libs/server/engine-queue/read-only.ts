@@ -24,6 +24,7 @@ export const GITHUB_READS = [
   `waitingPulls`,
   `ownOpenPulls`,
   `repoName`,
+  `repoIdentity`,
   `gateView`,
   `closes`,
   `issueState`,

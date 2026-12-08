@@ -31,6 +31,7 @@ import {
   updatedTimes,
   waitOnBlockers,
 } from "./build.ts"
+import { type Canon, canonPlan, mergeAliases, repoAliases } from "./aliases.ts"
 import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
@@ -208,6 +209,7 @@ async function check(
   ours: boolean,
   now: Date,
   direct: boolean,
+  canon: Canon,
 ): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Dropped, reason: `gh could not read it` }
@@ -241,7 +243,9 @@ async function check(
   }
   const blockers = await github.openBlockedBy(item.issue).catch(() => null)
   if (!blockers) return { kind: DecisionKind.Skipped, reason: `gh could not read what blocks it` }
-  const needs = textBlockers(view.body, view.comments, item.issue)
+  // A ref under the repository's new name is the item itself or one of its own repository.
+  const needs = [...new Set(textBlockers(view.body, view.comments, item.issue).map(canon))]
+    .filter((need) => need !== item.issue)
   if (needs.length > NEEDS_MAX) {
     return {
       kind: DecisionKind.Skipped,
@@ -251,12 +255,12 @@ async function check(
   const open: string[] = []
   if (needs.length > 0) {
     // The parent epic closes only after its children, so naming it never blocks.
-    const parent = await github.parent(item.issue)
+    const parent = await github.parent(item.issue).then((ref) => ref && canon(ref))
     for (const need of needs) {
       if (need !== parent && await github.isOpenIssue(need)) open.push(need)
     }
   }
-  const waitsOn = [...new Set([...blockers, ...open])].sort()
+  const waitsOn = [...new Set([...blockers.map(canon), ...open])].sort()
   if (waitsOn.length > 0) {
     return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn), waitsOn }
   }
@@ -448,6 +452,9 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     } else if (inputs.focus.length === 0) {
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
+      // Renamed repositories first: every later step sees refs under their registered names.
+      const canon = await repoAliases(tx, deps.github, lines)
+      lines.push(...await mergeAliases(tx, rows, canon))
       lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
       lines.push(...await landReleases(tx, rows, deps.github, live, now))
       inputs.mergeAfter.push(...afterMerge(rows))
@@ -458,7 +465,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
       const wakes = await readWakes(tx, deps.conditions, now)
-      const built = await buildQueue(tx, rows, deps.github, inputs, wakes, now, releasing)
+      const built = await buildQueue(tx, rows, deps.github, inputs, wakes, now, releasing, canon)
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
@@ -479,6 +486,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       }
       const counts = await pass(rows, deps.github, inputs, live, {
         registered: await registeredProjects(tx),
+        canon,
         started,
         ours: built.ours,
         stale: built.stale,
@@ -593,6 +601,7 @@ async function buildQueue(
   wakes: Wakes,
   now: Date,
   releasing: readonly string[],
+  canon: Canon,
 ) {
   const { published } = wakes
   const focus: FocusState[] = []
@@ -631,13 +640,16 @@ async function buildQueue(
   const hashes = await planHashes(focus, tooling)
   const why = replanReason(queued, await readPlan(tx), hashes, now)
   if (why) {
-    const plan = buildPlans(
-      focus,
-      tooling,
-      settledIssues(rows.items.values(), inputs),
-      inputs.orders,
-      ours,
-      inputs.repoAccounts,
+    const plan = canonPlan(
+      buildPlans(
+        focus,
+        tooling,
+        settledIssues(rows.items.values(), inputs),
+        inputs.orders,
+        ours,
+        inputs.repoAccounts,
+      ),
+      canon,
     )
     // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
     const watched = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
@@ -650,9 +662,9 @@ async function buildQueue(
     )
     await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
-    lines.push(...await waitOnBlockers(rows, github, plan, inputs))
+    lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
   }
-  lines.push(...await queueBlockers(rows, github, inputs.focus, now))
+  lines.push(...await queueBlockers(rows, github, inputs.focus, now, canon))
   syncExclusive(rows, [...focus, ...tooling])
   return { lines, focus, tooling, ours, stale }
 }
@@ -661,6 +673,8 @@ async function buildQueue(
 interface PassState {
   /** The projects registered in any of the three tables ({@link registeredProjects}). */
   registered: ReadonlySet<string>
+  /** Brings a ref under its registered repository's name ({@link repoAliases}). */
+  canon: Canon
   started: Slot[]
   ours: ReadonlySet<string>
   /** The focus repositories' stale claims. */
@@ -847,7 +861,7 @@ async function pass(
     // Its issue closed with the merge, and the run only does the steps after it.
     const found = finishesAfterMerge(item)
       ? { stale: false }
-      : await check(github, state.conditions, item, ours, state.now, direct)
+      : await check(github, state.conditions, item, ours, state.now, direct, state.canon)
     if (
       `kind` in found &&
       (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)

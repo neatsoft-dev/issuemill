@@ -90,6 +90,30 @@ What bad input does:
   counts as missing, so the repository is planned again.
 - Every GitHub answer is checked against its expected shape, and every call has a deadline.
 
+### Renamed repositories
+
+A project is keyed by its repository's GitHub id, which a rename keeps, not by its name. GitHub
+answers under a renamed repository's new name, so without this one issue could sit in the queue
+twice, once under each name, and a blocker under the new name looked like another project's work.
+`aliases.ts` holds the rule:
+
+- On each pass that builds the queue, the tick reads every registered project's repository id and
+  current name (`gh api repos/<repo>`), once per repository and process. It stores the id in
+  `queue_projects.repo_id` while the project's row has none. A read that fails is a line in the
+  pass's output, and that project has no alias until a later pass reads it.
+- Every name a registered project is known under is an alias of its registered repository: the
+  current name GitHub gives, unless a registered project has that name as its own repository, and
+  any other registered project with the same id. When two registered projects share an id, the
+  one off shadow mode owns it, else the first by name, as in the gate sweep.
+- Refs come under the registered name before they reach the queue: planned items, what GitHub
+  shows blocking an item, the issues its text needs first, and the refs the unblock walk follows.
+  A blocker under the new name is then in the item's own repository and waits its turn.
+- Rows left under an alias are moved. A row whose registered name already has a row is deleted,
+  and the other row keeps its state; otherwise the row is renamed, with its project. Aliased refs
+  in a row's `waits_on`, such as those a lead's result or a parked handoff wrote, are rewritten. A
+  claimed row waits until its run ends. Each change is one line; once every ref is under its
+  registered name, the step changes nothing.
+
 ## One pass
 
 First, outside the pass's transaction and before the stops, **what waits on the owner**: GitHub's
@@ -287,7 +311,9 @@ Any other database error still fails the whole pass, which starts nothing.
    the item's, the read looks up the item's repository's current name (`gh api repos/<repo> --jq
    .full_name`, at most once per repository and process) and names each blocker listed under it
    with the item's repository, so a blocker in the same repository waits its turn and is never
-   queued again under the new name. A failed lookup counts as a list `gh` cannot read. Then
+   queued again under the new name. A failed lookup counts as a list `gh` cannot read. A blocker
+   under the new name of any other registered project's repository comes under that project's
+   name ([Renamed repositories](#renamed-repositories)). Then
    each condition wake queues its issue. Every tick, planned or not, what
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
@@ -1641,7 +1667,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `tick_decisions`  | One row per decision (kind 1–16), all rows of a tick sharing `tick_id`                 |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
-| `queue_projects`  | Per project, `shadow` and `holds_carried_at`; a project without a row is in shadow mode |
+| `queue_projects`  | Per project, `shadow`, `holds_carried_at` and `repo_id`, its repository's GitHub id ([Renamed repositories](#renamed-repositories)); a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |

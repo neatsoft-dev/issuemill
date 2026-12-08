@@ -17,6 +17,7 @@ import {
   type MainCommit,
   MERGE_PR_FIELDS,
   RAW_FILE,
+  REPO_IDENTITY_JQ,
   REPO_NAME_JQ,
   TITLED_FIELDS,
   WAITING_ISSUE_FIELDS,
@@ -24,6 +25,13 @@ import {
   woodpeckerHooksJq,
 } from "../github.ts"
 import { install } from "@server/engine-settings/install.ts"
+
+/**
+ * The id the fake answers for the repository GitHub names `current` now: the same for every name
+ * that `renames` maps to it, as GitHub keeps a renamed repository's id.
+ */
+export const fakeRepoId = (current: string): number =>
+  [...current].reduce((id, char) => (id * 31 + char.charCodeAt(0)) % 1_000_000_007, 7)
 
 /** An issue as `gh issue view` answers it, with the URL `gh` adds. */
 export type View = Issue & {
@@ -101,7 +109,8 @@ export interface FakeGh {
   search: unknown[] | null
   /**
    * Each renamed repository's current `owner/name` by its old one, as `gh api repos/<repo> --jq
-   * .full_name` answers it; a repository not here answers its own name, one in `failing` fails.
+   * .full_name` answers it, and the current name of the repository id read ({@link fakeRepoId});
+   * a repository not here answers its own name, one in `failing` fails.
    */
   renames: Map<string, string>
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
@@ -583,6 +592,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (named && args[2] === `--jq` && args[3] === REPO_NAME_JQ) {
     if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)
     return done(`${fake.renames.get(named[1]) ?? named[1]}\n`)
+  }
+  if (named && args[2] === `--jq` && args[3] === REPO_IDENTITY_JQ) {
+    if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)
+    const current = fake.renames.get(named[1]) ?? named[1]
+    return done(`${fakeRepoId(current)} ${current}\n`)
   }
   const contents = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(path)
   if (contents && args[2] === `-H` && args[3] === RAW_FILE) {

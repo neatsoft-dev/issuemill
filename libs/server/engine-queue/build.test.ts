@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { aliasMap, canonOf } from "./aliases.ts"
 import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
@@ -628,4 +629,27 @@ Deno.test(`a list of open issues that may be cut drops no waiting item`, () => {
   const full = Array.from({ length: ISSUES_MAX }, (_, i) => issue(i + 1))
   expect(dropClosedWaiting(rows, [{ repo: `acme/seed`, issues: full }])).toEqual([])
   expect(rows.items.get(`acme/seed#${ISSUES_MAX + 5}`)!.status).toBe(QueueStatus.Waiting)
+})
+
+/** `acme/old` is registered; GitHub renamed it `acme/new`. */
+const RENAMED = canonOf(aliasMap([{ repo: `acme/old`, id: 7, name: `acme/new` }]))
+
+Deno.test(`a blocker under its repository's new name is same-repository to the unblock walk`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/new#5`, fake.view(issue(5), `acme/new`))
+  const rows = rowsOf(
+    item(`acme/old#6`, { status: QueueStatus.Waiting, waitsOn: [`acme/new#5`] }),
+  )
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/old`], NOW, RENAMED)).toEqual([])
+  expect([...rows.items.keys()]).toEqual([`acme/old#6`])
+})
+
+Deno.test(`a planned item waits on its blockers under their registered names`, async () => {
+  const fake = fakeGh()
+  fake.blockedBy.set(`acme/old#6`, [
+    { number: 5, state: `open`, repository_url: `https://api.github.com/repos/acme/new` },
+  ])
+  const rows = rowsOf(item(`acme/old#6`))
+  await waitOnBlockers(rows, ghCli(fake.exec), plan(`acme/old#6`), NO_MERGES, RENAMED)
+  expect(rows.items.get(`acme/old#6`)?.waitsOn).toEqual([`acme/old#5`])
 })

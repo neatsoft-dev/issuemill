@@ -2423,7 +2423,9 @@ CREATE TABLE queue_projects (
     -- Whether a head with no checks at all may merge: the project has no CI.
     merge_without_ci BOOLEAN NOT NULL DEFAULT FALSE,
     -- Whether merge on green merges the project's green PRs at all; off on a new project.
-    merge_on_green BOOLEAN NOT NULL DEFAULT FALSE
+    merge_on_green BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The repository's GitHub id, which a rename keeps; NULL until the tick reads it.
+    repo_id BIGINT
 );
 
 -- The mirror views that read the new engine's tables too (migrations
