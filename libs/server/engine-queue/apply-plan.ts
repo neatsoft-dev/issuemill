@@ -129,9 +129,10 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
 }
 
 /**
- * Hands the ranks the queued items of `refs` hold out again in `order`: the items it names first,
- * in its order, inside each source group (`ordered`), then the rest by rank. An unblock item at rank
- * 0 is left as it is.
+ * Hands the ranks the queued items of `refs` hold out again in the order `ordered` (`plan.ts`)
+ * gives: the `p1` group first, then `p1-tooling`, then every other source; inside each group the
+ * items `order` names, in its order, then the rest by rank. An unblock item at rank 0 is left as it
+ * is.
  */
 async function rerank(
   tx: postgres.TransactionSql,

@@ -11,7 +11,10 @@ import { ISSUE_REF } from "@server/engine-queue/refs.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { Obstacle } from "./digest.ts"
 
-/** The most issues one search lists, as in the old engine. */
+/**
+ * The most issues the digest lists, as in the old engine. The search asks for one more, so the
+ * digest can say the list was cut.
+ */
 export const OBSTACLES_MAX = 100
 
 /** An issue as `gh search issues --json repository,number,title` gives it. */
@@ -19,12 +22,13 @@ const Found = type({
   "repository?": type({ nameWithOwner: `string` }).or(`null`),
   number: `number.integer`,
   title: `string`,
-}).array().atMostLength(OBSTACLES_MAX)
+}).array().atMostLength(OBSTACLES_MAX + 1)
 
 /**
- * The open `p1-tooling` issues, sorted by reference with numbers in order, skipping any whose
- * reference is no `owner/repo#n`; `null` when gh fails, is stopped after `timeoutMs`, prints no
- * JSON or answers another shape, so the report still goes out.
+ * The open `p1-tooling` issues, at most one more than {@link OBSTACLES_MAX}, sorted by reference
+ * with numbers in order, skipping any whose reference is no `owner/repo#n`; `null` when gh fails,
+ * is stopped after `timeoutMs`, prints no JSON or answers another shape, so the report still goes
+ * out.
  */
 export async function readObstacles(
   exec: Exec,
@@ -44,7 +48,7 @@ export async function readObstacles(
       `--json`,
       `repository,number,title`,
       `--limit`,
-      String(OBSTACLES_MAX),
+      String(OBSTACLES_MAX + 1),
     ], { signal: AbortSignal.timeout(timeoutMs) })
     if (!out.success) return null
     const found = Found(JSON.parse(out.stdout))

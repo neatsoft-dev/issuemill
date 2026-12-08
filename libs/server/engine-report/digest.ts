@@ -13,6 +13,7 @@ import {
   OUTCOME_WORDS,
   outcomesLine,
 } from "./outcomes.ts"
+import { OBSTACLES_MAX } from "./obstacles.ts"
 import { install } from "@server/engine-settings/install.ts"
 
 /** Run statuses that count as a failed attempt, as in the old engine. */
@@ -361,15 +362,22 @@ function waiting(d: Digest): string[] {
 }
 
 /**
- * The open `p1-tooling` issues, or that they could not be read, then the memory checkout's line,
- * then each worktree with no PR left idle; empty when there is none.
+ * The open `p1-tooling` issues, the first {@link OBSTACLES_MAX} and a line when there are more,
+ * or that they could not be read, then the memory checkout's line, then each worktree with no PR
+ * left idle; empty when there is none.
  */
 function obstacles(d: Digest): string[] {
   const memory = memoryLine(d.memory)
+  const cut = (d.obstacles?.length ?? 0) > OBSTACLES_MAX
   const lines = [
     ...d.obstacles === null
       ? [`- the open p1-tooling issues could not be read`]
-      : d.obstacles.map((o) => `- ${o.issue} ${quoted(null, o.title)}`),
+      : d.obstacles.slice(0, OBSTACLES_MAX).map((o) => `- ${o.issue} ${quoted(null, o.title)}`),
+    ...cut
+      ? [
+        `- more than ${OBSTACLES_MAX} open p1-tooling issues; only the first ${OBSTACLES_MAX} are listed`,
+      ]
+      : [],
     ...memory ? [`- ${memory}`] : [],
     ...(d.worktrees ?? []).map((line) => `- ${line}`),
   ]

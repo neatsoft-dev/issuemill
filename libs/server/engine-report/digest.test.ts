@@ -13,6 +13,7 @@ import {
   quoted,
   type ReportRun,
 } from "./digest.ts"
+import { OBSTACLES_MAX } from "./obstacles.ts"
 import { FULL, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
@@ -81,6 +82,18 @@ Deno.test(`a dirty, behind or unreadable memory checkout is an obstacle`, () => 
   )
   expect(memoryLine(undefined)).toBeNull()
   expect(memoryLine({ dirty: 0, behind: 0 })).toBeNull()
+})
+
+Deno.test(`a list past the limit shows the limit and says it was cut`, () => {
+  const list = (length: number) =>
+    Array.from({ length }, (_, n) => ({ issue: `acme/seed#${n + 1}`, title: `t` }))
+  const cut = digestText({ ...QUIET, obstacles: list(OBSTACLES_MAX + 1) })
+  expect(cut).toContain(`- acme/seed#${OBSTACLES_MAX} "t"\n`)
+  expect(cut).not.toContain(`acme/seed#${OBSTACLES_MAX + 1} `)
+  expect(cut).toContain(
+    `\n- more than ${OBSTACLES_MAX} open p1-tooling issues; only the first ${OBSTACLES_MAX} are listed`,
+  )
+  expect(digestText({ ...QUIET, obstacles: list(OBSTACLES_MAX) })).not.toContain(`more than`)
 })
 
 Deno.test(`each worktree with no PR left idle is an obstacle, after the memory checkout`, () => {

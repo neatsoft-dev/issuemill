@@ -41,7 +41,7 @@ Deno.test(`the open p1-tooling issues of every acme repository are read and sort
     `--json`,
     `repository,number,title`,
     `--limit`,
-    `100`,
+    `101`,
   ]])
 })
 
@@ -57,9 +57,14 @@ Deno.test(`gh failing, printing no JSON or another shape reads as unreadable`, a
   expect(await readObstacles(answering(`not json`))).toBeNull()
   expect(await readObstacles(answering(JSON.stringify([{ number: `1`, title: `t` }])))).toBeNull()
   expect(await readObstacles(answering(JSON.stringify({ items: [] })))).toBeNull()
-  const many = Array.from({ length: OBSTACLES_MAX + 1 }, (_, n) => issue(`spy4x/seed`, n + 1))
+  const many = Array.from({ length: OBSTACLES_MAX + 2 }, (_, n) => issue(`spy4x/seed`, n + 1))
   expect(await readObstacles(answering(JSON.stringify(many)))).toBeNull()
   expect(await readObstacles(() => Promise.reject(new Error(`no gh`)))).toBeNull()
+})
+
+Deno.test(`one issue past the limit is kept, so the digest can say the list was cut`, async () => {
+  const many = Array.from({ length: OBSTACLES_MAX + 1 }, (_, n) => issue(`spy4x/seed`, n + 1))
+  expect(await readObstacles(answering(JSON.stringify(many)))).toHaveLength(OBSTACLES_MAX + 1)
 })
 
 Deno.test(`gh that does not answer is stopped at the deadline and reads as unreadable`, async () => {
