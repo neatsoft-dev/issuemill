@@ -191,10 +191,16 @@ const waitingByRank = (rows: Rows) =>
  * a new plan drops only queued rows, and only an open issue's change queues a waiting one again, so
  * a closed milestone issue that waited on an open one held its project's tooling work for good
  * (`milestone-first.ts`). A list of {@link ISSUES_MAX} issues may be cut short and proves nothing,
- * and an item with merges a parked run stored stays, as in {@link replan}. Returns one line per
- * item, by rank.
+ * and an item with merges a parked run stored stays, as in {@link replan}. An issue moved to
+ * another repository is missing from the old one's list too, so each item the list leaves out is
+ * read once more by its reference, which GitHub redirects: closed or gone drops it, open keeps it
+ * where it is, and a failed read keeps it for the next tick. Returns one line per item, by rank.
  */
-export function dropClosedWaiting(rows: Rows, lists: readonly RepoIssues[]): string[] {
+export async function dropClosedWaiting(
+  rows: Rows,
+  github: Pick<GitHub, `issueState`>,
+  lists: readonly RepoIssues[],
+): Promise<string[]> {
   const open = new Map(
     lists.filter(({ issues }) => issues.length < ISSUES_MAX).map(({ repo, issues }) =>
       [repo.toLowerCase(), new Set(issues.map((issue) => issue.number))] as const
@@ -205,6 +211,17 @@ export function dropClosedWaiting(rows: Rows, lists: readonly RepoIssues[]): str
     const at = item.issue.lastIndexOf(`#`)
     const numbers = open.get(item.issue.slice(0, at).toLowerCase())
     if (!numbers || numbers.has(Number(item.issue.slice(at + 1))) || item.merges !== null) continue
+    let state
+    try {
+      state = await github.issueState(item.issue)
+    } catch (error) {
+      lines.push(`could not read ${item.issue}: ${(error as Error).message.slice(0, 300)}`)
+      continue
+    }
+    if (state === `open`) {
+      lines.push(`kept ${item.issue}: its issue is open elsewhere (moved)`)
+      continue
+    }
     item.status = QueueStatus.Dropped
     item.reason = `closed`
     item.waitsOn = []

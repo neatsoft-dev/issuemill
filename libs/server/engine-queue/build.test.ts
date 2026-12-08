@@ -583,7 +583,18 @@ Deno.test(`a renamed repository's issue waits on a same-repository blocker GitHu
   expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
 })
 
-Deno.test(`a waiting item whose own issue is closed is dropped, with its waits and handoff`, () => {
+/** An `issueState` that answers from `states` (a missing ref throws) and records each ref asked. */
+const issueStates = (states: Record<string, `open` | `closed` | `gone`>) => {
+  const asked: string[] = []
+  const issueState = (ref: string) => {
+    asked.push(ref)
+    const state = states[ref]
+    return state ? Promise.resolve(state) : Promise.reject(new Error(`HTTP 502 ${`x`.repeat(400)}`))
+  }
+  return { asked, github: { issueState } }
+}
+
+Deno.test(`a waiting item whose own issue is closed or gone is dropped, with its waits and handoff`, async () => {
   const waiting = (ref: string, rank: number, over: Partial<QueueItem> = {}) =>
     item(ref, {
       status: QueueStatus.Waiting,
@@ -595,7 +606,7 @@ Deno.test(`a waiting item whose own issue is closed is dropped, with its waits a
     })
   const rows = rowsOf(
     waiting(`acme/seed#1`, 4),
-    // Closed: the list of its repository's open issues does not hold it.
+    // Missing from the list of its repository's open issues: closed, or deleted.
     waiting(`acme/seed#2`, 3),
     waiting(`acme/SEED#3`, 2),
     // Kept: its repository was not read, a parked run stored merges, or it is not waiting.
@@ -604,10 +615,13 @@ Deno.test(`a waiting item whose own issue is closed is dropped, with its waits a
     item(`acme/seed#6`),
   )
   const lists = [{ repo: `acme/seed`, issues: [issue(1), issue(9)] }]
-  expect(dropClosedWaiting(rows, lists)).toEqual([
+  const { asked, github } = issueStates({ "acme/seed#2": `closed`, "acme/SEED#3": `gone` })
+  expect(await dropClosedWaiting(rows, github, lists)).toEqual([
     `dropped acme/SEED#3: its issue is closed`,
     `dropped acme/seed#2: its issue is closed`,
   ])
+  // Only the items the list leaves in doubt cost a call.
+  expect(asked).toEqual([`acme/SEED#3`, `acme/seed#2`])
   for (const ref of [`acme/seed#2`, `acme/SEED#3`]) {
     expect(rows.items.get(ref)).toMatchObject({
       status: QueueStatus.Dropped,
@@ -623,10 +637,32 @@ Deno.test(`a waiting item whose own issue is closed is dropped, with its waits a
   expect(rows.items.get(`acme/seed#6`)!.status).toBe(QueueStatus.Queued)
 })
 
-Deno.test(`a list of open issues that may be cut drops no waiting item`, () => {
+Deno.test(`a waiting item whose issue moved to another repository and is open stays`, async () => {
+  const kept = { status: QueueStatus.Waiting, waitsOn: [`acme/seed#9`], handoff: `half done` }
+  const rows = rowsOf(item(`acme/seed#2`, kept))
+  const { github } = issueStates({ "acme/seed#2": `open` })
+  expect(await dropClosedWaiting(rows, github, [{ repo: `acme/seed`, issues: [issue(9)] }]))
+    .toEqual([`kept acme/seed#2: its issue is open elsewhere (moved)`])
+  expect(rows.items.get(`acme/seed#2`)).toMatchObject(kept)
+  expect(rows.changed.size).toBe(0)
+})
+
+Deno.test(`a waiting item whose issue state cannot be read stays until the next tick`, async () => {
+  const kept = { status: QueueStatus.Waiting, waitsOn: [`acme/seed#9`], handoff: `half done` }
+  const rows = rowsOf(item(`acme/seed#2`, kept))
+  const { github } = issueStates({})
+  const lines = await dropClosedWaiting(rows, github, [{ repo: `acme/seed`, issues: [issue(9)] }])
+  expect(lines).toEqual([`could not read acme/seed#2: HTTP 502 ${`x`.repeat(291)}`])
+  expect(rows.items.get(`acme/seed#2`)).toMatchObject(kept)
+  expect(rows.changed.size).toBe(0)
+})
+
+Deno.test(`a list of open issues that may be cut drops no waiting item`, async () => {
   const rows = rowsOf(item(`acme/seed#${ISSUES_MAX + 5}`, { status: QueueStatus.Waiting }))
   const full = Array.from({ length: ISSUES_MAX }, (_, i) => issue(i + 1))
-  expect(dropClosedWaiting(rows, [{ repo: `acme/seed`, issues: full }])).toEqual([])
+  const { asked, github } = issueStates({})
+  expect(await dropClosedWaiting(rows, github, [{ repo: `acme/seed`, issues: full }])).toEqual([])
+  expect(asked).toEqual([])
   expect(rows.items.get(`acme/seed#${ISSUES_MAX + 5}`)!.status).toBe(QueueStatus.Waiting)
 })
 

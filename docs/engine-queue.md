@@ -292,7 +292,11 @@ Any other database error still fails the whole pass, which starts nothing.
    kind and for each waiting item's own, so the report and the run page read it with no GitHub
    call of their own. Then each waiting item whose own issue is closed is dropped as `closed`, with
    what it waited on and its handoff: its repository's open issues were just read (fewer than
-   1,000, so the list is whole) and do not hold it, and no parked run stored merges for it. Without
+   1,000, so the list is whole) and do not hold it, no parked run stored merges for it, and GitHub,
+   asked for that one issue, answers it closed or gone. An issue moved to another repository is
+   missing from the old list but still open through GitHub's redirect, so its item stays `waiting`
+   (`kept <issue>: its issue is open elsewhere (moved)`); a failed read keeps it until the next
+   tick. Without
    this a closed milestone issue that waited on an open one stayed `waiting` and held its project's
    tooling work (reason `tooling waits while <issue> is open`). Then each waiting item whose issue
    changed on

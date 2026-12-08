@@ -642,7 +642,7 @@ async function buildQueue(
   const lines = [
     ...refreshed.lines,
     ...refreshed.states ? await saveBlockerStates(tx, waiting, refreshed.states, now) : [],
-    ...dropClosedWaiting(rows, [...focus, ...tooling]),
+    ...await dropClosedWaiting(rows, github, [...focus, ...tooling]),
     ...await requeueWaiting(rows, refreshed.states, [...focus, ...tooling], published, now),
   ]
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
