@@ -944,8 +944,9 @@ export function ghCli(exec: Exec): GitHub {
           owner,
           `--state`,
           `open`,
+          // GitHub search lists at most 1,000; the owner has had more than 100 open at once.
           `--limit`,
-          `100`,
+          `1000`,
           `--json`,
           `number,repository,url`,
         ],

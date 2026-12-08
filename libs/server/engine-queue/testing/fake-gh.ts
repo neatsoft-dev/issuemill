@@ -404,7 +404,8 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return done(``)
   }
   if (args[0] === `search` && args[1] === `prs`) {
-    return fake.search ? json(fake.search) : failed(`HTTP 502`)
+    const limit = Number(args[args.indexOf(`--limit`) + 1])
+    return fake.search ? json(fake.search.slice(0, limit)) : failed(`HTTP 502`)
   }
   if (args[0] === `pr` && args[1] === `view` && args.includes(GATE_PR_FIELDS)) {
     const ref = `${args[4]}#${args[2]}`

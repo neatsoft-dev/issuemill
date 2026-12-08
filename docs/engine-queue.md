@@ -36,7 +36,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `<owner>/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `<owner>/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -128,7 +128,7 @@ set itself after two failed lead runs, before it held only the failing account
 ([engine-pause.md](engine-pause.md#a-failing-account-is-held)): the sweep still runs then, so merge
 on green can merge. It
 stores the sweep's time first, so an overlapping tick reads nothing, then lists every open PR the
-owner opened in an owner repository (`gh search prs`, at most 100) and reads each one (`gh pr
+owner opened in an owner repository (`gh search prs`, at most 1,000, GitHub search's maximum) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
 with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
 saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.

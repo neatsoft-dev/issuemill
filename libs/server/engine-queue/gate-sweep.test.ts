@@ -251,6 +251,13 @@ Deno.test(`a failed lookup of a later project keeps the name the first one claim
   ])
 })
 
+Deno.test(`a gate-passed PR past the first 100 open PRs is found`, async () => {
+  const others = Array.from({ length: 150 }, (_, i) => `acme/rostok#${1000 + i}`)
+  const fake = github({ [PR]: view() }, [...others, PR])
+  for (const ref of others) fake.gateViews.set(ref, view({ comments: [] }))
+  expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([PR])
+})
+
 Deno.test(`a failed search is a line and reads no PR`, async () => {
   const fake = github({ [PR]: view() })
   fake.search = null
