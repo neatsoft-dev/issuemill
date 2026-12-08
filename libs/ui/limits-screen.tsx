@@ -49,6 +49,7 @@ import {
   reachedLimit,
   type SettingChange,
   type SettingChanges,
+  usdToMicros,
 } from "@domain/engine"
 import { centsMicros, usd } from "./engine-overview-text.ts"
 import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
@@ -640,10 +641,14 @@ const describedBy = (online: boolean, message: string | null, messageId: string)
   [online ? null : LIMITS_OFFLINE_ID, message ? messageId : null].filter(Boolean).join(` `) ||
   undefined
 
+/** From this percent of its limit a group's row says what is left; display only, no queue reads it. */
+const NEAR_LIMIT_PERCENT = 80
+
 /**
- * "Clients · $4.00 spent today · [$50]": one row per group with its daily limit's field
+ * "Clients · $4.00 of $50 spent today · [$50]": one row per group with its daily limit's field
  * ({@link BudgetField}), in the danger tone with why when its projects start nothing: a limit of
- * 0 never set, or today's spend at or over it.
+ * 0 never set, or today's spend at or over it. From {@link NEAR_LIMIT_PERCENT} of the limit, a
+ * muted line says what is left today.
  */
 function GroupLimitList(
   { limits, online, onGroupLimit }: {
@@ -660,6 +665,10 @@ function GroupLimitList(
           : reachedLimit(group.todayMicros, group.limitUsd)
           ? T.groupLimitAt
           : null
+        const spend = centsMicros(group.todayMicros)
+        const limitMicros = usdToMicros(group.limitUsd)
+        const near = warning === null && group.limitUsd > 0 &&
+          group.todayMicros * 100 >= limitMicros * NEAR_LIMIT_PERCENT
         return (
           <SettingRow
             key={group.id}
@@ -667,7 +676,9 @@ function GroupLimitList(
             value={
               <span class="flex flex-col gap-1">
                 <span dir="auto" data-e2e="limits-group-spent">
-                  {T.spentToday(centsMicros(group.todayMicros))}
+                  {group.limitUsd === 0
+                    ? T.spentToday(spend)
+                    : T.spentOfLimit(spend, usd(group.limitUsd))}
                 </span>
                 {warning === null
                   ? null
@@ -676,6 +687,13 @@ function GroupLimitList(
                       {warning}
                     </span>
                   )}
+                {near
+                  ? (
+                    <span class="text-sm text-muted" dir="auto" data-e2e="limits-group-near">
+                      {T.groupLimitNear(centsMicros(limitMicros - group.todayMicros))}
+                    </span>
+                  )
+                  : null}
               </span>
             }
             action={

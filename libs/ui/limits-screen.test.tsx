@@ -238,7 +238,7 @@ describe(`The Limits page`, () => {
     await mount()
     expect(text(`page-title`)).toBe(`Limits`)
     expect(document.body.textContent).toContain(`What the lead may spend and run`)
-    expect(text(`limits-group-spent`)).toBe(`$42.00 spent today`)
+    expect(text(`limits-group-spent`)).toBe(`$42.00 of $300 spent today`)
     expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change Personal's daily limit, now $300`)
     expect(editButton()?.textContent).toBe(`$300`)
     const rows = all(`limits-row`)
@@ -906,7 +906,7 @@ describe(`The group limits`, () => {
     await mountGroups().mounted
     const rows = all(`limits-group-row`)
     expect(rows.map((row) => row.textContent?.replace(/\s+/g, ` `).trim())).toEqual([
-      `Clients$12.50 spent today$50`,
+      `Clients$12.50 of $50 spent today$50`,
       `Fresh$0.00 spent today${LIMITS_TEXT.groupLimitUnset}$0`,
     ])
     expect(groupButton(OWN)?.getAttribute(`aria-label`)).toBe(
@@ -916,22 +916,49 @@ describe(`The group limits`, () => {
     expect(one(groupLimitEdit(OWN))?.className).toContain(`[&>button]:min-h-11`)
   })
 
-  it(`says a group whose spend reached its limit starts nothing new today`, async () => {
-    await mount({
-      groupLimits: [{ id: OWN, name: `Clients`, limitUsd: 10, todayMicros: 10_000_000 }],
+  /** Mounts one Clients group with `limitUsd` and today's spend in micros. */
+  const mountClients = (limitUsd: number, todayMicros: number) =>
+    mount({
+      groupLimits: [{ id: OWN, name: `Clients`, limitUsd, todayMicros }],
       onGroupLimit: () => Promise.resolve(null),
     })
+
+  it(`says a group whose spend reached its limit starts nothing new today, without the near line`, async () => {
+    await mountClients(10, 10_000_000)
+    expect(text(`limits-group-spent`)).toBe(`$10.00 of $10 spent today`)
     expect(text(`limits-group-warning`)).toBe(LIMITS_TEXT.groupLimitAt)
     expect(one(`limits-group-warning`)?.getAttribute(`dir`)).toBe(`auto`)
+    expect(one(`limits-group-near`)).toBeNull()
   })
 
-  it(`writes a group's spend in cents, so $19.60 of a $20 limit never reads as $20`, async () => {
-    await mount({
-      groupLimits: [{ id: OWN, name: `Clients`, limitUsd: 20, todayMicros: 19_600_000 }],
-      onGroupLimit: () => Promise.resolve(null),
-    })
-    expect(text(`limits-group-spent`)).toBe(`$19.60 spent today`)
+  it(`shows no near line for a group below 80% of its limit`, async () => {
+    await mountClients(50, 12_500_000)
+    expect(text(`limits-group-spent`)).toBe(`$12.50 of $50 spent today`)
+    expect(one(`limits-group-near`)).toBeNull()
     expect(one(`limits-group-warning`)).toBeNull()
+  })
+
+  it(`shows the near line once a group's spend is exactly 80% of its limit`, async () => {
+    await mountClients(50, 40_000_000)
+    expect(text(`limits-group-spent`)).toBe(`$40.00 of $50 spent today`)
+    expect(text(`limits-group-near`)).toBe(LIMITS_TEXT.groupLimitNear(`$10.00`))
+  })
+
+  it(`writes a group's spend in cents and says calmly what is left close to its limit`, async () => {
+    await mountClients(20, 19_600_000)
+    expect(text(`limits-group-spent`)).toBe(`$19.60 of $20 spent today`)
+    expect(text(`limits-group-near`)).toBe(`Close to its limit: $0.40 left today.`)
+    expect(one(`limits-group-near`)?.getAttribute(`dir`)).toBe(`auto`)
+    expect(one(`limits-group-near`)?.classList.contains(`text-danger`)).toBe(false)
+    expect(one(`limits-group-near`)?.classList.contains(`text-muted`)).toBe(true)
+    expect(one(`limits-group-warning`)).toBeNull()
+  })
+
+  it(`shows no near line for a group with no limit set`, async () => {
+    await mountClients(0, 0)
+    expect(text(`limits-group-spent`)).toBe(`$0.00 spent today`)
+    expect(text(`limits-group-warning`)).toBe(LIMITS_TEXT.groupLimitUnset)
+    expect(one(`limits-group-near`)).toBeNull()
   })
 
   it(`saves the typed limit for that group once on Enter and gives focus back`, async () => {

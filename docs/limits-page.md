@@ -62,14 +62,16 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   stay. Offline the dialog's Save sends nothing and says so. An older server's read carries no load
   limits, and the page then shows no load hold.
 - **Group limits**: the chosen group's row, when it owns a Claude account (a group with none runs
-  nothing, so it is not listed), with today's spend against its limit and an edit button that
-  opens a field of whole dollars from 0 to 1000 (`engine.group.limit`,
-  [A group's daily limit](engine-budget.md#a-groups-daily-limit)). Enter saves, Escape cancels, and
+  nothing, so it is not listed), with today's spend against its limit ("$12.50 of $50 spent today")
+  and an edit button that opens a field of whole dollars from 0 to 1000 (`engine.group.limit`, [A
+  group's daily limit](engine-budget.md#a-groups-daily-limit)). Enter saves, Escape cancels, and
   anything that is no whole number of dollars (`150.5`, `1e3`, `1001`) is refused in the field
   before any request (`BudgetField` in `libs/ui/budget-field.tsx`). This limit is the only dollar
   limit: there is no engine-wide budget. A group at its limit, or with none set (0), gets a danger
   line saying its projects start nothing until tomorrow, or until a limit is set; other groups go
-  on. A saved limit toasts with today's spend and Undo, which focuses its edit button.
+  on. From 80% of its limit until it reaches it, a group gets a muted line, "Close to its limit: $X
+  left today.", for display only: it never holds a run. A saved limit toasts with today's spend and
+  Undo, which focuses its edit button.
 - **Lead limits**: one row per project, in the API's order, with its runs going, "View project" and
   a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
   with Undo, which focuses the stepper again. Each row also has a "Live" switch (named

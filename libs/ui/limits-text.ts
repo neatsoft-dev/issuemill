@@ -87,6 +87,8 @@ export const LIMITS_TEXT = {
   isShadow: (name: string) => `${name} is in shadow mode.`,
   liveFailed: `Couldn't change live mode. Check your connection, then try again.`,
   spentToday: (amount: string) => `${amount} spent today`,
+  spentOfLimit: (spend: string, limit: string) => `${spend} of ${limit} spent today`,
+  groupLimitNear: (left: string) => `Close to its limit: ${left} left today.`,
   groupLimitsTitle: `Group limits`,
   groupLimitsHelp:
     `The most each group's projects spend in a day. Once a group reaches its limit, its runs already going finish and its projects start nothing new until midnight; other groups go on.`,
