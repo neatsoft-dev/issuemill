@@ -129,7 +129,7 @@ like the lead limit. The answers, in order:
 | 400    | `ACCOUNT_INVALID`       | The payload is not an object.                                            |
 | 404    |                         | `name` is no project name, no project with a page has it, or its group is not one of the writer's. |
 | 400    | `ACCOUNT_INVALID`       | Besides `name`, the payload is not exactly `{ value, expected }` with `value` an account name. |
-| 400    | `PROJECT_NO_GROUP`      | The project has no account, so no group: move it with `engine.project.group`. |
+| 400    | `PROJECT_NO_GROUP`      | The project has no account, so no group, or its group is deleted: move it with `engine.project.group`. |
 | 200    |                         | `value` is the account now: `previous` equals `account`, nothing written. |
 | 409    | `ACCOUNT_CHANGED`       | The account now is not `expected`; `details.current` holds it.           |
 | 400    | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `value`.                                     |
@@ -153,7 +153,10 @@ row holds the account and the group, and the database ties that pair to `account
 write can put a project on another group's account. The same tie refuses moving an account while a
 project runs on it. The supervisor checks the pair again before a run starts
 ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
-another group, runs nothing, and its page says why; the other projects keep running. A group's hard
+another group, runs nothing, and its page says why; the other projects keep running. A project whose group is
+deleted runs nothing either: it counts as one of no group, so only an administrator sees it, and
+its page names the deleted group and offers to move it to a live one. Its account cannot change
+until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
@@ -168,8 +171,8 @@ group and the groups a person sees.
 
 Two commands move them, each with an idempotency key, the administrator role and the second
 factor, like the lead limit. Limits uses the first to assign an account of no group, then focuses
-the account's new "Group: X" line. The project page uses the second to put a project of no group
-on an account: the chips only pick, and "Put in <group>" applies the pick, so an arrow key moves
+the account's new "Group: X" line. The project page uses the second to put a project of no group,
+or of a deleted group, on an account: the chips only pick, and "Put in <group>" applies the pick, so an arrow key moves
 nothing on its own; focus then goes to the checked chip. Once the project has a group, a chip
 applies at once, as before. Moving an assigned account or project to another group has no screen:
 send the command. On the host, `engine:settings group move-account` moves an account together with
@@ -184,7 +187,8 @@ and an engine change notification, in one transaction, and answers `{ account, g
 "expected": "<id>" }` moves a project to a group, on one of that group's accounts. It writes the
 `project_accounts` row, an `audit_events` row of kind `project.group_set` with `{ project, old,
 new, oldAccount, newAccount }` and a change notification, and answers `{ name, group, account,
-previous, previousAccount }`.
+previous, previousAccount }`. A project of a deleted group takes `"expected": null`, while `old`
+and `previous` keep the deleted group's id, so its history shows where it came from.
 
 | Answer | Code                    | When                                                                       |
 | ------ | ----------------------- | -------------------------------------------------------------------------- |
@@ -192,7 +196,7 @@ previous, previousAccount }`.
 | 404    |                         | `engine.project.group` only: no project with a page has `name`, or its group is not one of the writer's. |
 | 404    | `GROUP_NOT_FOUND`       | The group is not live or not one of the writer's; for an account, also when the host does not know it or its group now is not the writer's. |
 | 200    |                         | It is there already: nothing written.                                      |
-| 409    | `GROUP_CHANGED`         | Its group now is not `expected`; `details.current` holds it.               |
+| 409    | `GROUP_CHANGED`         | Its group now is not `expected`; `details.current` holds it, `null` for none or a deleted one. |
 | 409    | `ACCOUNT_IN_USE`        | `engine.account.group` only: a project runs on the account. Move that project first. |
 | 400    | `ACCOUNT_OTHER_GROUP`   | `engine.project.group` only: `account` is not one of the group's.          |
 | 400    | `ACCOUNT_NOT_SIGNED_IN` | `engine.project.group` only: the host has no sign-in for `account`.        |

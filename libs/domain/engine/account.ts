@@ -162,6 +162,9 @@ export interface ProjectGroupChange {
 export const noAccount = (project: string): string =>
   `Project ${project} belongs to no group and has no account`
 
+/** Why nothing of a project starts while its group is deleted: it runs again once it moves. */
+export const groupDeleted = (group: string): string => `Group ${group} was deleted`
+
 /** Why nothing of a project starts while its account belongs to another group than it does. */
 export const accountOutsideGroup = (account: string): string =>
   `Account ${account} does not belong to the project's group`

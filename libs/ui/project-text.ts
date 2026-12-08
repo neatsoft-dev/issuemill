@@ -84,6 +84,9 @@ export const PROJECT_TEXT = {
     `No run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.`,
   groupApply: (group: string) => `Put in ${group}`,
   groupApplyNone: `Pick an account first`,
+  groupDeletedTitle: (name: string) => `Group ${name} was deleted`,
+  groupDeletedBody: (name: string) =>
+    `No run of this project starts until you move it to a group below, or restore ${name}.`,
   noGroupNone: `No group you belong to has an account with a sign-in. Assign one on Limits first.`,
   groupChoice: (account: string, group: string) => `${account} · ${group}`,
   groupSet: (group: string) => `Project moved to ${group}.`,

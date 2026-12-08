@@ -13,14 +13,21 @@ import type {
   EngineOverview,
   EngineQueueItem,
   EngineRun,
+  ProjectAccount,
   RunningRun,
   WaitingRow,
 } from "@domain/engine"
+import { isolate } from "@spy4x/preact-ui/bdi"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./i18n-testing.ts"
-import { LEAD_LIMIT_ID, ProjectScreen, type ProjectScreenProps } from "./project-screen.tsx"
+import {
+  ACCOUNT_ID,
+  LEAD_LIMIT_ID,
+  ProjectScreen,
+  type ProjectScreenProps,
+} from "./project-screen.tsx"
 import { PROJECT_TEXT } from "./project-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 
@@ -134,6 +141,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       signedIn: true,
       offered: [`neatsoft`, `personal`],
       group: GROUP,
+      deletedGroup: null,
       problem: null,
       groups: [],
     },
@@ -438,6 +446,7 @@ describe(`The account`, () => {
           signedIn: true,
           offered: [`personal`],
           group: GROUP,
+          deletedGroup: null,
           problem,
           groups: [],
         },
@@ -448,17 +457,70 @@ describe(`The account`, () => {
 
   const OTHER = { id: `01900000-0000-7000-8000-0000000000a2`, name: `Client` }
   /** A project of no group, offered `personal` of Personal and `client` of Client. */
-  const ungrouped = () =>
+  const ungrouped = (over: Partial<ProjectAccount> = {}) =>
     overview({
       account: {
         name: null,
         signedIn: false,
         offered: [],
         group: null,
+        deletedGroup: null,
         problem: `Project shop belongs to no group and has no account`,
         groups: [{ ...GROUP, accounts: [`personal`] }, { ...OTHER, accounts: [`client`] }],
+        ...over,
       },
     })
+  /** A project whose group, named with a long right-to-left name, was deleted. */
+  const DELETED = `فريق التصميم والتطوير للمشاريع الطويلة جدا`
+  const orphaned = (over: Partial<ProjectAccount> = {}) =>
+    ungrouped({
+      name: `old`,
+      deletedGroup: DELETED,
+      problem: `Group ${DELETED} was deleted`,
+      ...over,
+    })
+  /** The name as the title holds it: a title takes text only, so isolates stand in for `<bdi>`. */
+  const isolated = isolate(DELETED)
+
+  it(`names the deleted group of a project and still offers to move it to a live one`, async () => {
+    const groups: { group?: string; account?: string }[] = []
+    await mount({
+      overview: orphaned(),
+      onGroup: (group, account) => groups.push({ group, account }),
+    })
+    expect(one(`project-no-group`)?.querySelector(`p`)?.textContent).toBe(
+      `Group ${isolated} was deleted`,
+    )
+    expect(text(`project-no-group`)).toContain(
+      `No run of this project starts until you move it to a group below, or restore ${DELETED}.`,
+    )
+    expect(one(`project-no-group`)?.querySelector(`bdi`)?.textContent).toBe(DELETED)
+    // A group name of one long word wraps inside the notice instead of scrolling the page.
+    expect(one(`project-no-group`)?.classList.contains(`wrap-anywhere`)).toBe(true)
+    expect(text(`project-no-group`)).not.toContain(`This project belongs to no group`)
+    expect(document.getElementById(`${ACCOUNT_ID}-help`)?.textContent).not.toContain(
+      `No group you belong to`,
+    )
+    await click(chip(`client`))
+    await click(apply())
+    expect(groups).toEqual([{ group: OTHER.id, account: `client` }])
+  })
+
+  it(`names the deleted group and says how to get an account when no group can take the project`, async () => {
+    await mount({ overview: orphaned({ groups: [] }) })
+    expect(text(`project-no-group`)).toContain(`Group ${isolated} was deleted`)
+    expect(document.getElementById(`${ACCOUNT_ID}-help`)?.textContent).toBe(
+      `No group you belong to has an account with a sign-in. Assign one on Limits first.`,
+    )
+    expect(apply()).toBeNull()
+  })
+
+  it(`keeps the no-group words for a project that never had a group`, async () => {
+    await mount({ overview: ungrouped() })
+    expect(text(`project-no-group`)).toBe(
+      `This project belongs to no groupNo run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.`,
+    )
+  })
   const chip = (name: string) =>
     document.querySelector<HTMLInputElement>(`[data-e2e="project-group-${name}"]`)
   const apply = () => document.querySelector<HTMLButtonElement>(`[data-e2e="project-group-apply"]`)
@@ -516,6 +578,7 @@ describe(`The account`, () => {
           signedIn: true,
           offered: [`client`],
           group: OTHER,
+          deletedGroup: null,
           problem: null,
           groups: [],
         },
@@ -534,6 +597,7 @@ describe(`The account`, () => {
           signedIn: false,
           offered: [`neatsoft`, `personal`],
           group: GROUP,
+          deletedGroup: null,
           problem: null,
           groups: [],
         },
@@ -552,6 +616,7 @@ describe(`The account`, () => {
           signedIn: false,
           offered: [`neatsoft`, `personal`],
           group: GROUP,
+          deletedGroup: null,
           problem: null,
           groups: [],
         },
@@ -590,6 +655,7 @@ describe(`The account`, () => {
         signedIn: true,
         offered: [`neatsoft`, `personal`],
         group: GROUP,
+        deletedGroup: null,
         problem: null,
         groups: [],
       },

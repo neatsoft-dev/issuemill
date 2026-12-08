@@ -71,6 +71,11 @@ export interface ProjectAccount {
   /** The group it belongs to; `null` for none. */
   group: GroupRef | null
   /**
+   * The name of the group it belonged to when that group is deleted, else `null`. Such a project
+   * shows no group (`group` is `null`) and runs nothing until it moves to a live one.
+   */
+  deletedGroup: string | null
+  /**
    * The accounts of its group the host has a sign-in for, by name: what `engine.project.account`
    * takes. Empty when it belongs to no group.
    */

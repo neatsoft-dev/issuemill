@@ -46,7 +46,9 @@ A group at or over its limit starts no new run until the next day: each of its p
 running. A run already going finishes. A limit of 0 starts nothing: `its group is held: group
 <name> has no daily limit set yet`. A deleted group's projects and accounts start nothing either,
 since no limit counts for them any more: `its group is held: group <name> was deleted`. They show
-no group, and run again once the group is restored. The daily retro checks the group of the
+no group, and their page names the deleted one. They run again once the group is restored or an
+administrator moves them to a live group; their account cannot change until they move
+([engine-projects.md](engine-projects.md#groups)). The daily retro checks the group of the
 account it would run on the same way, and stops with that line. No usage percentage stops anything; only a refusal at
 the usage limit holds its account
 ([engine-queue.md](engine-queue.md#a-refusal-at-the-usage-limit)).

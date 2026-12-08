@@ -24,6 +24,7 @@ import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { isolate, Isolated } from "@spy4x/preact-ui/bdi"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
@@ -672,15 +673,18 @@ function Account(
     const pending = state?.value ?? null
     const choice = choices.find((item) => item.value === (pending ?? picked))
     const inert = !online || onGroup === undefined
+    const deleted = account.deletedGroup
     return (
       <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
         <Notice
           tone="danger"
-          title={T.noGroupTitle}
-          class={NOTICE_SPACE}
+          title={deleted === null ? T.noGroupTitle : T.groupDeletedTitle(isolate(deleted))}
+          class={`${NOTICE_SPACE} wrap-anywhere`}
           data-e2e="project-no-group"
         >
-          {T.noGroupBody}
+          {deleted === null
+            ? T.noGroupBody
+            : <Isolated message={T.groupDeletedBody} value={deleted} />}
         </Notice>
         <AccountRow>
           <RadioChips

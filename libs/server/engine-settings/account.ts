@@ -105,7 +105,8 @@ export async function saveOfferedAccounts(
  * its `project.account_set` audit row (`{ project, old, new }`) and a change notice. A project with
  * no page, whose group `scope` does not see, or whose account row is gone by the time it is
  * written, is `not_found`; one with no account yet belongs to
- * no group and is `no_group` (it gets one by a move, `setProjectGroup`); a `value` equal to the
+ * no group and is `no_group` (it gets one by a move, `setProjectGroup`), and so is one whose group
+ * is deleted, which only an administrator (`scope.unassigned`) sees; a `value` equal to the
  * account now is `unchanged`, whatever `expected` says, so a retried set answers as it did; another
  * account than `expected` is `changed` with the account now; a `value` the host has no sign-in for
  * is `not_offered`; a signed-in `value` outside the project's group is `other_group`, which the
@@ -124,8 +125,12 @@ export async function setProjectAccount(
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${ACCOUNT_LOCK}, hashtext(${project}))`
     if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
-    const [row] = await db<{ account: string; group: string }[]>`
-      SELECT account, group_id AS "group" FROM project_accounts WHERE project = ${project}`
+    const [found] = await db<{ account: string; group: string; live: boolean }[]>`
+      SELECT p.account, p.group_id AS "group", g.deleted_at IS NULL AS live
+        FROM project_accounts p LEFT JOIN groups g ON g.id = p.group_id
+       WHERE p.project = ${project}`
+    // A project of a deleted group counts as one of no group: it gets a live one by a move.
+    const row = found?.live ? found : undefined
     if (!inScope(scope, row?.group ?? null)) return { outcome: `not_found` }
     if (!row) return { outcome: `no_group` }
     const current = row.account

@@ -17,6 +17,7 @@ import {
   deletedGroupStop,
   GROUP_LIMIT_SET_EVENT,
   type GroupChoice,
+  groupDeleted,
   type GroupLimit,
   type GroupLimitChange,
   groupLimitStop,
@@ -183,18 +184,29 @@ export async function readGroupChoices(
 
 /**
  * What the supervisor checks before a run of `project` starts: the project's account and group
- * and the group that account belongs to now (`null` for none), or `null` when the project has no
- * account at all. The two groups differ only if the database's tie between them was lost.
+ * and the group that account belongs to now (`null` for none), and the name of the project's
+ * group when that group is deleted (`deletedGroup`, else `null`), or `null` when the project has
+ * no account at all. The two groups differ only if the database's tie between them was lost.
  */
 export async function readProjectBinding(
   sql: postgres.Sql,
   project: string,
-): Promise<{ account: string; group: string; accountGroup: string | null } | null> {
-  const [row] = await sql<{ account: string; group: string; accountGroup: string | null }[]>`
-    SELECT p.account, p.group_id AS "group", a.group_id AS "accountGroup"
+): Promise<ProjectBinding | null> {
+  const [row] = await sql<ProjectBinding[]>`
+    SELECT p.account, p.group_id AS "group", a.group_id AS "accountGroup",
+      CASE WHEN g.deleted_at IS NOT NULL THEN g.name END AS "deletedGroup"
       FROM project_accounts p LEFT JOIN account_groups a ON a.account = p.account
+      LEFT JOIN groups g ON g.id = p.group_id
      WHERE p.project = ${project}`
   return row ?? null
+}
+
+/** A project's account and group as {@link readProjectBinding} reads them. */
+interface ProjectBinding {
+  account: string
+  group: string
+  accountGroup: string | null
+  deletedGroup: string | null
 }
 
 /** The account a run of a project signs in as, or why nothing of that project may start. */
@@ -207,12 +219,16 @@ export type RunAccount = { account: string; problem: null } | {
  * The account a run of `project` signs in as: the project's own, when that account belongs to the
  * project's group. A project with no account is refused ({@link noAccount}), and so is one whose
  * account is in another group ({@link accountOutsideGroup}), never run on another account instead.
+ * A project whose group is deleted is refused too ({@link groupDeleted}) until it moves.
  * Only a run of no project (`<code root>` itself, or outside it) signs in as `personal`.
  */
 export async function readRunAccount(sql: postgres.Sql, project: string): Promise<RunAccount> {
   if (project === WORKSPACE || project === OTHER) return { account: DEFAULT_ACCOUNT, problem: null }
   const binding = await readProjectBinding(sql, project)
   if (binding === null) return { account: null, problem: noAccount(project) }
+  if (binding.deletedGroup !== null) {
+    return { account: binding.account, problem: groupDeleted(binding.deletedGroup) }
+  }
   if (binding.accountGroup !== binding.group) {
     return { account: binding.account, problem: accountOutsideGroup(binding.account) }
   }
@@ -283,9 +299,12 @@ export type SetProjectGroupOutcome =
 /**
  * Moves `project` to `group` on `account`, one of that group's accounts, when its group now is
  * `expected` (`null`: none), in one transaction with its `project.group_set` audit row and a
- * change notice. `not_found`: no project with a page has the name, or `scope` does not see its
- * group now. `group_not_found`: the group is not live, or `scope` does not see it. `unchanged`: it
- * is in `group` on `account` already. `changed`: its group now is not `expected`. `other_group`:
+ * change notice. A project whose group is deleted counts as one of no group here, so only an
+ * administrator (`scope.unassigned`) moves it, while the change and its audit row keep the deleted
+ * group's id as the old one. `not_found`: no project with a page has the name, or `scope` does not
+ * see its group now. `group_not_found`: the group is not live, or `scope` does not see it.
+ * `unchanged`: it is in `group` on `account` already. `changed`: its group now is not `expected`
+ * (`current` is `null` for a deleted group). `other_group`:
  * `account` is not one of `group`'s, which the database refuses too. `not_offered`: the host has
  * no sign-in for `account`. None of those writes anything.
  */
@@ -302,10 +321,14 @@ export async function setProjectGroup(
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${GROUP_LOCK})`
     if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
-    const [current] = await db<{ account: string; group: string }[]>`
-      SELECT account, group_id AS "group" FROM project_accounts WHERE project = ${project}`
+    const [current] = await db<{ account: string; group: string; live: boolean }[]>`
+      SELECT p.account, p.group_id AS "group", g.deleted_at IS NULL AS live
+        FROM project_accounts p LEFT JOIN groups g ON g.id = p.group_id
+       WHERE p.project = ${project}`
     const previous = current?.group ?? null
-    if (!inScope(scope, previous)) return { outcome: `not_found` }
+    // A deleted group counts as none: an administrator may move its projects to a live group.
+    const owner = current?.live ? current.group : null
+    if (!inScope(scope, owner)) return { outcome: `not_found` }
     if (!inScope(scope, group) || !(await liveGroup(db, group))) {
       return { outcome: `group_not_found` }
     }
@@ -317,7 +340,7 @@ export async function setProjectGroup(
       previousAccount: current?.account ?? null,
     }
     if (previous === group && current?.account === account) return { outcome: `unchanged`, change }
-    if (previous !== expected) return { outcome: `changed`, current: previous }
+    if (owner !== expected) return { outcome: `changed`, current: owner }
     const [owned] = await db`
       SELECT 1 FROM account_groups WHERE account = ${account} AND group_id = ${group}`
     if (!owned) return { outcome: `other_group` }

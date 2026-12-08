@@ -13,6 +13,7 @@ import {
   type GroupScope,
   inScope,
   readGroupChoices,
+  readProjectBinding,
   readProjectGroups,
   readRunAccount,
 } from "@server/engine-settings/groups.ts"
@@ -131,6 +132,7 @@ async function readAccount(
     name: own?.account ?? null,
     signedIn: own !== null && signedIn.includes(own.account),
     group: own?.group ?? null,
+    deletedGroup: (await readProjectBinding(db, project))?.deletedGroup ?? null,
     offered,
     problem,
     groups,

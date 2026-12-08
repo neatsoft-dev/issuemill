@@ -8,11 +8,14 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { UserRole } from "@domain/identity"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { setProjectAccount } from "@server/engine-settings/account.ts"
 import {
   readGroupChoices,
   readGroupScope,
+  readRunAccount,
   readSelectedScope,
+  setProjectGroup,
 } from "@server/engine-settings/groups.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
@@ -484,6 +487,70 @@ Deno.test(`a person sees and changes only their own groups' accounts and project
   })
 })
 
+/** {@link twoGroups} with the other group, {@link OTHER_GROUP}, deleted: `clientapp` is its project. */
+async function deletedOther(sql: postgres.Sql) {
+  const groups = await twoGroups(sql)
+  await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${groups.other}`
+  return groups
+}
+
+Deno.test(`a project of a deleted group runs nothing, and its page names the group`, async () => {
+  await withSchema(async (sql, app) => {
+    await deletedOther(sql)
+    const reason = `Group ${OTHER_GROUP} was deleted`
+    expect(await readRunAccount(app, `clientapp`)).toEqual({ account: `client`, problem: reason })
+    expect(await readRunAccount(app, `shop`)).toEqual({ account: `neatsoft`, problem: null })
+    const page = await readEngineProject(app, NOW, `clientapp`)
+    expect(page?.account).toMatchObject({
+      name: null,
+      group: null,
+      deletedGroup: OTHER_GROUP,
+      problem: reason,
+    })
+    expect((await readEngineProject(app, NOW, `shop`))?.account?.deletedGroup).toBeNull()
+  })
+})
+
+Deno.test(`only an administrator moves a project of a deleted group, and only to a live group`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await deletedOther(sql)
+    const actor = { userId: admin, requestId: null }
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    expect(scope.unassigned).toBe(true)
+    const member = { groups: new Set([other]), unassigned: false }
+    const gone = uuidV7()
+    await sql`INSERT INTO groups (id, name, owner_user_id, created_by_user_id, deleted_at)
+      VALUES (${gone}, 'Gone', ${admin}, ${admin}, ${NOW})`
+    const move = (group: string, expected: string | null, by = scope) =>
+      setProjectGroup(app, `clientapp`, group, `neatsoft`, expected, actor, by)
+    const row = () =>
+      sql`SELECT account, group_id FROM project_accounts WHERE project = 'clientapp'`
+    const audit = () => sql`SELECT details FROM audit_events WHERE event_kind = 'project.group_set'`
+
+    expect(await move(mine, null, member)).toEqual({ outcome: `not_found` })
+    expect(await move(gone, null)).toEqual({ outcome: `group_not_found` })
+    expect(await move(mine, other)).toEqual({ outcome: `changed`, current: null })
+    expect(await setProjectAccount(app, `clientapp`, `neatsoft`, `client`, actor, scope))
+      .toEqual({ outcome: `no_group` })
+    expect(await setProjectAccount(app, `clientapp`, `neatsoft`, `client`, actor, member))
+      .toEqual({ outcome: `not_found` })
+    expect(await row()).toEqual([{ account: `client`, group_id: other }])
+    expect(await audit()).toEqual([])
+
+    expect((await move(mine, null)).outcome).toBe(`set`)
+    expect(await row()).toEqual([{ account: `neatsoft`, group_id: mine }])
+    expect(await audit()).toEqual([{
+      details: {
+        project: `clientapp`,
+        old: other,
+        new: mine,
+        oldAccount: `client`,
+        newAccount: `neatsoft`,
+      },
+    }])
+  })
+})
+
 /** Waits until `condition` holds, polling, or fails after five seconds. */
 async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
   const deadline = Date.now() + 5000
@@ -541,13 +608,17 @@ Deno.test(`a project's account set writes its audit row and notice, and one whos
       })
       const pid = await held
       const setting = setProjectAccount(app, `shop`, `neatsoft`, `loose`, actor, null)
-      await until(
-        async () =>
-          (await sql`SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`)
-            .length > 0,
-        `the set waiting on the locked row`,
-      )
-      release()
+      try {
+        await until(
+          async () =>
+            (await sql`SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`)
+              .length > 0,
+          `the set waiting on the locked row`,
+        )
+      } finally {
+        // Released on every path, so a wait that times out fails instead of holding the row lock.
+        release()
+      }
       await remover
 
       expect(await setting).toEqual({ outcome: `not_found` })
