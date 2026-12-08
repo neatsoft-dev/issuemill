@@ -5,7 +5,8 @@
  * ({@link prepareCheckout}): when main is ahead of the commit the state file records as deployed,
  * its checks are green and the clone is clean, it fast-forwards the clone, decrypts the env files
  * and runs `deno task deploy`, which reloads the units itself. While main's newest checks are not green, it deploys
- * the newest green commit between it and the deployed one instead ({@link pickTarget}). A clean
+ * the newest green commit between it and the deployed one instead, even past red ones
+ * ({@link pickTarget}). A clean
  * checkout left off main, whose head main contains, goes back to main first. Every decision is
  * {@link decide}'s, from facts the pass gathers; the rest only runs commands, each with a
  * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
@@ -129,10 +130,11 @@ export type ChecksRead =
 
 /**
  * Which commit of main the pass judges, and its checks. `origin/main`'s commit, unless its checks
- * are not green and an older commit between it and `deployed` is: then the newest such green
- * commit with no red one between it and `deployed`. Main's history on GitHub is linear (squash
- * merges), so a commit listed newer than `deployed` descends from it, and one listed older is
- * never chosen. When `origin` or `deployed` is not among `commits`, it is `origin` as before. Pure.
+ * are not green: then the newest green commit after `deployed`, even past red ones, since main's
+ * history on GitHub is linear (squash merges) and a green commit proves every older one's code.
+ * With no green one, the oldest red one, so the pass holds and says why; else `origin/main`'s. A
+ * commit listed older than `deployed` is never chosen. When `origin` or `deployed` is not among
+ * `commits`, it is `origin`. Pure.
  */
 export function pickTarget(
   origin: string,
@@ -145,18 +147,14 @@ export function pickTarget(
   const fallback = { target: origin, checks: { state: read[head].state } }
   const base = read.findIndex(({ oid }) => oid === deployed)
   if (read[head].state === MAIN_GREEN || base <= head) return fallback
-  // Oldest first, from the commit right after the deployed one up to origin/main's.
-  let green: MainCommit | null = null
-  for (const commit of read.slice(head, base).reverse()) {
-    if (commit.state === MAIN_GREEN) green = commit
+  // Newest first, from origin/main's commit down to the one right after the deployed one.
+  const newer = read.slice(head, base)
+  const pick = newer.find(({ state }) => state === MAIN_GREEN) ??
     // A pipeline a newer push canceled says nothing about its commit, as for merge on green.
-    else if (commit.state !== null && RED.includes(commit.state) && !canceled(commit)) {
-      return green
-        ? { target: green.oid, checks: { state: green.state } }
-        : { target: commit.oid, checks: { state: commit.state } }
-    }
-  }
-  return green ? { target: green.oid, checks: { state: green.state } } : fallback
+    newer.findLast((commit) =>
+      commit.state !== null && RED.includes(commit.state) && !canceled(commit)
+    )
+  return pick ? { target: pick.oid, checks: { state: pick.state } } : fallback
 }
 
 /** Everything {@link decide} needs, gathered by one pass. */

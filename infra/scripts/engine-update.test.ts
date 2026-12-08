@@ -370,14 +370,22 @@ Deno.test(`a checkout that fails to go back to main fails the pass and deploys n
   expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
 })
 
-/** Commits between the deployed `OLD` and the newest, `NEW`: `MID` is older than `LATE`. */
+/** Commits between the deployed `OLD` and the newest, `NEW`: `MID`, then `LATE`, then `TOP`. */
 const MID = `d`.repeat(40)
 const LATE = `e`.repeat(40)
+const TOP = `9`.repeat(40)
 /** Main's newest commits, newest first, as `mainCommits` lists them. */
 const main = (...rows: [string, string | null][]): MainCommit[] =>
   rows.map(([oid, state]) => ({ oid, state, contexts: [] }))
 
-Deno.test(`pickTarget chooses the newest green commit after the deployed one, stopping at a red one`, () => {
+Deno.test(`pickTarget chooses the newest green commit after the deployed one, past red ones, else the oldest red one`, () => {
+  const greenBetweenReds = main(
+    [NEW, `PENDING`],
+    [TOP, `FAILURE`],
+    [LATE, `SUCCESS`],
+    [MID, `FAILURE`],
+    [OLD, `SUCCESS`],
+  )
   const cases: [string, string | null, MainCommit[], string, string | null][] = [
     [`head green`, OLD, main([NEW, `SUCCESS`], [MID, `SUCCESS`], [OLD, `SUCCESS`]), NEW, `SUCCESS`],
     [
@@ -395,18 +403,60 @@ Deno.test(`pickTarget chooses the newest green commit after the deployed one, st
       `SUCCESS`,
     ],
     [
-      `a red commit between the deployed one and a green one`,
+      `head pending, a green commit past a red one`,
       OLD,
       main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
-      MID,
-      `FAILURE`,
+      LATE,
+      `SUCCESS`,
     ],
     [
-      `a green commit below a red one`,
+      `head pending, a green commit below a red one`,
       OLD,
       main([NEW, `PENDING`], [LATE, `ERROR`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
       MID,
       `SUCCESS`,
+    ],
+    [
+      `head pending, no green commit after two red ones`,
+      OLD,
+      main([NEW, `PENDING`], [LATE, `FAILURE`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
+      MID,
+      `FAILURE`,
+    ],
+    [
+      `head pending, a green commit between two red ones`,
+      OLD,
+      greenBetweenReds,
+      LATE,
+      `SUCCESS`,
+    ],
+    [
+      `the next pass, with that green commit deployed`,
+      LATE,
+      greenBetweenReds,
+      TOP,
+      `FAILURE`,
+    ],
+    [
+      `head red, a green commit past a red one`,
+      OLD,
+      main([NEW, `FAILURE`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
+      LATE,
+      `SUCCESS`,
+    ],
+    [
+      `head red, no green commit after the deployed one`,
+      OLD,
+      main([NEW, `FAILURE`], [MID, `ERROR`], [OLD, `SUCCESS`]),
+      MID,
+      `ERROR`,
+    ],
+    [
+      `head the only red commit, nothing green after the deployed one`,
+      OLD,
+      main([NEW, `FAILURE`], [MID, `PENDING`], [OLD, `SUCCESS`]),
+      NEW,
+      `FAILURE`,
     ],
     [
       `every newer commit pending`,
@@ -458,9 +508,19 @@ Deno.test(`pickTarget chooses the newest green commit after the deployed one, st
   const stopped = (oid: string) => ({ oid, state: `FAILURE`, contexts: status(`ERROR`) })
   const after = [pending, stopped(LATE), green, stopped(`f`.repeat(40)), deployed]
   expect(pickTarget(NEW, OLD, after)).toEqual({ target: MID, checks: { state: `SUCCESS` } })
-  const failed = { oid: `f`.repeat(40), state: `FAILURE`, contexts: status(`FAILURE`) }
-  expect(pickTarget(NEW, OLD, [pending, green, failed, deployed])).toEqual({
-    target: failed.oid,
+  // A canceled pipeline alone after the deployed commit holds nothing: the pick is the head.
+  expect(pickTarget(NEW, OLD, [pending, stopped(MID), deployed])).toEqual({
+    target: NEW,
+    checks: { state: `PENDING` },
+  })
+  const failed = (oid: string) => ({ oid, state: `FAILURE`, contexts: status(`FAILURE`) })
+  const picksGreen = { target: MID, checks: { state: `SUCCESS` } }
+  expect(pickTarget(NEW, OLD, [pending, green, failed(`f`.repeat(40)), deployed])).toEqual(
+    picksGreen,
+  )
+  expect(pickTarget(NEW, OLD, [pending, failed(LATE), green, deployed])).toEqual(picksGreen)
+  expect(pickTarget(NEW, OLD, [pending, stopped(TOP), failed(LATE), deployed])).toEqual({
+    target: LATE,
     checks: { state: `FAILURE` },
   })
   expect(pickTarget(NEW, OLD, main([MID, `SUCCESS`]))).toEqual({
@@ -495,14 +555,12 @@ Deno.test(`a pass whose every newer commit is pending deploys nothing and says t
   expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
 })
 
-Deno.test(`a pass with a red commit before any green one deploys nothing past it`, async () => {
+Deno.test(`a pass deploys a green commit past an older red one`, async () => {
   const commits = main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`])
-  const { deps, ran } = host({}, commits)
-  expect(await updatePass(deps)).toEqual({
-    success: true,
-    output: `deployed nothing: the checks of ddddddd are red`,
-  })
-  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
+  const { deps, ran, written } = host({}, commits)
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed eeeeeee` })
+  expect(ran.slice(-3)).toEqual([`git merge --ff-only --quiet ${LATE}`, ...DEPLOY_STEPS.slice(1)])
+  expect(written.at(-1)?.deployed).toBe(LATE)
 })
 
 Deno.test(`a pass whose chosen commit the checkout cannot fast-forward to deploys nothing`, async () => {
@@ -687,6 +745,18 @@ Deno.test(`main deployed already or failed twice clears the hold without a push`
     expect(written).toEqual([{ ...state, held: null }])
     expect(ran.filter((key) => key.startsWith(`deno task engine:push`))).toEqual([])
   }
+})
+
+Deno.test(`a red commit with no green one after it holds the pass and pushes after an hour`, async () => {
+  const commits = main([NEW, `PENDING`], [MID, `FAILURE`], [OLD, `SUCCESS`])
+  const { deps, ran, clock } = host({}, commits)
+  const why = `the checks of ddddddd are red`
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed nothing: ${why}` })
+  clock.now = T0 + HOLD_MS
+  await updatePass(deps)
+  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect(stuckPushes(ran)[0]).toContain(why)
 })
 
 Deno.test(`a hold is one reason, however its text changes as main moves`, async () => {

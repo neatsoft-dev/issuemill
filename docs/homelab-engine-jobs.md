@@ -317,10 +317,11 @@ pass in a new clone does not redeploy the deployed commit.
 Each pass, `deno task engine:update`:
 
 1. fetches `origin/main` into the clone and picks the
-   commit to deploy: `origin/main`'s, unless its checks are not green yet and an older commit
-   between it and the deployed one is green. Then it picks the newest such green commit with no
-   red commit between it and the deployed one; a red commit before any green one is the pick, so
-   the pass deploys nothing past it. A commit older than the deployed one is never picked. When
+   commit to deploy: `origin/main`'s, unless its checks are not green. Then it picks the newest
+   green commit between it and the deployed one, even past red ones: main is linear, so a green
+   commit proves the code of every older one. With no green one there, the oldest red one is the
+   pick, so the pass deploys nothing and holds; a pipeline a newer push canceled counts as
+   neither. A commit older than the deployed one is never picked. When
    the deployed commit is not among main's newest 20 on GitHub, the pick is `origin/main`'s;
 2. deploys nothing when that commit is the one deployed already, or failed to deploy twice;
 3. deploys nothing when the clone is not on `main`, has uncommitted or untracked changes, or
