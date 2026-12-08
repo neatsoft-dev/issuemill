@@ -14,6 +14,7 @@ import {
   USAGE_READ_TIMEOUT_MS,
   USAGE_RETRIES,
   USAGE_RETRY_MS,
+  usagePoll,
   usageRefresher,
 } from "./usage-reader.ts"
 
@@ -465,6 +466,44 @@ Deno.test(`a failed save of the accounts is tried again on the next poll`, async
   fail = false
   await record()
   expect(saved).toEqual([[claude(`personal`)]])
+})
+
+Deno.test(`a failed account recording is logged and the usage refresh still runs`, async () => {
+  const log: string[] = []
+  let refreshed = 0
+  const poll = usagePoll({
+    record: () => Promise.reject(new Error(`database is away`)),
+    refresh: () => {
+      refreshed++
+      return Promise.resolve()
+    },
+    log: (line) => log.push(line),
+  })
+  await poll()
+  expect(log).toEqual([`dispatcher: accounts not recorded: database is away`])
+  expect(refreshed).toBe(1)
+})
+
+Deno.test(`a recorded poll records the accounts, then refreshes the usage, logging nothing`, async () => {
+  const calls: string[] = []
+  const log: string[] = []
+  const poll = usagePoll({
+    record: () => Promise.resolve(void calls.push(`record`)),
+    refresh: () => Promise.resolve(void calls.push(`refresh`)),
+    log: (line) => log.push(line),
+  })
+  await poll()
+  expect(calls).toEqual([`record`, `refresh`])
+  expect(log).toEqual([])
+})
+
+Deno.test(`a failed usage refresh rejects the poll, so the dispatcher logs it`, async () => {
+  const poll = usagePoll({
+    record: () => Promise.resolve(),
+    refresh: () => Promise.reject(new Error(`claude timed out`)),
+    log: () => {},
+  })
+  await expect(poll()).rejects.toThrow(`claude timed out`)
 })
 
 /** A Claude Code account on offer. */

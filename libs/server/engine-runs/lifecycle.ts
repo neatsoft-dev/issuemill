@@ -188,8 +188,8 @@ export function runView(run: Run) {
 /** The run's id under both names: the engine's commands read one, a lead's brief names the other. */
 const runIdEnv = (id: string) => ({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
 
-/** Kept variables of the engine's own environment, for a unit. */
-function keptEnv(env: EnvReader): Record<string, string> {
+/** Kept variables of the engine's own environment, for a unit or the usage read. */
+export function keptEnv(env: EnvReader): Record<string, string> {
   const kept: Record<string, string> = {}
   for (const name of KEPT_ENV) {
     const value = env.get(name)

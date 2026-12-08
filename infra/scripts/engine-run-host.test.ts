@@ -1,0 +1,91 @@
+/// <reference lib="deno.ns" />
+import "../../libs/server/engine-settings/testing.ts"
+import { expect } from "@std/expect"
+import { join } from "@std/path"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { clearEnvSpawner, hostAccountFiles } from "./engine-run.ts"
+import { usageRun } from "./engine-dispatch.ts"
+
+/** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
+const ENV_BIN = `/usr/bin/env`
+
+/** Runs `body` in a fresh temp dir, removed afterwards. */
+async function inTempDir(body: (dir: string) => Promise<void>) {
+  const dir = await Deno.makeTempDir()
+  try {
+    await body(dir)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+}
+
+/** Runs `body` with `ANTHROPIC_API_KEY` set in this process, restoring it afterwards. */
+async function withApiKey(body: () => Promise<void>) {
+  const before = Deno.env.get(`ANTHROPIC_API_KEY`)
+  Deno.env.set(`ANTHROPIC_API_KEY`, `sk-from-the-dispatcher`)
+  try {
+    await body()
+  } finally {
+    if (before === undefined) Deno.env.delete(`ANTHROPIC_API_KEY`)
+    else Deno.env.set(`ANTHROPIC_API_KEY`, before)
+  }
+}
+
+/**
+ * The variable names in `env`'s output. A failing test then prints names, never the values of
+ * the environment it leaked, which on CI could hold secrets.
+ */
+const names = (stdout: string) =>
+  stdout.trim().split(`\n`).filter(Boolean).map((line) => line.split(`=`)[0])
+
+Deno.test(`the env binary the child tests run exists`, async () => {
+  expect((await Deno.stat(ENV_BIN)).isFile).toBe(true)
+})
+
+Deno.test(`a token file's bytes are read from the host`, async () => {
+  await inTempDir(async (dir) => {
+    const path = join(dir, `token`)
+    await Deno.writeTextFile(path, `sk-ant-oat01-token`)
+    const bytes = await hostAccountFiles.readFrom(path, 0, 1024)
+    expect(new TextDecoder().decode(bytes!)).toBe(`sk-ant-oat01-token`)
+  })
+})
+
+Deno.test(`a missing accounts folder lists as empty, a real one lists its names`, async () => {
+  await inTempDir(async (dir) => {
+    expect(await hostAccountFiles.list(join(dir, `missing`))).toEqual([])
+    await Deno.mkdir(join(dir, `personal`))
+    await Deno.writeTextFile(join(dir, `neatsoft`), ``)
+    expect((await hostAccountFiles.list(dir)).sort()).toEqual([`neatsoft`, `personal`])
+  })
+})
+
+Deno.test(`a missing file has no size, a real one its byte count`, async () => {
+  await inTempDir(async (dir) => {
+    expect(await hostAccountFiles.size(join(dir, `missing`))).toBeNull()
+    await Deno.writeTextFile(join(dir, `auth.json`), `12345`)
+    expect(await hostAccountFiles.size(join(dir, `auth.json`))).toBe(5)
+  })
+})
+
+Deno.test(`a clean-env child sees only the variables it is given, no inherited API key`, async () => {
+  await withApiKey(async () => {
+    const result = await runCommand([ENV_BIN], { env: { ONLY: `1` }, spawn: clearEnvSpawner })
+    expect(result.success).toBe(true)
+    expect(names(result.stdout)).toEqual([`ONLY`])
+    expect(result.stdout.trim()).toBe(`ONLY=1`)
+  })
+})
+
+Deno.test(`the usage read's child keeps PATH and gets no API key from the dispatcher`, async () => {
+  const env = {
+    get: (name: string) =>
+      ({ PATH: `/usr/bin:/bin`, ANTHROPIC_API_KEY: `sk-from-the-dispatcher` })[name],
+  }
+  await withApiKey(async () => {
+    const result = await usageRun(env)([ENV_BIN], { signal: AbortSignal.timeout(10_000) })
+    expect(result.success).toBe(true)
+    expect(names(result.stdout)).toEqual([`PATH`])
+    expect(result.stdout.trim()).toBe(`PATH=/usr/bin:/bin`)
+  })
+})

@@ -75,14 +75,16 @@ import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lesson
 import {
   accountsRecorder,
   saveAccounts,
+  usagePoll,
   usageRefresher,
   usageStore,
 } from "../../libs/server/engine-queue/usage-reader.ts"
+import type { Exec } from "../../libs/server/engine-queue/github.ts"
 import { offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/state.ts"
-import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { activeRuns, keptEnv, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
@@ -97,6 +99,14 @@ import {
   runsDir,
 } from "./engine-run.ts"
 import { hostCiReads, hostConditionReads, hostSignals, hostTagPipeline } from "./engine-tick.ts"
+
+/**
+ * How the usage read runs `claude` on this host: with only the engine's kept variables of `env`
+ * ({@link keptEnv}: `PATH` finds `claude`, `HOME` its default login) and nothing inherited, so an
+ * `ANTHROPIC_API_KEY` the dispatcher holds never wins over that login.
+ */
+export const usageRun = (env: EnvReader): Exec => (argv, { signal }) =>
+  runCommand(argv, { signal, env: keptEnv(env), spawn: clearEnvSpawner })
 
 /** How long the read of the old engine's state may take. */
 const GUARD_TIMEOUT_MS = 10_000
@@ -249,7 +259,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     })
     const refresh = usageRefresher({
       // No token: the read goes through the default login, which a setup token cannot replace.
-      run: (argv, { signal }) => runCommand(argv, { signal }),
+      run: usageRun(processEnv),
       store: usageStore(sql),
       now: () => new Date(),
     })
@@ -269,10 +279,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       for (const line of lines) console.log(`sweep: ${line}`)
     })
     await dispatch({
-      refreshUsage: async () => {
-        await recordAccounts()
-        await refresh()
-      },
+      refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
       pushes,
       read: () => readSignals(sql),
       pass: async () => {

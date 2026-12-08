@@ -185,6 +185,33 @@ export function accountsRecorder(deps: AccountsRecorderDeps): () => Promise<void
   }
 }
 
+/** What {@link usagePoll} runs on. */
+export interface UsagePollDeps {
+  /** Records the accounts on offer ({@link accountsRecorder}). */
+  record(): Promise<void>
+  /** Reads and saves the usage ({@link usageRefresher}). */
+  refresh(): Promise<void>
+  log(line: string): void
+}
+
+/**
+ * The dispatcher's usage work for one poll: record the accounts on offer, then refresh the usage.
+ * A failed recording is logged and the refresh runs all the same, so a database or host fault
+ * there never leaves a usage stop on a stale reading; a failed refresh rejects, for the
+ * dispatcher to log.
+ */
+export function usagePoll(deps: UsagePollDeps): () => Promise<void> {
+  return async () => {
+    try {
+      await deps.record()
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      deps.log(`dispatcher: accounts not recorded: ${reason}`)
+    }
+    await deps.refresh()
+  }
+}
+
 /** The `save` of {@link accountsRecorder} on `sql`. */
 export const saveAccounts = (sql: postgres.Sql) => async (accounts: OfferedAccount[], at: Date) => {
   await saveOfferedAccounts(sql, accounts, at)

@@ -232,8 +232,20 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-update-failed.test.ts`,
       `infra/scripts/process-group.test.ts`,
       `infra/scripts/heavy.test.ts`,
+      `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
     ],
+  },
+  // The host's account files in a temp dir, and real `env` children started with a clean
+  // environment while this process holds an API key.
+  {
+    flags: [
+      `--allow-read`,
+      `--allow-write`,
+      `--allow-env=ANTHROPIC_API_KEY`,
+      `--allow-run=/usr/bin/env`,
+    ],
+    paths: [`infra/scripts/engine-run-host.test.ts`],
   },
   // Runs the .only check as a Deno subprocess in a temporary git repository.
   {

@@ -568,11 +568,14 @@ failed read is one `dispatcher: <error>` line, logged once until a read succeeds
 signals readable again`) or the error changes.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
-`engine_accounts`. Then, while a live project runs on `personal` and no reading of it is younger
+`engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
+read below still runs. Then, while a live project runs on `personal` and no reading of it is younger
 than 6 minutes (a run's or its own), it reads that account's weekly usage with
 `claude -p /usage --no-session-persistence`, killed after 60 seconds, with no token: the read goes
 through the host's default `claude` login, which is assumed to be `personal`
-([Accounts](#accounts)). It takes the line starting `Current week (all models): N% used` and
+([Accounts](#accounts)). Its child gets only the variables a run keeps (`PATH`, `HOME`, `USER`,
+`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`), so an `ANTHROPIC_API_KEY` in the dispatcher's
+environment never wins over that login (`usageRun` in `engine-dispatch.ts`). It takes the line starting `Current week (all models): N% used` and
 ignores the rest, the session line too (Claude Code 2.1.331 prints none). No weekly line is a
 failed read. After a success it waits 6 minutes; after a failed read or write it tries again
 1 minute later, up to 3 times; when those 3 retries fail too, it waits 6 minutes once, then the
@@ -611,6 +614,9 @@ Usage percentages hold nothing, whatever they read or however old the reading is
 daily limit decides what runs, and a refusal holds the account Anthropic
 refused.
 
+Every account's token file belongs to the engine's user, so any run can read any account's token,
+not only its own. Separating them is not done.
+
 #### A refusal at the usage limit
 
 When Anthropic refuses a run at its account's usage limit, the run ends `limited`
@@ -643,7 +649,7 @@ before the stored one, or at the same time with a lower percent, leaves the row 
 
 `personal` also has a weekly fallback ([When a pass runs](#when-a-pass-runs)): its
 `claude -p /usage` read through the host's default login, which is assumed to be the `personal`
-account, since the dispatcher's environment sets no `CLAUDE_CODE_OAUTH_TOKEN`. It writes the
+account, since the read's child gets no `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. It writes the
 weekly usage and keeps the session the same way. The other accounts' tokens come from
 `claude-as <profile> --setup`, which stores a `claude setup-token` token. Such a token lacks the
 `user:profile` scope that reading limits needs: with it, `claude -p /usage` prints only the cost
