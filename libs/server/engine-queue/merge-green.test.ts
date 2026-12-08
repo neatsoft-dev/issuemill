@@ -2,6 +2,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
+import { groupLimitStop } from "@domain/engine"
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { DELIVERY_PULL_JQ, ghCli, type MainCommit, woodpeckerHooksJq } from "./github.ts"
@@ -1489,6 +1490,17 @@ Deno.test(`a red PR's lead run waits while its project is stopped, and another p
     inputs: inputs({ limits, stops: new Map([[`shop`, `broken CI`]]) }),
   })
   expect(await other.why(`acme/rostok#1`)).toBe(null)
+})
+
+Deno.test(`a red PR's lead run waits while its project's group is held at its daily limit`, async () => {
+  // Room for the lead in rostok, so only the group's hold can hold it.
+  const limits = new Map([[`rostok`, 9]])
+  const reason = groupLimitStop(`Clients`, 50_000_000, 50)!
+  const held = roomOf(9, { inputs: inputs({ limits, groupHolds: new Map([[`rostok`, reason]]) }) })
+  expect(await held.why(`acme/rostok#1`)).toBe(
+    `its group is held: group Clients spent $50.00 today, its $50 daily limit`,
+  )
+  expect(await roomOf(9, { inputs: inputs({ limits }) }).why(`acme/rostok#1`)).toBe(null)
 })
 
 Deno.test(`a red PR's lead run waits while a running run works on its item`, async () => {

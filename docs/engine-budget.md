@@ -36,14 +36,18 @@ transaction under one lock. Undo is the same command with the numbers swapped.
 
 A group's spend today is what its runs cost since the start of the owner's day
 (`engine_local_day`): both engines' runs, each at its cost or, without one, at its estimate. A
-run's group is the group of its project (`projectOf` of its issue and folder). A new engine's run
+run's group is the group of its project (`projectOf` of its issue and folder) now, so a project
+moved to another group mid-day takes its earlier spend with it: the new group counts it, the old
+one no longer does. A new engine's run
 of no project, such as the daily retro or a run in the code folder itself, counts for the group of
 the Claude account it ran on, so no run escapes every limit. An old engine's run of no project
 counts for none: its table names no account.
 
 A group at or over its limit starts no new run until the next day: each of its projects records
 `its group is held: group <name> spent $X today, its $Y daily limit`, while other groups keep
-running. A run already going finishes. A limit of 0 starts nothing: `its group is held: group
+running. A run already going finishes. A tick reads the holds once per pass, so one pass can start
+several runs of a group that was under its limit when the pass began, and the group can end the
+day above its limit by what those runs cost. A limit of 0 starts nothing: `its group is held: group
 <name> has no daily limit set yet`. A deleted group's projects and accounts start nothing either,
 since no limit counts for them any more: `its group is held: group <name> was deleted`. They show
 no group, and their page names the deleted one. They run again once the group is restored or an

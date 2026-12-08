@@ -34,8 +34,9 @@ import { start } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import { applyMigrations } from "./migrations.ts"
-import { onAccount } from "./engine-groups.ts"
+import { ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
  * The new engine's own runs in lead slots and spend (spy4x/ringmaster-next#202), on a real Postgres
@@ -167,6 +168,23 @@ Deno.test(`a project below its limit with a running new lead still starts the ne
     await liveShop(sql, 2)
     await newRun(sql)
     expect(startsOf(await tick(sql))).toEqual([ISSUE])
+  })
+})
+
+// spy4x/issuemill#1012: a pass reads the group holds once, so its starts can pass the limit.
+Deno.test(`a group $1 under its daily limit starts two runs in one pass, and is held after them`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 2)
+    await sql`UPDATE group_daily_limits SET usd = 10 WHERE group_id = ${await engineGroup(sql)}`
+    await newRun(sql, { status: RunStatus.Done, costMicros: 9_000_000 })
+    expect([...await readGroupHolds(sql, NOW)]).toEqual([])
+
+    expect(startsOf(await tick(sql))).toEqual([ISSUE, OTHER_ISSUE])
+
+    await newRun(sql, { issue: ISSUE, estimateMicros: 3_000_000 })
+    await newRun(sql, { issue: OTHER_ISSUE, estimateMicros: 3_000_000 })
+    const over = `group ${ENGINE_GROUP} spent $15.00 today, its $10 daily limit`
+    expect([...await readGroupHolds(sql, NOW)]).toEqual([[`shop`, over]])
   })
 })
 

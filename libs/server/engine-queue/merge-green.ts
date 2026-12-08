@@ -47,7 +47,10 @@ export const MAIN_GREEN = `SUCCESS`
 /** The combined states of a commit whose checks have not finished. */
 export const UNFINISHED: readonly string[] = [`PENDING`, `EXPECTED`]
 
-/** The states of a check that only did not run to its end: Woodpecker's `error`, a cancelled check run. */
+/**
+ * The states of a check that only did not run to its end: Woodpecker's `error`, a cancelled check
+ * run.
+ */
 const STOPPED = [`ERROR`, `CANCELLED`]
 
 /**
@@ -83,7 +86,10 @@ const CONFLICT_SOURCE = `merge-green: conflict`
 /** The source a lead run started on a stuck PR names. */
 const STUCK_SOURCE = `merge-green: stuck`
 
-/** Failed merges of one head before a lead run takes it: about an hour of sweeps, as the old engine. */
+/**
+ * Failed merges of one head before a lead run takes it: about an hour of sweeps, as the old
+ * engine.
+ */
 export const MAX_MERGE_FAILURES = 12
 
 /**
@@ -148,17 +154,18 @@ export interface MergeCandidate extends GatePassed {
   /** Whether its project is off shadow mode; a shadow PR is only judged, and nothing is written. */
   live: boolean
   /**
-   * The issue of the queue item whose stored `merge` entries name this PR: the issue a run built it
-   * for, or `null` when no item names it. Only this issue may be closed as narrowed (`narrowed.ts`).
+   * The issue of the queue item whose stored `merge` entries name this PR: the issue a run built
+   * it for, or `null` when no item names it. Only this issue may be closed as narrowed
+   * (`narrowed.ts`).
    */
   builtFor: string | null
   /** Its project's rule for the checks on its head. */
   checks: CheckRule
   /**
    * The engine's own failure pause in force (`failure-pause.ts`), or `null`; nothing writes one
-   * any more, but one written before the account hold can last up to 4 hours. While it holds, the PR
-   * may still drop `[WIP]` and merge, but nothing that starts work runs: no pipeline restart, no
-   * merge of its base branch and no lead run.
+   * any more, but one written before the account hold can last up to 4 hours. While it holds, the
+   * PR may still drop `[WIP]` and merge, but nothing that starts work runs: no pipeline restart,
+   * no merge of its base branch and no lead run.
    */
   failurePause: string | null
 }
@@ -311,7 +318,8 @@ function mainHold(main: MainRead, pr: MergeCandidate): string | null {
 /**
  * The index of the commit of `commits` (newest first) whose checks decide what main is: the newest
  * one whose rollup finished. `null` when none has. A commit with a newer one whose pipeline was
- * only canceled ({@link canceled}) is skipped, since that says nothing about main. The one rule merge on green and the live red main (`live-red-main.ts`) read main by.
+ * only canceled ({@link canceled}) is skipped, since that says nothing about main. The one rule
+ * merge on green and the live red main (`live-red-main.ts`) read main by.
  */
 export function deciding(commits: readonly MainCommit[]): number | null {
   const at = commits.findIndex((commit, i) =>
@@ -442,10 +450,11 @@ export interface RoomState {
 
 /**
  * The room the queue's own starts left, checked in the queue's order: the stop, the load hold and
- * the focus hold every lead run on a red pipeline; the project's stop, its idle hold and the
- * item's empty-park hold (`holds.ts`) hold it; the ceiling and the project limits count the lead runs as
- * they start (`room.ts`); a running run that works on the item holds it last, since that reads
- * GitHub. Pure but for its count of what it took and the overlap's reads.
+ * the focus hold every lead run on a red pipeline; the project's stop, its account's or group's
+ * hold (`projectHold`), its idle hold and the item's empty-park hold (`holds.ts`) hold it; the
+ * ceiling and the project limits count the lead runs as they start (`room.ts`); a running run
+ * that works on the item holds it last, since that reads GitHub. Pure but for its count of what
+ * it took and the overlap's reads.
  */
 export function leadRoom(state: RoomState): LeadRoom {
   const started = [...state.started]

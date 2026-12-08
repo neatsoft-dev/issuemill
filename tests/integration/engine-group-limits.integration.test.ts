@@ -198,6 +198,23 @@ Deno.test(`a run with no project counts against the group of the account it ran 
   })
 })
 
+Deno.test(`a project moved to another group mid-day takes its earlier spend with it`, async () => {
+  await withSchema(async (sql, app) => {
+    const { mine, other } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id IN (${mine}, ${other})`
+    await runToday(sql, `acme/shop#1`, 5)
+    const held = (name: string) => `group ${name} spent $5.00 today, its $5 daily limit`
+    expect([...await readGroupHolds(app, NOW)]).toEqual([[`shop`, held(ENGINE_GROUP)]])
+
+    await onAccount(sql, `shop`, `client`)
+    // Sorted: `readProjectGroups` reads the projects in no fixed order.
+    expect([...await readGroupHolds(app, NOW)].sort()).toEqual([
+      [`clientapp`, held(OTHER_GROUP)],
+      [`shop`, held(OTHER_GROUP)],
+    ])
+  })
+})
+
 Deno.test(`a deleted group's projects and accounts start nothing, named by that group, and run again once it is restored`, async () => {
   await withSchema(async (sql, app) => {
     const { other } = await twoGroups(sql)
