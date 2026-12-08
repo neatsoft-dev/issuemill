@@ -6,6 +6,7 @@ import {
   firstSentence,
   type GroupSection,
   groupSections,
+  lastHoldText,
   memoryLine,
   NOTE_MAX,
   QUOTE_MAX,
@@ -17,6 +18,16 @@ import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
 Deno.test(`a day with every section gives the old engine's text`, () => {
   expect(digestText(FULL)).toBe(FULL_TEXT)
+})
+
+Deno.test(`the last load hold reads in the old engine's wording for each signal`, () => {
+  const hold = { value: 7, limit: 4, letThrough: 0 }
+  expect(lastHoldText({ ...hold, signal: `cpu-pressure` }))
+    .toBe(`the last on CPU pressure 7% over 4%`)
+  expect(lastHoldText({ ...hold, signal: `ci-pending` }))
+    .toBe(`the last on CI backlog 7 pending over 4`)
+  expect(lastHoldText({ ...hold, signal: `load`, value: 14.2, limit: null }))
+    .toBe(`the last at load 14.2`)
 })
 
 Deno.test(`while deploys are stopped the report opens with when and why`, () => {

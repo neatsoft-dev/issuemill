@@ -285,7 +285,11 @@ async function insertFull(sql: postgres.Sql) {
       VALUES (${rowid}, ${at(time)}, ${signal}, ${value}, ${lim}, ${through && sql.json(through)})`
   await hold(1, `11T20:00`, `load`, 50, null, [`a`])
   await hold(2, `11T22:00`, `load`, 9.25, null, null)
-  await hold(3, `11T23:00`, `cpu-pressure`, 42.5, 30, [`merge acme/seed#9`, `continue run`])
+  await hold(3, `11T23:00`, `cpu-pressure`, 42.5, 30, [
+    `merge acme/seed#9`,
+    `continue run`,
+    `acme/shop#14`,
+  ])
 
   await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${FULL.paused!})`
   await limitsOf(sql, 200)

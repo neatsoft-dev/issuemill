@@ -246,7 +246,7 @@ export const FULL: Digest = {
   paused: `Paused by the owner: "travel"`,
   loadHolds: [
     { signal: `load`, value: 9.25, limit: null, letThrough: 0 },
-    { signal: `cpu-pressure`, value: 42.5, limit: 30, letThrough: 2 },
+    { signal: `cpu-pressure`, value: 42.5, limit: 30, letThrough: 3 },
   ],
   followUps: FOLLOW_UPS,
   parkedAtDeadline: [IDS.parkedAtDeadline],
