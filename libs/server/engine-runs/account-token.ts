@@ -43,29 +43,56 @@ async function readSignInFile(files: AccountFilesPort, path: string): Promise<st
 }
 
 /**
+ * An account's sign-in as the host holds it, or none with the cause when the reader can name one
+ * (`noSignIn`'s). A cause never holds any part of a sign-in file.
+ */
+export type SignInReading = { signIn: string } | { signIn: null; cause?: string }
+
+/**
  * The sign-in of Claude account `account`: its `api-key` file's key, or its `token` file's token,
- * trimmed. `null`, so no run starts on it and nothing else is tried, when the name is no
- * `AccountName`; when neither file reads (missing, blank or over {@link TOKEN_MAX_BYTES}); when
- * both do, since the engine cannot tell which one the owner meant; when `api-key` holds no API key;
- * and when `token` holds one, so a key pasted there is refused rather than billed unasked.
+ * trimmed. None, so no run starts on it and nothing else is tried, when the name is no
+ * `AccountName` (no cause, no file read); when neither file reads (missing, blank or over
+ * {@link TOKEN_MAX_BYTES}); when both do, since the engine cannot tell which one the owner meant;
+ * when `api-key` holds no API key; and when `token` holds one, so a key pasted there is refused
+ * rather than billed unasked. Each of the last four names its cause.
  */
 export async function readClaudeSignIn(
   files: AccountFilesPort,
   home: string,
   account: string,
-): Promise<string | null> {
-  if (AccountName(account) instanceof type.errors) return null
+): Promise<SignInReading> {
+  if (AccountName(account) instanceof type.errors) return { signIn: null }
   const token = await readSignInFile(files, accountTokenFile(home, account))
   const key = await readSignInFile(files, accountApiKeyFile(home, account))
-  if (token !== null && key !== null) return null
-  if (key !== null) return key.startsWith(ANTHROPIC_API_KEY_PREFIX) ? key : null
-  if (token !== null) return token.startsWith(ANTHROPIC_API_KEY_PREFIX) ? null : token
-  return null
+  const isKey = (text: string) => text.startsWith(ANTHROPIC_API_KEY_PREFIX)
+  if (token !== null && key !== null) {
+    return { signIn: null, cause: `it has both token and api-key, so remove one` }
+  }
+  if (key !== null) {
+    return isKey(key) ? { signIn: key } : {
+      signIn: null,
+      cause: `api-key holds no Anthropic API key (one starts with ${ANTHROPIC_API_KEY_PREFIX})`,
+    }
+  }
+  if (token !== null) {
+    return isKey(token)
+      ? { signIn: null, cause: `token holds an Anthropic API key, so move it to api-key` }
+      : { signIn: token }
+  }
+  return {
+    signIn: null,
+    cause: `neither token nor api-key in ~/.config/claude-${account}/ holds one`,
+  }
 }
 
 /** The accounts with a sign-in under `home`, by name: each `claude-<name>` whose sign-in reads. */
 export function signedInAccounts(files: AccountFilesPort, home: string): Promise<string[]> {
-  return accountsUnder(files, home, `claude`, readClaudeSignIn)
+  return accountsUnder(
+    files,
+    home,
+    `claude`,
+    async (files, home, account) => (await readClaudeSignIn(files, home, account)).signIn,
+  )
 }
 
 /**

@@ -17,7 +17,7 @@ import { answerLink } from "@server/engine-asks/ask.ts"
 import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
-import type { AccountFilesPort } from "./account-token.ts"
+import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths } from "./agent.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
@@ -120,9 +120,10 @@ export interface EngineDeps {
   shuttingDown(): Promise<boolean>
   /**
    * What signs `provider`'s agent in as account `account` (an `AccountName`), read from the host
-   * when asked (`Agent.readSignIn`); `null` without a sign-in. Never logged, stored or printed.
+   * when asked (`Agent.readSignIn`); none, with its cause when known, without a sign-in. Never
+   * logged, stored or printed.
    */
-  signIn(provider: Provider, account: string): Promise<string | null>
+  signIn(provider: Provider, account: string): Promise<SignInReading>
   /** Waits `ms`, or less when `signal` aborts. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>
   sql: postgres.Sql
@@ -277,7 +278,8 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     provider,
     resumeId: input.resume ?? null,
   }
-  if (await deps.signIn(agentOf(run).provider, account) === null) return fail(noSignIn(account))
+  const reading = await deps.signIn(agentOf(run).provider, account)
+  if (reading.signIn === null) return fail(noSignIn(account, reading.cause))
   if (!await insertRun(deps.sql, run, input.finishing === true)) {
     return fail(`a lead already runs on ${run.issue}`)
   }
@@ -341,9 +343,10 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   const paths = runFiles(deps.runsDir, id)
   const account = run.account ?? DEFAULT_ACCOUNT
   const agent = agentOf(run)
-  const signIn = await deps.signIn(agent.provider, account)
+  const reading = await deps.signIn(agent.provider, account)
+  const signIn = reading.signIn
   if (signIn === null) {
-    const reason = noSignIn(account)
+    const reason = noSignIn(account, reading.cause)
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
@@ -484,7 +487,7 @@ async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
   const agent = agentOf(run)
   if (!agent.readLimits) return
   const account = run.account ?? DEFAULT_ACCOUNT
-  const signIn = await deps.signIn(agent.provider, account)
+  const { signIn } = await deps.signIn(agent.provider, account)
   if (signIn === null) return
   const files = { run: deps.files, account: deps.accountFiles }
   const reading = await agent.readLimits(files, signIn, runFiles(deps.runsDir, run.id).events)

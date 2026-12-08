@@ -146,10 +146,12 @@ A run signs in as its project's Claude account ([engine-projects.md](engine-proj
 project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
 which only a lost database tie allows ([Groups](engine-projects.md#groups)). It also refuses a run
-whose account has no sign-in: it answers `No sign-in for account <name>` and leaves no row, file or
-unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`: `token`,
-the subscription's setup token, or `api-key`, an Anthropic API key (it starts with `sk-ant-api`).
-An account holding both files, an `api-key` that is no API key, or a key in `token` has no sign-in.
+whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
+file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`:
+`token`, the subscription's setup token, or `api-key`, an Anthropic API key (it starts with
+`sk-ant-api`). The cause names which mistake it is, never the file's value: neither file holds one,
+both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
+(`so move it to api-key`).
 The supervisor reads the file again when `claude` starts and passes a token only as
 `CLAUDE_CODE_OAUTH_TOKEN` and a key only as `ANTHROPIC_API_KEY` in the child's environment, whose
 other variables "Variables" lists: no command line, prompt, event, log, row or API answer holds

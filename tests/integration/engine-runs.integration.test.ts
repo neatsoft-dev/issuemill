@@ -146,6 +146,8 @@ interface World {
   childEnvs: Record<string, string>[]
   /** Each account's token file on the fake host; a missing entry is a missing file. */
   tokens: Map<string, string>
+  /** Why an account without a token has no sign-in, as the host's reader would name it. */
+  causes: Map<string, string>
   env: Map<string, string>
   /** The runs `settle` was called with, and what it does for each. */
   settled: Run[]
@@ -170,6 +172,7 @@ function world(sql: postgres.Sql): World {
   const execs: string[][] = []
   const childEnvs: Record<string, string>[] = []
   const tokens = new Map(Object.entries(TOKENS))
+  const causes = new Map<string, string>()
   const settled: Run[] = []
   const settle = { run: (_run: Run) => Promise.resolve() }
   const logged: string[] = []
@@ -197,7 +200,12 @@ function world(sql: postgres.Sql): World {
         { success: code === 0, code, stdout: ``, stderr: `` } as RunCommandResult,
       )
     },
-    signIn: (_provider, account) => Promise.resolve(tokens.get(account) ?? null),
+    signIn: (_provider, account) =>
+      Promise.resolve(
+        tokens.has(account)
+          ? { signIn: tokens.get(account)! }
+          : { signIn: null, cause: causes.get(account) },
+      ),
     now: () => new Date(clock.at),
     sleep(ms, signal) {
       clock.at += ms
@@ -238,6 +246,7 @@ function world(sql: postgres.Sql): World {
     execs,
     childEnvs,
     tokens,
+    causes,
     env,
     settled,
     settle,
@@ -481,6 +490,41 @@ Deno.test(`a token removed after the start fails the run in the supervisor, with
     expect((await runEvents(sql, id)).at(-1)).toMatchObject({
       kind: RunEventKind.Error,
       detail: `No sign-in for account neatsoft`,
+    })
+  })
+})
+
+const BOTH = `it has both token and api-key, so remove one`
+
+Deno.test(`a refused sign-in's cause reaches start's answer, and no run row is left`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    w.tokens.delete(`neatsoft`)
+    w.causes.set(`neatsoft`, BOTH)
+    const outcome = await start(w.deps, NEATSOFT_INPUT)
+    expect(outcome.body).toEqual({
+      success: false,
+      error: `No sign-in for account neatsoft: ${BOTH}`,
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+  })
+})
+
+Deno.test(`a sign-in that goes bad after the start fails the run with its cause`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    const id = await started(w, NEATSOFT_INPUT)
+    w.tokens.delete(`neatsoft`)
+    w.causes.set(`neatsoft`, BOTH)
+    const outcome = await supervise(w.deps, id)
+    expect(outcome.code).toBe(1)
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `No sign-in for account neatsoft: ${BOTH}`,
     })
   })
 })

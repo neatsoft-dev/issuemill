@@ -276,7 +276,9 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
     // Without a home there is no sign-in, so no run starts.
     signIn: (provider, account) =>
-      home ? agentFor(provider).readSignIn(hostAccountFiles, home, account) : Promise.resolve(null),
+      home
+        ? agentFor(provider).readSignIn(hostAccountFiles, home, account)
+        : Promise.resolve({ signIn: null }),
     now: () => new Date(),
     sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
     env,

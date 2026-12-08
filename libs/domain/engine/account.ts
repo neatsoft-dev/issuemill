@@ -169,8 +169,12 @@ export const groupDeleted = (group: string): string => `Group ${group} was delet
 export const accountOutsideGroup = (account: string): string =>
   `Account ${account} does not belong to the project's group`
 
-/** Why nothing of a project starts while its account has no sign-in on the host. */
-export const noSignIn = (account: string): string => `No sign-in for account ${account}`
+/**
+ * Why nothing of a project starts while its account has no sign-in on the host, with the cause
+ * when the host's reader names one (never the sign-in file's value).
+ */
+export const noSignIn = (account: string, cause?: string): string =>
+  `No sign-in for account ${account}${cause ? `: ${cause}` : ``}`
 
 /** One account's usage, as the Limits page shows it. */
 export interface AccountUsage {

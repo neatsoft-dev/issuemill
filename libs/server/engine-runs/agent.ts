@@ -12,6 +12,7 @@ import {
   ANTHROPIC_API_KEY_PREFIX,
   readClaudeSignIn,
   signedInAccounts,
+  type SignInReading,
 } from "./account-token.ts"
 import { accountsUnder } from "./account-token.ts"
 import {
@@ -63,10 +64,11 @@ export interface Agent {
   /** Files the command line names, which the supervisor writes into the run's folder first. */
   runFiles(paths: AgentPaths): { path: string; text: string }[]
   /**
-   * What signs this agent in as `account` on the host, or `null` without a sign-in: the run never
-   * starts then, and no other account is tried. Never logged, stored or printed.
+   * What signs this agent in as `account` on the host, or none, with the cause when the reader
+   * names one: the run never starts then, and no other account is tried. Never logged, stored or
+   * printed.
    */
-  readSignIn(files: AccountFilesPort, home: string, account: string): Promise<string | null>
+  readSignIn(files: AccountFilesPort, home: string, account: string): Promise<SignInReading>
   /** The accounts this agent has a sign-in for on the host, by name. */
   signedInAccounts(files: AccountFilesPort, home: string): Promise<string[]>
   /** The variables that hand the child the sign-in {@link readSignIn} gave. */
@@ -125,7 +127,9 @@ export const codexAgent: Agent = {
   provider: Provider.Codex,
   args: codexArgs,
   runFiles: (paths) => codexRunFiles(paths.dir),
-  readSignIn: readCodexSignIn,
+  readSignIn: async (files, home, account) => ({
+    signIn: await readCodexSignIn(files, home, account),
+  }),
   signedInAccounts: (files, home) => accountsUnder(files, home, `codex`, readCodexSignIn),
   signInEnv: (dir) => ({ CODEX_HOME: dir }),
   readEvents: readCodexEvents,
@@ -143,7 +147,9 @@ export const agyAgent: Agent = {
   provider: Provider.Antigravity,
   args: agyArgs,
   runFiles: agyRunFiles,
-  readSignIn: readAgySignIn,
+  readSignIn: async (files, home, account) => ({
+    signIn: await readAgySignIn(files, home, account),
+  }),
   signedInAccounts: (files, home) => accountsUnder(files, home, `agy`, readAgySignIn),
   signInEnv: () => ({}),
   runEnv: agyRunEnv,
