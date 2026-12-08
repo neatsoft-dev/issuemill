@@ -29,10 +29,9 @@ describe(`the pull request's Lighthouse run`, () => {
     expect(quick.ci.upload).toEqual(config.ci.upload)
   })
 
-  it(`leaves the full run at three runs over at least the quick pages`, async () => {
+  it(`leaves the full run at three runs`, async () => {
     const config = await full()
     expect(config.ci.collect.numberOfRuns).toBe(3)
-    expect(config.ci.collect.url.length).toBeGreaterThanOrEqual(QUICK_PATHS.length)
   })
 
   it(`refuses a quick page the full list does not measure`, async () => {

@@ -12,16 +12,16 @@
  * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks nobody
  * and no push cancels it.
  * `docs/browser-tests.md` and `docs/woodpecker-ci-setup.md` name the specs of the set. Lighthouse
- * measures in a stage of its own, with no other step of its workflow beside it. A pull request
- * runs it only when it changes a file the website is built from (#821); the nightly run and a tag
- * always run it, and the e2e steps run whether it ran or not. A pull request measures only the
- * quick pages (#876). A pull request builds the five images only when it changes what decides
- * whether an image builds: the six Dockerfiles, `.dockerignore`, `deno.jsonc`, `deno.lock` and
- * the workflow. A source change that breaks a bundle is caught by the push to `main`, which, like
- * a tag, always builds them (https://github.com/spy4x/ringmaster/issues/296). A pull request
- * titled `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`, copies of ci.yml's), and
- * removing `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request
- * (#81), in both workflows. A release waits for both (`.woodpecker/release.yml`).
+ * measures in a stage of its own, with no other step of its workflow beside it. A pull request runs
+ * it only when it changes a file the website is built from (#821); the nightly run and a tag always
+ * run it, and the e2e steps run whether it ran or not. A pull request measures only the quick pages
+ * (spy4x/seed#876). A pull request builds the five images only when it changes what decides whether
+ * an image builds: the six Dockerfiles, `.dockerignore`, `deno.jsonc`, `deno.lock` and the
+ * workflow. A source change that breaks a bundle is caught by the push to `main`, which, like a
+ * tag, always builds them (https://github.com/spy4x/ringmaster/issues/296). A pull request titled
+ * `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`, copies of ci.yml's), and removing
+ * `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request (#81), in
+ * both workflows. A release waits for both (`.woodpecker/release.yml`).
  */
 
 import { expect } from "@std/expect"

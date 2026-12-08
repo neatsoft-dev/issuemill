@@ -151,8 +151,8 @@ steps:
     # another workflow and may still share the host with it. It builds the MPA itself, so it
     # measures no leftover of an earlier step.
     # A pull request measures only the pages in apps/mpa/lighthouse/quick.ts
-    # (`LIGHTHOUSE_PAGES=quick`, #876), also three times each against the median: one run each
-    # failed pages no change touched on a loaded host (spy4x/ringmaster#554). The median still
+    # (`LIGHTHOUSE_PAGES=quick`, spy4x/seed#876), also three times each against the median: one run
+    # each failed pages no change touched on a loaded host (spy4x/ringmaster#554). The median still
     # failed at load 110, so when none of the files in `CI_PIPELINE_FILES` feeds a page
     # (`feedsPages` in quick.ts: apps/mpa, libs/ui, the manifests, the lockfile and this file),
     # performance only warns; accessibility, best practices and SEO always fail the step, and an
