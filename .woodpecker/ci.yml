@@ -305,12 +305,15 @@ steps:
     # The website's production image. apps/mpa/dockerfile.prod starts from the published base image,
     # which a pull request does not have, so this step joins Dockerfile.base and the website's
     # Dockerfile into one multi-stage file. The joined file lives in /kaniko because the kaniko
-    # image has no /tmp. See image-node for the rest.
+    # image has no /tmp. The ARG lines before the website's FROM only choose the base image, so they
+    # go; an ARG after it belongs to the build and stays. `$$` is Woodpecker's escape for `$`.
+    # See image-node for the rest.
     image: woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
     when: *image_when
     commands:
       - sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/website.dockerfile
-      - sed "/^ARG /d; s/^FROM .*/FROM deno-base/" apps/mpa/dockerfile.prod >> /kaniko/website.dockerfile
+      - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM .*/FROM deno-base/' apps/mpa/dockerfile.prod
+        >> /kaniko/website.dockerfile
       - executor --context "$$PWD" --dockerfile /kaniko/website.dockerfile --no-push
         --registry-mirror mirror.gcr.io
     depends_on: []

@@ -398,7 +398,7 @@ Deno.test("image-mpa-prod builds the joined base and website Dockerfiles, pushes
   const step = steps[`image-mpa-prod`]
   expect(step.commands).toEqual([
     `sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/website.dockerfile`,
-    `sed "/^ARG /d; s/^FROM .*/FROM deno-base/" apps/mpa/dockerfile.prod >> /kaniko/website.dockerfile`,
+    `sed '/^FROM /,$$!{/^ARG /d}; s/^FROM .*/FROM deno-base/' apps/mpa/dockerfile.prod >> /kaniko/website.dockerfile`,
     `executor --context "$$PWD" --dockerfile /kaniko/website.dockerfile --no-push --registry-mirror mirror.gcr.io`,
   ])
   expect(step.image).toBe(steps[`image-node`].image)
