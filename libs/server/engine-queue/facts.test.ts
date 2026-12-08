@@ -145,6 +145,16 @@ Deno.test(`a command is split without a shell, and shell syntax outside quotes i
   expect(() => splitCommand(`ls; rm x`)).toThrow(`unquoted ;`)
 })
 
+Deno.test(`a glob outside quotes is refused with the bash -c hint, a quoted one passes`, () => {
+  expect(() => splitCommand(`ls a/*.ts`)).toThrow(`unquoted *: no shell expands it; write bash -c`)
+  expect(() => splitCommand(`ls a/?.ts`)).toThrow(`unquoted ?`)
+  expect(() => splitCommand(`ls a/[ab].ts`)).toThrow(`unquoted [`)
+  expect(splitCommand(`grep -c 'a.*b' x.ts`)).toEqual([`grep`, `-c`, `a.*b`, `x.ts`])
+  expect(splitCommand(`grep -c "[ab]?" x.ts`)).toEqual([`grep`, `-c`, `[ab]?`, `x.ts`])
+  expect(splitCommand(`echo \\*`)).toEqual([`echo`, `*`])
+  expect(splitCommand(`bash -c 'ls a/*.ts'`)).toEqual([`bash`, `-c`, `ls a/*.ts`])
+})
+
 Deno.test(`the first run appends the block and keeps the body before it byte for byte`, () => {
   const body = `<!-- agent -->\r\n\nIntro  \n`
   const next = replaceBlock(body, `${BEGIN}\nnew\n${END}`)

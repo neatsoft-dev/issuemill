@@ -365,9 +365,10 @@ wrote, 1 with `facts not written: <reason>` when it refused:
 - **The PR's author is not `acme`.** An outside author's PR is never worked on.
 - **The worktree's HEAD is not the PR's head commit, or it has uncommitted changes**, since the
   output would not be the head's.
-- **A line is not `name: command`, or a command holds an unquoted `|`, `;`, `&`, `<`, `>`, `$` or
-  backtick.** No shell runs a command: it is split into words, `'…'` and `"…"` quoting as a shell
-  would. A fact that needs a pipe is written `bash -c '…'` by the lead, in the local file only.
+- **A line is not `name: command`, or a command holds an unquoted `|`, `;`, `&`, `<`, `>`, `$`,
+  backtick, or glob `*`, `?` or `[`.** No shell runs a command: it is split into words, `'…'` and
+  `"…"` quoting as a shell would, so a glob would stay literal. A fact that needs a pipe or a glob
+  is written `bash -c '…'` by the lead, in the local file only.
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **The PR body has broken markers**, or the PR's head or body changed while the facts ran.

@@ -81,11 +81,13 @@ const Pull = type({ author: { login: `string` }, headRefOid: `string`, body: `st
 
 /** Characters a shell would treat as syntax; unquoted, they mean the lead wanted a shell. */
 const SHELL_SYNTAX = /[|;&<>$`]/
+/** Glob characters; unquoted, a shell would expand them, and here they would stay literal. */
+const GLOB = /[*?[]/
 
 /**
  * Splits one command into its argument list as a shell would for plain words: whitespace
  * separates, `'…'` is literal, `"…"` keeps `\"` and `\\` escapes, a backslash outside quotes
- * escapes the next character. Throws on an unclosed quote and on unquoted shell syntax.
+ * escapes the next character. Throws on an unclosed quote and on unquoted shell syntax or glob.
  */
 export function splitCommand(command: string): string[] {
   const argv: string[] = []
@@ -115,6 +117,8 @@ export function splitCommand(command: string): string[] {
       started = false
     } else if (SHELL_SYNTAX.test(c)) {
       throw new Error(`unquoted ${c}: no shell runs it; write bash -c '…' for a pipe`)
+    } else if (GLOB.test(c)) {
+      throw new Error(`unquoted ${c}: no shell expands it; write bash -c '…' for a glob`)
     } else {
       word += c
       started = true
