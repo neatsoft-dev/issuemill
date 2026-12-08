@@ -293,7 +293,7 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
     expect(rows).toEqual([
       row(DecisionKind.Skipped, 1, WAITS_IN_QUEUE),
       row(DecisionKind.Dropped, 2, `closed`),
-      row(DecisionKind.Dropped, 3, `gh could not read it`),
+      row(DecisionKind.Skipped, 3, `gh could not read it`),
       row(DecisionKind.Skipped, 4, `gh could not read what blocks it`),
       row(DecisionKind.Waiting, 5, `blocked by acme/shop#11`, [`acme/shop#11`]),
       row(DecisionKind.Dropped, 6, `no longer a candidate`),
@@ -307,7 +307,7 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
       [`${SHOP}#1`, QueueStatus.Waiting],
       [`${SHOP}#10`, QueueStatus.Queued],
       [`${SHOP}#2`, QueueStatus.Dropped],
-      [`${SHOP}#3`, QueueStatus.Dropped],
+      [`${SHOP}#3`, QueueStatus.Queued],
       [`${SHOP}#4`, QueueStatus.Queued],
       [`${SHOP}#5`, QueueStatus.Waiting],
       [`${SHOP}#6`, QueueStatus.Dropped],

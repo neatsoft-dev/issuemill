@@ -192,7 +192,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
 
 /**
  * What `item` waits on now, or a reason to drop or skip it, read live from GitHub and Woodpecker;
- * else `null` and whether it would be taken on a stale claim. `ours` passes over its `in-progress`
+ * else `null` and whether it would be taken on a stale claim. An issue `gh` cannot read skips it,
+ * so a passing GitHub error leaves it queued. `ours` passes over its `in-progress`
  * label (a claim of either engine's queue, or a stale one in a focus repository); an unblock item
  * that is not `ours` checks its own claim, as it may live outside the focus. A `direct` item
  * finishes a merge, so neither its start date, its "Needs pipelines" lines, its blockers nor its
@@ -212,7 +213,7 @@ async function check(
   canon: Canon,
 ): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
   const view = await github.viewIssue(item.issue).catch(() => null)
-  if (!view) return { kind: DecisionKind.Dropped, reason: `gh could not read it` }
+  if (!view) return { kind: DecisionKind.Skipped, reason: `gh could not read it` }
   if (view.state !== `OPEN`) return { kind: DecisionKind.Dropped, reason: `closed` }
   const stale = !ours && isUnblock(item.source) && hasLabel(view, `in-progress`) &&
     (await staleClaims(github, repoOf(item.issue), [view], now)).length > 0
@@ -318,10 +319,10 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
  * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
  * item without a handoff or a merge to finish while its project's milestone has work
- * (`milestone-first.ts`), checked after; no lead slot; its body names more than
- * {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one; `gh` could not
- * read its blockers; or a pull request its handoff names still has checks running), `dropped`
- * (unreadable, closed or no longer a candidate), `waiting` (on its unmet "Needs pipelines" lines,
+ * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its issue; its body
+ * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
+ * `gh` could not read its blockers; or a pull request its handoff names still has checks running),
+ * `dropped` (closed or no longer a candidate), `waiting` (on its unmet "Needs pipelines" lines,
  * checked first, else with its blockers; an item that finishes a merge never waits on either),
  * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
  * counts as finishing a merge. Every start or would-be start takes a slot in its project and under

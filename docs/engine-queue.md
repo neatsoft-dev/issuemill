@@ -396,8 +396,8 @@ Any other database error still fails the whole pass, which starts nothing.
      `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
      tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
-     `gh` could not read what blocks it, or it names more than 50 issues it needs first;
-   - `dropped`: `gh` could not read it, it is closed, or it is no longer a candidate;
+     `gh` could not read it or what blocks it, or it names more than 50 issues it needs first;
+   - `dropped`: it is closed, or it is no longer a candidate;
    - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
      quote, list marker or bold mark, outside fenced code; the latest real date of several) names
      a day that has not arrived in UTC. Its reason and `waits_on` are `not before 2026-11-23`,
