@@ -49,6 +49,27 @@ Deno.test(`the report's inputs leave out the red-main decision kinds`, async () 
   })
 })
 
+Deno.test(`the report reads in a transaction that refuses a write`, async () => {
+  await withEngineSchema(async (sql) => {
+    await tickAt(sql, `05:00`, [pick(`acme/shop#1`)])
+    let refused = ``
+    const spy = new Proxy(sql, {
+      get: (target, key) =>
+        key === `begin`
+          ? (options: string, body: (tx: postgres.TransactionSql) => Promise<unknown>) =>
+            target.begin(options, async (tx) => {
+              await tx.savepoint((sp) => sp`DELETE FROM engine_queue`)
+                .catch((error: Error) => refused = error.message)
+              return await body(tx)
+            })
+          : Reflect.get(target, key),
+    })
+    const inputs = await readReportInputs(spy, DAY)
+    expect(refused).toContain(`read-only transaction`)
+    expect(inputs.decisions.map((row) => row.issue)).toEqual([`acme/shop#1`])
+  })
+})
+
 Deno.test(`the report still reads a day holding release decisions`, async () => {
   await withEngineSchema(async (sql) => {
     await tickAt(sql, `05:00`, [

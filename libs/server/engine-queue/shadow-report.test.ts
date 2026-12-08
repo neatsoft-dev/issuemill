@@ -214,6 +214,30 @@ Deno.test(`a start after the issue's parked run says so`, () => {
   expect(out.oldStartsOutside).toBe(1)
 })
 
+Deno.test(`a start after a parked run and a later done run reads the done run`, () => {
+  const out = seed(report([decision(`05:00`), LAST], [
+    run(`01:00`, { status: `parked`, endedAt: at(`02:00`) }),
+    run(`03:00`, { status: `done`, endedAt: at(`04:00`) }),
+    run(`05:30`),
+  ]))
+  expect(out.both[0].oldReason).toBe(`not in the old queue`)
+})
+
+Deno.test(`an old start after the window's last decision stays outside and is not running`, () => {
+  const out = seed(report([decision(`05:00`), LAST], [run(`09:00`)]))
+  expect([out.both, out.oldStartsOutside]).toEqual([[], 1])
+  expect(out.onlyNew.map((line) => [line.oldReason, line.oldRunningSince])).toEqual([
+    [`not in the old queue; not running in the old engine`, null],
+  ])
+})
+
+Deno.test(`a both line takes its project from the decision, not the old run`, () => {
+  const out = report([decision(`05:00`), LAST], [run(`05:30`, { project: `elsewhere` })])
+  expect(out.projects.map((p) => [p.project, p.both.map((line) => line.issue)])).toEqual([
+    [`seed`, [`${SEED}#1`]],
+  ])
+})
+
 Deno.test(`an issue absent from the old queue says so`, () => {
   const out = seed(report([decision(`05:00`)], [run(`05:00`)]))
   expect(out.both[0].oldReason).toBe(`not in the old queue`)
