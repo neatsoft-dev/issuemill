@@ -15,9 +15,12 @@ import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
 import { type Period, PeriodUnit } from "@spy4x/time/period"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
-import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import app from "@i18n/app/en.ts"
+import { perHundredText, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
 import { parseBudget } from "./budget-field.tsx"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { usd, usdMicros } from "./engine-overview-text.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T05:00:00.000Z`
@@ -91,6 +94,8 @@ afterEach(async () => {
 })
 
 const english = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+/** An amount of dollars as German writes it: "4,20 $", a no-break space before the sign. */
+const de = (amount: string) => `${amount}${NO_BREAK_SPACE}$`
 const arabic = createFormatters({ locale: `ar-EG`, timeZone: `UTC` })
 
 interface Calls {
@@ -149,11 +154,11 @@ async function press(key: string, code: string) {
 }
 
 describe(`Spend's figures`, () => {
-  it(`reads today against the group limits' sum as "$42 of $200", with no percentage`, async () => {
+  it(`reads today against the group limits' sum as "US$42 of US$200" in en-GB, with no percentage`, async () => {
     await mount()
-    expect(document.querySelector(`h1`)?.textContent).toBe(SPEND_TEXT.title)
+    expect(document.querySelector(`h1`)?.textContent).toBe(`Spend`)
     expect(text(`spend-figures`)).toContain(`Spent today`)
-    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
     expect(text(`spend-figures`)).not.toContain(`%`)
     // With a limit the figure keeps the far edge, above the bar's end.
     expect(one(`spend-figures`)!.querySelector(`p`)!.className).toContain(`justify-between`)
@@ -161,17 +166,17 @@ describe(`Spend's figures`, () => {
 
   it(`keeps the bar neutral past the group limits' sum while no group is held, with no "over"`, async () => {
     await mount({ spend: { ...SPEND, todayMicros: 250_000_000 } })
-    expect(text(`spend-figures`)).toContain(`$250 of $200`)
+    expect(text(`spend-figures`)).toContain(`US$250 of US$200`)
     expect(text(`spend-figures`)).not.toContain(`over`)
     expect(fill()).toContain(`bg-primary`)
   })
 
   it(`writes only "Spent today $20" with no group limit, the amount by its label: no "of $0", no bar, no sum line`, async () => {
     await mount({ spend: { ...SPEND, todayMicros: 20_000_000, limitsUsd: 0 } })
-    expect(text(`spend-figures`)).toContain(`Spent today⁨$20⁩`)
+    expect(text(`spend-figures`)).toContain(`Spent today⁨US$20⁩`)
     // The amount sits right after its label, not pushed to the column's far edge.
     const row = one(`spend-figures`)!.querySelector(`p`)!
-    expect(row.textContent).toBe(`Spent today⁨$20⁩`)
+    expect(row.textContent).toBe(`Spent today⁨US$20⁩`)
     expect(row.className.split(` `)).not.toContain(`justify-between`)
     expect(row.className.split(` `)).toEqual(
       expect.arrayContaining([`flex-wrap`, `items-baseline`, `gap-x-2`]),
@@ -222,35 +227,103 @@ describe(`Spend's figures`, () => {
     await mount()
     const figures = text(`spend-figures`)!
     expect(figures).toContain(`3.2`)
-    expect(figures).toContain(`8 issues for $250`)
-    expect(figures).toContain(`Merged per $100, last 30 days–${SPEND_TEXT.noMerged}`)
+    expect(figures).toContain(`8 issues for US$250`)
+    expect(figures).toContain(`Merged per $100, last 30 days–No merged issues yet`)
     expect(figures).toContain(`Failed runs, last 7 days2`)
   })
 
   it(`never divides by zero, and words one issue in the singular`, () => {
-    expect(perHundredText(0, 0, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
-    expect(perHundredText(3, 0, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
-    expect(perHundredText(0, 50_000_000, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
-    expect(perHundredText(1, 50_000_000, english)).toEqual({ value: `2.0`, sub: `1 issue for $50` })
-    expect(perHundredText(2, 50_000_000, english)).toEqual({
+    const none = { value: `–`, sub: `No merged issues yet` }
+    expect(perHundredText(0, 0, english, ENGLISH)).toEqual(none)
+    expect(perHundredText(3, 0, english, ENGLISH)).toEqual(none)
+    expect(perHundredText(0, 50_000_000, english, ENGLISH)).toEqual(none)
+    expect(perHundredText(1, 50_000_000, english, ENGLISH)).toEqual({
+      value: `2.0`,
+      sub: `1 issue for US$50`,
+    })
+    expect(perHundredText(2, 50_000_000, english, ENGLISH)).toEqual({
       value: `4.0`,
-      sub: `2 issues for $50`,
+      sub: `2 issues for US$50`,
     })
   })
 
-  it(`decides the word on the count, not its text, under an Arabic formatter`, async () => {
-    // Egyptian Arabic writes Arabic-Indic digits ("١"), so a count's text is never "1".
+  it(`words one merged issue on the page in the singular and two in the plural`, async () => {
+    const kpis = (merged7: number) => ({ spend: { ...SPEND, kpis: { ...SPEND.kpis, merged7 } } })
+    await mount(kpis(1))
+    expect(text(`spend-figures`)).toContain(`1 issue for US$250`)
+    await act(() => render(null, root!))
+    await mount(kpis(2))
+    expect(text(`spend-figures`)).toContain(`2 issues for US$250`)
+  })
+
+  it(`decides the word on the count, not its text, under an Arabic formatter`, () => {
+    // Egyptian Arabic writes Arabic-Indic digits ("١"), so a count's text is never "1". The SPA's
+    // translator writes a message's numbers in the person's region format, as this one does.
+    const catalogs = [{ source: app }]
+    const t = createTranslator({ language: `en`, numberLocale: `ar-EG`, catalogs })
     expect(arabic.number(1)).toBe(`١`)
-    const one = perHundredText(1, 50_000_000, arabic)
+    const fifty = usdMicros(50_000_000, `ar-EG`)
+    const one = perHundredText(1, 50_000_000, arabic, t)
     expect(one.value).toBe(new Intl.NumberFormat(`ar-EG`, { minimumFractionDigits: 1 }).format(2))
-    expect(one.sub).toBe(`${new Intl.NumberFormat(`ar-EG`).format(1)} issue for $50`)
-    expect(perHundredText(2, 50_000_000, arabic).sub).toBe(
-      `${new Intl.NumberFormat(`ar-EG`).format(2)} issues for $50`,
+    expect(one.sub).toBe(`${arabic.number(1)} issue for ${fifty}`)
+    expect(perHundredText(2, 50_000_000, arabic, t).sub).toBe(
+      `${arabic.number(2)} issues for ${fifty}`,
     )
-    await mount({}, arabic)
-    expect(text(`spend-figures`)).toContain(
-      `${new Intl.NumberFormat(`ar-EG`).format(8)} issues for`,
-    )
+  })
+
+  it(`writes money in the person's region format`, async () => {
+    await mount({}, createFormatters({ locale: `de`, timeZone: `UTC` }))
+    expect(text(`spend-figures`)).toContain(`${de(`42`)} of ${de(`200`)}`)
+    expect(text(`spend-figures`)).toContain(`8 issues for ${de(`250`)}`)
+    expect(text(`spend-daily`)).toContain(de(`5,50`))
+    expect(text(`spend-by-project`)).toContain(de(`90`))
+  })
+})
+
+describe(`usd`, () => {
+  it(`writes dollars as en-US without a locale, and as the locale writes them with one`, () => {
+    expect(usd(4.2)).toBe(`$4.20`)
+    expect(usd(142)).toBe(`$142`)
+    expect(usd(4.2, `de`)).toBe(de(`4,20`))
+    expect(usd(142, `de`)).toBe(de(`142`))
+    expect(usdMicros(4_200_000, `de`)).toBe(de(`4,20`))
+    // A cached locale never leaks into the default.
+    expect(usd(4.2)).toBe(`$4.20`)
+  })
+})
+
+describe(`Spend in another language`, () => {
+  it(`shows no English word outside the catalog, in every section and state`, async () => {
+    // Durations under `en-XA` keep English units, as `duration` writes every `en-*` language.
+    const data = [
+      `shop`,
+      `seed`,
+      `Bash`,
+      `run #49`,
+      `CI wait`,
+      `Waited on CI.`,
+      `Docs`,
+      `docs detail`,
+      /US\$[\d.,]+/g,
+    ]
+    const units = /\b\d+ (min|sec|h)\b/g
+    await mount({}, english, PSEUDO)
+    const details = [...document.querySelectorAll(`details`)] as unknown as HTMLDetailsElement[]
+    for (const element of details) element.open = true
+    expect(englishLeft(document.body, [...data, units])).toEqual([])
+    expect(document.querySelector(`h1`)?.textContent).toBe(PSEUDO.t(`Spend.title`))
+    const nothing = { byProject: [], slowSteps: [], timeLost: [], daily: { days: [], kinds: {} } }
+    const states: Partial<SpendScreenProps>[] = [
+      { spend: null, error: `offline` },
+      { spend: null, online: false },
+      { spend: { ...SPEND, empty: true } },
+      { spend: { ...SPEND, ...nothing } },
+    ]
+    for (const props of states) {
+      await act(() => render(null, root!))
+      await mount(props, english, PSEUDO)
+      expect(englishLeft(document.body, data)).toEqual([])
+    }
   })
 })
 
@@ -280,7 +353,7 @@ describe(`Spend's month`, () => {
     expect(chart?.getAttribute(`aria-label`)).toMatch(
       /^Spend per day in November 2026, by kind of session\b/,
     )
-    expect(text(`spend-daily`)).toContain(`Group limits $200`)
+    expect(text(`spend-daily`)).toContain(`Group limits US$200`)
     const details = one(`spend-daily-numbers`) as unknown as HTMLDetailsElement
     expect(details.open).toBe(false)
     // A flex summary loses its marker, so a chevron shows that it opens.
@@ -292,16 +365,16 @@ describe(`Spend's month`, () => {
       `Headless`,
     ])
     expect([...table.querySelectorAll(`tbody tr`)].map((tr) => tr.textContent)).toEqual([
-      `1 Nov$1.00$10`,
-      `2 Nov$2.00$0`,
-      `3 Nov$3.00$5.50`,
+      `1 NovUS$1.00US$10`,
+      `2 NovUS$2.00US$0`,
+      `3 NovUS$3.00US$5.50`,
     ])
   })
 
   it(`draws the group limits' sum as a line on the daily chart`, async () => {
     await mount()
     expect(one(`spend-daily`)!.querySelector(`[data-chart-reference]`)).not.toBeNull()
-    expect(text(`spend-daily`)).toContain(`Group limits $200`)
+    expect(text(`spend-daily`)).toContain(`Group limits US$200`)
   })
 
   it(`draws no group limits line on the daily chart with no group limit`, async () => {
@@ -322,13 +395,13 @@ describe(`Spend's month`, () => {
     expect(headings()).toEqual([`Spend per day`, `Spend by project`, `Slowest steps`, `Time lost`])
     expect(text(`spend-by-project`)).toContain(`shop`)
     // Each cost whole: $90 then 4 sessions, $12 then 2.
-    expect(text(`spend-by-project`)).toMatch(/shopSessions 4\$904seedSessions 2\$122$/)
+    expect(text(`spend-by-project`)).toMatch(/shopSessions 4US\$904seedSessions 2US\$122$/)
     expect(text(`spend-slow-steps`)).toContain(`shop · run #49`)
     const lost = one(`spend-time-lost`) as unknown as HTMLDetailsElement
     expect(lost.open).toBe(false)
     expect(lost.querySelector(`summary svg[aria-hidden="true"]`)).not.toBeNull()
     expect([...lost.querySelectorAll(`tbody tr`)].map((tr) => tr.textContent)).toEqual([
-      `CI waitWaited on CI.Tokens 5,100 · Cost $0.333 min5,100$0.33`,
+      `CI waitWaited on CI.Tokens 5,100 · Cost US$0.333 min5,100US$0.33`,
       `Docsdocs detail2 min––`,
     ])
     // A row with neither tokens nor cost has no phone line for them.
@@ -358,7 +431,7 @@ describe(`Spend's month`, () => {
       `Spend for November 2026 shows once its sessions are imported.`,
     )
     expect(headings()).toEqual([])
-    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
   })
 
   it(`says nothing was spent this month when the lead's runs cost nothing today either`, async () => {
@@ -403,7 +476,7 @@ describe(`Spend's month`, () => {
   it(`keeps the figures while another month loads, and shows its skeleton after 300 ms`, async () => {
     using time = new FakeTime()
     await mount({ period: OCTOBER })
-    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
     expect(one(`spend-daily`)).toBeNull()
     expect(one(`spend-loading`)?.children.length).toBe(0)
     await act(() => time.tick(SKELETON_DELAY_MS))
@@ -424,18 +497,20 @@ describe(`Spend's states`, () => {
 
   it(`says the read failed, Try again reads again, and data already shown stays`, async () => {
     const calls = await mount({ spend: null, error: `offline` })
-    expect(text(`spend-error`)).toContain(SPEND_TEXT.error)
+    expect(text(`spend-error`)).toContain(
+      `Couldn't load spend. Check your connection, then try again.`,
+    )
     await act(() => (one(`spend-error`)!.querySelector(`button`) as unknown as HTMLElement).click())
     expect(calls.retried).toBe(1)
     await act(() => render(null, root!))
     await mount({ error: `offline` })
     expect(one(`spend-error`)).not.toBeNull()
-    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
   })
 
   it(`says no spend exists yet before the first run, with no figures`, async () => {
     await mount({ spend: { ...SPEND, empty: true } })
-    expect(text(`spend-empty`)).toContain(SPEND_TEXT.empty)
+    expect(text(`spend-empty`)).toContain(`No spend yet. Costs show here once the first run ends.`)
     expect(one(`spend-figures`)).toBeNull()
   })
 
@@ -452,10 +527,12 @@ describe(`Spend's states`, () => {
   it(`shows the spend it has while offline, and says so when it has none`, async () => {
     await mount({ online: false })
     expect(text(`spend-offline`)).toContain(`showing spend as of 05:00`)
-    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
     await act(() => render(null, root!))
     await mount({ online: false, spend: null, error: `offline` })
-    expect(document.body.textContent).toContain(SPEND_TEXT.offlineEmpty)
+    expect(document.body.textContent).toContain(
+      `You're offline. Spend shows here once you're back online.`,
+    )
     expect(one(`spend-error`)).toBeNull()
   })
 
@@ -485,7 +562,7 @@ describe(`Spend's states`, () => {
 describe(`Spend's group limits`, () => {
   it(`shows the group limits' sum as text, with nothing to edit here`, async () => {
     await mount()
-    expect(text(`spend-group-limits`)).toBe(`Group limits $200`)
+    expect(text(`spend-group-limits`)).toBe(`Group limits US$200`)
     expect(one(`spend-figures`)?.querySelector(`input, button`)).toBeNull()
   })
 

@@ -9,6 +9,7 @@
  * @module
  */
 import type { JSX } from "preact"
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import { IconChevronDown } from "@spy4x/preact-icons"
 import { useEffect, useState } from "preact/hooks"
 import { DEFAULT_CHART_PALETTE } from "@spy4x/preact-charts/colors"
@@ -47,40 +48,6 @@ import {
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
-/** Every fixed string of the Spend page, in the spec's words. */
-export const SPEND_TEXT = {
-  title: `Spend`,
-  subtitle: `What sessions cost, by day and by project`,
-  keyFigures: `Today and recent weeks`,
-  allLimits: `All limits`,
-  merged7: `Merged per $100, last 7 days`,
-  merged30: `Merged per $100, last 30 days`,
-  failed7: `Failed runs, last 7 days`,
-  noMerged: `No merged issues yet`,
-  /** The count decides the word; the text is as the locale writes the count. */
-  mergedFor: (merged: number, mergedText: string, cost: string) =>
-    `${mergedText} ${merged === 1 ? `issue` : `issues`} for ${cost}`,
-  dailyTitle: `Spend per day`,
-  dailyLabel: (month: string) => `Spend per day in ${month}, by kind of session`,
-  dailyNumbers: `Show the numbers`,
-  dailyCaption: (month: string) => `Spend per day in ${month}`,
-  dayColumn: `Day`,
-  byProjectTitle: `Spend by project`,
-  byProjectLabel: (month: string) => `Spend by project in ${month}`,
-  slowStepsTitle: `Slowest steps`,
-  slowStepsLabel: (month: string) => `Slowest steps in ${month}`,
-  timeLostTitle: `Time lost`,
-  timeLostCaption: (month: string) => `Time lost in ${month}`,
-  nothingInMonth: (month: string) => `Nothing was spent in ${month}.`,
-  notImported: (month: string) => `Spend for ${month} shows once its sessions are imported.`,
-  empty: `No spend yet. Costs show here once the first run ends.`,
-  stale: (when: string) => `Nothing imported since ${when}. Spend from later sessions is missing.`,
-  offlineEmpty: `You're offline. Spend shows here once you're back online.`,
-  loading: `Loading spend`,
-  error: `Couldn't load spend. Check your connection, then try again.`,
-  retry: `Try again`,
-} as const
-
 /** A link or button alone on its line: the house touch target (ui-layout rule 8). */
 const TAP = `min-h-11 sm:min-h-9`
 
@@ -112,19 +79,23 @@ export interface SpendScreenProps {
 /**
  * Merged issues per $100 spent, one decimal, as the locale writes it; a dash when nothing was
  * merged or spent, so a $0 week never divides by zero. `costMicros` is in millionths of a dollar.
+ * The count picks the plural form; the translator writes its digits in the person's region format.
  */
 export function perHundredText(
   merged: number,
   costMicros: number,
   format: Formatters,
+  t: Translator<string>,
 ): { value: string; sub: string } {
-  if (merged === 0 || costMicros === 0) return { value: `–`, sub: SPEND_TEXT.noMerged }
+  if (merged === 0 || costMicros === 0) {
+    return { value: `–`, sub: t.t(`EngineOverview.noMerged`) }
+  }
   return {
     value: format.number((merged / (costMicros / MICROS_PER_USD)) * 100, {
       minimumFractionDigits: 1,
       maximumFractionDigits: 1,
     }),
-    sub: SPEND_TEXT.mergedFor(merged, format.number(merged), usdMicros(costMicros)),
+    sub: t.t(`Now.mergedFor`, { count: merged, cost: usdMicros(costMicros, format.locale) }),
   }
 }
 
@@ -142,10 +113,11 @@ const covers = (spend: EngineSpend, period: Period) =>
 export function SpendScreen(props: SpendScreenProps): JSX.Element {
   const { spend, error, online, period, onRetry } = props
   const format = useFormat()
+  const t = useAppText()
   let body: JSX.Element
   if (spend === null) {
     body = !online
-      ? <EmptyState title={SPEND_TEXT.offlineEmpty} headingLevel={2} />
+      ? <EmptyState title={t.t(`Spend.offlineEmpty`)} headingLevel={2} />
       : error !== null
       ? <ReadError onRetry={onRetry} />
       : <Loading />
@@ -160,7 +132,7 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
         {spend.empty
           ? (
             <div data-e2e="spend-empty">
-              <EmptyState title={SPEND_TEXT.empty} headingLevel={2} />
+              <EmptyState title={t.t(`Spend.empty`)} headingLevel={2} />
             </div>
           )
           : <SpendBody {...props} spend={spend} />}
@@ -170,8 +142,8 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       <PageHeader
-        title={SPEND_TEXT.title}
-        subtitle={SPEND_TEXT.subtitle}
+        title={t.t(`Spend.title`)}
+        subtitle={t.t(`Spend.subtitle`)}
         titleDataE2E="page-title"
       />
       <PeriodStepper
@@ -190,13 +162,14 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
 
 /** Nothing for {@link SKELETON_DELAY_MS}, then skeletons. */
 function Loading({ rows = 6 }: { rows?: number }): JSX.Element {
+  const t = useAppText()
   const [shown, setShown] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
     return () => clearTimeout(timer)
   }, [])
   return (
-    <div role="status" aria-label={SPEND_TEXT.loading} data-e2e="spend-loading">
+    <div role="status" aria-label={t.t(`Spend.loading`)} data-e2e="spend-loading">
       {shown ? <LoadingSkeleton rows={rows} /> : null}
     </div>
   )
@@ -204,11 +177,12 @@ function Loading({ rows = 6 }: { rows?: number }): JSX.Element {
 
 /** The read failed: the spec's words and Try again. */
 function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
+  const t = useAppText()
   return (
     <ReadFailure
-      message={SPEND_TEXT.error}
+      message={t.t(`Spend.error`)}
       onRetry={onRetry}
-      retryLabel={SPEND_TEXT.retry}
+      retryLabel={t.t(`Now.retry`)}
       dataE2E="spend-error"
     />
   )
@@ -220,6 +194,7 @@ function SpendBody(
 ): JSX.Element {
   const { spend, period, error } = props
   const format = useFormat()
+  const t = useAppText()
   const month = periodLabel(period, format.locale)
   let sections: JSX.Element | null
   if (!covers(spend, period)) sections = error === null ? <Loading rows={4} /> : null
@@ -229,9 +204,11 @@ function SpendBody(
       {importStale(spend)
         ? (
           <Notice tone="warning" live={false} data-e2e="spend-stale">
-            {SPEND_TEXT.stale(
-              `${format.dayMonth(spend.lastImport!)} ${unbroken(format.time(spend.lastImport!))}`,
-            )}
+            {t.t(`Spend.stale`, {
+              when: `${format.dayMonth(spend.lastImport!)} ${
+                unbroken(format.time(spend.lastImport!))
+              }`,
+            })}
           </Notice>
         )
         : null}
@@ -251,12 +228,13 @@ function KeyFigures(
     & { spend: EngineSpend },
 ): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   const k = spend.kpis
-  const week = perHundredText(k.merged7, k.cost7Micros, format)
-  const month = perHundredText(k.merged30, k.cost30Micros, format)
+  const week = perHundredText(k.merged7, k.cost7Micros, format, t)
+  const month = perHundredText(k.merged30, k.cost30Micros, format, t)
   return (
     <section
-      aria-label={SPEND_TEXT.keyFigures}
+      aria-label={t.t(`Spend.keyFigures`)}
       class="flex flex-col gap-6"
       data-e2e="spend-figures"
     >
@@ -266,6 +244,7 @@ function KeyFigures(
           limitsUsd={spend.limitsUsd}
           heldGroups={heldGroups(spend).length}
           dataE2E="spend-group-limits"
+          locale={format.locale}
         />
         <Link
           class={`${LINK} ${TAP} inline-flex items-center self-start text-sm`}
@@ -273,16 +252,16 @@ function KeyFigures(
           navigate={navigate}
           data-e2e="spend-limits-link"
         >
-          {SPEND_TEXT.allLimits}
+          {t.t(`Spend.allLimits`)}
         </Link>
       </div>
       {/* Two and one wide on a phone, three from `sm`: KpiGrid's auto-fit left the third alone. */}
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3" data-e2e="spend-kpis">
-        <Kpi tone="neutral" label={SPEND_TEXT.merged7} value={week.value} sub={week.sub} />
-        <Kpi tone="neutral" label={SPEND_TEXT.merged30} value={month.value} sub={month.sub} />
+        <Kpi tone="neutral" label={t.t(`Spend.merged7`)} value={week.value} sub={week.sub} />
+        <Kpi tone="neutral" label={t.t(`Spend.merged30`)} value={month.value} sub={month.sub} />
         <Kpi
           tone="neutral"
-          label={SPEND_TEXT.failed7}
+          label={t.t(`Spend.failed7`)}
           value={format.number(k.failed7)}
           class="col-span-2 sm:col-span-1"
         />
@@ -313,7 +292,9 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
   if (kinds.length + byProject.length + slowSteps.length + timeLost.length === 0) {
     return (
       <p class="text-muted" data-e2e="spend-nothing">
-        {awaitingImport(spend) ? SPEND_TEXT.notImported(month) : SPEND_TEXT.nothingInMonth(month)}
+        {awaitingImport(spend)
+          ? t.t(`Spend.notImported`, { month })
+          : t.t(`Spend.nothingInMonth`, { month })}
       </p>
     )
   }
@@ -322,12 +303,16 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
       {kinds.length > 0 ? <Daily spend={spend} kinds={kinds} month={month} /> : null}
       {byProject.length > 0
         ? (
-          <Section title={SPEND_TEXT.byProjectTitle} headingLevel={2} data-e2e="spend-by-project">
+          <Section
+            title={t.t(`Spend.byProjectTitle`)}
+            headingLevel={2}
+            data-e2e="spend-by-project"
+          >
             <RankedBars
               class="[&_tbody]:wrap-anywhere"
               colors={ONE_HUE}
-              ariaLabel={SPEND_TEXT.byProjectLabel(month)}
-              format={usdMicros}
+              ariaLabel={t.t(`Spend.byProjectLabel`, { month })}
+              format={(micros) => usdMicros(micros, format.locale)}
               columns={{
                 label: t.t(`EngineOverview.projectColumn`),
                 value: t.t(`EngineOverview.costColumn`),
@@ -347,7 +332,11 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
         : null}
       {slowSteps.length > 0
         ? (
-          <Section title={SPEND_TEXT.slowStepsTitle} headingLevel={2} data-e2e="spend-slow-steps">
+          <Section
+            title={t.t(`Spend.slowStepsTitle`)}
+            headingLevel={2}
+            data-e2e="spend-slow-steps"
+          >
             {
               /* A note is agent-written text and can hold one long unbroken word: only the rows
                 wrap anywhere, so a header such as "Time" stays whole. */
@@ -355,8 +344,8 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
             <RankedBars
               class="[&_tbody]:wrap-anywhere"
               colors={ONE_HUE}
-              ariaLabel={SPEND_TEXT.slowStepsLabel(month)}
-              format={duration}
+              ariaLabel={t.t(`Spend.slowStepsLabel`, { month })}
+              format={(seconds) => duration(seconds, t.language)}
               columns={{
                 label: t.t(`EngineOverview.stepColumn`),
                 value: t.t(`EngineOverview.timeColumn`),
@@ -397,9 +386,10 @@ function Daily(
   const dayText = (x: string) => day.dayMonth(`${x}T12:00:00Z`)
   const t = useAppText()
   const name = (kind: string) => kindName(kind, t)
+  const dollars = (value: number) => usd(value, day.locale)
   const limits = spend.limitsUsd
   return (
-    <Section title={SPEND_TEXT.dailyTitle} headingLevel={2} data-e2e="spend-daily">
+    <Section title={t.t(`Spend.dailyTitle`)} headingLevel={2} data-e2e="spend-daily">
       <LineChart
         series={kinds.map((kind) => ({
           name: name(kind),
@@ -409,7 +399,7 @@ function Daily(
           })),
         }))}
         xFormat={(x) => dayText(String(x))}
-        yFormat={usd}
+        yFormat={dollars}
         yDomain={[
           0,
           Math.max(
@@ -422,16 +412,16 @@ function Daily(
         // With no group limit the sum is 0: a "Group limits $0" line would read as a blown budget.
         referenceValue={limits > 0 ? limits : undefined}
         referenceLabel={limits > 0
-          ? t.t(`EngineOverview.limitsLine`, { amount: usd(limits) })
+          ? t.t(`EngineOverview.limitsLine`, { amount: dollars(limits) })
           : undefined}
-        ariaLabel={SPEND_TEXT.dailyLabel(month)}
+        ariaLabel={t.t(`Spend.dailyLabel`, { month })}
         dataTable={false}
         height={220}
       />
       <details class="group/numbers mt-4" data-e2e="spend-daily-numbers">
         {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
         <summary class={`${TAP} flex cursor-pointer items-center text-sm font-medium`}>
-          {SPEND_TEXT.dailyNumbers}
+          {t.t(`Spend.dailyNumbers`)}
           <IconChevronDown
             aria-hidden="true"
             class="ms-2 size-4 shrink-0 transition-transform group-open/numbers:rotate-180"
@@ -439,10 +429,10 @@ function Daily(
         </summary>
         <Table
           class={`mt-2 ${CELLS}`}
-          caption={SPEND_TEXT.dailyCaption(month)}
+          caption={t.t(`Spend.dailyCaption`, { month })}
           captionClass="sr-only"
           headerSlot={[
-            <th key="day" scope="col" class="text-start">{SPEND_TEXT.dayColumn}</th>,
+            <th key="day" scope="col" class="text-start">{t.t(`Spend.dayColumn`)}</th>,
             ...kinds.map((kind) => <th key={kind} scope="col" class="text-end">{name(kind)}</th>),
           ]}
           bodyKeys={days}
@@ -450,7 +440,7 @@ function Daily(
             <th key="day" scope="row" class="text-start font-normal">{dayText(x)}</th>,
             ...kinds.map((kind) => (
               <td key={kind} class="text-end tabular-nums">
-                {usdMicros(spend.daily.kinds[kind][i] ?? 0)}
+                {usdMicros(spend.daily.kinds[kind][i] ?? 0, day.locale)}
               </td>
             )),
           ])}
@@ -465,7 +455,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
   const t = useAppText()
   const format = useFormat()
   const tokens = (n: number | null) => n === null ? `–` : format.number(n)
-  const cost = (n: number | null) => n === null ? `–` : usdMicros(n)
+  const cost = (n: number | null) => n === null ? `–` : usdMicros(n, format.locale)
   const meta = (row: TimeLost) =>
     [
       row.tokens === null ? null : `${t.t(`EngineOverview.tokensColumn`)} ${tokens(row.tokens)}`,
@@ -474,7 +464,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
   return (
     <details class="group/lost" data-e2e="spend-time-lost">
       <summary class={`${TAP} flex cursor-pointer items-center gap-2`}>
-        <h2 class="pc-h2">{SPEND_TEXT.timeLostTitle}</h2>
+        <h2 class="pc-h2">{t.t(`Spend.timeLostTitle`)}</h2>
         <IconChevronDown
           aria-hidden="true"
           class="size-4 shrink-0 transition-transform group-open/lost:rotate-180"
@@ -482,7 +472,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
       </summary>
       <Table
         class={`mt-2 ${CELLS}`}
-        caption={SPEND_TEXT.timeLostCaption(month)}
+        caption={t.t(`Spend.timeLostCaption`, { month })}
         captionClass="sr-only"
         headerSlot={[
           <th key="what" scope="col" class="text-start">{t.t(`EngineOverview.whatColumn`)}</th>,
@@ -513,7 +503,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
             )}
           </td>,
           <td key="time" class="text-end tabular-nums whitespace-nowrap">
-            {duration(row.minutes * 60)}
+            {duration(row.minutes * 60, t.language)}
           </td>,
           <td key="tokens" class="text-end tabular-nums whitespace-nowrap max-sm:hidden">
             {tokens(row.tokens)}

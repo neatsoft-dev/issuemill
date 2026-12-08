@@ -3,8 +3,9 @@
  * the same during the handover, and the labels it builds from the `i18n/app` catalog: a run's and
  * a queue item's status (`RunStatus.*`, `QueueStatus.*`), the queue's counts (`QueueCount.*`), the
  * kinds of session (`SessionKind.*`) and the run names (`RunName.*`). The screens read the
- * dashboard's own words from the catalog too (`EngineOverview.*`). Money, counts and percents stay
- * in `en-US`; {@link duration} takes the interface language.
+ * dashboard's own words from the catalog too (`EngineOverview.*`). Money is in `en-US` unless the
+ * caller passes the person's region format, as Spend does; counts and percents stay in `en-US`;
+ * {@link duration} takes the interface language.
  *
  * @module
  */
@@ -20,28 +21,48 @@ import {
   runName,
 } from "@domain/engine"
 
-const wholeUsd = new Intl.NumberFormat(`en-US`, {
-  style: `currency`,
-  currency: `USD`,
-  maximumFractionDigits: 0,
-})
-const centsUsd = new Intl.NumberFormat(`en-US`, { style: `currency`, currency: `USD` })
+const usdFormats = new Map<string, { whole: Intl.NumberFormat; cents: Intl.NumberFormat }>()
 
-/** Dollars, with cents below $10: "$4.20", "$142"; zero is "$0". */
-export const usd = (value: number): string =>
-  (value !== 0 && Math.abs(value) < 10 ? centsUsd : wholeUsd).format(value)
+/** The two dollar formats of `locale`, made once each. */
+function usdFormat(locale: string) {
+  let format = usdFormats.get(locale)
+  if (!format) {
+    format = {
+      whole: new Intl.NumberFormat(locale, {
+        style: `currency`,
+        currency: `USD`,
+        maximumFractionDigits: 0,
+      }),
+      cents: new Intl.NumberFormat(locale, { style: `currency`, currency: `USD` }),
+    }
+    usdFormats.set(locale, format)
+  }
+  return format
+}
+
+/**
+ * Dollars, with cents below $10: "$4.20", "$142"; zero is "$0". `locale` is the person's region
+ * format, such as `de` for "4,20 $"; without one it is `en-US`.
+ */
+export const usd = (value: number, locale = `en-US`): string => {
+  const format = usdFormat(locale)
+  return (value !== 0 && Math.abs(value) < 10 ? format.cents : format.whole).format(value)
+}
 
 /**
  * Dollars, always with cents: "$0.42", "$12.00". Now and a project's page write every cost and
- * budget this way, because a run often costs less than a dollar.
+ * budget this way, because a run often costs less than a dollar. `locale` as in {@link usd}.
  */
-export const cents = (value: number): string => centsUsd.format(value)
+export const cents = (value: number, locale = `en-US`): string =>
+  usdFormat(locale).cents.format(value)
 
 /** {@link usd} for micros, millionths of a dollar: 4_200_000 is "$4.20". */
-export const usdMicros = (micros: number): string => usd(micros / MICROS_PER_USD)
+export const usdMicros = (micros: number, locale = `en-US`): string =>
+  usd(micros / MICROS_PER_USD, locale)
 
 /** {@link cents} for micros, millionths of a dollar: 420_000 is "$0.42". */
-export const centsMicros = (micros: number): string => cents(micros / MICROS_PER_USD)
+export const centsMicros = (micros: number, locale = `en-US`): string =>
+  cents(micros / MICROS_PER_USD, locale)
 
 const durationFormats = new Map<string, Intl.DurationFormat>()
 

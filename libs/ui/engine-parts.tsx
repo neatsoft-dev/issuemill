@@ -160,9 +160,11 @@ export const spendTone = (heldGroups: number): `primary` | `danger` =>
  * blown budget.
  */
 export function SpentToday(
-  { usedMicros, limitsUsd, heldGroups, dataE2E }: {
+  { usedMicros, limitsUsd, heldGroups, dataE2E, locale }: {
     usedMicros: number
     limitsUsd: number
+    /** The region format of the sums, such as `de`; `en-US` without one. */
+    locale?: string
     /** How many groups are held by their daily limit now. */
     heldGroups: number
     /** The hook of the "Group limits" line; absent for one group's own limit, which has no sum line. */
@@ -170,8 +172,8 @@ export function SpentToday(
   },
 ): JSX.Element {
   const t = useAppText()
-  const used = usdMicros(usedMicros)
-  const limits = usd(limitsUsd)
+  const used = usdMicros(usedMicros, locale)
+  const limits = usd(limitsUsd, locale)
   if (limitsUsd <= 0) {
     return (
       // The amount right after its label: alone at the far edge it reads as loosely tied.
