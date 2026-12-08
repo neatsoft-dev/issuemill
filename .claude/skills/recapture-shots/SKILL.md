@@ -127,9 +127,8 @@ its timezone) and with one transcript line per shot of the new cut, then the e2e
    in your scratch folder) and check that the pointer moves to each target and the story reads
    from start to end.
 4. Check the budgets the website's README (`apps/mpa/screenshots/README.md`) names: each shot
-   under 110 KB at 1440, 70 KB at 960, 50 KB at 720, 90 KB at 780 and 40 KB at 390, and the new
-   shots together under 6 MB (`du -sb apps/mpa/static/shots`). Each loop file stays under
-   600 KB and each share card under 150 KB.
+   under 110 KB at 1440, 70 KB at 960 and 50 KB at 720. Each loop file stays under 600 KB and
+   each share card under 150 KB.
 5. Stop what you started: `deno task compose down` and `deno task proxy:stop`, unless the stack was
    already running before you began. Then run the orphan sweep.
 6. Open a PR with the before and after of the main pictures. A design reviewer checks it, as for

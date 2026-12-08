@@ -3,20 +3,22 @@
 Three kinds of pictures, all committed: the website serves the files, nothing builds them at deploy
 time.
 
-| Output                                                          | What it is                                         |
-| --------------------------------------------------------------- | -------------------------------------------------- |
-| `static/shots/<screen>-<desktop\|phone>-<light\|dark>-<w>.webp` | Screenshots of the panel, per device, theme, width |
-| `media/video/<loop>.webm`, `.mp4`, `-poster.webp`               | The three feature loops, dark, from `loops.ts`     |
-| `static/og/<key>.png`                                           | 1200×630 social card per page, from `og.html`      |
-| `screenshots/.out/`                                             | Full-size PNG masters and loop takes (gitignored)  |
+| Output                                                 | What it is                                         |
+| ------------------------------------------------------ | -------------------------------------------------- |
+| `static/shots/<screen>-desktop-<light\|dark>-<w>.webp` | Desktop screenshots of the panel, per theme, width |
+| `media/video/<loop>.webm`, `.mp4`, `-poster.webp`      | The three feature loops, dark, from `loops.ts`     |
+| `static/og/<key>.png`                                  | 1200×630 social card per page, from `og.html`      |
+| `screenshots/.out/`                                    | Full-size PNG masters and loop takes (gitignored)  |
 
 ## Product screenshots
 
-`capture.ts` photographs nine screens of the panel. Their names, sizes and alt texts come from one
-module, `shots.ts` (`SHOTS`, `shotSrc`, `shotSrcset`, `shotSize`), so no page writes a file name by
-hand. The home page shows the Now screen under "How it works", and in the hero while it has no
-video, drawn by `Shot` (`components/shot.tsx`). No page shows the other eight or uses the lightbox
-island (`islands/shot-lightbox.tsx`) yet; the inner pages will.
+`capture.ts` photographs the screens of the panel that a page shows: today only Now. Their names
+and sizes come from one module, `shots.ts` (`SHOT_SCREENS`, `shotSrc`, `shotSrcset`, `shotSize`),
+so no page writes a file name by hand. Each screenshot's alt text lives only in the site catalogs
+(`i18n/site/`), such as `Home.shotAlt`; a page that shows another screen adds its key there. The
+home page shows the Now screen under "How it works", and in the hero while it has no video, drawn
+by `Shot` (`components/shot.tsx`). A page that shows another screen adds it to `SHOT_SCREENS` and
+its plan to `capture.ts`.
 
 ### Run it
 
@@ -28,9 +30,8 @@ E2E_COMMAND='deno task --cwd apps/mpa screenshots' deno task e2e:local
 
 `e2e:local` starts throwaway Postgres and Valkey containers, the API, the worker and the SPA, runs
 the command with `E2E_APP_URL` set to the stack's address, and removes everything afterwards. Run
-alone, `deno task screenshots` talks to `E2E_APP_URL`, or `http://app.localhost` without it. Names
-after the task (`deno task screenshots now limits`) take only those screens. It needs `cwebp`
-(libwebp) on the `PATH`.
+alone, `deno task screenshots` talks to `E2E_APP_URL`, or `http://app.localhost` without it. It
+needs `cwebp` (libwebp) on the `PATH`.
 
 Look at every picture before you commit it. A screen that fails is listed at the end and the run
 exits 1; the others are still written.
@@ -52,29 +53,18 @@ preact-components, pursekin and ringmaster) and invented issues.
   priorities and the group's daily limit through the panel's own operations.
 - Spend adds up imported Claude Code sessions, which no development route writes, so the capturing
   browser answers `/api/engine/spend` with `showcaseSpend` from the same fixture, as
-  `e2e/spend.e2e.ts` does. In the first half of a month it shows the month before, so the chart
-  has a full month of days.
-- Photographs each screen on a 1440×900 desktop and a 390×844 phone, light and dark, at device
-  scale 2, with reduced motion, a hidden caret, no transitions and a fixed clock.
+  `e2e/spend.e2e.ts` does.
+- Photographs each screen on a 1440×900 desktop, light and dark, at device scale 2, with reduced
+  motion, a hidden caret, no transitions and a fixed clock.
 
-| Screen       | Page                  | What it shows                                              |
-| ------------ | --------------------- | ---------------------------------------------------------- |
-| `now`        | `/`                   | runs working, "Needs you", today's spend against the limit |
-| `run`        | `/runs/<id>` of #88   | the lead's report, the reviewer's verdicts, the merged PR  |
-| `projects`   | `/projects`           | each project's account, group, runs and queue              |
-| `runs`       | `/runs`               | every run, newest first                                    |
-| `spend`      | `/spend`              | cost per day and per merged pull request                   |
-| `limits`     | `/limits`             | the group's daily limit, each account, the weekly pace     |
-| `priorities` | `/priorities`         | the order the queue serves projects in, weights and focus  |
-| `digest`     | `/digests/<id>`       | a morning digest                                           |
-| `needs-you`  | `/`, the answer panel | a parked run's question with an answer typed, unsent       |
+| Screen | Page | What it shows                                              |
+| ------ | ---- | ---------------------------------------------------------- |
+| `now`  | `/`  | runs working, "Needs you", today's spend against the limit |
 
 ### Size budgets
 
-`cwebp` writes each desktop picture at 1440, 960 and 720 px wide and each phone picture at 780 and
-390, starting at quality 82 and stepping down by 4 until a file fits, never below 50: 110 KB at
-1440, 70 KB at 960, 50 KB at 720, 90 KB at 780 and 40 KB at 390. The phone's
-budgets fit the digest, the densest text on any screen. The pictures together stay under 6 MB.
+`cwebp` writes each picture at 1440, 960 and 720 px wide, starting at quality 82 and stepping down
+by 4 until a file fits, never below 50: 110 KB at 1440, 70 KB at 960 and 50 KB at 720.
 
 ## Feature loops
 
