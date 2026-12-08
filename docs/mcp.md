@@ -113,6 +113,8 @@ Every request needs `Authorization: Bearer <token>`; a session cookie is ignored
 | Too many requests without a live token from one address, or calls with one token | 429, as the [token API](token-api.md)'s limits      |
 | Unknown tool, or arguments a tool refuses                            | JSON-RPC error `-32602` with the reason             |
 | A body over 64 KiB                                                   | 413                                                 |
+| A batch: a JSON array of calls in one body | An array with one answer per call, but a lone answer for a batch of one; over 100 calls, 400 with JSON-RPC error `-32600` |
+| A tool that fails for any other reason | JSON-RPC error `-32603` with a generic message; the cause goes to the server log only |
 
 A revoked, expired or below-operator token is audited as the token API's refusals are. The server
 is stateless: no session id, and every answer is JSON, never a stream.

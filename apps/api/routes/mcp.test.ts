@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { stub } from "@std/testing/mock"
 import { Hono } from "hono"
 import { createKvStore } from "@spy4x/platform/rate-limit"
 import { ApiTokenAccess } from "@domain/api-tokens"
@@ -12,6 +13,7 @@ import { apiError } from "../_testing/api-error.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import type { APIContext } from "../_types.ts"
 import { createTokenRateLimits } from "../middlewares/token-rate-limits.ts"
+import { UNEXPECTED_ERROR_MESSAGE } from "../services/error-response.ts"
 import { createMcpRoute } from "./mcp.ts"
 
 /**
@@ -329,6 +331,51 @@ describe("MCP route", () => {
         message: expect.stringContaining("Unknown tool"),
       })
       expect(calls).toEqual([])
+    })
+
+    it("answers a tool's unexpected error with a generic message and logs the raw one", async () => {
+      const { app, reader } = buildApp()
+      const raw = `relation "engine_queue" does not exist`
+      reader.queue = () => Promise.reject(new Error(raw))
+      const logged = stub(console, "log")
+      try {
+        const answer = await call(app, "queue", {})
+        expect(answer.error).toEqual({
+          code: -32603,
+          message: `MCP error -32603: ${UNEXPECTED_ERROR_MESSAGE}`,
+        })
+        expect(JSON.stringify(answer)).not.toContain(raw)
+        expect(logged.calls.some((entry) => entry.args.some((arg) => String(arg).includes(raw))))
+          .toBe(true)
+      } finally {
+        logged.restore()
+      }
+    })
+
+    it("answers a batch of up to 100 calls one by one, one alone, and refuses 101 with -32600", async () => {
+      const { app, calls } = buildApp()
+      const batch = (size: number) =>
+        app.request(MCP, {
+          method: "POST",
+          headers: headers(`Bearer ${OPERATOR}`),
+          body: JSON.stringify(Array.from({ length: size }, (_, i) => ({
+            jsonrpc: "2.0",
+            id: i + 1,
+            method: "tools/call",
+            params: { name: "queue", arguments: {} },
+          }))),
+        })
+      const answers = await (await batch(100)).json() as RpcAnswer[]
+      expect(answers).toHaveLength(100)
+      expect(calls).toHaveLength(100)
+      // A batch of one gets its answer alone, not in an array, as docs/mcp.md says.
+      const lone = await (await batch(1)).json()
+      expect(Array.isArray(lone)).toBe(false)
+      expect((lone as RpcAnswer).result?.content).toHaveLength(1)
+      const refused = await batch(101)
+      expect(refused.status).toBe(400)
+      expect(((await refused.json()) as RpcAnswer).error?.code).toBe(-32600)
+      expect(calls).toHaveLength(101)
     })
 
     it("answers a body that is not JSON with a parse error", async () => {

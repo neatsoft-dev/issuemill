@@ -5,6 +5,7 @@ import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
+import { RUN_EVENTS_MAX } from "@server/engine-mirror/read.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
@@ -578,6 +579,24 @@ Deno.test("get_run answers one run with its timeline and parsed result", async (
       { at: "2026-11-11T17:03:00.000Z", kind: "end", detail: "failed" },
     ])
     expect(await tool(secret, "get_run", { id: uuidV7() })).toEqual({ run: null })
+  })
+})
+
+Deno.test("get_run answers at most its first 200 timeline events, oldest first", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    // R1 has one seeded note; these 200 more make 201 timeline events.
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      SELECT 100 + i, ${R1}, '2026-11-11T18:00:00Z'::timestamptz + i * interval '1 second',
+        'note', 'note ' || i
+      FROM generate_series(1, 200) AS i`
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { run: detail } = await tool(secret, "get_run", { id: R1 })
+    expect(RUN_EVENTS_MAX).toBe(200)
+    expect(detail.events).toHaveLength(RUN_EVENTS_MAX)
+    expect(detail.events[0].detail).toBe("another run")
+    expect(detail.events.at(-1).detail).toBe("note 199")
   })
 })
 

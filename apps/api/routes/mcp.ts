@@ -14,7 +14,8 @@ import { canOpenAdmin, type UserRole } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
 import { callTool, type EngineReader, ToolInputError, TOOLS } from "@server/engine-mirror/tools.ts"
 import { refuseWithoutToken, type TokenApiContext } from "./token-api.ts"
-import { errorResponse } from "../services/error-response.ts"
+import { errorResponse, UNEXPECTED_ERROR_MESSAGE } from "../services/error-response.ts"
+import { log } from "../services/log.ts"
 
 export interface McpRouteDependencies {
   /** The live token a request presents, or `null`; audits a revoked or expired one. */
@@ -102,7 +103,11 @@ export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenAp
     })
 }
 
-/** The low-level MCP server with the engine tools; a refused argument is `InvalidParams`. */
+/**
+ * The low-level MCP server with the engine tools; a refused argument is `InvalidParams`. Any other
+ * error is logged and answered as `InternalError` with a generic message, so its raw text (such
+ * as a Postgres message) never reaches the client.
+ */
 function mcpServer(reader: EngineReader): Server {
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: TOOLS }))
@@ -114,7 +119,8 @@ function mcpServer(reader: EngineReader): Server {
       if (error instanceof ToolInputError) {
         throw new McpError(ErrorCode.InvalidParams, error.message)
       }
-      throw error
+      log(`error: MCP tool ${request.params.name} failed`, error)
+      throw new McpError(ErrorCode.InternalError, UNEXPECTED_ERROR_MESSAGE)
     }
   })
   return server
