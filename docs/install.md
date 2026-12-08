@@ -119,8 +119,8 @@ mkdir -p ~/.config/claude-personal
 Do this yourself: the token is your subscription's sign-in. Keep the file readable by you alone.
 
 The default login is used for one thing: the dispatcher reads the weekly usage of `personal` with
-`claude -p /usage`, which has no token option. It is optional. Without a default login (`claude`,
-then `/login`), the Limits page shows no weekly usage and the dispatcher logs
+`claude -p /usage`, which a setup token cannot answer. It is optional. Without a default login
+(`claude`, then `/login`), the Limits page shows no weekly usage and the dispatcher logs
 `usage not refreshed` every few minutes; runs are not affected.
 
 ## 7. Give it a GitHub token
@@ -242,7 +242,8 @@ ruleset**; target the default branch, turn on **Require a pull request before me
 ## 13. Dry run, then go live
 
 A project starts in shadow mode: the engine only records what it would start. Stop the
-dispatcher, so setting the project live starts nothing yet, and ask what a pass would decide:
+dispatcher, so setting the project live starts nothing yet, and ask what a pass would decide. From
+`~/issuemill`, with `DB_HOST` and `DB_PORT` from step 10:
 
 ```sh
 systemctl --user stop issuemill-engine-dispatcher.service
