@@ -1373,6 +1373,31 @@ Deno.test(`a refused continuation is a skipped row, written nowhere else, and ta
   })
 })
 
+Deno.test(`a planning run refused for the same reason on two ticks is one skipped row`, async () => {
+  await withSchema(async (sql) => {
+    // A focus repository the starter refuses as no owner/name: its live plan is refused each tick.
+    const repo = `acme/..`
+    await project(sql, repo, 5)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('..', FALSE, ${NOW})`
+    await ownUsage(sql)
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${repo}, ${NOW})`
+    const fake = github()
+    fake.issues.set(repo, [issue(1), issue(2)])
+    const reason = `planning ${repo}: its repository ${repo} is no owner/name`
+    const refusals = async () =>
+      (await sql`SELECT project, reason FROM tick_decisions
+        WHERE kind = ${DecisionKind.Skipped} AND issue IS NULL AND reason LIKE 'planning %'`)
+        .map((row) => [row.project, row.reason])
+    await tick(deps(sql, fake))
+    expect(await refusals()).toEqual([[`..`, reason]])
+    await tick(deps(sql, fake))
+    expect(await sql`SELECT COUNT(DISTINCT tick_id)::INT AS n FROM tick_decisions`)
+      .toEqual([{ n: 2 }])
+    expect(await refusals()).toEqual([[`..`, reason]])
+  })
+})
+
 Deno.test(`continuations that fill the ceiling end the pass before GitHub is read`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)

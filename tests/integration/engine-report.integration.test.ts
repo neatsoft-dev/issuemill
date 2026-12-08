@@ -1065,6 +1065,24 @@ Deno.test(`a blocker a tick found closed on GitHub shows as closed, its old open
   })
 })
 
+Deno.test(`a blocker's newer related link, in either engine's table, never reopens it`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    const item = { issue: `acme/seed#20`, waitsOn: [`acme/seed#21`] }
+    await ownItem(sql, item.issue, 2, { waitsOn: item.waitsOn })
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+      VALUES (${item.issue}, 'acme/seed#21', 'blocked_by', false, ${at(`11T00:00`)})`
+    // Newer rows of another kind say open: only a blocked_by link tells the blocker's state.
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+      VALUES (${item.issue}, 'acme/seed#21', 'related', true, ${at(`12T01:00`)})`
+    await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+      VALUES (${item.issue}, 'acme/seed#21', 'related', true, ${at(`12T02:00`)})`
+    expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
+      [`acme/seed#21${CLOSED_MARK}`],
+    ])
+  })
+})
+
 Deno.test(`an issue the old engine finished stays merged when the new queue only dropped it`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)

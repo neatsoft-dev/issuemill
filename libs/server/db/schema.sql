@@ -2413,6 +2413,9 @@ CREATE TABLE tick_decisions (
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);
 CREATE INDEX tick_decisions_by_at ON tick_decisions (at DESC);
+-- The planning refusal lookup (`unrecordedRefusals`, store.ts) reads only these rows.
+CREATE INDEX tick_decisions_refusals ON tick_decisions (reason, project)
+    WHERE kind = 2 AND issue IS NULL;
 
 -- Per project: whether its tick only records what it would start. A project without a row is in
 -- shadow mode. Off starts nothing either until the handover (spy4x/ringmaster#60).

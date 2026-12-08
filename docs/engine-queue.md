@@ -1765,7 +1765,8 @@ candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype
 focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
 once per project and reason: a pass whose refusal a `skipped` row already holds writes none, so a
-plan that fails on every pass does not bury the tick log. After the commit, the
+plan that fails on every pass does not bury the tick log. That lookup reads the partial index
+`tick_decisions_refusals`, so it stays fast though `tick_decisions` is never pruned. After the commit, the
 starter checks the same again, then claims the start in
 `tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
 within 12 hours cannot replace. The tick reads that row as the last planning input when it is newer
