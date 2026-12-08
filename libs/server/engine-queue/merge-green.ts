@@ -15,10 +15,24 @@
 import type { FollowUpCause } from "@domain/engine"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { install } from "@server/engine-settings/install.ts"
-import { type CiPipelines, judgeRed, quote, RedKind } from "./ci-flake.ts"
+import {
+  type CiPipelines,
+  judgeRed,
+  type Pipeline,
+  pipelineRef,
+  quote,
+  RedKind,
+} from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
-import { checkState, type GitHub, type MainCommit, type MergeView, Redelivered } from "./github.ts"
+import {
+  checkState,
+  type GitHub,
+  type MainCommit,
+  type MergeView,
+  Redelivered,
+  type StatusState,
+} from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
@@ -109,6 +123,12 @@ export const mergeRefused = (error: string): boolean => REFUSED.test(error)
 
 /** How long the checks of one head may hold it before a lead run takes it: 2 hours. */
 export const MAX_PENDING_MS = 2 * 60 * 60 * 1000
+
+/**
+ * How long checks may hold a head before a Woodpecker status still pending on it is checked
+ * against its pipeline ({@link repostStale}): 10 minutes, past any delay of Woodpecker's own post.
+ */
+export const STALE_STATUS_AFTER_MS = 10 * 60 * 1000
 
 /**
  * What a lead run on a red head is told first: where the failed checks' logs are. The addresses
@@ -720,15 +740,83 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
 /**
  * What to do about `pr`, whose head's checks hold it for `why`: `line` until they have held it
  * for over {@link MAX_PENDING_MS}, counted from the first sweep that saw them hold it, then
- * {@link settleStuck}. A shadow PR keeps no clock and only answers `line`.
+ * {@link settleStuck}. From {@link STALE_STATUS_AFTER_MS} on, a stale Woodpecker status in `rollup`
+ * is reposted first ({@link repostStale}); a sweep that reposted one answers `line` with what it
+ * posted, and starts no lead run. A shadow PR keeps no clock and only answers `line`.
  */
-async function holdChecks(pr: MergeCandidate, why: string, line: string, deps: MergeDeps) {
+async function holdChecks(
+  pr: MergeCandidate,
+  why: string,
+  line: string,
+  deps: MergeDeps,
+  rollup: Rollup = [],
+) {
   if (!pr.live) return line
   const { since } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
-  if (deps.now().getTime() - since.getTime() <= MAX_PENDING_MS) return line
+  const waited = deps.now().getTime() - since.getTime()
+  const stale = waited >= STALE_STATUS_AFTER_MS
+    ? await repostStale(pr, rollup, deps)
+    : { reposted: false, notes: [] }
+  // A repost settles the head on the next sweep, green or red, so it needs no lead run now.
+  if (stale.reposted || waited <= MAX_PENDING_MS) return [line, ...stale.notes].join(`; `)
   const hours = MAX_PENDING_MS / 3_600_000
   const held = `its checks held it for over ${hours} hours at ${pr.head.slice(0, 7)}: ${why}`
-  return await settleStuck(pr, held, deps)
+  return [await settleStuck(pr, held, deps), ...stale.notes].join(`; `)
+}
+
+/** The start of a Woodpecker status's context, `ci/woodpecker/<event>/<workflow>`. */
+const WOODPECKER_CONTEXT = `ci/woodpecker/`
+
+/**
+ * The commit status Woodpecker posts for a finished workflow's state. Any other state, such as
+ * `pending`, `running`, `blocked` or `skipped`, is not finished.
+ */
+const FINISHED = new Map<string, StatusState>([
+  [`success`, `success`],
+  [`failure`, `failure`],
+  [`declined`, `failure`],
+  [`killed`, `error`],
+  [`error`, `error`],
+  [`canceled`, `error`],
+])
+
+/** The description of a status {@link repostStale} posts. */
+const REPOSTED = `Reposted by merge on green from the finished pipeline`
+
+/**
+ * Reposts each Woodpecker status in `rollup` still `PENDING` on `pr`'s head whose workflow
+ * finished: Woodpecker sometimes ends a pipeline and never updates its status on GitHub. Each
+ * distinct pipeline its link names is read once; the workflow named by the context's last segment
+ * decides the state ({@link FINISHED}). A pipeline that cannot be read, or has no such workflow,
+ * posts nothing. Answers whether a post went through, and one note per post or failed post.
+ */
+async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) {
+  const reads = new Map<string, Promise<Pipeline | null>>()
+  const notes: string[] = []
+  let reposted = false
+  for (const check of rollup) {
+    const context = check.context ?? ``
+    if (!context.startsWith(WOODPECKER_CONTEXT) || checkState(check) !== `PENDING`) continue
+    const targetUrl = check.targetUrl ?? ``
+    const ref = pipelineRef(targetUrl)
+    if (!ref) continue
+    const at = `${ref.id}/${ref.number}`
+    if (!reads.has(at)) reads.set(at, deps.ci.pipeline(ref).catch(() => null))
+    const name = context.slice(context.lastIndexOf(`/`) + 1)
+    const workflow = (await reads.get(at))?.workflows?.find((flow) => flow.name === name)
+    const state = workflow ? FINISHED.get(workflow.state) : undefined
+    if (!state) continue
+    const status = { state, context, targetUrl, description: REPOSTED }
+    const error = await deps.github.postStatus(repoOf(pr.pr), pr.head, status)
+      .then(() => null, messageOf)
+    reposted ||= error === null
+    notes.push(
+      error === null
+        ? `reposted ${context} as ${state} from pipeline ${at}`
+        : `could not repost ${context}: ${error}`,
+    )
+  }
+  return { reposted, notes }
 }
 
 /**
@@ -760,7 +848,8 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
     const lost = decided.why === NO_CHECKS ? await redeliverLost(pr, view, deps) : null
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
-    return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps)}`]
+    const rollup = view.statusCheckRollup ?? []
+    return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps, rollup)}`]
   }
   // A restart or a merge of main is new work, which the failure pause holds; a merge is not.
   const starts = decided.act === MergeAct.Red || decided.act === MergeAct.MergeMain

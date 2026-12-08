@@ -816,6 +816,49 @@ Deno.test(`dropping [WIP] sets the title on the named repository`, async () => {
   ])
 })
 
+const SHA = `a`.repeat(40)
+const POSTED = {
+  state: `success` as const,
+  context: `ci/woodpecker/pr/ci`,
+  targetUrl: `https://ci.example.com/repos/19/pipeline/3153/2`,
+  description: `Reposted`,
+}
+
+Deno.test(`a status post sends the state, context, link and description to the commit`, async () => {
+  const { fake, github } = setup()
+  await github.postStatus(`acme/shop`, SHA, POSTED)
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `api`,
+    `repos/acme/shop/statuses/${SHA}`,
+    `--method`,
+    `POST`,
+    `-f`,
+    `state=success`,
+    `-f`,
+    `context=ci/woodpecker/pr/ci`,
+    `-f`,
+    `target_url=https://ci.example.com/repos/19/pipeline/3153/2`,
+    `-f`,
+    `description=Reposted`,
+  ]])
+})
+
+Deno.test(`a status post GitHub refuses throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`status acme/shop`)
+  await expect(github.postStatus(`acme/shop`, SHA, POSTED)).rejects.toThrow(
+    `gh api repos/acme/shop/statuses/${SHA} failed: HTTP 422`,
+  )
+})
+
+Deno.test(`a status post to a malformed repository or commit never reaches gh`, async () => {
+  const { fake, github } = setup()
+  await expect(github.postStatus(`acme/..`, SHA, POSTED)).rejects.toThrow(`no owner/repo#n`)
+  await expect(github.postStatus(`acme/shop`, `../x`, POSTED)).rejects.toThrow(`no commit`)
+  expect(fake.calls).toEqual([])
+})
+
 Deno.test(`the merge squashes, deletes the branch and pins the head commit`, async () => {
   const { fake, github } = setup()
   await github.mergePull(REF, `a`.repeat(40))

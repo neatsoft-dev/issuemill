@@ -706,8 +706,8 @@ what would happen (`would merge`, `would restart`, `would start a lead run`, `wo
 Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
 its first green PRs wait for the person to look. While it is off, a green, gate-passed PR that
 would merge stays open, with the line `<repo>#<n> held: merging on green is off for this project`.
-Everything before the merge still happens: `[WIP]` is dropped, a red pipeline is restarted, a
-lead run is started for a red or stuck PR, and main is merged into a conflicting one. A release's
+Everything before the merge still happens: `[WIP]` is dropped, a stale Woodpecker status is
+reposted, a red pipeline is restarted, a lead run is started for a red or stuck PR, and main is merged into a conflicting one. A release's
 bump PR is held too, until a person merges it ([The release's merge and tag](#the-releases-merge-and-tag)). The
 switch is set with `engine:settings set merge-on-green on --project <name>` or the `merging` key
 of `engine.project.checks` ([Set a project's checks](engine-projects.md#set-a-projects-checks)).
@@ -732,7 +732,7 @@ repository's default branch, and the first row that applies decides:
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed; a `*/wip` check counts only when no other check exists | A red pipeline, below            |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
-| No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held |
+| No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
@@ -843,10 +843,25 @@ delivery, or could not read the hooks or their deliveries, gives the row back, s
 looks again. The PR stays held either way, and its line says what happened. A shadow PR only says
 it would redeliver.
 
+#### A stale pending Woodpecker status
+
+Woodpecker sometimes finishes a pipeline but leaves its status on GitHub at pending. Once checks
+have held a live head for 10 minutes (`STALE_STATUS_AFTER_MS`, the pending clock below), each
+`ci/woodpecker/…` status still pending whose link names a pipeline on the installation's
+Woodpecker is checked against that pipeline, read once per sweep. When the workflow named by the
+context's last segment finished, merge on green posts the status again (`postStatus`) with the same
+context and link and the state Woodpecker would have posted: `success` for `success`, `failure` for
+`failure` or `declined`, `error` for `killed`, `error` or `canceled`. Any other workflow state, a
+pipeline that cannot be read or a missing workflow posts nothing. The PR stays held that sweep, its
+line names each repost, and it starts no stuck lead run; the next sweep merges it or takes it down
+the red path below. A post GitHub refuses is named on the line and changes nothing else. A shadow PR
+posts nothing.
+
 #### A stuck PR
 
 A live gate-passed head that its checks hold for over 2 hours, counted from the first sweep that saw
-them hold it (act 7, given back by a restart), or whose merge GitHub refused 12 times (act 8 counts
+them hold it (act 7, given back by a restart), unless a sweep reposted a stale Woodpecker status
+(above), or whose merge GitHub refused 12 times (act 8 counts
 them), gets one lead run on its item with the reason in its brief, as a red head's lead run starts:
 with the same room, once per head (act 9), and a lead run that did not start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test

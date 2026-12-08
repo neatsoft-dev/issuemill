@@ -45,6 +45,8 @@ export interface FakeCi extends CiPipelines {
   logs: Map<string, string[]>
   /** Pipelines, `id/number`, whose restart Woodpecker refuses. */
   refused: Set<string>
+  /** Every pipeline read, `id/number`. */
+  reads: string[]
   /** Every log read, `id/number/step`. */
   logReads: string[]
   /** Every restart asked for, `id/number`. */
@@ -59,9 +61,13 @@ export function fakeCi(): FakeCi {
     pipelines: new Map(),
     logs: new Map(),
     refused: new Set(),
+    reads: [],
     logReads: [],
     restarts: [],
-    pipeline: (ref) => Promise.resolve(fake.pipelines.get(key(ref)) ?? null),
+    pipeline: (ref) => {
+      fake.reads.push(key(ref))
+      return Promise.resolve(fake.pipelines.get(key(ref)) ?? null)
+    },
     stepLog: (ref, step) => {
       fake.logReads.push(`${key(ref)}/${step}`)
       return Promise.resolve(fake.logs.get(`${key(ref)}/${step}`) ?? null)

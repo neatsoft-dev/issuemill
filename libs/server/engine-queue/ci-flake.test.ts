@@ -152,6 +152,8 @@ Deno.test(`Woodpecker's log answer decodes to its lines, and any other answer to
 
 Deno.test(`only a pipeline on the installation's Woodpecker server has a reference`, () => {
   expect(pipelineRef(URL)).toEqual(REF)
+  // A Woodpecker status links one workflow of the pipeline: its pid follows the number.
+  expect(pipelineRef(`${URL}/2`)).toEqual(REF)
   expect(pipelineRef(`https://ci.example.org/repos/3/pipeline/41`)).toBeNull()
   expect(pipelineRef(``)).toBeNull()
 })

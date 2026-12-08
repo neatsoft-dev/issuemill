@@ -10,6 +10,7 @@ import {
   BUMP_PR_FIELDS,
   CLOSING_PR_FIELDS,
   CLOSURE_JQ,
+  type CommitStatus,
   DELIVERY_PULL_JQ,
   type Exec,
   GATE_PR_FIELDS,
@@ -213,6 +214,12 @@ export interface FakeGh {
   hooks: Map<string, FakeHook[]>
   /** The delivery ids a redelivery was sent for, in order. */
   redelivered: string[]
+  /**
+   * The commit statuses posted, in order. A post also sets that context's state and link in the
+   * rollup of every merge view whose head is that commit, as GitHub does. `status <repo>` in
+   * `refused` makes every post there fail.
+   */
+  statuses: (CommitStatus & { repo: string; sha: string })[]
   /** The view of `issue` in `repo`, open, with an empty body and no comments. */
   view(issue: Issue, repo?: string): View
 }
@@ -264,6 +271,7 @@ export function fakeGh(): FakeGh {
     noPullUrl: new Set(),
     hooks: new Map(),
     redelivered: [],
+    statuses: [],
     view: (issue, repo = `spy4x/seed`) => ({
       ...issue,
       state: `OPEN`,
@@ -353,6 +361,29 @@ function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandRes
   return missing
     ? { success: false, code: 1, stdout, stderr: `gh: Could not resolve` }
     : done(stdout)
+}
+
+/** The answer to a commit status post `postStatus` sends, or `null` for any other call. */
+function statusAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
+  const path = /^repos\/([^/]+\/[^/]+)\/statuses\/([0-9a-f]{40})$/.exec(args[1] ?? ``)
+  if (args[0] !== `api` || !path || args[2] !== `--method` || args[3] !== `POST`) return null
+  const [, repo, sha] = path
+  if (fake.refused.has(`status ${repo}`)) return failed(`HTTP 422: Validation Failed`)
+  const field = (name: string) =>
+    args.find((arg, i) => args[i - 1] === `-f` && arg.startsWith(`${name}=`))
+      ?.slice(name.length + 1) ?? ``
+  const state = field(`state`) as CommitStatus[`state`]
+  const [context, targetUrl] = [field(`context`), field(`target_url`)]
+  fake.statuses.push({ repo, sha, state, context, targetUrl, description: field(`description`) })
+  for (const [ref, view] of fake.mergeViews) {
+    const read = view as { headRefOid?: string; statusCheckRollup?: { context?: string }[] }
+    if (!ref.startsWith(`${repo}#`) || read.headRefOid !== sha) continue
+    const rollup = (read.statusCheckRollup ?? []).map((check) =>
+      check.context === context ? { ...check, state: state.toUpperCase(), targetUrl } : check
+    )
+    fake.mergeViews.set(ref, { ...read, statusCheckRollup: rollup })
+  }
+  return done(JSON.stringify({ state, context }))
 }
 
 function answer(fake: FakeGh, args: string[]): RunCommandResult {
@@ -578,6 +609,8 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   }
   const hookCall = hookAnswer(fake, args)
   if (hookCall) return hookCall
+  const statusCall = statusAnswer(fake, args)
+  if (statusCall) return statusCall
   if (args[0] === `api` && args[1] === `--method` && args[2] === `POST`) {
     const link = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(args[3])
     const id = Number(args[5]?.slice(`issue_id=`.length))

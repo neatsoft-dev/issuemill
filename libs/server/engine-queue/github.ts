@@ -3,9 +3,10 @@
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
  * shape throws, naming the command. These methods write to GitHub, the same list as
  * `GITHUB_WRITES` (`read-only.ts`):
- * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed} and
- *   {@link GitHub.redeliverPull}: only merge on green (`merge-green.ts`), the last two for a red
- *   GitHub Actions run and for a gate-passed head with no checks;
+ * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed},
+ *   {@link GitHub.redeliverPull} and {@link GitHub.postStatus}: only merge on green
+ *   (`merge-green.ts`), the last three for a red GitHub Actions run, a gate-passed head with no
+ *   checks and a Woodpecker status left pending after its workflow finished;
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
  *   (`release-tag.ts`);
  * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
@@ -736,6 +737,23 @@ export interface GitHub {
    * error text, when a read fails.
    */
   redeliverPull(ref: string, head: string): Promise<Redelivery>
+  /**
+   * Sets the commit status `status.context` on the commit `sha` of `repo`. GitHub keeps the newest
+   * status of each context, so the same post twice changes nothing. Throws on a malformed `repo`
+   * or `sha` before any `gh` call, and when `gh` fails.
+   */
+  postStatus(repo: string, sha: string, status: CommitStatus): Promise<void>
+}
+
+/** A commit status state {@link GitHub.postStatus} sets, as GitHub's REST API names it. */
+export type StatusState = `success` | `failure` | `error`
+
+/** One commit status {@link GitHub.postStatus} sets. */
+export interface CommitStatus {
+  state: StatusState
+  context: string
+  targetUrl: string
+  description: string
 }
 
 /** A file path {@link GitHub.mainFile} reads: names of word characters, dots and dashes. */
@@ -1394,6 +1412,24 @@ export function ghCli(exec: Exec): GitHub {
         }
       }
       return nothing
+    },
+    async postStatus(repo, sha, { state, context, targetUrl, description }) {
+      const [checked] = parts(`${repo}#1`)
+      if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha.slice(0, 40)} is no commit sha`)
+      await write([
+        `api`,
+        `repos/${checked}/statuses/${sha}`,
+        `--method`,
+        `POST`,
+        `-f`,
+        `state=${state}`,
+        `-f`,
+        `context=${context}`,
+        `-f`,
+        `target_url=${targetUrl}`,
+        `-f`,
+        `description=${description}`,
+      ])
     },
   }
 }

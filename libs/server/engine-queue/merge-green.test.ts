@@ -20,6 +20,7 @@ import {
   NO_RULE,
   RedAct,
   redChecks,
+  STALE_STATUS_AFTER_MS,
   UNKNOWN_WAIT_MS,
   verdict,
 } from "./merge-green.ts"
@@ -1248,6 +1249,200 @@ Deno.test(`a shadow PR keeps no pending clock`, async () => {
   )
   expect(leads.started).toEqual([])
   expect(heads.tallies.size).toBe(0)
+})
+
+// A stale pending Woodpecker status (docs/engine-queue.md, "A stale pending Woodpecker status").
+
+/** Pipeline 3153 of Woodpecker repository 19; a status links one workflow, by its pid. */
+const STALE = pipelineUrl(3153, 19)
+const woodpecker = (workflow: string, pid: number, state = `PENDING`) => ({
+  context: `ci/woodpecker/pr/${workflow}`,
+  state,
+  targetUrl: `${STALE}/${pid}`,
+})
+const PENDING_CI = woodpecker(`ci`, 2)
+const PLAIN_HOLD = `merge-green: ${PR} held: 1 check(s) are not green`
+const REPOSTED = `Reposted by merge on green from the finished pipeline`
+
+/** {@link PR} with `rollup` on its head, and pipeline 3153 with `workflows` unless `null`. */
+const staleOn = (rollup: unknown[], workflows: [string, string][] | null) =>
+(
+  gh: FakeGh,
+  { ci }: Fakes,
+) => {
+  gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+  if (!workflows) return
+  ci.pipelines.set(`19/3153`, {
+    status: `running`,
+    workflows: workflows.map(([name, state]) => ({ name, state, children: [] })),
+  })
+}
+
+/** The fakes of a sweep whose pending clock on {@link PR} started `minutes` before now. */
+const pendingFor = (minutes: number) =>
+  sweepWith(fakeRedHeads(() => new Date(ROOM_NOW.getTime() - minutes * 60_000)))
+
+/** One sweep over {@link PR}, its checks pending for `minutes`. */
+const staleSweep = (
+  minutes: number,
+  setup: (gh: FakeGh, fakes: Fakes) => void,
+  pr = candidate(),
+) => run([pr], setup, undefined, pendingFor(minutes))
+
+const postOf = (state: string, context = `ci/woodpecker/pr/ci`, pid = 2) => ({
+  repo: REPO,
+  sha: HEAD,
+  state,
+  context,
+  targetUrl: `${STALE}/${pid}`,
+  description: REPOSTED,
+})
+
+Deno.test(`a Woodpecker status pending for under 10 minutes is only held, with no pipeline read`, async () => {
+  const minutes = STALE_STATUS_AFTER_MS / 60_000 - 1
+  const { ci, fake, leads, log } = await staleSweep(
+    minutes,
+    staleOn([PENDING_CI], [[`ci`, `success`]]),
+  )
+  expect(ci.reads).toEqual([])
+  expect(fake.statuses).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([PLAIN_HOLD])
+})
+
+Deno.test(`a Woodpecker status pending 10 minutes after its workflow passed is reposted green, with no lead run`, async () => {
+  const minutes = STALE_STATUS_AFTER_MS / 60_000
+  const { ci, fake, leads, log } = await staleSweep(
+    minutes,
+    staleOn([PENDING_CI], [[`ci`, `success`]]),
+  )
+  expect(ci.reads).toEqual([`19/3153`])
+  expect(fake.statuses).toEqual([postOf(`success`)])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `${PLAIN_HOLD}; reposted ci/woodpecker/pr/ci as success from pipeline 19/3153`,
+  ])
+})
+
+for (
+  const [workflow, posted] of [
+    [`failure`, `failure`],
+    [`declined`, `failure`],
+    [`killed`, `error`],
+    [`error`, `error`],
+    [`canceled`, `error`],
+  ]
+) {
+  Deno.test(`a stale Woodpecker status whose workflow ended ${workflow} is reposted as ${posted}`, async () => {
+    const { fake } = await staleSweep(30, staleOn([PENDING_CI], [[`ci`, workflow]]))
+    expect(fake.statuses).toEqual([postOf(posted)])
+  })
+}
+
+for (const workflow of [`running`, `pending`, `blocked`, `skipped`, `something new`]) {
+  Deno.test(`a stale Woodpecker status whose workflow is ${workflow} is not reposted`, async () => {
+    const { ci, fake, log } = await staleSweep(30, staleOn([PENDING_CI], [[`ci`, workflow]]))
+    expect(ci.reads).toEqual([`19/3153`])
+    expect(fake.statuses).toEqual([])
+    expect(log).toEqual([PLAIN_HOLD])
+  })
+}
+
+Deno.test(`a stale Woodpecker status whose pipeline cannot be read is not reposted`, async () => {
+  const { ci, fake, log } = await staleSweep(30, staleOn([PENDING_CI], null))
+  expect(ci.reads).toEqual([`19/3153`])
+  expect(fake.statuses).toEqual([])
+  expect(log).toEqual([PLAIN_HOLD])
+})
+
+Deno.test(`a stale Woodpecker status with no workflow of its name is not reposted`, async () => {
+  const { fake, log } = await staleSweep(30, staleOn([PENDING_CI], [[`ci-browser`, `success`]]))
+  expect(fake.statuses).toEqual([])
+  expect(log).toEqual([PLAIN_HOLD])
+})
+
+Deno.test(`a pending check that is no Woodpecker status on its pipeline is never reposted`, async () => {
+  const rollup = [
+    { name: `build`, status: `IN_PROGRESS`, detailsUrl: `${STALE}/2` },
+    { context: `ci/circleci: build`, state: `PENDING`, targetUrl: `${STALE}/2` },
+    { ...PENDING_CI, targetUrl: `https://ci.example.org/repos/19/pipeline/3153/2` },
+  ]
+  const { ci, fake, log } = await staleSweep(30, staleOn(rollup, [[`ci`, `success`]]))
+  expect(ci.reads).toEqual([])
+  expect(fake.statuses).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: 3 check(s) are not green`])
+})
+
+Deno.test(`a Woodpecker status pending over 2 hours on a running workflow still starts the stuck lead run`, async () => {
+  const { fake, leads } = await staleSweep(121, staleOn([PENDING_CI], [[`ci`, `running`]]))
+  expect(fake.statuses).toEqual([])
+  expect(leads.causes).toEqual([`merge-stopped`])
+})
+
+Deno.test(`a Woodpecker status pending over 2 hours on a passed workflow is reposted instead of a lead run`, async () => {
+  const { fake, leads, log } = await staleSweep(121, staleOn([PENDING_CI], [[`ci`, `success`]]))
+  expect(fake.statuses).toEqual([postOf(`success`)])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `${PLAIN_HOLD}; reposted ci/woodpecker/pr/ci as success from pipeline 19/3153`,
+  ])
+})
+
+Deno.test(`a status post GitHub refuses is named on the line and the PR stays held`, async () => {
+  const { fake, leads, log } = await staleSweep(30, (gh, fakes) => {
+    staleOn([PENDING_CI], [[`ci`, `success`]])(gh, fakes)
+    gh.refused.add(`status ${REPO}`)
+  })
+  expect(fake.statuses).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `${PLAIN_HOLD}; could not repost ci/woodpecker/pr/ci: gh api repos/${REPO}/statuses/${HEAD} ` +
+    `failed: HTTP 422: Validation Failed`,
+  ])
+})
+
+Deno.test(`a shadow PR's stale Woodpecker status is neither read nor reposted`, async () => {
+  const shadow = candidate({ live: false })
+  const { ci, fake, log } = await staleSweep(
+    121,
+    staleOn([PENDING_CI], [[`ci`, `success`]]),
+    shadow,
+  )
+  expect(ci.reads).toEqual([])
+  expect(fake.statuses).toEqual([])
+  expect(log).toEqual([PLAIN_HOLD])
+})
+
+Deno.test(`two stale statuses of one pipeline read it once and are both reposted`, async () => {
+  const rollup = [PENDING_CI, woodpecker(`ci-browser`, 1)]
+  const workflows: [string, string][] = [[`ci-browser`, `success`], [`ci`, `success`]]
+  const { ci, fake, log } = await staleSweep(30, staleOn(rollup, workflows))
+  expect(ci.reads).toEqual([`19/3153`])
+  expect(fake.statuses).toEqual([
+    postOf(`success`),
+    postOf(`success`, `ci/woodpecker/pr/ci-browser`, 1),
+  ])
+  expect(log).toEqual([
+    `merge-green: ${PR} held: 2 check(s) are not green; reposted ci/woodpecker/pr/ci as success ` +
+    `from pipeline 19/3153; reposted ci/woodpecker/pr/ci-browser as success from pipeline 19/3153`,
+  ])
+})
+
+Deno.test(`a stale status reposted green lets the next sweep merge the PR`, async () => {
+  const fakes = pendingFor(30)
+  const rollup = [PENDING_CI, woodpecker(`ci-browser`, 1, `SUCCESS`)]
+  await run([listed()], staleOn(rollup, [[`ci`, `success`]]), undefined, fakes)
+  const next = await run([listed()], () => {}, undefined, fakes)
+  expect(next.log).toEqual([`merge-green: ${PR} merged at aaaaaaa`])
+  expect(next.leads.started).toEqual([])
+})
+
+Deno.test(`a stale status reposted as failure sends the next sweep down the red path`, async () => {
+  const fakes = pendingFor(30)
+  await run([listed()], staleOn([PENDING_CI], [[`ci`, `failure`]]), undefined, fakes)
+  expect(fakes.gh.statuses).toEqual([postOf(`failure`)])
+  const next = await run([listed()], () => {}, undefined, fakes)
+  expect(next.leads.causes).toEqual([`red-ci`])
 })
 
 // A red pipeline (docs/engine-queue.md, "A red pipeline").
