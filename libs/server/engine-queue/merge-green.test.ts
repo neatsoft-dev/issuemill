@@ -4,7 +4,13 @@ import { expect } from "@std/expect"
 import { groupLimitStop } from "@domain/engine"
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
-import { DELIVERY_PULL_JQ, ghCli, type MainCommit, woodpeckerHooksJq } from "./github.ts"
+import {
+  DELIVERY_PULL_JQ,
+  ghCli,
+  type MainCommit,
+  MERGE_PR_FIELDS,
+  woodpeckerHooksJq,
+} from "./github.ts"
 import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
@@ -596,6 +602,118 @@ Deno.test(`a PR GitHub still calls UNKNOWN on the second read is held`, async ()
   expect(waits).toBe(1)
   expect(writes).toEqual([])
   expect(log).toEqual([`merge-green: acme/rostok#5 held: GitHub says it is UNKNOWN`])
+})
+
+/** How many times the sweep read `ref`'s merge view. */
+function mergeReads(fake: FakeGh, ref: string): number {
+  const n = ref.split(`#`)[1]
+  return fake.calls.filter((argv) =>
+    argv[2] === `view` && argv[3] === n && argv.includes(MERGE_PR_FIELDS)
+  ).length
+}
+
+for (const mergeable of [`MERGEABLE`, `CONFLICTING`, `SOMETHING_NEW`]) {
+  Deno.test(`a PR GitHub calls ${mergeable} is read once, with no wait`, async () => {
+    const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+    let waits = 0
+    const { fake } = await run(
+      [candidate()],
+      (fake) => {
+        fake.mergeViews.set(PR, view({ mergeable }))
+      },
+      undefined,
+      { ...fakes, wait: () => Promise.resolve(void waits++) },
+    )
+    expect(waits).toBe(0)
+    expect(mergeReads(fake, PR)).toBe(1)
+  })
+}
+
+Deno.test(`several PRs GitHub first calls UNKNOWN share one wait, after the others`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const [six, seven] = [`acme/rostok#6`, `acme/rostok#7`]
+  const waits: number[] = []
+  const wait = (ms: number) => {
+    waits.push(ms)
+    fakes.gh.mergeViews.set(PR, view())
+    fakes.gh.mergeViews.set(seven, view())
+    return Promise.resolve()
+  }
+  const { log, writes, fake } = await run(
+    [candidate(), candidate({ pr: six }), candidate({ pr: seven })],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+      fake.mergeViews.set(six, view())
+      fake.mergeViews.set(seven, view({ mergeable: `UNKNOWN` }))
+    },
+    undefined,
+    { ...fakes, wait },
+  )
+  expect(waits).toEqual([UNKNOWN_WAIT_MS])
+  expect(writes).toEqual([mergeOf(`6`), mergeOf(`5`), mergeOf(`7`)])
+  expect(log).toEqual([
+    `merge-green: acme/rostok#6 merged at aaaaaaa`,
+    `merge-green: acme/rostok#5 merged at aaaaaaa`,
+    `merge-green: acme/rostok#7 merged at aaaaaaa`,
+  ])
+  expect([PR, six, seven].map((ref) => mergeReads(fake, ref))).toEqual([2, 1, 2])
+})
+
+Deno.test(`a stop before the UNKNOWN re-read counts the deferred PRs as left`, async () => {
+  const stop = new AbortController()
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    signal: stop.signal,
+  }
+  const next = `acme/rostok#6`
+  let waits = 0
+  const { log, writes } = await run(
+    [candidate(), candidate({ pr: next })],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+      fake.mergeViews.set(next, view())
+      const inner = fake.exec.bind(fake)
+      fake.exec = async (argv, options) => {
+        const out = await inner(argv, options)
+        if (argv[2] === `merge`) stop.abort()
+        return out
+      }
+    },
+    undefined,
+    { ...fakes, wait: () => Promise.resolve(void waits++) },
+  )
+  expect(waits).toBe(0)
+  expect(writes).toEqual([mergeOf(`6`)])
+  expect(log).toEqual([
+    `merge-green: acme/rostok#6 merged at aaaaaaa`,
+    `merge-green: stopping, 1 PR(s) left for the next pass`,
+  ])
+})
+
+Deno.test(`a stop during the UNKNOWN wait settles no deferred PR`, async () => {
+  const stop = new AbortController()
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    signal: stop.signal,
+  }
+  const next = `acme/rostok#6`
+  const { log, writes } = await run(
+    [candidate(), candidate({ pr: next })],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+      fake.mergeViews.set(next, view({ mergeable: `UNKNOWN` }))
+    },
+    undefined,
+    { ...fakes, wait: () => Promise.resolve(stop.abort()) },
+  )
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: stopping, 2 PR(s) left for the next pass`])
 })
 
 for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {

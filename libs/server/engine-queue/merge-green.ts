@@ -830,14 +830,16 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
  * to {@link settleStuck}; any other failed merge only holds it. During the engine's failure pause
  * ({@link MergeCandidate.failurePause}) a red or conflicting PR is only held, and a stuck one finds
  * no room for a lead run. A shadow PR only says what it would do. A failure throws, for
- * {@link mergeGreen} to log.
+ * {@link mergeGreen} to log. A first read GitHub calls `UNKNOWN` answers `null` instead, for
+ * {@link mergeGreen} to read it again after its one wait; a `retry` read is never deferred.
  */
-async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
-  let view = await deps.github.mergeView(pr.pr)
-  if (view.mergeable === `UNKNOWN`) {
-    await deps.wait(UNKNOWN_WAIT_MS)
-    view = await deps.github.mergeView(pr.pr)
-  }
+async function settlePull(
+  pr: MergeCandidate,
+  deps: MergeDeps,
+  retry: boolean,
+): Promise<string[] | null> {
+  const view = await deps.github.mergeView(pr.pr)
+  if (view.mergeable === `UNKNOWN` && !retry) return null
   const main: MainRead = await deps.github.mainCommits(repoOf(pr.pr)).then(
     (commits) => ({ commits }),
     (error) => ({ error: messageOf(error) }),
@@ -939,7 +941,8 @@ async function issuesHold(
  * PRs, which write nothing, still go. Each PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs how many it left; the PR it is on finishes, since a merge cut half-way would skip its
- * close-out. Never throws.
+ * close-out. A PR GitHub first calls `UNKNOWN` is read again after the others, all such PRs
+ * behind one {@link UNKNOWN_WAIT_MS} wait, so each adds no wait of its own. Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
@@ -950,13 +953,30 @@ export async function mergeGreen(
   const refused = live.length > 0 ? await guard(deps) : null
   if (refused) deps.log(oneLine(`${SOURCE}: refused ${live.length} PR(s): ${refused}`))
   const settled = refused ? candidates.filter((pr) => !pr.live) : candidates
+  const unknown: MergeCandidate[] = []
   for (const [index, pr] of settled.entries()) {
-    if (deps.signal?.aborted) {
-      deps.log(`${SOURCE}: stopping, ${settled.length - index} PR(s) left for the next pass`)
-      return
-    }
-    const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
-    const lines = await settlePull(pr, deps).catch(failed)
-    for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
+    if (stopped(settled.length - index + unknown.length, deps)) return
+    if (!await settleOrLog(pr, deps, false)) unknown.push(pr)
   }
+  if (unknown.length === 0 || stopped(unknown.length, deps)) return
+  await deps.wait(UNKNOWN_WAIT_MS)
+  for (const [index, pr] of unknown.entries()) {
+    if (stopped(unknown.length - index, deps)) return
+    await settleOrLog(pr, deps, true)
+  }
+}
+
+/** Whether `deps.signal` aborted; if so it logs the `left` PRs the next pass takes. */
+function stopped(left: number, deps: MergeDeps): boolean {
+  if (!deps.signal?.aborted) return false
+  deps.log(`${SOURCE}: stopping, ${left} PR(s) left for the next pass`)
+  return true
+}
+
+/** {@link settlePull} with its lines, or its failure, logged; `null` when it deferred `pr`. */
+async function settleOrLog(pr: MergeCandidate, deps: MergeDeps, retry: boolean) {
+  const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
+  const lines = await settlePull(pr, deps, retry).catch(failed)
+  for (const line of lines ?? []) deps.log(oneLine(`${SOURCE}: ${line}`))
+  return lines
 }

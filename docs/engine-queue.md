@@ -732,7 +732,7 @@ repository's default branch, and the first row that applies decides:
 | The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
 | It is a draft                                                                  | Held                                         |
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
-| GitHub calls it anything else but `MERGEABLE`, also after a second read 5 s past an `UNKNOWN` | Held |
+| GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs share | Held |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed; a `*/wip` check counts only when no other check exists | A red pipeline, below            |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
