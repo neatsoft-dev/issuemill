@@ -6,7 +6,7 @@
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
-import { render } from "preact"
+import { options, render } from "preact"
 import { act } from "preact/test-utils"
 import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
@@ -46,12 +46,47 @@ const invitation = (id: string, groupName: string) => ({
 })
 
 /**
- * Lets the pending requests answer and the page draw what they changed. Not inside `act`, which
- * holds every render back until it ends: the page draws when Preact itself would, so two store
- * updates a moment apart are two renders here, as they are in a browser. Effects run 100 ms after
- * a render where there is no `requestAnimationFrame`.
+ * Preact runs a render's effects after the next frame (`options.requestAnimationFrame`, else a
+ * timer). Here they wait in `frames` until {@link runEffects}, so a test knows when they ran
+ * however busy the machine is. `act` keeps its own while it runs and puts this one back.
  */
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 250))
+const frames: (() => void)[] = []
+const ownFrame = options.requestAnimationFrame
+
+beforeAll(() => {
+  options.requestAnimationFrame = (flush) => void frames.push(flush)
+})
+
+afterAll(() => {
+  options.requestAnimationFrame = ownFrame
+})
+
+/** Runs the effects of every render drawn so far; returns how many flushes ran. */
+function runEffects(): number {
+  const due = frames.splice(0)
+  for (const flush of due) flush()
+  return due.length
+}
+
+/**
+ * Waits until `check` stops throwing, running the drawn renders' effects between tries, and throws
+ * its last error after 5 seconds. Not inside `act`, which holds every render back until it ends:
+ * the page draws when Preact itself would, so two store updates a moment apart are two renders
+ * here, as they are in a browser.
+ */
+async function until(check: () => void): Promise<void> {
+  for (const deadline = Date.now() + 5_000;;) {
+    try {
+      return check()
+    } catch (error) {
+      if (Date.now() > deadline) throw error
+    }
+    runEffects()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+const cards = () => document.querySelectorAll("[data-e2e=invitation-card]").length
 
 /**
  * The groups page with the view on it, over a store whose API holds `rows`. Each answer arrives a
@@ -78,19 +113,18 @@ async function page(rows: ReturnType<typeof invitation>[], declineStatus = 200) 
       root!,
     )
   )
-  await settle()
+  await until(() => expect(cards()).toBe(rows.length))
   return { store, held }
 }
 
 /** Focuses the button named `label` and presses it. */
-async function press(label: string): Promise<void> {
+function press(label: string): void {
   const button = document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
   if (!button) throw new Error(`no button "${label}"`)
   button.focus()
   button.dispatchEvent(
     new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event,
   )
-  await settle()
 }
 
 /** What has focus: its accessible name, else its `data-e2e`, else its tag. */
@@ -104,11 +138,11 @@ describe("MyInvitationsView", () => {
   it("moves focus to the next invitation once the store took a declined one away, and to the page's first button after the last", async () => {
     await page([invitation("i-1", "Team"), invitation("i-2", "Family")])
 
-    await press("Decline the invitation to Team")
-    expect(focused()).toBe("Decline the invitation to Family")
+    press("Decline the invitation to Team")
+    await until(() => expect(focused()).toBe("Decline the invitation to Family"))
 
-    await press("Decline the invitation to Family")
-    expect(focused()).toBe("page-action")
+    press("Decline the invitation to Family")
+    await until(() => expect(focused()).toBe("page-action"))
   })
 
   it("leaves focus alone when an invitation goes without an answer from this page", async () => {
@@ -116,16 +150,17 @@ describe("MyInvitationsView", () => {
       [invitation("i-1", "Team"), invitation("i-2", "Family")],
       409,
     )
-    await press("Decline the invitation to Team")
-    expect(focused()).toBe("invitation-answer-error")
+    press("Decline the invitation to Team")
+    await until(() => expect(focused()).toBe("invitation-answer-error"))
     document.querySelector<HTMLElement>("[data-e2e=page-action]")!.focus()
 
     // The refused invitation was withdrawn meanwhile, and the list is read again.
     held.rows = held.rows.slice(1)
     await store.loadMine()
-    await settle()
-
-    expect(document.querySelectorAll("[data-e2e=invitation-card]").length).toBe(1)
+    await until(() => expect(cards()).toBe(1))
+    // `until` returns before it runs effects, so the render without the row has not run its own:
+    // run them now, the moment focus would move, and see it stay.
+    expect(runEffects()).toBeGreaterThan(0)
     expect(focused()).toBe("page-action")
   })
 })

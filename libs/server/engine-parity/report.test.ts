@@ -275,15 +275,72 @@ Deno.test(`the section is clean only when every report's every difference is exp
     .toMatchObject({ clean: false, explained: 1, unexplained: 1 })
 })
 
-Deno.test(`a report of 20,000 lines (over 100 KB) is compared in linear time`, () => {
-  const many = Array.from({ length: 20_000 }, (_, i) => `- acme/a#${i % 50} (waits on x): "${i}"`)
-  const old = [`Since x`, `Waiting`, ...many]
-  const now = [`Since x`, `Waiting`, ...many.toReversed(), `- acme/a#1: "new"`]
-  expect(old.join(`\n`).length).toBeGreaterThan(100_000)
-  const started = performance.now()
-  const compared = compareDigest(pair(old, now))
-  expect([compared.matched, compared.unexplained]).toEqual([20_001, 1])
-  expect(performance.now() - started).toBeLessThan(2000)
+/** The array methods that walk the array they are called on, each counted as its length. */
+const SCANS = [
+  `every`,
+  `filter`,
+  `find`,
+  `findIndex`,
+  `findLast`,
+  `findLastIndex`,
+  `flatMap`,
+  `forEach`,
+  `includes`,
+  `indexOf`,
+  `lastIndexOf`,
+  `map`,
+  `reduce`,
+  `slice`,
+  `some`,
+  `splice`,
+] as const
+
+/**
+ * The steps `run` takes over arrays: each element an array iterator yields (a `for…of`, a spread)
+ * plus the length of each array a method in {@link SCANS} is called on. A match that scans the
+ * other side once per line makes these grow with the square of the lines, whatever the machine's
+ * speed, where a clock limit also fails on a busy machine with nothing wrong.
+ */
+function arraySteps(run: () => void): number {
+  let steps = 0
+  const methods = Array.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+  const iterator = Object.getPrototypeOf([][Symbol.iterator]()) as Iterator<unknown>
+  const next = iterator.next
+  const own = Object.fromEntries(SCANS.map((name) => [name, methods[name]]))
+  iterator.next = function (this: Iterator<unknown>, ...args: []) {
+    steps++
+    return next.apply(this, args)
+  }
+  for (const name of SCANS) {
+    methods[name] = function (this: unknown[], ...args: unknown[]) {
+      steps += this.length
+      return own[name].apply(this, args)
+    }
+  }
+  try {
+    run()
+  } finally {
+    iterator.next = next
+    for (const name of SCANS) methods[name] = own[name]
+  }
+  return steps
+}
+
+Deno.test(`a report's lines are compared in steps that grow in step with them, not with their square`, () => {
+  /** The steps to compare a report of `size` lines with the same lines reversed and one more. */
+  const steps = (size: number) => {
+    const many = Array.from({ length: size }, (_, i) => `- acme/a#${i % 50} (waits on x): "${i}"`)
+    const old = [`Since x`, `Waiting`, ...many]
+    const now = [`Since x`, `Waiting`, ...many.toReversed(), `- acme/a#1: "new"`]
+    const input = pair(old, now)
+    let compared: ReturnType<typeof compareDigest> | null = null
+    const counted = arraySteps(() => compared = compareDigest(input))
+    expect([compared!.matched, compared!.unexplained]).toEqual([size + 1, 1])
+    return counted
+  }
+  const small = steps(1_000)
+  // Four times the lines: a linear compare takes about four times the steps, a quadratic one 16.
+  expect(steps(4_000)).toBeLessThan(small * 6)
 })
 
 const OUTCOMES = (done: number) =>
