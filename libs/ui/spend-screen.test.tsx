@@ -265,6 +265,15 @@ describe(`Spend's month`, () => {
       .toContain(`Spend per day in ${november}`)
   })
 
+  it(`names the session kinds in Arabic in the daily section`, async () => {
+    await mount({}, arabic, ARABIC)
+    const daily = text(`spend-daily`)
+    expect(daily).toContain(ARABIC.t(`SessionKind.headless`))
+    expect(daily).toContain(ARABIC.t(`SessionKind.interactive`))
+    expect(daily).not.toContain(`Headless`)
+    expect(daily).not.toContain(`Interactive`)
+  })
+
   it(`names the chart for the month and keeps its numbers in a closed table`, async () => {
     await mount()
     const chart = one(`spend-daily`)!.querySelector(`[aria-label]`)

@@ -203,6 +203,38 @@ describe(`EngineOverviewScreen`, () => {
     expect(markup).toContain(`failed and cost $140.`)
   })
 
+  it(`lists a run that cost over $100 without failing as its cost alone, and none at $100`, () => {
+    const banner = (costMicros: number) =>
+      text(html(overview({
+        banner: {
+          ...overview().banner,
+          runs: [{
+            id: RUN_ID,
+            issue: `spy4x/seed#12`,
+            status: `done`,
+            startedAt: ago(30),
+            costMicros,
+          }],
+        },
+      })))
+    const over = banner(140_000_000)
+    // The whole banner holds that one sentence; the page has other "failed" words (KPIs, queue).
+    expect(over).toContain(`Alarms Run on #12, 12 Nov 09:30 cost $140. Needs you`)
+    expect(over).not.toContain(`09:30 failed`)
+    const at = banner(100_000_000)
+    expect(at).not.toContain(`Run on #12`)
+    expect(at).toContain(`No alarms.`)
+  })
+
+  it(`says on a run's card which run it picks up from, and nothing without a parent`, () => {
+    const card = (over: Partial<EngineRun>) => text(html(overview({ runs: [run(over)] })))
+    const parent = `01900000-0000-7000-8000-000000000002`
+    expect(card({ parent, parentIssue: `spy4x/seed#7` })).toContain(`picks up from the run on #7`)
+    expect(card({ parent, parentIssue: null })).toContain(`picks up from an earlier run`)
+    const none = card({})
+    expect(none).not.toContain(`picks up from`)
+  })
+
   it(`links each lead run's title to that run's page`, () => {
     const markup = html(overview())
     expect(markup).toContain(`data-e2e="engine-run-link"`)
