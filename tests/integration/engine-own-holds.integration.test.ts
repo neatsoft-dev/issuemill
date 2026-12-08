@@ -10,7 +10,7 @@ import { emptyParkHeld, emptyParkHold, projectHeld } from "@server/engine-queue/
 import { holdOnIdleStreak, IDLE_HOLD_MS } from "@server/engine-queue/idle-hold.ts"
 import { readInputs } from "@server/engine-queue/mirror.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
-import { type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
+import { type Decision, DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { settleRun } from "@server/engine-queue/settle.ts"
 import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
 import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
@@ -325,6 +325,43 @@ Deno.test(`a settle or a hold check replayed for the same run sends no second pu
     expect(await holdOnIdleStreak(sql, push, (await getRun(sql, last))!, `shop`, NOW))
       .toBe(false)
     expect(sent.map((each) => each.title)).toEqual([TITLE])
+  })
+})
+
+Deno.test(`a third idle end whose item another path settled first holds nothing and sends no push`, async () => {
+  await withSchema(async (sql) => {
+    const { sent, push } = pushes()
+    await idleEnd(sql, push, 1)
+    await idleEnd(sql, push, 2)
+    const ref = `${SHOP}#3`
+    const id = await own(sql, ref, {
+      status: RunStatus.Waiting,
+      result: { summary: `Waits on the owner.`, waits_on: [`${SHOP}#9`] },
+      startedAt: minutesAgo(57),
+      endedAt: minutesAgo(27),
+    })
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+        lease_until, planned_at, updated_at)
+      VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix it', 'p1', 3, 4, ${id}, ${NOW}, ${NOW}, ${NOW})`
+    // Between the settle's read of its claimed item and its write, another path settles the item,
+    // so the settle's write touches no row.
+    const linkBlockedBy = async () => {
+      await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}, run_id = NULL,
+          lease_until = NULL WHERE run_id = ${id}`
+      throw new Error(`no links in these tests`)
+    }
+    await settleRun({
+      sql,
+      github: {
+        isOpen: () => Promise.resolve(true),
+        linkBlockedBy,
+        blockerStates: () => Promise.reject(new Error(`no links in these tests`)),
+      },
+      now: () => NOW,
+      push,
+    }, (await getRun(sql, id))!)
+    expect(await holds(sql)).toEqual([])
+    expect(sent).toEqual([])
   })
 })
 

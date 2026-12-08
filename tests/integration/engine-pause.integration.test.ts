@@ -195,19 +195,16 @@ Deno.test(`a paused engine resumes on null: the row is gone, with an audit row a
   })
 })
 
-Deno.test(`a resume ends every idle hold that still lasts, and leaves an ended one`, async () => {
+Deno.test(`a resume ends every idle hold that still lasts at the handler's clock, and leaves an ended one`, async () => {
   await withWorld(async (world) => {
     const ended = new Date(`2000-01-01T00:00:00.000Z`)
     await world.sql`INSERT INTO project_idle_holds (project, until)
       VALUES ('blog', '2999-01-01T00:00:00Z'), ('seed', ${ended})`
     await seed(world.sql, `a`)
-    const before = new Date()
     expect((await world.put(body(null, `a`))).status).toBe(200)
-    const rows = await world.sql<{ project: string; until: Date }[]>`
-      SELECT project, until FROM project_idle_holds ORDER BY project`
-    expect(rows[0].until.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1)
-    expect(rows[0].until.getTime()).toBeLessThanOrEqual(Date.now())
-    expect(rows[1]).toEqual({ project: `seed`, until: ended })
+    expect(
+      await world.sql`SELECT project, until FROM project_idle_holds ORDER BY project`,
+    ).toEqual([{ project: `blog`, until: NOW }, { project: `seed`, until: ended }])
   })
 })
 

@@ -2293,6 +2293,9 @@ CREATE INDEX runs_running ON runs (started_at) WHERE status = 1;
 CREATE INDEX runs_by_start ON runs (started_at DESC);
 CREATE UNIQUE INDEX runs_one_lead_per_issue ON runs (issue)
     WHERE status = 1 AND mode = 3 AND issue IS NOT NULL;
+CREATE INDEX runs_by_project
+    ON runs (split_part(split_part(issue, '#', 1), '/', 2), started_at DESC)
+    WHERE issue IS NOT NULL;
 
 CREATE TABLE run_events (
     id UUID PRIMARY KEY,

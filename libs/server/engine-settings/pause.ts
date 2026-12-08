@@ -52,7 +52,7 @@ export async function setPause(
     const current = active?.reason ?? null
     if (current !== expected) return { outcome: `changed`, current }
     // A resume ends every idle hold too, as the old `unpause`, even when nothing was paused.
-    if (value === null) await liftIdleHolds(db, new Date())
+    if (value === null) await liftIdleHolds(db, at)
     const oldUntil = iso(active?.until ?? null)
     const newUntil = value === null ? null : iso(until)
     const change = { reason: value, previous: current, until: newUntil }

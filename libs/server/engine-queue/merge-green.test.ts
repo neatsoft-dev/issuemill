@@ -1512,6 +1512,19 @@ Deno.test(`a red PR's lead run waits while its project is held or its issue park
   expect(await roomOf().why(`acme/rostok#1`)).toBe(null)
 })
 
+Deno.test(`a gate-passed green PR merges while its project is held idle`, async () => {
+  const limits = new Map([[`rostok`, 9]])
+  const room = roomOf(9, {
+    inputs: inputs({ limits, idleHolds: new Map([[`rostok`, HOLD_UNTIL_UNPAUSED]]) }),
+  })
+  // The hold is in force: it would hold a red PR's lead run.
+  expect(await room.why(`acme/rostok#1`)).toBe(`its project is held until unpaused`)
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), room }
+  const { log, writes } = await run([candidate()], undefined, undefined, fakes)
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([`merge-green: acme/rostok#5 merged at aaaaaaa`])
+})
+
 Deno.test(`a red PR's lead run waits while its project is stopped, and another project's stop holds nothing`, async () => {
   // Room for the lead in rostok, so only the stop can hold it.
   const limits = new Map([[`rostok`, 9]])
