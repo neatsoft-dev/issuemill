@@ -282,6 +282,13 @@ const NO_CHECKS = `its head has no checks`
 export const REDELIVER_AFTER_MS = 10 * 60 * 1000
 
 /**
+ * The pause before a second read of a PR GitHub calls `UNKNOWN`. GitHub works out mergeability
+ * only when asked, so the first read after the base branch moves is `UNKNOWN`; without a second
+ * read the PR waits for the next sweep, by which time main has often moved again.
+ */
+export const UNKNOWN_WAIT_MS = 5_000
+
+/**
  * Why a head with no checks is held when its project lists no required check and does not allow
  * merging without CI. A plain hold: no webhook redelivery, no pending clock, no lead run.
  */
@@ -519,6 +526,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   checkouts: CheckoutPorts | null
   /** The time, for how long a head has waited on its first check. */
   now(): Date
+  /** Pauses for `ms`, before the second read of an `UNKNOWN` PR ({@link UNKNOWN_WAIT_MS}). */
+  wait(ms: number): Promise<void>
   log(line: string): void
 }
 
@@ -734,7 +743,11 @@ async function holdChecks(pr: MergeCandidate, why: string, line: string, deps: M
  * {@link mergeGreen} to log.
  */
 async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
-  const view = await deps.github.mergeView(pr.pr)
+  let view = await deps.github.mergeView(pr.pr)
+  if (view.mergeable === `UNKNOWN`) {
+    await deps.wait(UNKNOWN_WAIT_MS)
+    view = await deps.github.mergeView(pr.pr)
+  }
   const main: MainRead = await deps.github.mainCommits(repoOf(pr.pr)).then(
     (commits) => ({ commits }),
     (error) => ({ error: messageOf(error) }),

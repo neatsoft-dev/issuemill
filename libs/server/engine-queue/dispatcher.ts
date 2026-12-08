@@ -7,6 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { delay } from "@std/async"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import type { CiPipelines } from "./ci-flake.ts"
@@ -331,6 +332,7 @@ export async function startingPass(
     mergeMain,
     checkouts,
     now: deps.now,
+    wait: delay,
     log,
   })
   const wait = await releaseWait(deps.sql, starter, deps.now())

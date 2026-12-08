@@ -20,6 +20,7 @@ import {
   NO_RULE,
   RedAct,
   redChecks,
+  UNKNOWN_WAIT_MS,
   verdict,
 } from "./merge-green.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
@@ -124,6 +125,8 @@ interface Fakes {
   checkouts?: CheckoutPorts
   /** The deploy marker's refusal; none by default. */
   deploy?: () => Promise<string | null>
+  /** The pause before a second read of a PR GitHub calls `UNKNOWN`; none by default. */
+  wait?: (ms: number) => Promise<void>
 }
 
 /** The fakes and the log of one {@link mergeGreen} over `candidates`. */
@@ -151,6 +154,7 @@ async function run(
     mergeMain: merges.mergeMain,
     checkouts: fakes.checkouts ?? null,
     now: () => ROOM_NOW,
+    wait: fakes.wait ?? (() => Promise.resolve()),
     log: (line) => log.push(line),
   })
   const writes = fake.calls.filter((argv) =>
@@ -519,6 +523,43 @@ Deno.test(`a huge comment body hides no gate marker past the cut`, () => {
 
 Deno.test(`a draft does not merge`, () => {
   held({ isDraft: true }, `it is a draft`)
+})
+
+Deno.test(`a PR GitHub first calls UNKNOWN is read again and merges`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const waits: number[] = []
+  const wait = (ms: number) => {
+    waits.push(ms)
+    fakes.gh.mergeViews.set(PR, view())
+    return Promise.resolve()
+  }
+  const { log, writes } = await run(
+    [candidate()],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+    },
+    undefined,
+    { ...fakes, wait },
+  )
+  expect(waits).toEqual([UNKNOWN_WAIT_MS])
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([`merge-green: acme/rostok#5 merged at aaaaaaa`])
+})
+
+Deno.test(`a PR GitHub still calls UNKNOWN on the second read is held`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  let waits = 0
+  const { log, writes } = await run(
+    [candidate()],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+    },
+    undefined,
+    { ...fakes, wait: () => Promise.resolve(void waits++) },
+  )
+  expect(waits).toBe(1)
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: acme/rostok#5 held: GitHub says it is UNKNOWN`])
 })
 
 for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
@@ -994,6 +1035,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     mergeMain: fakeMergeMain().mergeMain,
     checkouts: null,
     now: () => ROOM_NOW,
+    wait: () => Promise.resolve(),
     log: (line) => log.push(line),
   })
   expect(log).toEqual([`merge-green: acme/rostok#5 failed: line one line two`])
