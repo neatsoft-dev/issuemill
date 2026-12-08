@@ -125,17 +125,18 @@ export function splitCommand(command: string): string[] {
 }
 
 /**
- * The facts of a facts file: one `name: command` per line, the name before the first colon. Blank
- * lines and lines starting with `#` are skipped. Throws naming the line of the first bad one.
+ * The facts of a facts file: one `name: command` per line, the name before the first colon followed
+ * by a space or tab, so a name may hold a colon (`hooks:install task`). Blank lines and lines
+ * starting with `#` are skipped. Throws naming the line of the first bad one.
  */
 export function parseFacts(text: string): Fact[] {
   const facts: Fact[] = []
   for (const [index, raw] of text.split(`\n`).entries()) {
     const line = raw.trim()
     if (!line || line.startsWith(`#`)) continue
-    const colon = line.indexOf(`:`)
+    const colon = line.search(/:\s/)
     const name = line.slice(0, colon).trim()
-    const command = line.slice(colon + 1).trim()
+    const command = line.slice(colon + 2).trim()
     if (colon < 0 || !name || !command) {
       throw new Error(`line ${index + 1}: expected "name: command"`)
     }

@@ -335,7 +335,8 @@ deno task engine:facts 603 ~/notes/facts-603.txt --worktree /srv/code/worktrees/
 ```
 
 The facts file is the lead's own, outside every worktree: one `name: command` per line, the name
-before the first colon; blank lines and lines starting with `#` are skipped.
+before the first colon followed by a space or tab, so a name may hold a colon
+(`hooks:install task`); blank lines and lines starting with `#` are skipped.
 
 ```text
 # facts for ringmaster#543

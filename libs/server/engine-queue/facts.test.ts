@@ -123,6 +123,17 @@ Deno.test(`a facts file is one name and command per line, skipping blanks and co
   expect(() => parseFacts(`a: x\nb: grep 'open`)).toThrow(`line 2: unclosed ' quote`)
 })
 
+Deno.test(`a name may hold a colon: the command starts after the first colon and space`, () => {
+  expect(parseFacts(`no hooks:install task: grep -c hooks:install deno.jsonc`)).toEqual([{
+    name: `no hooks:install task`,
+    command: `grep -c hooks:install deno.jsonc`,
+    argv: [`grep`, `-c`, `hooks:install`, `deno.jsonc`],
+  }])
+  expect(parseFacts(`tab:\tgrep -c a x.ts`)[0].command).toBe(`grep -c a x.ts`)
+  expect(() => parseFacts(`a: x\nhooks:install`)).toThrow(`line 2: expected "name: command"`)
+  expect(() => parseFacts(`a: x\nname:grep -c a x.ts`)).toThrow(`line 2: expected "name: command"`)
+})
+
 Deno.test(`a command is split without a shell, and shell syntax outside quotes is refused`, () => {
   expect(splitCommand(`bash -c 'grep -n x a.ts | head -3'`)).toEqual([
     `bash`,
