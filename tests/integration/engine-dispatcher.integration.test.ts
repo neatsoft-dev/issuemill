@@ -6,7 +6,7 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
-import { main as tickCli } from "@server/engine-queue/cli.ts"
+import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
@@ -2489,5 +2489,167 @@ Deno.test(`a pass the CI backlog does not hold ends the CI backlog episode`, asy
     const { deps } = starter(sql, () => Promise.resolve())
     await passAt(sql, NOW, deps)
     expect(await sqlMarks(sql).get(CI_STUCK_KEY)).toBe(null)
+  })
+})
+
+// The dispatcher's stop (docs/engine-queue.md, "When a pass runs"): a pass ends before its next
+// phase once its signal aborts.
+
+/**
+ * One pass of a live shop with room for its p1 issue, on `github`, stopped by `signal`; `onStart`
+ * runs in place of the lifecycle. Answers its log, what it started, whether its release steps ran
+ * and how many decision rows it kept.
+ */
+async function stoppedPass(
+  sql: postgres.Sql,
+  signal: AbortSignal,
+  github: FakeGh[`exec`] = shopGh().exec,
+  onStart: (input: StartInput) => void = () => {},
+) {
+  const started: StartInput[] = []
+  const closed: number[] = []
+  const { deps } = starter(sql, (input) => {
+    started.push(input)
+    onStart(input)
+    return Promise.resolve()
+  })
+  let bumped = false
+  const log: string[] = []
+  await startingPass(
+    { ...tickDeps(sql, NOW), github: ghCli(github) },
+    {
+      ...deps,
+      closeDeadRuns: () => {
+        closed.push(1)
+        return Promise.resolve()
+      },
+    },
+    (text) => log.push(text),
+    undefined,
+    undefined,
+    undefined,
+    null,
+    () => {
+      bumped = true
+      return Promise.resolve([])
+    },
+    signal,
+  )
+  const [{ rows }] = await sql<{ rows: number }[]>`SELECT count(*)::int AS rows FROM tick_decisions`
+  return { log, started, bumped, rows, closed: closed.length }
+}
+
+Deno.test(`a pass whose signal never aborts runs every phase, from the dead runs to the release steps`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const pass = await stoppedPass(sql, new AbortController().signal)
+    expect(pass.log.filter((line) => line.includes(`stopping`))).toEqual([])
+    expect(pass.closed).toBe(1)
+    expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
+    expect(pass.bumped).toBe(true)
+    expect(pass.rows).toBeGreaterThan(0)
+  })
+})
+
+Deno.test(`a pass whose signal aborted before it starts runs no phase and logs one line`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const fake = shopGh()
+    const pass = await stoppedPass(sql, AbortSignal.abort(), fake.exec)
+    expect(pass.log).toEqual([`dispatcher: stopping, pass ends before the dead runs`])
+    expect(fake.calls).toEqual([])
+    expect(pass).toMatchObject({ closed: 0, started: [], bumped: false, rows: 0 })
+  })
+})
+
+Deno.test(`a pass stopped while it reads the red mains runs no tick`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const fake = shopGh()
+    const stop = new AbortController()
+    const exec: FakeGh[`exec`] = (argv, options) => {
+      // The pass's first `gh` call is the red-main read of the live shop.
+      stop.abort()
+      return fake.exec(argv, options)
+    }
+    const pass = await stoppedPass(sql, stop.signal, exec)
+    expect(pass.log).toEqual([`dispatcher: stopping, pass ends before the tick`])
+    expect(fake.calls.length).toBe(1)
+    expect(pass).toMatchObject({ closed: 1, started: [], bumped: false, rows: 0 })
+  })
+})
+
+Deno.test(`a pass stopped during its tick reads no more, keeps no decision and starts nothing`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const fake = shopGh()
+    const stop = new AbortController()
+    const lists: string[][] = []
+    const exec: FakeGh[`exec`] = (argv, options) => {
+      // The tick's first issue list: the stop comes while the tick runs.
+      if (argv[1] === `issue` && argv[2] === `list`) {
+        lists.push(argv)
+        stop.abort()
+      }
+      return fake.exec(argv, options)
+    }
+    const pass = await stoppedPass(sql, stop.signal, exec)
+    expect(lists.length).toBe(1)
+    expect(pass.log.at(-2)).toMatch(/^dispatcher: \{"success":false,"error":".*stopping/)
+    expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the starts`)
+    expect(pass).toMatchObject({ started: [], bumped: false, rows: 0 })
+  })
+})
+
+Deno.test(`a tick whose signal aborted keeps nothing it decided and ends failed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 1)
+    // The GitHub port reads on: only the tick's own check before it saves rolls the pass back.
+    const { outcome } = await runTick({ ...tickDeps(sql, NOW), signal: AbortSignal.abort() })
+    expect(outcome.body).toEqual({
+      success: false,
+      error: `the dispatcher is stopping: the tick keeps nothing`,
+    })
+    const [{ rows }] = await sql<{ rows: number }[]>`
+      SELECT count(*)::int AS rows FROM tick_decisions`
+    expect(rows).toBe(0)
+  })
+})
+
+Deno.test(`a pass stopped while it starts a run finishes the starts and merges nothing`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const stop = new AbortController()
+    const fake = gatePassedGh()
+    const pass = await stoppedPass(sql, stop.signal, fake.exec, () => stop.abort())
+    expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
+    expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the merges`)
+    expect(fake.calls.filter(isMerge)).toEqual([])
+    expect(pass.bumped).toBe(false)
+  })
+})
+
+Deno.test(`a pass stopped during a merge finishes it and runs no release step or push`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const stop = new AbortController()
+    const fake = gatePassedGh()
+    const exec: FakeGh[`exec`] = async (argv, options) => {
+      const out = await fake.exec(argv, options)
+      if (isMerge(argv)) stop.abort()
+      return out
+    }
+    const pass = await stoppedPass(sql, stop.signal, exec)
+    expect(fake.calls.filter(isMerge).length).toBe(1)
+    expect(pass.log.slice(-2)).toEqual([
+      `merge-green: ${GATE_PR} merged at aaaaaaa`,
+      `dispatcher: stopping, pass ends before the release steps`,
+    ])
+    expect(pass.bumped).toBe(false)
   })
 })

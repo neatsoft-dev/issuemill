@@ -164,6 +164,11 @@ export interface TickDeps {
   pins?: PinBump
   /** The secret scan each owner's answer passes before it is posted on GitHub. */
   scan: SecretScan
+  /**
+   * The dispatcher's stop. A pass that finds it aborted before it saves its rows throws and keeps
+   * nothing; without it, a pass always keeps what it decided.
+   */
+  signal?: AbortSignal
 }
 
 /**
@@ -329,7 +334,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the
  * parked runs outside the focus continue, and a pass that would start no queued item ends with a
  * `stopped` row. Answers `null` when another tick holds the lock.
- * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
+ * Throws, writing nothing, when the mirror or a GitHub list cannot be read, or when
+ * `deps.signal` has aborted before the pass saves its rows.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
   return await onePass(deps, false)
@@ -507,6 +513,9 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
         if (end) stop(end)
       }
     }
+    // A stop rolls the whole pass back: a read the stop refused (`stoppingGitHub`) reads as a
+    // failed `gh` call, which would save its item as dropped or skipped. No GitHub read follows.
+    if (deps.signal?.aborted) throw new Error(`the dispatcher is stopping: the tick keeps nothing`)
     const kept = new Set<string>()
     for (const issue of rows.changed) {
       const item = rows.items.get(issue)!

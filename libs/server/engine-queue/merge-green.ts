@@ -528,6 +528,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   now(): Date
   /** Pauses for `ms`, before the second read of an `UNKNOWN` PR ({@link UNKNOWN_WAIT_MS}). */
   wait(ms: number): Promise<void>
+  /** The dispatcher's stop: once it aborts, no further PR is settled; without it, every one is. */
+  signal?: AbortSignal
   log(line: string): void
 }
 
@@ -846,7 +848,9 @@ async function issuesHold(
  * the old engine may be running or a deploy runs, this pass writes nothing for a live PR, because
  * two engines must never merge at once; the shadow
  * PRs, which write nothing, still go. Each PR logs one line, and a merged one also a line per
- * narrowed issue it closed or could not. Never throws.
+ * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
+ * logs how many it left; the PR it is on finishes, since a merge cut half-way would skip its
+ * close-out. Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
@@ -856,7 +860,12 @@ export async function mergeGreen(
   const live = candidates.filter((pr) => pr.live)
   const refused = live.length > 0 ? await guard(deps) : null
   if (refused) deps.log(oneLine(`${SOURCE}: refused ${live.length} PR(s): ${refused}`))
-  for (const pr of refused ? candidates.filter((pr) => !pr.live) : candidates) {
+  const settled = refused ? candidates.filter((pr) => !pr.live) : candidates
+  for (const [index, pr] of settled.entries()) {
+    if (deps.signal?.aborted) {
+      deps.log(`${SOURCE}: stopping, ${settled.length - index} PR(s) left for the next pass`)
+      return
+    }
     const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
     const lines = await settlePull(pr, deps).catch(failed)
     for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))

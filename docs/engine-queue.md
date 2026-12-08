@@ -1333,7 +1333,8 @@ two folders, and reaches only Postgres, the ntfy server, `jsr.io` and the host o
 `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`); the commands it runs are not held
 to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
 runs folder fails its starts. The Woodpecker token goes only to `ENGINE_WOODPECKER_URL`. SIGTERM or
-SIGINT stops it after the current pass.
+SIGINT ends the pass before its next phase: the phase in hand finishes, and a stopped tick keeps
+nothing it decided.
 
 ### Answers posted on GitHub
 

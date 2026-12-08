@@ -80,8 +80,10 @@ systemctl --user status issuemill-engine-dispatcher.service --no-pager
 journalctl --user -u issuemill-engine-dispatcher.service -n 20 --no-pager
 ```
 
-To stop it, `systemctl --user disable --now issuemill-engine-dispatcher.service`. It ends
-after the pass it is in. The old engine is untouched either way. A stop or a restart, such as the
+To stop it, `systemctl --user disable --now issuemill-engine-dispatcher.service`. Its pass
+ends before the next phase: a merge or a start in hand finishes, a tick in hand reads no more from
+GitHub and keeps nothing it decided, and the worktree sweep stops between worktrees. The next pass
+does the rest. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
 hands the dispatcher one SIGTERM.
 
@@ -95,8 +97,9 @@ Two cases send one urgent push each through `deno task engine:push`
   fail it too. Its `OnFailure=` starts `issuemill-engine-dispatcher-failed.service`, which sends
   `issuemill: dispatcher stopped`. The push names the unit's result, which systemd hands the
   handler as `MONITOR_SERVICE_RESULT`: `start-limit-hit` says it crashed 5 times in 10 minutes,
-  any other result says the dispatcher stopped with that result, such as `timeout`. Once the
-  cause is fixed, start it again with
+  any other result says the dispatcher stopped with that result, such as `timeout`. A stop that
+  timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds and,
+  when the dispatcher is active again, writes one journal line instead. Once the cause is fixed, start it again with
   `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
   `systemctl --user start issuemill-engine-dispatcher.service`.
 - **It hangs.** Every poll pings the unit's watchdog with `systemd-notify`, and a pass pings it

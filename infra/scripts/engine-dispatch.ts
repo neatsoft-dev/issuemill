@@ -3,11 +3,11 @@
  * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
  * it, on one Postgres pool, then starts the lead runs the tick decided (`starter.ts`) and merges
  * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
- * SIGTERM, then stops after the current pass and closes the pool. It is the only engine command
- * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
- * `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's unit, and
- * `claude`, which reads the usage of `personal` through the host's default login, with no token
- * (`usage-reader.ts`), `git` and `deno`, which bump an app's
+ * SIGTERM, then ends the pass before its next phase and closes the pool. It is the only engine
+ * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
+ * may run `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's
+ * unit, and `claude`, which reads the usage of `personal` through the host's default login, with
+ * no token (`usage-reader.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/issuemill/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
@@ -264,6 +264,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
         repos: () => sweptRepos(sql),
         active: () => runningRuns(sql, (id) => readEvents(hostFiles, runs, id)),
+        signal,
       })
       for (const line of lines) console.log(`sweep: ${line}`)
     })
@@ -285,6 +286,7 @@ export async function main(signal: AbortSignal): Promise<number> {
           mergeMainer(scratch),
           { exec, home },
           bumps,
+          signal,
         )
       },
       ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),

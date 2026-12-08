@@ -44,7 +44,7 @@ NotifyAccess=all
 # SIGKILL, not the default SIGABRT: an abort leaves a core dump that holds the environment.
 WatchdogSignal=SIGKILL
 ExecStopPost=-/bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher pinged its watchdog neither from a poll nor from a pass for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
-# SIGTERM stops the loop after the current pass; a pass with slow `gh` calls takes a few minutes.
+# SIGTERM ends the pass before its next phase; the phase in hand, such as a merge, still finishes.
 TimeoutStopSec=5min
 # A stop sends SIGTERM to `deno task` alone, which hands it to the dispatcher once. The default
 # sends it to every process as well, and the dispatcher's listener takes only the first: a second

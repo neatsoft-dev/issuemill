@@ -44,6 +44,19 @@ Deno.test(`a dispatcher that crash-loops stops restarting and starts its failed 
   expect(await taskNames()).toContain(urgentTask(start))
 })
 
+Deno.test(`a stop that timed out sends no push when the dispatcher runs again 5 seconds on, and pushes when it stays down`, async () => {
+  const [failed] = values(await Deno.readTextFile(UNIT), `OnFailure`)
+  const [start] = values(await Deno.readTextFile(`infra/systemd/${failed}`), `ExecStart`)
+  // A restart, such as a deploy's, whose stop outlasts TimeoutStopSec fails the unit with
+  // `timeout` and then starts it again: one journal line, no push. A stop for good stays down.
+  const restarted = `if test "$$MONITOR_SERVICE_RESULT" = timeout && sleep 5 && ` +
+    `systemctl --user is-active --quiet issuemill-engine-dispatcher.service; then echo `
+  expect(start).toContain(restarted)
+  const quiet = start.slice(start.indexOf(restarted))
+  expect(quiet.indexOf(`exit 0; fi;`)).toBeLessThan(quiet.indexOf(`deno task`))
+  expect(quiet.indexOf(`exit 0; fi;`)).toBeGreaterThan(0)
+})
+
 Deno.test(`a dispatcher whose poll stops pinging is killed by its watchdog and sends one urgent push`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `WatchdogSec`)).toEqual([`30min`])

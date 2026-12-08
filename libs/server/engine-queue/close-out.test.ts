@@ -483,6 +483,75 @@ rigTest(
   },
 )
 
+/**
+ * Two worktrees of merged PRs on `r`, on branches `feat/one` and `feat/two`, with sweep ports
+ * whose `gh pr list` answers each branch's merged PR at its head, and `stop`, whose signal they
+ * carry. Answers the trees by branch.
+ */
+async function twoMerged(r: Rig) {
+  const deps = await sweepOn(r, [])
+  const trees = new Map<string, { path: string; head: string }>()
+  for (const branch of [`feat/one`, `feat/two`]) {
+    const path = join(r.home, `sync`, `code`, `worktrees`, `rostok`, branch)
+    await git(r.main, `worktree`, `add`, `-q`, `-b`, branch, path)
+    await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `work`)
+    trees.set(branch, { path, head: await git(path, `rev-parse`, `HEAD`) })
+  }
+  const stop = new AbortController()
+  const exec: Exec = (argv, options) => {
+    if (argv[0] !== `gh`) return deps.exec(argv, options)
+    r.calls.push(argv)
+    const branch = argv[argv.indexOf(`--head`) + 1]
+    const pulls = [{ ...pull(`MERGED`, trees.get(branch)!.head), headRefName: branch }]
+    return Promise.resolve({ success: true, code: 0, stdout: JSON.stringify(pulls), stderr: `` })
+  }
+  return { deps: { ...deps, exec, signal: stop.signal }, stop, trees }
+}
+
+rigTest(
+  `a sweep stopped during a removal finishes that worktree and touches no other`,
+  async (r) => {
+    const { deps, stop, trees } = await twoMerged(r)
+    const exec: Exec = async (argv, options) => {
+      const out = await deps.exec(argv, options)
+      if (argv.includes(`remove`)) stop.abort()
+      return out
+    }
+    const lines = await sweepWorktrees({ ...deps, exec })
+    const there = await Promise.all(
+      [...trees].map(async ([branch, { path }]) => ({ branch, path, there: await exists(path) })),
+    )
+    // Which of the two git lists first is git's business; exactly one goes, whole.
+    const gone = there.filter((tree) => !tree.there)
+    expect(gone.length).toBe(1)
+    expect(lines).toEqual([
+      `removed the worktree ${gone[0].path}: its PR #5 is merged`,
+      `deleted the branch ${gone[0].branch}`,
+      `the worktree sweep stopped: the dispatcher is stopping`,
+    ])
+    expect(r.calls.filter((argv) => argv.includes(`remove`)).length).toBe(1)
+  },
+)
+
+rigTest(
+  `a sweep stopped during the survey reads, removes and sweeps no other repository`,
+  async (r) => {
+    const { deps, stop, trees } = await twoMerged(r)
+    const exec: Exec = (argv, options) => {
+      if (argv[0] === `gh`) stop.abort()
+      return deps.exec(argv, options)
+    }
+    const repos = () => Promise.resolve([REPO, `acme/other`])
+    const lines = await sweepWorktrees({ ...deps, exec, repos })
+    expect(lines).toEqual([
+      `no worktree of ${REPO} swept: the dispatcher is stopping`,
+      `the worktree sweep stopped: the dispatcher is stopping`,
+    ])
+    expect(r.calls.filter((argv) => argv[0] === `gh`).length).toBe(1)
+    for (const { path } of trees.values()) expect(await exists(path)).toBe(true)
+  },
+)
+
 rigTest(`a worktree whose branch has an open PR is kept`, async (r) => {
   const { path, head } = await r.worktree()
   const lines = await sweepWorktrees(

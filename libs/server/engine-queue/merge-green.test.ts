@@ -127,6 +127,8 @@ interface Fakes {
   deploy?: () => Promise<string | null>
   /** The pause before a second read of a PR GitHub calls `UNKNOWN`; none by default. */
   wait?: (ms: number) => Promise<void>
+  /** The dispatcher's stop; none by default. */
+  signal?: AbortSignal
 }
 
 /** The fakes and the log of one {@link mergeGreen} over `candidates`. */
@@ -155,6 +157,7 @@ async function run(
     checkouts: fakes.checkouts ?? null,
     now: () => ROOM_NOW,
     wait: fakes.wait ?? (() => Promise.resolve()),
+    signal: fakes.signal,
     log: (line) => log.push(line),
   })
   const writes = fake.calls.filter((argv) =>
@@ -441,6 +444,38 @@ Deno.test(`a PR that cannot be read is one line, and the next PR still merges`, 
   expect(log.length).toBe(2)
   expect(log[0]).toContain(`merge-green: acme/rostok#5 failed: gh pr view failed`)
   expect(log[1]).toBe(`merge-green: acme/rostok#6 merged at aaaaaaa`)
+})
+
+Deno.test(`a stop during one PR's merge lets that PR finish and settles no other`, async () => {
+  const next = `acme/rostok#6`
+  const stop = new AbortController()
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    signal: stop.signal,
+  }
+  const { log, writes, fake } = await run(
+    [candidate(), candidate({ pr: next })],
+    (fake) => {
+      fake.mergeViews.set(next, view())
+      const inner = fake.exec.bind(fake)
+      fake.exec = async (argv, options) => {
+        const out = await inner(argv, options)
+        if (argv[2] === `merge`) stop.abort()
+        return out
+      }
+    },
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([mergeOf(`5`)])
+  expect(log).toEqual([
+    `merge-green: acme/rostok#5 merged at aaaaaaa`,
+    `merge-green: stopping, 1 PR(s) left for the next pass`,
+  ])
+  expect(fake.calls.some((argv) => argv.includes(`6`))).toBe(false)
 })
 
 Deno.test(`a merge closes the narrowed issue the PR finished, and logs it after the merge`, async () => {

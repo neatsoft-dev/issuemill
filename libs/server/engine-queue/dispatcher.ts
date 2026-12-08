@@ -31,6 +31,7 @@ import { ceilingFull } from "./room.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
 import { liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
+import { stoppingGitHub } from "./read-only.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
 
 /**
@@ -303,6 +304,11 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * their pushes take minutes; without it no release moves. Both release steps wait, with one logged
  * line, while any pause is in force or the start guard refuses ({@link releaseWait}): the old
  * engine may run or a deploy rewrites the live code.
+ *
+ * Once `signal` aborts (the unit's SIGTERM), the pass starts no further phase and logs one line
+ * naming the phase it skipped. The phase it is in finishes: a tick refuses its GitHub reads
+ * (`stoppingGitHub`) and keeps nothing it decided, the starts in hand go out, the merge in hand
+ * finishes and the merge wait ends early.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -313,14 +319,28 @@ export async function startingPass(
   mergeMain: MergeMain = NO_MERGE_MAIN,
   checkouts: CheckoutPorts | null = null,
   bumps: ReleaseBumps = NO_BUMPS,
+  signal: AbortSignal = NEVER,
 ): Promise<void> {
+  const stopped = (phase: string) => {
+    if (signal.aborted) log(`dispatcher: stopping, pass ends before ${phase}`)
+    return signal.aborted
+  }
+  if (stopped(`the dead runs`)) return
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
+  if (stopped(`the red mains`)) return
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
-  const { outcome, decisions, toMerge, room, focus, hold } = await runTick(deps)
+  if (stopped(`the tick`)) return
+  const { outcome, decisions, toMerge, room, focus, hold } = await runTick({
+    ...deps,
+    github: stoppingGitHub(deps.github, signal),
+    signal,
+  })
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
+  if (stopped(`the starts`)) return
   await startDecided(decisions, starter)
+  if (stopped(`the merges`)) return
   await mergeGreen(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
@@ -332,9 +352,11 @@ export async function startingPass(
     mergeMain,
     checkouts,
     now: deps.now,
-    wait: delay,
+    wait: (ms) => delay(ms, { signal }).catch(() => {}),
+    signal,
     log,
   })
+  if (stopped(`the release steps`)) return
   const wait = await releaseWait(deps.sql, starter, deps.now())
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
   else {
@@ -343,7 +365,9 @@ export async function startingPass(
     ])
     for (const line of bumped) log(`dispatcher: ${line}`)
   }
+  if (stopped(`the trouble pushes`)) return
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold)
+  if (stopped(`the milestone pushes`)) return
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
 }
 
@@ -382,6 +406,9 @@ const NO_MERGE_MAIN: MergeMain = () =>
 
 /** Release bumps that open nothing. */
 const NO_BUMPS: ReleaseBumps = () => Promise.resolve([])
+
+/** A signal that never aborts: a pass without one runs every phase. */
+const NEVER = new AbortController().signal
 
 /** A pusher that sends nothing. */
 const NO_PUSH: Pusher = () => Promise.resolve({ sent: false, detail: `no pusher` })

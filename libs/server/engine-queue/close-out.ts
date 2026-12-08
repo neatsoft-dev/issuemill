@@ -399,11 +399,18 @@ async function surveyTree(
   }
 }
 
-/** The main checkout of `repo` and its linked worktrees, decided; or why they could not be read. */
+/** Why a sweep stopped at its signal. */
+const STOPPING = `the dispatcher is stopping`
+
+/**
+ * The main checkout of `repo` and its linked worktrees, decided; or why they could not be read,
+ * which is {@link STOPPING} once `signal` aborts between two worktrees.
+ */
 async function surveyRepo(
   ports: SurveyPorts,
   repo: string,
   active: readonly ActiveRun[],
+  signal?: AbortSignal,
 ): Promise<{ main: string; trees: TreeSurvey[] } | { error: string }> {
   const name = repo.split(`/`)[1] ?? ``
   if (!name || /^\.+$/.test(name)) return { error: `${repo} names no repository` }
@@ -414,6 +421,7 @@ async function surveyRepo(
   const taken = takenText(active)
   const trees: TreeSurvey[] = []
   for (const tree of parseWorktrees(list.stdout).slice(1)) {
+    if (signal?.aborted) return { error: STOPPING }
     trees.push(await surveyTree(ports, repo, root, tree, taken))
   }
   return { main, trees }
@@ -447,6 +455,8 @@ async function removeTree(ports: CheckoutPorts, main: string, tree: TreeSurvey):
 export interface SweepDeps extends SurveyPorts {
   /** The running runs, with their logs; `null` when they could not be read. */
   active(): Promise<ActiveRun[] | null>
+  /** The dispatcher's stop; without it the sweep runs to its end. */
+  signal?: AbortSignal
 }
 
 /**
@@ -454,15 +464,23 @@ export interface SweepDeps extends SurveyPorts {
  * merged or closed and that holds nothing GitHub lacks but rebuildable ignored folders
  * ({@link surveyTree}, {@link REBUILDABLE}), with its local branch,
  * then runs `git worktree prune`. Each kept worktree is one line saying why. When the running runs
- * cannot be read, nothing is removed. A second sweep finds nothing left to do. Never throws.
+ * cannot be read, nothing is removed. A second sweep finds nothing left to do. Once `signal`
+ * aborts, it stops before the next worktree it would survey or remove and before the next
+ * repository, with one line; a removal already running finishes, branch and all. Never throws.
  */
 export async function sweepWorktrees(deps: SweepDeps): Promise<string[]> {
   try {
     const active = await deps.active().catch(() => null)
     if (!active) return [`no worktree swept: the running runs could not be read`]
     const lines: string[] = []
+    const stopped = () => {
+      if (!deps.signal?.aborted) return false
+      lines.push(`the worktree sweep stopped: ${STOPPING}`)
+      return true
+    }
     for (const repo of await deps.repos()) {
-      const survey = await surveyRepo(deps, repo, active).catch((error) => ({
+      if (stopped()) return lines
+      const survey = await surveyRepo(deps, repo, active, deps.signal).catch((error) => ({
         error: messageOf(error),
       }))
       if (`error` in survey) {
@@ -470,6 +488,7 @@ export async function sweepWorktrees(deps: SweepDeps): Promise<string[]> {
         continue
       }
       for (const tree of survey.trees) {
+        if (stopped()) return lines
         if (tree.verdict === TreeVerdict.Remove) {
           lines.push(...await removeTree(deps, survey.main, tree))
         } else lines.push(`kept the worktree ${tree.path}: ${tree.why}`)

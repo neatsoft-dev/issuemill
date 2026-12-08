@@ -1,6 +1,7 @@
 /**
  * The GitHub port of a dry pass (`dryTick`, docs/engine-queue.md, "Dry run"): reads go through,
- * every other method is refused before it reaches `gh`.
+ * every other method is refused before it reaches `gh`. Also the GitHub port of a pass that stops
+ * at a signal ({@link stoppingGitHub}), which refuses the reads instead.
  *
  * @module
  */
@@ -75,6 +76,23 @@ export function readOnlyGitHub(github: GitHub): GitHub {
       if (reads.has(key) || typeof value !== `function`) return value
       if (value === Reflect.get(Object.prototype, key)) return value
       return () => Promise.reject(new Error(`a dry run writes nothing to GitHub: ${String(key)}`))
+    },
+  })
+}
+
+/**
+ * `github` for a pass that stops at `signal` (the dispatcher's SIGTERM): once it has aborted, each
+ * method on {@link GITHUB_READS} answers a rejection at once instead of running `gh`, so a pass
+ * stops reading within one call. Every other method passes through untouched: a write is never
+ * cut half-way, and one already running finishes.
+ */
+export function stoppingGitHub(github: GitHub, signal: AbortSignal): GitHub {
+  const reads = new Set<string | symbol>(GITHUB_READS)
+  return new Proxy(github, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      if (!signal.aborted || !reads.has(key)) return value
+      return () => Promise.reject(new Error(`the dispatcher is stopping: ${String(key)} not read`))
     },
   })
 }
