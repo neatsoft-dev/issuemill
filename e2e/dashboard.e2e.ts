@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin, signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * The operator's Now (`/`, docs/engine-overview.md): sign-in lands there, its first line counts what
@@ -18,8 +18,6 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 const appBase = "http://app.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-/** Admin: an operator sees only its groups' projects, and the e2e runs belong to none. */
-const ADMIN = 4
 /** Operator: below admin, so Now lists only its groups' projects. */
 const OPERATOR = 2
 
@@ -45,21 +43,6 @@ async function violationsInMain(page: Page): Promise<string[]> {
 /** How far the page scrolls sideways; 0 or less when it does not. */
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-
-/** Signs up `email` as a person, then makes them an admin; they are signed out after. */
-async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
-  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(signedUp.ok(), await signedUp.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: ADMIN },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
-}
 
 /**
  * Adds a lead run of the `seed` project to the mirror, as a mirror pass would: finished by default,

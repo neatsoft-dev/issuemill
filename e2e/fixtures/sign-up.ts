@@ -4,6 +4,7 @@ import {
   expect,
   type Locator,
   type Page,
+  test,
 } from "@playwright/test"
 import { gotoApp } from "./app.ts"
 import { BILLING_WEBHOOK_PATH, stripeSignature, subscriptionEvent } from "./billing.ts"
@@ -118,6 +119,30 @@ export async function signUpWithCode(
     await payForSelectedGroup(api, origin, email)
   }
   return verified
+}
+
+/** The administrator's role number that `/api/test/set-role` takes. */
+export const ADMIN = 4
+
+/**
+ * Signs up `email` with the password `Passw0rd!`, signs it out again so a page can sign it in, and
+ * makes it an administrator, who may open every Issuemill page and change the engine. Talks to the
+ * project's `baseURL`, since the local run rewrites the specs' URLs but not the fixtures'.
+ */
+export async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
+  const appBase = new URL(String(test.info().project.use.baseURL)).origin
+  const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
+  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
+    headers,
+    data: { email, password: "Passw0rd!" },
+  })
+  expect(signedUp.ok(), await signedUp.text()).toBe(true)
+  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
+  expect(signedOut.ok(), await signedOut.text()).toBe(true)
+  const promoted = await request.post(`${appBase}/api/test/set-role`, {
+    data: { login: email, role: ADMIN },
+  })
+  expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
 /**

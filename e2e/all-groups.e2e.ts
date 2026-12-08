@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 import { createGroup, openGroups } from "./fixtures/groups.ts"
 
 /**
@@ -15,9 +15,7 @@ import { createGroup, openGroups } from "./fixtures/groups.ts"
 
 // Double quotes: `e2e-local.sh` adds the port to this URL only when it ends in a double quote.
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const ADMIN = 4
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -27,21 +25,6 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
     data: { login: email },
   })
   expect.soft(response.status(), await response.text()).toBe(200)
-}
-
-/** Signs up `email`, then makes them an administrator, who may change the engine; signed out after. */
-async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
-  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(signedUp.ok(), await signedUp.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: ADMIN },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
 /** Every axe-core violation inside the page's `<main>`, as `rule: target` lines. */

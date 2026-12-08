@@ -2,7 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
 import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * The engine's pages read from the device first (spy4x/ringmaster#449): after one visit online,
@@ -11,9 +11,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  */
 
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const ADMIN = 4
 
 /** One page: what proves it shows data, its skeleton, and the line that says it is offline. */
 interface EnginePage {
@@ -92,21 +90,6 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
     data: { login: email },
   })
   expect.soft(response.status(), await response.text()).toBe(200)
-}
-
-/** Signs up `email`, then makes them an administrator, who may open every engine page. */
-async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
-  const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(response.ok(), await response.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: ADMIN },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
 const status = (page: Page) => page.locator(`[data-e2e=shell-ws-status]`)

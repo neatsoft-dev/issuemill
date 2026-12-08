@@ -7,7 +7,7 @@ import {
 } from "@playwright/test"
 import { gotoApp, signIn } from "./app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./sign-up.ts"
+import { ADMIN, signUpWithCode } from "./sign-up.ts"
 import {
   errorText,
   mayTryAgain,
@@ -18,8 +18,6 @@ import {
 } from "./warm-up.ts"
 
 const WARM_PASSWORD = "Passw0rd!"
-/** The administrator's role number that `/api/test/set-role` takes. */
-const ADMIN = 4
 
 /**
  * Signs in and loads every screen of the signed-in app once, in `context`. One note in the

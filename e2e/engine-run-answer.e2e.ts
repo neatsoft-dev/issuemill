@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * A run's "Needs you" and its neighbours (docs/engine-run-page.md, "Needs you"): a run with an
@@ -15,25 +15,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  */
 
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const ADMIN = 4
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
-
-/** Signs up `email` as an administrator, who may answer, signed out again. */
-async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
-  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(signedUp.ok(), await signedUp.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: ADMIN },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
-}
 
 /** Adds a run through the development route and answers its id. */
 async function addRun(request: APIRequestContext, data: Record<string, unknown>): Promise<string> {

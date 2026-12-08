@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 import arApp from "../i18n/app/ar.ts"
 import arErrors from "../i18n/errors/ar.ts"
 
@@ -18,10 +18,7 @@ import arErrors from "../i18n/errors/ar.ts"
  */
 
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-// Only an administrator may message a run.
-const ADMIN = 4
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -48,21 +45,6 @@ const overflow = (page: Page) =>
 
 /** Where the screenshots go: beside `engine-run.e2e.ts`'s, outside the HTML report's folder. */
 const shot = (name: string) => `e2e/results/shots/engine-run-message-${name}.png`
-
-/** Signs up `email` and makes it an administrator, signed out again, so the page can sign it in. */
-async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
-  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(signedUp.ok(), await signedUp.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: ADMIN },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
-}
 
 /** Adds a run of the new engine that is still going, through the development route. */
 async function addNewRun(request: APIRequestContext): Promise<string> {
