@@ -55,7 +55,7 @@ import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
 import { releasePublisher } from "../../libs/server/engine-queue/release-publish.ts"
 import { releaseResolver } from "../../libs/server/engine-queue/release-stop.ts"
 import { releaseTagger } from "../../libs/server/engine-queue/release-tag.ts"
-import { runtimeScratchFiles } from "../../libs/server/engine-queue/scratch-tree.ts"
+import { runtimeScratchFiles, scrubbedRun } from "../../libs/server/engine-queue/scratch-tree.ts"
 import {
   LEAD_BRIEF_FILE,
   oldEngineState,
@@ -86,6 +86,7 @@ import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { warnOwnerCasing } from "../../libs/server/engine-settings/install.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
+  clearEnvSpawner,
   hostAccountFiles,
   hostEngineDeps,
   hostFiles,
@@ -195,8 +196,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
   try {
     const scratch = {
-      run: (argv: string[], { signal, cwd }: { signal: AbortSignal; cwd?: string }) =>
-        runCommand(argv, { signal, cwd }),
+      run: scrubbedRun(processEnv, clearEnvSpawner),
       files: runtimeScratchFiles,
       home,
     }

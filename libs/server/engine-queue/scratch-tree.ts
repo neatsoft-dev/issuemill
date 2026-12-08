@@ -11,7 +11,13 @@
 import { join } from "@std/path"
 import { STATE_DIR } from "@domain/engine"
 import { checkoutOf } from "@server/engine-settings/install.ts"
-import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import type { EnvReader } from "@spy4x/platform/server/process"
+import {
+  type CommandSpawner,
+  runCommand,
+  type RunCommandResult,
+} from "@spy4x/platform/server/run-command"
+import { KEPT_ENV, RUN_LOCALE } from "@server/engine-runs/run.ts"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { beforeDeadline } from "./rescue.ts"
 
@@ -39,6 +45,33 @@ export type ScratchRun = (
   argv: string[],
   options: { signal: AbortSignal; cwd?: string },
 ) => Promise<RunCommandResult>
+
+/**
+ * The whole environment of the scratch command `argv`: a lead run's kept variables
+ * (`KEPT_ENV`) and locale, plus `GH_TOKEN` for a `gh` command alone, since the dispatcher's `gh`
+ * signs in with it after a reboot. Nothing else of the dispatcher's environment, its database login
+ * and tokens above all, reaches a repository's pre-push hook or a dependency's install script. `git`
+ * pushes over SSH with the key under `HOME`, as a lead run does.
+ */
+export function scratchEnv(env: EnvReader, argv: readonly string[]): Record<string, string> {
+  const kept: Record<string, string> = {}
+  const names = argv[0] === `gh` ? [...KEPT_ENV, `GH_TOKEN`] : KEPT_ENV
+  for (const name of names) {
+    const value = env.get(name)
+    if (value !== undefined) kept[name] = value
+  }
+  return { ...kept, ...RUN_LOCALE }
+}
+
+/**
+ * The host's {@link ScratchRun}: `runCommand` through `spawn`, which must start the child with
+ * exactly the env it is handed and nothing inherited (`clearEnvSpawner` in
+ * `infra/scripts/engine-run.ts`), with {@link scratchEnv} of `env` as that env.
+ */
+export function scrubbedRun(env: EnvReader, spawn: CommandSpawner): ScratchRun {
+  return (argv, { signal, cwd }) =>
+    runCommand(argv, { signal, ...(cwd ? { cwd } : {}), env: scratchEnv(env, argv), spawn })
+}
 
 /** The files the work reads and writes, as `runtimeFileSystem` gives them. */
 export interface ScratchFiles {

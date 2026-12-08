@@ -1,0 +1,75 @@
+import { expect } from "@std/expect"
+import type { CommandSpawner, SpawnOptions } from "@spy4x/platform/server/run-command"
+import { scratchEnv, scrubbedRun } from "./scratch-tree.ts"
+
+/** The dispatcher's environment as the unit and its env file give it, values made up. */
+const DISPATCHER: Record<string, string> = {
+  PATH: `/usr/bin:/bin`,
+  HOME: `/home/engine`,
+  USER: `engine`,
+  XDG_RUNTIME_DIR: `/run/user/1000`,
+  DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/1000/bus`,
+  DB_HOST: `127.0.0.1`,
+  DB_PORT: `5442`,
+  DB_USER: `engine`,
+  DB_PASS: `db-pass`,
+  GH_TOKEN: `gh-token`,
+  STRIPE_SECRET_KEY: `stripe-key`,
+  SSH_AUTH_SOCK: `/run/user/1000/ssh-agent`,
+  LANG: `ru_RU.UTF-8`,
+}
+const env = { get: (name: string) => DISPATCHER[name] }
+
+/** The env each spawned child was handed, as a `clearEnv` spawner hands it whole. */
+function recording(): { spawn: CommandSpawner; seen: Record<string, string>[] } {
+  const seen: Record<string, string>[] = []
+  const spawn: CommandSpawner = (_command, options: SpawnOptions) => ({
+    output() {
+      seen.push(options.env ?? {})
+      return Promise.resolve({
+        success: true,
+        code: 0,
+        stdout: new Uint8Array(),
+        stderr: new Uint8Array(),
+      })
+    },
+  })
+  return { spawn, seen }
+}
+
+const KEPT = {
+  PATH: `/usr/bin:/bin`,
+  HOME: `/home/engine`,
+  USER: `engine`,
+  XDG_RUNTIME_DIR: `/run/user/1000`,
+  DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/1000/bus`,
+  LANG: `en_US.UTF-8`,
+  LC_ALL: `en_US.UTF-8`,
+}
+
+Deno.test(`a push, its hook and deno install see a lead run's variables and no DB_* or token`, async () => {
+  const { spawn, seen } = recording()
+  const run = scrubbedRun(env, spawn)
+  const signal = AbortSignal.timeout(1000)
+  await run([`timeout`, `5s`, `git`, `-C`, `/tmp/tree`, `push`, `origin`, `HEAD:refs/heads/x`], {
+    signal,
+  })
+  await run([`deno`, `install`], { signal, cwd: `/tmp/tree` })
+  await run([`git`, `fetch`, `origin`], { signal })
+  expect(seen).toEqual([KEPT, KEPT, KEPT])
+})
+
+Deno.test(`a gh read gets GH_TOKEN as well, and still no DB_* variable`, async () => {
+  const { spawn, seen } = recording()
+  await scrubbedRun(env, spawn)([`gh`, `api`, `repos/o/r`], { signal: AbortSignal.timeout(1000) })
+  expect(seen).toEqual([{ ...KEPT, GH_TOKEN: `gh-token` }])
+})
+
+Deno.test(`an unset kept variable is left out, not handed as empty`, () => {
+  const only = { get: (name: string) => (name === `HOME` ? `/home/engine` : undefined) }
+  expect(scratchEnv(only, [`gh`, `api`])).toEqual({
+    HOME: `/home/engine`,
+    LANG: `en_US.UTF-8`,
+    LC_ALL: `en_US.UTF-8`,
+  })
+})
