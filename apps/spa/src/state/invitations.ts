@@ -33,7 +33,8 @@ export interface InvitationFailure {
 
 type Outcome<T> =
   | { ok: true; data: T }
-  | { ok: false; failure: InvitationFailure; status?: number }
+  /** `code`: the API's error code, which tells a read's copy a refusal from a proxy's answer. */
+  | { ok: false; failure: InvitationFailure; status?: number; code?: string }
 
 /** Which invitation an answer is for: the token of a link, or the id of one sent to an address. */
 export type InvitationRef = { token: string } | { invitationId: string }
@@ -83,6 +84,7 @@ export function createInvitationsStore(
     return {
       ok: false,
       status: response.status,
+      ...(error?.code ? { code: error.code } : {}),
       failure: { message, code, plan: readPlanRefusal(error?.details) },
     }
   }
@@ -115,7 +117,7 @@ export function createInvitationsStore(
       const answer = await device.through(key, async () => {
         const result = await request<T>("GET", url)
         if (!result.ok) {
-          throw new ReadRefused(result.failure, result.status ?? 0, result.failure.code)
+          throw new ReadRefused(result.failure, result.status ?? 0, result.code)
         }
         return result.data
       }, (copy) => early(copy?.value))

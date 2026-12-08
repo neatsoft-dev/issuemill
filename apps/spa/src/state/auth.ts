@@ -636,7 +636,7 @@ export async function listSessions(): Promise<
       ok: false,
       error: result.error.message,
       status: result.status,
-      code: result.error.reason,
+      code: result.error.code,
     }
   }
   return { ok: true, sessions: result.data.sessions }

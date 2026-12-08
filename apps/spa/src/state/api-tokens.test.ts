@@ -134,7 +134,13 @@ describe("API tokens store", () => {
       create: () =>
         Promise.resolve(
           wrong
-            ? { ok: false, error: "Wrong password", status: 400, code: "PASSWORD_INVALID" }
+            ? {
+              ok: false,
+              error: "Wrong password",
+              status: 400,
+              code: "bad_request",
+              reason: "PASSWORD_INVALID",
+            }
             : { ok: true, data: { token, secret: "tpl_secret" } },
         ),
     })

@@ -36,6 +36,8 @@ export type ApiTokensResult<T> = { ok: true; data: T } | {
   status?: number
   /** The API's error code; absent when the answer carried none, as a proxy's does. */
   code?: string
+  /** The API's finer name for the refusal, such as `PASSWORD_INVALID`. */
+  reason?: string
 }
 
 /** What the store calls. Injected so tests need no network. */
@@ -63,9 +65,13 @@ async function call<T>(
   request: ReturnType<typeof apiFetch<T>>,
 ): Promise<ApiTokensResult<T>> {
   const result = await request
-  return result.ok
-    ? { ok: true, data: result.data }
-    : { ok: false, error: result.error.message, status: result.status, code: result.error.reason }
+  return result.ok ? { ok: true, data: result.data } : {
+    ok: false,
+    error: result.error.message,
+    status: result.status,
+    code: result.error.code,
+    reason: result.error.reason,
+  }
 }
 
 /** The create form as it opens: the first group, read only, the default lifetime. */
@@ -197,7 +203,7 @@ export function createApiTokensStore(
       const result = await dependencies.create(request)
       pending.value = { ...pending.value, create: false }
       if (!result.ok) {
-        errors.value = result.code === "PASSWORD_INVALID"
+        errors.value = result.reason === "PASSWORD_INVALID"
           ? { ...errors.value, password: result.error || CREATE_FAILURE }
           : { ...errors.value, form: result.error || CREATE_FAILURE }
         return

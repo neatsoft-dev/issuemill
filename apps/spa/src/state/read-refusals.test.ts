@@ -173,8 +173,11 @@ const CASES: Case[] = [
   },
 ]
 
-/** A status with the API's error body, a page with that status and no error code, or no network. */
-type Answer = number | { proxy: number } | "offline"
+/**
+ * A status with the API's error body, the same body without its `reason`, a page with that status
+ * and no error code, or no network.
+ */
+type Answer = number | { noReason: number } | { proxy: number } | "offline"
 
 describe("a saved copy and the answer of the server", () => {
   const realFetch = globalThis.fetch
@@ -184,6 +187,13 @@ describe("a saved copy and the answer of the server", () => {
   beforeEach(() => {
     globalThis.fetch = (() => {
       if (answer === "offline") return Promise.reject(new TypeError("Failed to fetch"))
+      if (typeof answer === "object" && "noReason" in answer) {
+        return Promise.resolve(
+          Response.json({ error: { code: "not_found", message: "No" } }, {
+            status: answer.noReason,
+          }),
+        )
+      }
       if (typeof answer === "object") {
         return Promise.resolve(new Response("<h1>Bad Gateway</h1>", { status: answer.proxy }))
       }
@@ -234,6 +244,12 @@ describe("a saved copy and the answer of the server", () => {
           expect(shownOffline).toEqual(list.empty)
         })
       }
+
+      it("are deleted on a 404 whose error names a code and no reason", async () => {
+        const { shownOnline, shownOffline } = await afterAnswer({ noReason: 404 })
+        expect(shownOnline).toStrictEqual(list.painted)
+        expect(shownOffline).toEqual(list.empty)
+      })
 
       it("are kept when the server answers 500", async () => {
         const { shownOnline, shownOffline } = await afterAnswer(500)
