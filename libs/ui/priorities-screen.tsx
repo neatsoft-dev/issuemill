@@ -4,18 +4,19 @@
  * the longest wait. The owner edits a draft (drags a row by its handle, moves it with the keyboard
  * on the handle or with its Move up and Move down buttons, steps weights, flips switches, picks the
  * mode and the wait) and saves it once; while the draft differs from the saved priorities a footer
- * counts the changes and offers Discard and Save. Pure: the draft and every outcome come in as
+ * counts the changes and offers Discard and Save. Under them, each repository's newest planning
+ * order (spy4x/ringmaster#560). Pure: the draft and every outcome come in as
  * props, and every change goes out through a callback.
  *
  * @module
  */
 import { Fragment, type JSX } from "preact"
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
-import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
+import { IconArrowDown, IconArrowUp, IconChevronDown } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { Stack } from "@spy4x/preact-ui/layout"
+import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
@@ -26,17 +27,19 @@ import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-
 import { SortableList } from "@spy4x/preact-ui/sortable-list"
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import {
+  issueUrl,
   MAX_WAIT_HOURS,
   MAX_WEIGHT,
+  type PlanOrder,
   type Priorities,
   projectLabel,
   type ShareMode,
 } from "@domain/engine"
-import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, OfflinePage, ReadFailure, useWhen } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
 import { PRIORITIES_TEXT as T } from "./priorities-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, ScreenForm } from "./progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH, runPath, ScreenForm } from "./progressive.tsx"
 
 /** A link or button alone on its line: the house touch target (ui-layout rule 8). */
 const TAP = `min-h-11 sm:min-h-9`
@@ -135,6 +138,8 @@ export interface PrioritiesScreenProps {
   onWait: (hours: number) => void
   onDiscard: () => void
   onSave: () => void
+  /** Each repository's newest planning order; left out (an older server) shows no section. */
+  plans?: PlanOrder[]
   navigate?: Navigate
 }
 
@@ -168,7 +173,14 @@ export function PrioritiesScreen(props: PrioritiesScreenProps): JSX.Element {
         ? (error !== null ? <ReadError message={error} onRetry={props.onRetry} /> : <Loading />)
         : draft.order.length === 0
         ? <Empty navigate={props.navigate} />
-        : <PrioritiesForm {...props} saved={saved} draft={draft} />}
+        : (
+          <>
+            <PrioritiesForm {...props} saved={saved} draft={draft} />
+            {props.plans === undefined
+              ? null
+              : <Plans plans={props.plans} navigate={props.navigate} />}
+          </>
+        )}
     </Stack>
   )
 }
@@ -425,6 +437,67 @@ function Sharing(
         />
       </SettingList>
     </SettingGroup>
+  )
+}
+
+/**
+ * Each repository's newest planning order, one closed disclosure per repository: its name, issue
+ * count and end in the summary; inside, a link to the run and its issues in order, each linked to
+ * GitHub. With none, one line says so.
+ */
+function Plans({ plans, navigate }: { plans: PlanOrder[]; navigate?: Navigate }): JSX.Element {
+  const when = useWhen()
+  return (
+    <Section title={T.plansTitle} description={T.plansHelp} data-e2e="priorities-plans">
+      {plans.length === 0
+        ? <p class="text-sm text-muted">{T.plansNone}</p>
+        : (
+          <Card class="divide-y divide-subtle overflow-hidden">
+            {plans.map((plan) => (
+              <details key={plan.runId} class="group/plan" data-e2e="priorities-plan">
+                {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
+                <summary
+                  class={`${TAP} flex cursor-pointer items-center gap-2 px-4 py-3 sm:px-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus`}
+                >
+                  <span class="min-w-0 flex-1 wrap-anywhere">
+                    <bdi class="font-medium" translate={false}>{plan.repo}</bdi>
+                    {` · ${T.planIssues(plan.order.length)} · `}
+                    <time class="whitespace-nowrap text-muted" dateTime={plan.endedAt}>
+                      {when(plan.endedAt)}
+                    </time>
+                  </span>
+                  <IconChevronDown
+                    aria-hidden="true"
+                    class="size-4 shrink-0 transition-transform group-open/plan:rotate-180"
+                  />
+                </summary>
+                <div class="flex flex-col gap-2 px-4 pb-4 sm:px-6">
+                  <Link
+                    class={`${LINK} ${TAP} inline-flex w-fit items-center`}
+                    href={runPath(plan.runId)}
+                    navigate={navigate}
+                  >
+                    {T.openRun}
+                  </Link>
+                  <ol class="list-decimal ps-6 text-sm leading-6 marker:text-muted">
+                    {plan.order.map((ref) => (
+                      <li key={ref}>
+                        <a
+                          class={`${LINK} ${TAP} inline-flex max-w-full items-center wrap-anywhere`}
+                          href={issueUrl(ref) ?? undefined}
+                          translate={false}
+                        >
+                          {ref}
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              </details>
+            ))}
+          </Card>
+        )}
+    </Section>
   )
 }
 

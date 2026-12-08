@@ -66,6 +66,7 @@ export function PrioritiesView() {
         onWait={page.setWait}
         onDiscard={page.discard}
         onSave={() => void page.save()}
+        plans={engine?.plans}
         navigate={navigate}
       />
       <UnsavedGuard

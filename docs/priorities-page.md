@@ -13,7 +13,7 @@ save needs the administrator role (an operator or supervisor gets 403 `ENGINE_AD
 | Where                                | What                                                                                                    |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | SPA, `/priorities`                   | The page. Limits' last row "Edit priorities" and the palette's "Go to priorities" (or "order", "rank", "focus", "focus today", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
-| `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force, beside what Limits reads.                              |
+| `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force, and `plans`, each repository's newest planning order, beside what Limits reads. |
 | The command `engine.priorities.set`  | Its one write ([engine-queue.md](engine-queue.md#set-the-priorities)).                                  |
 
 The admin app has no Priorities page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -39,6 +39,15 @@ value chosen does. The hints follow the engine's ranking: share splits free runs
 the last 24 hours, ties by the order; strict goes by the order; with a longest wait on, a project
 with weight above 0, work waiting, nothing running and no run started in that many hours goes
 first.
+
+Under them, "Planning order" shows, for each repository, the order its newest planning run that
+ended done gave its issues ([Planning runs on a live project](engine-queue.md#planning-runs-on-a-live-project)),
+newest run first. It is the order as the run answered it, not as it was cut to the run's
+candidates. Each repository is one closed disclosure whose line reads "acme/shop · 12 issues ·
+11 Nov 20:52"; open, it shows "Open the run" and the issues in that order, each linked to GitHub.
+The server keeps only `owner/repo#n` entries, each once, and at most 200 per run. With no such run
+the section says "No planning run has finished yet."; an older server's read, which carries no
+`plans`, shows no section.
 
 With no project the page offers "Add project". Before the first read it shows the loading
 skeleton, and a failed read (or a read from an older server, which carries no priorities) shows

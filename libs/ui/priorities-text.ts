@@ -60,6 +60,12 @@ export const PRIORITIES_TEXT = {
   offline: `You're offline. Connect to save.`,
   leaveMessage: `Your changes aren't saved. If you leave now, you'll lose them.`,
   undo: LIMITS_TEXT.undo,
+  plansTitle: `Planning order`,
+  plansHelp: `The order each repository's newest planning run gave its issues.`,
+  plansNone: `No planning run has finished yet.`,
+  /** A plan's issue count, in its summary line. */
+  planIssues: (count: number) => count === 1 ? `1 issue` : `${count} issues`,
+  openRun: `Open the run`,
   /** The Limits page's last row, which links here. */
   limitsLabel: `Priorities`,
   limitsValue: `Which project gets the next free run`,

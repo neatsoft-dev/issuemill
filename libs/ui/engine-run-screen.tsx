@@ -46,6 +46,7 @@ import {
   OfflinePage,
   PrLink,
   ReadFailure,
+  useWhen,
 } from "./engine-parts.tsx"
 import { duration, runNameAt, runStatus, usdMicros, waitingBadge } from "./engine-overview-text.ts"
 import {
@@ -222,12 +223,6 @@ function useRowKeys(box: { current: HTMLElement | null }): void {
 /** Moves focus to the first waiting row's question in `page`. */
 function focusFirstAsk(page: HTMLElement | null): void {
   page?.querySelector<HTMLElement>(ASK_HEADING)?.focus()
-}
-
-/** The start of a run as "11 Nov 20:52", the way the dashboard names it. */
-function useWhen(): (at: string) => string {
-  const format = useFormat()
-  return (at) => `${format.dayMonth(at)} ${format.time(at)}`
 }
 
 /** A run's page, with its loading, error and not-found states. Read-only. */

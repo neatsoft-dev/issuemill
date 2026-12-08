@@ -69,6 +69,12 @@ export function OfflineCopy(
  */
 export const unbroken = (time: string): string => time.replace(/\s/gu, NO_BREAK_SPACE)
 
+/** A past time, such as a run's start, as "11 Nov 20:52", the way the dashboard names it. */
+export function useWhen(): (at: string) => string {
+  const format = useFormat()
+  return (at) => `${format.dayMonth(at)} ${format.time(at)}`
+}
+
 /** U+00A0, named: the character itself is invisible in source. */
 export const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
 

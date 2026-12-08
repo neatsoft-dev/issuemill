@@ -1768,6 +1768,9 @@ title from one GitHub read for all of them: GitHub has no link of that kind, and
 brief is the only reader. One GitHub cannot find is left out, and a read that fails is one note. A
 closing note counts what was applied and what was left out.
 
+The Priorities page shows each repository's newest done planning run's `order` as the run gave it
+([priorities-page.md](priorities-page.md#what-it-shows), `libs/server/engine-overview/plan-orders.ts`).
+
 ## Code
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the

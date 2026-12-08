@@ -78,6 +78,24 @@ describe(`engine projects store`, () => {
     expect(data.engine.value).toBeNull()
   })
 
+  it(`keeps the planning orders from a read, none from an older server`, async () => {
+    const { data, pending } = store()
+    data.open()
+    const plans = [{
+      repo: `acme/shop`,
+      runId: `01a1cc62-8ac8-75b4-ba95-0229c4530fc3`,
+      endedAt: `2026-11-13T08:00:00.000Z`,
+      order: [`acme/shop#2`, `acme/shop#1`],
+    }]
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0, plans })
+    await tick()
+    expect(data.engine.value?.plans).toEqual(plans)
+    void data.refresh()
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
+    await tick()
+    expect(data.engine.value?.plans).toBeUndefined()
+  })
+
   it(`keeps who changed each setting from a read, none from an older server, and forgets on reset`, async () => {
     const { data, pending } = store()
     data.open()

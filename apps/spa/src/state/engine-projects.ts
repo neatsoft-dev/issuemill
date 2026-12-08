@@ -27,11 +27,12 @@ export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
 
 /**
  * The engine-wide part of the read: its own pause, the lead ceiling and the load limits, which
- * Limits sets, and the priorities, which Priorities sets (the last two absent from an older server).
+ * Limits sets, the priorities, which Priorities sets, and the planning orders it shows (the last
+ * three absent from an older server).
  */
 export type EngineSettings = Pick<
   EngineProjectList,
-  `pause` | `pauseUntil` | `ceiling` | `loadLimits` | `priorities`
+  `pause` | `pauseUntil` | `ceiling` | `loadLimits` | `priorities` | `plans`
 >
 
 /** One read's outcome: every project's row and the engine's settings, or why it failed. */
@@ -114,6 +115,7 @@ export function createEngineProjectsStore(
         ceiling: list.ceiling,
         loadLimits: list.loadLimits,
         priorities: list.priorities,
+        plans: list.plans,
       }
       : null
     changes.value = list?.changes ?? null

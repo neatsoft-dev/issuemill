@@ -300,6 +300,11 @@ export interface EngineProjectList {
    */
   priorities?: Priorities
   /**
+   * Each repository's newest planning run that ended done, newest first. Absent from an older
+   * server: Priorities shows no planning section.
+   */
+  plans?: PlanOrder[]
+  /**
    * Every account a project runs on or the host has a sign-in for, by name, with its usage: what
    * Limits shows and Add project offers (those with `signedIn`). Absent from an older server:
    * Limits shows no accounts and Add project offers none.
@@ -317,6 +322,18 @@ export interface EngineProjectList {
   groupLimits?: GroupLimit[]
   /** Who changed each Limits setting last; absent from an older server: the page shows no line. */
   changes?: SettingChanges
+}
+
+/** The order a repository's planning run gave its issues, as the run answered it. */
+export interface PlanOrder {
+  /** The repository planned, `owner/repo`. */
+  repo: string
+  /** The planning run's id. */
+  runId: string
+  /** When the run ended, ISO 8601. */
+  endedAt: string
+  /** The issues as `owner/repo#n`, first to last, each once. */
+  order: string[]
 }
 
 /** Who changed a setting last, and when. */

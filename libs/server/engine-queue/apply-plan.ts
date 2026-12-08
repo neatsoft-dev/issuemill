@@ -21,7 +21,7 @@ import { QueueStatus } from "./queue.ts"
 export const PLAN_RELATIONS_MAX = 50
 
 /** What a planning run's name starts with; the rest is its repository (`starter.ts`). */
-const NAME_PREFIX = `plan `
+export const PLAN_NAME_PREFIX = `plan `
 
 /** A list in the answer; its entries are checked one by one. */
 const List = type(`unknown[]`)
@@ -63,7 +63,7 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
   if (run.status !== RunStatus.Done) {
     return void await note(`ended ${STATUS_NAMES[run.status]}; ${keep}`)
   }
-  const repo = run.name.startsWith(NAME_PREFIX) ? run.name.slice(NAME_PREFIX.length) : ``
+  const repo = run.name.startsWith(PLAN_NAME_PREFIX) ? run.name.slice(PLAN_NAME_PREFIX.length) : ``
   const [input] = await deps.sql<{ refs: string[] }[]>`
     SELECT refs FROM tick_plan_inputs WHERE repo = ${repo}`
   if (!input) return void await note(`no planning input for "${repo.slice(0, 100)}"; ${keep}`)

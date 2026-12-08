@@ -3,7 +3,9 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
 import { UserRole } from "@domain/identity"
-import { PROJECT_ADDED_EVENT, Provider } from "@domain/engine"
+import { PROJECT_ADDED_EVENT, Provider, RunMode } from "@domain/engine"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { PLAN_ORDER_MAX } from "@server/engine-overview/plan-orders.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -401,5 +403,130 @@ Deno.test(`the projects read carries the priorities a set saved`, async () => {
 
     expect(set.status, JSON.stringify(await set.json())).toBe(200)
     expect((await readProjectList(app, NOW)).priorities).toEqual(value)
+  })
+})
+
+/** A planning run's row, as the starter names it: `plan <repo>`; done by default. */
+async function planRun(
+  sql: postgres.Sql,
+  repo: string,
+  endedAt: string,
+  result: unknown,
+  over: { status?: RunStatus; mode?: RunMode } = {},
+): Promise<string> {
+  const id = uuidV7()
+  const status = over.status ?? RunStatus.Done
+  // A running run has no end yet; `endedAt` is then when it started.
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, result)
+    VALUES (${id}, ${`plan ${repo}`}, ${over.mode ?? RunMode.Plan}, 'opus', 'medium',
+      '/home/u/sync/code', 600, 1000000, 10, ${endedAt},
+      ${status === RunStatus.Running ? null : endedAt}, ${status},
+      ${sql.json(result as postgres.JSONValue)})`
+  return id
+}
+
+/** The planning orders the projects read carries, as the API's connection reads them. */
+const plans = async (app: postgres.Sql) => (await readProjectList(app, NOW)).plans
+
+Deno.test(`the projects read carries no planning order when no planning run ended`, async () => {
+  await withSchema(async (_sql, app) => {
+    expect(await plans(app)).toEqual([])
+  })
+})
+
+Deno.test(`the projects read carries only a repository's newest done planning run`, async () => {
+  await withSchema(async (sql, app) => {
+    await planRun(sql, `acme/shop`, `2026-11-12T08:00:00.000Z`, { order: [`acme/shop#1`] })
+    const newer = await planRun(sql, `acme/shop`, `2026-11-13T08:00:00.000Z`, {
+      order: [`acme/shop#2`, `acme/shop#1`],
+    })
+    expect(await plans(app)).toEqual([{
+      repo: `acme/shop`,
+      runId: newer,
+      endedAt: `2026-11-13T08:00:00.000Z`,
+      order: [`acme/shop#2`, `acme/shop#1`],
+    }])
+  })
+})
+
+Deno.test(`the projects read skips a newer planning run that did not end done`, async () => {
+  await withSchema(async (sql, app) => {
+    const done = await planRun(sql, `acme/shop`, `2026-11-11T08:00:00.000Z`, {
+      order: [`acme/shop#1`],
+    })
+    await planRun(sql, `acme/shop`, `2026-11-12T08:00:00.000Z`, { order: [`acme/shop#2`] }, {
+      status: RunStatus.Failed,
+    })
+    await planRun(sql, `acme/shop`, `2026-11-13T08:00:00.000Z`, { order: [`acme/shop#3`] }, {
+      status: RunStatus.Running,
+    })
+    expect((await plans(app))?.map((plan) => plan.runId)).toEqual([done])
+  })
+})
+
+Deno.test(`the projects read skips a done planning run whose answer has no order list`, async () => {
+  await withSchema(async (sql, app) => {
+    const valid = await planRun(sql, `acme/shop`, `2026-11-11T08:00:00.000Z`, {
+      order: [`acme/shop#1`],
+    })
+    await planRun(sql, `acme/shop`, `2026-11-12T08:00:00.000Z`, { order: `acme/shop#2` })
+    await planRun(sql, `acme/shop`, `2026-11-13T08:00:00.000Z`, { relations: [] })
+    await planRun(sql, `acme/seed`, `2026-11-13T08:00:00.000Z`, { order: { first: 1 } })
+    await planRun(sql, `acme/seed`, `2026-11-13T09:00:00.000Z`, null)
+    expect((await plans(app))?.map((plan) => plan.runId)).toEqual([valid])
+  })
+})
+
+Deno.test(`the projects read keeps only well-formed issue refs of an order, each once, at most ${PLAN_ORDER_MAX}`, async () => {
+  await withSchema(async (sql, app) => {
+    const many = Array.from({ length: PLAN_ORDER_MAX + 50 }, (_, n) => `acme/shop#${n + 10}`)
+    await planRun(sql, `acme/shop`, `2026-11-13T08:00:00.000Z`, {
+      order: [
+        `acme/shop#2`,
+        7,
+        null,
+        { ref: `acme/shop#3` },
+        `shop#4`,
+        `acme/shop#5 and more`,
+        `<img src=x>`,
+        `acme/shop#1`,
+        `acme/shop#2`,
+        ...many,
+      ],
+    })
+    const [plan] = (await plans(app)) ?? []
+    expect(plan.order.length).toBe(PLAN_ORDER_MAX)
+    expect(plan.order.slice(0, 3)).toEqual([`acme/shop#2`, `acme/shop#1`, `acme/shop#10`])
+    expect(plan.order.at(-1)).toBe(`acme/shop#${PLAN_ORDER_MAX + 7}`)
+  })
+})
+
+Deno.test(`the projects read lists every repository's planning order, newest run first`, async () => {
+  await withSchema(async (sql, app) => {
+    const shop = await planRun(sql, `acme/shop`, `2026-11-12T08:00:00.000Z`, { order: [] })
+    const seed = await planRun(sql, `acme/seed`, `2026-11-13T08:00:00.000Z`, {
+      order: [`acme/seed#4`],
+    })
+    expect(await plans(app)).toEqual([
+      {
+        repo: `acme/seed`,
+        runId: seed,
+        endedAt: `2026-11-13T08:00:00.000Z`,
+        order: [`acme/seed#4`],
+      },
+      { repo: `acme/shop`, runId: shop, endedAt: `2026-11-12T08:00:00.000Z`, order: [] },
+    ])
+    // The mirror's connection, without the API's camel case, reads the same.
+    expect((await readProjectList(sql, NOW)).plans).toEqual(await plans(app))
+  })
+})
+
+Deno.test(`the projects read ignores a run of another mode named like a planning run`, async () => {
+  await withSchema(async (sql, app) => {
+    await planRun(sql, `acme/shop`, `2026-11-13T08:00:00.000Z`, { order: [`acme/shop#1`] }, {
+      mode: RunMode.Lead,
+    })
+    expect(await plans(app)).toEqual([])
   })
 })

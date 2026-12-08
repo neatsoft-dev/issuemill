@@ -40,6 +40,8 @@ const own = {
   Event: globalThis.Event,
   FormData: globalThis.FormData,
   getComputedStyle: globalThis.getComputedStyle,
+  // A link's navigate port takes only a click to this page's own origin.
+  location: globalThis.location,
 }
 
 beforeAll(() => {
@@ -49,6 +51,7 @@ beforeAll(() => {
     Event: window.Event,
     FormData: window.FormData,
     getComputedStyle: window.getComputedStyle.bind(window),
+    location: window.location,
   })
 })
 
@@ -384,6 +387,64 @@ describe(`PrioritiesScreen`, () => {
     await show({ readAt: COPY_AT, failure: `unreachable` })
     expect(has(`[data-e2e="priorities-copy"]`)).toBe(true)
     expect(has(`[data-e2e="priorities-read-error"]`)).toBe(false)
+  })
+
+  it(`shows no planning section from an older server that carries no plans`, async () => {
+    await show()
+    expect(has(`[data-e2e="priorities-plans"]`)).toBe(false)
+  })
+
+  it(`says no planning run has finished when there are none`, async () => {
+    await show({ plans: [] })
+    expect($(`[data-e2e="priorities-plans"] h2`)?.textContent).toBe(T.plansTitle)
+    expect($(`[data-e2e="priorities-plans"]`)?.textContent).toContain(T.plansNone)
+    expect(has(`[data-e2e="priorities-plan"]`)).toBe(false)
+  })
+
+  it(`shows no planning section while the priorities load or fail`, async () => {
+    await show({ draft: null, failure: `unreachable`, plans: [] })
+    expect(has(`[data-e2e="priorities-plans"]`)).toBe(false)
+  })
+
+  it(`shows each plan closed, its repo, count and end, a run link that navigates, and its issues in order`, async () => {
+    const navigated: string[] = []
+    await show({
+      navigate: (href) => navigated.push(href),
+      plans: [
+        {
+          repo: `acme/shop`,
+          runId: `01a1cc62-8ac8-75b4-ba95-0229c4530fc3`,
+          endedAt: `2026-11-13T08:00:00.000Z`,
+          order: [`acme/shop#2`, `acme/shop#1`],
+        },
+        {
+          repo: `acme/seed`,
+          runId: `01a1cc62-8ac8-75b4-ba95-0229c4530fd4`,
+          endedAt: `2026-11-12T08:00:00.000Z`,
+          order: [`acme/seed#9`],
+        },
+      ],
+    })
+    const plans = all(`[data-e2e="priorities-plan"]`)
+    expect(plans.map((plan) => plan.tagName)).toEqual([`DETAILS`, `DETAILS`])
+    expect(plans.map((plan) => plan.hasAttribute(`open`))).toEqual([false, false])
+    const [shop, seed] = plans.map((plan) => plan.querySelector(`summary`)?.textContent ?? ``)
+    expect(shop.startsWith(`acme/shop · 2 issues · `)).toBe(true)
+    expect(seed.startsWith(`acme/seed · 1 issue · `)).toBe(true)
+    expect(plans[0].querySelector(`summary time`)?.getAttribute(`datetime`))
+      .toBe(`2026-11-13T08:00:00.000Z`)
+    const refs = [...plans[0].querySelectorAll(`ol a`)]
+    expect(refs.map((ref) => [ref.textContent, ref.getAttribute(`href`)])).toEqual([
+      [`acme/shop#2`, `https://github.com/acme/shop/issues/2`],
+      [`acme/shop#1`, `https://github.com/acme/shop/issues/1`],
+    ])
+    const run = [...plans[0].querySelectorAll<HTMLElement>(`a`)]
+      .find((link) => link.textContent === T.openRun)
+    expect(run?.getAttribute(`href`)).toBe(`/runs/01a1cc62-8ac8-75b4-ba95-0229c4530fc3`)
+    await click(plans[0].querySelector(`summary`))
+    expect(plans[0].hasAttribute(`open`)).toBe(true)
+    await click(run ?? null)
+    expect(navigated).toEqual([`/runs/01a1cc62-8ac8-75b4-ba95-0229c4530fc3`])
   })
 
   it(`shows a new read in place of the old one`, async () => {
