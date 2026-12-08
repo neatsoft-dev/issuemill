@@ -279,13 +279,13 @@ steps:
       E2E_SERVICES: environment
       E2E_BUILT: nginx
       # The deadline of one Playwright pass, in seconds. The whole suite runs on one Playwright
-      # worker and took 20 to 23 minutes of the script's default 25, so a slow run, or one failed
-      # test with its retries, ran out of time. This step started 22 to 26 minutes in, and the
-      # offline pass after this one takes about 2, so a run to this deadline ended at about minute
-      # 60 to 64: Woodpecker's 60-minute limit killed pipelines 1537 and 1544 before the script's
-      # own timeout message. The repository's Woodpecker timeout, set on the CI server rather than
-      # in this file, is therefore 75 minutes (#751).
-      E2E_LOCAL_TIMEOUT: "2100"
+      # worker: 180 tests took 27.5 minutes in pipeline 2204, but on a loaded night 184 tests
+      # reached only the 142nd in 35 minutes (pipeline 2783, #926), so 2100 s ran out. This step
+      # starts about 17 minutes in, takes about 4 minutes besides this pass (setup and the offline
+      # pass after it), so a run to this 55-minute deadline ends at about minute 76. The
+      # repository's Woodpecker timeout, set on the CI server rather than in this file, is 90
+      # minutes; keep this deadline at least 10 minutes inside it (#751).
+      E2E_LOCAL_TIMEOUT: "3300"
     commands:
       - deno --version
       - echo "127.0.0.1 app.localhost" >> /etc/hosts

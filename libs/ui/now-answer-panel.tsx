@@ -92,7 +92,7 @@ export interface AnswerPanelProps extends AnswerBodyProps {
 
 /** A `Modal` that is the whole page below `sm`, and a wider panel from `sm` up. */
 const PANEL =
-  `max-sm:m-0 max-sm:min-h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0 sm:max-w-xl`
+  `max-sm:m-0 max-sm:w-full max-sm:min-h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0 sm:max-w-xl`
 
 /**
  * The keys of Previous and Next: `k` and `j` while single keys are on, and Alt with an arrow
