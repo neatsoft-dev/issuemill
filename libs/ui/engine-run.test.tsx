@@ -220,17 +220,21 @@ describe(`EngineRunScreen`, () => {
     expect(markup).not.toContain(`data-e2e="engine-run-activity"`)
   })
 
-  it(`links only the owner's GitHub pull requests and shows any other address as text`, () => {
+  it(`links only GitHub pull requests, any owner's, and shows any other address as text`, () => {
+    const others = [
+      `javascript:alert(1)`,
+      `https://github.com/spy4x/seed/issues/9`,
+      `https://evil.test/spy4x/seed/pull/9`,
+    ]
+    const prs = [`https://github.com/spy4x/seed/pull/3`, `https://github.com/acme/shop/pull/4`]
     const markup = html({
-      run: page({
-        status: `done`,
-        endedAt: NOW,
-        report: { ...REPORT, prs: [`https://github.com/spy4x/seed/pull/3`, `javascript:alert(1)`] },
-      }),
+      run: page({ status: `done`, endedAt: NOW, report: { ...REPORT, prs: [...prs, ...others] } }),
     })
-    expect(hrefs(markup)).toContain(`https://github.com/spy4x/seed/pull/3`)
-    expect(hrefs(markup).some((href) => href.startsWith(`javascript`))).toBe(false)
-    expect(text(markup)).toContain(`javascript:alert(1)`)
+    for (const pr of prs) expect(hrefs(markup)).toContain(pr)
+    for (const other of others) {
+      expect(hrefs(markup).some((href) => href.includes(other))).toBe(false)
+      expect(text(markup)).toContain(other)
+    }
   })
 
   it(`renders the run's own words as text, never as markup`, () => {

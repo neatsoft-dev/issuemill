@@ -15,6 +15,7 @@ import { RunEventKind } from "@server/engine-runs/run.ts"
 import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
+import { MAX_TEXT } from "@server/engine-run/report.ts"
 import {
   DONE_RUN_ID,
   insertRunPageFixture,
@@ -242,6 +243,15 @@ Deno.test(`a run whose parent is gone, with no cost and a non-object answer, rea
 Deno.test(`an id the mirror does not hold reads as no run`, async () => {
   await withMirror(async (_sql, app) => {
     expect(await readEngineRun(app, `01a1cd00-0000-7000-8000-0000000000ee`, NOW)).toBeNull()
+  })
+})
+
+// The new engine's `runs.name` holds at most 100 characters (its `runs_name_check`), so only the
+// mirror's can be longer than the cut.
+Deno.test(`a mirrored run's name is cut to 20,000 characters`, async () => {
+  await withMirror(async (sql, app) => {
+    await sql`UPDATE engine_runs SET name = ${`x`.repeat(MAX_TEXT + 5)} WHERE id = ${RUN_ID}`
+    expect((await readEngineRun(app, RUN_ID, NOW))?.name).toBe(`x`.repeat(MAX_TEXT))
   })
 })
 

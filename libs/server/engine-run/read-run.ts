@@ -164,7 +164,8 @@ async function readMirrorRun(
   now: Date,
 ): Promise<EngineRunPage | null> {
   const [row] = await db<RunPageRow[]>`
-      SELECT r.id, r.name, r.mode, left(r.model, ${MAX_TEXT}) AS model, r.cwd, r.parent, r.issue,
+      SELECT r.id, left(r.name, ${MAX_TEXT}) AS name, r.mode, left(r.model, ${MAX_TEXT}) AS model,
+        left(r.cwd, ${MAX_TEXT}) AS cwd, r.parent, r.issue,
         r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
         left(r.activity, ${MAX_TEXT}) AS activity, r.cost_micros AS "costMicros", r.turns,
         r.result::text AS "resultJson", left(q.title, ${MAX_TEXT}) AS title,
@@ -250,7 +251,8 @@ export async function readNewRun(
   now: Date,
 ): Promise<EngineRunPage | null> {
   const [row] = await sql<(Omit<RunPageRow, `status`> & { status: RunStatus })[]>`
-    SELECT r.id, r.name, r.mode, left(r.model, ${MAX_TEXT}) AS model, r.cwd, NULL::uuid AS parent,
+    SELECT r.id, left(r.name, ${MAX_TEXT}) AS name, r.mode, left(r.model, ${MAX_TEXT}) AS model,
+      left(r.cwd, ${MAX_TEXT}) AS cwd, NULL::uuid AS parent,
       r.issue, r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
       left(r.activity, ${MAX_TEXT}) AS activity, r.cost_micros AS "costMicros", r.turns,
       r.result::text AS "resultJson", left(q.title, ${MAX_TEXT}) AS title,
