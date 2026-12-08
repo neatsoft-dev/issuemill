@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The api and worker services in `infra/compose/compose.shared.yml` pass their environment by name
  * and have no `env_file`, so a variable a process reads reaches its container only when it is

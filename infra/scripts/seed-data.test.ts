@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { DEV_ADMIN_EMAIL } from "@server/auth/demo-accounts.ts"
 import { readSeedOptions, SeedConfigError } from "./seed-data.ts"

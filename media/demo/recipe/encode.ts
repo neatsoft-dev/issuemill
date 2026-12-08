@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Turns a raw take into a project's demo video: `demo.webm` (VP9 + Opus), `demo.mp4` (H.264 + AAC,
  * faststart), `poster.webp` and `poster-640.webp`, all in `out` (normally `media/demo/`). `name`

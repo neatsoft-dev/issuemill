@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `.githooks/pre-push` in a git repository of its own, pushing to a bare remote in a temp folder.
  * A fake `deno` first on PATH records each call and exits with the status the push asks for; its

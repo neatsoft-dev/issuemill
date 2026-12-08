@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds `Dockerfile.base` to the workspace in `deno.jsonc`: older Deno versions fail
  * `deno install` when a workspace member's `deno.json` is missing from the image, and the failure

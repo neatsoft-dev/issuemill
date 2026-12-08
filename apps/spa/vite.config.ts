@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { build, defineConfig } from "vite"
 import { fromFileUrl } from "@std/path"
 import deno from "@deno/vite-plugin"

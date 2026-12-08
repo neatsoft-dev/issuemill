@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { forwardedHead, parseHead, upstreamFor } from "./e2e-local-proxy.ts"
 

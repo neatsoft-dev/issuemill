@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds the Compose files to what may be reached from outside the machine
  * (spy4x/template#353): the proxy serves no dashboard or API of its own and is published on this

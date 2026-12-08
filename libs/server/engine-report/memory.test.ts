@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { Exec } from "@server/engine-queue/github.ts"

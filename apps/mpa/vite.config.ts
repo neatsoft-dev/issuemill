@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import deno from "@deno/vite-plugin"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "vite"

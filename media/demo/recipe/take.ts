@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The raw take of a demo video, recorded from Chrome's screencast: a sharp frame each time the
  * page paints, written to disk with the moment it was painted. A take is a list of shots; what

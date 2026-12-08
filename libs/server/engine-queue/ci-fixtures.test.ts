@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Merge on green against real, recorded GitHub answers (`testing/ci/*.json`): pull request heads
  * and default branches of public repositories on GitHub Actions, CircleCI and Woodpecker, as

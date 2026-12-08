@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 
 // Runs infra/scripts/db-reset.ts itself, as `deno task db:reset` does, against fixture env files.

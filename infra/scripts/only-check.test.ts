@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
 import { focusedLines } from "./only-check.ts"
@@ -67,4 +66,24 @@ Deno.test(`ignores only in prose, names and other options`, () => {
     `const commitOnly = (x) => x`,
   ].join(`\n`)
   expect(focusedLines(source)).toEqual([])
+})
+
+// Lives here because this file's test group may run `deno`.
+Deno.test(`a lone file with no lib reference type-checks with Deno and ES2024 APIs`, async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    const file = `${dir}/lone.ts`
+    await Deno.writeTextFile(
+      file,
+      `export const all = await Array.fromAsync([Deno.env.get(\`HOME\`)])\n`,
+    )
+    const config = fromFileUrl(new URL(`../../deno.jsonc`, import.meta.url))
+    const { code, stderr } = await new Deno.Command(Deno.execPath(), {
+      args: [`check`, `--config`, config, file],
+    }).output()
+    expect(new TextDecoder().decode(stderr)).not.toContain(`error`)
+    expect(code).toBe(0)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
 })

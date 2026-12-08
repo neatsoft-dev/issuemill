@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Seeds a database with the demo's population (docs/demo.md): fake people with months of history,
  * groups, tags, notes, invitations, subscriptions and the newsletter. In development (`ENV=dev`) it

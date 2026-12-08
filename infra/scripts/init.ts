@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task init`: prepares a fresh clone for `deno task dev`. Checks first that the container
  * engine is installed and running. Creates `infra/envs/.env` from `.env.example`, replaces every

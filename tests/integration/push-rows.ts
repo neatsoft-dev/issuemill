@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { createPushTokenStore } from "../../apps/api/services/push-token-store.ts"

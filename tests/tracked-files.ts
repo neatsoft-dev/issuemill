@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The files git tracks, for the tests that read the whole repository. Build output, dependencies
  * and other ignored folders are never listed.

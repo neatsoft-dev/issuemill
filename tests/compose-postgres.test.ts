@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds the Postgres version and its data directory. Development and production
  * (`infra/compose/compose.shared.yml`), CI (`.woodpecker/ci.yml` and `.woodpecker/ci-browser.yml`)

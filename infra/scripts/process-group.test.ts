@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { delay } from "@std/async/delay"
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"

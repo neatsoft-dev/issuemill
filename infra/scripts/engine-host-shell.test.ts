@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds the engine tasks to one rule: a task whose network permission is built from `$DB_HOST`
  * and `$DB_PORT` names a doc that says to set both from a host shell. The task shell has no

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { readEnvRecord } from "@spy4x/platform/server/process"
 import { DEMO_ADMIN_ENV_NAMES, readDemoAdmin, SeedConfigError } from "./options.ts"

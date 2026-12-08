@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { integrationArgs, READS } from "./test-integration.ts"
 import { runsAll } from "./test.ts"

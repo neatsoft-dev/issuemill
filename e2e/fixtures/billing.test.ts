@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { BillingEventType, createStripeBilling, SubscriptionStatus } from "@spy4x/billing"
 import {

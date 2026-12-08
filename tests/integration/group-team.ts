@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import postgres from "postgres"
 import { GroupRole } from "@domain/groups"
 import {

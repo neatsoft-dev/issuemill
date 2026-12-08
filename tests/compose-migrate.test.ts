@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds `infra/compose/compose.shared.yml` to the deploy's migration order: the one-shot `migrate`
  * service applies pending migrations, and every other service built from the API's Dockerfile

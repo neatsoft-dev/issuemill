@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The ApiErrors alert has no metric of the API's own to read: Vector counts the API's answers from
  * its request log (infra/configs/vector.yml) and the rule asks for one status class

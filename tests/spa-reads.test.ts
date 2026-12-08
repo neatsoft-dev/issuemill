@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Keeps every REST request of the SPA, read or write, bound to the user the page was started for
  * (ADR 003). The SPA has one REST function, `apiFetch` in `apps/spa/src/state/api.ts`, and it sends

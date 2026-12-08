@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { BillingStatus } from "@domain/billing"

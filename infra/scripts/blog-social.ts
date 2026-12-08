@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Prints the LinkedIn, Telegram and X texts of one of Seed's own posts (#733), for the owner to
  * paste once the post is live: `deno task blog:social <slug>`. The words come from the post's file

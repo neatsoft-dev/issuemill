@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds every spacing class in `apps/` and `libs/` to the scale `@spy4x/preact-theme/spacing`
  * owns: padding, margin, gap, `space-x/y` and scroll spacing use only its steps, never an

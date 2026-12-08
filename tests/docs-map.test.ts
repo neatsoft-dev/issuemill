@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds `docs/README.md`, the docs map, to the files under `docs/`: every Markdown file there is
  * linked from the map, and every Markdown file the map links to exists. An agent reads the map to

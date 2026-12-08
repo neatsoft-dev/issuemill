@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { MissingEnvError } from "@spy4x/server/config"
 import { describeEnvFileError, parseEnvValues } from "./env-file.ts"

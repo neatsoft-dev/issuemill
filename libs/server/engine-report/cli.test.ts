@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { NTFY_MAX_BYTES, type Push, PushKind } from "@server/engine-pushes/push.ts"

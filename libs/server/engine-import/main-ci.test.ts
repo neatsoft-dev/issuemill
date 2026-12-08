@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type CommitStatus, mainCiState, NO_CI_AFTER_MS } from "./main-ci.ts"

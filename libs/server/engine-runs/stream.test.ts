@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ACTIVITY_MAX, CHUNK_BYTES, readEvents, splitChunk } from "./stream.ts"

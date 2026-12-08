@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task screens <route> [--admin] [--as guest|user|operator]`: saves one route of the SPA or
  * the admin app as screenshots in English and Arabic, light and dark, at 390, 360 and 1440 px, into

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Keeps `docs/offline.md`'s removal steps true. A product deletes the offline layer by following
  * them, so every file outside `apps/spa/src/offline/` that imports the folder must be named there,

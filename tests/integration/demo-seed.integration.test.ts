@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { ImportStatus } from "@domain/imports"
 import { type Context, Hono } from "hono"

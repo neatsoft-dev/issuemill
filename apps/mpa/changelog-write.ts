@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task changelog`: reads the history of the checked-out commit and writes
  * `apps/mpa/changelog.json` (gitignored), which the website's build reads (`vite.config.ts`) for

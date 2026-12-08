@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parseEnvValues } from "./env-file.ts"
 import {

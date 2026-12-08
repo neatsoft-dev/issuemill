@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Records the video of `/how-it-works`, the loop in four steps (spy4x/ringmaster#654), and
  * encodes it into `media/how-it-works/` (see README.md beside this file).

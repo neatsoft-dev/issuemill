@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Resets a development database: drops it, creates it again, applies every migration
  * (`db:migrate`) and seeds the demo data (`db:seed`).

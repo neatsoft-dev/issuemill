@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { NOTE_SEARCH_LIMIT } from "@domain/notes"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"

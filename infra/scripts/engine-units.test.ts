@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 
 /** Every service unit in infra/systemd, with its text. */

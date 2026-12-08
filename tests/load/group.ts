@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task load:group`: builds, removes or explains the large load-test group of one tier
  * (spy4x/seed#440). docs/large-group.md#the-tiers says what a tier holds; docs/load-tests.md says

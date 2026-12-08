@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { netHosts } from "./engine-net-hosts.ts"
 

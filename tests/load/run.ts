@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Runs the k6 load scenarios of this folder against the local development stack, and samples
  * Postgres while each one runs: `deno task load` runs all three, `deno task load browse` one.

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds every catalog to its English source (#216): a missing, extra, empty, stale or malformed
  * translation fails with a message that ends in the command that fixes it, and an English key no

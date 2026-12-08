@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { Hono } from "hono"
 import type postgres from "postgres"

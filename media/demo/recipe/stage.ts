@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * What every screen demo of the panel shares, so a video's `record.ts` holds only its story and
  * its shots: the stack of its own, the made-up operator and runs of `e2e/fixtures/showcase.ts`, the

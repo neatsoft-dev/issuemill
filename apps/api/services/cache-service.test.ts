@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { failOpen, type ICacheStorage } from "@spy4x/platform/cache"
 import { createCacheService } from "./cache-service.ts"

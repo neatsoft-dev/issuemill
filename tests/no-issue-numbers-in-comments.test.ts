@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /// <reference lib="deno.unstable" />
 /**
  * No comment under `apps/`, `libs/` or `e2e/` cites an issue as `(#123)`. Many such numbers named

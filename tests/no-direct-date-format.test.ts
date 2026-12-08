@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Every date and time the apps and `libs/ui` show goes through the one formatter (#163): ts-libs
  * `createFormatters` (`@spy4x/time/format`), handed to the screens by preact-components'

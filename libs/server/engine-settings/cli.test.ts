@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type EngineSettings, main, NO_BUDGET, type SettingsStore } from "./cli.ts"

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"

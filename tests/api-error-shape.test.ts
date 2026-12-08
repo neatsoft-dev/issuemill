@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Every error the API answers has one body, `{ error: { code, message, … } }`, built by
  * `errorResponse` (`apps/api/services/error-response.ts`, docs/api-errors.md). This test walks

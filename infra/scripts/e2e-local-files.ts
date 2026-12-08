@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The file store `deno task e2e:local` gives the API, so a browser test can upload a file. It
  * answers the S3 calls the API's file store makes (`libs/server/files/files.ts`), path-style, from

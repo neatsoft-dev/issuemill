@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `NOTES=false` reaches every part of the API that serves notes (docs/start-a-product.md,
  * "Settings"). `readNotesSetup`, `mountNotesRoutes`, `createNotesOperations`, the admin routes and

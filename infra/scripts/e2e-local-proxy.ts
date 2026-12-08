@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The one origin `deno task e2e:local` serves the app at, as Traefik does in the compose stack:
  * `/api` goes to the API, everything else to what serves the SPA at `SPA_PORT` (the Vite dev server

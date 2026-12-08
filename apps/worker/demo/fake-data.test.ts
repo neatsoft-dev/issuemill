@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { deviceName } from "@spy4x/net/user-agent"
 import { BillingStatus } from "@domain/billing"

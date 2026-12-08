@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds the optional `admin` service in `infra/compose/compose.shared.yml` and its production
  * override to what spy4x/template#146 needs: the admin app runs only under the `admin` profile, on

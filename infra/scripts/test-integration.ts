@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task test:integration`: the integration tests, against your Postgres and Valkey, with
  * `ENV=test` and the read grants they need.

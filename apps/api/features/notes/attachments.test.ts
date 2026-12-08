@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { type AttachmentRules, type Entitlements, PlanError } from "@domain/billing"
 import { GroupRole } from "@domain/groups"

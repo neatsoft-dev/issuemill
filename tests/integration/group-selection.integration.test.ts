@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"

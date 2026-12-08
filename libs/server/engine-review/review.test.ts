@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { expect } from "@std/expect"

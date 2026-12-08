@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { type ComposeHost, runCompose } from "./compose.ts"
 import type { PostgresDataFacts } from "./postgres-data.ts"

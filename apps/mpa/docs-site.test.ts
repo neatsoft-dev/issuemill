@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { fromFileUrl } from "@std/path"

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Keeps the owner's own things out of the code: a private project's name, his home folder, his
  * synced code folder and his GitHub login. Another person installs Issuemill from this repository,

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Where Postgres keeps its data on the host, and the check that stops `deno task compose` from
  * starting Postgres 18 empty beside a Postgres 16 data directory that was never moved over, or on

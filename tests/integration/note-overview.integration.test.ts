@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { PostgresNoteOverview } from "@server/notes/note-overview.ts"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"

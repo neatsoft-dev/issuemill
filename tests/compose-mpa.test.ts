@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds the optional `mpa` service in `infra/compose/compose.shared.yml` to what docs/apps.md's
  * "The SPA and the MPA" section promises: it exists only under the `mpa` profile, so the default

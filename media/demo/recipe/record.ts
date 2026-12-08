@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Records Issuemill's demo video, one issue going from the queue to a merged change while nobody
  * watches, and encodes it into `media/demo/` (see README.md beside this file).

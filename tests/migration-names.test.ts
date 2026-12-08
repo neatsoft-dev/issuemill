@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds migration file names to the rule in docs/aggregates.md ("Naming a migration"): a new
  * migration is named `t_YYYY_MM_DD_HHMMSS_<words>.sql` by the UTC time it was written, and sorts

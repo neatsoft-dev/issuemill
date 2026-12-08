@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { decodeBase64Url, encodeBase64Url } from "@std/encoding/base64url"
 import { type } from "arktype"

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `APP_RUNTIME=node` or `bun` adds `infra/compose/compose.runtime-<runtime>.yml`
  * (`infra/scripts/compose-plan.ts`). Each file must move the three services that run the API's

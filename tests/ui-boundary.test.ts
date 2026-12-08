@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds every module in `libs/ui` to the screen contract in `AGENTS.md`: no store, no router, no
  * app import, no `fetch` or page global, and no `RailShell` (the rule's default `forbiddenNames`).

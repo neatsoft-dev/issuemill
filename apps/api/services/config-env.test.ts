@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { createEnvReader } from "@spy4x/server/config"
 import { isSpaOn, readApiEnv } from "./config-env.ts"

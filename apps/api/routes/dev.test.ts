@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import "@server/engine-settings/testing.ts"
 import { createDevRoute, type DevRouteDeps } from "./dev.ts"

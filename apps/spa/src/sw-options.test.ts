@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The app reads `/config.json` before it renders, so the service worker must store it with the app
  * shell and answer from that copy when the network fails: otherwise the app cannot start offline.

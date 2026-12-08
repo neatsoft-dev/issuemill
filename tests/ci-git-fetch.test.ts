@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds that no Woodpecker step fetches from GitHub. The repository is private, and Woodpecker
  * hands its GitHub login only to the trusted clone image (`docker.io/woodpeckerci/plugin-git`) in

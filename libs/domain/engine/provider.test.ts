@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { DEFAULT_ACCOUNT } from "./account.ts"
 import { Provider, runPlacement } from "./provider.ts"

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { isUuid } from "@spy4x/platform/universal/uuid"
 

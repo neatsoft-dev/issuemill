@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { MemoryAuthStore } from "@spy4x/server/auth/memory-store"
 import { PASSWORD_METHOD } from "@spy4x/server/auth/password"

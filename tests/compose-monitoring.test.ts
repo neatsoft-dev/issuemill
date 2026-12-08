@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds the monitoring services in `infra/compose` to what docs/stack.md's "Monitoring" section
  * promises: the stack is VictoriaMetrics and VictoriaLogs, never Prometheus, Loki or promtail

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The product is called Issuemill. Its first name, Ringmaster, is someone else's trademark
  * (docs/design/website/name-and-domain.md), so no text a person reads may bring it back.

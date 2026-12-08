@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { NOTE_RESTORE_DAYS } from "@domain/notes"

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Reads `infra/envs/.env*` files the way Docker Compose's `--env-file` reads them, for the subset
  * of the format this template uses, so the scripts and Compose agree on every value they read.

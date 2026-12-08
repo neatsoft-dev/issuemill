@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task linkedin:sign-in`: signs the owner in to LinkedIn once, so the worker can post blog
  * posts to their profile (docs/blog.md, "LinkedIn"). It opens nothing by itself: it prints the

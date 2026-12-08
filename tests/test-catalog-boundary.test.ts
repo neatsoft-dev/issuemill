@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Seed's tests run on a plan catalog of their own (`libs/domain/billing/test-plans.ts`), so a
  * product edits `PLANS` and keeps every test passing. That catalog must never reach a running app:

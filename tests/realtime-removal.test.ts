@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Keeps the WebSocket module swappable (ADR 003). Only the composition root,
  * `apps/spa/src/modules.ts`, may import `apps/spa/src/realtime/`: a product that never wants the

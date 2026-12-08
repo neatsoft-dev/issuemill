@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { runCommand } from "@spy4x/platform/server"
 
 /** Name of the Docker network that Traefik and every stack's routed services share. */

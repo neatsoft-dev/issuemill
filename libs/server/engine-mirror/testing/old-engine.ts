@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * A SQLite database shaped like the old engine's, for tests: the DDL, one realistic row per
  * mirrored table, and a generic insert.

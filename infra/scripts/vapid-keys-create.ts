@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Generates VAPID keys for Web Push and writes them to infra/configs/vapid.json,
  * which compose bind-mounts into the API container as /app/vapid.json.

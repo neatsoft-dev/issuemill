@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds `.gitignore` to one rule: the Web Push private key (`vapid.json`) is never tracked, in
  * whatever folder it is written. The API writes it to its working directory by default

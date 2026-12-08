@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Decides which Playwright passes one `deno task e2e:local` makes, and against what: the specs
  * that start the app with no network run against the built SPA, every other spec against the dev

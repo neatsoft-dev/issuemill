@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds `.dockerignore` to one rule: nothing under `infra/envs` or `infra/configs` enters a build
  * context. On the server those folders hold the env file and the Web Push private key, and every

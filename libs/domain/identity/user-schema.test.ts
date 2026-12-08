@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { validate } from "@spy4x/validation"
 import { userBaseSchema, UserRole, userRoleNamed, userRoleValues } from "@domain/identity"

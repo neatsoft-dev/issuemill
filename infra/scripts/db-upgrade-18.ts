@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Moves a server's data from the Postgres 16 container to the Postgres 18 one.
  *

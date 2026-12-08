@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"

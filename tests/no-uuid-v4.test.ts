@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Nothing in this repository creates a UUID version 4 (docs/ids.md). An id is `uuidV7()` from
  * `@spy4x/platform/universal/uuid`, whatever it names. A secret, a value that alone lets its holder

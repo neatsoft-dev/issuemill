@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { type } from "arktype"
 import { websiteNumber, WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"

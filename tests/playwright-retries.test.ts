@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds that CI never retries a browser test. With a retry, a test that fails every second run
  * shows green, and the flake reaches `main` unseen (spy4x/template#394). Each Playwright

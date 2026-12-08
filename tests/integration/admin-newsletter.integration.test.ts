@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type { MiddlewareHandler } from "hono"
 import postgres from "postgres"

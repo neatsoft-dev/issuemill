@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"

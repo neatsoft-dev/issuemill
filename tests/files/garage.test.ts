@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The file store against a real Garage: `deno task test:files` (tests/files/run.sh) starts one and
  * runs this file. Run alone without it, every test fails on the missing settings instead of

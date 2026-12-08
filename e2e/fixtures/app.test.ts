@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type { ConsoleMessage, Locator, Page, Request } from "@playwright/test"
 import { gotoApp } from "./app.ts"

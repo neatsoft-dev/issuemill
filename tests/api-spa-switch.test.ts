@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `SPA=false` reaches the API's gate (docs/apps.md, "Without the SPA"): `config.ts` reads it with
  * `isSpaOn`, whose parsing `apps/api/services/config-env.test.ts` checks, and `index.ts` hands it

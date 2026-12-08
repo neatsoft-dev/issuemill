@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Copies the app to a server over SSH and starts it there with Compose.
  *

@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The engine's dependency lists keep their members in alphabetical order, so two pull requests
  * that each add a member add it at different lines and do not conflict. Each list is read from its

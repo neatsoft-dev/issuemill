@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { sha256Hex } from "@spy4x/platform/tokens"

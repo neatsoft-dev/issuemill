@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { exactSpec, planLines, planPasses, SMOKE_SPECS } from "./e2e-local-plan.ts"
 

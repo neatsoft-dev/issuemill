@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * The SPA container writes `/config.json` at start with `apps/spa/runtime-config.sh`, from the
  * variables named in `apps/spa/public-env.allow`. Everything in that file reaches every visitor's
