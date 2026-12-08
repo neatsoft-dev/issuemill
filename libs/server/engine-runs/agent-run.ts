@@ -88,7 +88,7 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
     return refuse(`the body is over ${NTFY_MAX_BYTES} bytes`)
   }
   try {
-    pushArgs([`--title`, title, ...(urgent ? [`--urgent`] : []), body])
+    pushArgs([`--title`, title, ...(urgent ? [`--urgent`] : []), `--`, body])
   } catch (error) {
     return usage((error as Error).message)
   }

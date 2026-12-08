@@ -2541,3 +2541,36 @@ Deno.test(`an Antigravity run refused at the quota on stderr ends limited and ho
     expect(holds.map((hold) => hold.account)).toEqual([AGY_ACCOUNT])
   })
 })
+
+Deno.test(`run pushes: the supervisor sends a push while claude still runs, and only once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const push = { kind: PushKind.Good, title: `Deploy done`, body: `seed is on v2` }
+    expect(await askPush(sql, id, push, new Date(w.clock.at))).toBe(true)
+    // The fake claude runs until the push goes out, or 10 s pass and the test fails.
+    let release = () => {}
+    const sent = new Promise<void>((resolve) => release = resolve)
+    const guard = setTimeout(release, 10_000)
+    const pusher = w.deps.push
+    w.deps.push = (push, runId) => {
+      release()
+      return pusher(push, runId)
+    }
+    let pushedWhileRunning = 0
+    w.deps.exec = async () => {
+      await sent
+      pushedWhileRunning = w.pushed.length
+      return { success: true, code: 0, stdout: ``, stderr: `` } as RunCommandResult
+    }
+    // Every loop turns every 10 ms of real time, so the push loop gets its turn while claude runs.
+    w.deps.sleep = () => new Promise((resolve) => setTimeout(resolve, 10))
+    try {
+      await supervise(w.deps, id)
+    } finally {
+      clearTimeout(guard)
+    }
+    expect(pushedWhileRunning).toBe(1)
+    expect(w.pushed).toEqual([[push, id]])
+  })
+})

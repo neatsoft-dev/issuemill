@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { main, type PushCliDeps } from "./cli.ts"
+import { main, pushArgs, type PushCliDeps } from "./cli.ts"
 import { NTFY_MAX_BYTES, type Push, PushKind } from "./push.ts"
 import { envOf } from "./testing/fake-ntfy.ts"
 
@@ -69,6 +69,16 @@ Deno.test(`bad arguments exit 2 and send nothing`, async () => {
   const big = world({}, `x`.repeat(NTFY_MAX_BYTES + 1))
   expect((await main([`--title`, `t`, `-`], big.deps)).code).toBe(2)
   expect([...w.sent, ...big.sent]).toEqual([])
+})
+
+Deno.test(`every argument after -- is a word, even one that starts with --`, () => {
+  expect(pushArgs([`--title`, `t`, `--`, `--not a flag`])).toEqual({
+    title: `t`,
+    urgent: false,
+    body: `--not a flag`,
+  })
+  expect(pushArgs([`--title`, `t`, `--`, `--urgent`]).urgent).toBe(false)
+  expect(() => pushArgs([`--title`, `t`, `--now`, `--`, `body`])).toThrow(`unknown flag --now`)
 })
 
 Deno.test(`a push that was not sent exits 1 with the reason`, async () => {

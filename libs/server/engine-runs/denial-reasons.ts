@@ -62,7 +62,8 @@ export function collectDenialReasons(
 /**
  * The refusal reasons of calls `ids` in the events file `events` of `size` bytes, by id: read
  * from its start, {@link CHUNK_BYTES} at a time, until every id has one or the file ends. A
- * missing file gives none.
+ * missing file gives none, and a read that throws ends the search with the reasons found so far,
+ * so each refused call still gets its lesson, without a reason.
  */
 export async function readDenialReasons(
   files: RunFilesPort,
@@ -73,7 +74,7 @@ export async function readDenialReasons(
   const reasons = new Map<string, string>()
   let offset = 0
   while (ids.size > reasons.size && offset < size) {
-    const bytes = await files.readFrom(events, offset, CHUNK_BYTES)
+    const bytes = await files.readFrom(events, offset, CHUNK_BYTES).catch(() => null)
     if (!bytes || bytes.length === 0) break
     const chunk = splitChunk(bytes, offset + bytes.length >= size)
     if (chunk.consumed === 0) break

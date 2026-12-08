@@ -105,23 +105,24 @@ the host with it.
   - e2e-spa: the SPA behind nginx (`e2e/spa/run.sh`).
 - `lighthouse` builds the website and runs `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`).
   The dependency install and the esbuild download before the build get three attempts each, so a
-  dropped download does not fail the step; the build itself is not retried. The website's pages, served behind nginx with gzip, must score at least 95 for performance and
-  100 for accessibility, best practices and SEO in Lighthouse mobile. The pages are listed in
+  dropped download does not fail the step; the build itself is not retried. The website's pages,
+  served behind nginx with gzip, must score at least 95 for performance and 100 for accessibility,
+  best practices and SEO in Lighthouse mobile. The pages are listed in
   `apps/mpa/lighthouse/lighthouserc.json`, and the nightly run and a tag measure each three times. A
-  pull request measures only the pages in `apps/mpa/lighthouse/quick.ts`, also three
-  times each against the median (`LIGHTHOUSE_PAGES=quick`), with the same scores. When none of
-  the files Woodpecker lists in `CI_PIPELINE_FILES` can change what a page loads (`feedsPages` in
-  `quick.ts`: `apps/mpa`, `libs/ui`, the manifests, the lockfile and `ci-browser.yml`), a low
-  performance score only warns, since a loaded host scores 0.76 on pages nothing changed;
-  accessibility, best practices and SEO always fail the step. An unknown file list keeps
-  performance failing. It starts when `ready` and `browser` have
-  ended, and the e2e steps wait for it, so nothing else of `ci-browser.yml` runs beside it. The nightly run and a tag
-  always run it, and a push to `main` never. A pull request runs it only when it changes a file the website is built from: the
-  `path` list of the step in `ci-browser.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, the
-  `libs/server` members the website imports, the two API files its stand-in blog API serves,
-  `i18n`, the guides in `docs/*.md`, the manifests, `deno.lock` and `ci-browser.yml` itself). A new
-  import of the website from another folder adds that folder to the list.
-  The e2e steps depend on it as optional, so they still run when it is skipped.
+  pull request measures only the pages in `apps/mpa/lighthouse/quick.ts`, also three times each
+  against the median (`LIGHTHOUSE_PAGES=quick`), with the same scores. When none of the files
+  Woodpecker lists in `CI_PIPELINE_FILES` can change what a page loads (`feedsPages` in `quick.ts`:
+  `apps/mpa`, `libs/ui`, the manifests, the lockfile and `ci-browser.yml`), a low performance score
+  only warns, since a loaded host scores 0.76 on pages nothing changed; accessibility, best
+  practices and SEO always fail the step. An unknown file list keeps performance failing. It starts
+  when `ready` and `browser` have ended, and the e2e steps wait for it, so nothing else of
+  `ci-browser.yml` runs beside it. The nightly run and a tag always run it, and a push to `main`
+  never. A pull request runs it only when it changes a file the website is built from: the `path`
+  list of the step in `ci-browser.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, the `libs/server`
+  members the website imports, the two API files its stand-in blog API serves, `i18n`, the guides in
+  `docs/*.md`, the manifests, `deno.lock` and `ci-browser.yml` itself). A new import of the website
+  from another folder adds that folder to the list. The e2e steps depend on it as optional, so they
+  still run when it is skipped.
 - `image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun` build the Node and Bun images of
   the API and the website with kaniko, pushing nothing. `image-mpa-prod` builds the website's
   production image the same way, from `Dockerfile.base` and `apps/mpa/dockerfile.prod` joined into

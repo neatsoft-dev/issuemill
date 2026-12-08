@@ -26,7 +26,7 @@ export interface PushCliOutcome {
 
 /** How the command is called. */
 export const USAGE =
-  `engine:push --title <title> [--urgent] <body>|-   (- reads the body from stdin)`
+  `engine:push --title <title> [--urgent] [--] <body>|-   (- reads the body from stdin)`
 
 /** The arguments, as typed. A title is one line of visible text. */
 const PushArgs = type({
@@ -41,13 +41,17 @@ type PushArgs = typeof PushArgs.infer
 /** A run id `ENGINE_RUN_ID` may hold; any other value is ignored. */
 const RunId = type(`string.uuid`)
 
-/** Splits and checks the arguments; throws on a bad one. */
+/** Splits and checks the arguments; throws on a bad one. Every argument after `--` is a word. */
 export function pushArgs(args: readonly string[]): PushArgs {
   let title: string | undefined
   let urgent = false
   const words: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
+    if (arg === `--`) {
+      words.push(...args.slice(i + 1))
+      break
+    }
     if (arg === `--urgent`) urgent = true
     else if (arg === `--title`) {
       title = args[++i]

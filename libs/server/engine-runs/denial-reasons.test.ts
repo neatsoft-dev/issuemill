@@ -77,6 +77,26 @@ Deno.test(`reading stops once every refused call has its reason`, async () => {
   expect(files.reads).toHaveLength(1)
 })
 
+Deno.test(`a failed read keeps the reasons found before it`, async () => {
+  for (const goodReads of [0, 1]) {
+    const lines = [
+      toolResult(`toolu_1`, DONT_ASK),
+      ...moreThanAChunk,
+      toolResult(`toolu_2`, DONT_ASK),
+    ]
+    const files = fakeFiles()
+    files.append(EVENTS, `${lines.join(`\n`)}\n`)
+    const size = files.files.get(EVENTS)!.length
+    const readFrom = files.readFrom
+    files.readFrom = (path, offset, length) =>
+      files.reads.length < goodReads
+        ? readFrom(path, offset, length)
+        : Promise.reject(new Error(`EIO`))
+    const found = await readDenialReasons(files, EVENTS, size, new Set([`toolu_1`, `toolu_2`]))
+    expect([...found.keys()]).toEqual(goodReads ? [`toolu_1`] : [])
+  }
+})
+
 Deno.test(`a missing events file gives no reasons`, async () => {
   const files = fakeFiles()
   expect((await readDenialReasons(files, EVENTS, 100, new Set([`toolu_1`]))).size).toBe(0)

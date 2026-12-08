@@ -58,6 +58,14 @@ Deno.test(`push refuses a body over ntfy's 4096 bytes`, async () => {
   })
 })
 
+Deno.test(`push takes a body that starts with --, as text`, async () => {
+  const outcome = await main([`push`, `Title`, `--not a flag`], untouched(null))
+  expect(outcome).toEqual({
+    code: 1,
+    body: { success: false, error: `push works only inside a run (no ENGINE_RUN_ID)` },
+  })
+})
+
 Deno.test(`push outside a run is refused before the database`, async () => {
   for (const runId of [null, ``, `not-a-run'; DROP TABLE runs; --`]) {
     const outcome = await main([`push`, `Title`, `body`], untouched(runId))
