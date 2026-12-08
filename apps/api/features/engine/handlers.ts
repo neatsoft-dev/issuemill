@@ -788,7 +788,8 @@ export function createEngineProjectReviewHandler(
  * `engine.ceiling.set`: sets the new engine's own lead ceiling with a `CeilingBody`
  * `{ value, expected }` and answers the `CeilingChange`. A payload that is no `CeilingBody` is
  * `CEILING_INVALID`; a ceiling that is neither `expected` nor `value` now is `CEILING_CHANGED` with
- * the ceiling now. A `value` equal to the ceiling now writes nothing whatever `expected` says.
+ * the ceiling now. A `value` equal to the ceiling now writes no audit row or notice, whatever
+ * `expected` says (`setCeiling`).
  */
 export function createEngineCeilingSetHandler(
   dependencies: EngineHandlerDependencies,

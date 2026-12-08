@@ -184,6 +184,21 @@ Deno.test(`with a live project, the signals read the own pause and lead limits`,
   })
 })
 
+Deno.test(`with a live project, the signals obey the own ceiling over the mirrored one, and its 0 is none`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 2)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('shop', FALSE, ${NOW})`
+    await run(sql, uuidV7(), 3)
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '1')`
+    expect((await readSignals(sql)).free).toBe(false)
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (2, 1)`
+    expect((await readSignals(sql)).free).toBe(true)
+    await sql`UPDATE engine_ceiling SET max_leads = 0`
+    expect((await readSignals(sql)).free).toBe(true)
+  })
+})
+
 Deno.test(`with no live project, the signals ignore the own pause and lead limits`, async () => {
   await withSchema(async (sql) => {
     await project(sql, `acme/shop`, 1)

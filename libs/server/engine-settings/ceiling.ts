@@ -30,7 +30,11 @@ const CEILING_LOCK = 4_900_219
  * `max_leads`, which reads as none when it is unset or no whole number from 1.
  */
 export async function readCeiling(sql: postgres.Sql): Promise<number> {
-  const own = await readOwnCeiling(sql)
+  return ceilingOver(sql, await readOwnCeiling(sql))
+}
+
+/** The ceiling in force given the own one `own` ({@link readOwnCeiling}), 0 for none. */
+async function ceilingOver(sql: postgres.Sql, own: number | null | undefined): Promise<number> {
   if (own !== undefined) return own ?? 0
   const [row] = await sql<{ value: string }[]>`
     SELECT value FROM engine_meta WHERE key = 'max_leads'`
@@ -42,8 +46,10 @@ export async function readCeiling(sql: postgres.Sql): Promise<number> {
  * with its `engine.ceiling_set` audit row (`{ old, new }`) and a change notice that refreshes open
  * dashboards. A `value` equal to the ceiling now is `unchanged`, whatever `expected` says, so a
  * retried set that landed already answers as it did; any other ceiling that is not `expected` is
- * `changed` with the ceiling now. Neither writes anything, so a retried set logs once. Two sets take
- * one lock, so the second reads the first's value. `value` must be a valid ceiling already.
+ * `changed` with the ceiling now. Neither writes an audit row or a notice, so a retried set logs
+ * once, and `changed` writes nothing. An `unchanged` set with no own row stores `value` as the own
+ * ceiling, so a later change of the mirrored one no longer moves it. Two sets take one lock, so the
+ * second reads the first's value. `value` must be a valid ceiling already.
  */
 export async function setCeiling(
   sql: postgres.Sql,
@@ -55,15 +61,22 @@ export async function setCeiling(
     const db = tx as unknown as postgres.Sql
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${CEILING_LOCK})`
-    const current = await readCeiling(db)
+    const own = await readOwnCeiling(db)
+    const current = await ceilingOver(db, own)
     const change = { ceiling: value, previous: current }
+    const store = () =>
+      db`
+        INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (${value}, ${actor.userId})
+        ON CONFLICT (id) DO UPDATE
+          SET max_leads = EXCLUDED.max_leads, updated_by = EXCLUDED.updated_by, updated_at = now()`
     // Checked before `expected`: a retried set that already landed is unchanged, not a conflict.
-    if (value === current) return { outcome: `unchanged`, change }
+    if (value === current) {
+      // The mirrored ceiling becomes the own one, so a later mirror change no longer moves it.
+      if (own === undefined) await store()
+      return { outcome: `unchanged`, change }
+    }
     if (current !== expected) return { outcome: `changed`, current }
-    await db`
-      INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (${value}, ${actor.userId})
-      ON CONFLICT (id) DO UPDATE
-        SET max_leads = EXCLUDED.max_leads, updated_by = EXCLUDED.updated_by, updated_at = now()`
+    await store()
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (

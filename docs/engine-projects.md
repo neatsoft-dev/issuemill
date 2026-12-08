@@ -344,14 +344,19 @@ as for the lead limit. The answers, in order:
 | 200    |                   | `{ ceiling, previous }`: the ceiling now and the one before, 0 for none.                     |
 
 The ceiling now is the row set here (`engine_ceiling`) when there is one, else the old engine's
-mirrored `max_leads`, else 0. A `value` equal to it writes nothing, whatever `expected` says, so a
-retry of a change that landed answers 200 again. Undo is the same command with the two numbers
+mirrored `max_leads`, else 0. A `value` equal to it answers 200 with the two numbers equal,
+whatever `expected` says, so a retry of a change that landed answers 200 again. It writes no audit
+row and no notification, since the ceiling in force did not change; with no row here it still
+writes the `engine_ceiling` row, so a later change of the mirrored `max_leads` no longer moves the
+ceiling, and with a row here it writes nothing. Undo is the same command with the two numbers
 swapped. A change writes the `engine_ceiling` row (the ceiling, who set it and when), an
 `audit_events` row of kind `engine.ceiling_set` with `{ old, new }` in `details`, and an engine
 change notification. Two sets at once take one lock, so the second answers 409, or 200 unchanged.
 
 While any project is live, the tick and the dispatcher stop starting runs once the lead runs going
-reach this ceiling; with no row here they keep the mirrored one. With no project live they read
+reach this ceiling; with no row here they keep the mirrored one. A row here of 0 is no ceiling,
+even when the mirrored `max_leads` is set, so only each project's lead limit bounds how many lead
+runs go at once. With no project live they read
 only the mirrored ceiling, like every other setting. The set never writes the mirrored `engine_meta`
 nor the old engine's file. Limits shows and sets it; no CLI sets limits, so outside that page the
 command is sent over the socket or `POST /api/call/engine.ceiling.set`.

@@ -299,8 +299,65 @@ Deno.test(`with no own ceiling the mirrored one is read, and a stale expected is
       reason: `CEILING_CHANGED`,
       details: { code: `CEILING_CHANGED`, current: 3 },
     })
-    // The value it is now writes nothing, whatever expected says: a retry that landed is no conflict.
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a set equal to the mirrored ceiling stores it as the own one, with no audit row or notice, and a second writes nothing`, async () => {
+  await withWorld(async (world) => {
+    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '3')`
+    const before = await written(world.sql)
+
+    // Equal, whatever expected says: a retry that landed is no conflict, and the ceiling in force
+    // did not change, but the own row keeps it when the mirror changes.
+    const equal = await world.call(`engine.ceiling.set`, ceiling(3, 0))
+    expect(await equal.json()).toEqual({ ceiling: 3, previous: 3 })
+    const stored = await written(world.sql)
+    expect(stored).toEqual({ ...before, ceiling: [{ max_leads: 3, updated_by: world.admin }] })
+    expect(await world.notices()).toEqual([])
+
     expect((await world.call(`engine.ceiling.set`, ceiling(3, 0))).status).toBe(200)
+    expect(await written(world.sql)).toEqual(stored)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`with no ceiling anywhere a set of 0 stores an own 0, with no audit row or notice`, async () => {
+  await withWorld(async (world) => {
+    const before = await written(world.sql)
+    const none = await world.call(`engine.ceiling.set`, ceiling(0, 5))
+    expect(await none.json()).toEqual({ ceiling: 0, previous: 0 })
+    expect(await written(world.sql))
+      .toEqual({ ...before, ceiling: [{ max_leads: 0, updated_by: world.admin }] })
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a set over the mirrored ceiling stores the own one, with its audit row and notice`, async () => {
+  await withWorld(async (world) => {
+    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '3')`
+    const set = await world.call(`engine.ceiling.set`, ceiling(2, 3))
+    expect(await set.json()).toEqual({ ceiling: 2, previous: 3 })
+    expect(await world.sql`SELECT max_leads, updated_by FROM engine_ceiling`)
+      .toEqual([{ max_leads: 2, updated_by: world.admin }])
+    expect(await audits(world.sql, CEILING_SET_EVENT)).toEqual([
+      expect.objectContaining({ actor_user_id: world.admin, details: { old: 3, new: 2 } }),
+    ])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
+Deno.test(`a set equal to the own ceiling writes nothing, whatever expected says`, async () => {
+  await withWorld(async (world) => {
+    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '5')`
+    // Set by someone else, so a rewrite of the row would show in `updated_by`.
+    const other = await account(world.sql, UserRole.ADMIN)
+    await world.sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (3, ${other})`
+    const before = await written(world.sql)
+
+    const equal = await world.call(`engine.ceiling.set`, ceiling(3, 0))
+    expect(await equal.json()).toEqual({ ceiling: 3, previous: 3 })
     expect(await written(world.sql)).toEqual(before)
     expect(await world.notices()).toEqual([])
   })
