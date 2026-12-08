@@ -5,10 +5,12 @@
  * queries rewritten for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
  *
  * The new engine's own runs (`runs`, `run_events`) join the mirrored ones, and the queue items of
- * its live projects (`queue_items`, `issue_links`) join the mirrored queue. A run or an issue in
- * both counts once, as the new engine's row. The open lessons are both engines' (`lessons`,
- * `engine_lessons`), and so are the load holds (`tick_load_holds` with a live project,
- * `engine_load_holds`), a hold both engines saw counted once.
+ * its projects live in the window (`queue_items`, `issue_links`) join the mirrored queue. A
+ * project is live in the window when it is live now or the tick started, continued or planned
+ * work in it then (`tick_decisions`). A run or an issue in both counts once, as the new engine's
+ * row. The open lessons are both engines' (`lessons`, `engine_lessons`), and so are the load
+ * holds (`tick_load_holds` with a project live in the window, `engine_load_holds`), a hold both
+ * engines saw counted once.
  *
  * Every row is checked with arktype. A JSON column the report cannot read (a run's `result`, a
  * queue item's `waits_on`) reads as empty, a run's `result` field by field, so one bad row never
@@ -23,7 +25,7 @@ import { CARRIED_PREFIX } from "@server/engine-queue/carry-over.ts"
 import { HOLD_MOMENT_MS } from "@server/engine-parity/classify.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readLimitsSum } from "@server/engine-settings/groups.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
@@ -179,7 +181,9 @@ export async function readDigest(
          WHERE ${inWindow()} AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = r.id)
         UNION ALL
         SELECT o.id::text, o.name, o.issue, (${tx.array(STATUS_ARRAY)}::text[])[o.status],
-               o.mode = ${RunMode.Lead}, o.activity, o.cost_micros::float8, o.result, o.started_at
+               o.mode = ${RunMode.Lead}, o.activity,
+               -- A run with no cost yet costs its estimate, as today's spend counts it.
+               COALESCE(o.cost_micros, o.estimate_micros)::float8, o.result, o.started_at
           FROM runs o
          WHERE ${ownInWindow()}
          ) u ORDER BY started_at, id COLLATE "C"`,
@@ -251,18 +255,25 @@ export async function readDigest(
            AND at >= ${since} AND at < ${now}
          ORDER BY at, id`,
     )
-    // The new engine's queue items of the window, as `q`, in its live projects only: a project in
+    // The projects live in the window: live now, or with a start, continue or plan the tick records
+    // only off shadow mode in the window, since `queue_projects` keeps no history of the flag.
+    const liveProjects = () =>
+      tx`SELECT p.project FROM queue_projects p WHERE NOT p.shadow
+        UNION SELECT d.project FROM tick_decisions d
+         WHERE d.kind IN (${DecisionKind.Start}, ${DecisionKind.Continue}, ${DecisionKind.Plan})
+           AND d.project IS NOT NULL AND d.at >= ${since} AND d.at < ${now}`
+    // The new engine's queue items of the window, as `q`, in projects live in it only: a project in
     // shadow mode started nothing, so its items are what the tick would have done.
     const ownLive = () =>
       tx`q.updated_at >= ${since} AND q.updated_at < ${now}
-        AND q.project IN (SELECT p.project FROM queue_projects p WHERE NOT p.shadow)`
+        AND q.project IN (${liveProjects()})`
     // Whether the new engine worked the mirrored item `q` in the window, so its row wins. A queued
     // or dropped row is only the tick's plan: the tick drops an issue the old engine closed.
     const heldHere = () =>
       tx`SELECT 1 FROM queue_items o WHERE lower(o.issue) = lower(q.issue)
         AND o.status NOT IN (${QueueStatus.Queued}, ${QueueStatus.Dropped})
         AND o.updated_at >= ${since} AND o.updated_at < ${now}
-        AND o.project IN (SELECT p.project FROM queue_projects p WHERE NOT p.shadow)`
+        AND o.project IN (${liveProjects()})`
     // A done row the first live pass carried from the old queue (`carry-over.ts`) was merged by the
     // old engine before then: no work of this window, so it neither counts nor hides the old row.
     const notCarried = (alias: string) =>
@@ -288,9 +299,12 @@ export async function readDigest(
            AND NOT EXISTS (${heldHere()} AND ${notCarried(`o`)})
         UNION ALL
         SELECT q.issue, q.title,
-          -- A done item keeps no run: its last ended run on the issue wrote its answer.
+          -- A done item keeps no run: the lead run that settled it wrote its answer, the last one
+          -- on the issue ended by the item's last change, else the last one ended before now. A
+          -- later read-only or failed run does not hide its PRs.
           (SELECT o.result FROM runs o WHERE lower(o.issue) = lower(q.issue)
-             AND o.ended_at < ${now} ORDER BY o.ended_at DESC, o.id DESC LIMIT 1),
+             AND o.mode = ${RunMode.Lead} AND o.ended_at < ${now}
+           ORDER BY (o.ended_at <= q.updated_at) DESC, o.ended_at DESC, o.id DESC LIMIT 1),
           (SELECT l.to_issue FROM engine_issue_links l
             WHERE l.from_issue = q.issue AND l.kind = 'step_of'
             ORDER BY l.to_issue COLLATE "C" LIMIT 1),
@@ -372,9 +386,9 @@ export async function readDigest(
          WHERE at >= ${since} AND at < ${now}
          ORDER BY sec DESC, at DESC, session_id COLLATE "C" LIMIT ${SLOW_STEPS}`,
     )
-    // The holds of both engines. A tick's hold counts only with a live project, as the shadow tick
-    // started nothing, and only with no mirrored hold within HOLD_MOMENT_MS: while both engines
-    // ran, they held the same load, as the parity report pairs them (`classify.ts`).
+    // The holds of both engines. A tick's hold counts only with a project live in the window, as
+    // the shadow tick started nothing, and only with no mirrored hold within HOLD_MOMENT_MS: while
+    // both engines ran, they held the same load, as the parity report pairs them (`classify.ts`).
     const loadHolds = checked(
       `engine_load_holds and tick_load_holds`,
       LoadRows,
@@ -389,7 +403,7 @@ export async function readDigest(
                  COALESCE(jsonb_array_length(t.let_through), 0)::int4, t.at, 1, NULL, t.tick_id
             FROM tick_load_holds t
            WHERE t.at >= ${since} AND t.at < ${now}
-             AND EXISTS (SELECT 1 FROM queue_projects p WHERE NOT p.shadow)
+             AND EXISTS (${liveProjects()})
              AND NOT EXISTS (SELECT 1 FROM engine_load_holds e
                               WHERE e.at BETWEEN t.at - ${HOLD_MOMENT_MS} * interval '1 millisecond'
                                 AND t.at + ${HOLD_MOMENT_MS} * interval '1 millisecond')

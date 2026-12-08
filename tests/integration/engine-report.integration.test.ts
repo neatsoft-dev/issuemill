@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { saveBlockerStates } from "@server/engine-queue/store.ts"
 import { fitPush } from "@server/engine-pushes/fit.ts"
 import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
@@ -673,12 +674,17 @@ async function insertOwnRun(
     cause?: string
     /** The lead mode when left out. */
     mode?: number
+    /** $2.50 when left out; `null` for a run that has none yet. */
+    cost?: number | null
+    /** 0 when left out. */
+    estimate?: number
   },
 ) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-      max_turns, issue, started_at, ended_at, status, cost_micros, result, cause)
+      max_turns, issue, started_at, ended_at, status, cost_micros, estimate_micros, result, cause)
     VALUES (${run.id}, 'lead', ${run.mode ?? 3}, 'opus', 'medium', '/home/u/sync/code', 600,
-      1000000, 10, ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status}, 2500000,
+      1000000, 10, ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status},
+      ${run.cost === undefined ? 2500000 : run.cost}, ${run.estimate ?? 0},
       ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)},
       ${run.cause ?? null})`
 }
@@ -849,6 +855,150 @@ Deno.test(`an item of a project in shadow mode is left out, as the tick only pla
     await liveProject(sql, `shop`, true)
     await ownItem(sql, `acme/shop#8`, 6)
     expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+  })
+})
+
+/** The lead run that finished `acme/seed#7`, ended when {@link ownItem} marks the item done. */
+const SETTLING = {
+  issue: `acme/seed#7`,
+  status: 2,
+  start: at(`12T00:00`),
+  end: at(`12T01:00`),
+  result: { summary: `Shipped the form.`, prs: [`https://github.com/acme/seed/pull/8`] },
+}
+const SETTLED = [`acme/seed#7`, [`https://github.com/acme/seed/pull/8`], `Shipped the form.`]
+
+Deno.test(`a done item shows its finishing lead run's PRs, not a later read-only run's`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await insertOwnRun(sql, { id: uuidV7(), ...SETTLING, end: at(`12T00:40`) })
+    // It ended before the item's last change too, so only its mode tells it apart.
+    await insertOwnRun(sql, {
+      id: uuidV7(),
+      issue: `acme/seed#7`,
+      mode: 1,
+      status: 2,
+      start: at(`12T00:45`),
+      end: at(`12T00:50`),
+      result: { summary: `Read the issue.` },
+    })
+    await ownItem(sql, `acme/seed#7`, 6)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([SETTLED])
+  })
+})
+
+Deno.test(`a done item shows its finishing lead run's PRs, not a lead run that failed after it was done`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await insertOwnRun(sql, { id: uuidV7(), ...SETTLING })
+    await insertOwnRun(sql, {
+      id: uuidV7(),
+      issue: `acme/seed#7`,
+      status: 6,
+      start: at(`12T01:30`),
+      end: at(`12T02:00`),
+      result: { summary: `Failed.` },
+    })
+    await ownItem(sql, `acme/seed#7`, 6)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([SETTLED])
+  })
+})
+
+Deno.test(`a done item whose only lead run ended after it was done shows that run, not an earlier read-only run`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await insertOwnRun(sql, {
+      id: uuidV7(),
+      issue: `acme/seed#7`,
+      mode: 1,
+      status: 2,
+      start: at(`12T00:00`),
+      end: at(`12T00:30`),
+      result: { summary: `Read the issue.` },
+    })
+    await insertOwnRun(sql, { id: uuidV7(), ...SETTLING, end: at(`12T01:30`) })
+    await ownItem(sql, `acme/seed#7`, 6)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([SETTLED])
+  })
+})
+
+Deno.test(`a running own run costs its estimate in the report, as today's spend counts it`, async () => {
+  await withSchema(async (sql) => {
+    await insertOwnRun(sql, {
+      id: uuidV7(),
+      status: 1,
+      start: at(`12T02:00`),
+      end: null,
+      cost: null,
+      estimate: 1_200_000,
+    })
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.runs.map((r) => r.costMicros)).toEqual([1_200_000])
+    expect(facts.todayMicros).toBe(1_200_000)
+  })
+})
+
+Deno.test(`an ended own run costs its cost in the report, not its estimate`, async () => {
+  await withSchema(async (sql) => {
+    await insertOwnRun(sql, { ...ownRun(), estimate: 900_000 })
+    expect((await readDigest(sql, SINCE, NOW)).runs.map((r) => r.costMicros)).toEqual([2_500_000])
+  })
+})
+
+/** A decision the tick recorded for `project` at `time`. */
+const decision = (sql: postgres.Sql, project: string, kind: DecisionKind, time: string) =>
+  sql`INSERT INTO tick_decisions (id, tick_id, at, project, kind, reason)
+    VALUES (${uuidV7()}, ${uuidV7()}, ${at(time)}, ${project}, ${kind}, 'test')`
+
+Deno.test(`a done item of a project set back to shadow mode is kept when the tick started work there in the window`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `shop`, true)
+    await decision(sql, `shop`, DecisionKind.Start, `11T23:00`)
+    await ownItem(sql, `acme/shop#8`, 6)
+    expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([`acme/shop#8`])
+  })
+})
+
+Deno.test(`a done item of a shadow project is left out when the tick only would have started work`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `shop`, true)
+    await decision(sql, `shop`, DecisionKind.WouldStart, `11T23:00`)
+    await ownItem(sql, `acme/shop#8`, 6)
+    expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+  })
+})
+
+Deno.test(`a done item of a shadow project is left out when the tick started work there only before the window`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `shop`, true)
+    await decision(sql, `shop`, DecisionKind.Start, `11T20:00`)
+    await ownItem(sql, `acme/shop#8`, 6)
+    expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+  })
+})
+
+Deno.test(`a waiting item of a project set back to shadow mode is kept, its mirrored copy hidden`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `shop`, true)
+    await decision(sql, `shop`, DecisionKind.Start, `11T23:00`)
+    await ownItem(sql, `acme/shop#9`, 2, { waitsOn: [`acme/shop#1`] })
+    await queue(sql, `acme/shop#9`, `waiting`, `12T00:00`)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.waiting.map((w) => [w.issue, w.waitsOn])).toEqual([
+      [`acme/shop#9`, [`acme/shop#1`]],
+    ])
+  })
+})
+
+Deno.test(`a tick's load hold counts when a project set back to shadow mode started work in the window`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `shop`, true)
+    await decision(sql, `shop`, DecisionKind.Continue, `11T22:00`)
+    await tickHold(sql, `11T23:00`)
+    expect((await readDigest(sql, SINCE, NOW)).loadHolds.map((h) => h.value)).toEqual([12])
   })
 })
 

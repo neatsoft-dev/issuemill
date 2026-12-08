@@ -13,18 +13,23 @@ from this instance as well:
   run's cause in `runs.cause` ([engine-queue.md](engine-queue.md#when-a-pass-runs)), so those runs
   count in the follow-up line. The new engine has no child runs, so its runs add nothing to the
   deadline-request line; a run that hit its deadline counts as timed out.
-- **The new engine's queue** (`queue_items`) joins the mirrored queue for its live projects only: a
-  project in shadow mode starts nothing, so its items are only what the tick would have done. An
+- **The new engine's queue** (`queue_items`) joins the mirrored queue for its projects live in the
+  window only: a project in shadow mode starts nothing, so its items are only what the tick would
+  have done. A project counts as live in the window when it is live now or the tick recorded a
+  start, continue or plan for it in the window, which it does only off shadow mode, so a project
+  set back to shadow keeps its earlier rows. An
   issue the new engine worked in the window (waiting, claimed, blocked or done) shows once, as the
   new engine's row. A queued or dropped row is only the tick's plan, so the mirror's row stays: an
   issue the old engine finished, which the tick then dropped, still counts as merged. A done item
   keeps no run,
-  so its PRs and summary come from the latest run that ended on its issue.
+  so its PRs and summary come from the lead run that settled it: the last lead run on its issue
+  that ended by the item's last change, else the last one that ended before the report's end. A
+  later read-only or failed run does not hide them.
 - **The new engine's lessons** (`lessons`) join the old engine's (`engine_lessons`): each kind's
   open lessons of both count together, its newest detail shown.
-- **The tick's load holds** (`tick_load_holds`) join the mirrored ones while a project is live. A
-  tick hold within 5 minutes of a mirrored one is the same load, seen by both engines, and counts
-  once, as the mirror's.
+- **The tick's load holds** (`tick_load_holds`) join the mirrored ones while a project is live in
+  the window. A tick hold within 5 minutes of a mirrored one is the same load, seen by both
+  engines, and counts once, as the mirror's.
 - Today's spend and the sum of the group limits (item 2 below), the slowest steps, which the
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
   engine's own pause (item 7 below), and the groups with their limits and holds (item 8 below).
@@ -122,7 +127,8 @@ Then, in this order, each section only when it has something:
    and merged issues of no group, when there are any. The parity report compares the text without
    these sections, which the old engine never wrote.
 9. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
-   run reads `(handed to merge)`), cost, summary, PRs (as `PR owner/repo#n`), notes, what it needs
+   run reads `(handed to merge)`), cost (a new-engine run's estimate until its cost is known, as
+   today's spend counts it), summary, PRs (as `PR owner/repo#n`), notes, what it needs
    from the owner, a reported injection, and what a running one does now.
 
 Text a run wrote is quoted with its id, on one line, at most 300 characters, so it cannot pass for
