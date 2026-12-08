@@ -73,6 +73,19 @@ a hold: a queued or dropped row that names no run and holds no handoff, merges o
 and, if queued, no reason (a wake's note, a settled watch or a run's end, such as `stopped`), or
 none, which the hold creates from the old row's title, source and rank. A row the gate sweep adopted with its PR's merge keeps it.
 
+A carried row leaves like the new queue's own row of its status:
+
+- A carried `waiting` row is woken by the new queue's own wakes and requeue check. For the pass
+  that carries it, its stamp is the old row's last write, so that pass's requeue check compares
+  the times the old queue compared. The row is saved with the pass time, so when that first pass
+  ends before its requeue check (a pause, a full lead ceiling, or no project with a lead limit),
+  an issue that changed before the carry no longer wakes it; a later change to the issue, or what
+  it waits on settling, still does. This can only happen once per project, on the pass that
+  carries it.
+- A carried `blocked` row names no run, so only the owner releases it: Now's "Needs you" lists it
+  like any blocked item, and its **Mark done** queues it again ([Marked done](#marked-done)). No
+  wake, closed blocker or timer moves it.
+
 From then on the pass reads nothing of a live project's old queue (`withoutLiveOldQueue`): no old
 hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, release or `unblock:` chain of its
 issues, and no mirrored red main of its repositories, whose red main is the dispatcher's
@@ -1471,9 +1484,8 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
 
 - **A blocked item.** `queue_items` holds that issue blocked and last changed at the moment the
   owner saw it blocked (the answer's `blocked_since`). An item blocked again later, no longer
-  blocked, or not in `queue_items` (Now still reads blocked items from the old `engine_queue`,
-  [#304](https://github.com/spy4x/ringmaster/issues/304)) is left alone, and the answer stays
-  live.
+  blocked, or not in `queue_items` (a project in shadow mode, whose blocked items Now reads from
+  the old `engine_queue`) is left alone, and the answer stays live.
 - **A run's action** (an ask of kind `action` sourced `run:<run id>`, still open), and the item
   blocked on that run, if there is one. An item blocked on another run stays blocked.
 
