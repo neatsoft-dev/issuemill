@@ -77,6 +77,7 @@ import {
 } from "./plan.ts"
 import { planners } from "./planners.ts"
 import {
+  anotherRunWorks,
   blockedReason,
   CHECKS_RUNNING,
   type Decision,
@@ -326,8 +327,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * item without a handoff or a merge to finish while its project's milestone has work
  * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its issue; its body
  * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
- * `gh` could not read its blockers; or a pull request its handoff names still has checks running),
- * `dropped` (closed or no longer a candidate), `waiting` (on its unmet "Needs pipelines" lines,
+ * `gh` could not read its blockers; a pull request its handoff names still has checks running; or
+ * a run started or continued earlier in the pass on its issue), `dropped` (closed or no longer a
+ * candidate), `waiting` (on its unmet "Needs pipelines" lines,
  * checked first, else with its blockers; an item that finishes a merge never waits on either),
  * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
  * counts as finishing a merge. Every start or would-be start takes a slot in its project and under
@@ -897,6 +899,14 @@ async function pass(
         reason: `${CHECKS_RUNNING} ${pending.join(`, `)}`,
         ...of(item),
       })
+      skipped++
+      continue
+    }
+    // A continuation decided earlier in the pass works on its issue as a running run does.
+    const mine = item.issue.toLowerCase()
+    const taken = state.started.find((slot) => slot.issue?.toLowerCase() === mine)
+    if (taken?.issue) {
+      decide({ kind: DecisionKind.Skipped, reason: anotherRunWorks(taken.issue), ...of(item) })
       skipped++
       continue
     }

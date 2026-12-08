@@ -1440,6 +1440,25 @@ Deno.test(`a live parked run is decided as a continue, and a shadow one only wou
   })
 })
 
+Deno.test(`a queued item on the issue of a continuation in the same pass is skipped, in any letter case`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 5)
+    await ownUsage(sql)
+    // Another case in the owner only: the repository part names the project, shop.
+    const ref = `ACME/shop#1`
+    const id = await parked(sql, { issue: ref })
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(ref, fake.view(issue(1), SHOP))
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toContainEqual(
+      [DecisionKind.Skipped, `${SHOP}#1`, `another run works on ${ref}`],
+    )
+    expect(await aboutRun(sql, id)).toEqual([
+      [DecisionKind.WouldContinue, `continue parked run ${id}`],
+    ])
+  })
+})
+
 Deno.test(`a live project's own planning input holds its next plan until it is 12 hours old`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)

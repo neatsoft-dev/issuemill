@@ -61,19 +61,21 @@ const clears = (why: string): Refusal => ({ why, lasts: false })
  * Why the old engine's `whyNot` refuses to continue `run` as a lead run now, or `null`. Lasting: a
  * model it does not know, a folder outside the code root, or an issue that is no `owner/repo#n`
  * or is not by the owner. Clearing: another running writing run in the same folder, another running
- * run on its issue, or an author `gh` could not read.
+ * run or a slot in `started` (decided earlier in the pass) on its issue, or an author `gh` could
+ * not read.
  */
 export async function whyNot(
   run: ParkedRun,
   running: readonly RunningRun[],
   github: GitHub,
+  started: readonly Slot[] = [],
 ): Promise<Refusal | null> {
   if (!MODELS.includes(run.model)) return lasts(`--model must be one of ${MODELS.join(`, `)}`)
   if (!inCodeRoot(run.cwd)) return lasts(`--cwd must lie in the code root`)
   if (running.some((other) => other.mode === RunMode.Write && other.cwd === run.cwd)) {
     return clears(`another writing run holds ${run.cwd}`)
   }
-  if (run.issue && running.some((other) => other.issue === run.issue)) {
+  if (run.issue && [...running, ...started].some((other) => other.issue === run.issue)) {
     return clears(`another run works on ${run.issue}`)
   }
   if (run.issue) {
@@ -95,7 +97,8 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
  * overall ceiling ends the pass (`stopped`, and `true`
  * is returned); in a `held` pass, a reached finishing cap is `skipped`. A project in `live` (off
  * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
- * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal or a full
+ * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal (a slot
+ * in `started` on its issue, such as an earlier continuation, refuses as a running run does) or a full
  * project is `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live
  * project and `would_continue` on another, which takes a slot in `started` for the rest of the pass
  * and counts as finishing in a `held` pass. A continuation is never exclusive and never an unblock
@@ -167,7 +170,7 @@ export async function continueParked(
         continue
       }
     }
-    const refused = await whyNot(parked, inputs.running, github)
+    const refused = await whyNot(parked, inputs.running, github, started)
     if (refused) {
       if (isLive && refused.lasts) {
         record({ parked: parked.id, kind: ParkedEventKind.Refused, detail: refused.why })

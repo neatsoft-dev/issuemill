@@ -70,6 +70,13 @@ Deno.test(`a running planning run of the project plans nothing, without a row`, 
   expect(lead.started).toEqual([])
 })
 
+Deno.test(`a running planning run of another project's repository does not hold this plan back`, () => {
+  const other = running({ mode: RunMode.Plan, project: `oko`, cwd: `/home/u/sync/code/oko` })
+  expect(decide(plan(1, 2), { running: [other] }).rows.map((row) => row.kind)).toEqual([
+    DecisionKind.WouldPlan,
+  ])
+})
+
 Deno.test(`no slot under the ceiling is a skipped row too, for a live project as well`, () => {
   for (const live of [new Set<string>(), new Set([`shop`])]) {
     const full = decide(plan(1, 2), { ceiling: 1 }, live, [item(`acme/oko#1`)])

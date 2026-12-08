@@ -86,6 +86,22 @@ Deno.test(`a busy folder, a run on the issue or an unreadable author refuses onl
   expect(fake.calls).toEqual([])
 })
 
+Deno.test(`a writing run in another folder does not refuse a continuation`, async () => {
+  const { github: gh } = github()
+  const writer = running({ mode: RunMode.Write, cwd: `${CWD}-other`, lead: false })
+  expect(await whyNot(parked(), [writer], gh)).toBe(null)
+})
+
+Deno.test(`a continuation decided earlier in the pass on the issue refuses only for now`, async () => {
+  const { github: gh } = github()
+  const slot = (issue: string): Slot => ({ project: `shop`, issue, exclusive: false, source: `` })
+  expect(await whyNot(parked(), [], gh, [slot(`acme/shop#1`)])).toEqual({
+    why: `another run works on acme/shop#1`,
+    lasts: false,
+  })
+  expect(await whyNot(parked(), [], gh, [slot(`acme/shop#3`)])).toBe(null)
+})
+
 /** Runs {@link continueParked} and answers its rows, whether it ended the pass, and the slots. */
 async function decide(
   over: Parameters<typeof inputs>[0],
@@ -137,6 +153,16 @@ Deno.test(`a refusal is a skipped row with the old reason and takes no slot`, as
   expect(rows.map((row) => [row.kind, row.reason])).toEqual([
     [DecisionKind.Skipped, `continue refused: acme/shop#2 is not by acme`],
     [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+  ])
+  expect(started.length).toBe(1)
+})
+
+Deno.test(`a second parked run on the issue of a continuation is skipped and takes no slot`, async () => {
+  const second = parked({ id: `second` })
+  const { rows, started } = await decide({ parked: [parked(), second] })
+  expect(rows.map((row) => [row.kind, row.reason])).toEqual([
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue second: another run works on acme/shop#1`],
   ])
   expect(started.length).toBe(1)
 })
