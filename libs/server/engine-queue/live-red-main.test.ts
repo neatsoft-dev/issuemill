@@ -10,7 +10,7 @@ import {
   readMain,
   type RedStore,
 } from "./live-red-main.ts"
-import { deciding } from "./merge-green.ts"
+import { canceled, deciding } from "./merge-green.ts"
 import { redMainTitle } from "./red-main.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
@@ -243,6 +243,90 @@ Deno.test(`an error on the newest commit of main, a pipeline that failed to star
 
 Deno.test(`a canceled pipeline inside a red streak neither ends it nor starts it`, () => {
   const commits = [redCommit(), errorCommit(), redCommit(OLDER_RED), errorCommit(), greenCommit()]
+  const call = readMain({ commits })
+  expect(call.kind === `red` && call.red.firstRed).toBe(OLDER_RED)
+})
+
+const CRON = `https://ci.example.com/repos/19/pipeline/1205/1`
+/**
+ * A commit whose push pipeline a newer push canceled while its cron pipeline is in `cron`, as
+ * 16f96010 of spy4x/preact-components: push `ERROR`, cron `PENDING`, the rollup `FAILURE`.
+ */
+const withCron = (cron: string, oid = CANCELED_SHA): MainCommit => ({
+  oid,
+  state: `FAILURE`,
+  contexts: [
+    { context: `ci/woodpecker/push/ci`, state: `ERROR`, targetUrl: PIPELINE },
+    { context: `ci/woodpecker/cron/ci`, state: cron, targetUrl: CRON },
+  ],
+})
+
+Deno.test(`a canceled pipeline next to an unfinished or green one counts as canceled, a failed one not`, () => {
+  const pushPending: MainCommit = {
+    oid: CANCELED_SHA,
+    state: `PENDING`,
+    contexts: [{ context: `ci/woodpecker/push/ci`, state: `PENDING`, targetUrl: PIPELINE }],
+  }
+  expect([
+    canceled(withCron(`PENDING`)),
+    canceled(withCron(`EXPECTED`)),
+    canceled(withCron(`SUCCESS`)),
+    canceled(withCron(`FAILURE`)),
+    canceled(pushPending),
+  ]).toEqual([true, true, true, false, false])
+})
+
+Deno.test(`a canceled push pipeline with a pending cron under a newer commit leaves main green`, () => {
+  expect(readMain({ commits: [RUNNING, withCron(`PENDING`), greenCommit()] })).toEqual({
+    kind: `green`,
+    commit: GREEN_SHA,
+    url: GREEN_PIPELINE,
+  })
+})
+
+Deno.test(`a canceled push pipeline with a pending cron files no red main`, async () => {
+  const s = setup([RUNNING, withCron(`PENDING`), greenCommit()])
+  await s.pass()
+  expect(s.store.rows.size).toBe(0)
+  expect(writes(s.fake)).toEqual([])
+  expect(s.pushes).toEqual([])
+})
+
+Deno.test(`a canceled push pipeline with an expected cron under a newer commit is passed over`, () => {
+  expect(deciding([RUNNING, withCron(`EXPECTED`), greenCommit()])).toBe(2)
+})
+
+Deno.test(`a canceled push pipeline with a failed cron under a newer commit is red`, () => {
+  const call = readMain({ commits: [RUNNING, withCron(`FAILURE`), greenCommit()] })
+  expect(call.kind === `red` && call.red.commit).toBe(CANCELED_SHA)
+})
+
+Deno.test(`a canceled push pipeline with a green cron under a newer commit is passed over`, () => {
+  expect(deciding([RUNNING, withCron(`SUCCESS`), greenCommit()])).toBe(2)
+})
+
+Deno.test(`a commit whose only push pipeline still runs is skipped as unfinished`, () => {
+  const pushPending: MainCommit = {
+    oid: CANCELED_SHA,
+    state: `PENDING`,
+    contexts: [{ context: `ci/woodpecker/push/ci`, state: `PENDING`, targetUrl: PIPELINE }],
+  }
+  expect(deciding([RUNNING, pushPending, greenCommit()])).toBe(2)
+})
+
+Deno.test(`the newest commit with a canceled push pipeline and a pending cron is red`, () => {
+  const call = readMain({ commits: [withCron(`PENDING`), greenCommit()] })
+  expect(call.kind === `red` && call.red.commit).toBe(CANCELED_SHA)
+})
+
+Deno.test(`a canceled push pipeline with a pending cron neither ends a red streak nor starts it`, () => {
+  const commits = [
+    redCommit(),
+    withCron(`PENDING`),
+    redCommit(OLDER_RED),
+    withCron(`PENDING`, `f`.repeat(40)),
+    greenCommit(),
+  ]
   const call = readMain({ commits })
   expect(call.kind === `red` && call.red.firstRed).toBe(OLDER_RED)
 })

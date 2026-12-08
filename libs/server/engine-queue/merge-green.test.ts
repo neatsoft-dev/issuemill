@@ -1944,3 +1944,21 @@ Deno.test(`a green PR whose head is behind main and does not conflict merges at 
   expect(leads.started).toEqual([])
   expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
 })
+
+/** A main commit whose push pipeline was canceled while its cron pipeline still runs. */
+const canceledWithCron = (oid = `d`.repeat(40)): MainCommit => ({
+  oid,
+  state: `FAILURE`,
+  contexts: [
+    { context: `ci/woodpecker/push/ci`, state: `ERROR`, targetUrl: null },
+    { context: `ci/woodpecker/cron/ci`, state: `PENDING`, targetUrl: null },
+  ],
+})
+
+Deno.test(`a canceled main commit with a pending cron under a newer commit holds no merge`, () => {
+  merges([commit(`PENDING`, `e`.repeat(40)), canceledWithCron(), commit(`SUCCESS`, `f`.repeat(40))])
+})
+
+Deno.test(`the newest main commit, canceled with a pending cron, holds the merge as red`, () => {
+  held({}, `main is red at ddddddd`, [canceledWithCron(), commit(`SUCCESS`, `f`.repeat(40))])
+})

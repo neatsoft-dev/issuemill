@@ -55,14 +55,15 @@ const STOPPED = [`ERROR`, `CANCELLED`]
 
 /**
  * Whether `commit`'s checks say only that a pipeline did not run: at least one is `ERROR` or
- * `CANCELLED`, the rest green. Woodpecker posts `error` for a pipeline canceled or skipped by a
- * newer push and `failure` for one that failed; GitHub Actions concludes such a run `CANCELLED`;
- * GitHub rolls each up as `FAILURE`. Pure.
+ * `CANCELLED`, the rest green or unfinished. Woodpecker posts `error` for a pipeline canceled or
+ * skipped by a newer push and `failure` for one that failed; GitHub Actions concludes such a run
+ * `CANCELLED`; GitHub rolls each up as `FAILURE`. An unfinished check (a cron pipeline still
+ * running on the same commit) says nothing yet, so it does not count. Pure.
  */
 export function canceled(commit: MainCommit): boolean {
   const states = commit.contexts.map(({ state }) => state)
   return states.some((s) => STOPPED.includes(s)) &&
-    states.every((s) => STOPPED.includes(s) || GREEN.includes(s))
+    states.every((s) => STOPPED.includes(s) || GREEN.includes(s) || UNFINISHED.includes(s))
 }
 
 /** The combined states of a commit whose checks failed. */

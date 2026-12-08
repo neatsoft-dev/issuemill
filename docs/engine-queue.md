@@ -1142,10 +1142,10 @@ the newest of the 20 newest commits with finished checks decides, its statuses a
 alike. Woodpecker posts the status `error`
 for a pipeline a newer push canceled or skipped and `failure` for one that failed, while GitHub
 rolls both up as `FAILURE`; GitHub Actions concludes such a run `CANCELLED`. So a commit with a
-newer one whose checks are only `error` or `CANCELLED` and green is passed over, by merge on green
-too: main stays what the next older finished commit says. On the newest commit the same checks, a
-pipeline that failed to start, are red. For a live project nothing reads
-`engine_red_mains`.
+newer one whose checks are only `error` or `CANCELLED`, green or unfinished (a cron pipeline
+still running) is passed over, by merge on green too: main stays what the next older finished
+commit says. On the newest commit the same checks, a pipeline that failed to start, are red. For
+a live project nothing reads `engine_red_mains`.
 
 | Main                   | Row in `tick_red_mains`                 | Result                                                          |
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------- |
