@@ -4,10 +4,12 @@
 # the action only reads the pull request's commits and comments through the API. The action is
 # pinned to the commit of its v2.6.1 tag. The rest of CI is Woodpecker.
 #
-# The job skips pull requests the owner or a GitHub App opened, instead of an `allowlist`: the
-# action matches its allowlist against the free-text git author name of a commit whose email has
-# no GitHub account, so anyone could pass by naming their commits `spy4x`. A pull request's author
-# login cannot be faked that way.
+# The job skips pull requests the owner opened, by the author's exact login, instead of an
+# `allowlist`: the action matches its allowlist against the free-text git author name of a commit
+# whose email has no GitHub account, so anyone could pass by naming their commits `spy4x`. A pull
+# request's author login cannot be faked that way. Bots sign like everyone else, because any GitHub
+# App counts as a bot, one an outsider installs included. A bot this repository uses is skipped by
+# its exact login (such as `dependabot[bot]`), added next to the owner's in both halves of `if`.
 #
 # The `cla-signatures` branch must exist before the first run, holding `signatures/v1/cla.json`
 # with `{"signedContributors": []}`: v2.6.1 fails on a missing file instead of creating it. A new
@@ -30,11 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       (github.event_name == 'pull_request_target' &&
-        github.event.pull_request.user.login != 'spy4x' &&
-        github.event.pull_request.user.type != 'Bot') ||
+        github.event.pull_request.user.login != 'spy4x') ||
       (github.event.issue.pull_request &&
         github.event.issue.user.login != 'spy4x' &&
-        github.event.issue.user.type != 'Bot' &&
         (github.event.comment.body == 'recheck' ||
           github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
     steps:
