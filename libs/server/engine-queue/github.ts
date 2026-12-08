@@ -1,18 +1,24 @@
 /**
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
- * shape throws, naming the command. These methods write to GitHub:
- * - {@link GitHub.dropWip}, {@link GitHub.mergePull} and {@link GitHub.commentPull}, which the
- *   dispatcher's merge on green calls (`merge-green.ts`), {@link GitHub.mergePull} also the merge of
- *   a release's bump PR (`release-tag.ts`), and {@link GitHub.closeIssue}, which
- *   only its close-out of a narrowed issue (`narrowed.ts`) and the end of a live red main
- *   (`live-red-main.ts`) call;
- * - {@link GitHub.createIssue}, which the fix issue of a live red main and an owner's note filed
- *   as an issue (`owner-notes.ts`) call;
- * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
- *   settling a waiting run calls for its `waits_on` (`settle.ts`);
- * - {@link GitHub.redeliverPull}, which merge on green calls for a gate-passed head with no checks;
- * - {@link GitHub.createPull}, which only the bump of a recorded release calls (`release-bump.ts`).
+ * shape throws, naming the command. These methods write to GitHub, the same list as
+ * `GITHUB_WRITES` (`read-only.ts`):
+ * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed} and
+ *   {@link GitHub.redeliverPull}: only merge on green (`merge-green.ts`), the last two for a red
+ *   GitHub Actions run and for a gate-passed head with no checks;
+ * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
+ *   (`release-tag.ts`);
+ * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
+ *   live red main (`live-red-main.ts`);
+ * - {@link GitHub.createIssue}: the fix issue of a live red main and an owner's note filed as an
+ *   issue (`owner-notes.ts`);
+ * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
+ *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
+ * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, and the
+ *   publish step of a release (`release-publish.ts`);
+ * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
+ *   a waiting run for its `waits_on` (`settle.ts`), and an applied plan (`apply-plan.ts`);
+ * - {@link GitHub.createPull}: only the bump of a recorded release (`release-bump.ts`).
  *
  * @module
  */

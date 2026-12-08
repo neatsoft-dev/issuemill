@@ -2011,6 +2011,33 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
   })
 })
 
+Deno.test(`a pass closes the narrowed issue whose queue item stored the merged PR`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const narrowed = `acme/shop#5`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, merges,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${narrowed}, 'shop', 'Narrowed', 'p1', 1, ${QueueStatus.Queued},
+        ${sql.json([{ pr: GATE_PR, head: GATE_HEAD }])}, ${NOW}, ${NOW})`
+    const fake = gatePassedGh()
+    fake.views.set(narrowed, fake.view(issue(5), `acme/shop`))
+    const repository_url = `https://api.github.com/repos/acme/shop`
+    fake.restIssues.set(narrowed, { number: 5, state: `open`, repository_url })
+    fake.stepHits.set(`acme/shop`, [{ number: 6, body: `Step of #5`, author: { login: `acme` } }])
+    fake.closingPulls.set(`acme/shop`, [])
+    const view = fake.mergeViews.get(GATE_PR)!
+    fake.mergeViews.set(GATE_PR, { ...view, body: `Narrows #5 to its first step.` })
+    const { deps } = starter(sql, () => Promise.resolve())
+    const log: string[] = []
+    const github = ghCli(fake.exec)
+    const pass = { sql, github, now: () => NOW, signals: signals(), conditions: conditions() }
+    await startingPass({ ...pass, scan: () => Promise.resolve(true) }, deps, (t) => log.push(t))
+    expect(log).toContain(`merge-green: closed ${narrowed}: ${GATE_PR} finished its narrowed scope`)
+    const closed = fake.calls.filter((argv) => argv[1] === `issue` && argv[2] === `close`)
+    expect(closed.map((argv) => argv[3])).toEqual([`5`])
+  })
+})
+
 Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async () => {
   await withSchema(async (sql) => {
     await project(sql, `acme/shop`, 1)
