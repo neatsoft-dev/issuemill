@@ -18,19 +18,23 @@ import type { DigestLine, ReportSection } from "./report.ts"
 /** A longer cell is cut here, so one huge value cannot swamp the comment. */
 export const CELL_CHARS = 300
 
-/** `owner/repo#n`, which GitHub would link, adding a "mentioned" event to the issue. */
-const ISSUE_REF = /[\w.-]+\/[\w.-]+#\d+/g
+/**
+ * What GitHub would link on posting: `@user`, `@org/team` (a ping) and `owner/repo#n` (a
+ * "mentioned" event on the issue).
+ */
+const MENTION = /@[\w-]+(?:\/[\w.-]+(?:#\d+)?)?|[\w.-]+\/[\w.-]+#\d+/g
 
 /**
- * `text` safe in a table cell: one line, at most {@link CELL_CHARS} characters, backslashes and
- * pipes escaped and `<` written as an entity, so a value cannot close the table or open an HTML tag.
- * Issue references become code spans, so posting the report mentions no issue.
+ * `text` safe in a table cell: one line, at most {@link CELL_CHARS} characters, backslashes, pipes
+ * and backticks escaped and `<` written as an entity, so a value cannot close the table, open an
+ * HTML tag or a code span. Mentions and issue references become code spans, so posting the report
+ * pings nobody and mentions no issue.
  */
 function cell(text: string | null): string {
   const flat = (text ?? `–`).replaceAll(`\n`, ` `)
   const cut = flat.length > CELL_CHARS ? `${flat.slice(0, CELL_CHARS)}…` : flat
-  return cut.replaceAll(`\\`, `\\\\`).replaceAll(`|`, `\\|`).replaceAll(`<`, `&lt;`)
-    .replace(ISSUE_REF, (ref) => `\`${ref}\``)
+  return cut.replaceAll(`\\`, `\\\\`).replaceAll(`|`, `\\|`).replaceAll("`", "\\`")
+    .replaceAll(`<`, `&lt;`).replace(MENTION, (ref) => `\`${ref}\``)
 }
 
 const row = (cells: (string | null)[]) => `| ${cells.map(cell).join(` | `)} |`

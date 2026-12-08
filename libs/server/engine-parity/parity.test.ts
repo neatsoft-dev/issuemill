@@ -284,6 +284,22 @@ Deno.test(`issue references in the Markdown report are code spans, so posting it
   expect(md.replaceAll(/`[^`\n]*`/g, ``)).not.toMatch(/[\w.-]+\/[\w.-]+#\d+/)
 })
 
+Deno.test(`a mention in a Markdown cell is a code span, so posting the report pings nobody`, () => {
+  const shadow = {
+    ...SHADOW,
+    runs: [...SHADOW.runs, run(`06:00`, `cc @someone and @org/team on @spy4x/seed#3`)],
+  }
+  const md = parityMarkdown(buildParity(inputs({ shadow })))
+  expect(md).toContain(`| cc \`@someone\` and \`@org/team\` on \`@spy4x/seed#3\` |`)
+  expect(md.replaceAll(/`[^`\n]*`/g, ``)).not.toMatch(/@\w/)
+})
+
+Deno.test(`a backtick next to an issue reference in a Markdown cell leaves it one code span`, () => {
+  const shadow = { ...SHADOW, runs: [...SHADOW.runs, run(`06:00`, "`spy4x/seed#3` and \\`")] }
+  const md = parityMarkdown(buildParity(inputs({ shadow })))
+  expect(md).toContain("| \\``spy4x/seed#3`\\` and \\\\\\` |")
+})
+
 Deno.test(`the Markdown report of a day without tick decisions says so in the queue section`, () => {
   const md = parityMarkdown(buildParity(inputs({ shadow: { ...SHADOW, decisions: [] } })))
   const queue = md.slice(md.indexOf(`## Queue: differs`), md.indexOf(`## Pushes: clean`))

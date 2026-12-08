@@ -20,7 +20,8 @@ DB_HOST=127.0.0.1 DB_PORT=5442 \
 
 Without `--markdown` it prints one JSON line, `{ "success": true, "output": <report> }` or
 `{ "success": false, "error": … }`. The Markdown is meant for a GitHub comment. It writes every
-`owner/repo#n` as code, so posting it adds no "mentioned" event to the issues it lists.
+`owner/repo#n` and `@name` as code, and escapes backticks in values, so posting it adds no
+"mentioned" event to the issues it lists and pings nobody.
 
 It reads both databases and writes to neither: SQLite is opened read-only, and Postgres is read in
 read-only snapshots. It runs no program.
