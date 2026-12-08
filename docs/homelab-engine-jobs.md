@@ -364,18 +364,20 @@ there by hand since no session should work in it) goes back to `main` by itself 
 with local changes, or with a head `main` lacks, waits for a person, as below.
 
 The file also holds why the update is stuck: the skip reason of the last pass (a checkout off
-`main`, dirty or diverged, checks not green, or a pass that failed before it could decide) and when
-that reason first held. The reason is a key, not the text, so checks that still run while `main`
-moves count as one hold. When one reason has held for an hour while `origin/main` is ahead of the
-deployed commit, the pass sends a push (a pass that fails cannot tell whether `main` is ahead,
+`main`, dirty or diverged, checks not green, or a pass that failed before it could decide) and since
+when deploys have been held. A new reason takes over the hold and keeps its start and its last
+push, so checks that still run while `main` moves, or alternate with a failing fetch, count as one
+hold. A file whose hold alone is malformed loses only the hold, never the deployed commit. When
+the hold has lasted an hour while `origin/main` is ahead of the deployed commit, the pass sends a
+push (a pass that fails cannot tell whether `main` is ahead,
 so failing for an hour pushes either way), `issuemill: update stuck`, naming the reason and
 since when, and sends it again every 24 hours while the hold lasts. The push is urgent, so the
-daily cap on good-news pushes never holds it. A push that fails is sent again the next pass, and
-its `engine-update push` log line carries the error `engine:push` answered, or what the task said
+daily cap on good-news pushes never holds it. The pass records the push before sending it, so a
+state file that cannot be written sends none instead of one every pass. A push that fails is sent
+again the next pass, and its `engine-update push` log line carries the error `engine:push` answered, or what the task said
 when it gave no answer. From that hour on, the daily report opens with `Deploys stopped since <time>:
-<reason>`. A new reason starts a new hold, and a
-successful deploy clears it, so a later skip pushes again. Main deployed already, or a commit
-skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
+<reason>`. A successful deploy clears the hold, so a later skip pushes again. Main deployed
+already, or a commit skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
 hold does not write the file.
 
 A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for

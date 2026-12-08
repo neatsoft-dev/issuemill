@@ -10,6 +10,7 @@ import {
 import type { MainCommit } from "../../libs/server/engine-queue/github.ts"
 import {
   afterDeploy,
+  afterSkip,
   decide,
   exitCode,
   type Facts,
@@ -360,13 +361,14 @@ Deno.test(`a detached head whose commit is not in main stays where it is and dep
   expect(written.map(({ held }) => held?.reason)).toEqual([SkipReason.Branch])
 })
 
-Deno.test(`a checkout that fails to go back to main fails the pass and deploys nothing`, async () => {
-  const { deps, ran } = detached({ [CHECKOUT_MAIN]: no(1, `error: pathspec 'main'`) })
+Deno.test(`a checkout that fails to go back to main fails the pass, logs its output and deploys nothing`, async () => {
+  const { deps, ran, lines } = detached({ [CHECKOUT_MAIN]: no(1, `error: pathspec 'main'`) })
   expect(await updatePass(deps)).toEqual({
     success: false,
     error: `git checkout failed: error: pathspec 'main'`,
   })
   expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
+  expect(lines).toContain(`stdout:\n\nstderr:\nerror: pathspec 'main'`)
 })
 
 /** Commits between the deployed `OLD` and the newest, `NEW`: `MID`, then `LATE`, then `TOP`. */
@@ -611,6 +613,30 @@ Deno.test(`a deploy that fails twice for one commit pushes once and is not tried
   expect(written.map(({ failures }) => failures)).toEqual([1, 2])
 })
 
+Deno.test(`a failed deploy step logs all it printed, past the short error`, async () => {
+  for (const command of DEPLOY_STEPS) {
+    const out = `OUT-START ${`o`.repeat(500)} OUT-END`
+    const err = `ERR-START ${`e`.repeat(500)} ERR-END`
+    const { deps, lines } = host({
+      [command]: { success: false, code: 1, stdout: out, stderr: err },
+    })
+    const result = await updatePass(deps)
+    expect(result.success).toBe(false)
+    if (!result.success) expect(result.error).not.toContain(`ERR-START`)
+    const log = lines.join(`\n`)
+    const step = command.split(` `).slice(0, 3).join(` `)
+    expect(log).toContain(JSON.stringify({ msg: `engine-update step output`, step }))
+    expect(log).toContain(out)
+    expect(log).toContain(err)
+  }
+})
+
+Deno.test(`a deploy whose steps succeed logs no step output`, async () => {
+  const { deps, lines } = host()
+  expect((await updatePass(deps)).success).toBe(true)
+  expect(lines.filter((line) => line.includes(`engine-update step output`))).toEqual([])
+})
+
 const MIN = 60_000
 const NEWER = `c`.repeat(40)
 const DIRTY = { "git status --porcelain": ok(`?? stray.txt\n`) }
@@ -710,26 +736,72 @@ Deno.test(`a hold pushed already pushes nothing three hours on`, async () => {
   expect(stuckPushes(ran)).toEqual([])
 })
 
-Deno.test(`a new reason starts a new hold, which pushes an hour later`, async () => {
-  // A branch whose head is not in main, so the pass cannot put it back on main.
-  const branch = {
-    "git symbolic-ref --quiet --short HEAD": ok(`feat/x\n`),
-    [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1),
-  }
-  const { deps, ran, written, clock } = host(branch, undefined, holding(dirtySince(T0, true)))
-  clock.now = T0 + 180 * MIN
-  await updatePass(deps)
-  expect(written.at(-1)?.held).toEqual({
-    reason: SkipReason.Branch,
-    why: `the checkout is on feat/x, not main`,
-    since: T0 + 180 * MIN,
-    pushed: false,
+const ERROR_WHY = `git fetch failed: no network`
+
+Deno.test(`afterSkip with no hold starts one at now and pushes nothing`, () => {
+  expect(afterSkip(holding(null), SkipReason.Dirty, DIRTY_WHY, T0)).toEqual({
+    state: holding(dirtySince(T0)),
+    push: false,
   })
-  expect(stuckPushes(ran)).toEqual([])
-  clock.now += HOLD_MS
-  await updatePass(deps)
+})
+
+Deno.test(`afterSkip with the same reason under an hour keeps the hold and pushes nothing`, () => {
+  const state = holding(dirtySince(T0))
+  const next = afterSkip(state, SkipReason.Dirty, DIRTY_WHY, T0 + 59 * MIN)
+  expect(next).toEqual({ state, push: false })
+})
+
+Deno.test(`afterSkip with another reason under an hour keeps the start and takes the new reason`, () => {
+  const next = afterSkip(holding(dirtySince(T0)), SkipReason.Error, ERROR_WHY, T0 + 30 * MIN)
+  expect(next).toEqual({
+    state: holding({ reason: SkipReason.Error, why: ERROR_WHY, since: T0, pushed: false }),
+    push: false,
+  })
+})
+
+Deno.test(`afterSkip with another reason after an hour pushes, naming the new reason`, () => {
+  const next = afterSkip(holding(dirtySince(T0)), SkipReason.Error, ERROR_WHY, T0 + 61 * MIN)
+  expect(next).toEqual({
+    state: holding({ reason: SkipReason.Error, why: ERROR_WHY, since: T0, pushed: false }),
+    push: true,
+  })
+})
+
+Deno.test(`afterSkip with another reason keeps the last push and repeats it only a day on`, () => {
+  const pushed = { ...dirtySince(T0, true), pushedAt: T0 + HOLD_MS }
+  const kept = holding({ ...pushed, reason: SkipReason.Error, why: ERROR_WHY })
+  const soon = T0 + HOLD_MS + REPEAT_MS - MIN
+  expect(afterSkip(holding(pushed), SkipReason.Error, ERROR_WHY, soon)).toEqual({
+    state: kept,
+    push: false,
+  })
+  const due = T0 + HOLD_MS + REPEAT_MS
+  expect(afterSkip(holding(pushed), SkipReason.Error, ERROR_WHY, due)).toEqual({
+    state: kept,
+    push: true,
+  })
+})
+
+Deno.test(`afterSkip with a quiet reason clears the hold`, () => {
+  for (const reason of [SkipReason.Deployed, SkipReason.FailedTwice]) {
+    expect(afterSkip(holding(dirtySince(T0)), reason, `quiet`, T0 + HOLD_MS)).toEqual({
+      state: holding(null),
+      push: false,
+    })
+  }
+})
+
+Deno.test(`two reasons that take turns every pass push once after an hour`, async () => {
+  const answers: Record<string, RunCommandResult> = {}
+  const { deps, ran, clock } = host(answers, [{ oid: NEW, state: `PENDING`, contexts: [] }])
+  for (let pass = 0; pass * 5 * MIN <= 65 * MIN; pass++) {
+    clock.now = T0 + pass * 5 * MIN
+    if (pass % 2) answers[`git fetch --quiet origin main`] = no(128, `no network`)
+    else delete answers[`git fetch --quiet origin main`]
+    await updatePass(deps)
+  }
   expect(stuckPushes(ran)).toHaveLength(1)
-  expect(stuckPushes(ran)[0]).toContain(`feat/x`)
+  expect((await deps.readState()).held?.since).toBe(T0)
 })
 
 Deno.test(`main deployed already or failed twice clears the hold without a push`, async () => {
@@ -793,6 +865,46 @@ Deno.test(`a stuck push that fails is not recorded and goes out next pass`, asyn
   await updatePass(deps)
   expect(stuckPushes(ran)).toHaveLength(2)
   expect((await deps.readState()).held?.pushed).toBe(true)
+})
+
+Deno.test(`a due stuck push is stored as sent before it goes out, and sent once`, async () => {
+  const { deps, ran, written, clock } = host(DIRTY, undefined, holding(dirtySince(T0)))
+  const sent: number[] = []
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    if (argv.includes(`engine:push`)) sent.push(written.length)
+    return run(argv, ms, cwd)
+  }
+  clock.now = T0 + HOLD_MS
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect(sent).toEqual([1])
+  expect(written).toEqual([holding({ ...dirtySince(T0, true), pushedAt: T0 + HOLD_MS })])
+})
+
+Deno.test(`a due stuck push whose state cannot be written is not sent and the pass reports it`, async () => {
+  const { deps, ran, lines, clock } = host(DIRTY, undefined, holding(dirtySince(T0)))
+  deps.writeState = () => Promise.reject(new Error(`disk full`))
+  clock.now = T0 + HOLD_MS
+  expect((await updatePass(deps)).success).toBe(false)
+  expect(stuckPushes(ran)).toEqual([])
+  const records = lines.map((line) => JSON.parse(line)).filter(({ msg }) =>
+    msg === `engine-update record failed`
+  )
+  expect(records).toEqual([{ msg: `engine-update record failed`, error: `disk full` }])
+})
+
+Deno.test(`a stuck push that went out is not sent again when later writes fail`, async () => {
+  const { deps, ran, clock } = host(DIRTY, undefined, holding(dirtySince(T0)))
+  const write = deps.writeState
+  let writes = 0
+  deps.writeState = (state) =>
+    ++writes === 1 ? write(state) : Promise.reject(new Error(`disk full`))
+  clock.now = T0 + HOLD_MS
+  await updatePass(deps)
+  clock.now += 5 * MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
 })
 
 /** The `engine-update push` line a stuck push answered by `result` logs. */
@@ -946,14 +1058,29 @@ Deno.test(`a state file written before the hold existed reads as is`, async () =
   const files = new Map([[`/s/live.json`, JSON.stringify(live)], [
     `/s/held.json`,
     JSON.stringify(held),
-  ], [`/s/bad-held.json`, JSON.stringify({ ...live, held: { reason: 99 } })]])
+  ]])
   // deno-lint-ignore no-explicit-any
   const fs = { readText: (path: string) => Promise.resolve(files.get(path) ?? null) } as any
   const read = await readUpdateState(fs, `/s/live.json`)
   expect(read).toEqual(live)
   expect(`held` in read).toBe(false)
   expect(await readUpdateState(fs, `/s/held.json`)).toEqual(held)
-  expect(await readUpdateState(fs, `/s/bad-held.json`)).toEqual(NOTHING_DEPLOYED)
+})
+
+Deno.test(`a state file whose hold alone is malformed keeps what it deployed and drops the hold`, async () => {
+  const kept = { deployed: NEW, tried: OLD, failures: 1 }
+  const files = new Map([
+    [`/s/reason.json`, JSON.stringify({ ...kept, held: { reason: 99 } })],
+    [`/s/partial.json`, JSON.stringify({ ...kept, held: { reason: `x` } })],
+    [`/s/number.json`, JSON.stringify({ ...kept, held: 5 })],
+    [`/s/bad-deployed.json`, JSON.stringify({ ...kept, deployed: `x`, held: 5 })],
+  ])
+  // deno-lint-ignore no-explicit-any
+  const fs = { readText: (path: string) => Promise.resolve(files.get(path) ?? null) } as any
+  for (const path of [`/s/reason.json`, `/s/partial.json`, `/s/number.json`]) {
+    expect(await readUpdateState(fs, path)).toEqual({ ...kept, held: null })
+  }
+  expect(await readUpdateState(fs, `/s/bad-deployed.json`)).toEqual(NOTHING_DEPLOYED)
 })
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
@@ -1004,8 +1131,8 @@ Deno.test(`a pass with its clone in place clones nothing`, async () => {
   expect(ran.some((key) => key.startsWith(`git clone`))).toBe(false)
 })
 
-Deno.test(`a clone that fails fails the pass, records the error and deploys nothing`, async () => {
-  const { deps, ran, written, markers } = host(
+Deno.test(`a clone that fails fails the pass, logs its output, records the error and deploys nothing`, async () => {
+  const { deps, ran, written, markers, lines } = host(
     { [CLONE_COMMAND]: no(128, `Permission denied (publickey).`) },
     undefined,
     undefined,
@@ -1016,6 +1143,7 @@ Deno.test(`a clone that fails fails the pass, records the error and deploys noth
     error: `git clone failed: Permission denied (publickey).`,
   })
   expect(ran).toEqual([CLONE_COMMAND])
+  expect(lines).toContain(`stdout:\n\nstderr:\nPermission denied (publickey).`)
   expect(markers).toEqual([])
   expect(written.at(-1)?.held?.reason).toBe(SkipReason.Error)
 })
@@ -1044,9 +1172,9 @@ Deno.test(`an age key the clone has already is not written again and decrypts no
   expect(ran[0]).toBe(`git fetch --quiet origin main`)
 })
 
-Deno.test(`a copied age key that does not decrypt fails the pass before it gathers`, async () => {
+Deno.test(`a copied age key that does not decrypt fails the pass, logs its output, before it gathers`, async () => {
   const fs = cloned({ [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n` })
-  const { deps, ran, markers } = host(
+  const { deps, ran, markers, lines } = host(
     { "deno task env:decrypt": no(1, `no identity matched`) },
     undefined,
     undefined,
@@ -1057,6 +1185,7 @@ Deno.test(`a copied age key that does not decrypt fails the pass before it gathe
     error: `deno task env:decrypt failed: no identity matched`,
   })
   expect(ran).toEqual([`deno task env:decrypt`])
+  expect(lines).toContain(`stdout:\n\nstderr:\nno identity matched`)
   expect(markers).toEqual([])
 })
 

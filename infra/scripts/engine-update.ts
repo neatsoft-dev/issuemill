@@ -94,9 +94,9 @@ export const HOLD_MS = 60 * 60_000
 export const REPEAT_MS = 24 * 60 * 60_000
 
 /**
- * What the state file records. `held` is the skip reason that holds now and since when, and
- * when its last push went out; `held` and `pushedAt` are optional, so a file written before
- * them still reads as is.
+ * What the state file records. `held` is the skip reason that holds now, since when deploys have
+ * been held for any reason that is not quiet, and when its last push went out; `held` and
+ * `pushedAt` are optional, so a file written before them still reads as is.
  */
 const UpdateState = type({
   deployed: type(COMMIT).or(`null`),
@@ -246,11 +246,13 @@ export function decide(facts: Facts): UpdateAction {
 const QUIET: readonly SkipReason[] = [SkipReason.Deployed, SkipReason.FailedTwice]
 
 /**
- * The state after a pass skipped for `reason`, and whether to push. A new reason starts a hold
- * at `now`; the same reason keeps its start, compared by key so a moving main stays one hold,
- * and pushes once it has held {@link HOLD_MS}, then again {@link REPEAT_MS} after each push. A
- * hold pushed before `pushedAt` existed counts its push at `since` plus {@link HOLD_MS}. A quiet
- * reason clears the hold. Answers `state` itself when nothing changed. Pure.
+ * The state after a pass skipped for `reason`, and whether to push. With no hold, a hold starts
+ * at `now`. Any later reason that is not quiet keeps the hold's start and its last push and takes
+ * the new reason and text, so a moving main, or two reasons that take turns, stay one hold. The
+ * hold pushes once it has held {@link HOLD_MS}, then again {@link REPEAT_MS} after each push. A
+ * hold pushed before `pushedAt` existed counts its push at `since` plus {@link HOLD_MS}. Only a
+ * quiet reason, or a deploy ({@link afterDeploy}), clears the hold. Answers `state` itself when
+ * nothing changed. Pure.
  */
 export function afterSkip(
   state: UpdateState,
@@ -262,14 +264,14 @@ export function afterSkip(
   if (QUIET.includes(reason)) {
     return { state: held ? { ...state, held: null } : state, push: false }
   }
-  if (!held || held.reason !== reason) {
+  if (!held) {
     return { state: { ...state, held: { reason, why, since: now, pushed: false } }, push: false }
   }
   const push = held.pushed
     ? now - (held.pushedAt ?? held.since + HOLD_MS) >= REPEAT_MS
     : now - held.since >= HOLD_MS
-  if (!push && held.why === why) return { state, push }
-  return { state: { ...state, held: { ...held, why } }, push }
+  if (!push && held.reason === reason && held.why === why) return { state, push }
+  return { state: { ...state, held: { ...held, reason, why } }, push }
 }
 
 /**
@@ -407,6 +409,15 @@ const logStep = (deps: UpdateDeps, step: string, success: boolean) =>
   deps.log(JSON.stringify({ msg: `engine-update step`, step, success }))
 
 /**
+ * Logs all a failed step printed: one JSON line naming the step, then its stdout and stderr as
+ * plain lines, since journald splits a long line and {@link said} keeps only the end.
+ */
+function logOutput(deps: UpdateDeps, step: string, result: RunCommandResult) {
+  deps.log(JSON.stringify({ msg: `engine-update step output`, step }))
+  deps.log(`stdout:\n${result.stdout}\nstderr:\n${result.stderr}`)
+}
+
+/**
  * Makes the update's own clone when it has none, then copies the main checkout's age key into it
  * when the two differ, so `env:decrypt` works there and a rotated key follows, and decrypts the
  * env files with it. A missing main checkout or key leaves the clone's key as it is. The key is
@@ -422,6 +433,7 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
     const argv = [`git`, `clone`, `--quiet`, CLONE_URL, checkout]
     const result = await deps.run(argv, DEADLINE_MS.clone, parent)
     logStep(deps, `git clone`, result.success)
+    if (!result.success) logOutput(deps, `git clone`, result)
     if (!result.success) throw new Error(`git clone failed: ${said(result)}`)
   }
   const key = deps.key && await fs.readText(deps.key)
@@ -438,6 +450,7 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   const argv = [`deno`, `task`, `env:decrypt`]
   const result = await deps.run(argv, DEADLINE_MS.decrypt)
   logStep(deps, argv.join(` `), result.success)
+  if (!result.success) logOutput(deps, argv.join(` `), result)
   if (!result.success) throw new Error(`deno task env:decrypt failed: ${said(result)}`)
 }
 
@@ -452,7 +465,10 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> 
     const result = await deps.run(argv, ms)
     const step = argv.slice(0, 3).join(` `)
     logStep(deps, step, result.success)
-    if (!result.success) return `${step}: ${said(result)}`
+    if (!result.success) {
+      logOutput(deps, step, result)
+      return `${step}: ${said(result)}`
+    }
   }
   return null
 }
@@ -462,6 +478,7 @@ async function switchToMain(deps: UpdateDeps): Promise<void> {
   const argv = [`git`, `checkout`, `--quiet`, `main`]
   const result = await deps.run(argv, DEADLINE_MS.git)
   logStep(deps, argv.join(` `), result.success)
+  if (!result.success) logOutput(deps, argv.join(` `), result)
   if (!result.success) throw new Error(`git checkout failed: ${said(result)}`)
 }
 
@@ -495,9 +512,10 @@ function answered(result: RunCommandResult): string | undefined {
 }
 
 /**
- * Records that the pass deployed nothing for `reason` ({@link afterSkip}), sends the one push of
- * a hold that reached {@link HOLD_MS} and marks it pushed only when the push went out, so a
- * failed push is retried next pass. Writes the state only when it changed.
+ * Records that the pass deployed nothing for `reason` ({@link afterSkip}) and sends the push of a
+ * hold that is due. The state is stored as pushed before the push goes out, so a disk that cannot
+ * be written sends no push instead of one every pass; a push that fails stores the state back
+ * without the mark, so it is retried next pass. Writes the state only when it changed.
  */
 async function recordSkip(
   deps: UpdateDeps,
@@ -505,17 +523,18 @@ async function recordSkip(
   reason: SkipReason,
   why: string,
 ): Promise<void> {
-  const next = afterSkip(state, reason, why, deps.now())
-  let after = next.state
-  if (next.push && after.held) {
-    const since = new Date(after.held.since).toISOString()
-    const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
-      READ_WHY
-    if (await push(deps, [`--urgent`], `issuemill: update stuck`, body)) {
-      after = { ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } }
-    }
+  const { state: after, push: due } = afterSkip(state, reason, why, deps.now())
+  if (!due || !after.held) {
+    if (after !== state) await deps.writeState(after)
+    return
   }
-  if (after !== state) await deps.writeState(after)
+  await deps.writeState({ ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } })
+  const since = new Date(after.held.since).toISOString()
+  const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
+    READ_WHY
+  if (!(await push(deps, [`--urgent`], `issuemill: update stuck`, body))) {
+    await deps.writeState(after)
+  }
 }
 
 /** The message of a thrown value. */
@@ -627,10 +646,20 @@ export function updateDeps(
   }
 }
 
-/** The state file at `path`; a missing or unreadable one means nothing deployed yet. */
+/** The state file's fields besides `held`, so a malformed hold alone loses only the hold. */
+const Unheld = UpdateState.omit(`held`)
+
+/**
+ * The state file at `path`; a missing or unreadable one means nothing deployed yet. A file whose
+ * only bad field is `held` reads with `held: null`, so it never redeploys the running commit.
+ */
 export async function readUpdateState(fs: FileSystemPort, path: string): Promise<UpdateState> {
-  const read = await readJsonFile(fs, path, { schema: UpdateState }).catch(() => null)
-  return read?.kind === `ok` ? read.value : NOTHING_DEPLOYED
+  const read = await readJsonFile(fs, path).catch(() => null)
+  if (read?.kind !== `ok`) return NOTHING_DEPLOYED
+  const full = UpdateState(read.value)
+  if (!(full instanceof type.errors)) return full
+  const unheld = Unheld(read.value)
+  return unheld instanceof type.errors ? NOTHING_DEPLOYED : { ...unheld, held: null }
 }
 
 /**
