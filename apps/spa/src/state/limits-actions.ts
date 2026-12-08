@@ -22,6 +22,7 @@ import { RealtimeRequestError } from "@spy4x/realtime"
 import type { LoadLimitsRefusal } from "@ui/limits-screen.tsx"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
 import { leadLimitNote } from "@ui/project-text.ts"
+import { languages } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineProjectsStore, type EngineSettings } from "./engine-projects.ts"
 import {
@@ -205,7 +206,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     ports.toast({
       id: LIMITS_LEAD_TOAST,
       title: LIMITS_TEXT.leadLimitSet(label, outcome.to),
-      body: leadLimitNote(outcome),
+      body: leadLimitNote(outcome, languages.translator.peek()),
       dataE2E: `limits-lead-toast`,
       action: {
         label: LIMITS_TEXT.undo,

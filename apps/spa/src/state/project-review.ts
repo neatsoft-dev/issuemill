@@ -7,7 +7,7 @@
 import { signal } from "@preact/signals"
 import type { ProjectReviewChange } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { PROJECT_TEXT } from "@ui/project-text.ts"
+import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore } from "./engine-overview.ts"
 
@@ -37,7 +37,7 @@ export const projectReviewHttp: ProjectReviewDependencies = {
 export function createProjectReview(
   project: string,
   dependencies: ProjectReviewDependencies = projectReviewHttp,
-  failed: string = PROJECT_TEXT.reviewFailed,
+  failed: string = appText(`Project.reviewFailed`),
 ) {
   /** A change is on its way. */
   const pending = signal(false)

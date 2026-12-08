@@ -2780,4 +2780,169 @@ export default {
     "Você está offline. Os gastos aparecem aqui quando você voltar a ficar online.",
   "Spend.loading": "Carregando gastos",
   "Spend.error": "Não foi possível carregar os gastos. Verifique sua conexão e tente de novo.",
+  "Project.back": "Projetos",
+  "Project.loading": "Carregando o projeto",
+  "Project.errorProject":
+    "Não foi possível carregar {name}. Verifique sua conexão e tente de novo.",
+  "Project.errorLeadLimit":
+    "Não foi possível carregar o limite de leads. Verifique sua conexão e tente de novo.",
+  "Project.errorRunning":
+    "Não foi possível carregar as execuções em andamento. Verifique sua conexão e tente de novo.",
+  "Project.errorQueue": "Não foi possível carregar a fila. Verifique sua conexão e tente de novo.",
+  "Project.errorRecent":
+    "Não foi possível carregar as execuções recentes. Verifique sua conexão e tente de novo.",
+  "Project.refusedProject":
+    "O servidor se recusou a mostrar {name}. Entre de novo ou tente mais tarde.",
+  "Project.refusedLeadLimit":
+    "O servidor se recusou a mostrar o limite de leads. Entre de novo ou tente mais tarde.",
+  "Project.refusedRunning":
+    "O servidor se recusou a mostrar as execuções em andamento. Entre de novo ou tente mais tarde.",
+  "Project.refusedQueue":
+    "O servidor se recusou a mostrar a fila. Entre de novo ou tente mais tarde.",
+  "Project.refusedRecent":
+    "O servidor se recusou a mostrar as execuções recentes. Entre de novo ou tente mais tarde.",
+  "Project.offlineEmpty":
+    "Você está offline. Este projeto aparece aqui quando você voltar a ficar online.",
+  "Project.notFoundTitle": "Projeto não encontrado",
+  "Project.notFoundBody":
+    "Não existe nenhum projeto chamado “{name}”. Confira o nome ou adicione-o como projeto.",
+  "Project.loadOff": "Limite de leads desligado",
+  "Project.loadRunningOff": {
+    "one": "{count} em andamento · limite de leads desligado",
+    "many": "{count} em andamento · limite de leads desligado",
+    "other": "{count} em andamento · limite de leads desligado",
+  },
+  "Project.loadOf": {
+    "one": "{count} de {limit} em andamento",
+    "many": "{count} de {limit} em andamento",
+    "other": "{count} de {limit} em andamento",
+  },
+  "Project.queued": {
+    "one": "{count} na fila",
+    "many": "{count} na fila",
+    "other": "{count} na fila",
+  },
+  "Project.spend7": "{amount} em 7 dias",
+  "Project.leadLimit": "Limite de leads",
+  "Project.off": "Desligado",
+  "Project.leadLimitHelp":
+    "Máximo de execuções que o lead inicia ao mesmo tempo em {name}. 0: nenhuma.",
+  "Project.leadLimitOffline": "Conecte-se para alterar o limite de leads.",
+  "Project.leadLimitFailed":
+    "Não foi possível alterar o limite de leads. Verifique sua conexão e tente de novo.",
+  "Project.saveServerFailed":
+    "O servidor não conseguiu salvar esta alteração. Tente de novo daqui a um minuto.",
+  "Project.leadLimitSet": "Limite de leads definido como {limit}.",
+  "Project.leadLimitIs": "O limite de leads é {limit}.",
+  "Project.leadLimitAlready":
+    "Essa mudança já tinha sido feita em outro lugar, então não há nada para desfazer.",
+  "Project.loweredToZero":
+    "As execuções em andamento vão até o fim. Nenhuma nova começa enquanto o limite for {limit}.",
+  "Project.lowered": {
+    "one":
+      "As execuções em andamento vão até o fim. Nenhuma nova começa até haver menos de {count} em andamento.",
+    "many":
+      "As execuções em andamento vão até o fim. Nenhuma nova começa até haver menos de {count} em andamento.",
+    "other":
+      "As execuções em andamento vão até o fim. Nenhuma nova começa até haver menos de {count} em andamento.",
+  },
+  "Project.raised": "O limite diário do grupo do projeto continua valendo.",
+  "Project.undo": "Desfazer",
+  "Project.account": "Conta",
+  "Project.accountHelp":
+    "As execuções de {name} entram com esta conta e consomem os limites por sessão e semanal dela.",
+  "Project.accountOffline": "Conecte-se para trocar a conta.",
+  "Project.accountFailed":
+    "Não foi possível trocar a conta. Verifique sua conexão e tente de novo.",
+  "Project.accountSet": "Conta alterada para {name}.",
+  "Project.accountNext":
+    "As execuções em andamento continuam com a conta delas. A próxima já entra com esta.",
+  "Project.review": "Revisão diária",
+  "Project.reviewOn": "Ativada",
+  "Project.reviewOff": "Desativada",
+  "Project.reviewTurnOn": "Ativar",
+  "Project.reviewTurnOff": "Desativar",
+  "Project.reviewHelp":
+    "Toda manhã, um agente analisa os números de {name} e abre no máximo três issues. O projeto precisa do recurso de autoaperfeiçoamento do Seed.",
+  "Project.reviewOffline": "Conecte-se para alterar a revisão diária.",
+  "Project.reviewFailed":
+    "Não foi possível alterar a revisão diária. Verifique sua conexão e tente de novo.",
+  "Project.reviewSetOn": "Revisão diária ativada.",
+  "Project.reviewSetOff": "Revisão diária desativada.",
+  "Project.noSignInTitle": "A conta {name} não tem login configurado",
+  "Project.noSignInBody":
+    "Nenhuma execução deste projeto começa até você rodar claude-as {name} --setup nesta máquina ou escolher outra conta.",
+  "Project.groupAccounts": "No grupo {group}. Só as contas dele aparecem como opção.",
+  "Project.groupNoAccounts":
+    "No grupo {group}, que não tem nenhuma conta com login configurado. Atribua uma a ele em Limites.",
+  "Project.notStartingTitle": "Nenhuma execução deste projeto começa",
+  "Project.noGroupTitle": "Este projeto não pertence a nenhum grupo",
+  "Project.noGroupBody":
+    "Nenhuma execução dele começa até que ele tenha uma conta. Escolha uma e confirme: o projeto entra no grupo dessa conta.",
+  "Project.groupApply": "Colocar em {group}",
+  "Project.groupApplyNone": "Escolha uma conta primeiro",
+  "Project.groupDeletedTitle": "O grupo {name} foi excluído",
+  "Project.groupDeletedBody":
+    "Nenhuma execução deste projeto começa até você movê-lo para um grupo abaixo ou restaurar {name}.",
+  "Project.noGroupNone":
+    "Nenhum dos seus grupos tem uma conta com login configurado. Atribua uma em Limites primeiro.",
+  "Project.groupSet": "Projeto movido para {group}.",
+  "Project.queueTitle": {
+    "one": "Fila · {count}",
+    "many": "Fila · {count}",
+    "other": "Fila · {count}",
+  },
+  "Project.queueEmpty":
+    "A fila está vazia. As issues abertas entram nela na próxima verificação do lead.",
+  "Project.relationsTitle": "Relações",
+  "Project.finishFirst": {
+    "one": "Conclua <issue></issue> primeiro: ela trava {count} issue.",
+    "many": "Conclua <issue></issue> primeiro: ela trava {count} de issues.",
+    "other": "Conclua <issue></issue> primeiro: ela trava {count} issues.",
+  },
+  "Project.relationsGraph": "Quais issues bloqueiam quais",
+  "Project.relationsWaitsOn": "Aguarda {names}",
+  "Project.relationsHoldsUp": "Trava {names}",
+  "Project.notInQueue": "Fora da fila",
+  "Project.showAsList": "Mostrar como lista",
+  "Project.listWaitsOn": "aguarda",
+  "Project.recentTitle": "Execuções recentes",
+  "Project.viewAll": "Ver todas",
+  "Project.viewAllLabel": "Ver todas as execuções de {name}",
+  "Project.stopAll": "Parar todas as execuções",
+  "Project.openOnGitHub": "Abrir no GitHub",
+  "Project.stopTitle": "Parar todas as execuções de {name}?",
+  "Project.stopBody": {
+    "one":
+      "A execução em andamento envia o trabalho e para em até 10 minutos. A issue dela volta para a fila, então o lead pode iniciá-la de novo enquanto o limite de leads for maior que 0.",
+    "many":
+      "As {count} de execuções em andamento enviam o trabalho e param em até 10 minutos. As issues delas voltam para a fila, então o lead pode iniciá-las de novo enquanto o limite de leads for maior que 0.",
+    "other":
+      "As {count} execuções em andamento enviam o trabalho e param em até 10 minutos. As issues delas voltam para a fila, então o lead pode iniciá-las de novo enquanto o limite de leads for maior que 0.",
+  },
+  "Project.stopConfirm": "Parar todas as execuções",
+  "Project.stopping": "Parando…",
+  "Project.cancel": "Cancelar",
+  "Project.stopAllEnded": "Todas as execuções já tinham terminado. Nada foi parado.",
+  "Project.stopAllAsked": {
+    "one": "Pedimos a {count} execução que conclua e pare.",
+    "many": "Pedimos a {count} de execuções que concluam e parem.",
+    "other": "Pedimos a {count} execuções que concluam e parem.",
+  },
+  "Project.stopAllFailed": {
+    "one": "Não foi possível parar {failed} de {count} execução: {reason}",
+    "many": "Não foi possível parar {failed} de {count} de execuções: {reason}",
+    "other": "Não foi possível parar {failed} de {count} execuções: {reason}",
+  },
+  "Project.stopAllWasAsked": {
+    "one": "{count} execução recebeu o pedido para concluir e parar.",
+    "many": "{count} de execuções receberam o pedido para concluir e parar.",
+    "other": "{count} execuções receberam o pedido para concluir e parar.",
+  },
+  "Project.stopAllKeepGoing": {
+    "one": "Essa execução continua rodando.",
+    "many": "Essas execuções continuam rodando.",
+    "other": "Essas execuções continuam rodando.",
+  },
+  "Project.stopAgain": "Para tentar de novo, abra Mais ações e escolha Parar todas as execuções.",
 } satisfies Catalog

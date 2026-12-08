@@ -1,6 +1,7 @@
 /**
  * The "Add project" page's words. English only, as other Issuemill screens still are
- * (`project-text.ts`): the page joins the catalogs when it is translated.
+ * (`limits-text.ts`): the page joins the `app` catalog when it is translated, as a project's page
+ * did (`Project.*`).
  *
  * @module
  */

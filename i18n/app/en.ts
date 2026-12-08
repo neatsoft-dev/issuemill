@@ -2579,4 +2579,142 @@ export default {
   "Spend.offlineEmpty": "You're offline. Spend shows here once you're back online.",
   "Spend.loading": "Loading spend",
   "Spend.error": "Couldn't load spend. Check your connection, then try again.",
+  "Project.back": "Projects",
+  "Project.loading": "Loading the project",
+  "Project.errorProject": "Couldn't load {name}. Check your connection, then try again.",
+  "Project.errorLeadLimit": "Couldn't load the lead limit. Check your connection, then try again.",
+  "Project.errorRunning":
+    "Couldn't load the runs going now. Check your connection, then try again.",
+  "Project.errorQueue": "Couldn't load the queue. Check your connection, then try again.",
+  "Project.errorRecent": "Couldn't load the recent runs. Check your connection, then try again.",
+  "Project.refusedProject": "The server refused to show {name}. Sign in again, or try again later.",
+  "Project.refusedLeadLimit":
+    "The server refused to show the lead limit. Sign in again, or try again later.",
+  "Project.refusedRunning":
+    "The server refused to show the runs going now. Sign in again, or try again later.",
+  "Project.refusedQueue":
+    "The server refused to show the queue. Sign in again, or try again later.",
+  "Project.refusedRecent":
+    "The server refused to show the recent runs. Sign in again, or try again later.",
+  "Project.offlineEmpty": "You're offline. This project shows here once you're back online.",
+  "Project.notFoundTitle": "Project not found",
+  "Project.notFoundBody": 'No project is called "{name}". Check the name, or add it as a project.',
+  "Project.loadOff": "Lead limit Off",
+  "Project.loadRunningOff": {
+    "one": "{count} running · lead limit Off",
+    "other": "{count} running · lead limit Off",
+  },
+  "Project.loadOf": {
+    "one": "{count} of {limit} running",
+    "other": "{count} of {limit} running",
+  },
+  "Project.queued": {
+    "one": "{count} queued",
+    "other": "{count} queued",
+  },
+  "Project.spend7": "{amount} 7d",
+  "Project.leadLimit": "Lead limit",
+  "Project.off": "Off",
+  "Project.leadLimitHelp": "Most runs the lead starts at once in {name}. 0: none.",
+  "Project.leadLimitOffline": "Connect to change the lead limit.",
+  "Project.leadLimitFailed":
+    "Couldn't change the lead limit. Check your connection, then try again.",
+  "Project.saveServerFailed": "The server couldn't save this change. Try again in a minute.",
+  "Project.leadLimitSet": "Lead limit set to {limit}.",
+  "Project.leadLimitIs": "Lead limit is {limit}.",
+  "Project.leadLimitAlready": "It was set elsewhere already, so there is nothing to undo.",
+  "Project.loweredToZero":
+    "Runs already going finish. No new one starts while the limit is {limit}.",
+  "Project.lowered": {
+    "one": "Runs already going finish. No new one starts until fewer than {count} run.",
+    "other": "Runs already going finish. No new one starts until fewer than {count} runs.",
+  },
+  "Project.raised": "Its group's daily limit still applies.",
+  "Project.undo": "Undo",
+  "Project.account": "Account",
+  "Project.accountHelp":
+    "Runs in {name} sign in as this account, and count against its session and weekly limits.",
+  "Project.accountOffline": "Connect to change the account.",
+  "Project.accountFailed": "Couldn't change the account. Check your connection, then try again.",
+  "Project.accountSet": "Account set to {name}.",
+  "Project.accountNext": "Runs going now keep their account. The next one signs in as this one.",
+  "Project.review": "Daily review",
+  "Project.reviewOn": "On",
+  "Project.reviewOff": "Off",
+  "Project.reviewTurnOn": "Turn on",
+  "Project.reviewTurnOff": "Turn off",
+  "Project.reviewHelp":
+    "Each morning an agent reads {name}'s numbers and files at most three issues. The project needs Seed's self-improving feature.",
+  "Project.reviewOffline": "Connect to change the daily review.",
+  "Project.reviewFailed":
+    "Couldn't change the daily review. Check your connection, then try again.",
+  "Project.reviewSetOn": "Daily review on.",
+  "Project.reviewSetOff": "Daily review off.",
+  "Project.noSignInTitle": "No sign-in for account {name}",
+  "Project.noSignInBody":
+    "No run of this project starts until you run claude-as {name} --setup on this machine, or pick another account.",
+  "Project.groupAccounts": "In group {group}. Only its accounts are offered.",
+  "Project.groupNoAccounts":
+    "In group {group}, which has no account with a sign-in. Assign one to it on Limits.",
+  "Project.notStartingTitle": "No run of this project starts",
+  "Project.noGroupTitle": "This project belongs to no group",
+  "Project.noGroupBody":
+    "No run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.",
+  "Project.groupApply": "Put in {group}",
+  "Project.groupApplyNone": "Pick an account first",
+  "Project.groupDeletedTitle": "Group {name} was deleted",
+  "Project.groupDeletedBody":
+    "No run of this project starts until you move it to a group below, or restore {name}.",
+  "Project.noGroupNone":
+    "No group you belong to has an account with a sign-in. Assign one on Limits first.",
+  "Project.groupSet": "Project moved to {group}.",
+  "Project.queueTitle": {
+    "one": "Queue · {count}",
+    "other": "Queue · {count}",
+  },
+  "Project.queueEmpty": "The queue is empty. Open issues join it at the lead's next check.",
+  "Project.relationsTitle": "Relations",
+  "Project.finishFirst": {
+    "one": "Finish <issue></issue> first: it holds up {count} issue.",
+    "other": "Finish <issue></issue> first: it holds up {count} issues.",
+  },
+  "Project.relationsGraph": "Which issues block which",
+  "Project.relationsWaitsOn": "Waits on {names}",
+  "Project.relationsHoldsUp": "Holds up {names}",
+  "Project.notInQueue": "Not in the queue",
+  "Project.showAsList": "Show as a list",
+  "Project.listWaitsOn": "waits on",
+  "Project.recentTitle": "Recent runs",
+  "Project.viewAll": "View all",
+  "Project.viewAllLabel": "View all runs of {name}",
+  "Project.stopAll": "Stop all runs",
+  "Project.openOnGitHub": "Open on GitHub",
+  "Project.stopTitle": "Stop all runs in {name}?",
+  "Project.stopBody": {
+    "one":
+      "The run going now pushes its work and stops within 10 minutes. Its issue goes back to the queue, so the lead may start it again while the lead limit is above 0.",
+    "other":
+      "The {count} runs going now push their work and stop within 10 minutes. Their issues go back to the queue, so the lead may start them again while the lead limit is above 0.",
+  },
+  "Project.stopConfirm": "Stop all runs",
+  "Project.stopping": "Stopping…",
+  "Project.cancel": "Cancel",
+  "Project.stopAllEnded": "Every run had already ended. Nothing was stopped.",
+  "Project.stopAllAsked": {
+    "one": "Asked {count} run to wrap up and stop.",
+    "other": "Asked {count} runs to wrap up and stop.",
+  },
+  "Project.stopAllFailed": {
+    "one": "Couldn't stop {failed} of {count} run: {reason}",
+    "other": "Couldn't stop {failed} of {count} runs: {reason}",
+  },
+  "Project.stopAllWasAsked": {
+    "one": "{count} run was asked to wrap up and stop.",
+    "other": "{count} runs were asked to wrap up and stop.",
+  },
+  "Project.stopAllKeepGoing": {
+    "one": "That run keeps going.",
+    "other": "Those runs keep going.",
+  },
+  "Project.stopAgain": "To try again, open More actions and choose Stop all runs.",
 } satisfies Catalog

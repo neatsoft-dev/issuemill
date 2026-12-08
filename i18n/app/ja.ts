@@ -2510,4 +2510,143 @@ export default {
   "Spend.offlineEmpty": "オフラインです。オンラインに戻ると、ここに支出が表示されます。",
   "Spend.loading": "支出を読み込んでいます",
   "Spend.error": "支出を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Project.back": "プロジェクト",
+  "Project.loading": "プロジェクトを読み込んでいます",
+  "Project.errorProject": "{name}を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Project.errorLeadLimit":
+    "リード上限を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Project.errorRunning":
+    "実行中の一覧を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Project.errorQueue": "キューを読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Project.errorRecent":
+    "最近の実行を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Project.refusedProject":
+    "サーバーが{name}の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Project.refusedLeadLimit":
+    "サーバーがリード上限の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Project.refusedRunning":
+    "サーバーが実行中の一覧の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Project.refusedQueue":
+    "サーバーがキューの表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Project.refusedRecent":
+    "サーバーが最近の実行の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Project.offlineEmpty":
+    "オフラインです。オンラインに戻ると、ここにこのプロジェクトが表示されます。",
+  "Project.notFoundTitle": "プロジェクトが見つかりません",
+  "Project.notFoundBody":
+    "「{name}」という名前のプロジェクトはありません。名前を確認するか、プロジェクトとして追加してください。",
+  "Project.loadOff": "リード上限オフ",
+  "Project.loadRunningOff": {
+    "other": "実行中 {count} 件 · リード上限オフ",
+  },
+  "Project.loadOf": {
+    "other": "実行中 {count} / {limit}",
+  },
+  "Project.queued": {
+    "other": "順番待ち {count} 件",
+  },
+  "Project.spend7": "{amount}（7日間）",
+  "Project.leadLimit": "リード上限",
+  "Project.off": "オフ",
+  "Project.leadLimitHelp":
+    "リードが{name}で同時に進める実行の最大数です。0にすると、実行を始めません。",
+  "Project.leadLimitOffline": "リード上限を変更するには、オンラインに接続してください。",
+  "Project.leadLimitFailed":
+    "リード上限を変更できませんでした。接続を確認して、もう一度お試しください。",
+  "Project.saveServerFailed":
+    "サーバーがこの変更を保存できませんでした。少し待ってから、もう一度お試しください。",
+  "Project.leadLimitSet": "リード上限を{limit}にしました。",
+  "Project.leadLimitIs": "リード上限は{limit}です。",
+  "Project.leadLimitAlready": "ほかの場所ですでに設定されていたため、元に戻すものはありません。",
+  "Project.loweredToZero":
+    "進行中の実行はそのまま完了します。上限が{limit}の間は、新しい実行は始まりません。",
+  "Project.lowered": {
+    "other":
+      "進行中の実行はそのまま完了します。実行中の数が{count}件を下回るまで、新しい実行は始まりません。",
+  },
+  "Project.raised": "所属グループの1日の上限は引き続き適用されます。",
+  "Project.undo": "元に戻す",
+  "Project.account": "アカウント",
+  "Project.accountHelp":
+    "{name}の実行はこのアカウントでログインし、このアカウントのセッション上限と週間上限を消費します。",
+  "Project.accountOffline": "アカウントを変更するには、オンラインに接続してください。",
+  "Project.accountFailed":
+    "アカウントを変更できませんでした。接続を確認して、もう一度お試しください。",
+  "Project.accountSet": "アカウントを{name}にしました。",
+  "Project.accountNext":
+    "進行中の実行は今のアカウントのままです。次の実行から、このアカウントでログインします。",
+  "Project.review": "日次レビュー",
+  "Project.reviewOn": "オン",
+  "Project.reviewOff": "オフ",
+  "Project.reviewTurnOn": "オンにする",
+  "Project.reviewTurnOff": "オフにする",
+  "Project.reviewHelp":
+    "毎朝エージェントが{name}の数値を確認し、Issue を最大3件作成します。このプロジェクトには Seed の自己改善機能が必要です。",
+  "Project.reviewOffline": "日次レビューを変更するには、オンラインに接続してください。",
+  "Project.reviewFailed":
+    "日次レビューを変更できませんでした。接続を確認して、もう一度お試しください。",
+  "Project.reviewSetOn": "日次レビューをオンにしました。",
+  "Project.reviewSetOff": "日次レビューをオフにしました。",
+  "Project.noSignInTitle": "アカウント{name}のログイン情報がありません",
+  "Project.noSignInBody":
+    "このマシンで claude-as {name} --setup を実行するか、別のアカウントを選ぶまで、このプロジェクトの実行は始まりません。",
+  "Project.groupAccounts":
+    "グループ{group}に属しています。選べるのはこのグループのアカウントだけです。",
+  "Project.groupNoAccounts":
+    "グループ{group}に属していますが、このグループにはログイン情報のあるアカウントがありません。「上限」でアカウントを割り当ててください。",
+  "Project.notStartingTitle": "このプロジェクトの実行は始まりません",
+  "Project.noGroupTitle": "このプロジェクトはどのグループにも属していません",
+  "Project.noGroupBody":
+    "アカウントが決まるまで、実行は始まりません。アカウントを選んで確定すると、プロジェクトはそのアカウントのグループに入ります。",
+  "Project.groupApply": "{group}に追加",
+  "Project.groupApplyNone": "先にアカウントを選んでください",
+  "Project.groupDeletedTitle": "グループ{name}は削除されました",
+  "Project.groupDeletedBody":
+    "下のグループに移動するか、{name}を復元するまで、このプロジェクトの実行は始まりません。",
+  "Project.noGroupNone":
+    "参加しているグループに、ログイン情報のあるアカウントがありません。先に「上限」でアカウントを割り当ててください。",
+  "Project.groupSet": "プロジェクトを{group}に移動しました。",
+  "Project.queueTitle": {
+    "other": "キュー · {count}",
+  },
+  "Project.queueEmpty":
+    "キューは空です。オープンの Issue は、リードの次回の確認でキューに入ります。",
+  "Project.relationsTitle": "関係",
+  "Project.finishFirst": {
+    "other": "まず<issue></issue>を完了させてください。{count}件の Issue がこれを待っています。",
+  },
+  "Project.relationsGraph": "Issue 間のブロック関係",
+  "Project.relationsWaitsOn": "{names}を待っています",
+  "Project.relationsHoldsUp": "{names}をブロックしています",
+  "Project.notInQueue": "キューにありません",
+  "Project.showAsList": "リストで表示",
+  "Project.listWaitsOn": "依存先",
+  "Project.recentTitle": "最近の実行",
+  "Project.viewAll": "すべて表示",
+  "Project.viewAllLabel": "{name}のすべての実行を表示",
+  "Project.stopAll": "すべての実行を停止",
+  "Project.openOnGitHub": "GitHub で開く",
+  "Project.stopTitle": "{name}のすべての実行を停止しますか？",
+  "Project.stopBody": {
+    "other":
+      "進行中の{count}件の実行は作業をプッシュし、10分以内に停止します。各 Issue はキューに戻るため、リード上限が0より大きい間は、リードがまた実行を始めることがあります。",
+  },
+  "Project.stopConfirm": "すべての実行を停止",
+  "Project.stopping": "停止中…",
+  "Project.cancel": "キャンセル",
+  "Project.stopAllEnded": "すべての実行はすでに終了していました。何も停止していません。",
+  "Project.stopAllAsked": {
+    "other": "{count}件の実行に、区切りをつけて停止するよう依頼しました。",
+  },
+  "Project.stopAllFailed": {
+    "other": "{count}件中{failed}件の実行を停止できませんでした：{reason}",
+  },
+  "Project.stopAllWasAsked": {
+    "other": "{count}件の実行には、区切りをつけて停止するよう依頼しました。",
+  },
+  "Project.stopAllKeepGoing": {
+    "other": "停止できなかった実行は動き続けています。",
+  },
+  "Project.stopAgain":
+    "もう一度試すには、「その他の操作」を開いて「すべての実行を停止」を選んでください。",
 } satisfies Catalog

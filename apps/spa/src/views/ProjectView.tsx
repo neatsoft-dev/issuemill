@@ -5,8 +5,9 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { canOpenAdmin } from "@domain/identity"
 import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { LEAD_LIMIT_ID, ProjectScreen } from "@ui/project-screen.tsx"
-import { leadLimitNote, PROJECT_TEXT as T, stopAllMessage } from "@ui/project-text.ts"
+import { leadLimitNote, stopAllMessage } from "@ui/project-text.ts"
 import { singleKeys } from "@platform/shortcuts.ts"
+import { appText, languages } from "../i18n.ts"
 import { engineOverviewStore as store } from "../state/engine-overview.ts"
 import { createLeadLimit, type LeadLimit, stopProjectRuns } from "../state/project-actions.ts"
 import { createProjectAccount, type ProjectAccount } from "../state/project-account.ts"
@@ -69,19 +70,19 @@ async function changeLeadLimit(limit: LeadLimit, next: number, known: number): P
   if (outcome.already) {
     toasts.success({
       id: LEAD_LIMIT_TOAST,
-      title: T.leadLimitIs(outcome.to),
-      body: T.leadLimitAlready,
+      title: appText(`Project.leadLimitIs`, { limit: outcome.to }),
+      body: appText(`Project.leadLimitAlready`),
       dataE2E: `lead-limit-toast`,
     })
     return
   }
   toasts.success({
     id: LEAD_LIMIT_TOAST,
-    title: T.leadLimitSet(outcome.to),
-    body: leadLimitNote(outcome),
+    title: appText(`Project.leadLimitSet`, { limit: outcome.to }),
+    body: leadLimitNote(outcome, languages.translator.peek()),
     dataE2E: `lead-limit-toast`,
     action: {
-      label: T.undo,
+      label: appText(`Project.undo`),
       dataE2E: `lead-limit-undo`,
       onAction: () => void changeLeadLimit(limit, outcome.from, outcome.to),
     },
@@ -97,11 +98,11 @@ async function changeAccount(account: ProjectAccount, next: string, known: strin
   if (!outcome) return
   toasts.success({
     id: ACCOUNT_TOAST,
-    title: T.accountSet(outcome.to),
-    body: T.accountNext,
+    title: appText(`Project.accountSet`, { name: outcome.to }),
+    body: appText(`Project.accountNext`),
     dataE2E: `account-toast`,
     action: outcome.already ? undefined : {
-      label: T.undo,
+      label: appText(`Project.undo`),
       dataE2E: `account-undo`,
       onAction: () => void changeAccount(account, outcome.from, outcome.to),
     },
@@ -111,13 +112,19 @@ async function changeAccount(account: ProjectAccount, next: string, known: strin
 /** Turns the daily review on or off and, once it lands, says so in a toast. */
 async function changeReview(review: ProjectReview, on: boolean): Promise<void> {
   const change = await review.set(on)
-  if (change) toasts.success({ id: REVIEW_TOAST, body: T.reviewSet(change.on) })
+  if (!change) return
+  const body = change.on ? appText(`Project.reviewSetOn`) : appText(`Project.reviewSetOff`)
+  toasts.success({ id: REVIEW_TOAST, body })
 }
 
 /** Puts a project of no group on `name` of `group` and, once it lands, says where in a toast. */
 async function assignGroup(account: ProjectAccount, group: string, name: string, label: string) {
   if (!(await account.assign(group, name))) return
-  toasts.success({ id: ACCOUNT_TOAST, title: T.groupSet(label), body: T.accountNext })
+  toasts.success({
+    id: ACCOUNT_TOAST,
+    title: appText(`Project.groupSet`, { group: label }),
+    body: appText(`Project.accountNext`),
+  })
 }
 
 /** Asks each of the project's runs going now to wrap up and stop, then says how that went. */
@@ -125,8 +132,12 @@ async function stopAll(project: string): Promise<void> {
   stopping.value = true
   try {
     const result = await stopProjectRuns(project, store.overview.peek()?.running ?? [])
-    const message = stopAllMessage(result)
-    toasts[message.tone]({ title: T.stopAll, body: message.text, dataE2E: `project-stop-toast` })
+    const message = stopAllMessage(result, languages.translator.peek())
+    toasts[message.tone]({
+      title: appText(`Project.stopAll`),
+      body: message.text,
+      dataE2E: `project-stop-toast`,
+    })
     void store.refresh()
   } finally {
     stopping.value = false

@@ -1,7 +1,7 @@
 /**
  * The Limits page's words (spy4x/ringmaster-prototype#288), in the spec's copy. English only, as
- * other Issuemill screens still are (`project-text.ts`): the page joins the catalogs when it is
- * translated.
+ * other Issuemill screens still are: the page joins the `app` catalog when it is translated, as a
+ * project's page did (`Project.*`).
  *
  * @module
  */
@@ -13,7 +13,9 @@ import {
   MAX_PRESSURE_PERCENT,
   Provider,
 } from "@domain/engine"
-import { PROJECT_TEXT } from "./project-text.ts"
+
+/** A lead limit or ceiling of 0, as the stepper shows it. */
+const OFF = `Off`
 
 /** A CPU pressure limit in a sentence: `40%`, or `off` for 0. */
 const percent = (n: number) => n === 0 ? `off` : `${n}%`
@@ -70,8 +72,8 @@ export const LIMITS_TEXT = {
   ceilingLabel: `Lead ceiling`,
   ceilingHelp: `The most lead runs at once across every project. Off: no ceiling.`,
   /** 0 reads "Off", as the stepper shows it. */
-  ceilingSet: (n: number) => `Lead ceiling set to ${n || PROJECT_TEXT.off}.`,
-  ceilingIs: (n: number) => `Lead ceiling is ${n || PROJECT_TEXT.off}.`,
+  ceilingSet: (n: number) => `Lead ceiling set to ${n || OFF}.`,
+  ceilingIs: (n: number) => `Lead ceiling is ${n || OFF}.`,
   ceilingFailed: `Couldn't change the lead ceiling. Check your connection, then try again.`,
   live: `Live`,
   liveOf: (name: string) => `Live: ${name}`,
@@ -159,11 +161,11 @@ export const LIMITS_TEXT = {
   projectsRefused: `The server refused to show these limits. Sign in again, or try again later.`,
   emptyTitle: `No projects yet`,
   emptyBody: `Add a project, then set how many runs the lead starts in it.`,
-  addProject: PROJECT_TEXT.addProject,
+  addProject: `Add project`,
   /** 0 reads "Off", as the stepper shows it. */
-  leadLimitSet: (name: string, n: number) => `${name}: lead limit set to ${n || PROJECT_TEXT.off}.`,
-  leadLimitIs: (name: string, n: number) => `${name}: lead limit is ${n || PROJECT_TEXT.off}.`,
-  leadLimitAlready: PROJECT_TEXT.leadLimitAlready,
+  leadLimitSet: (name: string, n: number) => `${name}: lead limit set to ${n || OFF}.`,
+  leadLimitIs: (name: string, n: number) => `${name}: lead limit is ${n || OFF}.`,
+  leadLimitAlready: `It was set elsewhere already, so there is nothing to undo.`,
   /** Starts the line under a setting: "Changed by Ada Lovelace, 3 days ago". */
   changedBy: `Changed by`,
   /** In a project's row, which holds two settings, each line names its own. */
@@ -214,6 +216,6 @@ export const LIMITS_TEXT = {
     ciOther: (from: number, to: number) => `Focus only, CI: ${count(from)} → ${count(to)}.`,
     finishCap: (from: number, to: number) => `Finishing runs at once: ${cap(from)} → ${cap(to)}.`,
   },
-  off: PROJECT_TEXT.off,
-  undo: PROJECT_TEXT.undo,
+  off: OFF,
+  undo: `Undo`,
 } as const

@@ -21,14 +21,13 @@ import { isolate } from "@spy4x/preact-ui/bdi"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 import {
   ACCOUNT_ID,
   LEAD_LIMIT_ID,
   ProjectScreen,
   type ProjectScreenProps,
 } from "./project-screen.tsx"
-import { PROJECT_TEXT } from "./project-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
@@ -281,9 +280,16 @@ describe(`A project's header`, () => {
     await mount()
     expect(text(`project-title`)).toBe(`shop`)
     expect(document.querySelectorAll(`h1`).length).toBe(1)
-    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $146.00 7d`)
+    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · US$146.00 7d`)
     const back = document.querySelector(`a[href="/projects"]`)
-    expect(back?.getAttribute(`aria-label`)).toBe(PROJECT_TEXT.back)
+    expect(back?.getAttribute(`aria-label`)).toBe(`Projects`)
+  })
+
+  it(`writes money in the person's region format, not the language's`, async () => {
+    // The formatter is en-GB, the words English: en-US would write `$146.00`.
+    await mount()
+    expect(text(`project-load`)).toContain(`US$146.00 7d`)
+    expect(one(`project-recent`)?.textContent).toContain(`US$`)
   })
 
   it(`leaves out the parts with nothing to say`, async () => {
@@ -327,6 +333,13 @@ describe(`Stop all runs`, () => {
     expect(calls.stops).toBe(0)
     await click(document.querySelector(`[data-e2e="project-stop-confirm"]`))
     expect(calls.stops).toBe(1)
+  })
+
+  it(`speaks of one run in the singular and of two in the plural`, async () => {
+    await mount({ stopConfirm: true, overview: overview({ running: [running()] }) })
+    expect(text(`project-stop-dialog`)).toContain(`The run going now pushes its work`)
+    await mount({ stopConfirm: true })
+    expect(text(`project-stop-dialog`)).toContain(`The 2 runs going now push their work`)
   })
 
   it(`closes without stopping on Cancel`, async () => {
@@ -941,6 +954,19 @@ describe(`The Relations section`, () => {
     )
   })
 
+  it(`says a blocker holds up 1 issue in the singular and 2 in the plural`, async () => {
+    const single = overview({
+      queue: {
+        counts: {},
+        open: [item({ issue: `acme/shop#110`, blockers: [{ issue: `acme/shop#7`, title: null }] })],
+      },
+    })
+    await mount({ overview: single })
+    expect(text(`project-relations-first`)).toBe(`Finish #7 first: it holds up 1 issue.`)
+    await mount({ overview: blocked() })
+    expect(text(`project-relations-first`)).toBe(`Finish #7 first: it holds up 2 issues.`)
+  })
+
   it(`draws each issue as a link to GitHub inside a named graph`, async () => {
     await mount({ overview: blocked() })
     const graph = one(`project-relations`)?.querySelector(`[role="group"]`)
@@ -1002,7 +1028,9 @@ describe(`A project's other states`, () => {
 
   it(`says it shows once back online when offline with nothing read`, async () => {
     await mount({ overview: null, online: false })
-    expect(document.body.textContent).toContain(PROJECT_TEXT.offlineEmpty)
+    expect(document.body.textContent).toContain(
+      `You're offline. This project shows here once you're back online.`,
+    )
     expect(all(`project-error`).length).toBe(0)
   })
 
@@ -1010,24 +1038,28 @@ describe(`A project's other states`, () => {
     await mount({ overview: null, failure: `refused` })
     const errors = all(`project-error`).map((e) => e.querySelector(`[role="alert"]`)?.textContent)
     expect(errors).toEqual([
-      PROJECT_TEXT.refused(`the lead limit`),
-      PROJECT_TEXT.refused(`the runs going now`),
-      PROJECT_TEXT.refused(`the queue`),
-      PROJECT_TEXT.refused(`the recent runs`),
+      `The server refused to show the lead limit. Sign in again, or try again later.`,
+      `The server refused to show the runs going now. Sign in again, or try again later.`,
+      `The server refused to show the queue. Sign in again, or try again later.`,
+      `The server refused to show the recent runs. Sign in again, or try again later.`,
     ])
     expect(document.body.textContent).not.toContain(`Check your connection`)
   })
 
   it(`says the server refused over the project shown`, async () => {
     await mount({ failure: `refused` })
-    expect(text(`project-error`)).toContain(PROJECT_TEXT.refused(`shop`))
+    expect(text(`project-error`)).toContain(
+      `The server refused to show shop. Sign in again, or try again later.`,
+    )
     expect(document.body.textContent).not.toContain(`Check your connection`)
     expect(one(`project-copy`)).toBeNull()
   })
 
   it(`says the connection failed over the project shown`, async () => {
     await mount({ failure: `unreachable` })
-    expect(text(`project-error`)).toContain(PROJECT_TEXT.error(`shop`))
+    expect(text(`project-error`)).toContain(
+      `Couldn't load shop. Check your connection, then try again.`,
+    )
   })
 
   it(`shows the server's answer with no notice and no error`, async () => {
@@ -1063,5 +1095,140 @@ describe(`A project's other states`, () => {
     expect(text(`project-copy`)).toBe(
       ARABIC.t(`OfflineCopy.projects`, { time: formats.time(COPY_AT) }),
     )
+  })
+})
+
+describe(`A project's page in the pseudo-language`, () => {
+  /**
+   * What the page shows as it is, longest first: the API's words, titles, names, issue numbers,
+   * money, and the fixture's `merged`, a status the page does not know and shows as the API sent it.
+   */
+  const DATA = [
+    `Account neatsoft does not belong to the project's group`,
+    `Project shop belongs to no group and has no account`,
+    `Group Old Team was deleted`,
+    `Limit too high`,
+    `Crypto accounts valued at today's coin price`,
+    `Budgets per category`,
+    `merged`,
+    /\bshop\b/g,
+    /\bnope\b/g,
+    /acme\/\w+#\d+/g,
+    /#\d+/g,
+    /US\$[\d.,]+/g,
+    `Import bank statements`,
+    `Reports`,
+    `Charts`,
+    `Login`,
+    `personal`,
+    `neatsoft`,
+    `Personal`,
+    `Client`,
+    `client`,
+    `Old Team`,
+  ]
+  const GROUPS = [
+    { ...GROUP, accounts: [`personal`] },
+    { id: `01900000-0000-7000-8000-0000000000a2`, name: `Client`, accounts: [`client`] },
+  ]
+  const account = (over: Partial<ProjectAccount>): ProjectAccount => ({
+    name: `personal`,
+    signedIn: true,
+    offered: [`neatsoft`, `personal`],
+    group: GROUP,
+    deletedGroup: null,
+    problem: null,
+    groups: [],
+    ...over,
+  })
+  const REVIEW: Partial<ProjectScreenProps> = {
+    review: { pending: false, message: null },
+    onReview: () => {},
+  }
+  const STATES: [string, Partial<ProjectScreenProps>][] = [
+    [`loaded, with the stop dialog open`, { stopConfirm: true, ...REVIEW }],
+    [`with one run, its dialog open`, {
+      stopConfirm: true,
+      overview: overview({ running: [running()], review: true }),
+      ...REVIEW,
+    }],
+    [`with an empty queue and nothing else`, {
+      overview: overview({ running: [], runs: [], queue: { counts: {}, open: [] }, leadLimit: 0 }),
+    }],
+    [`with relations`, {
+      overview: overview({
+        queue: {
+          counts: { queued: 1, blocked: 1 },
+          open: [
+            item({ blockers: [{ issue: `acme/shop#7`, title: `Login` }] }),
+            item({ issue: `acme/shop#111`, title: `Reports`, status: `waiting` }),
+          ],
+        },
+      }),
+    }],
+    [`with an account outside its group`, {
+      overview: overview({
+        account: account({
+          name: `neatsoft`,
+          offered: [`personal`],
+          problem: `Account neatsoft does not belong to the project's group`,
+        }),
+      }),
+    }],
+    [`with an account with no sign-in`, {
+      overview: overview({ account: account({ name: `client`, signedIn: false }) }),
+    }],
+    [`with no group`, {
+      overview: overview({
+        account: account({
+          name: null,
+          signedIn: false,
+          offered: [],
+          group: null,
+          problem: `Project shop belongs to no group and has no account`,
+          groups: GROUPS,
+        }),
+      }),
+    }],
+    [`with a deleted group and no group to move to`, {
+      overview: overview({
+        account: account({
+          name: `old`,
+          signedIn: false,
+          offered: [],
+          group: null,
+          deletedGroup: `Old Team`,
+          problem: `Group Old Team was deleted`,
+        }),
+      }),
+    }],
+    [`with refusals under its controls`, {
+      leadLimit: { value: null, message: `Limit too high` },
+      account: { value: null, message: `Limit too high` },
+      review: { pending: false, message: `Limit too high` },
+      onReview: () => {},
+    }],
+    [`offline, its review switch inert`, { online: false, ...REVIEW }],
+    [`offline`, { online: false }],
+    [`offline with nothing read`, { overview: null, online: false }],
+    [`unreachable`, { overview: null, failure: `unreachable` }],
+    [`refused`, { overview: null, failure: `refused` }],
+    [`refused over the project shown`, { failure: `refused` }],
+    [`unreachable over the project shown`, { failure: `unreachable` }],
+    [`not found`, { notFound: true, overview: null, project: `nope` }],
+  ]
+
+  for (const [state, props] of STATES) {
+    it(`shows no English word outside the catalog ${state}`, async () => {
+      await mount(props, PSEUDO)
+      expect(englishLeft(document.body, DATA)).toEqual([])
+    })
+  }
+
+  it(`shows no English word outside the catalog while loading`, async () => {
+    using time = new FakeTime()
+    await mount({ overview: null }, PSEUDO)
+    await act(() => time.tick(SKELETON_DELAY_MS))
+    expect(englishLeft(document.body, DATA)).toEqual([])
   })
 })

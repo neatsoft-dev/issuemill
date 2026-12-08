@@ -9,7 +9,7 @@ import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { GraphEdge, GraphNode } from "@spy4x/preact-charts/dependency-graph"
 import { type EngineQueueItem, issueNumber, issueUrl, projectOf } from "@domain/engine"
 import { queueStatus } from "./engine-overview-text.ts"
-import { PROJECT_TEXT, queueOrder } from "./project-text.ts"
+import { queueOrder } from "./project-text.ts"
 
 /** The blocker that frees the most queue items once it closes. */
 export interface FinishFirst {
@@ -116,7 +116,7 @@ export function queueRelations(
     } satisfies GraphNode)),
     ...[...outside].map(([id, blocker]) => ({
       ...node(id, blocker.issue, blocker.title),
-      badge: PROJECT_TEXT.notInQueue,
+      badge: t.t(`Project.notInQueue`),
       tone: `neutral`,
     } satisfies GraphNode)),
   ]

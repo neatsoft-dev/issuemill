@@ -7,7 +7,7 @@
 import { signal } from "@preact/signals"
 import type { ProjectAccountChange, ProjectGroupChange } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { PROJECT_TEXT } from "@ui/project-text.ts"
+import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore } from "./engine-overview.ts"
 
@@ -58,7 +58,7 @@ export interface AccountOutcome {
 export function createProjectAccount(
   project: string,
   dependencies: ProjectAccountDependencies = projectAccountHttp,
-  failed: string = PROJECT_TEXT.accountFailed,
+  failed: string = appText(`Project.accountFailed`),
 ) {
   /** The account shown while a change is on its way; `null` shows the page's read. */
   const value = signal<string | null>(null)

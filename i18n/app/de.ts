@@ -2722,4 +2722,158 @@ export default {
   "Spend.loading": "Ausgaben werden geladen …",
   "Spend.error":
     "Ausgaben konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.back": "Projekte",
+  "Project.loading": "Projekt wird geladen …",
+  "Project.errorProject":
+    "{name} konnte nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.errorLeadLimit":
+    "Das Lead-Limit konnte nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.errorRunning":
+    "Die aktuellen Läufe konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.errorQueue":
+    "Die Warteschlange konnte nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.errorRecent":
+    "Die letzten Läufe konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.refusedProject":
+    "Der Server zeigt dir {name} nicht an. Melde dich erneut an oder versuche es später noch einmal.",
+  "Project.refusedLeadLimit":
+    "Der Server zeigt dir das Lead-Limit nicht an. Melde dich erneut an oder versuche es später noch einmal.",
+  "Project.refusedRunning":
+    "Der Server zeigt dir die aktuellen Läufe nicht an. Melde dich erneut an oder versuche es später noch einmal.",
+  "Project.refusedQueue":
+    "Der Server zeigt dir die Warteschlange nicht an. Melde dich erneut an oder versuche es später noch einmal.",
+  "Project.refusedRecent":
+    "Der Server zeigt dir die letzten Läufe nicht an. Melde dich erneut an oder versuche es später noch einmal.",
+  "Project.offlineEmpty":
+    "Du bist offline. Das Projekt erscheint hier, sobald du wieder online bist.",
+  "Project.notFoundTitle": "Projekt nicht gefunden",
+  "Project.notFoundBody":
+    "Es gibt kein Projekt namens „{name}“. Prüfe den Namen oder füge es als Projekt hinzu.",
+  "Project.loadOff": "Lead-Limit aus",
+  "Project.loadRunningOff": {
+    "one": "{count} läuft · Lead-Limit aus",
+    "other": "{count} laufen · Lead-Limit aus",
+  },
+  "Project.loadOf": {
+    "one": "{count} von {limit} läuft",
+    "other": "{count} von {limit} laufen",
+  },
+  "Project.queued": {
+    "one": "{count} wartet",
+    "other": "{count} warten",
+  },
+  "Project.spend7": "{amount} in 7 Tagen",
+  "Project.leadLimit": "Lead-Limit",
+  "Project.off": "Aus",
+  "Project.leadLimitHelp":
+    "So viele Läufe startet der Lead in {name} höchstens gleichzeitig. 0: keine.",
+  "Project.leadLimitOffline": "Verbinde dich, um das Lead-Limit zu ändern.",
+  "Project.leadLimitFailed":
+    "Das Lead-Limit konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.saveServerFailed":
+    "Der Server konnte diese Änderung nicht speichern. Versuche es in einer Minute noch einmal.",
+  "Project.leadLimitSet": "Lead-Limit auf {limit} gesetzt.",
+  "Project.leadLimitIs": "Das Lead-Limit ist {limit}.",
+  "Project.leadLimitAlready":
+    "Es wurde schon an anderer Stelle gesetzt, es gibt also nichts rückgängig zu machen.",
+  "Project.loweredToZero":
+    "Aktuelle Läufe laufen noch zu Ende. Solange das Limit {limit} ist, startet kein neuer.",
+  "Project.lowered": {
+    "one":
+      "Aktuelle Läufe laufen noch zu Ende. Ein neuer startet erst, wenn weniger als {count} läuft.",
+    "other":
+      "Aktuelle Läufe laufen noch zu Ende. Ein neuer startet erst, wenn weniger als {count} laufen.",
+  },
+  "Project.raised": "Das Tageslimit seiner Gruppe gilt weiterhin.",
+  "Project.undo": "Rückgängig",
+  "Project.account": "Konto",
+  "Project.accountHelp":
+    "Läufe in {name} melden sich mit diesem Konto an und werden auf sein Sitzungs- und Wochenlimit angerechnet.",
+  "Project.accountOffline": "Verbinde dich, um das Konto zu ändern.",
+  "Project.accountFailed":
+    "Das Konto konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.accountSet": "Konto auf {name} gesetzt.",
+  "Project.accountNext":
+    "Aktuelle Läufe behalten ihr Konto. Der nächste Lauf meldet sich mit diesem an.",
+  "Project.review": "Tägliche Prüfung",
+  "Project.reviewOn": "An",
+  "Project.reviewOff": "Aus",
+  "Project.reviewTurnOn": "Einschalten",
+  "Project.reviewTurnOff": "Ausschalten",
+  "Project.reviewHelp":
+    "Jeden Morgen liest ein Agent die Zahlen von {name} und legt höchstens drei Issues an. Das Projekt braucht dafür die Selbstverbesserungs-Funktion von Seed.",
+  "Project.reviewOffline": "Verbinde dich, um die tägliche Prüfung zu ändern.",
+  "Project.reviewFailed":
+    "Die tägliche Prüfung konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Project.reviewSetOn": "Tägliche Prüfung an.",
+  "Project.reviewSetOff": "Tägliche Prüfung aus.",
+  "Project.noSignInTitle": "Keine Anmeldung für das Konto {name}",
+  "Project.noSignInBody":
+    "Kein Lauf dieses Projekts startet, bis du auf diesem Rechner claude-as {name} --setup ausführst oder ein anderes Konto wählst.",
+  "Project.groupAccounts": "In der Gruppe {group}. Nur ihre Konten stehen zur Auswahl.",
+  "Project.groupNoAccounts":
+    "In der Gruppe {group}, die kein Konto mit Anmeldung hat. Weise ihr unter Limits eines zu.",
+  "Project.notStartingTitle": "Kein Lauf dieses Projekts startet",
+  "Project.noGroupTitle": "Dieses Projekt gehört zu keiner Gruppe",
+  "Project.noGroupBody":
+    "Kein Lauf startet, bis es ein Konto hat. Wähle eines und bestätige: Das Projekt kommt dann in die Gruppe dieses Kontos.",
+  "Project.groupApply": "In {group} verschieben",
+  "Project.groupApplyNone": "Wähle zuerst ein Konto",
+  "Project.groupDeletedTitle": "Die Gruppe {name} wurde gelöscht",
+  "Project.groupDeletedBody":
+    "Kein Lauf dieses Projekts startet, bis du es unten in eine Gruppe verschiebst oder {name} wiederherstellst.",
+  "Project.noGroupNone":
+    "Keine deiner Gruppen hat ein Konto mit Anmeldung. Weise zuerst unter Limits eines zu.",
+  "Project.groupSet": "Projekt nach {group} verschoben.",
+  "Project.queueTitle": {
+    "one": "Warteschlange · {count}",
+    "other": "Warteschlange · {count}",
+  },
+  "Project.queueEmpty":
+    "Die Warteschlange ist leer. Offene Issues kommen hinzu, wenn der Lead das nächste Mal nachsieht.",
+  "Project.relationsTitle": "Beziehungen",
+  "Project.finishFirst": {
+    "one": "Schließe zuerst <issue></issue> ab: Es hält {count} Issue auf.",
+    "other": "Schließe zuerst <issue></issue> ab: Es hält {count} Issues auf.",
+  },
+  "Project.relationsGraph": "Welche Issues welche blockieren",
+  "Project.relationsWaitsOn": "Wartet auf {names}",
+  "Project.relationsHoldsUp": "Hält {names} auf",
+  "Project.notInQueue": "Nicht eingereiht",
+  "Project.showAsList": "Als Liste anzeigen",
+  "Project.listWaitsOn": "wartet auf",
+  "Project.recentTitle": "Letzte Läufe",
+  "Project.viewAll": "Alle anzeigen",
+  "Project.viewAllLabel": "Alle Läufe von {name} anzeigen",
+  "Project.stopAll": "Alle Läufe stoppen",
+  "Project.openOnGitHub": "Auf GitHub öffnen",
+  "Project.stopTitle": "Alle Läufe in {name} stoppen?",
+  "Project.stopBody": {
+    "one":
+      "Der aktuelle Lauf pusht seine Arbeit und stoppt innerhalb von 10 Minuten. Sein Issue kommt zurück in die Warteschlange, der Lead kann es also wieder starten, solange das Lead-Limit über 0 liegt.",
+    "other":
+      "Die {count} aktuellen Läufe pushen ihre Arbeit und stoppen innerhalb von 10 Minuten. Ihre Issues kommen zurück in die Warteschlange, der Lead kann sie also wieder starten, solange das Lead-Limit über 0 liegt.",
+  },
+  "Project.stopConfirm": "Alle Läufe stoppen",
+  "Project.stopping": "Wird gestoppt …",
+  "Project.cancel": "Abbrechen",
+  "Project.stopAllEnded": "Alle Läufe waren schon beendet. Es wurde nichts gestoppt.",
+  "Project.stopAllAsked": {
+    "one": "{count} Lauf wurde gebeten, abzuschließen und zu stoppen.",
+    "other": "{count} Läufe wurden gebeten, abzuschließen und zu stoppen.",
+  },
+  "Project.stopAllFailed": {
+    "one": "Bei {failed} von {count} Lauf hat das Stoppen nicht geklappt: {reason}",
+    "other": "Bei {failed} von {count} Läufen hat das Stoppen nicht geklappt: {reason}",
+  },
+  "Project.stopAllWasAsked": {
+    "one": "{count} Lauf wurde gebeten, abzuschließen und zu stoppen.",
+    "other": "{count} Läufe wurden gebeten, abzuschließen und zu stoppen.",
+  },
+  "Project.stopAllKeepGoing": {
+    "one": "Dieser Lauf läuft weiter.",
+    "other": "Diese Läufe laufen weiter.",
+  },
+  "Project.stopAgain":
+    "Um es noch einmal zu versuchen, öffne „Weitere Aktionen“ und wähle „Alle Läufe stoppen“.",
 } satisfies Catalog

@@ -2868,4 +2868,170 @@ export default {
     "Vous êtes hors ligne. Les dépenses s’afficheront ici dès que vous serez de nouveau en ligne.",
   "Spend.loading": "Chargement des dépenses",
   "Spend.error": "Impossible de charger les dépenses. Vérifiez votre connexion, puis réessayez.",
+  "Project.back": "Projets",
+  "Project.loading": "Chargement du projet",
+  "Project.errorProject": "Impossible de charger {name}. Vérifiez votre connexion, puis réessayez.",
+  "Project.errorLeadLimit":
+    "Impossible de charger la limite de leads. Vérifiez votre connexion, puis réessayez.",
+  "Project.errorRunning":
+    "Impossible de charger les exécutions en cours. Vérifiez votre connexion, puis réessayez.",
+  "Project.errorQueue": "Impossible de charger la file. Vérifiez votre connexion, puis réessayez.",
+  "Project.errorRecent":
+    "Impossible de charger les exécutions récentes. Vérifiez votre connexion, puis réessayez.",
+  "Project.refusedProject":
+    "Le serveur a refusé d’afficher {name}. Reconnectez-vous ou réessayez plus tard.",
+  "Project.refusedLeadLimit":
+    "Le serveur a refusé d’afficher la limite de leads. Reconnectez-vous ou réessayez plus tard.",
+  "Project.refusedRunning":
+    "Le serveur a refusé d’afficher les exécutions en cours. Reconnectez-vous ou réessayez plus tard.",
+  "Project.refusedQueue":
+    "Le serveur a refusé d’afficher la file. Reconnectez-vous ou réessayez plus tard.",
+  "Project.refusedRecent":
+    "Le serveur a refusé d’afficher les exécutions récentes. Reconnectez-vous ou réessayez plus tard.",
+  "Project.offlineEmpty":
+    "Vous êtes hors ligne. Ce projet s’affichera ici dès que vous serez de nouveau en ligne.",
+  "Project.notFoundTitle": "Projet introuvable",
+  "Project.notFoundBody":
+    "Aucun projet ne s’appelle « {name} ». Vérifiez le nom, ou ajoutez-le comme projet.",
+  "Project.loadOff": "Limite de leads désactivée",
+  "Project.loadRunningOff": {
+    "one": "{count} en cours · limite de leads désactivée",
+    "many": "{count} en cours · limite de leads désactivée",
+    "other": "{count} en cours · limite de leads désactivée",
+  },
+  "Project.loadOf": {
+    "one": "{count} sur {limit} en cours",
+    "many": "{count} sur {limit} en cours",
+    "other": "{count} sur {limit} en cours",
+  },
+  "Project.queued": {
+    "one": "{count} en file",
+    "many": "{count} en file",
+    "other": "{count} en file",
+  },
+  "Project.spend7": "{amount} sur 7 j",
+  "Project.leadLimit": "Limite de leads",
+  "Project.off": "Désactivée",
+  "Project.leadLimitHelp":
+    "Nombre maximal d’exécutions que le lead lance en même temps dans {name}. 0 : aucune.",
+  "Project.leadLimitOffline": "Revenez en ligne pour modifier la limite de leads.",
+  "Project.leadLimitFailed":
+    "Impossible de modifier la limite de leads. Vérifiez votre connexion, puis réessayez.",
+  "Project.saveServerFailed":
+    "Le serveur n’a pas pu enregistrer cette modification. Réessayez dans une minute.",
+  "Project.leadLimitSet": "Limite de leads réglée sur {limit}.",
+  "Project.leadLimitIs": "La limite de leads est de {limit}.",
+  "Project.leadLimitAlready": "Elle avait déjà été modifiée ailleurs : il n’y a rien à annuler.",
+  "Project.loweredToZero":
+    "Les exécutions déjà en cours se terminent. Aucune nouvelle ne démarre tant que la limite est à {limit}.",
+  "Project.lowered": {
+    "one":
+      "Les exécutions déjà en cours se terminent. Aucune nouvelle ne démarre tant qu’au moins {count} exécution est en cours.",
+    "many":
+      "Les exécutions déjà en cours se terminent. Aucune nouvelle ne démarre tant qu’au moins {count} exécutions sont en cours.",
+    "other":
+      "Les exécutions déjà en cours se terminent. Aucune nouvelle ne démarre tant qu’au moins {count} exécutions sont en cours.",
+  },
+  "Project.raised": "La limite quotidienne de son groupe s’applique toujours.",
+  "Project.undo": "Annuler",
+  "Project.account": "Compte",
+  "Project.accountHelp":
+    "Les exécutions de {name} se connectent avec ce compte et comptent dans ses limites de session et hebdomadaires.",
+  "Project.accountOffline": "Revenez en ligne pour changer de compte.",
+  "Project.accountFailed":
+    "Impossible de changer de compte. Vérifiez votre connexion, puis réessayez.",
+  "Project.accountSet": "Compte réglé sur {name}.",
+  "Project.accountNext":
+    "Les exécutions en cours gardent leur compte. La suivante se connectera avec celui-ci.",
+  "Project.review": "Revue quotidienne",
+  "Project.reviewOn": "Activée",
+  "Project.reviewOff": "Désactivée",
+  "Project.reviewTurnOn": "Activer",
+  "Project.reviewTurnOff": "Désactiver",
+  "Project.reviewHelp":
+    "Chaque matin, un agent lit les chiffres de {name} et ouvre au plus trois issues. Le projet doit avoir la fonction d’auto-amélioration de Seed.",
+  "Project.reviewOffline": "Revenez en ligne pour modifier la revue quotidienne.",
+  "Project.reviewFailed":
+    "Impossible de modifier la revue quotidienne. Vérifiez votre connexion, puis réessayez.",
+  "Project.reviewSetOn": "Revue quotidienne activée.",
+  "Project.reviewSetOff": "Revue quotidienne désactivée.",
+  "Project.noSignInTitle": "Aucune connexion pour le compte {name}",
+  "Project.noSignInBody":
+    "Aucune exécution de ce projet ne démarre tant que vous n’avez pas lancé claude-as {name} --setup sur cette machine, ou choisi un autre compte.",
+  "Project.groupAccounts": "Dans le groupe {group}. Seuls ses comptes sont proposés.",
+  "Project.groupNoAccounts":
+    "Dans le groupe {group}, qui n’a aucun compte connecté. Attribuez-lui-en un dans Limites.",
+  "Project.notStartingTitle": "Aucune exécution de ce projet ne démarre",
+  "Project.noGroupTitle": "Ce projet n’appartient à aucun groupe",
+  "Project.noGroupBody":
+    "Aucune de ses exécutions ne démarre tant qu’il n’a pas de compte. Choisissez-en un, puis confirmez : le projet rejoint le groupe de ce compte.",
+  "Project.groupApply": "Placer dans {group}",
+  "Project.groupApplyNone": "Choisissez d’abord un compte",
+  "Project.groupDeletedTitle": "Le groupe {name} a été supprimé",
+  "Project.groupDeletedBody":
+    "Aucune exécution de ce projet ne démarre tant que vous ne l’avez pas déplacé dans un groupe ci-dessous, ou que vous n’avez pas restauré {name}.",
+  "Project.noGroupNone":
+    "Aucun de vos groupes n’a de compte connecté. Commencez par en attribuer un dans Limites.",
+  "Project.groupSet": "Projet déplacé dans {group}.",
+  "Project.queueTitle": {
+    "one": "File · {count}",
+    "many": "File · {count}",
+    "other": "File · {count}",
+  },
+  "Project.queueEmpty":
+    "La file est vide. Les issues ouvertes y entrent à la prochaine vérification du lead.",
+  "Project.relationsTitle": "Relations",
+  "Project.finishFirst": {
+    "one": "Terminez d’abord <issue></issue> : elle bloque {count} issue.",
+    "many": "Terminez d’abord <issue></issue> : elle bloque {count} issues.",
+    "other": "Terminez d’abord <issue></issue> : elle bloque {count} issues.",
+  },
+  "Project.relationsGraph": "Quelles issues en bloquent d’autres",
+  "Project.relationsWaitsOn": "Attend {names}",
+  "Project.relationsHoldsUp": "Bloque {names}",
+  "Project.notInQueue": "Hors de la file",
+  "Project.showAsList": "Afficher sous forme de liste",
+  "Project.listWaitsOn": "attend",
+  "Project.recentTitle": "Exécutions récentes",
+  "Project.viewAll": "Tout voir",
+  "Project.viewAllLabel": "Voir toutes les exécutions de {name}",
+  "Project.stopAll": "Arrêter toutes les exécutions",
+  "Project.openOnGitHub": "Ouvrir sur GitHub",
+  "Project.stopTitle": "Arrêter toutes les exécutions de {name} ?",
+  "Project.stopBody": {
+    "one":
+      "L’exécution en cours pousse son travail et s’arrête d’ici 10 minutes. Son issue retourne dans la file : le lead peut donc la relancer tant que la limite de leads est supérieure à 0.",
+    "many":
+      "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que la limite de leads est supérieure à 0.",
+    "other":
+      "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que la limite de leads est supérieure à 0.",
+  },
+  "Project.stopConfirm": "Arrêter toutes les exécutions",
+  "Project.stopping": "Arrêt…",
+  "Project.cancel": "Annuler",
+  "Project.stopAllEnded": "Toutes les exécutions étaient déjà terminées. Rien n’a été arrêté.",
+  "Project.stopAllAsked": {
+    "one": "Arrêt demandé pour {count} exécution : elle termine son travail, puis s’arrête.",
+    "many":
+      "Arrêt demandé pour {count} exécutions : elles terminent leur travail, puis s’arrêtent.",
+    "other":
+      "Arrêt demandé pour {count} exécutions : elles terminent leur travail, puis s’arrêtent.",
+  },
+  "Project.stopAllFailed": {
+    "one": "Impossible d’arrêter {failed} exécution sur {count} : {reason}",
+    "many": "Impossible d’arrêter {failed} des {count} exécutions : {reason}",
+    "other": "Impossible d’arrêter {failed} des {count} exécutions : {reason}",
+  },
+  "Project.stopAllWasAsked": {
+    "one": "{count} exécution a reçu l’ordre de terminer son travail et de s’arrêter.",
+    "many": "{count} exécutions ont reçu l’ordre de terminer leur travail et de s’arrêter.",
+    "other": "{count} exécutions ont reçu l’ordre de terminer leur travail et de s’arrêter.",
+  },
+  "Project.stopAllKeepGoing": {
+    "one": "Cette exécution continue.",
+    "many": "Ces exécutions continuent.",
+    "other": "Ces exécutions continuent.",
+  },
+  "Project.stopAgain":
+    "Pour réessayer, ouvrez Plus d’actions et choisissez Arrêter toutes les exécutions.",
 } satisfies Catalog

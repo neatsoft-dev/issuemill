@@ -7,7 +7,8 @@
 import { signal } from "@preact/signals"
 import type { LeadLimitChange, RunningRun } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { PROJECT_TEXT, type StopAllResult } from "@ui/project-text.ts"
+import type { StopAllResult } from "@ui/project-text.ts"
+import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore } from "./engine-overview.ts"
 
@@ -27,12 +28,12 @@ export interface ProjectActionsDependencies {
  * What a refused change of a number comes to on the page: the API's words, or `fallback` when it
  * gave none or never answered, and the number now when the refusal is a conflict that names it
  * (`details.current`). A server fault (`internal`, `timeout`) carries only generic words, so it
- * says the server failed instead ({@link PROJECT_TEXT}`.saveServerFailed`).
+ * says the server failed instead (`Project.saveServerFailed`).
  */
 export function refusal(cause: unknown, fallback: string): { message: string; current?: number } {
   if (!(cause instanceof RealtimeRequestError)) return { message: fallback }
   if (cause.code === `internal` || cause.code === `timeout`) {
-    return { message: PROJECT_TEXT.saveServerFailed }
+    return { message: appText(`Project.saveServerFailed`) }
   }
   const current = (cause.details as { current?: unknown } | undefined)?.current
   return cause.code === `conflict` && typeof current === `number`
@@ -79,7 +80,7 @@ export interface LeadLimitOutcome {
 export function createLeadLimit(
   project: string,
   dependencies: ProjectActionsDependencies = projectActionsHttp,
-  failed: string = PROJECT_TEXT.leadLimitFailed,
+  failed: string = appText(`Project.leadLimitFailed`),
 ) {
   /** The number shown while a change is on its way; `null` shows the page's read. */
   const value = signal<number | null>(null)

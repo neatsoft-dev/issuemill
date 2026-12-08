@@ -2804,4 +2804,169 @@ export default {
   "Spend.offlineEmpty": "Estás sin conexión. El gasto aparecerá aquí cuando vuelvas a conectarte.",
   "Spend.loading": "Cargando el gasto",
   "Spend.error": "No se pudo cargar el gasto. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.back": "Proyectos",
+  "Project.loading": "Cargando el proyecto",
+  "Project.errorProject": "No se pudo cargar {name}. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.errorLeadLimit":
+    "No se pudo cargar el límite de leads. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.errorRunning":
+    "No se pudieron cargar las ejecuciones en curso. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.errorQueue": "No se pudo cargar la cola. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.errorRecent":
+    "No se pudieron cargar las ejecuciones recientes. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.refusedProject":
+    "El servidor se negó a mostrar {name}. Vuelve a iniciar sesión o inténtalo más tarde.",
+  "Project.refusedLeadLimit":
+    "El servidor se negó a mostrar el límite de leads. Vuelve a iniciar sesión o inténtalo más tarde.",
+  "Project.refusedRunning":
+    "El servidor se negó a mostrar las ejecuciones en curso. Vuelve a iniciar sesión o inténtalo más tarde.",
+  "Project.refusedQueue":
+    "El servidor se negó a mostrar la cola. Vuelve a iniciar sesión o inténtalo más tarde.",
+  "Project.refusedRecent":
+    "El servidor se negó a mostrar las ejecuciones recientes. Vuelve a iniciar sesión o inténtalo más tarde.",
+  "Project.offlineEmpty":
+    "Estás sin conexión. Este proyecto aparecerá aquí cuando vuelvas a conectarte.",
+  "Project.notFoundTitle": "Proyecto no encontrado",
+  "Project.notFoundBody":
+    "Ningún proyecto se llama «{name}». Revisa el nombre o añádelo como proyecto.",
+  "Project.loadOff": "Límite de leads desactivado",
+  "Project.loadRunningOff": {
+    "one": "{count} en curso · límite de leads desactivado",
+    "many": "{count} en curso · límite de leads desactivado",
+    "other": "{count} en curso · límite de leads desactivado",
+  },
+  "Project.loadOf": {
+    "one": "{count} de {limit} en curso",
+    "many": "{count} de {limit} en curso",
+    "other": "{count} de {limit} en curso",
+  },
+  "Project.queued": {
+    "one": "{count} en cola",
+    "many": "{count} en cola",
+    "other": "{count} en cola",
+  },
+  "Project.spend7": "{amount} en 7 días",
+  "Project.leadLimit": "Límite de leads",
+  "Project.off": "Desactivado",
+  "Project.leadLimitHelp":
+    "Cuántas ejecuciones puede iniciar el lead a la vez en {name}. Con 0, ninguna.",
+  "Project.leadLimitOffline": "Conéctate para cambiar el límite de leads.",
+  "Project.leadLimitFailed":
+    "No se pudo cambiar el límite de leads. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.saveServerFailed":
+    "El servidor no pudo guardar este cambio. Vuelve a intentarlo en un minuto.",
+  "Project.leadLimitSet": "Límite de leads fijado en {limit}.",
+  "Project.leadLimitIs": "El límite de leads es {limit}.",
+  "Project.leadLimitAlready":
+    "Ya se había cambiado en otro sitio, así que no hay nada que deshacer.",
+  "Project.loweredToZero":
+    "Las ejecuciones en curso terminan. No se inicia ninguna nueva mientras el límite sea {limit}.",
+  "Project.lowered": {
+    "one":
+      "Las ejecuciones en curso terminan. No se inicia ninguna nueva hasta que haya menos de {count} en curso.",
+    "many":
+      "Las ejecuciones en curso terminan. No se inicia ninguna nueva hasta que haya menos de {count} en curso.",
+    "other":
+      "Las ejecuciones en curso terminan. No se inicia ninguna nueva hasta que haya menos de {count} en curso.",
+  },
+  "Project.raised": "El límite diario de su grupo sigue vigente.",
+  "Project.undo": "Deshacer",
+  "Project.account": "Cuenta",
+  "Project.accountHelp":
+    "Las ejecuciones de {name} inician sesión con esta cuenta y cuentan para sus límites por sesión y semanales.",
+  "Project.accountOffline": "Conéctate para cambiar la cuenta.",
+  "Project.accountFailed":
+    "No se pudo cambiar la cuenta. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.accountSet": "Cuenta cambiada a {name}.",
+  "Project.accountNext":
+    "Las ejecuciones en curso conservan su cuenta. La siguiente iniciará sesión con esta.",
+  "Project.review": "Revisión diaria",
+  "Project.reviewOn": "Activada",
+  "Project.reviewOff": "Desactivada",
+  "Project.reviewTurnOn": "Activar",
+  "Project.reviewTurnOff": "Desactivar",
+  "Project.reviewHelp":
+    "Cada mañana, un agente revisa las cifras de {name} y abre como máximo tres issues. El proyecto necesita la función de automejora de Seed.",
+  "Project.reviewOffline": "Conéctate para cambiar la revisión diaria.",
+  "Project.reviewFailed":
+    "No se pudo cambiar la revisión diaria. Revisa tu conexión y vuelve a intentarlo.",
+  "Project.reviewSetOn": "Revisión diaria activada.",
+  "Project.reviewSetOff": "Revisión diaria desactivada.",
+  "Project.noSignInTitle": "La cuenta {name} no tiene inicio de sesión",
+  "Project.noSignInBody":
+    "No se iniciará ninguna ejecución de este proyecto hasta que ejecutes claude-as {name} --setup en esta máquina o elijas otra cuenta.",
+  "Project.groupAccounts": "En el grupo {group}. Solo se ofrecen sus cuentas.",
+  "Project.groupNoAccounts":
+    "En el grupo {group}, que no tiene ninguna cuenta con inicio de sesión. Asígnale una en Límites.",
+  "Project.notStartingTitle": "No se inicia ninguna ejecución de este proyecto",
+  "Project.noGroupTitle": "Este proyecto no pertenece a ningún grupo",
+  "Project.noGroupBody":
+    "No se iniciará ninguna ejecución hasta que tenga una cuenta. Elige una y confirma: el proyecto se unirá al grupo de esa cuenta.",
+  "Project.groupApply": "Mover a {group}",
+  "Project.groupApplyNone": "Elige primero una cuenta",
+  "Project.groupDeletedTitle": "Se eliminó el grupo {name}",
+  "Project.groupDeletedBody":
+    "No se iniciará ninguna ejecución de este proyecto hasta que lo muevas a uno de los grupos de abajo o restaures {name}.",
+  "Project.noGroupNone":
+    "Ninguno de tus grupos tiene una cuenta con inicio de sesión. Primero asigna una en Límites.",
+  "Project.groupSet": "Proyecto movido a {group}.",
+  "Project.queueTitle": {
+    "one": "Cola · {count}",
+    "many": "Cola · {count}",
+    "other": "Cola · {count}",
+  },
+  "Project.queueEmpty":
+    "La cola está vacía. Los issues abiertos entran en ella en la próxima revisión del lead.",
+  "Project.relationsTitle": "Relaciones",
+  "Project.finishFirst": {
+    "one": "Termina primero <issue></issue>: bloquea {count} issue.",
+    "many": "Termina primero <issue></issue>: bloquea {count} issues.",
+    "other": "Termina primero <issue></issue>: bloquea {count} issues.",
+  },
+  "Project.relationsGraph": "Qué issues bloquean a cuáles",
+  "Project.relationsWaitsOn": "Espera a {names}",
+  "Project.relationsHoldsUp": "Bloquea a {names}",
+  "Project.notInQueue": "No está en la cola",
+  "Project.showAsList": "Ver como lista",
+  "Project.listWaitsOn": "espera a",
+  "Project.recentTitle": "Ejecuciones recientes",
+  "Project.viewAll": "Ver todas",
+  "Project.viewAllLabel": "Ver todas las ejecuciones de {name}",
+  "Project.stopAll": "Detener todas las ejecuciones",
+  "Project.openOnGitHub": "Abrir en GitHub",
+  "Project.stopTitle": "¿Detener todas las ejecuciones de {name}?",
+  "Project.stopBody": {
+    "one":
+      "La ejecución en curso sube su trabajo y se detiene en menos de 10 minutos. Su issue vuelve a la cola, así que el lead puede volver a iniciarlo mientras el límite de leads sea mayor que 0.",
+    "many":
+      "Las {count} ejecuciones en curso suben su trabajo y se detienen en menos de 10 minutos. Sus issues vuelven a la cola, así que el lead puede volver a iniciarlos mientras el límite de leads sea mayor que 0.",
+    "other":
+      "Las {count} ejecuciones en curso suben su trabajo y se detienen en menos de 10 minutos. Sus issues vuelven a la cola, así que el lead puede volver a iniciarlos mientras el límite de leads sea mayor que 0.",
+  },
+  "Project.stopConfirm": "Detener todas",
+  "Project.stopping": "Deteniendo…",
+  "Project.cancel": "Cancelar",
+  "Project.stopAllEnded": "Todas las ejecuciones ya habían terminado. No se detuvo nada.",
+  "Project.stopAllAsked": {
+    "one": "Se pidió a {count} ejecución que termine su trabajo y se detenga.",
+    "many": "Se pidió a {count} ejecuciones que terminen su trabajo y se detengan.",
+    "other": "Se pidió a {count} ejecuciones que terminen su trabajo y se detengan.",
+  },
+  "Project.stopAllFailed": {
+    "one": "No se logró detener {failed} de {count} ejecución: {reason}",
+    "many": "No se logró detener {failed} de {count} ejecuciones: {reason}",
+    "other": "No se logró detener {failed} de {count} ejecuciones: {reason}",
+  },
+  "Project.stopAllWasAsked": {
+    "one": "A {count} ejecución se le pidió que termine su trabajo y se detenga.",
+    "many": "A {count} ejecuciones se les pidió que terminen su trabajo y se detengan.",
+    "other": "A {count} ejecuciones se les pidió que terminen su trabajo y se detengan.",
+  },
+  "Project.stopAllKeepGoing": {
+    "one": "Esa ejecución sigue en curso.",
+    "many": "Esas ejecuciones siguen en curso.",
+    "other": "Esas ejecuciones siguen en curso.",
+  },
+  "Project.stopAgain":
+    "Para volver a intentarlo, abre Más acciones y elige Detener todas las ejecuciones.",
 } satisfies Catalog

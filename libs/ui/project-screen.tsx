@@ -5,7 +5,8 @@
  * Under it the Claude account the project's runs sign in as, picked from the host's sign-ins, and
  * the daily review's switch.
  * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
- * More actions menu, asks first.
+ * More actions menu, asks first. Its words are the `app` catalog's `Project.*` keys; money and
+ * counts are in the person's region format.
  *
  * @module
  */
@@ -20,6 +21,7 @@ import { DropdownItem } from "@spy4x/preact-ui/dropdown"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
+import { Rich } from "@spy4x/preact-ui/i18n"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
@@ -67,8 +69,7 @@ import {
 import { useAppText } from "./i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
-import { PROJECTS_TEXT } from "./projects-screen.tsx"
-import { LEAD_LIMIT_MAX, PROJECT_TEXT as T, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
+import { LEAD_LIMIT_MAX, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
 import { type QueueRelations, queueRelations } from "./project-relations.ts"
 
 /** A link alone on its line: the house touch target (ui-layout rule 8). */
@@ -168,24 +169,25 @@ export interface ProjectScreenProps {
 /** A project's page; see the module's comment. */
 export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
   const { project, overview, failure, notFound, online, navigate } = props
-  const back = { href: RINGMASTER_PATHS.projects, label: T.back }
+  const t = useAppText()
+  const back = { href: RINGMASTER_PATHS.projects, label: t.t(`Project.back`) }
   if (notFound) {
     return (
       <Stack gap="lg">
         <PageHeader
-          title={T.notFoundTitle}
+          title={t.t(`Project.notFoundTitle`)}
           back={back}
           navigate={navigate}
           titleDataE2E="project-title"
         />
         <div class="flex max-w-prose flex-col gap-4" data-e2e="project-missing">
-          <p class="wrap-anywhere" dir="auto">{T.notFoundBody(project)}</p>
+          <p class="wrap-anywhere" dir="auto">{t.t(`Project.notFoundBody`, { name: project })}</p>
           <Link
             class={`${LINK} ${TAP} inline-flex items-center self-start`}
             href={PROJECT_NEW_PATH}
             navigate={navigate}
           >
-            {T.addProject}
+            {t.t(`Now.addProject`)}
           </Link>
         </div>
       </Stack>
@@ -202,14 +204,14 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
           onClick={() => props.onStopConfirm(true)}
           dataE2E="project-stop-all"
         >
-          {T.stopAll}
+          {t.t(`Project.stopAll`)}
         </DropdownItem>
       )
       : null,
     repo
       ? (
         <DropdownItem key="github" onClick={() => props.onOpenUrl(repo)} dataE2E="project-github">
-          {T.openOnGitHub}
+          {t.t(`Project.openOnGitHub`)}
         </DropdownItem>
       )
       : null,
@@ -229,20 +231,20 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
       {overview !== null
         ? <ProjectBody {...props} overview={overview} />
         : !online
-        ? <EmptyState title={T.offlineEmpty} />
+        ? <EmptyState title={t.t(`Project.offlineEmpty`)} />
         : failure !== null
         ? <SectionErrors failure={failure} onRetry={props.onRetry} />
         : <Loading />}
       {props.stopConfirm && running.length > 0
         ? (
           <ConfirmDialog
-            title={T.stopTitle(projectLabel(project))}
-            message={T.stopBody(running.length)}
-            confirmLabel={T.stopConfirm}
-            cancelLabel={T.cancel}
+            title={t.t(`Project.stopTitle`, { name: projectLabel(project) })}
+            message={t.t(`Project.stopBody`, { count: running.length })}
+            confirmLabel={t.t(`Project.stopConfirm`)}
+            cancelLabel={t.t(`Project.cancel`)}
             tone="danger"
             busy={props.stopping}
-            busyLabel={T.stopping}
+            busyLabel={t.t(`Project.stopping`)}
             onConfirm={() => props.onStopAll()}
             onCancel={() => props.onStopConfirm(false)}
             dataE2E="project-stop-dialog"
@@ -260,27 +262,33 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
  */
 function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   const running = overview.running.length
   const limit = overview.leadLimit ?? 0
   const queued = overview.queue.counts.queued ?? 0
   const spend = overview.spend7Micros ?? 0
   const parts = [
-    PROJECTS_TEXT.load(running, format.number(running), limit === 0 ? null : format.number(limit)),
-    queued > 0 ? T.queued(format.number(queued)) : null,
-    spend > 0 ? T.spend7(centsMicros(spend)) : null,
+    limit > 0
+      ? t.t(`Project.loadOf`, { count: running, limit })
+      : running > 0
+      ? t.t(`Project.loadRunningOff`, { count: running })
+      : t.t(`Project.loadOff`),
+    queued > 0 ? t.t(`Project.queued`, { count: queued }) : null,
+    spend > 0 ? t.t(`Project.spend7`, { amount: centsMicros(spend, format.locale) }) : null,
   ]
   return <>{parts.filter(Boolean).join(` · `)}</>
 }
 
 /** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the sections. */
 function Loading(): JSX.Element {
+  const t = useAppText()
   const [shown, setShown] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
     return () => clearTimeout(timer)
   }, [])
   return (
-    <div role="status" aria-label={T.loading} data-e2e="project-loading">
+    <div role="status" aria-label={t.t(`Project.loading`)} data-e2e="project-loading">
       {shown
         ? (
           <Stack gap="lg">
@@ -298,29 +306,34 @@ function Loading(): JSX.Element {
 function SectionErrors(
   { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
 ): JSX.Element {
-  const { leadLimit, running, queue, recent } = T.sections
+  const t = useAppText()
+  const sections = [
+    [`Project.refusedLeadLimit`, `Project.errorLeadLimit`],
+    [`Project.refusedRunning`, `Project.errorRunning`],
+    [`Project.refusedQueue`, `Project.errorQueue`],
+    [`Project.refusedRecent`, `Project.errorRecent`],
+  ]
   return (
     <>
-      {[leadLimit, running, queue, recent].map((what) => (
-        <ReadError key={what} what={what} failure={failure} onRetry={onRetry} />
+      {sections.map(([refused, error]) => (
+        <ReadError
+          key={error}
+          message={t.t(failure === `refused` ? refused : error)}
+          onRetry={onRetry}
+        />
       ))}
     </>
   )
 }
 
-/** The read of `what` failed: a refusal's words or the connection's, and Try again. */
-function ReadError(
-  { what, failure, onRetry }: {
-    what: string
-    failure: `refused` | `unreachable`
-    onRetry: () => void
-  },
-): JSX.Element {
+/** A read failed: `message` says whether the server refused or could not be reached; Try again. */
+function ReadError({ message, onRetry }: { message: string; onRetry: () => void }): JSX.Element {
+  const t = useAppText()
   return (
     <ReadFailure
-      message={failure === `refused` ? T.refused(what) : T.error(what)}
+      message={message}
       onRetry={onRetry}
-      retryLabel={T.retry}
+      retryLabel={t.t(`Now.retry`)}
       dataE2E="project-error"
     />
   )
@@ -388,7 +401,17 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
       {props.readAt
         ? <OfflineCopy page={OfflinePage.Projects} at={props.readAt} dataE2E="project-copy" />
         : failure !== null && online
-        ? <ReadError what={projectLabel(project)} failure={failure} onRetry={props.onRetry} />
+        ? (
+          <ReadError
+            message={t.t(
+              failure === `refused` ? `Project.refusedProject` : `Project.errorProject`,
+              {
+                name: projectLabel(project),
+              },
+            )}
+            onRetry={props.onRetry}
+          />
+        )
         : null}
       <LeadLimit {...props} overview={overview} stepper={stepper} />
       <Account {...props} overview={overview} />
@@ -439,30 +462,34 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
           </Section>
         )
         : null}
-      <Section title={T.queueTitle(queue.length)} data-e2e="project-queue">
+      <Section title={t.t(`Project.queueTitle`, { count: queue.length })} data-e2e="project-queue">
         {queue.length > 0
           ? (
             <Card class="divide-y divide-subtle overflow-hidden">
               {queue.map((item) => <QueueRow key={item.issue} item={item} cursor={next()} />)}
             </Card>
           )
-          : <p class="text-muted" dir="auto" data-e2e="project-queue-empty">{T.queueEmpty}</p>}
+          : (
+            <p class="text-muted" dir="auto" data-e2e="project-queue-empty">
+              {t.t(`Project.queueEmpty`)}
+            </p>
+          )}
       </Section>
       {relations ? <Relations relations={relations} /> : null}
       {recent.length > 0
         ? (
           <Section
-            title={T.recentTitle}
+            title={t.t(`Project.recentTitle`)}
             data-e2e="project-recent"
             action={
               <Link
                 href={runsOf(project)}
                 navigate={navigate}
                 class={`${LINK} ${TAP} inline-flex items-center`}
-                aria-label={T.viewAllLabel(projectLabel(project))}
+                aria-label={t.t(`Project.viewAllLabel`, { name: projectLabel(project) })}
                 data-e2e="project-view-all"
               >
-                {T.viewAll} ›
+                {t.t(`Project.viewAll`)} ›
               </Link>
             }
           >
@@ -494,6 +521,7 @@ function LeadLimit(
     stepper: { current: HTMLDivElement | null }
   },
 ): JSX.Element {
+  const t = useAppText()
   const value = leadLimit.value ?? overview.leadLimit ?? 0
   const described = [
     `${LEAD_LIMIT_ID}-help`,
@@ -503,14 +531,14 @@ function LeadLimit(
   return (
     <div class="flex flex-col gap-2" data-e2e="project-lead-limit">
       <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <span id={`${LEAD_LIMIT_ID}-label`} class="font-medium">{T.leadLimit}</span>
+        <span id={`${LEAD_LIMIT_ID}-label`} class="font-medium">{t.t(`Project.leadLimit`)}</span>
         <div ref={stepper}>
           <NumberStepper
             id={LEAD_LIMIT_ID}
             value={value}
             onChange={onLeadLimit}
             max={LEAD_LIMIT_MAX}
-            zeroLabel={T.off}
+            zeroLabel={t.t(`Project.off`)}
             disabled={!online}
             aria-labelledby={`${LEAD_LIMIT_ID}-label`}
             aria-describedby={described}
@@ -518,7 +546,7 @@ function LeadLimit(
         </div>
       </div>
       <p id={`${LEAD_LIMIT_ID}-help`} class="text-sm text-muted" dir="auto">
-        {T.leadLimitHelp(projectLabel(project))}
+        {t.t(`Project.leadLimitHelp`, { name: projectLabel(project) })}
       </p>
       {online ? null : (
         <p
@@ -526,7 +554,7 @@ function LeadLimit(
           class="text-sm text-muted"
           data-e2e="lead-limit-offline"
         >
-          {T.leadLimitOffline}
+          {t.t(`Project.leadLimitOffline`)}
         </p>
       )}
       <div id={`${LEAD_LIMIT_ID}-message`}>
@@ -549,6 +577,7 @@ function Review(
     overview: EngineOverview
   },
 ): JSX.Element | null {
+  const t = useAppText()
   if (typeof overview.review !== `boolean`) return null
   const on = overview.review
   const pending = state?.pending ?? false
@@ -563,14 +592,14 @@ function Review(
     <div data-e2e="project-review">
       <ScreenForm pending={pending} onSubmit={() => onReview?.(!on)} class="flex flex-col gap-2">
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <span id={`${REVIEW_ID}-label`} class="font-medium">{T.review}</span>
+          <span id={`${REVIEW_ID}-label`} class="font-medium">{t.t(`Project.review`)}</span>
           <div class="flex items-center gap-3">
             <span
               id={`${REVIEW_ID}-state`}
               class="text-sm text-muted"
               data-e2e="project-review-state"
             >
-              {on ? T.reviewOn : T.reviewOff}
+              {t.t(on ? `Project.reviewOn` : `Project.reviewOff`)}
             </span>
             <Button
               type="submit"
@@ -583,18 +612,18 @@ function Review(
               aria-describedby={described}
               data-e2e="project-review-toggle"
             >
-              {on ? T.reviewTurnOff : T.reviewTurnOn}
+              {t.t(on ? `Project.reviewTurnOff` : `Project.reviewTurnOn`)}
             </Button>
           </div>
         </div>
         <p id={`${REVIEW_ID}-help`} class="text-sm text-muted" dir="auto">
-          {T.reviewHelp(projectLabel(project))}
+          {t.t(`Project.reviewHelp`, { name: projectLabel(project) })}
         </p>
         {online
           ? null
           : (
             <p id={`${REVIEW_ID}-offline`} class="text-sm text-muted" data-e2e="review-offline">
-              {T.reviewOffline}
+              {t.t(`Project.reviewOffline`)}
             </p>
           )}
         <div id={`${REVIEW_ID}-message`}>
@@ -611,9 +640,10 @@ function Review(
  * readers, so the visible label is hidden from them rather than read twice.
  */
 function AccountRow({ children }: { children: ComponentChildren }): JSX.Element {
+  const t = useAppText()
   return (
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <span class="font-medium" aria-hidden="true">{T.account}</span>
+      <span class="font-medium" aria-hidden="true">{t.t(`Project.account`)}</span>
       {children}
     </div>
   )
@@ -633,6 +663,7 @@ function Account(
     overview: EngineOverview
   },
 ): JSX.Element | null {
+  const t = useAppText()
   const account = overview.account
   const box = useRef<HTMLDivElement>(null)
   // The first account's pick waits for the button, so an arrow key moves nothing on its own.
@@ -658,7 +689,7 @@ function Account(
         ? null
         : (
           <p id={`${ACCOUNT_ID}-offline`} class="text-sm text-muted" data-e2e="account-offline">
-            {T.accountOffline}
+            {t.t(`Project.accountOffline`)}
           </p>
         )}
       <div id={`${ACCOUNT_ID}-message`}>
@@ -678,17 +709,22 @@ function Account(
       <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
         <Notice
           tone="danger"
-          title={deleted === null ? T.noGroupTitle : T.groupDeletedTitle(isolate(deleted))}
+          title={deleted === null
+            ? t.t(`Project.noGroupTitle`)
+            : t.t(`Project.groupDeletedTitle`, { name: isolate(deleted) })}
           class={`${NOTICE_SPACE} wrap-anywhere`}
           data-e2e="project-no-group"
         >
-          {deleted === null
-            ? T.noGroupBody
-            : <Isolated message={T.groupDeletedBody} value={deleted} />}
+          {deleted === null ? t.t(`Project.noGroupBody`) : (
+            <Isolated
+              message={(name) => t.t(`Project.groupDeletedBody`, { name })}
+              value={deleted}
+            />
+          )}
         </Notice>
         <AccountRow>
           <RadioChips
-            legend={T.account}
+            legend={t.t(`Project.account`)}
             hideLegend
             class="min-w-0"
             name={ACCOUNT_ID}
@@ -696,7 +732,7 @@ function Account(
             onChange={(next) => setPicked(next)}
             options={choices.map((item) => ({
               value: item.value,
-              label: <bdi translate={false}>{T.groupChoice(item.name, item.group.name)}</bdi>,
+              label: <bdi translate={false}>{`${item.name} · ${item.group.name}`}</bdi>,
               disabled: inert || pending !== null,
               inputAttributes: {
                 "aria-describedby": described,
@@ -706,7 +742,9 @@ function Account(
           />
         </AccountRow>
         <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
-          {choices.length === 0 ? T.noGroupNone : T.accountHelp(projectLabel(project))}
+          {choices.length === 0
+            ? t.t(`Project.noGroupNone`)
+            : t.t(`Project.accountHelp`, { name: projectLabel(project) })}
         </p>
         {choices.length === 0 ? null : (
           <div>
@@ -721,7 +759,11 @@ function Account(
               }}
               data-e2e="project-group-apply"
             >
-              <bdi>{choice ? T.groupApply(choice.group.name) : T.groupApplyNone}</bdi>
+              <bdi>
+                {choice
+                  ? t.t(`Project.groupApply`, { group: choice.group.name })
+                  : t.t(`Project.groupApplyNone`)}
+              </bdi>
             </Button>
           </div>
         )}
@@ -738,17 +780,17 @@ function Account(
       {account.signedIn ? null : (
         <Notice
           tone="danger"
-          title={T.noSignInTitle(account.name)}
+          title={t.t(`Project.noSignInTitle`, { name: account.name })}
           class={NOTICE_SPACE}
           data-e2e="project-no-sign-in"
         >
-          <span dir="auto">{T.noSignInBody(account.name)}</span>
+          <span dir="auto">{t.t(`Project.noSignInBody`, { name: account.name })}</span>
         </Notice>
       )}
       {account.problem === null || !account.signedIn ? null : (
         <Notice
           tone="danger"
-          title={T.notStartingTitle}
+          title={t.t(`Project.notStartingTitle`)}
           class={NOTICE_SPACE}
           data-e2e="project-account-problem"
         >
@@ -757,7 +799,7 @@ function Account(
       )}
       <AccountRow>
         <RadioChips
-          legend={T.account}
+          legend={t.t(`Project.account`)}
           hideLegend
           class="min-w-0"
           name={ACCOUNT_ID}
@@ -776,8 +818,10 @@ function Account(
       </AccountRow>
       <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
         {account.offered.length === 0
-          ? T.groupNoAccounts(account.group.name)
-          : `${T.accountHelp(projectLabel(project))} ${T.groupAccounts(account.group.name)}`}
+          ? t.t(`Project.groupNoAccounts`, { group: account.group.name })
+          : `${t.t(`Project.accountHelp`, { name: projectLabel(project) })} ${
+            t.t(`Project.groupAccounts`, { group: account.group.name })
+          }`}
       </p>
       {footer}
     </div>
@@ -799,30 +843,29 @@ const WAITS_ON_LINK =
 function Relations(
   { relations }: { relations: QueueRelations },
 ): JSX.Element {
-  const [finish, holdsUp] = T.finishFirst
+  const t = useAppText()
   const home = relations.rows[0].issue
   return (
-    <Section title={T.relationsTitle} data-e2e="project-relations">
+    <Section title={t.t(`Project.relationsTitle`)} data-e2e="project-relations">
       <Card class="flex min-w-0 flex-col gap-3 p-4">
         <p data-e2e="project-relations-first">
-          {finish}
-          {` `}
-          <IssueLink issue={relations.first.issue} from={home} />
-          {` `}
-          {holdsUp(relations.first.holdsUp)}
+          <Rich
+            parts={t.parts(`Project.finishFirst`, { count: relations.first.holdsUp })}
+            tags={{ issue: () => <IssueLink issue={relations.first.issue} from={home} /> }}
+          />
         </p>
         <DependencyGraph
           nodes={relations.nodes}
           edges={relations.edges}
-          label={T.relationsGraph}
-          dependsOnLabel={T.relationsWaitsOn}
-          neededByLabel={T.relationsHoldsUp}
+          label={t.t(`Project.relationsGraph`)}
+          dependsOnLabel={(names) => t.t(`Project.relationsWaitsOn`, { names })}
+          neededByLabel={(names) => t.t(`Project.relationsHoldsUp`, { names })}
         />
         <details class="group/relations" data-e2e="project-relations-list">
           <summary
             class={`${TAP} flex w-fit cursor-pointer items-center rounded-xs text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`}
           >
-            {T.showAsList}
+            {t.t(`Project.showAsList`)}
             <IconChevronDown
               aria-hidden="true"
               class="ms-2 size-4 shrink-0 transition-transform group-open/relations:rotate-180"
@@ -836,7 +879,7 @@ function Relations(
                 <span dir="auto">{row.title}</span>
                 {` — `}
                 <InlineLinks
-                  label={T.listWaitsOn}
+                  label={t.t(`Project.listWaitsOn`)}
                   links={row.blockers.map((issue) => (
                     <IssueLink key={issue} issue={issue} from={home} />
                   ))}
@@ -877,7 +920,7 @@ function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps
         {item.status === `waiting` && item.waitsOn.length > 0
           ? (
             <span class="text-sm text-muted" data-e2e="project-queue-waits">
-              {T.waitsOn}
+              {t.t(`EngineOverview.waitsOn`)}
               {` `}
               {item.waitsOn.map((issue, i) => (
                 <span key={issue}>
@@ -938,7 +981,7 @@ function RecentRow(
             end={run.endedAt ?? undefined}
             labels={{ duration: (ms) => duration(ms / 1000) }}
           />
-          {` · ${centsMicros(run.costMicros)}`}
+          {` · ${centsMicros(run.costMicros, format.locale)}`}
         </span>
       </Link>
     </CursorRowBox>
