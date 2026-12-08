@@ -129,7 +129,9 @@ export function askText(text: string): string {
  * The options of a `needs-decision` issue, written as the issues skill asks: list items `A`, `B`…
  * under "What I suggest" (else anywhere in the body), and a "My pick: X" line. The pick comes
  * first, as a run's decision puts its recommendation first. A bold lead (`**A. Label.**`) is the
- * label, else the option's first sentence when it is short; the rest is the detail. Fewer than two
+ * label, cut at the last space within {@link MAX_LABEL} characters (or at {@link MAX_LABEL} when it
+ * has none) with the rest moved to the front of the detail; else the option's first sentence is
+ * the label when it is short; the rest is the detail. Fewer than two
  * options, a repeated letter or no pick among them gives none, and the card asks for text instead.
  * At most five options (`A` to `E`); the body is cut to {@link TEXT_MAX} first.
  */
@@ -161,7 +163,10 @@ export function parseOptions(text: string): DecisionOption[] {
     const bold = /^\*\*(.+?)\*\*\s*(.*)$/.exec(text)
     if (bold) {
       const label = bold[1].replace(/^[.):]\s*/, ``).replace(/[.:]$/, ``).trim()
-      return { letter, label: `${letter}. ${label}`, detail: bold[2].trim() }
+      const space = label.lastIndexOf(` `, MAX_LABEL)
+      const cut = label.length <= MAX_LABEL ? label.length : space > 0 ? space : MAX_LABEL
+      const rest = `${label.slice(cut).trim()} ${bold[2].trim()}`.trim()
+      return { letter, label: `${letter}. ${label.slice(0, cut).trim()}`, detail: rest }
     }
     const plain = text.replaceAll(`**`, ``).trim().replace(/^\p{Ll}/u, (c) => c.toUpperCase())
     const end = /[.:](?:\s|$)/.exec(plain)

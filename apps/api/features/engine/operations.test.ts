@@ -850,6 +850,14 @@ describe(`engine refusals over POST /api/call`, () => {
     }
   })
 
+  it(`hands the option's label the page showed to the answer store`, async () => {
+    const { call, answers } = harness()
+    await call(`engine.answer`, json({ askId: ASK, option: 1, optionLabel: `B. Wait` }))
+    expect(answers.map(([input]) => input)).toEqual([
+      { askId: ASK, option: 1, optionLabel: `B. Wait` },
+    ])
+  })
+
   it(`answers 400 ANSWER_INVALID for any payload that is no answer, storing nothing`, async () => {
     const { call, answers } = harness()
     const bodies = [
@@ -861,6 +869,7 @@ describe(`engine refusals over POST /api/call`, () => {
       json({ askId: ASK, option: -1 }),
       json({ askId: ASK, note: `x`.repeat(2001) }),
       json({ askId: ASK, extra: 1 }),
+      json({ askId: ASK, option: 0, optionLabel: `x`.repeat(201) }),
       json({ issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00Z`, option: 0 }),
     ]
     for (const body of bodies) {

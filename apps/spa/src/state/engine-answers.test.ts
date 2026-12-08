@@ -68,14 +68,17 @@ function answers(
 }
 
 describe(`answers to Now's rows`, () => {
-  it(`posts an ask's id, option and note, and a blocked item's issue and since without an option`, async () => {
+  it(`posts an ask's id, option with the label it showed and note, and a blocked item's issue and since without an option`, async () => {
     const { state, calls } = answers()
-    await state.answer(row(), { option: 0, note: `Go` })
+    const options = [{ label: `A. Ship today`, detail: `` }, { label: `B. Wait`, detail: `` }]
+    await state.answer(row({ options }), { option: 1, note: `Go` })
     await state.answer(row(), {})
+    await state.answer(row(), { note: `Neither` })
     await state.answer(BLOCKED, { note: `Looked at it` })
     expect(calls.posted).toEqual([
-      { askId: ASK_ID, option: 0, note: `Go` },
+      { askId: ASK_ID, option: 1, optionLabel: `B. Wait`, note: `Go` },
       { askId: ASK_ID },
+      { askId: ASK_ID, note: `Neither` },
       { issue: `spy4x/seed#12`, since: SINCE, note: `Looked at it` },
     ])
   })
@@ -102,6 +105,14 @@ describe(`answers to Now's rows`, () => {
     expect(await state.answer(row(), {})).toEqual({ kind: `failed` })
     expect(state.answering.value).toEqual({ key: ASK_ID, pending: false, error: message })
     expect([calls.refreshed, state.offer.value]).toEqual([0, null])
+  })
+
+  it(`keeps the panel's error and reads again when the option moved since the page loaded`, async () => {
+    const message = `This option isn't one of the choices here. Nothing changed.`
+    const { state, calls } = answers({ ok: false, code: `ANSWER_OPTION_INVALID`, message })
+    expect(await state.answer(row(), { option: 0 })).toEqual({ kind: `failed` })
+    expect(state.answering.value).toEqual({ key: ASK_ID, pending: false, error: message })
+    expect([calls.refreshed, calls.patched, state.offer.value]).toEqual([1, [], null])
   })
 
   it(`says the connection failed when the call itself throws`, async () => {

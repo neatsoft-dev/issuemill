@@ -1,4 +1,5 @@
 import { type } from "arktype"
+import { LABEL_MAX } from "./result.ts"
 
 /** The longest note an answer keeps, the old engine's `MAX_ANSWER_CHARS`. */
 export const MAX_NOTE_CHARS = 2000
@@ -43,11 +44,15 @@ const Note = type(`string`)
 /** An issue as the queue keys it: `owner/repo#n`. */
 const QueueIssue = type(/^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,10}$/)
 
-/** The body that answers an open ask: its `engine_asks` id, an option index and/or a note. */
+/**
+ * The body that answers an open ask: its `engine_asks` id, an option index and/or a note. With an
+ * option, the page sends that option's label too, so a click on an option that moved is refused.
+ */
 const AskAnswerBody = type({
   "+": `reject`,
   askId: `string.uuid`,
   "option?": `0 <= number.integer <= ${MAX_OPTION_INDEX}`,
+  "optionLabel?": type(`string`).atMostLength(LABEL_MAX),
   "note?": Note,
 })
 
@@ -101,14 +106,19 @@ export interface AnswerChoice {
  * the old engine's rules: a `decision` takes an option among `options` (the labels), a note, or
  * both, and is `empty` with neither; a GitHub `question` takes one of its parsed options the same
  * way, else it is Mark done like every other row, its note optional. Any other option is
- * `option_invalid`, as is an index past the row's options.
+ * `option_invalid`, as is an index past the row's options. `optionLabel`, the label the page
+ * showed for `option`, must still be that option's label: a re-read may reorder an ask's options
+ * under the same id. A label without an option is `option_invalid`; no label checks nothing, as
+ * a page opened before the label was sent asks.
  */
 export function answerChoice(
   kind: string,
   options: readonly string[],
   option: number | undefined,
   note: string | null,
+  optionLabel?: string,
 ): AnswerChoice | `empty` | `option_invalid` {
+  if (optionLabel !== undefined && option === undefined) return `option_invalid`
   if (kind !== `decision` && !(kind === `question` && option !== undefined)) {
     return option === undefined
       ? { kind: `done`, optionIndex: null, optionLabel: null, note }
@@ -118,6 +128,8 @@ export function answerChoice(
     return note === null ? `empty` : { kind: `answer`, optionIndex: null, optionLabel: null, note }
   }
   const label = options[option]
-  if (label === undefined) return `option_invalid`
+  if (label === undefined || (optionLabel !== undefined && optionLabel !== label)) {
+    return `option_invalid`
+  }
   return { kind: `answer`, optionIndex: option, optionLabel: label, note }
 }

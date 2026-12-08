@@ -65,7 +65,8 @@ export async function answerRow(
     if (row.answer !== null) return { outcome: `answered_already` }
     // The row's options, validated by readWaiting, are the ones the answer panel offered.
     const options = row.options.map((choice) => choice.label)
-    const choice = answerChoice(row.kind, options, option, input.note ?? null)
+    const label = `optionLabel` in input ? input.optionLabel : undefined
+    const choice = answerChoice(row.kind, options, option, input.note ?? null, label)
     if (choice === `empty` || choice === `option_invalid`) return { outcome: choice }
     const id = uuidV7()
     const [stored] = await db<{ at: Date }[]>`

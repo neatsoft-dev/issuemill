@@ -118,13 +118,16 @@ idempotency key acts once:
 
 | Command              | Payload                                      | Result                           |
 | -------------------- | -------------------------------------------- | -------------------------------- |
-| `engine.answer`      | `{ askId, option?, note? }` for an ask       | `{ id, kind, option, note, at }` |
+| `engine.answer`      | `{ askId, option?, optionLabel?, note? }` for an ask | `{ id, kind, option, note, at }` |
 | `engine.answer`      | `{ issue, since, note? }` for a blocked item | the same                         |
 | `engine.answer.undo` | `{ id }`, the answer's id                     | `{ id }`                         |
 
 A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (the moment the item
 was blocked) for a blocked item, so an item blocked again later is a new row that waits again.
-`option` is the option's index, from 0; `note` is trimmed and may be up to 2,000 characters. Each
+`option` is the option's index, from 0, and `optionLabel` (up to 200 characters) the label the page
+showed for it. A re-read of the issue may rewrite an ask's options in place under the same id, so
+an answer whose `optionLabel` is no longer that option's label is refused; one without it is
+checked by index alone. `note` is trimmed and may be up to 2,000 characters. Each
 row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An answered
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
 unanswered ones (the rail's count and the first line also add each group held by its daily limit). Now reads only the live answers of the rows it lists, never one of a closed ask or
@@ -142,7 +145,7 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | ------ | ----------------------- | ------------------------------------------------------------------------ |
 | 400    | `ANSWER_INVALID`        | The body is no answer: no address, another key, a note over 2,000 characters, an option on a blocked item. |
 | 400    | `ANSWER_EMPTY`          | A decision with neither an option nor a note.                            |
-| 400    | `ANSWER_OPTION_INVALID` | An index past the decision's or question's options, or an option on any other ask. |
+| 400    | `ANSWER_OPTION_INVALID` | An index past the decision's or question's options, an option on any other ask, an `optionLabel` without an option, or an option whose label changed since the page loaded. The SPA reads Now again then, so the new options show. |
 | 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |

@@ -166,6 +166,22 @@ Deno.test(`no pick, one option, a repeated letter or prose gives no options`, ()
   ])
 })
 
+Deno.test(`a bold label is cut to 80 characters at a space, and the rest leads the detail`, () => {
+  const first = (bold: string, detail = ` Detail here.`) =>
+    parseOptions(`- **A. ${bold}.**${detail}\n- B. No.\n\nMy pick: A.`)[0]
+  const exact = `x`.repeat(80)
+  expect(first(exact)).toEqual({ label: `A. ${exact}`, detail: `Detail here.` })
+  // Spaces at 40 and 70: the cut is at the last one at or before 80.
+  const head = `${`a`.repeat(40)} ${`c`.repeat(29)}`
+  const tail = `b`.repeat(20)
+  expect(first(`${head} ${tail}`)).toEqual({
+    label: `A. ${head}`,
+    detail: `${tail} Detail here.`,
+  })
+  expect(first(`x`.repeat(81))).toEqual({ label: `A. ${exact}`, detail: `x Detail here.` })
+  expect(first(`${head} ${tail}`, ``)).toEqual({ label: `A. ${head}`, detail: tail })
+})
+
 Deno.test(`a body past GitHub's limit is read only up to it`, () => {
   const options = `- A. Yes.\n- B. No.\n\n`
   expect(parseOptions(`${options}My pick: B.`).length).toBe(2)

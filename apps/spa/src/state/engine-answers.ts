@@ -15,7 +15,7 @@ import { engineRunStore } from "./engine-run.ts"
 
 /** The payload of `engine.answer`: an ask by its id, a blocked item by issue and `since`. */
 export type AnswerRequest =
-  | { askId: string; option?: number; note?: string }
+  | { askId: string; option?: number; optionLabel?: string; note?: string }
   | { issue: string; since: string; note?: string }
 
 /** One call's outcome: its data, or the API's reason code and its message. */
@@ -36,13 +36,21 @@ export interface EngineAnswersDependencies {
 /** The reasons that mean the row was answered or closed elsewhere. */
 const HANDLED = new Set([`ASK_NOT_WAITING`, `ASK_ANSWERED`])
 
-/** The body that answers `row` with `answer`: its ask's id, or a blocked item's issue and `since`. */
+/** The reason that means the options changed since the page loaded; the panel keeps its words. */
+const MOVED = `ANSWER_OPTION_INVALID`
+
+/**
+ * The body that answers `row` with `answer`: its ask's id, or a blocked item's issue and `since`.
+ * An option goes with the label shown for it, so the API refuses it when the options moved since.
+ */
 export function answerRequest(row: WaitingRow, answer: NowAnswer): AnswerRequest {
   const note = answer.note === undefined ? {} : { note: answer.note }
   if (row.askId !== null) {
+    const label = answer.option === undefined ? undefined : row.options[answer.option]?.label
     return {
       askId: row.askId,
       ...(answer.option === undefined ? {} : { option: answer.option }),
+      ...(label === undefined ? {} : { optionLabel: label }),
       ...note,
     }
   }
@@ -86,7 +94,8 @@ export interface UndoOffer {
  * or the last one that failed, for the panel; `offer` is the last saved answer, which Undo takes
  * back. A saved answer goes onto the row at once in every overview and run page the SPA keeps, so
  * the panel moves on without waiting for the next read. A row answered or closed elsewhere meanwhile (`ASK_NOT_WAITING` or
- * `ASK_ANSWERED`) reads the overviews again instead of showing an error.
+ * `ASK_ANSWERED`) reads the overviews again instead of showing an error. An option that moved
+ * (`ANSWER_OPTION_INVALID`) shows the error and reads again, so the new options appear.
  */
 export function createEngineAnswers(dependencies: EngineAnswersDependencies = engineAnswersHttp) {
   const answering = signal<AnswerState | null>(null)
@@ -113,6 +122,7 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
       pending: false,
       error: result?.message ?? appText(`AnswerPanel.answerFailed`),
     }
+    if (result?.code === MOVED) dependencies.refresh()
     return { kind: `failed` }
   }
 

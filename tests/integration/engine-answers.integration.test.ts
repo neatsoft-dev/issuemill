@@ -512,6 +512,26 @@ Deno.test(`a row that does not wait now, or has an answer, answers 409; a bad ch
   })
 })
 
+Deno.test(`a click on an option whose label changed since the page loaded is refused and stores nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await mirroredAsks(sql)
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+    const before = await written(sql)
+
+    // The page showed "Ship today" second; a re-read put it first, so index 1 is now another.
+    const moved = await client.answer({ askId: DECISION, option: 1, optionLabel: `Ship today` })
+    expect(moved.status).toBe(400)
+    expect((await moved.json()).error.reason).toBe(`ANSWER_OPTION_INVALID`)
+    expect(await written(sql)).toEqual(before)
+
+    const kept = await client.answer({ askId: DECISION, option: 1, optionLabel: `Wait a week` })
+    expect(kept.status).toBe(200)
+    const [row] = await sql`SELECT option_index, option_label FROM ask_answers`
+    expect(row).toEqual({ option_index: 1, option_label: `Wait a week` })
+  })
+})
+
 Deno.test(`two answers to one row at once store one; the others answer answered_already`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)

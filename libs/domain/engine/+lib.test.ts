@@ -374,6 +374,21 @@ describe(`AnswerBody`, () => {
     expect(AnswerBody({ askId: ASK_ID, note: `${full}x` })).toBeInstanceOf(type.errors)
   })
 
+  it(`takes the option's label as the page showed it, up to 200 characters`, () => {
+    const label = `x`.repeat(200)
+    expect(AnswerBody({ askId: ASK_ID, option: 1, optionLabel: label }))
+      .toEqual({ askId: ASK_ID, option: 1, optionLabel: label })
+    for (
+      const body of [
+        { askId: ASK_ID, option: 1, optionLabel: `${label}x` },
+        { askId: ASK_ID, option: 1, optionLabel: 7 },
+        { issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00Z`, optionLabel: `A. Yes` },
+      ]
+    ) {
+      expect(AnswerBody(body), JSON.stringify(body)).toBeInstanceOf(type.errors)
+    }
+  })
+
   it(`takes a blocked item's issue and since, written back as toISOString does`, () => {
     expect(AnswerBody({ issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00Z`, note: `ok` }))
       .toEqual({ issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00.000Z`, note: `ok` })
@@ -454,6 +469,53 @@ describe(`answerChoice`, () => {
       })
       expect(answerChoice(kind, options, 0, null)).toBe(`option_invalid`)
     }
+  })
+
+  it(`stores a question's option whose label still matches the one the page showed`, () => {
+    expect(answerChoice(`question`, options, 1, null, `Wait a week`)).toEqual({
+      kind: `answer`,
+      optionIndex: 1,
+      optionLabel: `Wait a week`,
+      note: null,
+    })
+  })
+
+  it(`refuses a question's option when the options were reordered since the page loaded`, () => {
+    expect(answerChoice(`question`, [`Wait a week`, `Ship today`], 1, null, `Wait a week`))
+      .toBe(`option_invalid`)
+  })
+
+  it(`stores a question's option without a label as before, for a tab opened earlier`, () => {
+    expect(answerChoice(`question`, options, 1, null, undefined)).toEqual({
+      kind: `answer`,
+      optionIndex: 1,
+      optionLabel: `Wait a week`,
+      note: null,
+    })
+  })
+
+  it(`stores a decision's option whose label still matches`, () => {
+    expect(answerChoice(`decision`, options, 0, null, `Ship today`)).toEqual({
+      kind: `answer`,
+      optionIndex: 0,
+      optionLabel: `Ship today`,
+      note: null,
+    })
+  })
+
+  it(`refuses a decision's option whose label changed since the page loaded`, () => {
+    expect(answerChoice(`decision`, options, 0, `Go`, `Ship tomorrow`)).toBe(`option_invalid`)
+  })
+
+  it(`refuses a label sent without an option, on every kind of row`, () => {
+    for (const kind of [`decision`, `question`, `action`, `blocked`]) {
+      expect(answerChoice(kind, options, undefined, `note`, `Ship today`), kind)
+        .toBe(`option_invalid`)
+    }
+  })
+
+  it(`still calls a decision with no option, no label and no note empty`, () => {
+    expect(answerChoice(`decision`, options, undefined, null, undefined)).toBe(`empty`)
   })
 })
 

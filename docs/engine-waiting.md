@@ -33,7 +33,10 @@ Each open item gives at most one row:
 
 A question's options are the list items `A` to `E` under "What I suggest" (else anywhere in the
 body) with a "My pick: X" line, the pick first. Fewer than two, a repeated letter or no pick among
-them gives none, and the reason asks for an answer on the issue instead.
+them gives none, and the reason asks for an answer on the issue instead. An option's bold lead
+(`**A. Label.**`) is its label, cut to 80 characters at the last space (or at 80 when it has none),
+with the rest moved to the front of the detail; without one, its first sentence is the label when
+it is at most 80 characters.
 
 A `question` or `manual` row also carries what its body asks of the owner, so the answer panel
 shows it without a trip to GitHub: the body's `## In short` section, where the agents' issue
