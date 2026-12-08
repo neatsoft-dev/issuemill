@@ -1,10 +1,11 @@
 /**
  * `deno task engine:experiment <row>`: lands one row in the background lead's experiment log in
  * the owner's memory repository by pull request, from a temporary worktree (docs/engine-lessons.md). Wires the
- * command to `git`, `gh`, `pr-is-mine.sh` and the files of this host: the memory checkout is
- * `ENGINE_MEMORY_DIR`, the temporary folder goes in `TMPDIR` or `/tmp`, and `pr-is-mine.sh` is
- * `PR_IS_MINE_SH` or dotfiles' copy under `HOME`. Prints one line and exits with the command's
- * code. It runs no program but `git`, `gh` and that script.
+ * command to `git`, `gh`, `pr-is-mine.sh`, `gitleaks` and the files of this host: the memory
+ * checkout is `ENGINE_MEMORY_DIR`, the temporary folders go in `TMPDIR` or `/tmp`, and
+ * `pr-is-mine.sh` is `PR_IS_MINE_SH` or dotfiles' copy under `HOME`. The row waits for its secret
+ * scan in a private folder there, removed at the end. Prints one line and exits with the command's
+ * code. It runs no program but `git`, `gh`, `gitleaks` and that script.
  *
  * @module
  */
@@ -16,22 +17,27 @@ import {
   type ExperimentFiles,
   main as experimentCli,
 } from "../../libs/server/engine-lessons/experiment.ts"
+import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { memoryDir } from "../../libs/server/engine-report/memory.ts"
 
 /** Where the owner's dotfiles keep `pr-is-mine.sh`, under `HOME`; `PR_IS_MINE_SH` overrides it. */
 export const PR_IS_MINE_IN_HOME = `sync/code/dotfiles/tools/pr-is-mine.sh`
 
+/** The task's shell picks the temporary parent as {@link tmpParent} does: `TMPDIR`, or `/tmp`. */
+const TMP_IN_SHELL = `$(test -n "$TMPDIR" && echo $TMPDIR || echo /tmp)`
+
 /**
- * The `engine:experiment` task's permissions; `tests` in this folder hold the task to them. The
- * task's shell picks the same `pr-is-mine.sh` that {@link prIsMineScript} picks, so Deno may run
- * that one file and no other.
+ * The `engine:experiment` task's permissions; `tests` in this folder hold the task to them. Deno
+ * reads and writes only the temporary parent, where the worktree and the scanned row live: the
+ * memory checkout is touched by `git` alone. The task's shell picks the same `pr-is-mine.sh` that
+ * {@link prIsMineScript} picks, so Deno may run that one file and no other.
  */
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
-  `-R`,
-  `-W`,
-  `--allow-run=git,gh,$(test -n "$PR_IS_MINE_SH" && echo $PR_IS_MINE_SH || ` +
+  `-R=${TMP_IN_SHELL}`,
+  `-W=${TMP_IN_SHELL}`,
+  `--allow-run=git,gh,gitleaks,$(test -n "$PR_IS_MINE_SH" && echo $PR_IS_MINE_SH || ` +
   `echo $HOME/${PR_IS_MINE_IN_HOME})`,
 ] as const
 
@@ -65,9 +71,17 @@ const files: ExperimentFiles = {
 
 /** Lands the row and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
+  let scanDir: string | null = null
   try {
+    scanDir = await fs.makeTempDir!(tmpParent(processEnv))
     const outcome = await experimentCli(args, {
       exec: (argv, { signal }) => runCommand(argv, { signal }),
+      scan: gitleaksScan({
+        dir: scanDir,
+        writePrivate: (path, text) => fs.writeText(path, text, { mode: 0o600 }),
+        remove: (path) => fs.removeTree!(path),
+        exec: (argv, signal) => runCommand(argv, { signal }),
+      }),
       files,
       memory: memoryDir(),
       tmp: tmpParent(processEnv),
@@ -81,6 +95,8 @@ export async function main(args: string[]): Promise<number> {
   } catch (error) {
     console.log(`not logged: ${(error as Error).message}`)
     return 1
+  } finally {
+    if (scanDir) await fs.removeTree!(scanDir).catch(() => {})
   }
 }
 

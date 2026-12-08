@@ -8,11 +8,13 @@
  *
  * Every program runs from an argument list through the injected {@link Exec}, never a shell. The
  * row's text reaches only the log file: no argument of `git`, `gh` or `pr-is-mine.sh` holds it, so
- * it cannot become a flag.
+ * it cannot become a flag. Before any program runs, the row passes the injected secret scan once; a
+ * row it refuses is never written or pushed.
  *
  * @module
  */
 import { basename } from "@std/path"
+import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import type { Exec } from "@server/engine-queue/github.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 
@@ -50,6 +52,8 @@ export interface ExperimentFiles {
 /** What the command needs. */
 export interface ExperimentDeps {
   exec: Exec
+  /** The secret scan the row must pass before anything runs; false or a throw refuses it. */
+  scan: SecretScan
   files: ExperimentFiles
   /** The main memory checkout, which only lends its object store and remote. */
   memory: string
@@ -160,7 +164,8 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
 /**
  * Lands the row of `args`, joined by spaces, in at most {@link ATTEMPTS} attempts. Exit 0 prints
  * `logged: <pull request URL>`; a row that did not land exits 1 with `not logged: <reason>`, the
- * last attempt's; an empty row exits 2 and runs nothing.
+ * last attempt's; an empty row exits 2 and runs nothing. A row the secret scan refuses exits 1
+ * before any attempt, without naming the row, and is not tried again.
  */
 export async function main(
   args: readonly string[],
@@ -169,6 +174,10 @@ export async function main(
   const text = args.join(` `)
   if (!text.trim()) return { code: 2, text: `empty experiment row\n${USAGE}` }
   const row = experimentRow(text, deps.runId, deps.now())
+  const clean = await Promise.resolve().then(() => deps.scan(row)).catch(() => false)
+  if (!clean) {
+    return { code: 1, text: `not logged: the row failed the secret scan` }
+  }
   let reason = ``
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {

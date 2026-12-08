@@ -25,6 +25,8 @@ interface World {
   /** Temporary folders made, and those removed. */
   made: string[]
   removed: string[]
+  /** Every text the fake secret scan saw; it passes them all. */
+  scanned: string[]
 }
 
 /**
@@ -39,6 +41,7 @@ function world(
   const files = new Map<string, string>()
   const made: string[] = []
   const removed: string[] = []
+  const scanned: string[] = []
   let ids = 0
   const exec: Exec = (argv) => {
     calls.push(argv)
@@ -55,8 +58,13 @@ function world(
     files,
     made,
     removed,
+    scanned,
     deps: {
       exec,
+      scan: (text) => {
+        scanned.push(text)
+        return Promise.resolve(true)
+      },
       files: {
         makeTempDir: (parent) => {
           made.push(`${parent}/tmp-${made.length + 1}`)
@@ -251,7 +259,47 @@ Deno.test(`an empty row exits 2 and runs nothing`, async () => {
     expect(outcome.code).toBe(2)
     expect(outcome.text).toContain(`empty experiment row`)
     expect(w.calls).toEqual([])
+    expect(w.scanned).toEqual([])
   }
+})
+
+Deno.test(`the secret scan sees the exact row once, before any program runs`, async () => {
+  const w = world()
+  const seen: number[] = []
+  w.deps.scan = (text) => {
+    w.scanned.push(text)
+    seen.push(w.calls.length)
+    return Promise.resolve(true)
+  }
+  expect((await main([`kept`, `#12:`, `0 reverts`], w.deps)).code).toBe(0)
+  expect(w.scanned).toEqual([`- 2026-11-19 00:16, run run-1: kept #12: 0 reverts\n`])
+  expect(seen).toEqual([0])
+})
+
+const TOKEN_ROW = [`token`, `ghp_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY2zA4`] // gitleaks:allow
+
+Deno.test(`a row the secret scan flags is not logged, runs no program and writes no file`, async () => {
+  const w = world()
+  w.deps.scan = (text) => {
+    w.scanned.push(text)
+    return Promise.resolve(false)
+  }
+  const outcome = await main(TOKEN_ROW, w.deps)
+  expect(w.calls).toEqual([])
+  expect(outcome).toEqual({ code: 1, text: `not logged: the row failed the secret scan` })
+  expect(w.scanned.length).toBe(1)
+  expect(w.files.size).toBe(0)
+  expect(w.made).toEqual([])
+  expect(outcome.text).not.toContain(TOKEN_ROW[1])
+})
+
+Deno.test(`a secret scan that throws refuses the row like a finding`, async () => {
+  const w = world()
+  w.deps.scan = () => Promise.reject(new Error(`gitleaks: ${TOKEN_ROW[1]}`))
+  const outcome = await main(TOKEN_ROW, w.deps)
+  expect(outcome).toEqual({ code: 1, text: `not logged: the row failed the secret scan` })
+  expect(w.calls).toEqual([])
+  expect(w.files.size).toBe(0)
 })
 
 Deno.test(`a row outside a run says run none`, () => {

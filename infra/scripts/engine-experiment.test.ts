@@ -6,18 +6,19 @@ import { PERMISSIONS, PR_IS_MINE_IN_HOME, prIsMineScript, tmpParent } from "./en
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 
-Deno.test(`the engine:experiment task runs only git, gh and pr-is-mine and reaches no network itself`, async () => {
+Deno.test(`the engine:experiment task runs only git, gh, gitleaks and pr-is-mine, reads and writes only the temporary parent and reaches no network itself`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
   expect(config.tasks[`engine:experiment`].command.replace(/ --env-file=\$\(.*?\)(?= -)/, ``))
     .toBe(`deno run ${PERMISSIONS.join(` `)} ./infra/scripts/engine-experiment.ts`)
+  const tmp = `$(test -n "$TMPDIR" && echo $TMPDIR || echo /tmp)`
   expect([...PERMISSIONS]).toEqual([
     `--no-prompt`,
     `-E`,
-    `-R`,
-    `-W`,
-    `--allow-run=git,gh,$(test -n "$PR_IS_MINE_SH" && echo $PR_IS_MINE_SH || ` +
+    `-R=${tmp}`,
+    `-W=${tmp}`,
+    `--allow-run=git,gh,gitleaks,$(test -n "$PR_IS_MINE_SH" && echo $PR_IS_MINE_SH || ` +
     `echo $HOME/${PR_IS_MINE_IN_HOME})`,
   ])
 })

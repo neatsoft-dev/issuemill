@@ -151,8 +151,11 @@ deno task engine:experiment "Retro 2026-11-19, kept: #12, 0 reverts"
 ```
 
 The retro logs each decision as one row of `experiments/background-lead.md` in <owner>/memory:
-`- <local date time>, run <ENGINE_RUN_ID or none>: <text>`, the text folded onto one line. One
-attempt fetches `origin/main` into the memory checkout (`ENGINE_MEMORY_DIR`, or
+`- <local date time>, run <ENGINE_RUN_ID or none>: <text>`, the text folded onto one line. First
+the row passes the push's secret scan (`gitleaks`, `libs/server/engine-pushes/scan.ts`) from a
+private file in a folder under `TMPDIR` (or `/tmp`), removed after. A finding, or a scan that
+cannot run, exits with 1 and prints `not logged: the row failed the secret scan`, without the row,
+before any `git` or `gh` call and with no attempt again. One attempt fetches `origin/main` into the memory checkout (`ENGINE_MEMORY_DIR`, or
 `/srv/code/memory`), cuts a worktree from it on a new `experiment/<id>` branch in a new folder
 under `TMPDIR` (or `/tmp`), appends the row, commits only that file, pushes the branch, opens its
 pull request, proves it ours with dotfiles' `tools/pr-is-mine.sh` (`PR_IS_MINE_SH`, or the
@@ -167,8 +170,9 @@ with 1 and prints `not logged: <reason>`; an empty row exits with 2 and runs not
 prints `logged: <pull request URL>`.
 
 `git`, `gh` and the script run from argument lists, never a shell, and the row's text goes only
-into the file: no argument holds it, so it cannot become a flag. The task may run only `git`, `gh`
-and that one script.
+into the file: no argument holds it, so it cannot become a flag. The task may run only `git`, `gh`,
+`gitleaks` and that one script, and may read and write only `TMPDIR` (or `/tmp`): the memory
+checkout is touched by `git` alone.
 
 ## The table
 
