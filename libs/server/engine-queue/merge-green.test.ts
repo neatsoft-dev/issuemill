@@ -9,6 +9,7 @@ import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type CheckRule,
+  checksHold,
   type LeadRoom,
   MergeAct,
   type MergeCandidate,
@@ -18,6 +19,7 @@ import {
   NO_CI,
   NO_RULE,
   RedAct,
+  redChecks,
   verdict,
 } from "./merge-green.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
@@ -609,6 +611,38 @@ Deno.test(`a head with no checks on a project with no CI rule asks GitHub for no
 
 Deno.test(`a head with only wip checks does not merge`, () => {
   held({ statusCheckRollup: [status(`ci/woodpecker/pr/wip`)] }, `only its wip check ran`)
+})
+
+// A wip check runs only while the title has `[WIP]`, so a red one stays on the head for good.
+const RED_WIP = { ...status(`ci/woodpecker/pr/wip`, `FAILURE`), targetUrl: pipelineUrl(40) }
+
+Deno.test(`a stale red wip check beside green required checks merges`, () => {
+  const rollup = [RED_WIP, status(CI), status(BROWSER)]
+  expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Merge })
+})
+
+Deno.test(`a head with only a red wip check is held and reads as red`, () => {
+  expect(checksHold([RED_WIP], WOODPECKER_RULE)).toBe(`only its wip check ran`)
+  expect(redChecks([RED_WIP])).toEqual([pipelineUrl(40)])
+})
+
+Deno.test(`a stale red wip check beside a running required check holds on checks`, () => {
+  const rollup = [RED_WIP, status(CI), status(BROWSER, `PENDING`)]
+  expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Hold, why: `1 check(s) are not green`, checks: true })
+})
+
+Deno.test(`a red required check beside a stale red wip check names only the required one`, () => {
+  const rollup = [RED_WIP, { ...status(CI, `FAILURE`), targetUrl: pipelineUrl(41) }]
+  expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Red, urls: [pipelineUrl(41)] })
+})
+
+Deno.test(`a green wip check beside green required checks merges`, () => {
+  const rollup = [status(`ci/woodpecker/pr/wip`), status(CI), status(BROWSER)]
+  expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Merge })
 })
 
 for (

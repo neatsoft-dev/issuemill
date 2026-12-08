@@ -716,9 +716,9 @@ repository's default branch, and the first row that applies decides:
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
 | GitHub calls it anything else but `MERGEABLE`                                  | Held                                         |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
-| Every check finished and one failed                                            | A red pipeline, below                        |
+| Every check finished and one failed; a `*/wip` check counts only when no other check exists | A red pipeline, below            |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
-| No checks, only `*/wip` checks, or any check not green                         | Held                                         |
+| No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held |
 | A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |

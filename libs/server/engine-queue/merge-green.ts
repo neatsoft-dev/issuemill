@@ -248,11 +248,24 @@ const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 /** The checks on a pull request's head, as `statusCheckRollup` gives them. */
 export type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
 
+const isWip = (check: Rollup[number]) => (check.name ?? check.context ?? ``).endsWith(WIP_CHECK)
+
+/**
+ * `rollup` without its wip checks ({@link WIP_CHECK}) when it has any other check, else `rollup`
+ * itself. A wip check runs only while the title has `[WIP]`, so one that failed stays red on the head for good.
+ */
+function withoutStaleWip(rollup: Rollup): Rollup {
+  const rest = rollup.filter((check) => !isWip(check))
+  return rest.length > 0 ? rest : rollup
+}
+
 /**
  * The addresses of the failed checks when every check on the head finished and one failed, else
- * `null`: a check still running holds the PR, and a restart waits for it.
+ * `null`: a check still running holds the PR, and a restart waits for it. A wip check counts
+ * only when no other check exists ({@link withoutStaleWip}).
  */
-export function redChecks(rollup: Rollup): string[] | null {
+export function redChecks(all: Rollup): string[] | null {
+  const rollup = withoutStaleWip(all)
   const states = rollup.map(checkState)
   if (!states.every((state) => GREEN.includes(state) || RED_CHECK.includes(state))) return null
   const red = rollup.filter((_, i) => RED_CHECK.includes(states[i]))
@@ -280,14 +293,14 @@ export const NO_CI =
  * project's `rule`. A check counts by a check run's name or a status's context, and a check run
  * only once it completed ({@link checkState}). A head with no checks waits for a lost webhook when
  * the project lists required checks, merges when the project has no CI, and else holds with
- * {@link NO_CI}.
+ * {@link NO_CI}. A wip check counts only when no other check exists ({@link withoutStaleWip}).
  */
 export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
   if (rollup.length === 0) {
     if (rule.required.length > 0) return NO_CHECKS
     return rule.withoutCi ? null : NO_CI
   }
-  const checks = rollup.map((check) => ({
+  const checks = withoutStaleWip(rollup).map((check) => ({
     name: check.name ?? check.context ?? ``,
     green: GREEN.includes(checkState(check)),
   }))
