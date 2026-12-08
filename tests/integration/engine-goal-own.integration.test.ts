@@ -252,6 +252,39 @@ Deno.test(`an issue dropped as closed with a parked run's merges counts as merge
   })
 })
 
+/** The merged issues `v_goal` counts on its day for one live new-engine item dropped with `over`. */
+async function droppedCounts(
+  over: { reason: string; lastRunStatus: number | null },
+): Promise<number> {
+  let counted = 0
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, `spy4x/ringmaster-next#1`, { status: 3, ...over })
+    counted = (await goal(sql))?.merged_issues ?? 0
+  })
+  return counted
+}
+
+Deno.test(`an issue dropped as closed after its last run ended done counts as merged`, async () => {
+  expect(await droppedCounts({ reason: `closed`, lastRunStatus: 2 })).toBe(1)
+})
+
+Deno.test(`an issue dropped as closed after a parked run without merges is not counted`, async () => {
+  expect(await droppedCounts({ reason: `closed`, lastRunStatus: 3 })).toBe(0)
+})
+
+Deno.test(`an issue dropped as closed with no run of its own is not counted`, async () => {
+  expect(await droppedCounts({ reason: `closed`, lastRunStatus: null })).toBe(0)
+})
+
+Deno.test(`an issue dropped as unreadable after a done run is not counted`, async () => {
+  expect(await droppedCounts({ reason: `gh could not read it`, lastRunStatus: 2 })).toBe(0)
+})
+
+Deno.test(`an issue dropped as no longer a candidate after a done run is not counted`, async () => {
+  expect(await droppedCounts({ reason: `no longer a candidate`, lastRunStatus: 2 })).toBe(0)
+})
+
 Deno.test(`a done item carried over from the old queue, with no run of its own, is not counted`, async () => {
   await withSchema(async (sql) => {
     await project(sql, `ringmaster-next`, false)

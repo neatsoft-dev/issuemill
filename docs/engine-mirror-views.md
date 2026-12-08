@@ -66,7 +66,8 @@ engines, since the old one stopped on 2026-11-19
   review rounds count it. `v_output`'s spend still splits by the old engine's runs only.
 - `merged_issues` adds each issue a new-engine run finished in a live project: a `queue_items`
   row with a `last_run_status`, done, or dropped as closed while it still holds a parked run's
-  merges (the tick merged them and GitHub closed the issue). A row carried over from the old
+  merges (the tick merged them and GitHub closed the issue) or after its last run ended done
+  (migration `t_2026_12_06_211134_goal_merged_done_closed.sql`). A row carried over from the old
   queue has no `last_run_status` and does not count. An issue in both queues counts once.
 - `cost_usd` adds each new-engine run's `cost_micros`, or its `estimate_micros` until the cost is
   known, and the run outcomes add the new engine's lead runs. A run in both tables counts once, as
@@ -127,6 +128,12 @@ new-engine issue's merged PRs in one join instead of a subquery per queue item, 
 seconds on this instance's rows. Every column, type and row of `v_goal` stays as it was. The
 overview's key figures read `v_goal_merged`, so they no longer compute the whole of `v_goal`.
 `engine:compare` does not compare it, since the old file has no such view.
+
+Migration `t_2026_12_06_211134_goal_merged_done_closed.sql` also counts a row dropped as closed
+whose last run ended done
+([spy4x/ringmaster#474](https://github.com/spy4x/ringmaster/issues/474)). A lead run that ends
+done while GitHub still shows its issue open requeues the item, and the next tick drops it as
+closed; before, such a row counted only with merges on it. Columns and types stay as they were.
 
 Three functions give SQLite's results:
 

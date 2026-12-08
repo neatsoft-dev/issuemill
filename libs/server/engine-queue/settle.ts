@@ -89,8 +89,11 @@ export interface ClaimedItem {
   issue: string
   handoff: string | null
   attempts: number
-  /** The final status of the item's previous run, or `null` before the first one ended. */
-  lastRunStatus: RunStatus | null
+  /**
+   * How the newest earlier lead run on the issue ended, parks skipped, so a park between two done
+   * runs does not hide the first; `null` when there is none.
+   */
+  previousEnd: RunStatus | null
 }
 
 /** The row a run's end leaves. */
@@ -171,7 +174,7 @@ export function settlement(
     case RunStatus.Done: {
       if (!issueOpen) return row({ status: QueueStatus.Done, handoff: null })
       const carried = written ?? summary ?? item.handoff
-      return item.lastRunStatus === RunStatus.Done
+      return item.previousEnd === RunStatus.Done
         ? failed(`done twice, issue still open: ${noAnswer}`, carried)
         : row({ handoff: carried })
     }
@@ -283,9 +286,14 @@ export async function settleRun(
 ): Promise<void> {
   if (run.mode === RunMode.Plan) return await applyPlan(deps, run)
   const { sql } = deps
+  // The previous end comes from the runs, not `last_run_status`, which a park overwrites.
   const [item] = await sql<ClaimedItem[]>`
-    SELECT issue, handoff, attempts, last_run_status AS "lastRunStatus" FROM queue_items
-    WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+    SELECT issue, handoff, attempts, (
+      SELECT r.status FROM runs r
+      WHERE r.mode = ${RunMode.Lead} AND lower(r.issue) = lower(queue_items.issue)
+        AND r.id <> ${run.id} AND r.status NOT IN (${RunStatus.Running}, ${RunStatus.Parked})
+      ORDER BY r.started_at DESC LIMIT 1) AS "previousEnd"
+    FROM queue_items WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
   if (!item) return
   const open = run.status === RunStatus.Done && await deps.github.isOpen(item.issue)
   let rescued: string[] = []

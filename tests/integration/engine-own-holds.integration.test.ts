@@ -28,7 +28,8 @@ import { onAccount } from "./engine-groups.ts"
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
  * the mirrored `engine_runs` and `engine_events`: the rest after an empty park, the idle hold with
- * its one push, and the load hold's finishing count. On a real Postgres with every migration
+ * its one push, and the load hold's finishing count, and the earlier lead run a done run's settle
+ * reads to count a second done on an open issue. On a real Postgres with every migration
  * applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails
  * when they are missing rather than skipping.
  */
@@ -93,6 +94,8 @@ interface Own {
   /** When it ended; 10 minutes ago by default, and never for a running run. */
   endedAt?: Date
   finishing?: boolean
+  /** 1 read, 2 write, 3 lead (the default). */
+  mode?: number
 }
 
 /** Adds a run of the new engine on `ref` (`Own`); answers its id. */
@@ -105,8 +108,8 @@ async function own(sql: postgres.Sql, ref: string, over: Own = {}): Promise<stri
     : over.result
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, started_at, ended_at, status, result, issue, finishing)
-    VALUES (${id}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/u/sync/code', 10800, 100000000,
-      99999, ${over.startedAt ?? minutesAgo(30)}, ${ended}, ${status},
+    VALUES (${id}, ${`lead ${ref}`}, ${over.mode ?? 3}, 'opus', 'medium', '/home/u/sync/code',
+      10800, 100000000, 99999, ${over.startedAt ?? minutesAgo(30)}, ${ended}, ${status},
       ${result === null ? null : sql.json(result as never)}, ${ref}, ${over.finishing ?? false})`
   return id
 }
@@ -499,4 +502,97 @@ Deno.test(`each registered repository carries its project's account, personal wh
       [`acme/ringmaster`, `neatsoft`],
     ])
   })
+})
+
+/** A run on the issue before the done run of {@link doneAfter}: a lead run on `REF` by default. */
+interface Earlier {
+  status: RunStatus
+  mode?: number
+  ref?: string
+}
+
+/**
+ * Adds the runs `earlier`, oldest first and an hour apart, then ends a lead run `done` on `REF`'s
+ * claimed item and settles it, GitHub answering whether the issue is `open`. Answers the item's
+ * status, reason and attempts.
+ */
+async function doneAfter(earlier: Earlier[], open = true) {
+  let item: Record<string, unknown> = {}
+  await withSchema(async (sql) => {
+    for (const [i, run] of earlier.entries()) {
+      const startedAt = minutesAgo(600 - i * 60)
+      const endedAt = new Date(startedAt.getTime() + 30 * 60_000)
+      await own(sql, run.ref ?? REF, { status: run.status, mode: run.mode, startedAt, endedAt })
+    }
+    const id = await own(sql, REF, { status: RunStatus.Done, result: { summary: `Done.` } })
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+        lease_until, planned_at, updated_at)
+      VALUES (${uuidV7()}, ${REF}, 'shop', 'Fix it', 'p1', 1, 4, ${id}, ${NOW}, ${NOW}, ${NOW})`
+    await settleRun({
+      sql,
+      github: {
+        isOpen: () => Promise.resolve(open),
+        linkBlockedBy: () => Promise.reject(new Error(`no links in these tests`)),
+        blockerStates: () => Promise.reject(new Error(`no links in these tests`)),
+      },
+      now: () => NOW,
+      push: pushes().push,
+    }, (await getRun(sql, id))!)
+    ;[item] = await sql`SELECT status, reason, attempts FROM queue_items`
+  })
+  return { ...item }
+}
+
+const QUEUED = { status: QueueStatus.Queued, reason: `Done.`, attempts: 0 }
+const DONE_TWICE = {
+  status: QueueStatus.Queued,
+  reason: `done twice, issue still open: Done.`,
+  attempts: 1,
+}
+const { Done, Parked, Failed } = RunStatus
+
+Deno.test(`a done run on an open issue with no earlier lead run queues it with no attempt`, async () => {
+  expect(await doneAfter([])).toEqual(QUEUED)
+})
+
+Deno.test(`a done run on an open issue after a done lead run counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Done }])).toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on an open issue after done then parked counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Done }, { status: Parked }])).toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on an open issue after done then two parks counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Done }, { status: Parked }, { status: Parked }]))
+    .toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on an open issue after only a park queues it with no attempt`, async () => {
+  expect(await doneAfter([{ status: Parked }])).toEqual(QUEUED)
+})
+
+Deno.test(`a done run on an open issue after done then failed reads the newest and counts no attempt`, async () => {
+  expect(await doneAfter([{ status: Done }, { status: Failed }])).toEqual(QUEUED)
+})
+
+Deno.test(`a done run on an open issue after failed then done counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Failed }, { status: Done }])).toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on a closed issue after a done lead run makes the item done`, async () => {
+  expect(await doneAfter([{ status: Done }], false))
+    .toEqual({ status: QueueStatus.Done, reason: `Done.`, attempts: 0 })
+})
+
+Deno.test(`a done lead run on another issue counts no attempt`, async () => {
+  expect(await doneAfter([{ status: Done, ref: `${SHOP}#2` }])).toEqual(QUEUED)
+})
+
+Deno.test(`a done read or write run on the issue counts no attempt`, async () => {
+  expect(await doneAfter([{ status: Done, mode: 1 }, { status: Done, mode: 2 }])).toEqual(QUEUED)
+})
+
+Deno.test(`a done lead run on the issue in other letter case counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Done, ref: `ACME/Shop#1` }])).toEqual(DONE_TWICE)
 })

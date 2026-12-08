@@ -22,7 +22,7 @@ const claimed = (over: Partial<ClaimedItem> = {}): ClaimedItem => ({
   issue: ISSUE,
   handoff: `stored`,
   attempts: 0,
-  lastRunStatus: null,
+  previousEnd: null,
   ...over,
 })
 
@@ -59,8 +59,18 @@ Deno.test(`a done run with no handoff carries its summary, else the stored hando
   expect(settle(RunStatus.Done, {})?.handoff).toBe(`stored`)
 })
 
-Deno.test(`a second done run on an open issue counts a failed attempt`, () => {
-  const item = claimed({ lastRunStatus: RunStatus.Done })
+Deno.test(`a done run on an open issue after a failed lead run counts no attempt`, () => {
+  expect(settle(RunStatus.Done, ANSWER, claimed({ previousEnd: RunStatus.Failed })))
+    .toMatchObject({ status: QueueStatus.Queued, reason: `S`, attempts: 0 })
+})
+
+Deno.test(`a done run on a closed issue after a done lead run makes the item done`, () => {
+  expect(settle(RunStatus.Done, ANSWER, claimed({ previousEnd: RunStatus.Done }), false))
+    .toMatchObject({ status: QueueStatus.Done, reason: `S`, attempts: 0 })
+})
+
+Deno.test(`a done run on an open issue after a done lead run counts a failed attempt`, () => {
+  const item = claimed({ previousEnd: RunStatus.Done })
   expect(settle(RunStatus.Done, ANSWER, item)).toMatchObject({
     status: QueueStatus.Queued,
     reason: `done twice, issue still open: S`,

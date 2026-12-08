@@ -1269,13 +1269,16 @@ again.
 
 When a run ends, `finish` or the sweep that closes a dead unit moves the item it claimed
 (`settle.ts`). H is the answer's `handoff`, S its `summary`, and "stored" the handoff already on the
-row; a blank text counts as none.
+row; a blank text counts as none. The previous end is the status of the newest earlier lead run on
+the same issue, in any letter case, that is neither running nor parked, read from `runs`; none
+counts as not `done`. A park in between does not hide a done run, so done, parked, done on an open
+issue counts a failed attempt.
 
 | The run ended                                    | Status                | Reason                                         | Handoff           |
 | ------------------------------------------------ | --------------------- | ---------------------------------------------- | ----------------- |
 | `done`, issue closed                             | done                  | S                                              | cleared           |
-| `done`, issue open or unreadable, first time     | queued                | S                                              | H, S or stored    |
-| `done`, issue open or unreadable, twice in a row | failed attempt        | `done twice, issue still open: <S or no answer>` | H, S or stored  |
+| `done`, issue open or unreadable, the previous end not `done` | queued   | S                                              | H, S or stored    |
+| `done`, issue open or unreadable, the previous end `done`     | failed attempt | `done twice, issue still open: <S or no answer>` | H, S or stored |
 | `parked`                                         | queued at rank 0      | S                                              | H or stored       |
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
 | `waiting`                                        | waiting               | S                                              | H or stored       |
