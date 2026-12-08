@@ -7,13 +7,14 @@ import {
   byDue,
   type FocusState,
   isCandidate,
+  ordered,
   PLAN_MAX_AGE_MS,
   planHashes,
   projectPlans,
   replanReason,
   settledIssues,
 } from "./plan.ts"
-import { QueueStatus } from "./queue.ts"
+import { QueueStatus, UNBLOCK } from "./queue.ts"
 import { inputs, item, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -133,9 +134,58 @@ Deno.test(`the backlog plans p4-low after every p3-medium issue and p5-someday l
   expect(buildPlan(focus, [], none).map((c) => [c.issue, c.source])).toEqual([
     [`acme/shop#3`, `backlog`],
     [`acme/shop#4`, `backlog`],
-    [`acme/shop#2`, `backlog`],
-    [`acme/shop#7`, `backlog`],
-    [`acme/shop#1`, `backlog`],
+    [`acme/shop#2`, `backlog:p4-low`],
+    [`acme/shop#7`, `backlog:p4-low`],
+    [`acme/shop#1`, `backlog:p5-someday`],
+  ])
+})
+
+Deno.test(`a stored order applies within each backlog priority level, never across them`, () => {
+  const focus = {
+    repo: `acme/shop`,
+    issues: [issue(1, [`p5-someday`]), issue(2, [`p4-low`]), issue(3, [`p4-low`]), issue(4)],
+    milestones: [],
+  }
+  const order = [`#1`, `#3`, `#2`, `#4`].map((n) => `acme/shop${n}`)
+  const plans = projectPlans([focus], [], none, new Map([[focus.repo, order]]))
+  expect(plans[0].plan.map((c) => c.issue)).toEqual([
+    `acme/shop#4`,
+    `acme/shop#3`,
+    `acme/shop#2`,
+    `acme/shop#1`,
+  ])
+})
+
+Deno.test(`ordered keeps each source's group, and the order applies only within the group`, () => {
+  // Code order, and where each source lands when the stored order reverses it: `p1` and
+  // `p1-tooling` first, then the rest reversed, then `backlog:p4-low`, then `backlog:p5-someday`.
+  const cases: [string, number][] = [
+    [`p1`, 0],
+    [`p1-tooling`, 1],
+    [`milestone:Now`, 5],
+    [`tooling`, 4],
+    [`backlog`, 3],
+    [`${UNBLOCK}acme/shop#9`, 2],
+    [`backlog:p4-low`, 6],
+    [`backlog:p5-someday`, 7],
+  ]
+  const plan = cases.map(([source], n) => ({ issue: `acme/shop#${n}`, title: ``, source }))
+  const sorted = ordered(plan, plan.map((c) => c.issue).reverse())
+  for (const [source, at] of cases) {
+    expect(sorted.findIndex((c) => c.source === source), source).toBe(at)
+  }
+})
+
+Deno.test(`an issue the order leaves out keeps its code order behind the named ones of its group`, () => {
+  const plan = [`backlog:p4-low`, `backlog:p4-low`, `backlog:p4-low`, `backlog`].map((
+    source,
+    n,
+  ) => ({ issue: `acme/shop#${n}`, title: ``, source }))
+  expect(ordered(plan, [`acme/shop#2`]).map((c) => c.issue)).toEqual([
+    `acme/shop#3`,
+    `acme/shop#2`,
+    `acme/shop#0`,
+    `acme/shop#1`,
   ])
 })
 
