@@ -1,10 +1,11 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { FakeTime } from "@std/testing/time"
 import { fromFileUrl, relative } from "@std/path"
 import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/starter.ts"
 import { PERMISSIONS } from "./engine-tick.ts"
-import { BEAT_COMMAND, watchdogBeat } from "./engine-dispatch.ts"
+import { BEAT_COMMAND, loopDeps, watchdogBeat } from "./engine-dispatch.ts"
 
 const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
 
@@ -23,7 +24,7 @@ async function taskNames(): Promise<string[]> {
   return Object.keys(config.tasks)
 }
 
-Deno.test(`a dispatcher that crash-loops stops restarting and starts its failed unit, which sends one urgent push`, async () => {
+Deno.test(`a dispatcher that crash-loops stops restarting and starts its failed unit, whose one urgent push names the unit's result`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `Restart`)).toEqual([`on-failure`])
   // Without a limit that restarts 30s apart can reach, systemd restarts a crash loop forever.
@@ -37,6 +38,10 @@ Deno.test(`a dispatcher that crash-loops stops restarting and starts its failed 
   const [start] = values(handler, `ExecStart`)
   // `-`: a push that cannot go out never fails the handler.
   expect(start.startsWith(`-`)).toBe(true)
+  // OnFailure= also starts it on other failures, such as a stop that timed out: the push names
+  // the crash loop only for the start limit, else the result systemd hands the handler.
+  expect(start).toContain(`if test "$$MONITOR_SERVICE_RESULT" = start-limit-hit; then`)
+  expect(start).toContain(`stopped with the result $$MONITOR_SERVICE_RESULT`)
   expect(await taskNames()).toContain(urgentTask(start))
 })
 
@@ -71,6 +76,28 @@ Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throw
   await watchdogBeat(env, run(true))!()
   expect(ran).toEqual([BEAT_COMMAND])
   await expect(watchdogBeat(env, run(false))!()).rejects.toThrow(`systemd-notify failed`)
+})
+
+Deno.test(`the dispatcher's loop beats the watchdog only under one, and its pass timer stops`, async () => {
+  const ran: string[][] = []
+  const run = (argv: string[]) => {
+    ran.push(argv)
+    return Promise.resolve({ success: true })
+  }
+  const signal = new AbortController().signal
+  expect(loopDeps({ get: () => undefined }, run, signal).beat).toBeUndefined()
+  const env = { get: (name: string) => (name === `WATCHDOG_USEC` ? `1800000000` : undefined) }
+  const deps = loopDeps(env, run, signal)
+  await deps.beat!()
+  expect(ran).toEqual([BEAT_COMMAND])
+  using time = new FakeTime()
+  let fired = 0
+  const stop = deps.every!(60_000, () => fired++)
+  time.tick(120_000)
+  expect(fired).toBe(2)
+  stop()
+  time.tick(120_000)
+  expect(fired).toBe(2)
 })
 
 /**

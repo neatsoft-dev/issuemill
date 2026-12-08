@@ -20,7 +20,8 @@
  * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`), or else `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the
  * owner's accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
- * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}). Once a day, before a pass,
+ * watchdog it runs `systemd-notify` once a poll and every 10 minutes of a pass, for the pass's
+ * first 2 hours ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass,
  * it sweeps the worktrees of ended PRs (`close-out.ts`, `sweepWorktrees`). Each poll, pass or
  * none, it records whether pushes are on and sends the test pushes the API recorded
  * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes").
@@ -41,7 +42,12 @@ import {
   sweptRepos,
 } from "../../libs/server/engine-queue/close-out.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
-import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
+import {
+  dispatch,
+  type DispatcherDeps,
+  readSignals,
+  startingPass,
+} from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
@@ -112,6 +118,29 @@ export function watchdogBeat(
   return async () => {
     const result = await run(BEAT_COMMAND, { signal: AbortSignal.timeout(BEAT_TIMEOUT_MS) })
     if (!result.success) throw new Error(`${BEAT_COMMAND[0]} failed`)
+  }
+}
+
+/**
+ * The loop's dependencies that need no database: the clock, the wait that `signal` ends early, the
+ * log, the watchdog beat when the service manager set a watchdog, and the timer that beats during
+ * a pass.
+ */
+export function loopDeps(
+  env: EnvReader,
+  run: Parameters<typeof watchdogBeat>[1],
+  signal: AbortSignal,
+): Pick<DispatcherDeps, `now` | `sleep` | `log` | `beat` | `every`> {
+  return {
+    now: () => Date.now(),
+    // An abort ends the wait early; the loop then sees the signal and stops.
+    sleep: (ms) => delay(ms, { signal }).catch(() => {}),
+    log: console.error,
+    beat: watchdogBeat(env, run),
+    every: (ms, fn) => {
+      const timer = setInterval(fn, ms)
+      return () => clearInterval(timer)
+    },
   }
 }
 
@@ -258,11 +287,7 @@ export async function main(signal: AbortSignal): Promise<number> {
           bumps,
         )
       },
-      now: () => Date.now(),
-      // An abort ends the wait early; the loop then sees the signal and stops.
-      sleep: (ms) => delay(ms, { signal }).catch(() => {}),
-      log: console.error,
-      beat: watchdogBeat(processEnv, (argv, { signal }) => runCommand(argv, { signal })),
+      ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),
     }, signal)
     console.error(`dispatcher: stopped`)
     return 0

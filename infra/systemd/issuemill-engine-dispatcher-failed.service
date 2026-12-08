@@ -1,8 +1,11 @@
 # One urgent push when the engine dispatcher stops for good (docs/homelab-engine-jobs.md, "When the
-# dispatcher stops"): its unit names this one in OnFailure=, which systemd starts only once the
-# dispatcher crashed past its start limit and is no longer restarted. The push goes through
-# `deno task engine:push` (docs/engine-pushes.md), which never prints the topic or the token. The
-# leading `-` keeps a push that could not go out from failing this unit; its JSON line says why.
+# dispatcher stops"): its unit names this one in OnFailure=, which systemd starts whenever the
+# dispatcher fails and is not restarted, such as after a crash past its start limit or a stop that
+# timed out. systemd hands this unit the dispatcher's result as MONITOR_SERVICE_RESULT (systemd 251
+# and later): `start-limit-hit` keeps the crash-loop wording, any other result is named in the push.
+# The push goes through `deno task engine:push` (docs/engine-pushes.md), which never prints the
+# topic or the token. The leading `-` keeps a push that could not go out from failing this unit;
+# its JSON line says why.
 [Unit]
 Description=Issuemill (next): push that the engine dispatcher stopped
 
@@ -12,5 +15,5 @@ Type=oneshot
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network; these win.
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-ExecStart=-%h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher stopped" "The engine dispatcher crashed 5 times in 10 minutes, so systemd stopped restarting it and no run starts. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager. Start it again: systemctl --user reset-failed issuemill-engine-dispatcher && systemctl --user start issuemill-engine-dispatcher"
+ExecStart=-/bin/sh -c 'if test "$$MONITOR_SERVICE_RESULT" = start-limit-hit; then why="crashed 5 times in 10 minutes, so systemd stopped restarting it"; else why="stopped with the result $$MONITOR_SERVICE_RESULT"; fi; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher stopped" "The engine dispatcher $$why, and no run starts. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager. Start it again: systemctl --user reset-failed issuemill-engine-dispatcher && systemctl --user start issuemill-engine-dispatcher"'
 TimeoutStartSec=2min

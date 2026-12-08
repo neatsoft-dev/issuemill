@@ -198,6 +198,43 @@ export interface DispatcherDeps {
   log(text: string): void
   /** Tells the service manager's watchdog the loop is alive; without it nobody is told. */
   beat?(): Promise<void>
+  /**
+   * Calls `fn` every `ms` until the stop it answers is called: the beat during a pass. Without it,
+   * or without `beat`, a pass beats nobody.
+   */
+  every?(ms: number, fn: () => void): () => void
+}
+
+/** How often a pass in flight beats the watchdog, well inside the unit's 30-minute `WatchdogSec`. */
+export const PASS_BEAT_EVERY_MS = 10 * 60_000
+/**
+ * How long a pass may run and still beat. Past it the beats stop, so the watchdog still kills a
+ * pass that hangs, one `WatchdogSec` after the last beat.
+ */
+export const PASS_BEAT_LIMIT_MS = 2 * 60 * 60_000
+
+/** Logs a beat that failed; the poll or pass it came from goes on. */
+function beatFailed(deps: DispatcherDeps, error: unknown): void {
+  deps.log(`dispatcher: watchdog not told: ${error instanceof Error ? error.message : error}`)
+}
+
+/**
+ * Runs one pass, beating every {@link PASS_BEAT_EVERY_MS} while it runs, until it has run
+ * {@link PASS_BEAT_LIMIT_MS}. The timer stops when the pass ends or throws.
+ */
+async function beatingPass(deps: DispatcherDeps): Promise<void> {
+  const { beat, every } = deps
+  if (!beat || !every) return await deps.pass()
+  const started = deps.now()
+  const stop = every(PASS_BEAT_EVERY_MS, () => {
+    if (deps.now() - started >= PASS_BEAT_LIMIT_MS) return stop()
+    beat().catch((error) => beatFailed(deps, error))
+  })
+  try {
+    await deps.pass()
+  } finally {
+    stop()
+  }
 }
 
 /**
@@ -205,7 +242,8 @@ export interface DispatcherDeps {
  * pass to end, and an abort during a pass stops the loop after it. Each poll first beats the
  * watchdog, then refreshes the usage reading; a failed beat or refresh is logged and that poll goes
  * on, and an abort during the refresh ends the loop. Then it does the push work, whose failure is
- * logged too. A failed pass is logged and the loop goes on. A failed read is logged once, until a
+ * logged too. A pass beats the watchdog while it runs ({@link beatingPass}). A failed pass is
+ * logged and the loop goes on. A failed read is logged once, until a
  * read succeeds again, which logs `dispatcher: signals readable again`, or the error changes.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
@@ -213,9 +251,7 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
   /** The message of the read failure last logged; undefined while reads succeed. */
   let readFailure: string | undefined
   while (!signal.aborted) {
-    await deps.beat?.().catch((error) =>
-      deps.log(`dispatcher: watchdog not told: ${error instanceof Error ? error.message : error}`)
-    )
+    await deps.beat?.().catch((error) => beatFailed(deps, error))
     try {
       await deps.refreshUsage()
     } catch (error) {
@@ -241,7 +277,7 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
     try {
       const next = decide(memo, signals, deps.now())
       memo = next.memo
-      if (next.pass) await deps.pass()
+      if (next.pass) await beatingPass(deps)
     } catch (error) {
       deps.log(`dispatcher: ${error instanceof Error ? error.message : String(error)}`)
     }

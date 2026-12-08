@@ -8,7 +8,8 @@
 Description=Issuemill (next): the engine dispatcher
 After=network-online.target
 # A crash loop ends: past 5 starts in 10 minutes systemd stops restarting it, the unit fails, and
-# the failed unit sends one urgent push. Restarts 30s apart reach the limit in about 2 minutes.
+# the failed unit sends one urgent push, which names the unit's result. Restarts 30s apart reach
+# the limit in about 2 minutes.
 StartLimitIntervalSec=10min
 StartLimitBurst=5
 OnFailure=issuemill-engine-dispatcher-failed.service
@@ -31,16 +32,18 @@ ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unse
 ExecStart=%h/.deno/bin/deno task --env-file=%Y/../envs/.env --config=%Y/../../deno.jsonc engine:dispatch
 Restart=on-failure
 RestartSec=30s
-# An auto-restart skips the failed state, so only the start limit above starts OnFailure=.
+# An auto-restart skips the failed state, so a crash starts OnFailure= only past the start limit
+# above; a failure systemd does not restart, such as a stop that timed out, starts it at once.
 RestartMode=direct
 # A hang: every poll pings the watchdog through `systemd-notify`, a child of the task, which
-# NotifyAccess=all lets in. A poll that has not ended in 30 minutes (a pass with slow `gh` calls
-# takes a few) gets the dispatcher killed and restarted, and one urgent push says so.
+# NotifyAccess=all lets in, and a pass pings it every 10 minutes for its first 2 hours (a pass with
+# slow `gh` calls takes a few minutes). No ping in 30 minutes, as from a pass hung past 2 hours,
+# gets the dispatcher killed and restarted, and one urgent push says so.
 WatchdogSec=30min
 NotifyAccess=all
 # SIGKILL, not the default SIGABRT: an abort leaves a core dump that holds the environment.
 WatchdogSignal=SIGKILL
-ExecStopPost=-/bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher ran no poll for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
+ExecStopPost=-/bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher pinged its watchdog neither from a poll nor from a pass for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
 # SIGTERM stops the loop after the current pass; a pass with slow `gh` calls takes a few minutes.
 TimeoutStopSec=5min
 # A stop sends SIGTERM to `deno task` alone, which hands it to the dispatcher once. The default
