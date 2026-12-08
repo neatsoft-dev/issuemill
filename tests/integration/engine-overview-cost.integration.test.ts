@@ -110,14 +110,33 @@ async function seed(sql: postgres.Sql, others: number) {
     FROM generate_series(1, 1000) j`
 }
 
-Deno.test(`the key figures read under a second on an instance's number of rows`, async () => {
+/**
+ * The rows `body` reads from this schema's tables, counted by Postgres for its own transaction
+ * (`pg_stat_xact_user_tables`): every row a scan returns, once per scan, so a read that scans a
+ * table once per row of another counts the product of their sizes. Unlike a stopwatch, the count
+ * does not change with the machine's load.
+ */
+async function rowsRead<T>(
+  sql: postgres.Sql,
+  body: (sql: postgres.Sql) => Promise<T>,
+): Promise<{ result: T; rows: number }> {
+  return await sql.begin(async (tx) => {
+    const result = await body(tx as unknown as postgres.Sql)
+    const [{ rows }] = await tx<{ rows: number }[]>`
+      SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS rows
+      FROM pg_stat_xact_user_tables WHERE schemaname = current_schema()`
+    return { result, rows }
+  }) as { result: T; rows: number }
+}
+
+Deno.test(`the key figures read each seeded row a few times at most`, async () => {
   await withSchema(
     async (sql) => {
       await seed(sql, 2100)
-      const started = performance.now()
-      const kpis = await readKpis(sql, NOW)
-      const ms = performance.now() - started
-      expect(ms).toBeLessThan(1000)
+      const { result: kpis, rows } = await rowsRead(sql, (tx) => readKpis(tx, NOW))
+      // 1,500 queue items, 500 runs, 2,400 PRs and 1,000 mirrored rows: 5,400 in all. A read
+      // that matches each queue item against every PR, as `v_goal` did before #875, reads millions.
+      expect(rows).toBeLessThan(3 * 5_400)
       // RECENT: 50 queue items whose PR merged then (i ≤ 100, i % 4 of 0 or 1) and 250 mirrored done
       // rows of no counted queue item (j % 4 = 2). OLD adds 50 (101 ≤ i ≤ 200) and the 600 counted
       // items that name no PR with a row (i > 300), on the day they were updated.
