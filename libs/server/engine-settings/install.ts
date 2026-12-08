@@ -169,6 +169,18 @@ export async function recordTimeZone(sql: postgres.Sql): Promise<void> {
 }
 
 /**
+ * {@link engineTimeZone}, or a throw naming `ENGINE_TIME_ZONE` when it is no IANA name exactly as
+ * {@link readTimeZone} reads one: a zone given to {@link setInstall} skips that read.
+ */
+function ianaTimeZone(): string {
+  const zone = engineTimeZone()
+  if (readTimeZone({ get: () => zone }) !== zone) {
+    throw new Error(`ENGINE_TIME_ZONE must be an IANA time zone name, such as Europe/Berlin`)
+  }
+  return zone
+}
+
+/**
  * Makes {@link engineTimeZone} the database's default `issuemill.time_zone`, which
  * `engine_local_day` reads before `engine_time_zone`, without a table read per row. Only
  * connections opened afterwards get it: a pooled connection keeps the zone it started with until it
@@ -176,15 +188,23 @@ export async function recordTimeZone(sql: postgres.Sql): Promise<void> {
  * no IANA name, since `ALTER DATABASE` takes no bind parameters.
  */
 export async function publishTimeZone(sql: postgres.Sql): Promise<void> {
-  const zone = engineTimeZone()
-  if (readTimeZone({ get: () => zone }) !== zone) {
-    throw new Error(`ENGINE_TIME_ZONE must be an IANA time zone name, such as Europe/Berlin`)
-  }
+  const zone = ianaTimeZone()
   const [{ name }] = await sql<{ name: string }[]>`SELECT current_database() AS name`
   const database = `"${name.replaceAll(`"`, `""`)}"`
   await sql.unsafe(
     `ALTER DATABASE ${database} SET issuemill.time_zone TO '${zone.replaceAll(`'`, `''`)}'`,
   )
+}
+
+/**
+ * The API's start for the engine zone: checks {@link engineTimeZone}, stores it
+ * ({@link recordTimeZone}), then makes it the database default ({@link publishTimeZone}). Rejects,
+ * and so stops the start, when the zone is unknown or either write fails; it never catches.
+ */
+export async function startTimeZone(sql: postgres.Sql): Promise<void> {
+  ianaTimeZone()
+  await recordTimeZone(sql)
+  await publishTimeZone(sql)
 }
 
 /** The repository name of `owner/repo`, or the whole text without a slash. */

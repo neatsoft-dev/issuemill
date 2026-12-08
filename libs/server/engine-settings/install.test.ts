@@ -10,6 +10,7 @@ import {
   readInstall,
   readTimeZone,
   setInstall,
+  startTimeZone,
 } from "./install.ts"
 import { ownerCasingWarning, warnOwnerCasing } from "./install.ts"
 
@@ -104,6 +105,65 @@ Deno.test(`publishTimeZone refuses a zone that is no IANA name before it sends a
     setInstall(TEST_INSTALL)
   }
   expect(sent).toEqual([])
+})
+
+/**
+ * A fake `sql` that records each query's text and answers `current_database()` with a name, or
+ * rejects the query whose text contains `failOn`.
+ */
+function fakeSql(failOn?: string) {
+  const sent: string[] = []
+  const failure = new Error(`connection lost`)
+  const record = (query: TemplateStringsArray | string) => {
+    const text = typeof query === `string` ? query : query.join(`?`)
+    sent.push(text)
+    if (failOn && text.includes(failOn)) return Promise.reject(failure)
+    return Promise.resolve([{ name: `issuemill` }])
+  }
+  return {
+    sent,
+    failure,
+    sql: Object.assign(record, { unsafe: record }) as unknown as postgres.Sql,
+  }
+}
+
+Deno.test(`startTimeZone stops on a zone that is no IANA name before it sends any SQL`, async () => {
+  const { sent, sql } = fakeSql()
+  try {
+    setInstall({ ...TEST_INSTALL, timeZone: `Mars/Base` })
+    await expect(startTimeZone(sql)).rejects.toThrow(`ENGINE_TIME_ZONE`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+  expect(sent).toEqual([])
+})
+
+Deno.test(`startTimeZone stops when storing the zone fails, before it publishes it`, async () => {
+  const { sent, failure, sql } = fakeSql(`INSERT INTO engine_time_zone`)
+  await expect(startTimeZone(sql)).rejects.toBe(failure)
+  expect(sent).toHaveLength(1)
+})
+
+Deno.test(`startTimeZone stops when reading the database name fails`, async () => {
+  const { sent, failure, sql } = fakeSql(`current_database()`)
+  await expect(startTimeZone(sql)).rejects.toBe(failure)
+  expect(sent).toHaveLength(2)
+})
+
+Deno.test(`startTimeZone stops when making the zone the database default fails`, async () => {
+  const { failure, sql } = fakeSql(`ALTER DATABASE`)
+  await expect(startTimeZone(sql)).rejects.toBe(failure)
+})
+
+Deno.test(`startTimeZone stores the zone, then makes it the database default`, async () => {
+  const { sent, sql } = fakeSql()
+  await startTimeZone(sql)
+  expect(sent).toHaveLength(3)
+  expect(sent[0]).toContain(`INSERT INTO engine_time_zone`)
+  expect(sent[1]).toContain(`current_database()`)
+  expect(sent[2]).toBe(
+    `ALTER DATABASE "issuemill" SET issuemill.time_zone TO '${TEST_INSTALL.timeZone}'`,
+  )
 })
 
 Deno.test(`the engine's zone is the installation's, as the tests set it`, () => {

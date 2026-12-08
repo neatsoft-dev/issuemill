@@ -145,3 +145,28 @@ Deno.test(`publishTimeZone makes the engine zone the database's default for new 
     await admin.end({ timeout: 5 })
   }
 })
+
+Deno.test(`publishTimeZone sets the zone of a database whose name holds quotes, a semicolon and a space`, async () => {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const database = `tz"q'x; DROP ${uuidV7().replaceAll(`-`, ``)}`
+  try {
+    await admin`CREATE DATABASE ${admin(database)}`
+    const sql = postgres({ ...settings, database, max: 1, onnotice: () => {} })
+    try {
+      setInstall({ ...TEST_INSTALL, timeZone: `Asia/Tokyo` })
+      await publishTimeZone(sql)
+    } finally {
+      await sql.end({ timeout: 5 })
+    }
+    expect(
+      await admin`
+        SELECT s.setconfig FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+        WHERE d.datname = ${database} AND s.setrole = 0`,
+    ).toEqual([{ setconfig: [`issuemill.time_zone=Asia/Tokyo`] }])
+  } finally {
+    setInstall(TEST_INSTALL)
+    await admin`DROP DATABASE IF EXISTS ${admin(database)} WITH (FORCE)`
+    await admin.end({ timeout: 5 })
+  }
+})
