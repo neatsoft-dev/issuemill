@@ -26,7 +26,8 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    is stored only once the file is read to its end, so a pass stopped between two chunks leaves the
    rest for the next one. An unfinished last line waits for the next pass.
 6. Links each subagent to the session whose tool call spawned it, else to its main session.
-7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats` ([PR stats](#pr-stats)), then the
+7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats`, each open one at most once an
+   hour ([PR stats](#pr-stats)), then the
    CI state of up to 50 recent merges ([Main CI](#main-ci)), still under the lock.
 8. Announces on `engine_change` when it changed rows, as the mirror does
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
@@ -92,6 +93,9 @@ as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 
 - It reads up to 50 PRs of `engine_session_prs` that are not MERGED or CLOSED in
   `engine_pr_stats`. Those two states are final, so a merged PR is never asked about again.
+- A PR read before, open or left without a state by a failed read, is read again only when its
+  `checked_at` is an hour old or older. The old engine read every open PR on each pass, so PRs
+  left open cost a `gh` call every 10 minutes forever.
 - Never-read PRs go first, then the least recently read, then the PR linked earliest, then by URL
   compared byte for byte. That is the old engine's SQLite order.
 - A link without a repository or number is never read. A repository that does not look like
@@ -100,7 +104,7 @@ as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 - A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above (a missing
   `title` or `mergeCommit` included), or a value the column refuses (a merge time that is no ISO
   8601 UTC time, a size above 2,147,483,647) only moves the PR's `checked_at`, and it keeps the
-  values it had. An empty `mergedAt` is stored as no merge time; a `mergeCommit` of `null` keeps
+  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge time; a `mergeCommit` of `null` keeps
   the stored one.
 - A row counts as changed, and so wakes the dashboard, only when its state, merge time, size, title
   or merge commit changed. A PR read again with the same answer only moves `checked_at`.

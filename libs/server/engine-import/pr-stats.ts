@@ -20,6 +20,12 @@ export type Gh = (
 /** How long one `gh pr view` may take before it counts as an error, so no hang holds the import. */
 export const GH_TIMEOUT_MS = 30_000
 
+/**
+ * How long after its last read an open or unread PR waits before it is read again, so PRs left open
+ * do not cost a `gh` call on every pass.
+ */
+export const RECHECK_MS = 60 * 60_000
+
 /** The fields `gh pr view --json state,mergedAt,additions,deletions,title,mergeCommit` prints. */
 const PrView = type({
   state: `string`,
@@ -45,6 +51,8 @@ export interface PrStatsOptions {
   limit?: number
   /** Milliseconds one `gh` call may take; tests make it small. */
   ghTimeoutMs?: number
+  /** Milliseconds before a PR read already, and not final, is read again; tests make it 0. */
+  recheckMs?: number
 }
 
 /** The outcome of a refresh. On failure the PRs stored before the error stay. */
@@ -62,17 +70,19 @@ export interface PrStatsResult {
 /**
  * Reads state, merge time, size, title and merge commit from GitHub for up to `limit` PRs of
  * `engine_session_prs` that are not yet final in `engine_pr_stats`: never-read ones first, then the least recently read, then
- * the earliest linked, then by URL. MERGED and CLOSED rows are final and never read again. A `gh`
- * error, bad output, a value the column refuses, or an odd repository or number only moves the
- * PR's `checked_at`, so it waits behind the others until a later pass.
+ * the earliest linked, then by URL. MERGED and CLOSED rows are final and never read again; any
+ * other row is read again only once `recheckMs` (an hour) has passed since its `checked_at`. A
+ * `gh` error, bad output, a value the column refuses, or an odd repository or number only moves
+ * the PR's `checked_at`, so it waits that long, then behind the others.
  *
  * The order is the old engine's SQLite query, `GROUP BY sp.url ORDER BY p.checked_at IS NOT NULL,
  * p.checked_at, MIN(sp.at), sp.url`: SQLite takes the repository and number from the row holding
  * `MIN(sp.at)`, as `DISTINCT ON` does here, and compares text by bytes, as `COLLATE "C"` does.
  */
 export async function refreshPrStats(options: PrStatsOptions): Promise<PrStatsResult> {
-  const { sql, gh, limit = 50, ghTimeoutMs = GH_TIMEOUT_MS } = options
+  const { sql, gh, limit = 50, ghTimeoutMs = GH_TIMEOUT_MS, recheckMs = RECHECK_MS } = options
   const output = { stored: 0, changed: 0 }
+  const readBefore = new Date(options.now.getTime() - recheckMs).toISOString()
   try {
     const due = await sql<{ url: string; repo: string; number: number }[]>`
       SELECT url, repo, number FROM (
@@ -80,6 +90,7 @@ export async function refreshPrStats(options: PrStatsOptions): Promise<PrStatsRe
         FROM engine_session_prs sp LEFT JOIN engine_pr_stats p ON p.url = sp.url
         WHERE sp.repo IS NOT NULL AND sp.number IS NOT NULL
           AND COALESCE(p.state, '') NOT IN ('MERGED', 'CLOSED')
+          AND (p.checked_at IS NULL OR p.checked_at <= ${readBefore})
         ORDER BY sp.url, sp.at, sp.session_id COLLATE "C"
       ) due
       ORDER BY checked_at IS NOT NULL, checked_at, at, url COLLATE "C"

@@ -86,7 +86,7 @@ async function refresh(
   sql: postgres.Sql,
   gh: Gh,
   minute: number,
-  extra: { limit?: number; ghTimeoutMs?: number } = {},
+  extra: { limit?: number; ghTimeoutMs?: number; recheckMs?: number } = {},
 ) {
   const result = await refreshPrStats({ sql, gh, now: at(minute), ...extra })
   if (!result.success) throw new Error(`the refresh failed: ${result.error}`)
@@ -168,8 +168,8 @@ Deno.test("PR stats are read until a PR is merged or closed, then never again", 
     }, calls)
     expect(await refresh(sql, fake, 10)).toEqual({ stored: 3, changed: 3 })
     expect(calls).toEqual([`o/r#1`, `o/r#2`, `o/r#3`])
-    // The open PR is read again and only its checked_at moves: nothing changed.
-    expect(await refresh(sql, fake, 20)).toEqual({ stored: 1, changed: 0 })
+    // An hour later the open PR is read again and only its checked_at moves: nothing changed.
+    expect(await refresh(sql, fake, 70)).toEqual({ stored: 1, changed: 0 })
     expect(calls.slice(3)).toEqual([`o/r#3`])
     const [row] = await sql`SELECT repo, number, state, merged_at, additions, deletions,
       checked_at FROM engine_pr_stats WHERE number = 1`
@@ -209,7 +209,7 @@ Deno.test("running the refresh twice over final PRs calls gh for none and writes
   })
 })
 
-Deno.test("a gh error or bad output skips a PR until the next pass, behind the unread ones", async () => {
+Deno.test("a gh error or bad output skips a PR until a pass an hour later, behind the unread ones", async () => {
   await withSchema(async (sql) => {
     for (const n of [1, 2, 3]) await linkPr(sql, `o/r`, n, n)
     const calls: string[] = []
@@ -223,17 +223,75 @@ Deno.test("a gh error or bad output skips a PR until the next pass, behind the u
     // Never-read #3 goes first; then #1, the least recently tried, before #2 by its first link.
     answers[`o/r#1`] = OPEN
     answers[`o/r#3`] = OPEN
-    expect(await refresh(sql, fake, 20, { limit: 2 })).toEqual({ stored: 2, changed: 2 })
+    expect(await refresh(sql, fake, 70, { limit: 2 })).toEqual({ stored: 2, changed: 2 })
     expect(calls).toEqual([`o/r#1`, `o/r#2`, `o/r#3`, `o/r#1`])
     // A throwing gh keeps what was read: COALESCE leaves the old values.
     const throwing: Gh = () => Promise.reject(new Error(`gh: not found`))
-    expect(await refresh(sql, throwing, 30)).toEqual({ stored: 0, changed: 0 })
+    expect(await refresh(sql, throwing, 130)).toEqual({ stored: 0, changed: 0 })
     const open = await sql`SELECT url, checked_at FROM engine_pr_stats WHERE state = 'OPEN'
       ORDER BY url`
     expect(open).toEqual([
-      { url: `https://github.com/o/r/pull/1`, checked_at: at(30) },
-      { url: `https://github.com/o/r/pull/3`, checked_at: at(30) },
+      { url: `https://github.com/o/r/pull/1`, checked_at: at(130) },
+      { url: `https://github.com/o/r/pull/3`, checked_at: at(130) },
     ])
+  })
+})
+
+/** A PR's stats row before a refresh at minute 120, and whether that refresh reads it. */
+const RECHECK: { state?: string | null; age?: number; read: boolean }[] = [
+  { read: true },
+  { state: `OPEN`, age: 10, read: false },
+  { state: `OPEN`, age: 60, read: true },
+  { state: `OPEN`, age: 90, read: true },
+  { state: null, age: 10, read: false },
+  { state: null, age: 60, read: true },
+  { state: `MERGED`, age: 120, read: false },
+  { state: `CLOSED`, age: 120, read: false },
+]
+
+for (const { state, age = 0, read } of RECHECK) {
+  const pr = state === undefined
+    ? `a PR without a stats row`
+    : `a PR in state ${state ?? `NULL`} checked ${age} minutes ago`
+  Deno.test(`${pr} is ${read ? `read` : `not read and its row not written`}`, async () => {
+    await withSchema(async (sql) => {
+      await linkPr(sql, `o/r`, 1, 0)
+      if (state !== undefined) {
+        await sql`INSERT INTO engine_pr_stats (url, repo, number, state, checked_at)
+          VALUES ('https://github.com/o/r/pull/1', 'o/r', 1, ${state},
+            ${at(120 - age).toISOString()})`
+      }
+      const before = await prRows(sql)
+      const calls: string[] = []
+      await refresh(sql, gh({ "o/r#1": OPEN }, calls), 120)
+      expect(calls).toEqual(read ? [`o/r#1`] : [])
+      if (!read) expect(await prRows(sql)).toEqual(before)
+    })
+  })
+}
+
+Deno.test("open PRs checked under an hour ago make no gh call, then 50 are read at the hour and the other 10 after", async () => {
+  await withSchema(async (sql) => {
+    const numbers = Array.from({ length: 60 }, (_, i) => i + 1)
+    for (const n of numbers) {
+      await linkPr(sql, `o/r`, n, 0)
+      await sql`INSERT INTO engine_pr_stats (url, repo, number, state, checked_at)
+        VALUES (${`https://github.com/o/r/pull/${n}`}, 'o/r', ${n}, 'OPEN',
+          ${at(0).toISOString()})`
+    }
+    const answers = Object.fromEntries(numbers.map((n) => [`o/r#${n}`, OPEN]))
+    const before = await prRows(sql)
+    const quiet: string[] = []
+    expect(await refresh(sql, gh(answers, quiet), 10)).toEqual({ stored: 0, changed: 0 })
+    expect(quiet).toEqual([])
+    expect(await prRows(sql)).toEqual(before)
+
+    const first: string[] = []
+    expect((await refresh(sql, gh(answers, first), 60)).stored).toBe(50)
+    const second: string[] = []
+    expect((await refresh(sql, gh(answers, second), 70)).stored).toBe(10)
+    expect(second.filter((call) => first.includes(call))).toEqual([])
+    expect(new Set([...first, ...second]).size).toBe(60)
   })
 })
 
@@ -274,12 +332,13 @@ Deno.test("never-read PRs go first by first link then URL in byte order, then th
     await sql`ALTER TABLE engine_session_prs ALTER COLUMN url TYPE TEXT COLLATE "und-x-icu"`
     await linkPr(sql, `o/r`, 4, 7)
     await linkPr(sql, `O/r`, 5, 7)
+    // This test is about order, not the hour between reads.
     const calls: string[] = []
-    await refresh(sql, gh({}, calls), 30)
+    await refresh(sql, gh({}, calls), 30, { recheckMs: 0 })
     expect(calls).toEqual([`o/r#3`, `O/r#5`, `o/r#4`, `o/r#2`, `o/r#1`])
 
     const limited: string[] = []
-    await refresh(sql, gh({}, limited), 40, { limit: 2 })
+    await refresh(sql, gh({}, limited), 40, { limit: 2, recheckMs: 0 })
     // All were read at minute 30 now: by first link, then URL.
     expect(limited).toEqual([`o/r#1`, `o/r#2`])
   })
@@ -299,9 +358,9 @@ Deno.test("a new title alone counts as a change", async () => {
     await linkPr(sql, `o/r`, 1, 1)
     const answers: Record<string, GhAnswer> = { "o/r#1": OPEN }
     expect(await refresh(sql, gh(answers), 10)).toEqual({ stored: 1, changed: 1 })
-    expect(await refresh(sql, gh(answers), 20)).toEqual({ stored: 1, changed: 0 })
+    expect(await refresh(sql, gh(answers), 70)).toEqual({ stored: 1, changed: 0 })
     answers[`o/r#1`] = { ...OPEN, title: `Revert "x"` }
-    expect(await refresh(sql, gh(answers), 30)).toEqual({ stored: 1, changed: 1 })
+    expect(await refresh(sql, gh(answers), 130)).toEqual({ stored: 1, changed: 1 })
     answers[`o/r#1`] = {
       ...OPEN,
       title: `Revert "x"`,
@@ -309,7 +368,7 @@ Deno.test("a new title alone counts as a change", async () => {
       mergedAt: `2026-11-02T08:30:00Z`,
       mergeCommit: { oid: SHA },
     }
-    expect(await refresh(sql, gh(answers), 40)).toEqual({ stored: 1, changed: 1 })
+    expect(await refresh(sql, gh(answers), 190)).toEqual({ stored: 1, changed: 1 })
     const [row] = await sql`SELECT title, merge_commit FROM engine_pr_stats`
     expect(row).toEqual({ title: `Revert "x"`, merge_commit: SHA })
   })
@@ -337,12 +396,12 @@ Deno.test("a merge commit GitHub gives as null keeps the stored one", async () =
         'Revert "x"', 'abc123', 'failure')`
     const read = () => sql`SELECT title, merge_commit, main_ci FROM engine_pr_stats`
     // gh fails: everything stays.
-    await refresh(sql, gh({}), 10)
+    await refresh(sql, gh({}), 70)
     expect(await read()).toEqual([
       { title: `Revert "x"`, merge_commit: `abc123`, main_ci: `failure` },
     ])
     // GitHub's title wins; its null merge commit keeps the stored one.
-    await refresh(sql, gh({ "o/r#1": OPEN }), 20)
+    await refresh(sql, gh({ "o/r#1": OPEN }), 130)
     expect(await read()).toEqual([{ title: `T`, merge_commit: `abc123`, main_ci: `failure` }])
   })
 })
@@ -356,11 +415,11 @@ Deno.test("a value the column refuses counts as bad output and only moves checke
       "o/r#1": { ...OPEN, state: `MERGED`, mergedAt: `yesterday` },
       "o/r#2": { ...OPEN, additions: 2 ** 31 },
     }
-    expect(await refresh(sql, gh(answers), 20)).toEqual({ stored: 0, changed: 0 })
+    expect(await refresh(sql, gh(answers), 70)).toEqual({ stored: 0, changed: 0 })
     const rows = await sql`SELECT state, additions, checked_at FROM engine_pr_stats ORDER BY url`
     expect(rows).toEqual([
-      { state: `OPEN`, additions: 0, checked_at: at(20) },
-      { state: `OPEN`, additions: 0, checked_at: at(20) },
+      { state: `OPEN`, additions: 0, checked_at: at(70) },
+      { state: `OPEN`, additions: 0, checked_at: at(70) },
     ])
   })
 })
@@ -398,8 +457,14 @@ Deno.test("an import pass whose PR stats step fails still reads main CI and succ
   await withSchema(async (sql) => {
     await linkPr(sql, `o/r`, 1, 1)
     const files = memoryFiles()
-    const pass = (fake: Gh) =>
-      importTranscripts({ files, sql, projectsDir: ROOT, now: () => new Date(SINCE), gh: fake })
+    const pass = (fake: Gh, minutes = 0) =>
+      importTranscripts({
+        files,
+        sql,
+        projectsDir: ROOT,
+        now: () => new Date(Date.parse(SINCE) + minutes * 60_000),
+        gh: fake,
+      })
 
     const throwing: Gh = () => Promise.reject(new Error(`gh: not found`))
     expect(await pass(throwing)).toEqual({
@@ -407,9 +472,10 @@ Deno.test("an import pass whose PR stats step fails still reads main CI and succ
       output: { files: 0, lines: 0, changed: 0, prs: 0, mainCi: 0 },
     })
 
-    // The main CI step cannot read its column: the PR stats still run, and the pass succeeds.
+    // An hour later the main CI step cannot read its column: the PR stats still run, and the pass
+    // succeeds.
     await sql`ALTER TABLE engine_pr_stats RENAME COLUMN main_ci TO main_ci_gone`
-    expect(await pass(gh({ "o/r#1": OPEN }))).toEqual({
+    expect(await pass(gh({ "o/r#1": OPEN }), 60)).toEqual({
       success: true,
       output: { files: 0, lines: 0, changed: 1, prs: 1, mainCi: 0 },
       mainCiError: expect.stringContaining(`main_ci`),
@@ -450,7 +516,8 @@ Deno.test("for the same linked PRs and gh answers, the PR stats and main CI equa
       await insertLinks(pass.links ?? [])
       const fake = gh(pass.answers, calls)
       const now = new Date(pass.now)
-      const prs = await refreshPrStats({ sql, gh: fake, now, limit: PR_LIMIT })
+      // The old engine read every open PR each pass, and the fixture's passes are 10 minutes apart.
+      const prs = await refreshPrStats({ sql, gh: fake, now, limit: PR_LIMIT, recheckMs: 0 })
       const ci = await refreshMainCi({ sql, gh: fake, now, limit: MAIN_CI_LIMIT })
       expect([prs.success, ci.success]).toEqual([true, true])
       stored.push(prs.output.stored)
