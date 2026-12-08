@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds every Dockerfile of the repository to two rules.
  *

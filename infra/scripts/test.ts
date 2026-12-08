@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * `deno task test`: the unit tests, in groups that each run `deno test --parallel` with only the
  * permissions their files need, two groups at a time. A serial group runs alone at the end.

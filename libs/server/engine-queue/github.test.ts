@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli, PENDING_PULLS_MAX, REPO_IDENTITY_JQ } from "./github.ts"

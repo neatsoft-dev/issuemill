@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Holds which browser tests CI runs. CI is two workflows that run at the same time:
  * `.woodpecker/ci.yml` (`check`, `secrets`, the stack's steps and the images) and
