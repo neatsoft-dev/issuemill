@@ -6,8 +6,10 @@ import {
   feedsPages,
   type LighthouseConfig,
   PERFORMANCE,
+  PLACEHOLDER_ORIGIN,
   QUICK_PATHS,
   quickConfig,
+  withOrigin,
 } from "./quick.ts"
 
 const full = async () =>
@@ -93,6 +95,31 @@ describe(`feedsPages`, () => {
         `.woodpecker/ci.yml`,
       ]
     ) expect(feedsPages(path)).toBe(false)
+  })
+})
+
+describe(`withOrigin`, () => {
+  it(`points every page at the run's origin and keeps its path`, async () => {
+    const config = await full()
+    const moved = withOrigin(config, `http://127.0.0.1:50123`)
+    expect(moved.ci.collect.url).toEqual(
+      config.ci.collect.url.map((url) => `http://127.0.0.1:50123${new URL(url).pathname}`),
+    )
+    expect(moved.ci.collect.url).toContain(`http://127.0.0.1:50123/blog`)
+    expect({ ...moved.ci, collect: undefined }).toEqual({ ...config.ci, collect: undefined })
+    expect(moved.ci.collect.numberOfRuns).toBe(config.ci.collect.numberOfRuns)
+  })
+
+  it(`leaves the committed list on the placeholder origin, so no port is fixed`, async () => {
+    const config = await full()
+    for (const url of config.ci.collect.url) expect(new URL(url).origin).toBe(PLACEHOLDER_ORIGIN)
+  })
+
+  it(`refuses an origin that is not one`, async () => {
+    const config = await full()
+    for (const origin of [``, `127.0.0.1:50123`, `http://127.0.0.1:50123/path`]) {
+      expect(() => withOrigin(config, origin)).toThrow(`origin`)
+    }
   })
 })
 

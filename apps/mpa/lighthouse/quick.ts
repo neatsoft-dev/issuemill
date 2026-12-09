@@ -92,18 +92,41 @@ export function quickConfig(full: LighthouseConfig, files?: string[]): Lighthous
   }
 }
 
-// `deno run quick.ts <full config> <output> [CI_PIPELINE_FILES]`: writes the quick configuration
-// for run.sh.
+/**
+ * The origin every page in lighthouserc.json carries. It names no port: run.sh picks free ones for
+ * each run, so two runs on one machine never clash, and {@link withOrigin} swaps this for the
+ * run's own nginx.
+ */
+export const PLACEHOLDER_ORIGIN = `http://lighthouse.invalid`
+
+/**
+ * Points every page of the configuration at `origin` (`http://127.0.0.1:<port>`, the run's
+ * nginx), keeping each page's path. Throws when `origin` is not a bare origin.
+ */
+export function withOrigin(config: LighthouseConfig, origin: string): LighthouseConfig {
+  if (!URL.canParse(origin) || new URL(origin).origin !== origin) {
+    throw new Error(`not an origin: "${origin}"`)
+  }
+  const url = config.ci.collect.url.map((page) => origin + new URL(page).pathname)
+  return { ...config, ci: { ...config.ci, collect: { ...config.ci.collect, url } } }
+}
+
+// `deno run quick.ts <full config> <output> <origin> <all|quick> [CI_PIPELINE_FILES]`: writes the
+// run's configuration for run.sh, every page on the run's origin, and only the quick pages for
+// `quick`.
 if (import.meta.main) {
-  const [source, output, list] = Deno.args
-  const full = JSON.parse(await Deno.readTextFile(source)) as LighthouseConfig
-  const files = changedFiles(list)
-  const config = quickConfig(full, files)
-  const level = config.ci.assert.assertions[PERFORMANCE]?.[0]
-  console.log(
-    files
-      ? `performance ${level === `error` ? `fails` : `only warns`}: ${files.length} changed files`
-      : `performance fails: the changed files are unknown`,
-  )
+  const [source, output, origin, pages, list] = Deno.args
+  if (pages !== `all` && pages !== `quick`) throw new Error(`pages must be all or quick: ${pages}`)
+  let config = withOrigin(JSON.parse(await Deno.readTextFile(source)) as LighthouseConfig, origin)
+  if (pages === `quick`) {
+    const files = changedFiles(list)
+    config = quickConfig(config, files)
+    const level = config.ci.assert.assertions[PERFORMANCE]?.[0]
+    console.log(
+      files
+        ? `performance ${level === `error` ? `fails` : `only warns`}: ${files.length} changed files`
+        : `performance fails: the changed files are unknown`,
+    )
+  }
   await Deno.writeTextFile(output, JSON.stringify(config, null, 2))
 }

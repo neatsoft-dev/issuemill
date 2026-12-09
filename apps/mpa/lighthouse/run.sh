@@ -5,9 +5,11 @@
 # agent rules). `LIGHTHOUSE_PAGES=quick`, which pull requests set (.woodpecker/ci-browser.yml), measures
 # only the pages in quick.ts, with the same three runs and scores, except that performance only
 # warns when none of the pull request's changed files feeds a page (quick.ts, `feedsPages`); `all`, the default, measures
-# every page. Starts the blog API stand-in (blog-api.ts) on 48412, the built MPA (`deno task
-# mpa:build` first) on port 48410, nginx with gzip in front of it on 48411 (nginx.conf), and
-# Lighthouse CI. Reports land in .lighthouseci/.
+# every page. Starts the blog API stand-in (blog-api.ts), the built MPA (`deno task mpa:build`
+# first), nginx with gzip in front of it (nginx.conf), and Lighthouse CI. Reports land in
+# .lighthouseci/. The three servers listen on free ports the kernel hands out at the start, and
+# one run at a time holds a lock on the machine, so a second run waits for the first instead of
+# failing on a taken port or sharing its CPU and skewing both scores.
 # CI runs this script (.woodpecker/ci-browser.yml); run it the same way on a machine, from the
 # repository root. Needs nginx, and a Chromium: `CHROME_PATH`, or the newest one Playwright installed.
 set -euo pipefail
@@ -26,6 +28,32 @@ if [ -z "${CHROME_PATH:-}" ]; then
   [ -n "$CHROME_PATH" ] || { echo "no Chromium found: set CHROME_PATH"; exit 1; }
 fi
 export CHROME_PATH
+
+# One run at a time on a machine: the lock lives outside the repository, so runs from different
+# worktrees share it, and is held until this script exits. A run that waits longer than
+# LIGHTHOUSE_LOCK_WAIT seconds (default 30 minutes) fails. Without flock (macOS has none), runs
+# may overlap, which costs only score accuracy.
+LOCK_FILE="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/ringmaster-lighthouse.lock"
+if command -v flock >/dev/null; then
+  exec {LOCK_FD}>>"$LOCK_FILE"
+  flock -n "$LOCK_FD" || {
+    echo "another Lighthouse run holds $LOCK_FILE: waiting for it"
+    flock -w "${LIGHTHOUSE_LOCK_WAIT:-1800}" "$LOCK_FD" ||
+      { echo "another Lighthouse run still holds $LOCK_FILE: giving up"; exit 1; }
+  }
+else
+  echo "no flock: this run does not wait for other Lighthouse runs on this machine" >&2
+fi
+
+# Three free ports, one per server: the kernel picks each, and all three listeners are open at
+# once, so they differ. They close before the servers start, which leaves a short window in which
+# another program could take one; the server then fails to start and the run fails.
+read -r API_PORT MPA_PORT NGINX_PORT <<<"$(deno eval --no-config '
+  const listeners = [0, 1, 2].map(() => Deno.listen({ hostname: "127.0.0.1", port: 0 }))
+  console.log(listeners.map((listener) => listener.addr.port).join(" "))
+  for (const listener of listeners) listener.close()
+')"
+[ -n "$NGINX_PORT" ] || { echo "could not pick three free ports"; exit 1; }
 
 SCRATCH=$(mktemp -d)
 PIDS=()
@@ -58,29 +86,30 @@ wait_for() { # <name> <pid> <url>
 # posts ($HERE/posts/), so /blog and a post are measured with content. Every other API address
 # answers 404, and the pages render without it.
 # The servers outlive every Lighthouse run: a loaded CI host can take minutes per page.
-timeout -k 5 2400 deno run --allow-net=127.0.0.1 --allow-read="$HERE/posts" "$HERE/blog-api.ts" 48412 >"$SCRATCH/api.log" 2>&1 &
+timeout -k 5 2400 deno run --allow-net=127.0.0.1 --allow-read="$HERE/posts" "$HERE/blog-api.ts" "$API_PORT" >"$SCRATCH/api.log" 2>&1 &
 PIDS+=($!)
-wait_for api "${PIDS[-1]}" http://127.0.0.1:48412/api/blog/posts
+wait_for api "${PIDS[-1]}" "http://127.0.0.1:$API_PORT/api/blog/posts"
 
 # Production mode, with example hosts.
-ENV=prod DOMAIN=app.example.com MPA_DOMAIN=www.example.com API_URL=http://127.0.0.1:48412 \
-  timeout -k 5 2400 deno serve --allow-all --port 48410 --host 127.0.0.1 apps/mpa/dist/server.js \
+ENV=prod DOMAIN=app.example.com MPA_DOMAIN=www.example.com API_URL="http://127.0.0.1:$API_PORT" \
+  timeout -k 5 2400 deno serve --allow-all --port "$MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.js \
   >"$SCRATCH/mpa.log" 2>&1 &
 PIDS+=($!)
-wait_for mpa "${PIDS[-1]}" http://127.0.0.1:48410/health
+wait_for mpa "${PIDS[-1]}" "http://127.0.0.1:$MPA_PORT/health"
 
-timeout -k 5 2400 nginx -p "$SCRATCH" -e stderr -c "$PWD/$HERE/nginx.conf" -g 'daemon off;' \
+sed -e "s/@NGINX_PORT@/$NGINX_PORT/" -e "s/@MPA_PORT@/$MPA_PORT/" "$HERE/nginx.conf" >"$SCRATCH/nginx.conf"
+timeout -k 5 2400 nginx -p "$SCRATCH" -e stderr -c "$SCRATCH/nginx.conf" -g 'daemon off;' \
   >"$SCRATCH/nginx.log" 2>&1 &
 PIDS+=($!)
-wait_for nginx "${PIDS[-1]}" http://127.0.0.1:48411/health
+wait_for nginx "${PIDS[-1]}" "http://127.0.0.1:$NGINX_PORT/health"
 
-CONFIG="$PWD/$HERE/lighthouserc.json"
-if [ "$PAGES" = quick ]; then
-  CONFIG="$SCRATCH/lighthouserc.json"
-  # Woodpecker's list of the pull request's changed files decides whether performance fails the
-  # run or only warns (quick.ts, `quickConfig`); without it, performance fails.
-  deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/lighthouserc.json" "$CONFIG" "${CI_PIPELINE_FILES:-}"
-fi
+# The run's configuration: every page of lighthouserc.json moved from its placeholder origin to
+# this run's nginx, and for `quick` only the quick pages. Woodpecker's list of the pull request's
+# changed files decides whether performance fails a quick run or only warns (quick.ts,
+# `quickConfig`); without it, performance fails.
+CONFIG="$SCRATCH/lighthouserc.json"
+deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/lighthouserc.json" \
+  "$CONFIG" "http://127.0.0.1:$NGINX_PORT" "$PAGES" "${CI_PIPELINE_FILES:-}"
 
 # Lighthouse CI runs from its own frozen lock, lhci.lock, so a fresh upstream npm release cannot
 # break this step: an unlocked run resolved every transitive version anew, and the minimum
