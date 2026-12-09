@@ -948,6 +948,15 @@ export default {
   "HiwNeedsYou.exampleTitle": "No uso real",
   "HiwNeedsYou.example1":
     "De {from} a {to}, {blocked} de {runs} execuções pararam para me fazer uma pergunta.",
+  "HiwNeedsYou.videoTitle": "Uma execução pergunta, e você responde pelo celular",
+  "HiwNeedsYou.video1": "Um cartão de título: “{site}. Como funciona: precisa de você.”",
+  "HiwNeedsYou.video2":
+    "“Now”: uma execução na issue “Let a user close their account” chega a uma escolha que não deve fazer sozinha. Ela para e pergunta em “Needs you”: apagar os dados da conta na hora ou guardar por 30 dias?",
+  "HiwNeedsYou.video3":
+    "A mesma página “Now” num celular: um toque abre a pergunta com as duas opções e o que cada uma significa. Você adiciona uma nota curta, “Email them a day before deleting”, e um toque em “Keep 30 days” envia as duas coisas.",
+  "HiwNeedsYou.video4":
+    "De volta à página da execução, ela segue com a sua resposta: a linha dela agora diz que está escrevendo a tarefa de limpeza, e a pergunta aparece como respondida com “Keep 30 days”.",
+  "HiwNeedsYou.video5": "Um cartão final: “antonshubin.com”.",
   "HiwDigest.title": "A retro da noite e o resumo da manhã no {site}",
   "HiwDigest.description":
     "Toda noite, uma retro analisa as execuções do dia; toda manhã, um resumo conta em palavras simples o que recebeu merge, o que espera por você e quanto custou.",

@@ -908,6 +908,15 @@ export default {
     "لا يجيب عنك أبدًا. وحتى تجيب، تبقى تلك المهمة خارج الطابور، وتستمر المهام الأخرى.",
   "HiwNeedsYou.exampleTitle": "من الاستخدام الفعلي",
   "HiwNeedsYou.example1": "من {from} إلى {to}، توقّف {blocked} من أصل {runs} تشغيلًا ليسألني سؤالًا.",
+  "HiwNeedsYou.videoTitle": "تشغيل يسأل، وأنت تجيب من هاتفك",
+  "HiwNeedsYou.video1": "بطاقة عنوان: «{site}. كيف يعمل: بانتظارك».",
+  "HiwNeedsYou.video2":
+    "«Now»: تشغيل على الـ issue «Let a user close their account» يصل إلى خيار لا ينبغي أن يقرّره وحده. فيتوقف ويسأل تحت «Needs you»: حذف بيانات الحساب فورًا، أم الاحتفاظ بها 30 يومًا؟",
+  "HiwNeedsYou.video3":
+    "صفحة «Now» نفسها على هاتف: لمسة واحدة تفتح السؤال بخياريه وما يعنيه كل منهما. تضيف ملاحظة قصيرة، «Email them a day before deleting»، ولمسة واحدة على «Keep 30 days» ترسلهما معًا.",
+  "HiwNeedsYou.video4":
+    "بالعودة إلى صفحة التشغيل، يكمل بإجابتك: سطره يقول الآن إنه يكتب مهمة التنظيف، ويظهر السؤال مُجابًا عنه بـ «Keep 30 days».",
+  "HiwNeedsYou.video5": "بطاقة ختام: «antonshubin.com».",
   "HiwDigest.title": "المراجعة الليلية والملخص الصباحي في {site}",
   "HiwDigest.description":
     "كل ليلة تراجع مراجعةٌ تشغيلات اليوم، وكل صباح يخبرك ملخص بلغة بسيطة بما دُمج، وما ينتظرك، وكم كلّف.",

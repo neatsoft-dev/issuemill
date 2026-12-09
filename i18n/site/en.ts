@@ -917,6 +917,15 @@ export default {
   "HiwNeedsYou.exampleTitle": "From real use",
   "HiwNeedsYou.example1":
     "From {from} to {to}, {blocked} of {runs} runs stopped to ask me a question.",
+  "HiwNeedsYou.videoTitle": "A run asks, and you answer from your phone",
+  "HiwNeedsYou.video1": "A title card: “{site}. How it works: Needs you.”",
+  "HiwNeedsYou.video2":
+    "Now: a run on the issue “Let a user close their account” reaches a choice it should not make alone. It stops and asks under “Needs you”: delete the account's data at once, or keep it 30 days?",
+  "HiwNeedsYou.video3":
+    "The same Now page on a phone: one tap opens the question with its two options and what each one means. You add a short note, “Email them a day before deleting”, and one tap on “Keep 30 days” sends both.",
+  "HiwNeedsYou.video4":
+    "Back on the run's page, it goes on with your answer: its line now says it is writing the clean-up job, and the question shows as answered with “Keep 30 days”.",
+  "HiwNeedsYou.video5": "An end card: “antonshubin.com”.",
   "HiwDigest.title": "The nightly retro and morning digest in {site}",
   "HiwDigest.description":
     "Each night a retro reviews the day's runs; each morning a digest says what merged, what waits on you and what it cost, in plain words.",

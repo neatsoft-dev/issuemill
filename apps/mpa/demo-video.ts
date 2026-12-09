@@ -107,3 +107,36 @@ export const REVIEWER_VIDEO = {
     `HiwReviewer.video7`,
   ],
 } as const
+
+/**
+ * The video of the topic page `/how-it-works/needs-you`, a run that asks and an answer from a
+ * phone (spy4x/ringmaster#660), in the shape of {@link HOW_IT_WORKS_VIDEO}.
+ * `deno task demo-video:needs-you` (`media/needs-you/recipe/`) records the files into
+ * `media/needs-you/` and prints their length and sizes.
+ */
+export const NEEDS_YOU_VIDEO = {
+  webm: `/video/needs-you-answer.webm`,
+  mp4: `/video/needs-you-answer.mp4`,
+  /** The run's page going on with the answer, without the pointer: the video's result. */
+  poster: `/video/needs-you-answer-poster.webp`,
+  /** The same poster 640 px wide, the `srcset`'s small file. */
+  posterSmall: `/video/needs-you-answer-poster-640.webp`,
+  width: 1280,
+  height: 800,
+  /** The length, rounded to whole seconds. */
+  seconds: 45,
+  /** The MP4's size. */
+  mp4Size: `1.1 MB`,
+  /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
+  uploadDate: `2026-12-05T09:50:00+07:00`,
+  /** What the clip shows, the player's name: a key. */
+  title: `HiwNeedsYou.videoTitle`,
+  /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
+  transcript: [
+    `HiwNeedsYou.video1`,
+    `HiwNeedsYou.video2`,
+    `HiwNeedsYou.video3`,
+    `HiwNeedsYou.video4`,
+    `HiwNeedsYou.video5`,
+  ],
+} as const

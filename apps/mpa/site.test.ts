@@ -31,7 +31,7 @@ import { handler as theme } from "./routes/theme.js.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { handler as videoSitemap } from "./routes/video-sitemap.xml.ts"
 import { handler as video } from "./routes/video/[file].ts"
-import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO } from "./demo-video.ts"
+import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO, NEEDS_YOU_VIDEO, REVIEWER_VIDEO } from "./demo-video.ts"
 import type { WebsiteNumbers } from "./numbers.ts"
 import { PRICES } from "./services.ts"
 import { pageMiddleware } from "./middleware.ts"
@@ -292,7 +292,7 @@ describe("the public website", () => {
     const t = siteTranslator(`en`)
     const entry = xml.slice(xml.indexOf(`<url><loc>${site}/how-it-works</loc>`))
 
-    expect(xml.match(/<url>/g)).toHaveLength(3)
+    expect(xml.match(/<url>/g)).toHaveLength(4)
     expect(entry).toMatch(/^<url><loc>[^<]+<\/loc><video:video>/)
     expect(entry).toContain(
       `<video:thumbnail_loc>${site}${HOW_IT_WORKS_VIDEO.poster}</video:thumbnail_loc>`,
@@ -312,31 +312,37 @@ describe("the public website", () => {
     )
   })
 
-  it("lists the reviewer's video in the video sitemap under its topic page's English headline and description", async () => {
-    const response = await handler(new Request(`${site}/video-sitemap.xml`), info)
-    const xml = await response.text()
-    const t = siteTranslator(`en`)
-    const start = xml.indexOf(`<url><loc>${site}/how-it-works/reviewer</loc>`)
-    expect(start).toBeGreaterThan(-1)
-    const entry = xml.slice(start, xml.indexOf(`</url>`, start))
+  for (
+    const [slug, VIDEO, keys] of [
+      [`reviewer`, REVIEWER_VIDEO, `HiwReviewer`],
+      [`needs-you`, NEEDS_YOU_VIDEO, `HiwNeedsYou`],
+    ] as const
+  ) {
+    it(`lists the ${slug} topic's video in the video sitemap under the topic's English headline and description`, async () => {
+      const response = await handler(new Request(`${site}/video-sitemap.xml`), info)
+      const xml = await response.text()
+      const t = siteTranslator(`en`)
+      const start = xml.indexOf(`<url><loc>${site}/how-it-works/${slug}</loc><video:video>`)
+      expect(start).toBeGreaterThan(-1)
+      const entry = xml.slice(start, xml.indexOf(`</url>`, start))
 
-    expect(entry).toContain(
-      `<video:thumbnail_loc>${site}${REVIEWER_VIDEO.poster}</video:thumbnail_loc>`,
-    )
-    expect(entry).toContain(`<video:content_loc>${site}${REVIEWER_VIDEO.mp4}</video:content_loc>`)
-    expect(entry).toContain(
-      `<video:title>${t.t(`HiwReviewer.h1`, { site: SITE_NAME })}</video:title>`,
-    )
-    expect(entry).toContain(
-      `<video:description>${
-        t.t(`HiwReviewer.description`, { site: SITE_NAME })
-      }</video:description>`,
-    )
-    expect(entry).toContain(`<video:duration>${REVIEWER_VIDEO.seconds}</video:duration>`)
-  })
+      expect(entry).toContain(`<video:thumbnail_loc>${site}${VIDEO.poster}</video:thumbnail_loc>`)
+      expect(entry).toContain(`<video:content_loc>${site}${VIDEO.mp4}</video:content_loc>`)
+      expect(entry).toContain(
+        `<video:title>${t.t(`${keys}.h1`, { site: SITE_NAME })}</video:title>`,
+      )
+      // The sitemap writes the description's quotes as character references.
+      const description = t.t(`${keys}.description`, { site: SITE_NAME }).replaceAll(`"`, `&#34;`)
+      expect(entry).toContain(`<video:description>${description}</video:description>`)
+      expect(entry).toContain(`<video:duration>${VIDEO.seconds}</video:duration>`)
+      expect(entry).toContain(
+        `<video:publication_date>${VIDEO.uploadDate}</video:publication_date>`,
+      )
+    })
+  }
 
   it("serves each screen demo's files and posters from its media folder, the posters as WebP, and nothing else there", async () => {
-    for (const video of [DEMO_VIDEO, HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO]) {
+    for (const video of [DEMO_VIDEO, HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO, NEEDS_YOU_VIDEO]) {
       const small = `posterSmall` in video ? [video.posterSmall] : []
       for (const path of [video.webm, video.mp4, video.poster, ...small]) {
         const response = await handler(new Request(`${site}${path}`), info)

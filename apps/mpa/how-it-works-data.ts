@@ -3,7 +3,7 @@
 // engine does: `docs/engine-queue.md`, `engine-runs.md`, `engine-budget.md`, `limits-page.md`,
 // `engine-asks.md`, `engine-waiting.md`, `digest-pages.md`, `engine-report.md` and the code they
 // name. The examples' numbers come from `numbers.json`, filled in by the topic page.
-import { REVIEWER_VIDEO } from "./demo-video.ts"
+import { NEEDS_YOU_VIDEO, REVIEWER_VIDEO } from "./demo-video.ts"
 import { localePath } from "./languages.ts"
 import type { PageVideoFiles } from "./page-video.ts"
 import type { Language } from "@domain/identity"
@@ -169,6 +169,7 @@ export const TOPICS: readonly Topic[] = [
       { id: `not`, title: `HiwNeedsYou.notTitle`, paragraphs: [`HiwNeedsYou.not1`] },
       { id: `example`, title: `HiwNeedsYou.exampleTitle`, paragraphs: [`HiwNeedsYou.example1`] },
     ],
+    video: NEEDS_YOU_VIDEO,
   },
   {
     slug: `digest`,

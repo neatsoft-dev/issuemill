@@ -937,6 +937,15 @@ export default {
   "HiwNeedsYou.exampleTitle": "実際の利用から",
   "HiwNeedsYou.example1":
     "{from} から {to} までに、{runs} 回の実行のうち {blocked} 回が、私に質問するために止まりました。",
+  "HiwNeedsYou.videoTitle": "実行が質問し、スマートフォンから答える",
+  "HiwNeedsYou.video1": "タイトルカード：「{site}。仕組み：回答待ち」",
+  "HiwNeedsYou.video2":
+    "「Now」：issue「Let a user close their account」の実行が、ひとりで決めるべきでない選択にたどり着きます。実行は止まり、「Needs you」で質問します。アカウントのデータをすぐ消すか、30 日保管するか。",
+  "HiwNeedsYou.video3":
+    "スマートフォンで見た同じ「Now」ページ：1 回タップすると、2 つの選択肢とそれぞれの意味が付いた質問が開きます。短いメモ「Email them a day before deleting」を書き足し、「Keep 30 days」を 1 回タップすると両方が送られます。",
+  "HiwNeedsYou.video4":
+    "実行のページに戻ると、実行はその答えで続きます。その行はいまクリーンアップ処理を書いていると伝え、質問は「Keep 30 days」で回答済みと表示されます。",
+  "HiwNeedsYou.video5": "エンドカード：「antonshubin.com」",
   "HiwDigest.title": "{site} の毎晩のふりかえりと朝のダイジェスト",
   "HiwDigest.description":
     "毎晩、ふりかえりがその日の実行を見直し、毎朝、ダイジェストが何がマージされ、何がお客様を待っていて、いくらかかったかを、わかりやすい言葉でお伝えします。",

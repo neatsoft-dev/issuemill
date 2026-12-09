@@ -953,6 +953,15 @@ export default {
   "HiwNeedsYou.exampleTitle": "Aus dem echten Einsatz",
   "HiwNeedsYou.example1":
     "Vom {from} bis zum {to} haben {blocked} von {runs} Läufen angehalten, um mich etwas zu fragen.",
+  "HiwNeedsYou.videoTitle": "Ein Lauf fragt, und du antwortest vom Handy",
+  "HiwNeedsYou.video1": "Eine Titelkarte: „{site}. So funktioniert es: Braucht dich.“",
+  "HiwNeedsYou.video2":
+    "„Now“: Ein Lauf am Issue „Let a user close their account“ kommt an eine Entscheidung, die er nicht allein treffen soll. Er hält an und fragt unter „Needs you“: die Daten des Kontos sofort löschen oder 30 Tage behalten?",
+  "HiwNeedsYou.video3":
+    "Dieselbe Seite „Now“ auf dem Handy: Ein Tippen öffnet die Frage mit ihren zwei Optionen und was jede bedeutet. Du fügst eine kurze Notiz hinzu, „Email them a day before deleting“, und ein Tippen auf „Keep 30 days“ schickt beides ab.",
+  "HiwNeedsYou.video4":
+    "Zurück auf der Seite des Laufs geht er mit deiner Antwort weiter: Seine Zeile sagt jetzt, dass er den Aufräum-Job schreibt, und die Frage steht als beantwortet da, mit „Keep 30 days“.",
+  "HiwNeedsYou.video5": "Eine Schlusskarte: „antonshubin.com“.",
   "HiwDigest.title": "Die nächtliche Retro und der Morgenbericht in {site}",
   "HiwDigest.description":
     "Jede Nacht prüft eine Retro die Läufe des Tages; jeden Morgen sagt ein Bericht in einfachen Worten, was gemergt wurde, was auf dich wartet und was es gekostet hat.",

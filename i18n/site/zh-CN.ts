@@ -857,6 +857,15 @@ export default {
   "HiwNeedsYou.not1": "它从不替你回答。在你回答之前，这项任务不会进入队列，其他任务照常进行。",
   "HiwNeedsYou.exampleTitle": "来自实际使用",
   "HiwNeedsYou.example1": "从 {from} 到 {to}，{runs} 次运行中有 {blocked} 次停下来向我提问。",
+  "HiwNeedsYou.videoTitle": "运行提出问题，你在手机上回答",
+  "HiwNeedsYou.video1": "标题卡：“{site}。工作原理：等你处理。”",
+  "HiwNeedsYou.video2":
+    "“Now”：一次处理 issue “Let a user close their account” 的运行，遇到一个不该自己做的选择。它停下来，在 “Needs you” 下提问：立即删除账户的数据，还是保留 30 天？",
+  "HiwNeedsYou.video3":
+    "手机上的同一个 “Now” 页面：点一下就打开问题，带着两个选项和各自的含义。你加上一句简短的备注 “Email them a day before deleting”，再点一下 “Keep 30 days”，两者一起发出。",
+  "HiwNeedsYou.video4":
+    "回到运行的页面，它带着你的回答继续：它的那一行现在说正在编写清理任务，问题显示为已回答，答案是 “Keep 30 days”。",
+  "HiwNeedsYou.video5": "结尾卡：“antonshubin.com”。",
   "HiwDigest.title": "{site} 的夜间复盘与晨间摘要",
   "HiwDigest.description":
     "每天夜里，复盘会回顾当天的运行；每天早上，摘要用通俗的话告诉你合并了什么、什么在等你、花了多少。",

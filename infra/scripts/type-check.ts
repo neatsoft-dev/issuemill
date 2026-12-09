@@ -5,6 +5,7 @@ const sourceRoots = [
   "libs",
   "media/demo/recipe",
   "media/how-it-works/recipe",
+  "media/needs-you/recipe",
   "tests",
 ]
 const sourceFiles: string[] = []

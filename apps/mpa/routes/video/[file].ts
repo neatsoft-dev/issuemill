@@ -2,7 +2,12 @@ import { HttpError } from "@spy4x/preact-server"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { serveFile } from "@spy4x/server/static"
 import { fromFileUrl } from "@std/path"
-import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO } from "../../demo-video.ts"
+import {
+  DEMO_VIDEO,
+  HOW_IT_WORKS_VIDEO,
+  NEEDS_YOU_VIDEO,
+  REVIEWER_VIDEO,
+} from "../../demo-video.ts"
 import { FEATURE_LOOPS } from "../../feature-loops.ts"
 import { define } from "../../utils.ts"
 
@@ -21,29 +26,41 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
 /**
  * A folder of screen demos at the repository root (`demo-video.ts`): `media/demo/` holds the home
  * page's video and its poster, `media/how-it-works/` the `/how-it-works` page's, and
- * `media/reviewer/` the `/how-it-works/reviewer` page's. Their one copy
- * stays there (`.dockerignore` lets in only the files listed in {@link VIDEO_FILES}).
+ * `media/reviewer/` and `media/needs-you/` the topic pages `/how-it-works/reviewer` and
+ * `/how-it-works/needs-you`. Their one copy stays there (`.dockerignore` lets in only the files
+ * listed in {@link VIDEO_FILES}).
  */
 const media = (name: string) =>
   folder([`../../../../media/${name}/`, `../../../../../media/${name}/`], `media/${name}/`)
 const DEMO = await media(`demo`)
 const HOW_IT_WORKS = await media(`how-it-works`)
 const REVIEWER = await media(`reviewer`)
+const NEEDS_YOU = await media(`needs-you`)
 
 /** `media/video/` in this app: the feature loops and their posters (`feature-loops.ts`). */
 const LOOPS = await folder([`../../media/video/`, `../../../media/video/`], `media/video/`)
 
-/** The files this route serves, by name, and their folder; any other name is a 404. */
-export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries([
-  ...([[DEMO_VIDEO, DEMO], [HOW_IT_WORKS_VIDEO, HOW_IT_WORKS], [REVIEWER_VIDEO, REVIEWER]] as const)
-    .flatMap(([video, dir]) =>
-      [video.webm, video.mp4, video.poster, ...(`posterSmall` in video ? [video.posterSmall] : [])]
-        .map((path) => [path.slice(`/video/`.length), dir])
-    ),
-  ...FEATURE_LOOPS.flatMap((loop) =>
-    [loop.webm, loop.mp4, loop.poster].map((path) => [path.slice(`/video/`.length), LOOPS])
+/** Every file this route serves, by name, and its folder. */
+const ENTRIES: (readonly [string, URL])[] = [
+  ...([
+    [DEMO_VIDEO, DEMO],
+    [HOW_IT_WORKS_VIDEO, HOW_IT_WORKS],
+    [REVIEWER_VIDEO, REVIEWER],
+    [NEEDS_YOU_VIDEO, NEEDS_YOU],
+  ] as const).flatMap(([video, dir]) =>
+    [video.webm, video.mp4, video.poster, ...(`posterSmall` in video ? [video.posterSmall] : [])]
+      .map((path) => [path.slice(`/video/`.length), dir] as const)
   ),
-])
+  ...FEATURE_LOOPS.flatMap((loop) =>
+    [loop.webm, loop.mp4, loop.poster].map((path) => [path.slice(`/video/`.length), LOOPS] as const)
+  ),
+]
+const duplicate = ENTRIES.map(([name]) => name).find((name, i, names) => names.indexOf(name) !== i)
+// Two videos with one file name would serve only the later one's file under both.
+if (duplicate) throw new Error(`two videos serve /video/${duplicate}`)
+
+/** The files this route serves, by name, and their folder; any other name is a 404. */
+export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries(ENTRIES)
 
 /**
  * A week in caches, then a check against the file's ETag, so a re-recorded video reaches visitors

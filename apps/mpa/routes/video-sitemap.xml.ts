@@ -1,7 +1,7 @@
 import { siteEnglishText } from "@ui/site-text.ts"
 import { SITE_NAME } from "../brand.ts"
-import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO } from "../demo-video.ts"
-import { HOW_IT_WORKS_PATH, topicPath } from "../how-it-works-data.ts"
+import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO } from "../demo-video.ts"
+import { HOW_IT_WORKS_PATH, topicPath, TOPICS } from "../how-it-works-data.ts"
 import { define } from "../utils.ts"
 
 /** Escapes the five characters XML gives a meaning to. */
@@ -11,7 +11,8 @@ function xml(text: string): string {
 
 /**
  * Each page's video, with the catalog keys of the title and description it is listed under: the
- * page's headline and its lead or description, in English.
+ * page's headline and its lead or description, in English. A topic page of How it works is listed
+ * once its `Topic` has a video.
  */
 const VIDEOS = [
   { path: `/`, video: DEMO_VIDEO, title: `Home.h1`, description: `Home.lead` },
@@ -21,13 +22,10 @@ const VIDEOS = [
     title: `Hiw.h1`,
     description: `Hiw.description`,
   },
-  {
-    path: topicPath(`reviewer`),
-    video: REVIEWER_VIDEO,
-    title: `HiwReviewer.h1`,
-    description: `HiwReviewer.description`,
-  },
-] as const
+  ...TOPICS.flatMap(({ slug, video, h1, description }) =>
+    video ? [{ path: topicPath(slug), video, title: h1, description }] : []
+  ),
+]
 
 /**
  * The website's videos, so search engines index them, each on its page. It is a sitemap of its own

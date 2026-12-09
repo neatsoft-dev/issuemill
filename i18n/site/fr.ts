@@ -959,6 +959,15 @@ export default {
   "HiwNeedsYou.exampleTitle": "En usage réel",
   "HiwNeedsYou.example1":
     "Du {from} au {to}, {blocked} exécutions sur {runs} se sont arrêtées pour me poser une question.",
+  "HiwNeedsYou.videoTitle": "Une exécution pose une question, vous répondez depuis votre téléphone",
+  "HiwNeedsYou.video1": "Un carton de titre : « {site}. Comment ça marche : vous attend. »",
+  "HiwNeedsYou.video2":
+    "« Now » : une exécution sur l’issue « Let a user close their account » arrive à un choix qu’elle ne doit pas faire seule. Elle s’arrête et demande sous « Needs you » : supprimer les données du compte tout de suite, ou les garder 30 jours ?",
+  "HiwNeedsYou.video3":
+    "La même page « Now » sur un téléphone : un appui ouvre la question avec ses deux options et ce que chacune veut dire. Vous ajoutez une courte note, « Email them a day before deleting », et un appui sur « Keep 30 days » envoie les deux.",
+  "HiwNeedsYou.video4":
+    "De retour sur la page de l’exécution, elle continue avec votre réponse : sa ligne dit maintenant qu’elle écrit la tâche de nettoyage, et la question apparaît comme répondue par « Keep 30 days ».",
+  "HiwNeedsYou.video5": "Un carton de fin : « antonshubin.com ».",
   "HiwDigest.title": "La rétro de la nuit et le résumé du matin dans {site}",
   "HiwDigest.description":
     "Chaque nuit, une rétro passe en revue les exécutions du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",

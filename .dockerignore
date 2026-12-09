@@ -22,10 +22,9 @@
 !docs/start-with-issuemill.md
 # The video route serves the screen demos the home page, /how-it-works and its topic pages play,
 # and their posters, from their one copy (apps/mpa/routes/video/[file].ts), and the small posters
-# the How it works pages ask for. The raw takes, the music, the captions, the home video's small poster and the recipes stay
-# out. Exact
-# paths, no wildcard: an exception with any wildcard but a trailing `/**` makes BuildKit read
-# every folder of the context.
+# the inner pages ask for. The raw takes, the music, the captions, the home video's small poster
+# and the recipes stay out. Exact paths, no wildcard: an exception with any wildcard but a
+# trailing `/**` makes BuildKit read every folder of the context.
 !media/demo/demo.webm
 !media/demo/demo.mp4
 !media/demo/poster.webp
@@ -37,6 +36,10 @@
 !media/reviewer/reviewer.mp4
 !media/reviewer/reviewer-poster.webp
 !media/reviewer/reviewer-poster-640.webp
+!media/needs-you/needs-you-answer.webm
+!media/needs-you/needs-you-answer.mp4
+!media/needs-you/needs-you-answer-poster.webp
+!media/needs-you/needs-you-answer-poster-640.webp
 !deno.lock
 
 # 3. Bonus step: ignore any unnecessary files that may be inside those allowed directories in Step #2

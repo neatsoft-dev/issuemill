@@ -12,10 +12,12 @@ says how each is made, and when one is made again.
   seconds. They are committed to this repository and served by the website itself
   (`apps/mpa/routes/video/[file].ts`). Each lives in its own folder of `media/` with its recipe
   in `recipe/` beside it: the home page's in `media/demo/` (`deno task demo-video`), the one on
-  `/how-it-works` in `media/how-it-works/` (`deno task demo-video:how-it-works`), and the one on
-  `/how-it-works/reviewer` in `media/reviewer/` (`deno task demo-video:reviewer`). A recipe holds
-  only its story and shots; the stack, the take and the encode are shared in
-  `media/demo/recipe/stage.ts`.
+  `/how-it-works` in `media/how-it-works/` (`deno task demo-video:how-it-works`), the one on
+  `/how-it-works/reviewer` in `media/reviewer/` (`deno task demo-video:reviewer`), and the one on
+  `/how-it-works/needs-you` in `media/needs-you/` (`deno task demo-video:needs-you`). A recipe
+  holds only its story and shots; the stack, the take and the encode are shared in
+  `media/demo/recipe/stage.ts`. A topic page of `/how-it-works` plays its video once its `Topic`
+  in `apps/mpa/how-it-works-data.ts` names one, which also lists it in the video sitemap.
 - **Talking videos**, recorded by the owner: his face, his voice and his screen, never an avatar
   or a cloned voice. An agent cuts, captions and packages them with the global `talking-video`
   skill; the `weekly-content` skill has the recording kit, and a talking video can be that week's
@@ -38,7 +40,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 | Code picks the next issue | `/how-it-works/queue` | Screen demo | its recipe, once made | Priorities, Now | [#656](https://github.com/spy4x/ringmaster/issues/656) |
 | The reviewer, and merge on green | `/how-it-works/reviewer` | Screen demo | `media/reviewer/recipe/` (`deno task demo-video:reviewer`) | One run's page: the lead's report and pull request, the reviewer's first verdict (needs a fix), the fix, the second verdict (passed), the checks and the merge, and the run's status once merged | [#657](https://github.com/spy4x/ringmaster/issues/657) |
 | Daily limits and weekly pace | `/how-it-works/limits` | Screen demo | its recipe, once made | Limits, Spend | [#659](https://github.com/spy4x/ringmaster/issues/659) |
-| Answering a parked run | `/how-it-works/needs-you` | Screen demo | its recipe, once made | Now, Needs you on a phone, a run | [#660](https://github.com/spy4x/ringmaster/issues/660) |
+| Answering a parked run | `/how-it-works/needs-you` | Screen demo | `media/needs-you/recipe/` (`deno task demo-video:needs-you`) | Now as a run asks under Needs you, Now's answer panel on a 390 px phone, the run's page with the answer | [#660](https://github.com/spy4x/ringmaster/issues/660) |
 | The nightly retro and the morning digest | `/how-it-works/retro` | Screen demo | its recipe, once made | Digests, a digest, a run's brief | [#661](https://github.com/spy4x/ringmaster/issues/661) |
 | What a run can touch and how it stops | `/security` | Screen demo | its recipe, once made | A run, Stop, Pause, a reviewer verdict | [#662](https://github.com/spy4x/ringmaster/issues/662) |
 | Developers' deep dive | `/developers` | Talking | the owner's recording | Priorities, a run, Limits, the MCP server | [#664](https://github.com/spy4x/ringmaster/issues/664) |

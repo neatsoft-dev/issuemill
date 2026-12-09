@@ -108,6 +108,14 @@ Deno.test("lets in each screen demo's videos and posters the video route serves,
       ["media/reviewer/music.opus", true],
       ["media/reviewer/captions.vtt", true],
       ["media/reviewer/recipe/record.ts", true],
+      ["media/needs-you/needs-you-answer.webm", false],
+      ["media/needs-you/needs-you-answer.mp4", false],
+      ["media/needs-you/needs-you-answer-poster.webp", false],
+      ["media/needs-you/needs-you-answer-poster-640.webp", false],
+      ["media/needs-you/.take/take.mkv", true],
+      ["media/needs-you/music.opus", true],
+      ["media/needs-you/captions.vtt", true],
+      ["media/needs-you/recipe/record.ts", true],
     ] as const
   ) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored })
@@ -134,6 +142,11 @@ Deno.test("deploys each screen demo's video and poster files the build context l
       "media/reviewer/reviewer.mp4",
       "media/reviewer/reviewer-poster.webp",
       "media/reviewer/reviewer-poster-640.webp",
+      "media/needs-you/",
+      "media/needs-you/needs-you-answer.webm",
+      "media/needs-you/needs-you-answer.mp4",
+      "media/needs-you/needs-you-answer-poster.webp",
+      "media/needs-you/needs-you-answer-poster-640.webp",
     ]
   ) {
     expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })
