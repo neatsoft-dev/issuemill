@@ -36,7 +36,7 @@ export const CI_STUCK_MS = 60 * 60 * 1000
 export const TOP_REASONS = 3
 
 /** The decisions that start or continue a run. */
-const STARTS = new Set([
+export const STARTS = new Set([
   DecisionKind.Start,
   DecisionKind.Continue,
   DecisionKind.Plan,

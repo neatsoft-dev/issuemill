@@ -1270,6 +1270,29 @@ Each mark holds when its push went out and is written to `tick_push_marks` only 
 sent. Each push logs one `milestone-push:` line; an error of the pusher or the store is one line,
 and the other pushes and the pass go on.
 
+### Standstill pushes
+
+After the milestone pushes, the dispatcher looks at each group with a live project
+(`standstill.ts`). A group stands still when it has queued work, its daily limit has room (a limit
+of 0 has none), and no lead or planning run of its projects runs, in either run table. Each such stretch is a row of
+`engine_standstills`, from the first pass that saw it until a pass that does not, or one that sees
+a lead run of the group started since; a group has one open stretch at most.
+
+The stretch's cause is the pass's stop (a pause, the ceiling, a load hold such as CPU pressure),
+else the reason the tick gave most often for the group's queued items. Causes are compared with
+their numbers left out, so "2 of 3 lead runs" and "3 of 3 lead runs" are one; a new cause is a new
+row of `engine_standstill_causes`, so the stretch keeps each cause in order with when it began.
+
+Once a stretch is three hours old, one push of kind ask, `<group>: nothing started for <n> h`,
+names its cause and since when, in the engine's time zone. Each cause is pushed once a stretch:
+a new cause sends one, a cause that comes back sends none. When main of one of the group's live
+projects is red, the push adds how its fix issue stands: running, queued, held with the queue's
+reason, or not filed yet. A push is recorded only once it was sent, so a failed one is tried again
+next pass. Each change logs one `standstill:` line; an error is one line and the pass goes on. The
+Now page line and the daily digest's list of stretches come in
+[spy4x/issuemill#919](https://github.com/spy4x/issuemill/issues/919) and
+[spy4x/issuemill#920](https://github.com/spy4x/issuemill/issues/920).
+
 ### Claims
 
 One issue gets one lead run, also across a crash. The starter makes the run's id, then claims the
@@ -1812,7 +1835,7 @@ The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, and `trouble-pushes.ts` sends the trouble
-pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+pushes and `standstill.ts` the standstill pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
 `release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
 resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),

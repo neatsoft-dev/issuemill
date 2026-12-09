@@ -28,6 +28,7 @@ import {
 import type { ReleaseBumps } from "./release-bump.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
+import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
 import { liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
@@ -297,7 +298,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
  * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
  * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
- * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, through `push`. Without
+ * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, and the standstill
+ * push of each group that started nothing for hours (`standstill.ts`), through `push`. Without
  * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
  * cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` merges and tags the
  * releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release that may
@@ -372,6 +374,7 @@ export async function startingPass(
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold)
   if (stopped(`the milestone pushes`)) return
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
+  await standstill(decisions, room, hostStandstillDeps(deps.sql, push, deps.now, log))
 }
 
 /**

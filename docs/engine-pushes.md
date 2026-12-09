@@ -107,7 +107,8 @@ sends it through the same path, so the run never reads the account tokens file.
 The daily report pushes through the same module as kind digest
 ([engine-report.md](engine-report.md#the-push)). So do the dispatcher's red main push and its
 trouble pushes, "gh failed" and "nothing to start"
-([engine-queue.md](engine-queue.md#trouble-pushes)).
+([engine-queue.md](engine-queue.md#trouble-pushes)), and its standstill pushes
+([engine-queue.md](engine-queue.md#standstill-pushes)).
 
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.
