@@ -100,14 +100,30 @@ export const anyIssueClosed = (github: Pick<GitHub, `isOpen`>): IssuesReason => 
 }
 
 /**
- * The queue's own rule: every issue the row waits on is closed in `states`, this tick's
- * {@link refreshBlockers}. A ref `states` lacks counts as open, and no `states` (a failed refresh)
- * queues nothing again.
+ * Open blockers that count as finished, by lower-cased `owner/repo#n`: each one's queue row is
+ * dropped and a PR its newest run named merged, which this maps it to (`finished-blockers.ts`).
  */
-export const allIssuesClosed = (states: BlockerStates | null): IssuesReason => (refs) =>
-  states && refs.every((ref) => states.get(ref.toLowerCase())?.open === false)
-    ? `every issue it waits on is closed`
-    : null
+export type Finished = ReadonlyMap<string, string>
+
+/**
+ * The queue's own rule: every issue the row waits on is closed in `states`, this tick's
+ * {@link refreshBlockers}, or is in `finished`. A ref `states` lacks counts as open, and no
+ * `states` (a failed refresh) queues nothing again. The reason names each finished blocker and
+ * its PR, so a library issue left open on the waiting issue's own work no longer holds it.
+ */
+export const allIssuesClosed = (
+  states: BlockerStates | null,
+  finished: Finished = new Map(),
+): IssuesReason =>
+(refs) => {
+  if (!states) return null
+  const open = refs.filter((ref) => states.get(ref.toLowerCase())?.open !== false)
+  if (open.length === 0) return `every issue it waits on is closed`
+  if (!open.every((ref) => finished.has(ref.toLowerCase()))) return null
+  return open.map((ref) =>
+    `${ref} is dropped and its pull request ${finished.get(ref.toLowerCase())} merged`
+  ).join(`; `)
+}
 
 /**
  * Why a waiting row would be queued again, or `null`: its issue's `updatedAt` in `updated`
@@ -237,8 +253,9 @@ export async function dropClosedWaiting(
 /**
  * Queues a waiting item again, its reason and `waitsOn` cleared, when {@link requeueReason} gives a
  * reason from `states` (this tick's {@link refreshBlockers}, through {@link allIssuesClosed}),
- * `lists` (the open issues just read), `published` (the JSR versions that count as published) and
- * `now`. Returns one line per item, by rank.
+ * `lists` (the open issues just read), `published` (the JSR versions that count as published),
+ * `now` and `finished` (the open blockers that count as finished). Returns one line per item, by
+ * rank.
  */
 export async function requeueWaiting(
   rows: Rows,
@@ -246,9 +263,10 @@ export async function requeueWaiting(
   lists: readonly RepoIssues[],
   published: ReadonlySet<string>,
   now: Date,
+  finished: Finished = new Map(),
 ): Promise<string[]> {
   const updated = updatedTimes(lists)
-  const issues = allIssuesClosed(states)
+  const issues = allIssuesClosed(states, finished)
   const lines: string[] = []
   for (const item of waitingByRank(rows)) {
     const why = await requeueReason(issues, item, updated, published, now)

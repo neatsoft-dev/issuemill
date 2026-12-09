@@ -33,6 +33,7 @@ import {
 } from "./build.ts"
 import { type Canon, canonPlan, mergeAliases, repoAliases } from "./aliases.ts"
 import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
+import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
@@ -644,11 +645,21 @@ async function buildQueue(
   const related = await readRelatedTargets(tx, BLOCKER_STATES_MAX)
   const refreshed = await refreshBlockers(rows, github, related)
   const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
+  const saved = refreshed.states ? await saveBlockerStates(tx, waiting, refreshed.states, now) : []
+  const finished = await finishedBlockers(rows, refreshed.states, sqlNewestPrs(tx), github)
   const lines = [
     ...refreshed.lines,
-    ...refreshed.states ? await saveBlockerStates(tx, waiting, refreshed.states, now) : [],
+    ...saved,
+    ...finished.lines,
     ...await dropClosedWaiting(rows, github, [...focus, ...tooling]),
-    ...await requeueWaiting(rows, refreshed.states, [...focus, ...tooling], published, now),
+    ...await requeueWaiting(
+      rows,
+      refreshed.states,
+      [...focus, ...tooling],
+      published,
+      now,
+      finished.finished,
+    ),
   ]
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length

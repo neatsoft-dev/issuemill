@@ -336,7 +336,8 @@ Fill the result schema:
   cannot start or cannot finish yet because another issue must land first, even after you merged
   part of it (say which in `summary`, list any merged PRs in `prs`, and list the issues it waits on
   in `waits_on` as `owner/repo#n`; to wait for a library version on JSR, list it as
-  `jsr:@scope/name@version`, an exact version), `failed` when you could not finish for another reason. A waiting issue leaves the
+  `jsr:@scope/name@version`, an exact version, never the library's issue, which can stay open on
+  this issue's own work), `failed` when you could not finish for another reason. A waiting issue leaves the
   queue until it changes on GitHub, an issue in its `waits_on` closes or a JSR version in it is
   published, and does not count as a failure. When a JSR version lands, the tick bumps the pin on
   the issue's open PR branch before the next run starts, so check the handoff first: `## Pin bumped

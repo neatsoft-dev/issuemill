@@ -302,8 +302,12 @@ Any other database error still fails the whole pass, which starts nothing.
    changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
-   queued again. A blocker GitHub cannot find counts as open. When the call fails, the pass logs
-   one line, records nothing and queues no item again for its blockers. A new plan never moves a queued item with
+   queued again. A blocker GitHub cannot find counts as open. An open blocker counts as finished
+   when its own queue row is dropped and a PR the newest ended run on it (in `runs` or
+   `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
+   the waiting issue's own work. Only such blockers cost a `gh pr view`, and a failed read counts
+   as not merged. When the call fails, the pass logs one line, records nothing and queues no item
+   again for its blockers. A new plan never moves a queued item with
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
