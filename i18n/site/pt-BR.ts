@@ -887,19 +887,19 @@ export default {
   "HiwReviewer.not2":
     "Distinguir uma falha passageira de uma falha real hoje só funciona com o Woodpecker CI. A regra de merge em si funciona com qualquer CI que reporte suas verificações ao GitHub.",
   "HiwReviewer.videoTitle":
-    "Uma mudança devolvida uma vez, corrigida e mesclada só com as verificações verdes",
-  "HiwReviewer.video1": "Um cartão de título: “{site}. O revisor, e mesclar só no verde.”",
+    "Uma mudança volta uma vez para correção e só recebe merge com as verificações verdes",
+  "HiwReviewer.video1": "Cartela de abertura: “{site}. O revisor, e merge só no verde.”",
   "HiwReviewer.video2":
-    "A página de uma execução: o relatório do agente principal sobre a issue “Export transactions to CSV” e o pull request que ele abriu. A execução espera o revisor.",
+    "A página de uma execução: o relatório do agente principal sobre a issue “Export transactions to CSV” e o pull request que ele abriu. A execução aguarda o revisor.",
   "HiwReviewer.video3":
-    "O primeiro veredito do revisor, nas notas da execução: precisa de correção. Uma vírgula dentro de uma nota divide sua linha do CSV em duas, e nenhum teste cobre isso.",
+    "O primeiro veredito do revisor, nas notas da execução: precisa de correção. Uma vírgula no texto de uma nota parte a linha dela em duas no CSV, e nenhum teste cobre esse caso.",
   "HiwReviewer.video4":
-    "O agente principal corrige e adiciona um teste para esse caso. O segundo veredito do revisor aprova, sem nada para corrigir.",
+    "O agente principal corrige o erro e adiciona um teste para esse caso. No segundo veredito, o revisor aprova: não sobra nada para corrigir.",
   "HiwReviewer.video5":
-    "As verificações automáticas rodam no pull request. As três passam, e só então a mudança é mesclada.",
+    "As verificações automáticas rodam no pull request. As três passam, e só então a mudança recebe merge.",
   "HiwReviewer.video6":
-    "No topo da página, o status da execução diz que ela terminou e que seu pull request foi mesclado. Nada é mesclado sem uma revisão aprovada e verificações verdes.",
-  "HiwReviewer.video7": "Um cartão final: “antonshubin.com”.",
+    "De volta ao topo, o status da execução mostra que ela terminou e que o pull request recebeu merge. Nada recebe merge sem uma revisão aprovada e verificações verdes.",
+  "HiwReviewer.video7": "Cartela final: “antonshubin.com”.",
   "HiwLimits.title": "Limites diários de gasto e ritmo semanal no {site}",
   "HiwLimits.description":
     "Um limite em dólares por dia e por conta impede novas execuções; uma execução que já começou termina. O ritmo semanal ordena o trabalho para a cota durar a semana.",

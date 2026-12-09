@@ -800,17 +800,17 @@ export default {
     "评审智能体也是 AI，所以它可能漏掉人能发现的问题。你的测试是第二道防线：测试越好，漏过去的就越少。",
   "HiwReviewer.not2":
     "目前只有 Woodpecker CI 能区分偶发故障和真正的失败。合并规则本身适用于任何向 GitHub 报告检查结果的 CI。",
-  "HiwReviewer.videoTitle": "一个改动被退回一次、修好，检查全绿后才合并",
-  "HiwReviewer.video1": "标题卡：“{site}。评审智能体，以及全绿才合并。”",
+  "HiwReviewer.videoTitle": "一处改动被退回一次，修好后等检查全绿才合并",
+  "HiwReviewer.video1": "标题卡：“{site}。评审智能体把关，检查全绿才合并。”",
   "HiwReviewer.video2":
-    "一次运行的页面：主智能体关于议题“Export transactions to CSV”的报告，以及它开的拉取请求。运行在等评审智能体。",
+    "一次运行的页面：主管智能体关于“Export transactions to CSV”这个 Issue 的报告，以及它发起的拉取请求。运行正在等待评审智能体。",
   "HiwReviewer.video3":
-    "评审智能体的第一次结论，写在运行的记录里：需要修改。备注里的逗号会把它所在的 CSV 行拆成两行，而且没有测试覆盖这种情况。",
+    "评审智能体的第一次结论写在这次运行的笔记里：需要修改。交易笔记里一旦有逗号，它那一行 CSV 就会断成两行，而且没有测试覆盖这种情况。",
   "HiwReviewer.video4":
-    "主智能体修好了它，并为这种情况加了测试。评审智能体的第二次结论是通过，没有需要再改的地方。",
-  "HiwReviewer.video5": "自动检查在拉取请求上运行。三项全部通过，改动这时才合并。",
+    "主管智能体修好了这个问题，并为这种情况补了一个测试。评审智能体第二次给出通过，没有需要再改的地方了。",
+  "HiwReviewer.video5": "自动检查在拉取请求上运行。三项全部通过后，改动才会合并。",
   "HiwReviewer.video6":
-    "回到页面顶部，运行的状态显示已完成，拉取请求已合并。评审不通过、检查不全绿，就什么都不会合并。",
+    "回到页面顶部，运行状态显示已完成，它的拉取请求也已合并。没有通过评审、检查没有全绿，任何改动都不会合并。",
   "HiwReviewer.video7": "结束卡：“antonshubin.com”。",
   "HiwLimits.title": "{site} 中的每日花费预算与每周用量节奏",
   "HiwLimits.description":
