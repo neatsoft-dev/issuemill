@@ -71,6 +71,9 @@ const BRIEFS = [
   `../engine-review/direction-brief.md`,
 ].map((path) => fromFileUrl(new URL(path, import.meta.url)))
 
+/** The page of rules by kind of change that the lead brief sends a lead to. */
+const LEAD_BRIEF_PAGE = new URL(`../../../docs/engine-lead-brief.md`, import.meta.url)
+
 Deno.test(`an unset or empty ENGINE_HARNESS picks the shipped harness`, () => {
   expect(harnessDir(env())).toBe(SHIPPED_HARNESS_DIR)
   expect(harnessDir(env(` `))).toBe(SHIPPED_HARNESS_DIR)
@@ -231,6 +234,21 @@ Deno.test(`the lead brief's watch address names the installation's Woodpecker, o
     expect(fillInstall(brief)).toContain(`"https://<your Woodpecker>/repos/<id>/pipeline/<n>"`)
   } finally {
     setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`the lead brief stays within 18,000 characters, because every turn of every run re-reads it`, async () => {
+  const brief = await Deno.readTextFile(LEAD_BRIEF_FILE)
+  expect(brief.length).toBeLessThanOrEqual(18_000)
+})
+
+Deno.test(`the lead brief sends a lead to the installation's page of rules by kind of change`, async () => {
+  const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE), `/opt/ringmaster`)
+  expect(brief).toContain(`/opt/ringmaster/docs/engine-lead-brief.md\`,\n"By kind of change"`)
+  const page = await runtimeFileSystem.readText(fromFileUrl(LEAD_BRIEF_PAGE))
+  expect(page).toContain(`\n## By kind of change\n`)
+  for (const kind of [`A flaky test`, `A screen`, `A change a person sees`, `A library child`]) {
+    expect(page).toContain(`- **${kind}`)
   }
 })
 

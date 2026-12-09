@@ -1,0 +1,131 @@
+# The lead brief
+
+A one-issue lead run starts from `libs/server/engine-queue/lead-brief.md`
+([engine-queue.md](engine-queue.md), "Its brief"). The brief holds only what the lead's global rules
+and skills do not say, because every turn of every run re-reads it. This page holds the rules a lead
+reads only for some kinds of change, and the reasons behind the brief's rules.
+
+## By kind of change
+
+A lead whose issue is one of these kinds puts its rules in the implementer's brief.
+
+- **A flaky test:** when the code and the log show the cause, reproduce it at most once, on the
+  failing spec only. Verify with `--repeat-each` on the failing specs only, with the runner's
+  `--cpu-throttle` alone where it has one (never `stress-ng` beside it), each run under a deadline
+  of about 10 minutes, and stop after one deadline hit. A check `--grep` cannot target is named and
+  run once.
+- **A screen:** the rules of the repository's `docs/design/ui-layout.md` it must meet, quoted by
+  number, always 7 (the title comes from `PageHeader`, never a hard-coded `h1`), 8 (a touch target
+  of at least 44 px, so a link alone on its line gets `min-h-11 sm:min-h-9`) and 12 (the rail holds
+  only the destinations that rule lists).
+- **A change a person sees:** walk each changed screen in Chromium at 390 and 360 px, in English
+  and in Arabic (or the app's other right-to-left language), with `deno task screens <route>`
+  (`--admin` for the admin app) where the repository has it, never a temporary walk spec. Check that
+  every interpolated name, number, sum or duration reads whole and in order in Arabic, a zero or
+  plural form chosen from the number, never its formatted digits; every label, hint, empty and
+  offline state, and each earlier state kept unless the spec removes it; every dialog closes with
+  focus back on the control that opened it. The report lists each spec line with the `file:line`
+  that meets it, or the departure and why; a line that changes with the width is checked at both.
+- **Focus, keyboard, form validation, overflow or layout:** before review, one `e2e:local` run of
+  its spec for focus, keyboard or validation, and a 390 px screenshot for overflow or layout
+  (happy-dom has no native validation and no layout).
+- **A parity rule:** run the parity report once before the first review, end to end, on a day that
+  holds a real parked item ("Write the report" in `docs/engine-parity.md` of `ringmaster-next`), and
+  put that item's lines, or that it lists none, in the PR body.
+- **Code moved into another process:** run it once before review under that process's exact
+  permissions (its task's Deno flags, user and environment), with the command and output in the PR
+  body.
+- **A demo video:** run its recipe's browser steps once against the dev stack before the full
+  recording.
+- **A `preact-components` bump:** run the e2e specs of every screen that uses a component the
+  release changed, found by grepping the app.
+- **A library child:** before review, try it the way the app will use it and record in the PR body
+  what ran and what it saw. Code: the app's real input, awkward values included (a negative amount
+  through a CSV writer). A component: on the app's real page, in its shell and under its security
+  policy, at 390 px and desktop width, with the longest and shortest labels. A `ts-libs` or
+  `preact-components` child reaches the app through a temporary `links` entry naming the library
+  checkout in the `deno.json(c)` at the app's workspace root (a member's entry is ignored), with
+  every pin of a linked package, in the root and each member, set to the checkout's version.
+  Confirm the app loads the checkout; commit none of the entry, the pins or the lockfile change.
+- **A new member of an exported `ts-libs` or `preact-components` type** that apps or the other
+  library fill in (props, labels, formatters): it ships optional, with an English default for a
+  label; a required one needs a major release. For a `ts-libs` type that `preact-components` passes
+  through, check the `ts-libs` version `preact-components` pins and plan its bump and release in the
+  same lane.
+
+## Why the brief says it
+
+- **One-PR steps.** One run on a multi-PR issue costs several times as much and still leaves work
+  undone.
+- **Linking an issue to an open one on the same module.** Two PRs built on one module at once
+  conflict after review; the excluded labels are left out because a link would pull that later
+  work ahead of the issue.
+- **Recording a blocker with `agent-run link`.** No later run pays to find it again.
+- **A merged PR that references the issue.** A fix PR without a `Closes #n` line leaves its issue
+  open.
+- **Neighbours and the second neighbour check.** The PR that collides is often opened after the
+  brief, and two fixes of one thing cost two gates and a conflict. A PR that fixes the same thing
+  often has no `Closes` line, and a second implementer on a fixed bug buys nothing.
+- **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
+  fact, a guessed scope, a test the brief did not name or a state it left out returns from review
+  or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
+  touches. `engine-facts` writes the literal output at the head, because the reviewer checks what
+  ran there, never a transcription.
+- **Commit and push after each step.** A session that dies on a network error loses whatever is
+  not pushed.
+- **One full check, and the loaded host.** Each full run costs minutes and slows every session on
+  the machine, and browser tests time out on a loaded machine.
+- **The decision list in the PR body.** A review rejected for an untested case costs a fix round
+  and a second review as long as the first.
+- **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
+  unblocks or lacks its decision file.
+- **Checking each claim and stale wording.** A false sentence or stale wording blocks a review as
+  surely as a bug; a race may not reproduce on the first mutation run.
+- **`rm`, `cd ~/...`, heredocs and `.age`.** Claude Code refuses, even in bypass mode, a Bash
+  command whose `rm` it cannot check, a heredoc, every read after a `cd ~/...` it cannot resolve,
+  and any `.age` key material; each refusal costs a turn or a skipped test run.
+- **Foreground subagents.** The run ends when the lead's last reply does; `SendMessage` to a
+  finished subagent resumes it in the background, and the run parks before its result lands.
+- **Merging `origin/main` before each review round.** Main moves while the implementer works, and a
+  conflict found after the gate costs a fix round and a second review. A file never opened before
+  `git add -A` is committed with its conflict markers, and a textual union of a translation
+  catalog leaves orphan lines and keys main renamed.
+- **Reviewers judge the diff only.** The lead waits on them in the foreground, so their CI wait
+  becomes run time; the whole suite can outlast a review's deadline.
+- **The gate-passed comment.** Its marker lets the tick merge the PR on green even when the run's
+  queue item is gone. The tick merges in code once the checks pass, restarts a failed Woodpecker
+  pipeline once (or merges the base in code when the base's newer pipeline passed), and does the
+  close-out: the `in-progress` label, a comment on the issue, the run's worktree and branch, not the
+  main checkout. With `after` or `release` left, a short run does those steps; with nothing left
+  and the issue closed, the item is done. A PR closed unmerged, an issue still open, a moved head,
+  a conflict in more than the root `deno.lock` or a second red pipeline comes back to a lead run
+  with the reason. The tick merges only the head the gate passed, so a resolution after the gate
+  needs its own marker; its re-review sees only the resolution, because the rest passed the gate
+  and main's side passed its own.
+- **Never waiting on CI.** A run that polls CI holds a lead slot and pays tokens on every poll,
+  while the tick reads the result in code.
+- **`Refs` for live data.** A `Closes` line would close the issue before anyone reads the result.
+- **Production data fixes.** The owner's answer to `decision` brings the issue back to a run.
+- **Per-kind rules.** The design gate rejects what the 390 and 360 px walk shows and a rule the
+  implementer was never told; a temporary walk spec costs a run about 40 minutes; real data shows
+  the unexplained start a parity fixture misses; narrower permissions can make moved code fail
+  silently while tests with wider ones pass; a recording that dies on a stale step loses its whole
+  length; the smoke set misses screens outside it; a library defect found after the release costs
+  another library PR, release and bump; Deno keeps loading the published version while any pin
+  differs; a required type member breaks every app's type check on its next bump; a pinned
+  `ts-libs` version blocks the app until both libraries are released; a flaky test's repeat runs of
+  whole suites under load hold a lead slot for over an hour.
+- **90 minutes.** A run that long rarely finishes and burns its budget at the deadline.
+- **The decision file in a worktree of the memory repository.** The main checkout can hold the
+  owner's uncommitted changes, and a file left there is in no commit and blocks its fast-forward.
+- **A waiting issue** leaves the queue until it changes on GitHub, an issue in its `waits_on`
+  closes or a JSR version in it is published, and does not count as a failure. When that version
+  lands, the tick bumps the pin on the issue's open PR branch before the next run starts.
+- **`release` in a merge entry.** The tick records that release with its `after` and cuts it from
+  the recipe without a run; when the recipe is missing or invalid, or another entry has an `after`
+  of its own, the short run after the merge cuts it, then does `after`. Each run after a merge costs
+  a lead start, so `after` stays out when nothing is left.
+- **`decision`.** The owner gets one push, and the answer comes back in the next run's handoff.
+- **`needs_owner` and `injection`** land on the dashboard's "Waiting on you" card, where the owner
+  marks a `needs_owner` action done.
+- **`watch`.** The tick reads each entry every tick.

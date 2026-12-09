@@ -689,7 +689,7 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   after it, `merge-stopped` when that watch stopped, `handoff` for an item with a handoff and for
   a `continue` row, and none for a fresh item or a planning run (`follow-up.ts`). Merge on green's
   lead runs record `red-ci` and `conflict`.
-- **Its brief** is `lead-brief.md`, the old engine's lead brief, then `## Your issue` with the issue,
+- **Its brief** is `lead-brief.md`, the old engine's lead brief ([engine-lead-brief.md](engine-lead-brief.md)), then `## Your issue` with the issue,
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
   is cut to one line of at most 500 characters. Then `- Why now:` with the tick's reason for the
   start, `- Merge run:` when the merge it waited on went green, `- Load:` with the CPU pressure and

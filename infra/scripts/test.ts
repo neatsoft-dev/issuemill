@@ -99,10 +99,10 @@ export const GROUPS: TestGroup[] = [
     ],
     paths: [`libs/server/engine-runs/chat-starter.test.ts`],
   },
-  // The harness's test reads the shipped harness and every brief a run gets.
+  // The harness's test reads the shipped harness, every brief a run gets and the lead brief's page.
   {
     flags: [
-      `--allow-read=harness,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md,libs/server/engine-review/direction-brief.md`,
+      `--allow-read=harness,docs/engine-lead-brief.md,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md,libs/server/engine-review/direction-brief.md`,
     ],
     paths: [`libs/server/engine-runs/harness.test.ts`],
   },

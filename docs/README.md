@@ -40,6 +40,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   Antigravity), their sign-ins, command lines, streams and limits, and what is still unconfirmed.
 - [Engine queue](engine-queue.md): how the engine picks the next issue for each live project
   and starts its lead run, and what a project in shadow mode records instead.
+- [The lead brief](engine-lead-brief.md): the rules a one-issue lead reads only for some kinds of
+  change, and the reasons behind its brief's rules.
 - [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day of the
   tick's choices against the old engine's lead starts, with a reason for each.
 - [Engine parity report](engine-parity.md): one UTC day, old engine against new: the dashboard
