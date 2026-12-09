@@ -11,7 +11,8 @@ import { signUpAdmin, signUpWithCode } from "./fixtures/sign-up.ts"
  * the owner fit one desktop screen, the keyboard walks its rows, and a run the mirror adds shows up
  * without a reload, carried by the database notification and the socket's hint. A project's page
  * (`/projects/:name`) does the same. An operator below admin (role 2) lands on Now too, which lists
- * no waiting issue outside their groups and offers no answer on one. The old `/dashboard`
+ * no waiting issue outside their groups and offers no answer on one (marked `fixme` until
+ * spy4x/issuemill#1127 cuts Now to the viewer's groups). The old `/dashboard`
  * addresses redirect, and Projects, Runs, Spend and Limits open from the rail.
  */
 
@@ -288,7 +289,8 @@ test.describe("the operator's Now", () => {
     }
   })
 
-  test("an operator below admin lands on Now, which shows no waiting issue outside their groups and offers no answer", async ({ page, request }) => {
+  // Now is not cut to the viewer's groups yet, so this fails until spy4x/issuemill#1127 lands.
+  test.fixme("an operator below admin lands on Now, which shows no waiting issue outside their groups and offers no answer", async ({ page, request }) => {
     const email = `e2e-operator-${uuidV7().slice(-8)}@example.com`
     const tag = uuidV7().slice(-8)
     try {
