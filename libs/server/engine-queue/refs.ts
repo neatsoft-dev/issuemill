@@ -88,11 +88,13 @@ export const notBeforeEntry = (date: string): string => `not before ${date}`
 
 /**
  * A line that sets a start date: `Not before: 2026-11-23`, in any case, after an optional quote,
- * list marker and bold mark; any text may follow the date. Group 1 is the date. Every quantifier
- * sits on its own character class at a line's start, so a long body is read in linear time.
+ * list marker (an unchecked task box `- [ ]` too; a checked one is done and sets nothing) and bold
+ * mark; any text may follow the date. Group 1 is the date. Every quantifier sits on its own
+ * character class at a line's start, so a long body is read in linear time.
  */
 const NOT_BEFORE_LINE = new RegExp(
-  String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?not before(?:\*\*|__)?[ \t]*:` +
+  String.raw`^[ \t>]*(?:[-*+][ \t]+\[ \][ \t]+|(?:[-*+]|\d+[.)])[ \t]+)?` +
+    String.raw`(?:\*\*|__)?not before(?:\*\*|__)?[ \t]*:` +
     String.raw`(?:\*\*|__)?[ \t]*(\d{4}-\d{2}-\d{2})(?!\d)`,
   `gim`,
 )
@@ -106,11 +108,12 @@ function realDate(date: string): boolean {
 /**
  * The {@link NOT_BEFORE_REF} entry that holds an issue at `now`, or `null`: the latest real date
  * on a {@link NOT_BEFORE_LINE} of its body's first {@link TEXT_MAX} characters, while that date
- * has not arrived ({@link startDateArrived}). Fenced code is skipped, and a sentence or inline
- * code that quotes the line sets nothing.
+ * has not arrived ({@link startDateArrived}). Only what GitHub shows counts ({@link visible}):
+ * fenced code, HTML comments and indented code are skipped, and a sentence or inline code that
+ * quotes the line sets nothing.
  */
 export function startDateHold(body: string, now: Date): string | null {
-  const date = [...unfenced(body.slice(0, TEXT_MAX)).matchAll(NOT_BEFORE_LINE)]
+  const date = [...visible(body.slice(0, TEXT_MAX)).matchAll(NOT_BEFORE_LINE)]
     .map(([, date]) => date).filter(realDate).sort().at(-1)
   const entry = date && notBeforeEntry(date)
   return entry && !startDateArrived(entry, now) ? entry : null
@@ -294,6 +297,42 @@ function unfenced(text: string): string {
     }
     return fence ? `` : line
   }).join(`\n`)
+}
+
+/**
+ * An HTML comment, closed by the first `-->` or, unclosed, by the end of the text, as GitHub hides
+ * the rest of a body after an unclosed `<!--`. Every match succeeds once it starts and the next
+ * search resumes after it, so a text full of `<!--` is read in linear time.
+ */
+const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g
+
+/** A line of indented code: four spaces or a tab, after up to three spaces. */
+const INDENTED = /^(?: {4}| {0,3}\t)/
+
+/** A line with nothing but spaces and tabs. */
+const BLANK = /^[ \t]*$/
+
+/**
+ * `text` with what GitHub does not show blanked, its lines kept: fenced code ({@link unfenced}),
+ * then HTML comments ({@link HTML_COMMENT}), then indented code. Indented code is a run of
+ * {@link INDENTED} lines that starts after a blank line or at the text's start, as CommonMark reads
+ * it outside a list; blank lines inside the run do not end it. Inside a list the same indent
+ * continues an item and shows, but is skipped here all the same.
+ */
+function visible(text: string): string {
+  let code = false
+  let blank = true
+  return unfenced(text)
+    .replace(HTML_COMMENT, (comment) => comment.replace(/[^\n]+/g, ``))
+    .split(`\n`).map((line) => {
+      if (BLANK.test(line)) {
+        blank = true
+        return line
+      }
+      code = INDENTED.test(line) && (code || blank)
+      blank = false
+      return code ? `` : line
+    }).join(`\n`)
 }
 
 /** A split step's `Step of <ref>` or `Step 2 of <ref>` line; group 1 is the reference. */

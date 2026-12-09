@@ -404,9 +404,12 @@ Any other database error still fails the whole pass, which starts nothing.
      `gh` could not read it or what blocks it, or it names more than 50 issues it needs first;
    - `dropped`: it is closed, or it is no longer a candidate;
    - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
-     quote, list marker or bold mark, outside fenced code; the latest real date of several) names
-     a day that has not arrived in UTC. Its reason and `waits_on` are `not before 2026-11-23`,
-     and the date wakes it at 00:00 UTC ([Condition wakes](#condition-wakes));
+     quote, list marker, unchecked task box `- [ ]` or bold mark; the latest real date of several)
+     names a day that has not arrived in UTC. Only a line GitHub shows counts: one in a checked
+     task box, fenced code, an HTML comment (an unclosed `<!--` hides the rest of the body) or
+     indented code (4 spaces or a tab, after a blank line or at the body's start) sets nothing.
+     Its reason and `waits_on` are `not before 2026-11-23`, and the date wakes it at 00:00 UTC
+     ([Condition wakes](#condition-wakes));
    - `waiting`, checked before the blockers: a `Needs pipelines:` line in its body is unmet
      (`Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`, after an
      optional quote, list marker or bold mark, outside fenced code; a lowercase event, a count of
@@ -476,8 +479,8 @@ neither it counts as met, as the old tick does.
 | Condition                                                       | What the pass does                                                                    |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | A JSR ref in `waits_on` is published and not yanked             | Queues the waiting item at its old rank                                               |
-| A `not before <date>` in `waits_on` is today or earlier in UTC  | Queues the waiting item at its old rank                                               |
 | The same, while the ref's release in `engine_releases` or `queue_releases` is open | Nothing: the item waits until the release finishes, and wakes on the pass after `done` |
+| A `not before <date>` in `waits_on` is today or earlier in UTC, and every JSR ref in `waits_on` is published with its release finished | Queues the waiting item at its old rank; while one is not, the date wakes nothing, so no run starts that cannot finish |
 | A pipelines hold in `waits_on` is met                           | Queues the waiting item at its old rank                                               |
 | A pipelines hold is unmet, or Woodpecker cannot read it         | Nothing: the item keeps waiting                                                       |
 | Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |

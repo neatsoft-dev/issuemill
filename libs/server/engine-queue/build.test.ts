@@ -178,6 +178,38 @@ Deno.test(`a waiting item is queued on its start date, and GitHub is not asked a
   expect(fake.calls).toEqual([])
 })
 
+/** {@link requeueReason} for a waiting row of `waitsOn`, with only `published` published. */
+const reasonOf = (waitsOn: string[], published: string[] = []) =>
+  requeueReason(
+    anyIssueClosed(ghCli(fakeGh().exec)),
+    item(`acme/seed#1`, { status: QueueStatus.Waiting, waitsOn }),
+    new Map(),
+    new Set(published),
+    NOW,
+  )
+const ARRIVED = `not before 2026-11-12`
+const VERSION = `jsr:@spy4x/platform@1.2.3`
+
+Deno.test(`an arrived start date with no JSR wait queues the item again`, async () => {
+  expect(await reasonOf([ARRIVED])).toBe(`its start date 2026-11-12 arrived`)
+})
+
+Deno.test(`an arrived start date whose JSR version is published queues it again, first entry named`, async () => {
+  expect(await reasonOf([ARRIVED, VERSION], [VERSION])).toBe(`its start date 2026-11-12 arrived`)
+})
+
+Deno.test(`an arrived start date keeps waiting on a JSR version not counted as published`, async () => {
+  // A version that is unpublished, whose read failed or whose release is unfinished never reaches
+  // `published`: the caller leaves all three out.
+  expect(await reasonOf([ARRIVED, VERSION])).toBeNull()
+  expect(await reasonOf([VERSION, ARRIVED])).toBeNull()
+})
+
+Deno.test(`with one of two versions published, the published one names the requeue, not the date`, async () => {
+  const other = `jsr:@spy4x/other@2.0.0`
+  expect(await reasonOf([ARRIVED, VERSION, other], [VERSION])).toBe(`${VERSION} is published`)
+})
+
 Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, async () => {
   const hold = `pipelines acme/seed pull_request_metadata 20 after 2231`
   const asked: string[] = []

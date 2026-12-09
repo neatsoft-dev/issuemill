@@ -449,12 +449,13 @@ interface WakeRow {
  * queue's queued rows. A settled watch wakes its row before anything else does, as the old tick
  * settles watches first; then the first entry of `waits_on` that holds names the wake: a
  * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
- * waiting), or a start date arrived at `now`, which needs no read. A published version whose
- * release is unfinished wakes nothing by itself. A `watches` value of another shape wakes nothing
- * and adds a line. The watches a run stored on a queued row of the new queue are read too, in
- * place of the mirrored row's; their wake carries the watches' `after` steps. A row that still
- * holds merges keeps its watch unsettled and unread: the tick merges first. This differs from the
- * old `watchPipelines`, which settles such a watch while its merges are still pending.
+ * waiting), or a start date arrived at `now`, which needs no read, once every JSR version the row
+ * waits on counts as published. A published version whose release is unfinished wakes nothing by
+ * itself, and holds back a start date like an unpublished one. A `watches` value of another shape
+ * wakes nothing and adds a line. The watches a run stored on a queued row of the new queue are read
+ * too, in place of the mirrored row's; their wake carries the watches' `after` steps. A row that
+ * still holds merges keeps its watch unsettled and unread: the tick merges first. This differs from
+ * the old `watchPipelines`, which settles such a watch while its merges are still pending.
  */
 export async function readWakes(
   tx: postgres.TransactionSql,
@@ -541,8 +542,10 @@ export async function readWakes(
       lines.push(`pipeline watch of ${issue} goes to a lead run: ${settled.why}`)
       continue
     }
+    // A start date wakes no run that would wait on a version still out.
+    const versionsIn = refsOf(row).every((ref) => published.has(ref))
     const met = waitsOf(row).find((ref) =>
-      published.has(ref) || startDateArrived(ref, now) || greenMet(ref)
+      published.has(ref) || (versionsIn && startDateArrived(ref, now)) || greenMet(ref)
     )
     if (met) {
       const [kind, why] = published.has(met)

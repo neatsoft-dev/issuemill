@@ -401,6 +401,63 @@ Deno.test(`a quoted, fenced, impossible or malformed "Not before" sets nothing`,
   }
 })
 
+Deno.test(`a "Not before:" line in an unchecked task box holds the issue`, () => {
+  expect(startDateHold(`- [ ] Not before: 2026-11-13`, TODAY)).toBe(`not before 2026-11-13`)
+})
+
+Deno.test(`a bold "Not before:" line in a starred unchecked task box holds the issue`, () => {
+  expect(startDateHold(`* [ ] **Not before:** 2026-11-13`, TODAY)).toBe(`not before 2026-11-13`)
+})
+
+Deno.test(`a "Not before:" line in a checked task box sets nothing`, () => {
+  expect(startDateHold(`- [x] Not before: 2026-11-13`, TODAY)).toBeNull()
+  expect(startDateHold(`- [X] Not before: 2026-11-13`, TODAY)).toBeNull()
+})
+
+Deno.test(`a "Not before:" line inside a one-line HTML comment sets nothing`, () => {
+  expect(startDateHold(`<!-- Not before: 2026-11-13 -->`, TODAY)).toBeNull()
+})
+
+Deno.test(`a "Not before:" line inside a multi-line HTML comment sets nothing`, () => {
+  expect(startDateHold(`<!--\nNot before: 2026-11-13\n-->`, TODAY)).toBeNull()
+})
+
+Deno.test(`a "Not before:" line after the agent marker comment holds the issue`, () => {
+  expect(startDateHold(`<!-- agent -->\nNot before: 2026-11-13`, TODAY))
+    .toBe(`not before 2026-11-13`)
+})
+
+Deno.test(`an unclosed HTML comment hides every "Not before:" line after it`, () => {
+  expect(startDateHold(`<!-- unclosed\nNot before: 2026-11-13`, TODAY)).toBeNull()
+})
+
+Deno.test(`a "Not before:" line in indented code after a blank line sets nothing`, () => {
+  expect(startDateHold(`text\n\n    Not before: 2026-11-13`, TODAY)).toBeNull()
+})
+
+Deno.test(`a tab-indented "Not before:" line at the body's start sets nothing`, () => {
+  expect(startDateHold(`\tNot before: 2026-11-13`, TODAY)).toBeNull()
+})
+
+Deno.test(`a "Not before:" line indented by two spaces holds the issue`, () => {
+  expect(startDateHold(`  Not before: 2026-11-13`, TODAY)).toBe(`not before 2026-11-13`)
+})
+
+Deno.test(`a visible "Not before:" date counts, not a later one inside a closed comment`, () => {
+  const body = `<!--\nNot before: 2026-12-01\n-->\nNot before: 2026-11-13`
+  expect(startDateHold(body, TODAY)).toBe(`not before 2026-11-13`)
+})
+
+Deno.test(`a body full of HTML comment openings is read in under a second`, () => {
+  // It takes a few milliseconds; a stripper that rescans from each `<!--` takes seconds, and the
+  // slack keeps a loaded machine from failing it.
+  for (const body of [`<!--`.repeat(TEXT_MAX / 4), `<!---->\n`.repeat(TEXT_MAX / 8)]) {
+    const started = performance.now()
+    expect(startDateHold(`${body}\nNot before: 2026-11-13`, TODAY)).toBeNull()
+    expect(performance.now() - started).toBeLessThan(1000)
+  }
+})
+
 Deno.test(`a "Not before:" line past the longest text read sets nothing`, () => {
   expect(startDateHold(`${` `.repeat(TEXT_MAX)}\nNot before: 2026-12-01`, TODAY)).toBeNull()
 })

@@ -112,7 +112,8 @@ export const allIssuesClosed = (states: BlockerStates | null): IssuesReason => (
 /**
  * Why a waiting row would be queued again, or `null`: its issue's `updatedAt` in `updated`
  * ({@link updatedTimes}) is later than the row's own last write, or, in the order of its `waitsOn`,
- * its start date has arrived at `now` or a JSR version it waits on is in `published`; else, when it
+ * its start date has arrived at `now` while every JSR version it waits on is in `published`, or a
+ * JSR version it waits on is in `published`; else, when it
  * waits on issues, what `issues` says of them ({@link anyIssueClosed} for the old engine's queue,
  * {@link allIssuesClosed} for this one). GitHub is never asked about a start date, a JSR version or
  * a pipelines hold: a met hold wakes its row through the condition wakes (`wakes.ts`).
@@ -129,9 +130,10 @@ export async function requeueReason(
   if (at !== undefined && row.updatedAt !== null && at > row.updatedAt.getTime()) {
     return `its issue changed`
   }
+  const versionsOut = row.waitsOn.some((ref) => JSR_REF.test(ref) && !published.has(ref))
   for (const ref of row.waitsOn) {
     if (NOT_BEFORE_REF.test(ref)) {
-      if (startDateArrived(ref, now)) return startDateReason(ref)
+      if (!versionsOut && startDateArrived(ref, now)) return startDateReason(ref)
     } else if (JSR_REF.test(ref)) {
       if (published.has(ref)) return `${ref} is published`
     }

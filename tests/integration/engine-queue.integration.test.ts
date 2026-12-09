@@ -3724,6 +3724,38 @@ Deno.test(`the first met entry of waits_on names the wake, a pipelines hold or a
   }
 })
 
+/** An old row whose start date arrived at {@link NOW} and that also waits on {@link JSR}. */
+const dateAndJsr = { status: `waiting`, waitsOn: [`not before 2026-11-12`, JSR] }
+
+Deno.test(`an arrived start date wakes an item whose JSR version is published`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, dateAndJsr, published)
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${SHOP}#1`,
+      `woken: its start date 2026-11-12 arrived`,
+    ])
+  })
+})
+
+Deno.test(`an arrived start date keeps waiting on an unpublished or unread JSR version`, async () => {
+  const unread = conditions({ jsrPublished: () => Promise.reject(new Error(`down`)) })
+  for (const reads of [conditions(), unread]) {
+    await withSchema(async (sql) => {
+      const { rows } = await wakeTick(sql, dateAndJsr, reads)
+      expect(rows).toEqual(stillWaiting)
+    })
+  }
+})
+
+Deno.test(`an arrived start date keeps waiting on a JSR version whose release is unfinished`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql)
+    const { rows } = await wakeTick(sql, dateAndJsr, published)
+    expect(rows).toEqual(stillWaiting)
+  })
+})
+
 Deno.test(`a published version whose release is unfinished wakes nothing and says so`, async () => {
   await withSchema(async (sql) => {
     await release(sql)
