@@ -36,6 +36,11 @@ export interface ReportCliDeps {
    * out, or when it fails, the report says nothing of it.
    */
   deploys?(): Promise<Digest[`deploys`]>
+  /**
+   * The red mains that have held merges for long, as of `now` (`readRedMains`); left out, or when
+   * it fails, the report says nothing of them.
+   */
+  redMains?(now: Date): Promise<NonNullable<Digest[`redMains`]>>
   /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
   worktrees?(): Promise<string[]>
   /**
@@ -127,6 +132,8 @@ export async function main(
     const groups = await Promise.resolve().then(() => deps.groups?.(since, now, read.done))
       .catch(() => undefined)
     const deploys = await Promise.resolve().then(() => deps.deploys?.()).catch(() => undefined)
+    const redMains = await Promise.resolve().then(() => deps.redMains?.(now))
+      .catch(() => undefined)
     facts = {
       ...read,
       obstacles,
@@ -134,6 +141,7 @@ export async function main(
       worktrees,
       ...groups ? { groups } : {},
       ...deploys ? { deploys } : {},
+      ...redMains?.length ? { redMains } : {},
     }
     text = digestText(facts)
   } catch (error) {

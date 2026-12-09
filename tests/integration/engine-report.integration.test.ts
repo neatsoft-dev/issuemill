@@ -35,6 +35,7 @@ import {
 } from "@server/engine-report/testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
 import { readGroupSections } from "@server/engine-report/groups.ts"
+import { readRedMains } from "@server/engine-report/red-mains.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -1261,5 +1262,58 @@ Deno.test(`two groups and the projects of no group each get their section of the
         `Runs`,
       ].join(`\n`),
     )
+  })
+})
+
+/** A red streak of `repo` that began `hours` before {@link NOW}, with its fix issue. */
+async function redStreak(sql: postgres.Sql, repo: string, hours: number, issue: string | null) {
+  const since = new Date(NOW.getTime() - hours * 3_600_000)
+  await sql`INSERT INTO tick_red_mains (repo, pipeline, issue, since)
+    VALUES (${repo}, 7, ${issue}, ${since})`
+  return since
+}
+
+Deno.test(`a red main over 3 hours old is listed with how its fix waits, oldest first`, async () => {
+  await withSchema(async (sql) => {
+    const queued = await redStreak(sql, `acme/queued`, 4, `ACME/queued#1`)
+    const held = await redStreak(sql, `acme/held`, 5, `acme/held#2`)
+    const running = await redStreak(sql, `acme/running`, 6, `acme/running#3`)
+    const gone = await redStreak(sql, `acme/gone`, 7, `acme/gone#4`)
+    const none = await redStreak(sql, `acme/none`, 8, null)
+    await ownItem(sql, `acme/queued#1`, 1)
+    await ownItem(sql, `acme/held#2`, 2, { reason: `waits on acme/held#9` })
+    await ownItem(sql, `acme/running#3`, 1)
+    await sql`UPDATE queue_items SET status = 4, run_id = ${uuidV7()}, lease_until = ${NOW}
+      WHERE issue = 'acme/running#3'`
+    expect(await readRedMains(sql, NOW)).toEqual([
+      { since: none, line: `main of acme/none is red and has no fix issue yet.` },
+      {
+        since: gone,
+        line: `main of acme/gone is red; its fix acme/gone#4 is held: not in the queue.`,
+      },
+      { since: running, line: `main of acme/running is red; its fix acme/running#3 is running.` },
+      {
+        since: held,
+        line: `main of acme/held is red; its fix acme/held#2 is held: waits on acme/held#9.`,
+      },
+      { since: queued, line: `main of acme/queued is red; its fix ACME/queued#1 is queued.` },
+    ])
+  })
+})
+
+Deno.test(`a red main 3 hours old or younger is not listed`, async () => {
+  await withSchema(async (sql) => {
+    await redStreak(sql, `acme/young`, 2, `acme/young#1`)
+    await redStreak(sql, `acme/edge`, 3, `acme/edge#1`)
+    expect(await readRedMains(sql, NOW)).toEqual([])
+  })
+})
+
+Deno.test(`a red streak written without a start begins now`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES ('acme/new', 7)`
+    const [{ fresh }] = await sql`SELECT since > now() - interval '1 minute' AS fresh
+      FROM tick_red_mains`
+    expect(fresh).toBe(true)
   })
 })

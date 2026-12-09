@@ -19,6 +19,7 @@ import { readGroupSections } from "../../libs/server/engine-report/groups.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
+import { readRedMains } from "../../libs/server/engine-report/red-mains.ts"
 import { storeDigest } from "../../libs/server/engine-report/store.ts"
 import { digestSummary } from "../../libs/server/engine-report/summary.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
@@ -68,6 +69,7 @@ export async function main(args: string[]): Promise<number> {
         const stopped = stoppedDeploys(state, Date.now())
         return stopped && { since: new Date(stopped.since), why: stopped.why }
       },
+      redMains: (now) => readRedMains(sql, now),
       env: processEnv,
       push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),

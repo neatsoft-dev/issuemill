@@ -202,7 +202,8 @@ Any other database error still fails the whole pass, which starts nothing.
    the mirror no longer shows opens a new streak: one `would_file_fix` and one `would_alert` row,
    whatever the mirror's `issue` and `alerted` say, because the mirror usually first shows a streak
    after the old tick already filed and alerted. A fix issue appearing on a recorded streak is
-   stored with no row. A recorded repository the mirror no longer shows went green: its row is
+   stored with no row. The row's `since`, when the streak began, moves only with a new pipeline:
+   a new fix issue on the same pipeline keeps it, as main stayed red. A recorded repository the mirror no longer shows went green: its row is
    deleted and one `would_release` row records when the streak ended, which the
    [parity report](engine-parity.md#red-main) reads as the end of the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
    `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
@@ -1751,7 +1752,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
-| `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
+| `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`, and `since`, when the streak began: set on insert and again on a new pipeline, which the [daily report](engine-report.md#what-the-report-says) reads), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after`; the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |

@@ -75,8 +75,13 @@ The row is stored before the push. When it cannot be stored, the push still goes
 
 While the engine update has deployed nothing for an hour or more, it opens with that, as `Deploys
 stopped since 2026-11-30 13:37 UTC: the checkout is on a detached head, not main`, read from the
-update's state file ([homelab-engine-jobs.md](homelab-engine-jobs.md), "The engine update"). Then
-it gives the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how the
+update's state file ([homelab-engine-jobs.md](homelab-engine-jobs.md), "The engine update").
+Each repository whose red main has held merges for more than 3 hours gets a line next, oldest
+first, as `Red main holds merges since 2026-11-30 02:05 UTC: main of spy4x/seed is red; its fix
+spy4x/seed#1636 is queued.`: the streak's start is `since` in `tick_red_mains`, and the fix is
+`running` (a lead run claimed it), `queued`, `held: <the queue's reason>`, `held: not in the
+queue`, or the line says main `has no fix issue yet`. A reader that fails leaves these lines out.
+Then it gives the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how the
 window's runs ended:
 
 - `Outcomes: 3 done, 12 handed to merge, 1 parked with work left, 0 waiting, 0 blocked`, always.

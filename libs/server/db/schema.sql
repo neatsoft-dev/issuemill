@@ -3028,12 +3028,13 @@ CREATE TABLE tick_load_holds (
 );
 
 -- The red streaks the shadow tick has decided (docs/engine-queue.md). `issue` is the streak's fix
--- issue, `owner/repo#n`, NULL until the mirror shows one.
+-- issue, `owner/repo#n`, NULL until the mirror shows one. `since` is when the streak began.
 CREATE TABLE tick_red_mains (
     repo TEXT PRIMARY KEY,
     pipeline INT4 NOT NULL,
     issue TEXT,
-    pushed BOOLEAN NOT NULL DEFAULT true
+    pushed BOOLEAN NOT NULL DEFAULT true,
+    since TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
 -- What the dispatcher's trouble pushes sent (docs/engine-queue.md, "Trouble pushes"): one key per

@@ -31,7 +31,12 @@ import type { BriefItem } from "./starter.ts"
 /** Every queue row, lowest rank first. */
 export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[]> {
   const rows = await tx`SELECT * FROM queue_items ORDER BY rank, issue`
-  return rows.map((row) => ({
+  return rows.map(queueItem)
+}
+
+/** A `queue_items` row, every column selected, as a {@link QueueItem}. */
+export function queueItem(row: postgres.Row): QueueItem {
+  return {
     id: row.id,
     issue: row.issue,
     project: row.project,
@@ -47,7 +52,7 @@ export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[
     attempts: row.attempts,
     merges: row.merges,
     runId: row.run_id,
-  }))
+  }
 }
 
 /** The fields of `issue`'s queue row a lead run's brief names, or `null` when it has no row. */
@@ -320,7 +325,11 @@ export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMa
   return rows.map((row) => ({ ...row }))
 }
 
-/** Writes the rows `step` changed and deletes the streaks that ended. */
+/**
+ * Writes the rows `step` changed and deletes the streaks that ended. A row's `since` is when it was
+ * written, and again when its pipeline changes; a new fix issue on the same pipeline keeps it, as
+ * main has been red all along.
+ */
 export async function saveRedStreaks(
   tx: postgres.TransactionSql,
   { write, remove }: Pick<StreakStep, `write` | `remove`>,
@@ -328,7 +337,9 @@ export async function saveRedStreaks(
   for (const { repo, pipeline, issue } of write) {
     await tx`
       INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
-      ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue`
+      ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue,
+        since = CASE WHEN tick_red_mains.pipeline = excluded.pipeline
+          THEN tick_red_mains.since ELSE excluded.since END`
   }
   if (remove.length > 0) await tx`DELETE FROM tick_red_mains WHERE repo IN ${tx(remove)}`
 }

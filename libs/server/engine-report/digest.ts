@@ -135,6 +135,11 @@ export interface Digest {
   memory?: MemoryState | null
   /** Since when and why the engine update deploys nothing; `null` or missing while it deploys. */
   deploys?: { since: Date; why: string } | null
+  /**
+   * The red mains that have held merges for over 3 hours, oldest first, each with since when and
+   * how its fix stands (`readRedMains`); missing when not read or none.
+   */
+  redMains?: { since: Date; line: string }[]
   /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
   worktrees?: string[]
   /**
@@ -467,7 +472,8 @@ function runs(d: Digest): string[] {
 }
 
 /**
- * The report: how the lead runs ended, then achievements, spend against the group limits' sum and the
+ * The report: since when deploys stopped and each red main that holds merges for long, when read,
+ * then how the lead runs ended, then achievements, spend against the group limits' sum and the
  * goal metric, failures, waiting items with what they wait on, open `p1-tooling` obstacles,
  * bottlenecks, whether the loop is paused, one section per group when they were read, and each run
  * of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
@@ -476,6 +482,9 @@ export function digestText(d: Digest): string {
   const minute = (at: Date) => `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
   return [
     ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
+    ...(d.redMains ?? []).map((red) =>
+      `Red main holds merges since ${minute(red.since)}: ${red.line}`
+    ),
     `Since ${minute(d.since)}`,
     ...outcomes(d),
     ``,

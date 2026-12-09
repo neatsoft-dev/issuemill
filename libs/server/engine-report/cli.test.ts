@@ -275,6 +275,33 @@ Deno.test(`stopped deploys open the report, and a reader that fails leaves them 
   expect((await main([], w.deps)).text).not.toContain(`Deploys stopped`)
 })
 
+Deno.test(`long red mains open the report, and a reader that fails leaves them out`, async () => {
+  const w = world({}, QUIET)
+  const since = new Date(Date.UTC(2026, 10, 30, 2, 5))
+  const seen: Date[] = []
+  w.deps.redMains = (now) => {
+    seen.push(now)
+    return Promise.resolve([{ since, line: `main of acme/a is red.` }])
+  }
+  const outcome = await main([], w.deps)
+  expect(seen).toEqual([NOW])
+  expect(outcome.text.split(`\n`)[0]).toBe(
+    `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+  )
+  w.deps.redMains = () => Promise.resolve([])
+  const none = await main([`--ntfy`], w.deps)
+  expect(none.text).not.toContain(`Red main`)
+  expect(`redMains` in w.stored[0].facts).toBe(false)
+  for (
+    const fail of [() => Promise.reject(new Error(`unreadable`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    w.deps.redMains = fail
+    expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+  }
+})
+
 Deno.test(`the memory checkout's state reaches the report's obstacles`, async () => {
   const w = world({}, QUIET)
   w.deps.memory = () => Promise.resolve({ dirty: 2, behind: 0 })

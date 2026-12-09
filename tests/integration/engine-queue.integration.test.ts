@@ -38,7 +38,12 @@ import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
-import { claimParked, claimPlan, readBriefItem } from "@server/engine-queue/store.ts"
+import {
+  claimParked,
+  claimPlan,
+  readBriefItem,
+  saveRedStreaks,
+} from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -4821,6 +4826,23 @@ Deno.test(`a fix issue replaced on the same pipeline records a second streak`, a
     await redMain(sql, SHOP, 7, `${SHOP}#91`)
     await tick(deps(sql, github(P1(1))))
     expect(await redKinds(sql)).toEqual([FILE, ALERT, FILE, ALERT])
+  })
+})
+
+Deno.test(`a streak's start moves with a new pipeline and stays with a new fix issue`, async () => {
+  await withSchema(async (sql) => {
+    const old = new Date(`2026-11-01T00:00:00.000Z`)
+    await sql`INSERT INTO tick_red_mains (repo, pipeline, issue, since)
+      VALUES (${SHOP}, 7, ${`${SHOP}#90`}, ${old})`
+    const save = (pipeline: number, issue: string) =>
+      sql.begin((tx) =>
+        saveRedStreaks(tx, { write: [{ repo: SHOP, pipeline, issue }], remove: [] })
+      )
+    const since = async () => (await sql`SELECT since FROM tick_red_mains`)[0].since as Date
+    await save(7, `${SHOP}#91`)
+    expect(await since()).toEqual(old)
+    await save(8, `${SHOP}#91`)
+    expect((await since()).getTime()).toBeGreaterThan(old.getTime())
   })
 })
 

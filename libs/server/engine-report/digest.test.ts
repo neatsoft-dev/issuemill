@@ -39,6 +39,23 @@ Deno.test(`while deploys are stopped the report opens with when and why`, () => 
   expect(digestText({ ...QUIET, deploys: null })).toBe(QUIET_TEXT)
 })
 
+Deno.test(`each long red main gets a line after the deploys line and before the window`, () => {
+  const deploys = { since: new Date(Date.UTC(2026, 10, 30, 13, 37)), why: `the checkout is dirty` }
+  const redMains = [
+    { since: new Date(Date.UTC(2026, 10, 30, 2, 5)), line: `main of acme/a is red.` },
+    { since: new Date(Date.UTC(2026, 10, 30, 9, 0)), line: `main of acme/b is red.` },
+  ]
+  expect(digestText({ ...QUIET, deploys, redMains })).toBe(
+    [
+      `Deploys stopped since 2026-11-30 13:37 UTC: the checkout is dirty`,
+      `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+      `Red main holds merges since 2026-11-30 09:00 UTC: main of acme/b is red.`,
+      QUIET_TEXT,
+    ].join(`\n`),
+  )
+  expect(digestText({ ...QUIET, redMains: [] })).toBe(QUIET_TEXT)
+})
+
 Deno.test(`an empty day says none, the loop is running and gh could not be read`, () => {
   expect(digestText(QUIET)).toBe(QUIET_TEXT)
 })
