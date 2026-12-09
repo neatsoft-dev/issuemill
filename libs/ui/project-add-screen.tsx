@@ -9,6 +9,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import { ReadFailure } from "./engine-parts.tsx"
 import { FORM_WIDTH } from "./tag-editor-screen.tsx"
 import {
   ACCOUNT_ERRORS,
@@ -129,20 +130,16 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
             </Field>
             {accounts === null && accountsFailure !== null
               ? (
-                <div class="flex flex-col items-start gap-3" data-e2e="project-add-accounts-error">
-                  <ErrorState message={accountsFailedMessage(accountsFailure, offline)} />
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      retried.current = true
-                      props.onAccountsRetry?.()
-                    }}
-                    class="min-h-11 sm:min-h-9"
-                    data-e2e="project-add-accounts-retry"
-                  >
-                    {TEXT.retry}
-                  </Button>
-                </div>
+                <ReadFailure
+                  message={accountsFailedMessage(accountsFailure, offline)}
+                  dataE2E="project-add-accounts-error"
+                  retryDataE2E="project-add-accounts-retry"
+                  onRetry={() => {
+                    retried.current = true
+                    props.onAccountsRetry?.()
+                  }}
+                  retryLabel={TEXT.retry}
+                />
               )
               : accounts === null
               ? <p class="text-sm text-muted">{TEXT.accountsLoading}</p>

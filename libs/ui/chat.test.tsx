@@ -319,3 +319,33 @@ describe(`one chat`, () => {
     expect(one(`chat-answer-failed`)?.textContent).toBe(`The run couldn't answer: No sign-in token`)
   })
 })
+
+describe(`read failures`, () => {
+  /** The box spans the column with its text at the start edge, and Try again sits right under it. */
+  async function expectLinedUp(box: string) {
+    const alert = one(box)!
+    expect(alert.className).toContain(`self-stretch`)
+    expect(alert.className).toContain(`text-start`)
+    expect(alert.className).not.toContain(`mx-auto`)
+    const retry = alert.nextElementSibling as HTMLElement
+    expect(retry.tagName).toBe(`BUTTON`)
+    expect(retry.textContent).toBe(`Try again`)
+    expect(retry.className).toContain(`min-h-11`)
+  }
+
+  it(`lines up the chats list's failure with its Try again, which retries`, async () => {
+    let retried = 0
+    await mount(newChat({ chats: null, error: `down`, onRetry: () => retried++ }))
+    await expectLinedUp(`chat-list-error`)
+    await act(() => (one(`chat-list-error`)!.nextElementSibling as HTMLElement).click())
+    expect(retried).toBe(1)
+  })
+
+  it(`lines up a chat's failure with its Try again, which retries`, async () => {
+    let retried = 0
+    await mount(oneChat({ chat: null, error: `down`, onRetry: () => retried++ }))
+    await expectLinedUp(`chat-error`)
+    await act(() => (one(`chat-error`)!.nextElementSibling as HTMLElement).click())
+    expect(retried).toBe(1)
+  })
+})

@@ -84,15 +84,17 @@ const TAP = `min-h-11 sm:min-h-9`
 /**
  * A page's read that failed: its words in a box as wide as the column, its text at the start edge,
  * and Try again under the box's start edge, not under a centred narrower box. `dataE2E` hooks the
- * whole area; `boxDataE2E` the box alone, for a page whose hook names only the message.
+ * whole area; `boxDataE2E` the box alone, for a page whose hook names only the message;
+ * `retryDataE2E` the Try again button.
  */
 export function ReadFailure(
-  { message, onRetry, retryLabel, dataE2E, boxDataE2E }: {
+  { message, onRetry, retryLabel, dataE2E, boxDataE2E, retryDataE2E }: {
     message: string
     onRetry: () => void
     retryLabel: string
     dataE2E?: string
     boxDataE2E?: string
+    retryDataE2E?: string
   },
 ): JSX.Element {
   return (
@@ -102,7 +104,9 @@ export function ReadFailure(
         dataE2E={boxDataE2E}
         class="mx-0 max-w-none self-stretch text-start"
       />
-      <Button variant="secondary" onClick={onRetry} class={TAP}>{retryLabel}</Button>
+      <Button variant="secondary" onClick={onRetry} class={TAP} data-e2e={retryDataE2E}>
+        {retryLabel}
+      </Button>
     </div>
   )
 }

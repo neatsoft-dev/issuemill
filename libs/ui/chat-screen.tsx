@@ -9,10 +9,8 @@
 import type { JSX } from "preact"
 import { useEffect, useRef } from "preact/hooks"
 import { IconChevronDown, IconPlus } from "@spy4x/preact-icons"
-import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { Kbd } from "@spy4x/preact-ui/kbd"
@@ -28,7 +26,7 @@ import {
   type ChatTurn,
   type EngineChat,
 } from "@domain/engine"
-import { AgentText, LINK } from "./engine-parts.tsx"
+import { AgentText, LINK, ReadFailure } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import type { Navigate } from "./progressive.tsx"
@@ -108,12 +106,12 @@ export function NewChatScreen(props: NewChatScreenProps): JSX.Element {
       <Section title={about ? t.t(`Chat.recentAbout`) : t.t(`Chat.recent`)}>
         {chats === null && props.error
           ? (
-            <div class="flex flex-col items-start gap-3">
-              <ErrorState message={t.t(`Chat.listError`)} dataE2E="chat-list-error" />
-              <Button variant="secondary" class="min-h-11 sm:min-h-9" onClick={props.onRetry}>
-                {t.t(`Chat.retry`)}
-              </Button>
-            </div>
+            <ReadFailure
+              message={t.t(`Chat.listError`)}
+              boxDataE2E="chat-list-error"
+              onRetry={props.onRetry}
+              retryLabel={t.t(`Chat.retry`)}
+            />
           )
           : chats === null
           ? (
@@ -247,12 +245,12 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
           )
           : props.error
           ? (
-            <div class="flex flex-col items-start gap-3">
-              <ErrorState message={t.t(`Chat.error`)} dataE2E="chat-error" />
-              <Button variant="secondary" class="min-h-11 sm:min-h-9" onClick={props.onRetry}>
-                {t.t(`Chat.retry`)}
-              </Button>
-            </div>
+            <ReadFailure
+              message={t.t(`Chat.error`)}
+              boxDataE2E="chat-error"
+              onRetry={props.onRetry}
+              retryLabel={t.t(`Chat.retry`)}
+            />
           )
           : (
             <div role="status" aria-label={t.t(`Chat.loading`)} data-e2e="chat-loading">

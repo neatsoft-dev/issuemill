@@ -259,6 +259,12 @@ describe("ProjectAddScreen", () => {
       />,
     )
     expect(document.body.textContent).not.toContain("Reading the accounts on this machine")
+    // The box spans the column, its text at the start edge, with Try again right under it.
+    const alert = find("[data-e2e=project-add-accounts-error] [role=alert]")
+    expect(alert.className).toContain("self-stretch")
+    expect(alert.className).toContain("text-start")
+    expect(alert.nextElementSibling?.getAttribute("data-e2e")).toBe("project-add-accounts-retry")
+    expect(alert.nextElementSibling?.className).toContain("min-h-11")
     await click("[data-e2e=project-add-accounts-retry]")
     expect(calls).toEqual([["retry"]])
   })
