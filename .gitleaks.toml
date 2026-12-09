@@ -39,4 +39,7 @@ regexes = [
   '''^linkedinPoster$''',
   # Fake `curl -u admin:s1cret` users in the lesson masking test (#564).
   '''^admin:s1cret5?$''',
+  # A made-up AWS access key id in the engine:issue scan test (#900): its pushed commit is in the
+  # pull request's history, so renaming the value now would not clear it.
+  '''^AKIAABCDEFGHIJKLMNOP$''',
 ]
