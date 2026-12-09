@@ -166,6 +166,8 @@ export interface StartInput {
   finishing?: boolean
   /** The run whose Claude session it continues, forked under its own id (`runs.resume_id`). */
   resume?: string
+  /** A read run that gets no built-in tools at all (`Run.noTools`): `--no-tools` on its unit. */
+  noTools?: boolean
 }
 
 /** Each mode's name, as the CLI prints it. */
@@ -311,7 +313,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
         ...deps.engineEnv,
         ...runIdEnv(run.id),
       },
-      main: [...deps.self, `supervise`, run.id],
+      main: [...deps.self, `supervise`, run.id, ...(input.noTools ? [`--no-tools`] : [])],
       stopPost: [...deps.self, `finish`, run.id],
     })
   })()
@@ -360,9 +362,13 @@ const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "
  * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
  * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
  * the run's own pushes ({@link sendRunPushes}), once more after the agent exits.
- * Exits with the agent's code.
+ * Exits with the agent's code. `noTools` comes from the unit's `--no-tools` flag (`Run.noTools`).
  */
-export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> {
+export async function supervise(
+  deps: EngineDeps,
+  id: string,
+  options: { noTools?: boolean } = {},
+): Promise<Outcome> {
   const run = await getRun(deps.sql, id)
   if (!run) return fail(`no run ${id}`)
   if (run.status !== RunStatus.Running) return fail(`run ${id} is ${STATUS_NAMES[run.status]}`)
@@ -394,7 +400,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     paths.prompt,
     paths.events,
     paths.stderr,
-    ...agent.args(run, paths, harness),
+    ...agent.args({ ...run, noTools: options.noTools }, paths, harness),
   ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.

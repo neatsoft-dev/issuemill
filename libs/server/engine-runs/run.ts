@@ -106,6 +106,12 @@ export interface Run {
    */
   cause?: FollowUpCause | null
   /**
+   * The run gets no built-in tools at all, not even the read tools (`--tools ""`); only read runs
+   * use it. Nothing stores it: `start` adds `--no-tools` to the unit's `supervise` command when
+   * its input asks for it, and `supervise` sets it from that flag, so a run read back leaves it out.
+   */
+  noTools?: boolean
+  /**
    * The Claude account it signs in as (`runs.account`): its project's, `personal` for a run of no
    * project. `start` sets it; a run read back always has it.
    */

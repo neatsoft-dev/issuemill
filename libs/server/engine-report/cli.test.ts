@@ -104,6 +104,17 @@ Deno.test(`a summary call that fails leaves the digest stored and pushed without
   expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
 })
 
+Deno.test(`a summary call that throws at once leaves the digest stored and pushed without one`, async () => {
+  const w = world({ ENGINE_PUSHES_LIVE: `true` })
+  w.deps.summarise = () => {
+    throw new Error(`claude is gone`)
+  }
+  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
+  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
+  expect(w.stored).toEqual([fullStored()])
+  expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
+})
+
 Deno.test(`without --ntfy no summary is asked for`, async () => {
   const w = world()
   let asked = 0

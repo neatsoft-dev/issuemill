@@ -38,6 +38,9 @@ Deno.test(`a bad command or argument exits 2 with the usage and runs nothing`, a
     [`wait`, RUN.id, `--timeout`, `forever`],
     [`status`, `nope`],
     [`finish`, RUN.id, `--name`],
+    [`supervise`, RUN.id, `--now`],
+    [`supervise`, RUN.id, `--no-tools`, `--tools`, `none`],
+    [`stop`, RUN.id, `--no-tools`],
   ]
   for (const args of cases) {
     const outcome = await main(args, untouched())
@@ -51,6 +54,11 @@ Deno.test(`start reads the brief only once its flags are valid`, async () => {
   const reads: string[] = []
   await main([`start`, `--mode`, `read`, `--brief`, `/tmp/b.md`], untouched(reads))
   expect(reads).toEqual([])
+})
+
+Deno.test(`supervise takes a bare --no-tools after its run id and runs`, async () => {
+  const outcome = await main([`supervise`, RUN.id, `--no-tools`], untouched())
+  expect(outcome).toEqual({ code: 1, body: { success: false, error: `touched sql` } })
 })
 
 Deno.test(`a failure while a command runs exits 1 with the reason`, async () => {

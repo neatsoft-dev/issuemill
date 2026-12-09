@@ -140,7 +140,9 @@ export async function main(
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }
   if (!parsed.ntfy) return { code: 0, text }
-  const summary = await (deps.summarise?.(facts) ?? Promise.resolve(null)).catch(() => null)
+  const summary = await Promise.resolve()
+    .then(() => deps.summarise?.(facts) ?? null)
+    .catch(() => null)
   let stored = ``
   try {
     await deps.store({ at: now, since, text, facts, summary })

@@ -21,6 +21,7 @@ import {
   watchOnce,
 } from "@server/engine-runs/lifecycle.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
+import { main as cliMain } from "@server/engine-runs/cli.ts"
 import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
 import {
@@ -332,6 +333,33 @@ Deno.test(`a run started to resume another stores it and forks that session unde
     expect(argv[argv.indexOf(`--resume`) + 1]).toBe(earlier)
     expect(argv).toContain(`--fork-session`)
     expect(argv[argv.indexOf(`--session-id`) + 1]).toBe(id)
+  })
+})
+
+/** Runs the unit's main command through the CLI, as systemd would; answers claude's argv. */
+async function unitClaudeArgs(w: World): Promise<string[]> {
+  const unit = w.runner.started.at(-1)!.main.slice(w.deps.self.length)
+  const readBrief = () => Promise.reject(new Error(`no brief`))
+  expect((await cliMain(unit, { ...w.deps, readBrief })).code).toBe(0)
+  return w.execs.at(-1)!
+}
+
+Deno.test(`a read run started with noTools carries --no-tools to its supervisor and claude gets --tools ""`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w, { ...INPUT, noTools: true })
+    expect(w.runner.started[0].main.slice(-3)).toEqual([`supervise`, id, `--no-tools`])
+    const argv = await unitClaudeArgs(w)
+    expect(argv[argv.indexOf(`--tools`) + 1]).toBe(``)
+  })
+})
+
+Deno.test(`a read run started without noTools has no --no-tools and claude gets no --tools`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    expect(w.runner.started[0].main.slice(-2)).toEqual([`supervise`, id])
+    expect(await unitClaudeArgs(w)).not.toContain(`--tools`)
   })
 })
 

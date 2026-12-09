@@ -169,6 +169,7 @@ export const summaryRunInput = (input: SummaryInput, cwd: string): StartInput =>
   budgetMicros: SUMMARY_BUDGET_MICROS,
   maxTurns: SUMMARY_MAX_TURNS,
   allow: [],
+  noTools: true,
   brief: summaryBrief(input),
 })
 

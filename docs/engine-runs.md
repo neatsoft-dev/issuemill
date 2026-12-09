@@ -57,7 +57,10 @@ own status), `failed` (no valid result), `timeout` (killed at the deadline), `bu
 before the machine's last boot).
 
 **Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
-and `NotebookEdit`; `--allow` adds tools it may use without asking. **Write mode** runs with
+and `NotebookEdit`; `--allow` adds tools it may use without asking. It keeps the read tools (`Read`,
+`Glob`, `Grep`), which `dontAsk` allows by default, unless the code that starts it sets `noTools`:
+then its unit runs `supervise <id> --no-tools`, and `--tools ""` gives it no built-in tool at all.
+Nothing stores `noTools`; only the digest summary run sets it. **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.
 

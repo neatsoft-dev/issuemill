@@ -10,7 +10,7 @@ import type { StartInput } from "./lifecycle.ts"
 import { RunMode } from "@domain/engine"
 
 /** Flags that never take a value. */
-const BARE = new Set([`now`])
+const BARE = new Set([`now`, `no-tools`])
 
 /** Flags that may repeat; every other flag keeps its last value. */
 const REPEATED = new Set([`allow`])

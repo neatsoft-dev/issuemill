@@ -238,6 +238,7 @@ Deno.test(`the summary is a Haiku read run's answer, waited for until it ends`, 
     mode: RunMode.Read,
     model: `haiku`,
     allow: [],
+    noTools: true,
     cwd: `/home/u/apps/issuemill`,
   })
   expect(input.brief).toBe(summaryBrief(summaryInput(QUIET)))

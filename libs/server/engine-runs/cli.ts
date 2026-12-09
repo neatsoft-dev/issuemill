@@ -27,7 +27,7 @@ export interface CliDeps extends EngineDeps {
 export const USAGE = [
   `start --mode read|write --model <m> --cwd <dir> --brief <file>|- [--name <n>] [--effort <e>]`,
   `      [--deadline 2h] [--budget-usd 20] [--max-turns 300] [--allow <tool>]...`,
-  `supervise <id> | finish <id>   (the unit runs these)`,
+  `supervise <id> [--no-tools] | finish <id>   (the unit runs these)`,
   `wait <id> [--timeout 1h] | stop <id> [--now] | status [<id>]`,
 ].join(`\n`)
 
@@ -50,8 +50,8 @@ async function plan(
       return () => start(deps, input)
     }
     case `supervise`: {
-      const id = runId(parsed)
-      return () => supervise(deps, id)
+      const id = runId(parsed, [`no-tools`])
+      return () => supervise(deps, id, { noTools: parsed.flags.has(`no-tools`) })
     }
     case `finish`: {
       const id = runId(parsed)

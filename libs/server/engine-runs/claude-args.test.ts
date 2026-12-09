@@ -47,6 +47,21 @@ Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {
   expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES, null)).not.toContain(`--allowedTools`)
 })
 
+Deno.test(`a read run with no tools gets an empty --tools list and still the refused tools`, () => {
+  const args = claudeArgs({ ...RUN, allow: [], noTools: true }, FLAG, MESSAGES, null)
+  expect(after(args, `--tools`)).toBe(``)
+  expect(args[args.indexOf(`--tools`) + 2]).toMatch(/^--/)
+  expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
+})
+
+Deno.test(`a read run without noTools, and any other run, passes no --tools`, () => {
+  expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES, null)).not.toContain(`--tools`)
+  for (const mode of [RunMode.Write, RunMode.Lead]) {
+    expect(claudeArgs({ ...RUN, mode, noTools: true }, FLAG, MESSAGES, null))
+      .not.toContain(`--tools`)
+  }
+})
+
 Deno.test(`a write run bypasses permissions and refuses no tool`, () => {
   const args = claudeArgs({ ...RUN, mode: RunMode.Write }, FLAG, MESSAGES, null)
   expect(after(args, `--permission-mode`)).toBe(`bypassPermissions`)

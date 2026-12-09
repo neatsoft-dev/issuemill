@@ -81,7 +81,9 @@ export function hookSettings(stopFlag: string, messagesDir: string) {
  * session id, so the transcript is found by the run's id. A run that resumes another
  * (`resumeId`) continues that run's session forked under its own id, so the rule holds for it too.
  * `harness` adds the installation's agents and rules ({@link harnessArgs}); `null` adds nothing.
- * Every run but a read run gets {@link HEADLESS_RULE}, harness or not.
+ * Every run but a read run gets {@link HEADLESS_RULE}, harness or not. A read run keeps the read
+ * tools, which `dontAsk` allows by default, unless it has `noTools`: then `--tools ""` gives it
+ * no built-in tool at all, and {@link READ_RUN_REFUSED} stays refused besides.
  */
 export function claudeArgs(
   run: Run,
@@ -116,6 +118,7 @@ export function claudeArgs(
   if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
+    if (run.noTools) args.push(`--tools`, ``)
     args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
   } else {
     args.push(`--permission-mode`, `bypassPermissions`, `--append-system-prompt`, HEADLESS_RULE)
