@@ -1,5 +1,5 @@
 /**
- * Antigravity CLI (`agy -p --output-format stream-json`) output for the adapter's tests.
+ * Antigravity CLI (`agy --output-format stream-json`) output for the adapter's tests.
  *
  * {@link AGY_TRANSCRIPT} and {@link AGY_TOOL_STEP} are recorded: copied from the headless doc
  * (https://antigravity.google/docs/cli/headless/), ids shortened by the doc itself. Everything else

@@ -359,10 +359,11 @@ const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "
 
 /**
  * The file `supervise` feeds the agent: the brief (`prompt.md`) for Claude Code, which takes the
- * harness's rules as a flag, for a read run and without a harness. Any other agent reads the
- * harness's rules in front of the brief ({@link rulesThenBrief}), from a file of their own written
- * anew each time, so `prompt.md` stays the brief and a second supervisor never adds the rules twice.
- * Throws when the brief is missing or over {@link BRIEF_MAX_BYTES}.
+ * harness's rules as a flag, and for any agent without {@link Agent.stdin} on a read run or without
+ * a harness. Any other agent reads the harness's rules in front of the brief
+ * ({@link rulesThenBrief}), in the form its `stdin` gives, from a file of their own written anew
+ * each time, so `prompt.md` stays the brief and a second supervisor never adds the rules or the
+ * wrapping twice. Throws when the brief is missing or over {@link BRIEF_MAX_BYTES}.
  */
 async function agentPrompt(
   files: RunFilesPort,
@@ -371,14 +372,17 @@ async function agentPrompt(
   harness: Harness | null,
   paths: ReturnType<typeof runFiles>,
 ): Promise<string> {
-  if (harness === null || run.mode === RunMode.Read || agent.provider === Provider.Claude) {
-    return paths.prompt
-  }
+  const rules = harness !== null && run.mode !== RunMode.Read &&
+      agent.provider !== Provider.Claude
+    ? harness.rules
+    : null
+  if (rules === null && !agent.stdin) return paths.prompt
   const brief = await files.readFrom(paths.prompt, 0, BRIEF_MAX_BYTES + 1)
   if (brief === null) throw new Error(`the brief is missing`)
   if (brief.length > BRIEF_MAX_BYTES) throw new Error(`the brief is over ${BRIEF_MAX_BYTES} bytes`)
-  const text = rulesThenBrief(harness.rules, new TextDecoder().decode(brief))
-  await files.writePrivate(paths.rulesPrompt, text)
+  const decoded = new TextDecoder().decode(brief)
+  const text = rules === null ? decoded : rulesThenBrief(rules, decoded)
+  await files.writePrivate(paths.rulesPrompt, agent.stdin ? agent.stdin(text) : text)
   return paths.rulesPrompt
 }
 

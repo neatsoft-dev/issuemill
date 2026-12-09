@@ -5,6 +5,7 @@ import {
   agyArgs,
   agyHookScript,
   agyModel,
+  agyStdin,
   agyUsage,
   readAgyEvents,
   readAgyRefusal,
@@ -34,18 +35,39 @@ Deno.test(`agyArgs starts agy headless with the answer schema and permissions sk
   const args = agyArgs(WRITE_RUN, PATHS)
   expect(args).toEqual([
     `agy`,
-    `-p`,
+    `--input-format`,
+    `stream-json`,
     `--output-format`,
     `stream-json`,
     `--json-schema`,
     JSON.stringify(RESULT_JSON_SCHEMA),
     `--model`,
     PRO,
-    `--effort`,
-    `high`,
     `--dangerously-skip-permissions`,
   ])
-  expect(JSON.parse(args[5]).type).toBe(`object`)
+  expect(JSON.parse(args[6]).type).toBe(`object`)
+})
+
+Deno.test(`agyArgs passes the run's effort only for a model whose slug names none`, () => {
+  const effortOf = (model: string) => {
+    const args = agyArgs({ ...WRITE_RUN, model, effort: `medium` }, PATHS)
+    const at = args.indexOf(`--effort`)
+    return at === -1 ? null : args[at + 1]
+  }
+  expect(effortOf(`opus`)).toBeNull()
+  expect(effortOf(`gemini-4-neon-xhigh`)).toBeNull()
+  expect(effortOf(`gemini-4-hydrogen-low`)).toBeNull()
+  expect(effortOf(`gemini-4-carbon`)).toBe(`medium`)
+  expect(effortOf(`gemini-pro-orchestrator`)).toBe(`medium`)
+})
+
+Deno.test(`agyStdin sends the text as one stream-json user message that round-trips exactly`, () => {
+  const text = `# Brief\n\nRun \`echo "hi"\` and reply 'done'.\n\\n stays literal\n`
+  const line = agyStdin(text)
+  expect(line.endsWith(`\n`)).toBe(true)
+  expect(line.slice(0, -1)).not.toContain(`\n`)
+  expect(JSON.parse(line)).toEqual({ event: `user`, message: { role: `user`, content: text } })
+  expect(agyAgent.stdin?.(text)).toBe(line)
 })
 
 Deno.test(`agyArgs refuses a read run and a resumed run`, () => {

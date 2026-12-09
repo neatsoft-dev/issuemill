@@ -40,7 +40,10 @@ export function agyModel(model: string): string {
 }
 
 /**
- * The `agy` command line of `run`; the brief comes on standard input. `--json-schema` takes the
+ * The `agy` command line of `run`; the brief comes on standard input as one stream-json `user`
+ * message ({@link agyStdin}). Since `agy` 1.5.27 `-p` takes the prompt as its value, so a brief
+ * there would hit the 128 KiB limit on one argument; `--input-format stream-json` reads it from
+ * standard input instead. `--json-schema` takes the
  * schema inline, and its root is an object, as `agy` requires. Budget and turns have no flag: the
  * supervisor stops the run on its estimate. The owner's messages and the stop flag reach the model
  * through the `PreInvocation` hook ({@link AGY_HOOKS}), not through a flag, so `paths` is unused
@@ -52,19 +55,30 @@ export function agyModel(model: string): string {
 export function agyArgs(run: Run, _paths: AgentPaths): string[] {
   if (run.mode === RunMode.Read) throw new Error(`a read run never starts agy`)
   if (run.resumeId) throw new Error(`an agy run cannot resume another run`)
+  const model = agyModel(run.model)
+  // `agy` refuses `--effort` beside a slug that names an effort of its own (`gemini-4-carbon-high`).
+  const effort = /-(low|medium|high|xhigh|max)$/.test(model) ? [] : [`--effort`, run.effort]
   return [
     `agy`,
-    `-p`,
+    `--input-format`,
+    `stream-json`,
     `--output-format`,
     `stream-json`,
     `--json-schema`,
     JSON.stringify(RESULT_JSON_SCHEMA),
     `--model`,
-    agyModel(run.model),
-    `--effort`,
-    run.effort,
+    model,
+    ...effort,
     `--dangerously-skip-permissions`,
   ]
+}
+
+/**
+ * What `agy --input-format stream-json` reads on standard input for the prompt `text`: one NDJSON
+ * line holding one `user` message, on which it runs one turn.
+ */
+export function agyStdin(text: string): string {
+  return `${JSON.stringify({ event: `user`, message: { role: `user`, content: text } })}\n`
 }
 
 const tokens = `0 <= number.integer <= 1000000000000`

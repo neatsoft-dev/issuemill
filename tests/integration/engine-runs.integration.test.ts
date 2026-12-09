@@ -66,6 +66,7 @@ import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-ru
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
 import { codexRunFiles } from "@server/engine-runs/codex.ts"
+import { agyStdin } from "@server/engine-runs/agy.ts"
 import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
@@ -2693,13 +2694,16 @@ async function agyWorld(sql: postgres.Sql): Promise<World> {
   return w
 }
 
-/** The agents that take no rules flag, each with its world and its write input. */
+/**
+ * The agents that take no rules flag, each with its world, its write input and how its CLI reads
+ * a prompt on standard input.
+ */
 const RULES_IN_PROMPT = [
-  [`a Codex`, codexWorld, CODEX_INPUT],
-  [`an Antigravity`, agyWorld, AGY_INPUT],
+  [`a Codex`, codexWorld, CODEX_INPUT, (text: string) => text],
+  [`an Antigravity`, agyWorld, AGY_INPUT, agyStdin],
 ] as const
 
-for (const [name, makeWorld, input] of RULES_IN_PROMPT) {
+for (const [name, makeWorld, input, onStdin] of RULES_IN_PROMPT) {
   Deno.test(`${name} lead reads the harness rules, then its brief, and gets no harness flags`, async () => {
     await withSchema(async (sql) => {
       const w = await makeWorld(sql)
@@ -2707,7 +2711,7 @@ for (const [name, makeWorld, input] of RULES_IN_PROMPT) {
       const id = await started(w, { ...input, mode: RunMode.Lead })
       await supervise(w.deps, id)
       const argv = w.execs.at(-1)!
-      expect(stdinOf(w, argv)).toBe(rulesThenBrief(HARNESS.rules, input.brief))
+      expect(stdinOf(w, argv)).toBe(onStdin(rulesThenBrief(HARNESS.rules, input.brief)))
       expect(argv).not.toContain(`--agents`)
       expect(argv).not.toContain(`--append-system-prompt-file`)
       expect(argv).not.toContain(HARNESS.rulesFile)
@@ -2735,6 +2739,29 @@ Deno.test(`a Codex run supervised twice reads the harness rules once and keeps i
     expect(w.execs).toHaveLength(2)
     expect(stdinOf(w, w.execs[1])).toBe(rulesThenBrief(HARNESS.rules, CODEX_INPUT.brief))
     expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(CODEX_INPUT.brief)
+  })
+})
+
+Deno.test(`an Antigravity write run on the machine's own harness reads its brief alone as one stream-json message`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    const id = await started(w, AGY_INPUT)
+    await supervise(w.deps, id)
+    expect(stdinOf(w, w.execs.at(-1)!)).toBe(agyStdin(AGY_INPUT.brief))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(AGY_INPUT.brief)
+  })
+})
+
+Deno.test(`an Antigravity run supervised twice reads its wrapped brief once and keeps its brief file as it was`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, AGY_INPUT)
+    await supervise(w.deps, id)
+    await supervise(w.deps, id)
+    expect(w.execs).toHaveLength(2)
+    expect(stdinOf(w, w.execs[1])).toBe(agyStdin(rulesThenBrief(HARNESS.rules, AGY_INPUT.brief)))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(AGY_INPUT.brief)
   })
 })
 
@@ -2788,7 +2815,14 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
     expect((await getRun(sql, id))!.provider).toBe(Provider.Antigravity)
     expect((await supervise(w.deps, id)).code).toBe(0)
     const argv = w.execs[0]
-    expect(argv.slice(7, 9)).toEqual([`agy`, `-p`])
+    expect(argv.slice(7, 12)).toEqual([
+      `agy`,
+      `--input-format`,
+      `stream-json`,
+      `--output-format`,
+      `stream-json`,
+    ])
+    expect(argv).not.toContain(`-p`)
     expect(argv).toContain(`--dangerously-skip-permissions`)
     expect(argv).toContain(`gemini-4-carbon-high`)
     const hook = `${runFiles(RUNS_DIR, id).dir}/agy-hook.sh`

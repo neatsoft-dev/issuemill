@@ -20,6 +20,7 @@ import {
   agyModel,
   agyRunEnv,
   agyRunFiles,
+  agyStdin,
   readAgyEvents,
   readAgyRefusal,
   readAgySignIn,
@@ -57,11 +58,14 @@ export interface LimitFiles {
 export interface Agent {
   provider: Provider
   /**
-   * The command line of `run`; the brief comes on standard input. Claude Code's adds the
+   * The command line of `run`; the brief comes on standard input, in the form {@link stdin}
+   * gives. Claude Code's adds the
    * installation's agents and rules from `harness` (`null` adds nothing); the other agents' take
    * neither, and read the rules in front of the brief instead (`supervise`).
    */
   args(run: Run, paths: AgentPaths, harness: Harness | null): string[]
+  /** What the CLI reads on standard input for the prompt `text`; absent → the text as it is. */
+  stdin?(text: string): string
   /** Files the command line names, which the supervisor writes into the run's folder first. */
   runFiles(paths: AgentPaths): { path: string; text: string }[]
   /**
@@ -141,12 +145,13 @@ export const codexAgent: Agent = {
 }
 
 /**
- * Antigravity: `agy -p` on a Google AI Pro or Ultra plan, signed in through the OS keyring, which
+ * Antigravity: `agy` in print mode on a Google AI Pro or Ultra plan, signed in through the OS keyring, which
  * the engine never reads. At most one account per host ({@link readAgySignIn}).
  */
 export const agyAgent: Agent = {
   provider: Provider.Antigravity,
   args: agyArgs,
+  stdin: agyStdin,
   runFiles: agyRunFiles,
   readSignIn: async (files, home, account) => ({
     signIn: await readAgySignIn(files, home, account),

@@ -167,7 +167,7 @@ cost. It has no subscription windows, so the Limits page shows no reading for it
 pace reads 0 ([engine-queue.md](engine-queue.md#the-ranking)).
 
 An account signed in to Codex runs `codex exec` instead, and one signed in to Antigravity runs
-`agy -p`. A read or planning run always runs
+`agy --input-format stream-json`. A read or planning run always runs
 Claude Code: [engine-providers.md](engine-providers.md) says how, and what differs. The rest of
 this page describes Claude Code's runs.
 
@@ -200,7 +200,8 @@ event before its agent starts. A read run (a chat question, the retro) gets no h
 no agent and follows its brief alone. A Codex or Antigravity run gets no agents, since neither
 takes them on its command line. It reads `rules.md`'s text, a line that ends it, then its brief,
 from `rules-prompt.md` in the run's folder, rewritten each time the run starts; `prompt.md` stays
-the brief alone.
+the brief alone. An Antigravity run always reads `rules-prompt.md`: it holds the rules and the
+brief, or the brief alone without a harness, as one stream-json `user` message.
 
 Every lead, planning or write run also gets a short headless rule as `--append-system-prompt`
 (`HEADLESS_RULE` in `claude-args.ts`), whatever `ENGINE_HARNESS` says, `machine` included: run
