@@ -22,7 +22,7 @@ export enum RunStatus {
   Turns = 9,
   /** Stopped by `stop --now`, or after a graceful stop's grace period. */
   Stopped = 10,
-  /** Anthropic refused it at its account's usage limit; its account waits for the reset. */
+  /** Its provider refused it at its account's usage limit; its account waits for the reset. */
   Limited = 11,
 }
 

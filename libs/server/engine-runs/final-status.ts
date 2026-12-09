@@ -22,7 +22,7 @@ const ANSWER_STATUS: Record<string, RunStatus> = {
  * @param result the stored result: the answer's fields plus `subtype`, or null when none came
  * @param stopped whether the run was stopped at once
  * @param shuttingDown whether systemd is stopping: a reboot, shutdown or logout
- * @param limited whether Anthropic refused it at the usage limit (`limit-refusal.ts`): a run that
+ * @param limited whether its provider refused it at the usage limit (`limit-refusal.ts`): a run that
  *   would end failed ends limited instead, so it costs no attempt
  */
 export function finalStatus(
@@ -38,7 +38,11 @@ export function finalStatus(
   if (!result) return shuttingDown ? RunStatus.Stopped : failed
   if (result.subtype === `error_max_budget_usd`) return RunStatus.Budget
   if (result.subtype === `error_max_turns`) return RunStatus.Turns
-  const answered = typeof result.status === `string` ? ANSWER_STATUS[result.status] : undefined
-  if (result.subtype === `success` && answered) return answered
-  return failed
+  return answerStatus(result) ?? failed
+}
+
+/** The status a valid answer in a successful `result` names, or undefined without one. */
+export function answerStatus(result: Record<string, unknown> | null): RunStatus | undefined {
+  if (result?.subtype !== `success` || typeof result.status !== `string`) return undefined
+  return Object.hasOwn(ANSWER_STATUS, result.status) ? ANSWER_STATUS[result.status] : undefined
 }

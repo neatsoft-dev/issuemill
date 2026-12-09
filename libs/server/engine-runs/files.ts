@@ -21,6 +21,8 @@ export interface RunFilesPort {
    * absent. Only the bytes asked for are read.
    */
   readFrom(path: string, offset: number, length: number): Promise<Uint8Array | null>
+  /** The size of file `path` in bytes, or null when it is absent. */
+  size(path: string): Promise<number | null>
   /** Removes a file; a missing one is not an error. */
   remove(path: string): Promise<void>
 }

@@ -1,8 +1,10 @@
 /**
- * A run Anthropic refused at its account's usage limit (spy4x/ringmaster#365): read from the
- * end of its `events.jsonl`, it ends `limited` instead of failed, costs its item no attempt, does
- * not count toward its account's failure hold, and holds only its account until the reset
- * (docs/engine-runs.md, "A refusal at the usage limit").
+ * A run its agent's provider (Anthropic, OpenAI or Google) refused at its account's usage limit
+ * (spy4x/ringmaster#365): read from the end of its `events.jsonl`, and of its stderr for an agent
+ * that writes the refusal there, it ends `limited` instead of failed, costs its item no attempt,
+ * does not count toward its account's failure hold, and holds only its account until the reset
+ * (docs/engine-runs.md, "A refusal at the usage limit"). Each agent reads its own refusal
+ * (`Agent.readRefusal`); this module holds Claude Code's reader.
  *
  * Claude Code says so twice in its `stream-json` output: a `rate_limit_event` whose
  * `rate_limit_info.status` is `rejected`, with the window's `resetsAt` in Unix seconds, and a
@@ -96,7 +98,8 @@ export function readRefusal(lines: readonly string[]): LimitRefusal | null {
  * {@link REFUSAL_TAIL_BYTES}, whose first line is dropped when the window cut it. A missing file
  * shows none. `read` is the run's agent's reader (`Agent.readRefusal`), Claude Code's by default.
  * With `stderr`, the run's stderr file, `read` also gets that file's last
- * {@link STDERR_TAIL_LINES} lines out of its first {@link STDERR_MAX_BYTES}.
+ * {@link STDERR_TAIL_LINES} lines out of its last {@link STDERR_MAX_BYTES}, whose first line is
+ * dropped when the window cut it.
  */
 export async function readRunRefusal(
   files: RunFilesPort,
@@ -111,8 +114,10 @@ export async function readRunRefusal(
   const all = new TextDecoder().decode(bytes).split(`\n`)
   const lines = from === 0 ? all : all.slice(1)
   if (stderr === undefined) return read(lines)
-  const errors = await files.readFrom(stderr, 0, STDERR_MAX_BYTES)
-  const tail = errors ? new TextDecoder().decode(errors).split(`\n`).slice(-STDERR_TAIL_LINES) : []
+  const start = Math.max(0, (await files.size(stderr) ?? 0) - STDERR_MAX_BYTES)
+  const errors = await files.readFrom(stderr, start, STDERR_MAX_BYTES)
+  const errorLines = errors ? new TextDecoder().decode(errors).split(`\n`) : []
+  const tail = (start === 0 ? errorLines : errorLines.slice(1)).slice(-STDERR_TAIL_LINES)
   return read(lines, tail)
 }
 
@@ -123,7 +128,7 @@ export const STDERR_MAX_BYTES = 1024 * 1024
 export const STDERR_TAIL_LINES = 200
 
 /**
- * Holds `account` after Anthropic refused run `runId` at its usage limit at `now`, until the time
+ * Holds `account` after its provider refused run `runId` at its usage limit at `now`, until the time
  * `limitHoldUntil` gives: the reset the refusal names; else the session reset of the account's
  * last usage reading (`engine_usage`) when its weekly window is not full; else the next weekly
  * reset (the reading's, else the one the run's earlier events named); else one hour. A named reset

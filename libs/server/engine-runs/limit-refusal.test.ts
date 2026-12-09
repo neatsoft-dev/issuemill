@@ -1,8 +1,15 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { readRefusal, readRunRefusal, REFUSAL_TAIL_BYTES } from "./limit-refusal.ts"
-import { fakeFiles } from "./testing/fake-files.ts"
+import { readAgyRefusal } from "./agy.ts"
+import {
+  readRefusal,
+  readRunRefusal,
+  REFUSAL_TAIL_BYTES,
+  STDERR_MAX_BYTES,
+} from "./limit-refusal.ts"
+import { AGY_QUOTA_ERROR, AGY_TRANSCRIPT } from "./testing/agy-stream.ts"
+import { type FakeFiles, fakeFiles } from "./testing/fake-files.ts"
 import { LIMIT_REFUSAL_EVENTS as FIXTURE } from "./testing/limit-refusal.ts"
 
 const seconds = (value: number) => new Date(value * 1000)
@@ -71,4 +78,33 @@ describe(`A refusal at the usage limit`, () => {
     }])
     expect(await readRunRefusal(files, `/runs/missing/events.jsonl`, 0)).toBeNull()
   })
+
+  it(`finds a quota error on the last line of a stderr file under its cap`, async () => {
+    const files = fakeFiles()
+    files.append(`/runs/b/events.jsonl`, `${AGY_TRANSCRIPT[0]}\n`)
+    files.append(`/runs/b/stderr.log`, `${`[agy] working\n`.repeat(500)}${AGY_QUOTA_ERROR}\n`)
+    expect(await stderrRefusal(files, `/runs/b`)).toEqual({ resetsAt: null, weeklyReset: null })
+  })
+
+  it(`finds a quota error on the last lines of a stderr file over its cap, read from its end`, async () => {
+    const files = fakeFiles()
+    files.append(`/runs/b/events.jsonl`, `${AGY_TRANSCRIPT[0]}\n`)
+    const filler = `[agy] ${`x`.repeat(1000)}\n`
+    files.append(`/runs/b/stderr.log`, filler.repeat(2 * STDERR_MAX_BYTES / filler.length))
+    files.append(`/runs/b/stderr.log`, `${AGY_QUOTA_ERROR}\n[agy] exiting\n`)
+    expect(await stderrRefusal(files, `/runs/b`)).toEqual({ resetsAt: null, weeklyReset: null })
+    const size = files.files.get(`/runs/b/stderr.log`)!.length
+    expect(files.reads.at(-1)).toEqual({
+      path: `/runs/b/stderr.log`,
+      offset: size - STDERR_MAX_BYTES,
+      length: STDERR_MAX_BYTES,
+    })
+  })
 })
+
+/** The Antigravity refusal `readRunRefusal` reads from run folder `dir`'s events and stderr. */
+async function stderrRefusal(files: FakeFiles, dir: string) {
+  const events = `${dir}/events.jsonl`
+  const size = files.files.get(events)!.length
+  return await readRunRefusal(files, events, size, readAgyRefusal, `${dir}/stderr.log`)
+}

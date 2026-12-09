@@ -166,9 +166,11 @@ export const AGENTS: Record<Provider, Agent> = {
   [Provider.Antigravity]: agyAgent,
 }
 
-/** The agent of `provider`. */
+/** The agent of `provider`; throws for a number with no agent, such as a newer server's. */
 export function agentFor(provider: Provider): Agent {
-  return AGENTS[provider]
+  const agent = AGENTS[provider]
+  if (!agent) throw new Error(`no coding agent for provider ${provider}`)
+  return agent
 }
 
 /** The agent `run` starts: its provider's, Claude Code's for a run recorded before providers. */

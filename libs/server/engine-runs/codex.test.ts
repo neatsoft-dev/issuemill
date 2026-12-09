@@ -258,7 +258,7 @@ Deno.test(`a Codex account is signed in by its folder's auth.json, which is neve
   expect(reads).toEqual([])
 })
 
-Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and none of the host's API keys`, () => {
+Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and no host variable outside the kept set`, () => {
   const host = new Map([
     [`PATH`, `/usr/bin`],
     [`HOME`, HOME],
@@ -267,6 +267,7 @@ Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and none of
     [`CODEX_ACCESS_TOKEN`, `fake-access`],
     [`ANTHROPIC_API_KEY`, `fake-anthropic`],
     [`CODEX_HOME`, `/elsewhere`],
+    [`SOME_NEW_SECRET`, `fake-new-secret`],
   ])
   const env = childEnv(
     { get: (name) => host.get(name) },
@@ -278,11 +279,16 @@ Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and none of
   expect(env.CODEX_HOME).toBe(`${HOME}/.config/codex-work`)
   // Codex loads no harness-rules mod, so the engine puts the gh shim first on PATH itself.
   expect(env.PATH).toBe(`${HOME}/${GH_SHIM_DIR}:/usr/bin`)
-  for (
-    const name of [`OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `ANTHROPIC_API_KEY`]
-  ) {
-    expect(env[name]).toBeUndefined()
-  }
+  // Only the kept set reaches codex: no other host variable, whatever its name.
+  expect(Object.keys(env).sort()).toEqual([
+    `AGENT_RUN_ID`,
+    `CODEX_HOME`,
+    `ENGINE_RUN_ID`,
+    `HOME`,
+    `LANG`,
+    `LC_ALL`,
+    `PATH`,
+  ])
   expect(JSON.stringify(env)).not.toContain(`fake-`)
 })
 

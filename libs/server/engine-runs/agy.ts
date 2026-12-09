@@ -205,21 +205,23 @@ const ErrorResult = type({ event: `'result'`, result: { status: `string`, error:
  * The refusal at the account's quota that a run's last stream `lines` and `stderr` lines show,
  * or `null`. The exact text is unconfirmed: the changelog says only that an agent or model API
  * failure exits 3 with an `AGY_ERROR: {...}` line on stderr carrying a canonical status, a code,
- * retryability and an error id. So the match is loose: an `AGY_ERROR` line, or a failed `result`'s
- * `error`, whose text names a quota, a usage or rate limit, or `RESOURCE_EXHAUSTED`. Antigravity
- * names no reset in any documented shape, so both resets are null and the hold falls back to the
- * engine's default (`limitHoldUntil`).
+ * retryability and an error id. So the match is loose: an `AGY_ERROR` line of stderr, or a failed
+ * stream `result`'s `error`, whose text names a quota, a usage or rate limit, or
+ * `RESOURCE_EXHAUSTED`. An `AGY_ERROR` line in the stream is the run's own output, such as a reply
+ * that quotes one, and no refusal. Antigravity names no reset in any documented shape, so both
+ * resets are null and the hold falls back to the engine's default (`limitHoldUntil`).
  */
 export function readAgyRefusal(
   lines: readonly string[],
   stderr: readonly string[] = [],
 ): LimitRefusal | null {
-  const refused = [...lines, ...stderr].some((line) => {
-    if (line.includes(`AGY_ERROR`)) return QUOTA_TEXT.test(line)
+  const failed = lines.some((line) => {
     const result = ErrorResult(parse(line))
     return !(result instanceof type.errors) && result.result.status !== `SUCCESS` &&
       QUOTA_TEXT.test(result.result.error)
   })
+  const refused = failed ||
+    stderr.some((line) => line.includes(`AGY_ERROR`) && QUOTA_TEXT.test(line))
   return refused ? { resetsAt: null, weeklyReset: null } : null
 }
 

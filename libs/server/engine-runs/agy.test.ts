@@ -159,6 +159,16 @@ Deno.test(`readAgyRefusal ignores a failure that names no quota`, () => {
   expect(readAgyRefusal([words])).toBeNull()
 })
 
+Deno.test(`readAgyRefusal ignores an AGY_ERROR quota line the run's own output quotes`, () => {
+  // The model quoting such an error in its reply, or a stream line carrying it.
+  const quoted = JSON.stringify({
+    event: `step_update`,
+    step_update: { step_index: 2, step_type: `agent_response`, text_delta: AGY_QUOTA_ERROR },
+  })
+  expect(readAgyRefusal([...AGY_TRANSCRIPT, quoted, AGY_QUOTA_ERROR])).toBeNull()
+  expect(readAgyRefusal([quoted], [AGY_QUOTA_ERROR])).toEqual({ resetsAt: null, weeklyReset: null })
+})
+
 const HOME = `/home/owner`
 const SETTINGS = `${HOME}/.gemini/antigravity-cli/settings.json`
 

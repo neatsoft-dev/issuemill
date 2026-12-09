@@ -18,11 +18,11 @@ import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons
 import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
-import { type Agent, agentOf, type AgentPaths } from "./agent.ts"
+import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { holdOnTwoFailures } from "./failure-pause.ts"
-import { finalStatus } from "./final-status.ts"
+import { answerStatus, finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
 import type { Harness } from "./harness.ts"
@@ -185,7 +185,9 @@ export function runView(run: Run) {
   }
 }
 
-/** The run's id under both names: the engine's commands read one, a lead's brief names the other. */
+/**
+ * The run's id under both names: the engine's commands read one, a lead's brief names the other.
+ */
 const runIdEnv = (id: string) => ({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
 
 /** Kept variables of the engine's own environment, for a unit or the usage read. */
@@ -226,7 +228,9 @@ function ghShimEnv(env: EnvReader): Record<string, string> {
   return home ? { PATH: pathWith(`${home}/${GH_SHIM_DIR}`, env.get(`PATH`)) } : {}
 }
 
-/** The `harness-rules` mod's gh shim folder under `HOME`, as the mod names it (its `GH_SHIM_DIR`). */
+/**
+ * The `harness-rules` mod's gh shim folder under `HOME`, as the mod names it (its `GH_SHIM_DIR`).
+ */
 export const GH_SHIM_DIR = `.claude/mods/harness-rules/bin`
 
 /** `path` with `dir` first and nowhere else. */
@@ -238,8 +242,9 @@ function pathWith(dir: string, path = ``): string {
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
  * whose project has no account, whose account is in another group than the project, or whose
- * account has no sign-in on the host (never another account instead): each leaves no row, no files
- * and no unit, and other projects' runs go on. The run signs in as its project's account,
+ * account has no sign-in on the host (never another account instead), or is signed in there under
+ * two agents, since the run could not tell which to start: each leaves no row, no files and no
+ * unit, and other projects' runs go on. The run signs in as its project's account,
  * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
  * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
@@ -248,6 +253,8 @@ function pathWith(dir: string, path = ``): string {
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   const signIn = await readRunAccount(deps.sql, codeProject(input.issue ?? null, input.cwd))
   if (signIn.problem !== null) return fail(signIn.problem)
+  const agents = await hostAgents(deps, signIn.account)
+  if (agents.length > 1) return fail(`${noSignIn(signIn.account)}: ${underTwoAgents(agents)}`)
   const { account, provider } = runPlacement(
     input.mode,
     signIn.account,
@@ -316,21 +323,40 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   return ok({ id: run.id, unit: unitName(run.id) })
 }
 
+/**
+ * The agents `account` is signed in to on the host, read now as the dispatcher reads them
+ * (`offeredAccounts`); none without `HOME`. The dispatcher offers a name under two agents under
+ * neither, so its `engine_accounts` row is missing and `readAccountProvider` would answer Claude
+ * Code.
+ */
+async function hostAgents(deps: EngineDeps, account: string): Promise<Provider[]> {
+  const home = deps.env.get(`HOME`)
+  if (!home) return []
+  const offered = await offeredAccounts(deps.accountFiles, home)
+  return offered.filter((entry) => entry.account === account).map((entry) => entry.provider)
+}
+
+/** Why a run on an account signed in under each of `agents` is refused at its start. */
+const underTwoAgents = (agents: Provider[]) =>
+  `it is signed in under two agents (${
+    agents.map((agent) => PROVIDER_NAMES[agent]).join(`, `)
+  }), so sign it out of one`
+
 /** Why a Codex or Antigravity run that continues another run's session is refused at its start. */
 export const NO_RESUME = `only a Claude Code run can continue another run's session`
 
 /**
- * The shell line that feeds the brief to the agent's CLI and appends its output to the run's files, which
- * it creates private (600), as the brief is.
+ * The shell line that feeds the brief to the agent's CLI and appends its output to the run's files,
+ * which it creates private (600), as the brief is.
  */
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
 /**
  * The unit's main process: runs the run's agent ({@link agentOf}) in an empty environment plus the
  * kept variables, a read run's database address ({@link readRunEnv}) and its account's sign-in
- * (`Agent.signInEnv`), read from the host now. With no sign-in the run fails with an error event and
- * the agent never starts, so it never falls back to the machine's default login. While it runs it,
- * about once a minute reads its new events into the database and turns an overdue graceful stop
+ * (`Agent.signInEnv`), read from the host now. With no sign-in the run fails with an error event
+ * and the agent never starts, so it never falls back to the machine's default login. While it runs
+ * it, about once a minute reads its new events into the database and turns an overdue graceful stop
  * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
  * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
  * the run's own pushes ({@link sendRunPushes}), once more after the agent exits.
@@ -448,7 +474,10 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   const events = runFiles(deps.runsDir, run.id).events
   const agent = agentOf(run)
   await ingest(deps.sql, deps.files, run.id, events, deps.now, false, readerOf(agent, run))
-  await readAgentLimits(deps, run)
+  // A usage that cannot be read never keeps the budget stop or the graceful stop from running.
+  await readAgentLimits(deps, run).catch((error) =>
+    deps.log(`watch: the usage of ${run.account} was not read: ${(error as Error).message}`)
+  )
   const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
   await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
   await askWrapUp(deps, run)
@@ -496,9 +525,9 @@ async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
 
 /**
  * Advises a lead run with a long deadline to hand off, once, {@link HANDOFF_AT_SEC} after its
- * launch, unless a stop or the wrap-up was asked already. The advice is the flag file's text and an event, never
- * a stop: a later graceful stop replaces the text. The flag comes first, because a failed step is
- * tried again on the next tick and an event without its flag would end the retries.
+ * launch, unless a stop or the wrap-up was asked already. The advice is the flag file's text and an
+ * event, never a stop: a later graceful stop replaces the text. The flag comes first, because a
+ * failed step is tried again on the next tick and an event without its flag would end the retries.
  */
 async function nudgeHandoff(deps: EngineDeps, run: Run): Promise<void> {
   const now = deps.now()
@@ -569,7 +598,7 @@ export async function stopCheck(
 }
 
 /**
- * Holds the account of `run`, which Anthropic refused at its usage limit, and answers the words
+ * Holds the account of `run`, which its provider refused at its usage limit, and answers the words
  * the End event gets for it. A failed write is logged and holds nothing: the run stays limited.
  */
 async function holdLimited(deps: EngineDeps, run: Run, refusal: LimitRefusal): Promise<string> {
@@ -621,8 +650,9 @@ async function deniedOf(
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
  * run was refused, moves the queue item the run claimed, and holds the run's account for a while
- * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result that systemd cut off while
- * the machine shuts down ends stopped. A second call changes and sends nothing.
+ * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result that
+ * systemd cut off while the machine shuts down ends stopped. A second call changes and sends
+ * nothing.
  *
  * @param gone systemd's result of a unit that ended without its `finish`, when
  *   {@link activeRuns} finishes the run instead: it replaces `SERVICE_RESULT`, and the End event
@@ -646,15 +676,19 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
   )
   const systemd = serviceResult(gone ?? deps.env.get(`SERVICE_RESULT`))
   const stop = await lastEvent(deps.sql, id, RunEventKind.Stop)
-  // The supervisor's stop at the budget ends a run as the CLI's own budget stop would.
+  // The supervisor's stop at the budget ends a run as the CLI's own budget stop would, unless the
+  // run wrote its answer first: then the answer and its status stand.
   const overBudget = !agent.enforcesBudget && stop !== null && stop.detail.startsWith(BUDGET_STOP)
   const stopped = stop !== null && !overBudget
-  const result = overBudget ? { subtype: `error_max_budget_usd` } : run.result
+  const result = overBudget && !answerStatus(run.result)
+    ? { subtype: `error_max_budget_usd` }
+    : run.result
   // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
   const shutdown = !result && !stopped && systemd !== `timeout` &&
     await deps.shuttingDown().catch(() => false)
   const ingested = await ingestState(deps.sql, id)
-  // A refusal at the usage limit ends a run limited, not failed; a stopped or timed-out run is none.
+  // A refusal at the usage limit ends a run limited, not failed; a stopped or timed-out run is
+  // none.
   const refusal = stop !== null || systemd === `timeout` ? null : await readRunRefusal(
     deps.files,
     paths.events,
@@ -786,7 +820,8 @@ async function stopNow(
  * the unit's systemd result, so an answer it left in its events still counts, pushes and asks; a
  * finish that throws or fails is logged and the row is closed as failed instead. A row under a
  * minute old, or one whose unit systemd cannot report, is kept rather than guessed. A closed row
- * then counts toward its account's failure hold ({@link holdOnTwoFailures}); a failed check is logged.
+ * then counts toward its account's failure hold ({@link holdOnTwoFailures}); a failed check is
+ * logged.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []

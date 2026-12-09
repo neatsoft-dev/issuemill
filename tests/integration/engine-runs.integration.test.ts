@@ -7,6 +7,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   activeRuns,
+  BUDGET_STOP,
   type EngineDeps,
   finish,
   NO_RESUME,
@@ -62,6 +63,7 @@ import {
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
+import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
   ANSWER,
   RATE_LIMIT_LINE,
@@ -446,6 +448,41 @@ Deno.test(`a project whose account has no token file starts no run and leaves no
     // Another project keeps starting on its own account.
     await started(w)
     expect(w.runner.started.length).toBe(1)
+  })
+})
+
+Deno.test(`a project whose account is signed in under two agents starts no run and leaves nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    // The dispatcher offers the name under neither, so it has no engine_accounts row.
+    w.deps.accountFiles = accountHost({
+      [`/home/owner/.config/claude-neatsoft/token`]: `fake-token-neatsoft`,
+      [`/home/owner/.config/codex-neatsoft/auth.json`]: `{}`,
+    }).port
+    const outcome = await start(w.deps, { ...NEATSOFT_INPUT, mode: RunMode.Write })
+    expect(outcome.body).toEqual({
+      success: false,
+      error: `No sign-in for account neatsoft: it is signed in under two agents (claude, codex), ` +
+        `so sign it out of one`,
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+    expect(w.files.files.size).toBe(0)
+  })
+})
+
+Deno.test(`a project whose account is signed in to Claude Code only, with no offered row, runs Claude Code`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    w.deps.accountFiles = accountHost({
+      [`/home/owner/.config/claude-neatsoft/token`]: `fake-token-neatsoft`,
+      [`/home/owner/.config/codex-work/auth.json`]: `{}`,
+    }).port
+    const id = await started(w, { ...NEATSOFT_INPUT, mode: RunMode.Write })
+    const run = (await getRun(sql, id))!
+    expect([run.account, run.provider]).toEqual([`neatsoft`, Provider.Claude])
   })
 })
 
@@ -2378,6 +2415,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
     w.env.set(`OPENAI_API_KEY`, `fake-openai-key`)
+    w.env.set(`SOME_NEW_SECRET`, `fake-new-secret`)
     // 100,000 uncached input tokens at $2 per million: $0.20.
     w.claude.run = (events) => {
       w.files.append(events, codexLines(100_000, answerLine))
@@ -2390,8 +2428,17 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     expect(argv.slice(7, 12)).toEqual([`codex`, `exec`, `--json`, `-m`, `gpt-6.2-sol`])
     expect(w.files.text(`${runFiles(RUNS_DIR, id).dir}/answer-schema.json`)).toBeDefined()
     expect(w.childEnvs[0].CODEX_HOME).toBe(CODEX_HOME)
-    expect(w.childEnvs[0].OPENAI_API_KEY).toBeUndefined()
-    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    // Only the kept set reaches codex: no host variable, whatever its name.
+    expect(Object.keys(w.childEnvs[0]).sort()).toEqual([
+      `AGENT_RUN_ID`,
+      `CODEX_HOME`,
+      `ENGINE_RUN_ID`,
+      `HOME`,
+      `LANG`,
+      `LC_ALL`,
+      `PATH`,
+    ])
+    expect(JSON.stringify(w.childEnvs[0])).not.toContain(`fake-`)
     w.env.set(`SERVICE_RESULT`, `success`)
     expect((await finish(w.deps, id)).body).toEqual({
       success: true,
@@ -2445,6 +2492,92 @@ Deno.test(`the supervisor stops a Codex run whose estimate passes its budget, an
       output: { id, status: `budget` },
     })
     expect((await getRun(sql, id))!.costMicros).toBe(120_000)
+  })
+})
+
+/** A sign-in read that throws, as a host whose sign-in files cannot be read. */
+const unreadable = () => Promise.reject(new Error(`the host's files are away`))
+
+Deno.test(`the supervisor still stops a Codex run over its budget when its usage cannot be read`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    const run = (await getRun(sql, id))!
+    w.deps.signIn = unreadable
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(60_000, ``))
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
+    const stopped = (await runEvents(sql, id)).find((event) => event.kind === RunEventKind.Stop)
+    expect(stopped?.detail).toBe(`${BUDGET_STOP} (estimate over $0.10)`)
+    expect(w.logged).toEqual([`watch: the usage of work was not read: the host's files are away`])
+  })
+})
+
+Deno.test(`the supervisor still stops a Codex run past its graceful stop when its usage cannot be read`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
+    await stop(w.deps, id, false)
+    const run = (await getRun(sql, id))!
+    w.deps.signIn = unreadable
+    w.clock.at += GRACEFUL_STOP_SEC * 1000
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
+  })
+})
+
+Deno.test(`a Codex run that wrote its answer before the supervisor's budget stop keeps it and its status`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    const run = (await getRun(sql, id))!
+    // The answer, then the turn's 60,000 tokens: $0.12, over the $0.10 budget.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(60_000, answerLine))
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    expect((await getRun(sql, id))!.result).toEqual({ ...ANSWER, subtype: `success` })
+  })
+})
+
+Deno.test(`a project whose account is signed in to Codex only runs Codex`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.deps.accountFiles = accountHost({ [`${CODEX_HOME}/auth.json`]: `{}` }).port
+    const id = await started(w, CODEX_INPUT)
+    const run = (await getRun(sql, id))!
+    expect([run.account, run.provider]).toEqual([CODEX_ACCOUNT, Provider.Codex])
+  })
+})
+
+Deno.test(`an agent that exits with an error ends the supervisor with its name, code and reason`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = () => 2
+    const id = await started(w)
+    expect(await supervise(w.deps, id)).toEqual({
+      code: 2,
+      body: { success: false, error: `claude exited with 2` },
+    })
+    const other = await started(w)
+    w.deps.exec = () =>
+      Promise.resolve(
+        {
+          success: false,
+          code: -1,
+          stdout: ``,
+          stderr: ``,
+          error: `spawn failed`,
+        } as RunCommandResult,
+      )
+    expect(await supervise(w.deps, other)).toEqual({
+      code: 1,
+      body: { success: false, error: `claude exited with -1: spawn failed` },
+    })
   })
 })
 

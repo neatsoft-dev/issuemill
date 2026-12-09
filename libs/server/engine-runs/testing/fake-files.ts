@@ -57,6 +57,7 @@ export function fakeFiles(): FakeFiles {
       const bytes = files.get(path)
       return Promise.resolve(bytes ? bytes.slice(offset, offset + length) : null)
     },
+    size: (path) => Promise.resolve(files.get(path)?.length ?? null),
     remove(path) {
       files.delete(path)
       return Promise.resolve()

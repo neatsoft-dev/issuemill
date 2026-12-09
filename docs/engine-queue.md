@@ -54,7 +54,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. A project with no registration has no repository and is left out of both. |
-| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account; the others go on. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
+| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one its provider refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account; the others go on. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -611,15 +611,15 @@ Each live project's account is held on its own, and the other accounts' projects
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
 …`). So does a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)).
 Usage percentages hold nothing, whatever they read or however old the reading is: each group's
-daily limit decides what runs, and a refusal holds the account Anthropic
-refused.
+daily limit decides what runs, and a refusal holds the account its provider refused.
 
 Every account's token file belongs to the engine's user, so any run can read any account's token,
 not only its own. Separating them is not done.
 
 #### A refusal at the usage limit
 
-When Anthropic refuses a run at its account's usage limit, the run ends `limited`
+When an agent's provider (Anthropic, OpenAI or Google) refuses a run at its account's usage limit,
+the run ends `limited`
 ([engine runs](engine-runs.md#a-refusal-at-the-usage-limit)). Only that account is held: no run
 of it starts before the reset the refusal named; a named reset already past when the run settles
 holds nothing. With no reset readable, the window that is not full tells which one refused: when

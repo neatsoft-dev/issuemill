@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Provider, RunMode } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
-import { agentFor, agentOf, claudeAgent, codexAgent, offeredAccounts } from "./agent.ts"
+import { agentFor, agentOf, agyAgent, claudeAgent, codexAgent, offeredAccounts } from "./agent.ts"
 import { claudeArgs } from "./claude-args.ts"
 import { LIMIT_REFUSAL_EVENTS } from "./testing/limit-refusal.ts"
 import { RUN } from "./testing/sample.ts"
@@ -19,6 +19,11 @@ Deno.test(`a run starts its own provider's agent, Claude Code when it names none
   expect(agentOf({ ...RUN, provider: Provider.Codex })).toBe(codexAgent)
   expect(agentFor(Provider.Claude)).toBe(claudeAgent)
   expect(agentFor(Provider.Codex)).toBe(codexAgent)
+  expect(agentFor(Provider.Antigravity)).toBe(agyAgent)
+})
+
+Deno.test(`a provider number with no agent is refused, naming the number`, () => {
+  expect(() => agentFor(9 as Provider)).toThrow(`no coding agent for provider 9`)
 })
 
 Deno.test(`the Claude agent starts the same claude command line, harness included`, () => {
@@ -51,7 +56,39 @@ Deno.test(`the Claude agent hands an API key over in ANTHROPIC_API_KEY only`, ()
 
 Deno.test(`the Claude agent reads its stream's refusal at the usage limit`, () => {
   expect(claudeAgent.readRefusal(LIMIT_REFUSAL_EVENTS)).not.toBeNull()
-  expect(claudeAgent.readEvents([`{not json`], RUN).outcome).toBeNull()
+})
+
+Deno.test(`the Claude agent reads its stream's facts, and none from a line that is no JSON`, () => {
+  expect(claudeAgent.readEvents([`{not json`], RUN)).toEqual({
+    tools: [],
+    activity: null,
+    calls: [],
+    outcome: null,
+    limits: null,
+  })
+  const call = JSON.stringify({
+    type: `assistant`,
+    message: {
+      id: `msg_1`,
+      model: `claude-opus-4-7`,
+      usage: { input_tokens: 10, output_tokens: 2 },
+      content: [
+        { type: `text`, text: `Reading the brief.` },
+        { type: `tool_use`, name: `Bash`, input: { description: `List files`, command: `ls` } },
+      ],
+    },
+  })
+  expect(claudeAgent.readEvents([call], RUN)).toEqual({
+    tools: [`Bash: List files`],
+    activity: `Reading the brief.`,
+    calls: [{
+      id: `msg_1`,
+      model: `claude-opus-4-7`,
+      usage: { input_tokens: 10, output_tokens: 2 },
+    }],
+    outcome: null,
+    limits: null,
+  })
 })
 
 Deno.test(`the accounts on offer list every agent's sign-ins, a name under two twice`, async () => {

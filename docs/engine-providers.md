@@ -94,7 +94,8 @@ price) as one call under the run's id. The run's cost is that estimate, as for a
 result event. A ChatGPT plan bills none of it: the number compares runs and feeds the cost alerts.
 
 **Budget and turns.** Codex has no budget or turn limit. The supervisor stops a Codex run whose
-estimate passes its budget on its next minute, and it ends `budget`. Turns are not enforced.
+estimate passes its budget on its next minute, and it ends `budget`, unless it wrote its answer
+before the stop: then the answer stands, with its status. Turns are not enforced.
 
 **Limits.** Codex writes its plan's usage to its session file,
 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<thread id>.jsonl`, not to the stream. Each minute, and

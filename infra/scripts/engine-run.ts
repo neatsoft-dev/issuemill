@@ -126,6 +126,7 @@ export const hostFiles: RunFilesPort & {
       await file.close()
     }
   },
+  size: (path) => hostAccountFiles.size(path),
   async remove(path) {
     await rm(path, { force: true })
   },
