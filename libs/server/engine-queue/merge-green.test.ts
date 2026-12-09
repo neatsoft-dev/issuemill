@@ -1358,6 +1358,24 @@ Deno.test(`a stuck PR waits, unrecorded, while there is no room for a lead run`,
   ])
 })
 
+Deno.test(`a green PR merges while every lead slot is taken, without asking the room`, async () => {
+  // spy4x/ringmaster#909: a merge starts no agent work, so a full ceiling never holds it.
+  const asked: string[] = []
+  const room: LeadRoom = {
+    why: (item) => {
+      asked.push(item)
+      return Promise.resolve(`3 of 3 lead runs are active overall`)
+    },
+    take: () => {},
+  }
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), room }
+  const { leads, log, writes } = await run([candidate()], undefined, undefined, fakes)
+  expect(writes).toEqual([mergeOf()])
+  expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
+  expect(asked).toEqual([])
+  expect(leads.started).toEqual([])
+})
+
 Deno.test(`a shadow PR keeps no pending clock`, async () => {
   const { heads, leads } = await run(
     [candidate({ live: false })],
