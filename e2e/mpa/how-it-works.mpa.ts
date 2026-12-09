@@ -12,12 +12,14 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
   )
 }
 
-// /ar is the right-to-left layout of the steps and the topic page.
+// /ar is the right-to-left layout of the steps and the topic page; reviewer is a topic with a video.
 const PAGES = [
   "/how-it-works",
   "/how-it-works/queue",
+  "/how-it-works/reviewer",
   "/ar/how-it-works",
   "/ar/how-it-works/limits",
+  "/ar/how-it-works/reviewer",
 ]
 
 for (const path of PAGES) {
