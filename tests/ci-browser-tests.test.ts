@@ -31,8 +31,12 @@ import { SMOKE_FLAG, SMOKE_SPECS } from "../infra/scripts/e2e-local-plan.ts"
 
 const ROOT = new URL("../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(fromFileUrl(new URL(path, ROOT)))
-const threeAttempts = (command: string) =>
-  `${command} || { sleep 10; ${command}; } || { sleep 30; ${command}; }`
+// Each attempt has its own deadline: a stalled download never exits, so without one the retries
+// never run and the step hangs until the pipeline's limit (#1130).
+const threeAttempts = (command: string) => {
+  const attempt = `timeout 300 ${command}`
+  return `${attempt} || { sleep 10; ${attempt}; } || { sleep 30; ${attempt}; }`
+}
 
 const CI = ".woodpecker/ci.yml"
 const BROWSER = ".woodpecker/ci-browser.yml"
@@ -381,7 +385,7 @@ Deno.test("a pull request that changes a Dockerfile, .dockerignore, the manifest
   }
 })
 
-Deno.test("the Lighthouse step tries the install and the esbuild fetch three times, before a build it never retries", async () => {
+Deno.test("the Lighthouse step tries the install and the esbuild fetch three times with a deadline each, before a build it never retries", async () => {
   const commands = list((await browserWorkflow()).steps?.lighthouse?.commands).map((line) =>
     line.trim()
   )
@@ -658,7 +662,7 @@ Deno.test("a release waits for both CI workflows, and a deploy on a push for ci 
   expect({ depends_on: await dependsOn(example), told }).toEqual({ depends_on: [], told: `ci` })
 })
 
-Deno.test("every deno install in every workflow file gets three attempts", async () => {
+Deno.test("every deno install in every workflow file gets three attempts of at most five minutes each", async () => {
   const installs: { file: string; line: string }[] = []
   for await (const { name } of Deno.readDir(fromFileUrl(new URL(`.woodpecker/`, ROOT)))) {
     for (const text of (await read(`.woodpecker/${name}`)).split(`\n`)) {
