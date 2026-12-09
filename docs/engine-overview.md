@@ -59,7 +59,8 @@ every app language; durations stay English until #539):
    engine lifts the mirrored one); a timed own pause says "Resumes at 18:30." (`banner.pausedUntil`;
    the date too when the end is not today) and the page reads again when it passes; the newest GitHub check older than 15 minutes, and one per
    repository the last check could not read, both from the new engine's `waiting_checks`.
-5. **Running now**: every run with status `running` in either engine, newest first, each linking to
+5. **Running now**: the newest 50 runs with status `running` in either engine (`RUNNING_MAX`: an
+   old-engine run left `running` after a crash stays so forever), newest first, each linking to
    its page with its project, issue and title, a ticking time, its cost and "Now: <note>", the run's
    newest progress note cut to 200 characters. A run with no note shows no Now line, and a run of the
    new engine records no notes; its cost is its estimate until it ends. With nothing running, the section says

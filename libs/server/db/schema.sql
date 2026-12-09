@@ -1735,6 +1735,7 @@ CREATE TABLE engine_pushes (
     title TEXT NOT NULL,
     run_id UUID
 );
+CREATE INDEX engine_pushes_run_id_at ON engine_pushes (run_id, at);
 
 CREATE TABLE engine_meta (
     key TEXT PRIMARY KEY,

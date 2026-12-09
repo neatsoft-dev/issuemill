@@ -8,6 +8,7 @@ import {
   runListPage,
   type RunListRow,
   type RunMode,
+  RUNNING_MAX,
   type RunningRun,
   type RunPageRequest,
   RUNS_SHOWN,
@@ -235,9 +236,10 @@ export function runPage(
 }
 
 /**
- * Every run going now in either engine, of `project` when given, newest first, each with its
- * newest progress note ({@link nowNote}). The note's detail is cut in the query, so a huge note
- * costs no memory. A run of the new engine records no notes, and shows its estimate until it ends.
+ * The newest {@link RUNNING_MAX} runs going now in either engine, then those of `project` when
+ * given, newest first, each with its newest progress note ({@link nowNote}). The note's detail is
+ * cut in the query, so a huge note costs no memory. A run of the new engine records no notes, and
+ * shows its estimate until it ends.
  */
 export async function readRunning(
   sql: postgres.Sql,
@@ -259,7 +261,7 @@ export async function readRunning(
       NULL::text
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
     WHERE r.status = ${RunStatus.Running}
-    ORDER BY "startedAt" DESC, id DESC`
+    ORDER BY "startedAt" DESC, id DESC LIMIT ${RUNNING_MAX}`
   return rows
     .filter((row) => project === null || codeProject(row.issue, row.cwd) === project)
     .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))

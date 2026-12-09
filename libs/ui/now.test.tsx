@@ -665,6 +665,8 @@ describe(`Now's rows`, () => {
     )
     await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
     expect(all(`now-needs-row`).length).toBe(10)
+    // The heading counts every row, not the 10 shown.
+    expect(one(`now-needs-you`)?.querySelector(`h2`)?.textContent).toBe(`Needs you · 13`)
     const more = one(`now-show-more`) as unknown as HTMLElement
     expect(more.textContent).toBe(`Show 3 more`)
     await act(() => more.click())

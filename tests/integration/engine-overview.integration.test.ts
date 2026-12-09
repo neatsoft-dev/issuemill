@@ -4,7 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { failureHold, limitHold, NO_FILTERS, weeklyPace } from "@domain/engine"
+import { failureHold, limitHold, NO_FILTERS, RUNNING_MAX, weeklyPace } from "@domain/engine"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
@@ -18,7 +18,7 @@ import {
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
-import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
+import { readRunList, readRunning, readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
@@ -957,5 +957,37 @@ Deno.test(`each listed queue item carries its open blockers from both engines' l
       expect(queue.open.map((item) => [item.issue, item.blockers]), String(shown))
         .toEqual(expected)
     }
+  })
+})
+
+Deno.test(`Now reads at most RUNNING_MAX running runs, the newest, and filters a project after the cap`, async () => {
+  await withSchema(async (sql) => {
+    // Two more than the cap, alternating between two projects, each a minute after the last.
+    const ids = Array.from({ length: RUNNING_MAX + 2 }, () => uuidV7())
+    for (const [i, id] of ids.entries()) {
+      const issue = `acme/${i % 2 === 0 ? `seed` : `zond`}#${i + 1}`
+      await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+          budget_micros, max_turns, allow, started_at, status)
+        VALUES (${id}, 'lead', 1, 'opus', 'high', '/code', ${issue}, 60, 1, 1, '[]',
+          ${new Date(Date.UTC(2026, 10, 11, 0, i)).toISOString()}, 'running')`
+    }
+    const newest = ids.toReversed().slice(0, RUNNING_MAX)
+    expect((await readRunning(sql)).map((run) => run.id)).toEqual(newest)
+    // The oldest two, `seed` runs 1 and `zond` run 2, fall under the cap before the filter.
+    const seed = await readRunning(sql, `seed`)
+    expect(seed.map((run) => run.id)).toEqual(newest.filter((_, i) => i % 2 === 1))
+    expect(seed.length).toBe(RUNNING_MAX / 2)
+  })
+})
+
+Deno.test(`Now's ask push read by run can use the engine_pushes run index`, async () => {
+  await withSchema(async (sql) => {
+    // An empty table is cheapest to scan, so the scan is turned off to ask whether an index fits.
+    const plan = await sql.begin(async (tx) => {
+      await tx`SET LOCAL enable_seqscan = off`
+      return await tx<{ "QUERY PLAN": string }[]>`EXPLAIN SELECT run_id AS "runId", at
+        FROM engine_pushes WHERE kind = 'ask' AND run_id = ANY(${[uuidV7()]}::uuid[])`
+    })
+    expect(plan.map((row) => row[`QUERY PLAN`]).join(`\n`)).toContain(`engine_pushes_run_id_at`)
   })
 })

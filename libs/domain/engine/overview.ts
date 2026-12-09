@@ -156,6 +156,14 @@ export const DAILY_DAYS = 30
 /** How many runs the runs card shows. */
 export const RUNS_SHOWN = 20
 
+/**
+ * How many running runs the Now page reads at most, newest first. An old-engine run left
+ * `running` after a crash stays so forever, so without a cap the list would only grow; newest
+ * first keeps the live ones. The project filter runs after the cap, which loses nothing in
+ * practice: the cap is far above any real number of runs going at once.
+ */
+export const RUNNING_MAX = 50
+
 /** The key figures. Costs are micros, millionths of a dollar. */
 export interface EngineKpis {
   merged7: number
