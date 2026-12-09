@@ -686,7 +686,8 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
   is cut to one line of at most 500 characters. Then `- Why now:` with the tick's reason for the
   start, `- Merge run:` when the merge it waited on went green, `- Load:` with the CPU pressure and
-  the CI backlog read at start time (a signal that cannot be read is left out), and
+  the CI backlog of the pass, the tick's own reads, so a pass reads each signal at most once (a
+  signal that cannot be read is left out), and
   `- Claim: stale` when its claim is stale; the tick sets the last two from flags on the decision,
   not from its reason's text. A handoff the last run stored follows under
   `## The last run's handoff`, its lines kept as written, and `## Open lessons` ends the brief
@@ -1212,7 +1213,8 @@ still goes. Every outcome is one `red-main:` line.
 Last in each pass, the dispatcher reads the tick's decisions and its load hold for three kinds of
 trouble (`trouble-pushes.ts`); the first two are ported from the old engine's `pushGhFailures` and
 `dryPush`. Only live projects count, because the old engine still sends its two pushes for the
-projects in shadow mode; with no live project nothing is read or sent.
+projects in shadow mode; with no live project nothing is sent, and the `ci_stuck` mark below is
+cleared, so an old episode never decides the next one.
 
 - **gh failed:** each decision whose reason starts with `gh could not read` names a read site, the
   reason with its refs written as "an issue" (`gh could not read an issue`, `gh could not read what
@@ -1228,8 +1230,11 @@ projects in shadow mode; with no live project nothing is read or sent.
   the idle hold sent its own push, and a `stop --project` hold is the owner's.
 - **CI backlog stuck:** the CI backlog (`ci-pending`) has held the pass for an hour and its count
   has not fallen below the lowest it reached in that hour. One urgent push names the count, the
-  limit and since when it stopped falling. A lower count restarts the hour; a pass the load hold
-  does not hold ends the episode, and a pass the CPU pressure holds leaves it as it is. One push
+  limit and since when it stopped falling. A lower count restarts the hour; a pass that read the
+  load and is not held ends the episode. A pass that read no backlog leaves it as it is: one a
+  pause or the ceiling stopped, a tick that failed or was skipped, and one the CPU pressure holds.
+  A Woodpecker read that fails reads as not held and so ends the episode, an accepted rare case:
+  the next held pass starts a new hour. One push
   per episode: `ci_stuck` keeps the episode (its lowest count, when it got there, and whether the
   push went out), so a restart sends no second one. This push is new: the old engine has none.
 Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` holding when it went

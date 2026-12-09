@@ -56,6 +56,7 @@ import {
   SESSION_RESETS_AT,
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
+import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { CI_STUCK_KEY, hostTroubleDeps, sqlMarks } from "@server/engine-queue/trouble-pushes.ts"
 import {
   doneKey,
@@ -375,6 +376,42 @@ Deno.test(`a started lead run's brief says why now and carries the open lessons 
         NOW.toISOString().slice(0, 10)
       }. Newest: "CI took 13 minutes"`,
     )
+  })
+})
+
+Deno.test(`a pass that starts a lead run reads each load signal once, for the tick and the brief`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `acme/shop`, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('shop', FALSE, ${NOW})`
+    await freshUsage(sql, NOW)
+    const reads = { pressure: 0, ciPending: 0 }
+    const counted: LoadSignals = {
+      pressure: () => {
+        reads.pressure++
+        return Promise.resolve(5)
+      },
+      ciPending: () => {
+        reads.ciPending++
+        return Promise.resolve(2)
+      },
+    }
+    const briefs: string[] = []
+    const { deps } = starter(sql, (input) => Promise.resolve(void briefs.push(input.brief)))
+    await startingPass(
+      {
+        sql,
+        github: ghCli(shopGh().exec),
+        now: () => NOW,
+        signals: counted,
+        conditions: conditions(),
+        scan: () => Promise.resolve(true),
+      },
+      { ...deps, signals: counted },
+      () => {},
+    )
+    expect(briefs.length).toBe(1)
+    expect(reads).toEqual({ pressure: 1, ciPending: 1 })
   })
 })
 

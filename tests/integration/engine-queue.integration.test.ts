@@ -3340,26 +3340,37 @@ Deno.test(`the limits come from the old engine's settings, invalid ones reading 
   }
 })
 
-Deno.test(`a stop before the hold reads no signal and records no hold`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
-    await meta(sql, `paused`, `owner away`)
-    const unread = () => Promise.reject(new Error(`a stopped pass reads no signal`))
-    await tick(deps(sql, github(), { pressure: unread, ciPending: unread }))
-    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `paused: owner away`]])
-    expect(await loadHolds(sql)).toEqual([])
-  })
+Deno.test(`a stop before the hold reads no signal, records no hold and answers it unread`, async () => {
+  const cases: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
+    [`paused: owner away`, (sql) => meta(sql, `paused`, `owner away`)],
+    [`a lead run is active`, async (sql) => {
+      await meta(sql, `max_leads`, `1`)
+      await run(sql)
+    }],
+  ]
+  for (const [why, arrange] of cases) {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP, 5)
+      await arrange(sql)
+      const unread = () => Promise.reject(new Error(`a stopped pass reads no signal`))
+      const result = await tick(deps(sql, github(), { pressure: unread, ciPending: unread }))
+      expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, why]])
+      expect(await loadHolds(sql)).toEqual([])
+      expect(result?.hold).toBeUndefined()
+    })
+  }
 })
 
-Deno.test(`a pass that is not held writes no row and deletes none`, async () => {
+Deno.test(`a pass that is not held writes no row, deletes none and answers the hold null`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
     const old = new Date(NOW.getTime() - 31 * 86_400_000)
     await sql`INSERT INTO tick_load_holds (tick_id, at, signal, value, lim)
       VALUES (${uuidV7()}, ${old}, 'ci-pending', 5, 4)`
-    await tick(deps(sql, github(P1(1)), signals(40, 4)))
+    const result = await tick(deps(sql, github(P1(1)), signals(40, 4)))
     expect((await loadHolds(sql)).map((row) => row.at)).toEqual([old])
+    expect(result?.hold).toBeNull()
   })
 })
 

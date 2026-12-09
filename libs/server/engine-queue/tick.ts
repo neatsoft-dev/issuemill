@@ -186,8 +186,13 @@ export interface TickResult {
   room: RoomState
   /** The focus repositories this pass read; none when it read no focus (paused, ceiling, none). */
   focus: FocusState[]
-  /** The load hold on this pass, or `null`: none, or a pause or the ceiling ended it first. */
-  hold: LoadHold | null
+  /**
+   * The load hold on this pass: `null` when the load was read and does not hold, `undefined` when
+   * it was not read because a pause or the ceiling ended the pass first.
+   */
+  hold: LoadHold | null | undefined
+  /** The load signals this pass read, each at most once, for the lead briefs of the same pass. */
+  signals: LoadSignals
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -426,13 +431,11 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     const started: Slot[] = []
     const reason = stopReason(inputs)
     const signals = readOnce(deps.signals)
-    const hold = reason ? null : await heldBy(inputs.loadLimits, signals)
-    const held: HeldPass | null = hold && {
-      hold,
-      cap: inputs.loadLimits.finishCap,
-      finishing: inputs.finishing,
-      letThrough: [],
-    }
+    // A pass the pause or the ceiling stops reads no load: `undefined`, not `null` (not held).
+    const hold = reason ? undefined : await heldBy(inputs.loadLimits, signals)
+    const held: HeldPass | null = hold
+      ? { hold, cap: inputs.loadLimits.finishCap, finishing: inputs.finishing, letThrough: [] }
+      : null
     let headroom: string | null = null
     let read: FocusState[] = []
     // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
@@ -557,7 +560,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       now,
       overlap,
     }
-    const result = { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold }
+    const result = { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold, signals }
     if (dry) throw new DryPass(result)
     return result
   }) as Promise<TickResult | null>

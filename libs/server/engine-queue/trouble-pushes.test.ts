@@ -6,14 +6,7 @@ import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
 import { projectHeld } from "./holds.ts"
 import type { LoadHold } from "./load-hold.ts"
-import {
-  CI_STUCK_KEY,
-  CI_STUCK_MS,
-  DRY_KEY,
-  ghKey,
-  type TroubleDeps,
-  troublePushes,
-} from "./trouble-pushes.ts"
+import { CI_STUCK_KEY, DRY_KEY, ghKey, type TroubleDeps, troublePushes } from "./trouble-pushes.ts"
 
 const NOW = new Date(`2026-11-20T05:00:00.000Z`)
 const TODAY = localDayBounds(NOW).start.toISOString()
@@ -269,8 +262,8 @@ const ci = (value: number): LoadHold => ({
 })
 const MINUTE = 60_000
 
-/** Runs one pass held by `hold` at `minutes` after {@link NOW} on `deps`. */
-async function passAt(deps: TroubleDeps, minutes: number, hold: LoadHold | null) {
+/** Runs one pass held by `hold` (`undefined`: not read) at `minutes` after {@link NOW}. */
+async function passAt(deps: TroubleDeps, minutes: number, hold: LoadHold | null | undefined) {
   deps.now = () => new Date(NOW.getTime() + minutes * MINUTE)
   await troublePushes([], deps, hold)
 }
@@ -340,15 +333,33 @@ Deno.test(`ci-6: a push ntfy refused is tried again next pass`, async () => {
   expect(JSON.parse(refused.marks.get(CI_STUCK_KEY)!).pushed).toBe(false)
 })
 
-Deno.test(`ci-7: without a live project or a hold given, nothing is read or sent`, async () => {
-  const shadow = fake({ live: [] })
-  await passAt(shadow.deps, 0, ci(50))
-  await passAt(shadow.deps, 61, ci(50))
-  expect(shadow.pushes).toEqual([])
-  expect(shadow.marks.size).toBe(0)
-  const old = fake()
-  old.marks.set(CI_STUCK_KEY, JSON.stringify({ since: NOW.toISOString(), low: 50, pushed: false }))
-  old.deps.now = () => new Date(NOW.getTime() + CI_STUCK_MS * 2)
-  await troublePushes([], old.deps)
-  expect(old.pushes).toEqual([])
+/** A stored episode at 50 pending since {@link NOW}, not pushed yet. */
+const EPISODE = JSON.stringify({ since: NOW.toISOString(), low: 50, pushed: false })
+
+Deno.test(`ci-7: with no live project the episode mark is cleared and nothing is sent`, async () => {
+  for (const hold of [undefined, null, ci(50)]) {
+    const shadow = fake({ live: [] })
+    shadow.marks.set(CI_STUCK_KEY, EPISODE)
+    await passAt(shadow.deps, 61, hold)
+    expect(shadow.pushes).toEqual([])
+    expect(shadow.marks.has(CI_STUCK_KEY)).toBe(false)
+  }
+})
+
+Deno.test(`ci-7: a failed clear with no live project logs one line and throws nothing`, async () => {
+  const { deps, log, pushes } = fake({ live: [] })
+  deps.marks.clear = () => Promise.reject(new Error(`db away`))
+  await passAt(deps, 61, ci(50))
+  expect(pushes).toEqual([])
+  expect(log).toEqual([`trouble-push: clearing the CI backlog mark failed: db away`])
+})
+
+Deno.test(`ci-8: a pass that read no backlog leaves the episode as it is`, async () => {
+  const { deps, pushes, marks } = fake()
+  marks.set(CI_STUCK_KEY, EPISODE)
+  await passAt(deps, 61, undefined)
+  expect(pushes).toEqual([])
+  expect(marks.get(CI_STUCK_KEY)).toBe(EPISODE)
+  await passAt(deps, 61, ci(50))
+  expect(pushes).toHaveLength(1)
 })

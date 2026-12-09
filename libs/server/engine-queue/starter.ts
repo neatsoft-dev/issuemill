@@ -87,7 +87,10 @@ export interface StarterDeps {
   readRelations(refs: readonly string[]): Promise<RecordedRelation[]>
   /** Closes the `runs` rows left running by a unit that died before `finish`. */
   closeDeadRuns(): Promise<void>
-  /** The load signals, read once per pass that starts a lead run. */
+  /**
+   * The load signals for the lead briefs; a starting pass passes the tick's, so a signal the tick
+   * read is not read again (`startingPass`, `dispatcher.ts`).
+   */
   signals: LoadSignals
   /** The open lessons by kind, most minutes first (`lessonKinds`, `engine-lessons`). */
   openLessons(): Promise<LessonGroup[]>
@@ -178,8 +181,10 @@ const orNull = async <T>(read: () => Promise<T | null>): Promise<T | null> => {
 
 /**
  * The facts every lead brief of a pass shares: the load and the project's open lessons, the
- * {@link BRIEF_LESSON_KINDS} kinds with the most minutes. Neither read fails a start: a signal that
- * cannot be read is left out, and lessons that cannot be read leave {@link LESSONS_UNREAD}.
+ * {@link BRIEF_LESSON_KINDS} kinds with the most minutes. The load comes from `deps.signals`, which
+ * in a starting pass are the tick's own reads, so nothing the tick read is asked again. Neither
+ * read fails a start: a signal that cannot be read is left out, and lessons that cannot be read
+ * leave {@link LESSONS_UNREAD}.
  */
 export async function passFacts(
   deps: Pick<StarterDeps, `signals` | `openLessons` | `log`>,

@@ -292,7 +292,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * logged and the pass goes on), then main of each live project (`live-red-main.ts`), whose urgent
  * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
  * `deps`, logged as the tick's JSON outcome on one line, then, with the tick committed, the lead
- * runs it decided to start and the gate-passed PRs it found ready to merge (`merge-green.ts`),
+ * runs it decided to start, whose briefs reuse the load signals the tick read, so a pass reads each
+ * at most once, and the gate-passed PRs it found ready to merge (`merge-green.ts`),
  * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
  * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
  * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
@@ -332,14 +333,16 @@ export async function startingPass(
   if (stopped(`the red mains`)) return
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
   if (stopped(`the tick`)) return
-  const { outcome, decisions, toMerge, room, focus, hold } = await runTick({
+  const { outcome, decisions, toMerge, room, focus, hold, signals } = await runTick({
     ...deps,
     github: stoppingGitHub(deps.github, signal),
     signal,
   })
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   if (stopped(`the starts`)) return
-  await startDecided(decisions, starter)
+  // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
+  const starts = signals ? { ...starter, signals } : starter
+  await startDecided(decisions, starts)
   if (stopped(`the merges`)) return
   await mergeGreen(toMerge, {
     github: deps.github,
@@ -348,7 +351,7 @@ export async function startingPass(
     ci,
     redHeads: redHeads(deps.sql, deps.now),
     room: room ? leadRoom(room) : NO_ROOM,
-    startLead: (item, cause) => startUnqueued(starter, item, cause),
+    startLead: (item, cause) => startUnqueued(starts, item, cause),
     mergeMain,
     checkouts,
     now: deps.now,

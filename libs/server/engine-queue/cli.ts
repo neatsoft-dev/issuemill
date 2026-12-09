@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { LoadHold } from "./load-hold.ts"
+import type { LoadHold, LoadSignals } from "./load-hold.ts"
 import type { MergeCandidate, RoomState } from "./merge-green.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import type { FocusState } from "./plan.ts"
@@ -39,8 +39,8 @@ export const KINDS: Record<DecisionKind, string> = {
 
 /**
  * Runs one tick and answers its outcome and, once its transaction has committed, its decisions and
- * the PRs the dispatcher may merge and the focus it read; none when another tick held it back or
- * it failed.
+ * the PRs the dispatcher may merge, the focus, load hold and load signals it read; none when
+ * another tick held it back or it failed, so `hold` is then `undefined`: not read this pass.
  */
 export async function runTick(
   deps: TickDeps,
@@ -50,9 +50,17 @@ export async function runTick(
   toMerge: readonly MergeCandidate[]
   room: RoomState | null
   focus: readonly FocusState[]
-  hold: LoadHold | null
+  hold: LoadHold | null | undefined
+  signals: LoadSignals | undefined
 }> {
-  const none = { decisions: [], toMerge: [], room: null, focus: [], hold: null }
+  const none = {
+    decisions: [],
+    toMerge: [],
+    room: null,
+    focus: [],
+    hold: undefined,
+    signals: undefined,
+  }
   try {
     const result = await tick(deps)
     if (!result) {
@@ -72,6 +80,7 @@ export async function runTick(
       room: result.room,
       focus: result.focus,
       hold: result.hold,
+      signals: result.signals,
     }
   } catch (error) {
     const body = { success: false as const, error: (error as Error).message }

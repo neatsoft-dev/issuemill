@@ -164,8 +164,10 @@ const CiEpisode = type({ since: `string.date.iso`, low: `number >= 0`, pushed: `
  * The "CI backlog stuck" push, once per episode: a run of passes the CI backlog holds. The
  * episode's mark keeps its lowest count and when the count got there; a lower count restarts the
  * clock. Once the count has not fallen for {@link CI_STUCK_MS}, one urgent push goes out and the
- * mark says so. A pass that does not hold ends the episode; a pass the CPU pressure holds reads no
- * backlog, so it leaves the episode as it is.
+ * mark says so. A pass that read the load and is not held (`null`) ends the episode, and so does
+ * a failed Woodpecker read, which reads as not held (an accepted rare case). A pass the CPU
+ * pressure holds reads no backlog, so it leaves the episode as it is; so does a pass that read
+ * no load at all, which {@link troublePushes} never passes here.
  */
 async function pushCiStuck(deps: TroubleDeps, hold: LoadHold | null): Promise<void> {
   if (hold?.signal === `cpu-pressure`) return
@@ -200,9 +202,11 @@ async function pushCiStuck(deps: TroubleDeps, hold: LoadHold | null): Promise<vo
 }
 
 /**
- * The trouble pushes for one pass's `decisions` and its load `hold`; without `hold` the "CI
- * backlog stuck" push is not looked at. With no live project nothing is read or sent. Each push
- * fails open: its error is one line and the others still run.
+ * The trouble pushes for one pass's `decisions` and its load `hold`: `undefined` when the pass
+ * read no load hold (paused, ceiling, failed or skipped tick), which leaves the "CI backlog
+ * stuck" episode as it is. With no live project nothing is sent and the episode's mark is
+ * cleared, so an old episode never decides the next one. Each push fails open: its error is one
+ * line and the others still run.
  */
 export async function troublePushes(
   decisions: readonly Decision[],
@@ -217,7 +221,9 @@ export async function troublePushes(
   } catch (error) {
     return failed(`reading the live projects`)(error)
   }
-  if (live.size === 0) return
+  if (live.size === 0) {
+    return await deps.marks.clear(CI_STUCK_KEY).catch(failed(`clearing the CI backlog mark`))
+  }
   await pushGhFailures(deps, ghFailures(decisions, live)).catch(failed(`the gh push`))
   await pushDry(deps, decisions, live).catch(failed(`the nothing-to-start push`))
   if (hold !== undefined) await pushCiStuck(deps, hold).catch(failed(`the CI backlog push`))
