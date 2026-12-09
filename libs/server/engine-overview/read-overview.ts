@@ -5,13 +5,19 @@
  * @module
  */
 import type postgres from "postgres"
-import type { EngineAcrossProjects, EngineOverview, ProjectAccount } from "@domain/engine"
+import {
+  type EngineAcrossProjects,
+  type EngineOverview,
+  type ProjectAccount,
+  projectOf,
+} from "@domain/engine"
 import { readProjectReview } from "@server/engine-review/settings.ts"
 import { readOfferedAccounts } from "@server/engine-settings/account.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import {
   type GroupScope,
   inScope,
+  type ProjectGroup,
   readGroupChoices,
   readProjectBinding,
   readProjectGroups,
@@ -152,6 +158,51 @@ export function scopedPage(
   if (!inScope(scope, page.account.group?.id ?? null)) return null
   const groups = page.account.groups.filter((group) => inScope(scope, group.id))
   return { ...page, account: { ...page.account, groups } }
+}
+
+/**
+ * `overview`, the overview of all projects read for the host, as `scope` may see it, so one cached
+ * read serves every viewer (docs/engine-overview.md, "Who sees what"). Every row that names a
+ * project, an issue or a group keeps only the projects of groups `scope` sees, by `groups` (a
+ * project absent from it belongs to no group); a failed check's repository counts as the project
+ * of its name, a queue item's issue as the project of its repository. "Time lost" carries agents'
+ * text from any project, so it is kept only for a scope that sees every group and no group. The
+ * numbers (key figures, daily spend, today's spend, queue counts, outcomes, the pause) stay the
+ * engine's. A `null` scope, the host's, gets `overview` itself.
+ */
+export function scopedOverview(
+  overview: EngineOverview,
+  scope: GroupScope | null,
+  groups: ReadonlyMap<string, ProjectGroup>,
+): EngineOverview {
+  if (scope === null) return overview
+  const sees = (project: string) => inScope(scope, groups.get(project)?.group.id ?? null)
+  const seesAll = inScope(scope, null) &&
+    [...groups.values()].every((one) => inScope(scope, one.group.id))
+  const { banner, waiting, queue, acrossProjects: across } = overview
+  return {
+    ...overview,
+    projects: overview.projects.filter(sees),
+    banner: {
+      ...banner,
+      held: banner.held.filter((group) => inScope(scope, group.id)),
+      runs: banner.runs.filter((run) => sees(run.project)),
+    },
+    runs: overview.runs.filter((run) => sees(run.project)),
+    running: overview.running.filter((run) => sees(run.project)),
+    waiting: {
+      ...waiting,
+      rows: waiting.rows.filter((row) => sees(row.project)),
+      failures: waiting.failures.filter((failure) => sees(failure.repo.split(`/`)[1] ?? ``)),
+    },
+    queue: { ...queue, open: queue.open.filter((item) => sees(projectOf(item.issue, ``, ``))) },
+    acrossProjects: across && {
+      ...across,
+      spend: across.spend.filter((row) => sees(row.project)),
+      timeLost: seesAll ? across.timeLost : [],
+      slowSteps: across.slowSteps.filter((step) => sees(step.project)),
+    },
+  }
 }
 
 /** The cards only the overview of all projects shows, as the old dashboard had them. */

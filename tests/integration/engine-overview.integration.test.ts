@@ -115,6 +115,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         {
           id: RUN_ID,
           issue: `acme/ringmaster#49`,
+          project: `ringmaster`,
           status: `running`,
           startedAt: `2026-11-11T20:52:52.552Z`,
           costMicros: 1_250_000,
@@ -122,6 +123,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         {
           id: `01a1cc62-7632-750d-be7e-f3d10bd7a56e`,
           issue: `acme/seed#5`,
+          project: `seed`,
           status: `failed`,
           startedAt: `2026-11-11T18:00:00.000Z`,
           costMicros: 120_000_000,

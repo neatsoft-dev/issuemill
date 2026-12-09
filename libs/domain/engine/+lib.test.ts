@@ -48,6 +48,7 @@ const quiet: BannerFacts = {
 const run = (over: Partial<BannerRun> = {}): BannerRun => ({
   id: `01900000-0000-7000-8000-000000000001`,
   issue: `acme/shop#12`,
+  project: `shop`,
   status: `done`,
   startedAt: ago(2),
   costMicros: 5_000_000,

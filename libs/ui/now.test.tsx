@@ -301,7 +301,12 @@ describe(`Now's alarms`, () => {
   })
 
   it(`raises one alarm per held group, in the server's order by name, first`, async () => {
-    const failed = { id: RUN_ID, issue: `acme/ringmaster#95`, costMicros: 3_000_000 }
+    const failed = {
+      id: RUN_ID,
+      issue: `acme/ringmaster#95`,
+      project: `ringmaster`,
+      costMicros: 3_000_000,
+    }
     await mount({
       overview: overview({
         banner: {
@@ -318,7 +323,12 @@ describe(`Now's alarms`, () => {
   })
 
   it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {
-    const failed = { id: RUN_ID, issue: `acme/ringmaster#95`, costMicros: 3_000_000 }
+    const failed = {
+      id: RUN_ID,
+      issue: `acme/ringmaster#95`,
+      project: `ringmaster`,
+      costMicros: 3_000_000,
+    }
     await mount({
       overview: overview({
         banner: {
@@ -347,6 +357,7 @@ describe(`Now's alarms`, () => {
     const failed = (issue: string | null) => ({
       id: RUN_ID,
       issue,
+      project: `ringmaster`,
       costMicros: 3_000_000,
       status: `turns`,
       startedAt: ago(60),
@@ -425,6 +436,7 @@ describe(`Now's alarms`, () => {
           runs: [{
             id: RUN_ID,
             issue: `acme/ringmaster#95`,
+            project: `ringmaster`,
             costMicros: 3_000_000,
             status: `failed`,
             startedAt: ago(60),
@@ -445,6 +457,7 @@ describe(`Now's alarms`, () => {
           runs: [{
             id: RUN_ID,
             issue: `acme/seed#1`,
+            project: `seed`,
             status: `done`,
             startedAt: ago(30),
             costMicros: 150_000_000,
@@ -966,7 +979,12 @@ describe(`Now's keys`, () => {
 })
 
 describe(`Now in another language`, () => {
-  const failedRun = { id: RUN_ID, issue: `acme/ringmaster#95`, costMicros: 3_000_000 }
+  const failedRun = {
+    id: RUN_ID,
+    issue: `acme/ringmaster#95`,
+    project: `ringmaster`,
+    costMicros: 3_000_000,
+  }
   /**
    * A loaded Now with every part it can show: a held group and a failed run, a timed pause, a stale
    * check and an unread repository, a running row with its note, and more "Needs you" rows than

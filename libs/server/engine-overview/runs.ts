@@ -274,9 +274,10 @@ export async function readRecentRuns(
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   return (await readRunFacts(sql, since))
     .filter((run) => project === null || run.project === project)
-    .map(({ id, issue, status, startedAt, costMicros }) => ({
+    .map(({ id, issue, project, status, startedAt, costMicros }) => ({
       id,
       issue,
+      project,
       status,
       startedAt,
       costMicros,

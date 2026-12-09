@@ -188,6 +188,7 @@ describe(`EngineOverviewScreen`, () => {
         runs: [{
           id: RUN_ID,
           issue: `spy4x/seed#12`,
+          project: `seed`,
           status: `failed`,
           startedAt: ago(30),
           costMicros: 140_000_000,
@@ -211,6 +212,7 @@ describe(`EngineOverviewScreen`, () => {
           runs: [{
             id: RUN_ID,
             issue: `spy4x/seed#12`,
+            project: `seed`,
             status: `done`,
             startedAt: ago(30),
             costMicros,

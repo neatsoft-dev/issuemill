@@ -29,9 +29,14 @@ import { createEngineRoute } from "./routes/engine.ts"
 import {
   readEngineOverview,
   readEngineProject,
+  scopedOverview,
   scopedPage,
 } from "@server/engine-overview/read-overview.ts"
-import { readGroupScope, readSelectedScope } from "@server/engine-settings/groups.ts"
+import {
+  readGroupScope,
+  readProjectGroups,
+  readSelectedScope,
+} from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
@@ -296,7 +301,13 @@ app.route(
     limit: rateLimits.normal,
     chat: (id, now) => readChat(sql, id, now),
     chats: (now, run) => readChats(sql, run, now),
-    overview: () => allProjectsOverview.get(ALL_PROJECTS),
+    // Now is read once for all and cut to the viewer's groups (`scopedOverview`).
+    overview: async (_now, viewer) =>
+      scopedOverview(
+        await allProjectsOverview.get(ALL_PROJECTS),
+        await readGroupScope(sql, viewer.id, viewer.role),
+        await readProjectGroups(sql),
+      ),
     pushes: () => readPushStatus(sql),
     roleOf: (userId) => liveUserRole(sql, userId),
     // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).

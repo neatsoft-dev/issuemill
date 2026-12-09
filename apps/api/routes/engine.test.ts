@@ -161,8 +161,8 @@ function buildApp(
       checks.push(name)
       return Promise.resolve(STATES[name] ?? `free`)
     },
-    overview: (now) => {
-      calls.push(now)
+    overview: (now, viewer) => {
+      calls.push([now, viewer])
       return failing
         ? Promise.reject(new Error(`relation does not exist`))
         : Promise.resolve(overview)
@@ -245,14 +245,14 @@ const getRuns = (
 ) => app.request(`${API_URL}/engine/runs${query}`, { headers })
 
 describe(`engine routes`, () => {
-  it(`answers the overview to an operator, read as of now`, async () => {
+  it(`answers the overview to an operator, read as of now and cut to the signed-in viewer`, async () => {
     const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
     const { app, calls, limited } = buildApp(operator)
     const response = await get(app)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(overview)
-    expect(calls).toEqual([NOW])
+    expect(calls).toEqual([[NOW, { id: 7, role: UserRole.OPERATOR }]])
     expect(limited).toHaveLength(1)
   })
 

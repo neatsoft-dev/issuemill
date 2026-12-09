@@ -1,6 +1,7 @@
 # Now
 
-Now, the operator's home, shows every project of the old engine on one page, read from the
+Now, the operator's home, shows every project of the old engine you may see
+([Who sees what](#who-sees-what)) on one page, read from the
 [engine mirror](engine-mirror.md) and the [transcript import](engine-import.md), and updates itself
 when a pass of either changes rows. Each project also has [a page of its own](engine-project-page.md).
 
@@ -15,7 +16,7 @@ when a pass of either changes rows. Each project also has [a page of its own](en
 | SPA, `/dashboard…`                 | The old addresses, replaced by the matching new one.                  |
 | Rail, "Now"                        | The first entry, with the count of what needs the owner.              |
 | Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |
-| `GET /api/engine/overview`         | The SPA's read of the overview. Anyone below operator gets 404.       |
+| `GET /api/engine/overview`         | The SPA's read, cut to your groups. Anyone below operator gets 404.   |
 | `GET /api/engine/projects/:name`   | The SPA's read of a project's page. 404 below operator, too.          |
 | `GET /api/admin/engine/overview`   | The admin app's read.                                                 |
 
@@ -161,6 +162,24 @@ with arktype against the limits an ask holds (`Decision` in `libs/domain/engine/
 10 options, a label of at most 200 characters, a detail of at most 1,000, a context of at most
 4,000), and a bad one leaves that ask out. A list of strings keeps at most 50 entries. The
 queue shows at most 200 open items. A PR or a waiting row links only to `https://github.com/`.
+
+## Who sees what
+
+Now shows only the projects of your groups, every one of them at once
+([Groups](engine-projects.md#groups)): an operator below administrator sees those of the groups
+they are a member of, and an administrator also those of no group. A project of another group does
+not appear. The API reads the overview of all projects once and cuts it for each request
+(`scopedOverview` in `libs/server/engine-overview/read-overview.ts`), with the groups read fresh,
+so a project that moves shows on the next read.
+
+- **Cut to your groups:** everything that names a project, an issue or a group: the project list,
+  the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the
+  open queue items (by the issue's repository), the banner's runs and held groups, "Spend by
+  project" and "Slowest steps". "Time lost" groups lessons of every project into one text, so it
+  shows only to someone who sees every group and the projects of no group.
+- **The engine's, for everyone:** numbers that name nothing: the key figures, the daily spend,
+  today's spend, the group limits' sum, the queue's counts, the outcomes, the stalls' times, the
+  last import, the pause and whether any lead limit is above 0.
 
 ## Live updates
 

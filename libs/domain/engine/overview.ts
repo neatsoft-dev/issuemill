@@ -178,6 +178,11 @@ export interface BannerRun {
   id: string
   /** `owner/repo#n`, when the run worked on an issue. */
   issue: string | null
+  /**
+   * The short project name, from the issue or the folder ({@link projectOf}): what Now cuts the
+   * banner's runs to the viewer's groups by.
+   */
+  project: string
   status: string
   startedAt: string
   /** Micros, millionths of a dollar. */
@@ -187,8 +192,6 @@ export interface BannerRun {
 /** A lead run of the runs card. */
 export interface EngineRun extends BannerRun {
   name: string
-  /** The short project name, from the issue or the folder ({@link projectOf}). */
-  project: string
   mode: RunMode
   /** The queue item's title of the run's issue. */
   title: string | null

@@ -111,8 +111,11 @@ export interface EngineRouteDependencies {
   chat(id: string, now: Date): Promise<EngineChat | null>
   /** Reads the chats list as of `now`: those about run `run` only, or every chat for `null`. */
   chats(now: Date, run: string | null): Promise<EngineChatList>
-  /** Reads the overview of all projects as of `now`. */
-  overview(now: Date): Promise<EngineOverview>
+  /**
+   * Reads the overview of all projects as of `now`, cut to the projects of the groups `viewer` sees
+   * (docs/engine-overview.md, "Who sees what").
+   */
+  overview(now: Date, viewer: EngineViewer): Promise<EngineOverview>
   /** Reads the recorded push state and the latest test push request. */
   pushes(): Promise<EnginePushStatus>
   /** The person's role read live, never from the session; `null` when they are gone or blocked. */
@@ -160,7 +163,7 @@ export interface EngineRouteDependencies {
  * list's run in their query; any other query string is ignored, except by the chats list, which refuses it. It
  * holds reads only: the engine's writes are operations (`features/engine/operations.ts`).
  *
- * - `GET /overview` answers the {@link EngineOverview} of all projects.
+ * - `GET /overview` answers the {@link EngineOverview} of all projects the viewer's groups see.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
  *   runs going now, lead limit, queued items, "Needs you" rows, 7-day spend and whether it is live,
  *   the engine's own pause and lead ceiling, which the Limits page sets, and who changed each
@@ -228,7 +231,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       await next()
     })
     .use(dependencies.limit)
-    .get(`/overview`, async (c) => c.json(await dependencies.overview(now())))
+    .get(`/overview`, async (c) => c.json(await dependencies.overview(now(), viewerOf(c))))
     .get(`/projects`, async (c) => {
       const query = ProjectsQuery(c.req.query())
       if (query instanceof type.errors) {
