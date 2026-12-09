@@ -18,14 +18,15 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   number, always 7 (the title comes from `PageHeader`, never a hard-coded `h1`), 8 (a touch target
   of at least 44 px, so a link alone on its line gets `min-h-11 sm:min-h-9`) and 12 (the rail holds
   only the destinations that rule lists).
-- **A change a person sees:** walk each changed screen in Chromium at 390 and 360 px, in English
-  and in Arabic (or the app's other right-to-left language), with `deno task screens <route>`
-  (`--admin` for the admin app) where the repository has it, never a temporary walk spec. Check that
-  every interpolated name, number, sum or duration reads whole and in order in Arabic, a zero or
-  plural form chosen from the number, never its formatted digits; every label, hint, empty and
-  offline state, and each earlier state kept unless the spec removes it; every dialog closes with
-  focus back on the control that opened it. The report lists each spec line with the `file:line`
-  that meets it, or the departure and why; a line that changes with the width is checked at both.
+- **A change a person sees:** before review, walk each changed screen in Chromium at 390 and 360 px,
+  in English and in Arabic (or the app's other right-to-left language), with
+  `deno task screens <route>` (`--admin` for the admin app) where the repository has it, never a
+  temporary walk spec. Check that every interpolated name, number, sum or duration reads whole and
+  in order in Arabic, a zero or plural form chosen from the number, never its formatted digits;
+  every label, hint, empty and offline state, and each earlier state kept unless the spec removes
+  it; every dialog closes with focus back on the control that opened it. The report lists each spec
+  line with the `file:line` that meets it, or the departure and why; a line that changes with the
+  width is checked at both.
 - **Focus, keyboard, form validation, overflow or layout:** before review, one `e2e:local` run of
   its spec for focus, keyboard or validation, and a 390 px screenshot for overflow or layout
   (happy-dom has no native validation and no layout).

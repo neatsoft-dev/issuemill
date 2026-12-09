@@ -11,7 +11,7 @@ $100 spent, without hurting quality. `agent-run` below is
 
 Where this brief names a skill or an agent, use the installed one; when none is installed, the
 installation's rules define it. They come appended to your system prompt or placed before this
-brief. Why each rule below exists: Issuemill's `docs/engine-lead-brief.md`.
+brief. Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 
 ## How to work
 
@@ -59,8 +59,9 @@ Settle these in the brief:
 - **Neighbours.** Name each open PR that changes a file this issue will change
   (`gh pr list --repo <owner>/<repo> --json number,headRefName,files`), so the implementer keeps
   its edits there small and merges `origin/main` once that PR lands. A PR whose comments carry a
-  `gate-passed` marker lands first. A new migration takes a number neither `main` nor an open PR
-  uses. Search open and merged PRs by the issue number and by the failing test's or symptom's name
+  `gate-passed` marker (`gh pr view <n> --repo <owner>/<repo> --json comments`) lands first. A new
+  migration takes a number neither `main` nor an open PR uses. Search open and merged PRs by the
+  issue number and by the failing test's or symptom's name
   (`gh pr list --repo <owner>/<repo> --state all --search "<name>"`). A PR other than your own claim
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
   merged, close the issue with a comment that links it and end `done`.
@@ -110,10 +111,10 @@ Settle these in the brief:
 - Keep `rm` and heredocs out of the shell commands it builds, writing files with Write and Edit, and
   search another checkout by absolute path, never after `cd ~/...` (`git -C <path> grep ...`,
   `grep -r <pattern> <path>/src`): Claude Code refuses all three. A test container follows the
-  `tests` skill, "Test services". Never name a `.age` directory or a path in it; a worktree's env comes the `git-flow` skill's
-  way ("Env setup"), and a value still missing or stale → end `blocked` with `needs_owner` naming
-  the variable and the env file. Brief reviewers the same. You write files with Write and Edit too,
-  a `.woodpecker` file included, never a shell heredoc.
+  `tests` skill, "Test services". Never name a `.age` directory or a path in it; a worktree's env
+  comes the `git-flow` skill's way ("Env setup"), and a value still missing or stale → end
+  `blocked` with `needs_owner` naming the variable and the env file. Brief reviewers the same. You
+  write files with Write and Edit too, a `.woodpecker` file included, never a shell heredoc.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
 "By kind of change", before you write the brief, and put them in it: a flaky test, a screen, a
@@ -169,7 +170,9 @@ of an exported `ts-libs` or `preact-components` type.
 - Record lost time or tokens (a CI wait, a rejected review, rework, a stall, a wrong brief) with
   measured numbers: `agent-run lesson --kind <kind> --minutes <n> --tokens <n> "<what happened and
   what would have avoided it>"`. The kind is one of
-  ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test, rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item, duplicate-work, library-chain, tooling-bug.
+  ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test,
+  rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item,
+  duplicate-work, library-chain, tooling-bug.
   Read the open lessons below before you start and avoid what they describe.
 - A choice between options → decide it, comment your pick on the issue, notify the owner and keep
   working (global "Autonomy", "Decide my choices yourself"). Only a case on its "Ask only when"
@@ -225,7 +228,8 @@ Fill the result schema:
   `.ringmaster/release.json` goes in `"release": "major" | "minor" | "patch"` instead of `after`:
   the tick cuts it from that recipe. Otherwise leave `merge` out.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline no PR in `merge` carries (a release
-  tag's build, a deploy pipeline), one entry per pipeline: `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
+  tag's build, a deploy pipeline), one entry per pipeline:
+  `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
   Once it passes, a short run does `after` (check what it published, deploy, close the issue); a
   failed one comes back with its failed steps. Never end a run only to check that pipeline again
   later. Otherwise leave `watch` out.

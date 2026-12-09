@@ -73,6 +73,19 @@ const BRIEFS = [
 
 /** The page of rules by kind of change that the lead brief sends a lead to. */
 const LEAD_BRIEF_PAGE = new URL(`../../../docs/engine-lead-brief.md`, import.meta.url)
+/** Every kind of change the page holds rules for, as its items title them. */
+const LEAD_BRIEF_KINDS = [
+  `A flaky test`,
+  `A screen`,
+  `A change a person sees`,
+  `Focus, keyboard, form validation, overflow or layout`,
+  `A parity rule`,
+  `Code moved into another process`,
+  `A demo video`,
+  `A \`preact-components\` bump`,
+  `A library child`,
+  `A new member of an exported \`ts-libs\` or \`preact-components\` type`,
+]
 
 Deno.test(`an unset or empty ENGINE_HARNESS picks the shipped harness`, () => {
   expect(harnessDir(env())).toBe(SHIPPED_HARNESS_DIR)
@@ -247,8 +260,14 @@ Deno.test(`the lead brief sends a lead to the installation's page of rules by ki
   expect(brief).toContain(`/opt/ringmaster/docs/engine-lead-brief.md\`,\n"By kind of change"`)
   const page = await runtimeFileSystem.readText(fromFileUrl(LEAD_BRIEF_PAGE))
   expect(page).toContain(`\n## By kind of change\n`)
-  for (const kind of [`A flaky test`, `A screen`, `A change a person sees`, `A library child`]) {
-    expect(page).toContain(`- **${kind}`)
+  const kindsSection = page!.split(`\n## By kind of change\n`)[1].split(`\n## `)[0]
+  const kindsSentence = brief.split(`The issue is one of these kinds`)[1].split(`\n#`)[0]
+    .replace(/\s+/g, ` `)
+  for (const kind of LEAD_BRIEF_KINDS) {
+    expect({ kind, onPage: kindsSection.includes(`\n- **${kind}`) })
+      .toEqual({ kind, onPage: true })
+    expect({ kind, inBrief: kindsSentence.includes(`${kind[0].toLowerCase()}${kind.slice(1)}`) })
+      .toEqual({ kind, inBrief: true })
   }
 })
 
