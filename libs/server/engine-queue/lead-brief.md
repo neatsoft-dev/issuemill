@@ -171,8 +171,9 @@ of an exported `ts-libs` or `preact-components` type.
   what would have avoided it>"`. The kind is one of
   ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test, rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item, duplicate-work, library-chain, tooling-bug.
   Read the open lessons below before you start and avoid what they describe.
-- Stuck on a decision → the `wave` skill's `needs-decision` comment, then end `blocked` with
-  `decision` filled.
+- A choice between options → decide it, comment your pick on the issue, notify the owner and keep
+  working (global "Autonomy", "Decide my choices yourself"). Only a case on its "Ask only when"
+  list, or the secret-token question (global "TS style"), ends `blocked` with `decision` filled.
 - Your session compacted twice → stop where you are, note it, and end `parked`, saying where the
   work stands (branch, PR, what is left), with the `wave` skill's full handoff ("The handoff") in
   `handoff`. A later tick resumes the issue first from it.

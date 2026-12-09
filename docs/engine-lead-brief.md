@@ -115,6 +115,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   differs; a required type member breaks every app's type check on its next bump; a pinned
   `ts-libs` version blocks the app until both libraries are released; a flaky test's repeat runs of
   whole suites under load hold a lead slot for over an hour.
+- **Choices the lead makes.** A run that ends `blocked` on a choice costs another run's start-up
+  and waits for the owner's answer, while a wrong pick costs one revert after the owner overrules
+  it on the issue.
 - **90 minutes.** A run that long rarely finishes and burns its budget at the deadline.
 - **The decision file in a worktree of the memory repository.** The main checkout can hold the
   owner's uncommitted changes, and a file left there is in no commit and blocks its fast-forward.
