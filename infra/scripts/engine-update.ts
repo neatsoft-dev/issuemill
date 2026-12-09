@@ -4,16 +4,17 @@
  * its own, which it makes on its first run and gives the main checkout's age key each pass
  * ({@link prepareCheckout}): when main is ahead of the commit the state file records as deployed,
  * its checks are green and the clone is clean, it fast-forwards the clone, decrypts the env files
- * and runs `deno task deploy`, which reloads the units itself. While main's newest checks are not green, it deploys
- * the newest green commit between it and the deployed one instead, even past red ones
- * ({@link pickTarget}). A clean
- * checkout left off main, whose head main contains, goes back to main first. Every decision is
+ * and runs `deno task deploy`, which reloads the units itself. While main's newest checks are not
+ * green, it deploys the newest green commit between it and the deployed one instead, even past red
+ * ones ({@link pickTarget}). A clean checkout left off main, whose head main contains, goes back to
+ * main first, but only when that commit is not deployed and has not failed twice. Every decision is
  * {@link decide}'s, from facts the pass gathers; the rest only runs commands, each with a
  * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
  * holds for an hour while main is ahead, or a failing pass, which cannot tell, fails for an hour,
  * the pass pushes, then again once a day while it holds ({@link afterSkip}), and the daily report
- * opens with it ({@link stoppedDeploys}). Prints one JSON line and exits with {@link REPORTED_FAILURE} when a command
- * failed; a script that cannot load exits 1, and its unit's OnFailure= handler pushes for it.
+ * opens with it ({@link stoppedDeploys}). Prints one JSON line and exits with
+ * {@link REPORTED_FAILURE} when a command failed; a script that cannot load exits 1, and its
+ * unit's OnFailure= handler pushes for it.
  *
  * @module
  */

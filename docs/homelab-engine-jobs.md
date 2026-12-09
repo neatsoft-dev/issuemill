@@ -367,9 +367,13 @@ commit sends one urgent push, `issuemill: deploy failed`, through `engine:push`
 sooner, delete the state file.
 
 A clone left off `main` (a detached head after `git checkout origin/main`, or another branch, put
-there by hand since no session should work in it) goes back to `main` by itself when it is clean and `origin/main` contains its head: the pass runs
-`git checkout --quiet main`, logs it as an `engine-update step`, and goes on in the same pass. One
-with local changes, or with a head `main` lacks, waits for a person, as below.
+there by hand since no session should work in it) goes back to `main` by itself when it is clean and
+`origin/main` contains its head: the pass runs `git checkout --quiet main`, logs it as an
+`engine-update step`, and goes on in the same pass. It switches only when there is something to
+deploy: steps 1 and 2 come first, so while the picked commit is the deployed one, or failed to
+deploy twice, the clone stays where it is, off `main`, with nothing wrong. The next commit on
+`main` brings it back. One with local changes, or with a head `main` lacks, waits for a person, as
+below.
 
 The file also holds why the update is stuck: the skip reason of the last pass (a checkout off
 `main`, dirty or diverged, checks not green, or a pass that failed before it could decide) and since
