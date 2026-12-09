@@ -1,0 +1,75 @@
+#!/bin/sh
+# The last step of `deno task deploy` (deploy.ts, planDeploy), run on the server from the app's
+# folder after the copy. The engine's user units are linked from that folder
+# (docs/homelab-engine-jobs.md), so the copy can rewrite them or add new ones. This script:
+#
+# 1. links each unit file in infra/systemd that no unit of that name is linked for yet, and names
+#    it; a new timer is linked but not started, and the line says how to start it;
+# 2. reloads systemd's user units;
+# 3. restarts the dispatcher and the chat starter when they run, and checks they still run after.
+#
+# It acts only when the dispatcher is linked from this folder, so a server without the engine, or
+# a second copy of the app on the engine's host, is left alone. It never fails the deploy, whose
+# app is up by now: each step that fails prints a warning, and the script exits 0.
+
+set -u
+
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+here=$(pwd -P)
+dispatcher=issuemill-engine-dispatcher.service
+chat=issuemill-engine-chat.service
+
+warn() {
+  echo "Warning: $*" >&2
+}
+
+if [ "$(readlink -f "$units/$dispatcher")" != "$here/infra/systemd/$dispatcher" ]; then
+  echo "The engine dispatcher is not linked from $here, so the deploy leaves the engine's units alone."
+  exit 0
+fi
+
+for file in infra/systemd/*.service infra/systemd/*.timer; do
+  [ -f "$file" ] || continue
+  name=${file##*/}
+  # A broken link counts as linked: it is left for a person to look at.
+  if [ -e "$units/$name" ] || [ -L "$units/$name" ]; then continue; fi
+  if ! systemctl --user link "$here/$file" >/dev/null; then
+    warn "could not link the new $name. Link it as docs/homelab-engine-jobs.md says."
+    continue
+  fi
+  case $name in
+    *.timer) echo "Linked the new $name. Start it with: systemctl --user enable --now $name" ;;
+    *) echo "Linked the new $name." ;;
+  esac
+done
+
+if ! systemctl --user daemon-reload; then
+  warn "systemctl --user daemon-reload failed, so systemd may still run the old unit files." \
+    "Run it by hand."
+fi
+
+running=""
+for unit in $dispatcher $chat; do
+  if systemctl --user is-active --quiet "$unit"; then running="$running $unit"; fi
+done
+[ -n "$running" ] || exit 0
+
+case $running in
+  *"$dispatcher"*) echo "Restarting$running. The dispatcher finishes its current pass first, which can take up to 5 minutes." ;;
+  *) echo "Restarting$running." ;;
+esac
+# Unquoted on purpose: one word per unit.
+# shellcheck disable=SC2086
+if ! systemctl --user try-restart $running; then
+  warn "systemctl --user try-restart$running failed."
+fi
+
+# A unit that cannot load its code exits within seconds of its start.
+sleep 10
+for unit in $running; do
+  state=$(systemctl --user is-active "$unit")
+  if [ "$state" != active ]; then
+    warn "$unit is ${state:-unknown} after its restart. Read why: journalctl --user -u $unit -n 50 --no-pager"
+  fi
+done
+exit 0

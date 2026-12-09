@@ -331,6 +331,11 @@ Each pass, `deno task engine:update`:
    cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
 4. else fast-forwards the clone, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
+   The deploy's last step (`infra/scripts/deploy-units.sh`) also links each unit file in
+   `infra/systemd` that is not linked yet and names it; a new timer still needs
+   `systemctl --user enable --now <timer>`. It prints a warning, and never fails the deploy, when
+   the reload or the restart fails or the dispatcher is not running 10 seconds after its restart.
+   It does nothing when the dispatcher is not linked from the deployed folder.
 
 A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
 push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting

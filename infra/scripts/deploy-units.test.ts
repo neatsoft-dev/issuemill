@@ -1,0 +1,297 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { join } from "@std/path"
+import { planDeploy, UNITS_SCRIPT } from "./deploy.ts"
+import { engineUnit } from "../../libs/domain/engine/machine-names.ts"
+
+// The script names the two units itself; taking them from engineUnit fails these tests on a rename.
+const DISPATCHER = engineUnit(`dispatcher`)
+const CHAT = engineUnit(`chat`)
+
+/**
+ * A fake `systemctl` first on PATH. It appends each call's arguments to FAKE_CALLS. `link` makes
+ * the symlink the real one makes, unless FAKE_LINK_EXIT is set; `daemon-reload` exits with
+ * FAKE_RELOAD_EXIT; `is-active` reads the state from FAKE_STATE/<unit> (none: inactive);
+ * `try-restart` exits with FAKE_RESTART_EXIT, else writes FAKE_AFTER (`active` when unset) as the
+ * state of each unit that was active.
+ */
+const FAKE_SYSTEMCTL = `#!/bin/sh
+printf '%s\\n' "$*" >>"$FAKE_CALLS"
+[ "$1" = --user ] && shift
+cmd=$1
+shift
+case $cmd in
+  link)
+    [ -z "\${FAKE_LINK_EXIT:-}" ] || exit "$FAKE_LINK_EXIT"
+    ln -s "$1" "$HOME/.config/systemd/user/\${1##*/}" ;;
+  daemon-reload) exit "\${FAKE_RELOAD_EXIT:-0}" ;;
+  is-active)
+    quiet=""
+    if [ "$1" = --quiet ]; then quiet=1; shift; fi
+    state=$(cat "$FAKE_STATE/$1" 2>/dev/null || echo inactive)
+    [ -n "$quiet" ] || echo "$state"
+    [ "$state" = active ] ;;
+  try-restart)
+    [ "\${FAKE_RESTART_EXIT:-0}" = 0 ] || exit "$FAKE_RESTART_EXIT"
+    for unit; do
+      if [ "$(cat "$FAKE_STATE/$unit" 2>/dev/null)" = active ]; then
+        echo "\${FAKE_AFTER-active}" >"$FAKE_STATE/$unit"
+      fi
+    done ;;
+  *) exit 64 ;;
+esac
+`
+
+/** A fake `sleep` that returns at once and records the wait. */
+const FAKE_SLEEP = `#!/bin/sh
+printf 'sleep %s\\n' "$*" >>"$FAKE_CALLS"
+`
+
+interface Server {
+  /** The app's folder, as PATH_ON_SERVER names it. */
+  app: string
+  /** systemd's user unit folder in the temporary home. */
+  units: string
+  /** Links `name` from `folder`'s infra/systemd, as `systemctl --user link` would. */
+  link(name: string, folder?: string): Promise<void>
+  /** Sets a unit's state for `is-active`. */
+  setState(unit: string, state: string): Promise<void>
+  /** Runs planDeploy's last step in a shell, as ssh would, with `env` for the fakes. */
+  deploy(env?: Record<string, string>): Promise<{ code: number; out: string; calls: string[] }>
+}
+
+/**
+ * A temporary server: an app folder (under a name with a space and a quote, reached through a
+ * symlink, as `~/apps/ringmaster-next` is) holding the script and `files` in infra/systemd, a
+ * home, and fake `systemctl` and `sleep`. Removed after `body`.
+ */
+async function withServer(
+  files: string[],
+  body: (server: Server) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir()
+  try {
+    const real = join(dir, `the app's folder`)
+    await Deno.mkdir(join(real, `infra/scripts`), { recursive: true })
+    await Deno.mkdir(join(real, `infra/systemd`))
+    await Deno.copyFile(UNITS_SCRIPT, join(real, UNITS_SCRIPT))
+    for (const name of files) {
+      await Deno.writeTextFile(join(real, `infra/systemd`, name), `[Unit]\n`)
+    }
+    const app = join(dir, `app-link`)
+    await Deno.symlink(real, app)
+    const home = join(dir, `home`)
+    const units = join(home, `.config/systemd/user`)
+    await Deno.mkdir(units, { recursive: true })
+    const bin = join(dir, `bin`)
+    await Deno.mkdir(bin)
+    await Deno.writeTextFile(join(bin, `systemctl`), FAKE_SYSTEMCTL, { mode: 0o755 })
+    await Deno.writeTextFile(join(bin, `sleep`), FAKE_SLEEP, { mode: 0o755 })
+    const state = join(dir, `state`)
+    await Deno.mkdir(state)
+    const calls = join(dir, `calls`)
+    await body({
+      app,
+      units,
+      link: (name, folder = app) =>
+        Deno.symlink(join(folder, `infra/systemd`, name), join(units, name)),
+      setState: (unit, value) => Deno.writeTextFile(join(state, unit), value),
+      async deploy(env = {}) {
+        const step = planDeploy({ SSH_TO_SERVER: `h`, PATH_ON_SERVER: app }, `infra/envs/.env.x`)
+          .at(-1)!
+        const output = await new Deno.Command(`sh`, {
+          args: [`-c`, step.args[1]],
+          clearEnv: true,
+          env: {
+            HOME: home,
+            PATH: `${bin}:/usr/bin:/bin`,
+            FAKE_CALLS: calls,
+            FAKE_STATE: state,
+            ...env,
+          },
+          stdout: `piped`,
+          stderr: `piped`,
+        }).output()
+        const decoder = new TextDecoder()
+        const text = await Deno.readTextFile(calls).catch(() => ``)
+        return {
+          code: output.code,
+          out: decoder.decode(output.stdout) + decoder.decode(output.stderr),
+          calls: text.split(`\n`).filter(Boolean),
+        }
+      },
+    })
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+}
+
+/** A server whose engine is installed from the app folder, with both long-running units up. */
+async function withEngine(
+  files: string[],
+  body: (server: Server) => Promise<void>,
+): Promise<void> {
+  await withServer([DISPATCHER, CHAT, ...files], async (server) => {
+    await server.link(DISPATCHER)
+    await server.link(CHAT)
+    await server.setState(DISPATCHER, `active`)
+    await server.setState(CHAT, `active`)
+    await body(server)
+  })
+}
+
+const RESTARTS = [
+  `--user daemon-reload`,
+  `--user is-active --quiet ${DISPATCHER}`,
+  `--user is-active --quiet ${CHAT}`,
+  `--user try-restart ${DISPATCHER} ${CHAT}`,
+  `sleep 10`,
+  `--user is-active ${DISPATCHER}`,
+  `--user is-active ${CHAT}`,
+]
+
+Deno.test(`the units step leaves a server without the engine alone and does not fail`, async () => {
+  await withServer([DISPATCHER], async (server) => {
+    const { code, out, calls } = await server.deploy()
+    expect(code).toBe(0)
+    expect(out).toContain(`is not linked from`)
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test(`the units step leaves the engine of another folder alone`, async () => {
+  await withServer([DISPATCHER], async (server) => {
+    const other = join(server.units, `..`, `other`)
+    await Deno.mkdir(join(other, `infra/systemd`), { recursive: true })
+    await Deno.writeTextFile(join(other, `infra/systemd`, DISPATCHER), `[Unit]\n`)
+    await server.link(DISPATCHER, other)
+    const { code, out, calls } = await server.deploy()
+    expect(code).toBe(0)
+    expect(out).toContain(`is not linked from`)
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test(`the units step reloads and restarts the running units, through a symlinked folder`, async () => {
+  await withEngine([], async (server) => {
+    const { code, out, calls } = await server.deploy()
+    expect(code).toBe(0)
+    expect(calls).toEqual(RESTARTS)
+    expect(out).toContain(`Restarting ${DISPATCHER} ${CHAT}. The dispatcher finishes its current`)
+    expect(out).not.toContain(`Warning`)
+  })
+})
+
+Deno.test(`the units step links a unit file new in infra/systemd and names it`, async () => {
+  await withEngine([`issuemill-x.service`, `issuemill-x.timer`], async (server) => {
+    const { code, out, calls } = await server.deploy()
+    expect(code).toBe(0)
+    expect(await Deno.realPath(join(server.units, `issuemill-x.timer`)))
+      .toBe(await Deno.realPath(join(server.app, `infra/systemd/issuemill-x.timer`)))
+    expect(await Deno.realPath(join(server.units, `issuemill-x.service`)))
+      .toBe(await Deno.realPath(join(server.app, `infra/systemd/issuemill-x.service`)))
+    expect(out).toContain(`Linked the new issuemill-x.service.\n`)
+    expect(out).toContain(
+      `Linked the new issuemill-x.timer. Start it with: ` +
+        `systemctl --user enable --now issuemill-x.timer`,
+    )
+    // Linked once each, the linked dispatcher and chat starter not again, and nothing enabled.
+    expect(calls.filter((call) => call.includes(` link `)).map((call) => call.split(`/`).at(-1)))
+      .toEqual([`issuemill-x.service`, `issuemill-x.timer`])
+    expect(calls.some((call) => call.includes(`enable`))).toBe(false)
+  })
+})
+
+Deno.test(`the units step leaves a broken link of a unit's name as it is`, async () => {
+  await withEngine([`issuemill-x.timer`], async (server) => {
+    await Deno.symlink(`/nowhere/issuemill-x.timer`, join(server.units, `issuemill-x.timer`))
+    const { code, out, calls } = await server.deploy()
+    expect(code).toBe(0)
+    expect(calls).toEqual(RESTARTS)
+    expect(out).not.toContain(`Linked`)
+  })
+})
+
+Deno.test(`a unit file the step cannot link is named in a warning, and the reload goes on`, async () => {
+  await withEngine([`issuemill-x.timer`], async (server) => {
+    const { code, out, calls } = await server.deploy({ FAKE_LINK_EXIT: `1` })
+    expect(code).toBe(0)
+    expect(out).toContain(`Warning: could not link the new issuemill-x.timer.`)
+    expect(calls.slice(1)).toEqual(RESTARTS)
+  })
+})
+
+Deno.test(`a failing daemon-reload prints a warning, and the restart still runs`, async () => {
+  await withEngine([], async (server) => {
+    const { code, out, calls } = await server.deploy({ FAKE_RELOAD_EXIT: `1` })
+    expect(code).toBe(0)
+    expect(out).toContain(`Warning: systemctl --user daemon-reload failed`)
+    expect(calls).toEqual(RESTARTS)
+  })
+})
+
+Deno.test(`a failing restart prints a warning`, async () => {
+  await withEngine([], async (server) => {
+    const { code, out } = await server.deploy({ FAKE_RESTART_EXIT: `1` })
+    expect(code).toBe(0)
+    expect(out).toContain(`Warning: systemctl --user try-restart ${DISPATCHER} ${CHAT} failed.`)
+  })
+})
+
+Deno.test(`a unit that is not active after its restart is named in a warning`, async () => {
+  await withEngine([], async (server) => {
+    const { code, out } = await server.deploy({ FAKE_AFTER: `activating` })
+    expect(code).toBe(0)
+    expect(out).toContain(
+      `Warning: ${DISPATCHER} is activating after its restart. ` +
+        `Read why: journalctl --user -u ${DISPATCHER} -n 50 --no-pager`,
+    )
+    expect(out).toContain(`Warning: ${CHAT} is activating after its restart.`)
+  })
+})
+
+Deno.test(`the units step restarts only the units that run, and nothing when none does`, async () => {
+  await withEngine([], async (server) => {
+    await server.setState(CHAT, `inactive`)
+    const one = await server.deploy()
+    expect(one.out).toContain(`The dispatcher finishes its current pass first`)
+    expect(one.calls).toContain(`--user try-restart ${DISPATCHER}`)
+    expect(one.calls).not.toContain(`--user is-active ${CHAT}`)
+    await server.setState(DISPATCHER, `failed`)
+    const none = await server.deploy()
+    expect(none.code).toBe(0)
+    expect(none.out).not.toContain(`Restarting`)
+    expect(none.calls.slice(one.calls.length)).toEqual([
+      `--user daemon-reload`,
+      `--user is-active --quiet ${DISPATCHER}`,
+      `--user is-active --quiet ${CHAT}`,
+    ])
+  })
+})
+
+Deno.test(`a restart of the chat starter alone says nothing about the dispatcher`, async () => {
+  await withEngine([], async (server) => {
+    await server.setState(DISPATCHER, `inactive`)
+    const { out, calls } = await server.deploy()
+    expect(calls).toContain(`--user try-restart ${CHAT}`)
+    expect(out).toContain(`Restarting ${CHAT}.\n`)
+    expect(out).not.toContain(`dispatcher finishes`)
+  })
+})
+
+Deno.test(`a unit whose state cannot be read after its restart is named in a warning`, async () => {
+  await withEngine([], async (server) => {
+    const { out } = await server.deploy({ FAKE_AFTER: `` })
+    expect(out).toContain(`Warning: ${DISPATCHER} is unknown after its restart.`)
+  })
+})
+
+Deno.test(`a server without the units script gets a warning, and the deploy goes on`, async () => {
+  await withEngine([], async (server) => {
+    await Deno.remove(join(server.app, UNITS_SCRIPT))
+    const { code, out, calls } = await server.deploy()
+    expect(code).toBe(0)
+    expect(out).toContain(`Warning: ${UNITS_SCRIPT} did not run`)
+    expect(calls).toEqual([])
+  })
+})

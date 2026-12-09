@@ -232,6 +232,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-update-failed.test.ts`,
       `infra/scripts/process-group.test.ts`,
       `infra/scripts/heavy.test.ts`,
+      `infra/scripts/deploy-units.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
     ],
@@ -251,6 +252,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
+  },
+  // The deploy's units step runs under sh with a fake systemctl, in a temporary home.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
+    paths: [`infra/scripts/deploy-units.test.ts`],
   },
   // Runs infra/scripts/heavy.sh against fake limiters in a temp dir, and reads deno.jsonc's tasks.
   {

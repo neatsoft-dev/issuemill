@@ -37,6 +37,10 @@
  * That task refuses a host port something else holds before it changes anything, and starts the
  * product before the optional services (compose-checks.ts).
  *
+ * A fifth step never stops it: `infra/scripts/deploy-units.sh` links the engine's new unit files,
+ * reloads its user units and restarts a running dispatcher there, and prints a warning for each
+ * part that fails.
+ *
  * @module
  */
 
@@ -44,7 +48,6 @@ import { error, log, success } from "./+lib.ts"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
-import { engineUnit } from "../../libs/domain/engine/machine-names.ts"
 
 /** The env file used when no argument names one. */
 export const DEFAULT_ENV_FILE = "infra/envs/.env.prod"
@@ -273,19 +276,18 @@ export async function readWorkingTreeStatus(cwd?: string): Promise<string> {
   return decoder.decode(output.stdout)
 }
 
+/**
+ * Links new engine unit files, reloads the user units and restarts a running dispatcher and chat
+ * starter on the server, warning on each failure without failing the deploy.
+ */
+export const UNITS_SCRIPT = "infra/scripts/deploy-units.sh"
+
 /** One program to run, with its arguments, and what to call it in the log. */
 export interface DeployStep {
   label: string
   command: "rsync" | "ssh"
   args: string[]
 }
-
-/**
- * Reloads the linked user units and restarts a running dispatcher and chat starter, so each runs
- * the new code; never fails the deploy.
- */
-export const UNITS_COMMAND = `(systemctl --user daemon-reload && ` +
-  `systemctl --user try-restart ${engineUnit(`dispatcher`)} ${engineUnit(`chat`)}) || true`
 
 /**
  * Builds the deploy steps from the env file's values. Runs nothing.
@@ -302,6 +304,10 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
     `cd ${shellQuote(path)}`,
     `${denoPath} task compose up -d --build`,
   ].join(" && ")
+  // Never fails the deploy: the script warns on each step that fails and exits 0, and a script
+  // that cannot run at all prints a warning too.
+  const unitsCommand = `cd ${shellQuote(path)} && sh ${UNITS_SCRIPT} || ` +
+    `echo "Warning: ${UNITS_SCRIPT} did not run, so the engine units were not reloaded." >&2`
   // An earlier start without the file leaves an empty directory there (Docker creates one for a
   // missing bind-mount source); `rmdir` removes only an empty one. A file that exists is kept.
   const vapidCommand = [
@@ -345,9 +351,8 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
     { label: "Creating web push keys if missing", command: "ssh", args: [server, vapidCommand] },
     { label: "Starting the app", command: "ssh", args: [server, remoteCommand] },
     // The engine's user units are linked from this checkout (docs/homelab-engine-jobs.md), so the
-    // copy above can rewrite them: reload, and restart the dispatcher only when it already runs.
-    // A server without them, or without a user systemd, skips this step without failing.
-    { label: "Reloading the engine units", command: "ssh", args: [server, UNITS_COMMAND] },
+    // copy above can rewrite them or add new ones: see the script for what it does.
+    { label: "Reloading the engine units", command: "ssh", args: [server, unitsCommand] },
   ]
 }
 

@@ -500,16 +500,15 @@ Deno.test("a deploy from a checkout with an untracked file stops and names it", 
   })
 })
 
-Deno.test("planDeploy reloads the engine units after the app starts, without failing the deploy", () => {
+Deno.test("planDeploy runs the units script in the quoted path last, after the app starts", () => {
   const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE)
   expect(steps.at(-1)).toEqual({
     label: "Reloading the engine units",
     command: "ssh",
     args: [
       "h",
-      `(systemctl --user daemon-reload && ` +
-      `systemctl --user try-restart issuemill-engine-dispatcher.service ` +
-      `issuemill-engine-chat.service) || true`,
+      `cd '/srv/app' && sh infra/scripts/deploy-units.sh || ` +
+      `echo "Warning: infra/scripts/deploy-units.sh did not run, so the engine units were not reloaded." >&2`,
     ],
   })
 })
