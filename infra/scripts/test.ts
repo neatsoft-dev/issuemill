@@ -64,6 +64,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-runs/chat-starter.test.ts`,
       `libs/server/engine-runs/harness.test.ts`,
       `libs/server/engine-lessons/retro.test.ts`,
+      `libs/server/engine-review/direction.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
@@ -86,6 +87,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=libs/server/engine-lessons/retro-brief.md`],
     paths: [`libs/server/engine-lessons/retro.test.ts`],
   },
+  // The direction review's test reads the shipped direction brief.
+  {
+    flags: [`--allow-read=libs/server/engine-review/direction-brief.md`],
+    paths: [`libs/server/engine-review/direction.test.ts`],
+  },
   // The chat starter's test renders both chat briefs from their files.
   {
     flags: [
@@ -96,7 +102,7 @@ export const GROUPS: TestGroup[] = [
   // The harness's test reads the shipped harness and every brief a run gets.
   {
     flags: [
-      `--allow-read=harness,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md`,
+      `--allow-read=harness,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md,libs/server/engine-review/direction-brief.md`,
     ],
     paths: [`libs/server/engine-runs/harness.test.ts`],
   },

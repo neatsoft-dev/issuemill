@@ -175,26 +175,42 @@ export function reviewReads(
       const { account } = await readRunAccount(sql, codeProject(null, cwd))
       return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
-    lastReview: async (cwd) => {
-      const [row] = await sql<{ at: Date | null }[]>`
-        SELECT MAX(started_at) AS at FROM runs
-        WHERE ${marked()} AND cwd = ${cwd}
-          AND status NOT IN (${RunStatus.Failed}, ${RunStatus.Limited})`
-      return row?.at ?? null
-    },
-    dayCost: async () => {
-      const [row] = await sql<{ micros: string | null }[]>`
-        SELECT SUM(CASE WHEN status = ${RunStatus.Running} THEN budget_micros
-                        ELSE COALESCE(cost_micros, 0) END) AS micros
-        FROM runs
-        WHERE ${marked()} AND started_at > ${new Date(now().getTime() - 86_400_000)}`
-      return Number(row?.micros ?? 0)
-    },
+    lastReview: (cwd) => lastRunOf(sql, marked(), cwd),
+    dayCost: () => costSince(sql, marked(), new Date(now().getTime() - 86_400_000)),
   }
 }
 
+/** When the newest run that `match` selects in `cwd`, and that did not fail or hit the usage limit, started. */
+export async function lastRunOf(
+  sql: postgres.Sql,
+  match: postgres.PendingQuery<postgres.Row[]>,
+  cwd: string,
+): Promise<Date | null> {
+  const [row] = await sql<{ at: Date | null }[]>`
+    SELECT MAX(started_at) AS at FROM runs
+    WHERE ${match} AND cwd = ${cwd}
+      AND status NOT IN (${RunStatus.Failed}, ${RunStatus.Limited})`
+  return row?.at ?? null
+}
+
+/** What the runs `match` selects, started after `since`, cost, a running one at its budget, in micros. */
+export async function costSince(
+  sql: postgres.Sql,
+  match: postgres.PendingQuery<postgres.Row[]>,
+  since: Date,
+): Promise<number> {
+  const [row] = await sql<{ micros: string | null }[]>`
+    SELECT SUM(CASE WHEN status = ${RunStatus.Running} THEN budget_micros
+                    ELSE COALESCE(cost_micros, 0) END) AS micros
+    FROM runs
+    WHERE ${match} AND started_at > ${since}`
+  return Number(row?.micros ?? 0)
+}
+
 /** Why no review starts today at all, or null: the old engine may run, a deploy runs, or a pause. */
-export async function engineStop(deps: ReviewDeps): Promise<string | null> {
+export async function engineStop(
+  deps: Pick<ReviewDeps, `oldEngineState` | `deployRefusal` | `ownPause`>,
+): Promise<string | null> {
   return await guard(deps) ?? retroStop(await deps.ownPause())
 }
 
@@ -271,16 +287,22 @@ export const reviewInput = (brief: string, cwd: string, project: string): StartI
   brief,
 })
 
-/** The `claude` arguments of a dry run: read tools only, no env file, the same model and limits. */
-export const dryArgs = (): string[] => [
+/**
+ * The `claude` arguments of a dry run: read tools only, no env file, the same model and limits as
+ * the run it stands for (a review's unless given).
+ */
+export const dryArgs = (
+  maxTurns = REVIEW_MAX_TURNS,
+  budgetMicros = REVIEW_BUDGET_MICROS,
+): string[] => [
   `--model`,
   `opus`,
   `--effort`,
   `medium`,
   `--max-turns`,
-  String(REVIEW_MAX_TURNS),
+  String(maxTurns),
   `--max-budget-usd`,
-  String(REVIEW_BUDGET_MICROS / 1_000_000),
+  String(budgetMicros / 1_000_000),
   `--output-format`,
   `text`,
   `--permission-mode`,

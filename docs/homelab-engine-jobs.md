@@ -230,6 +230,42 @@ systemctl --user status issuemill-engine-review.service --no-pager
 To stop it, `systemctl --user disable --now issuemill-engine-review.timer`, or turn a
 project's review off on its page.
 
+## The weekly direction review
+
+A systemd user timer runs the weekly direction review every Monday at 06:00
+([engine-direction-review.md](engine-direction-review.md)). For each direction file on the memory
+repository's `origin/main`, unless a stop holds, it starts one read-only run in the checkout of the
+first repository the file names, in a unit of its own with a 45-minute deadline. The job itself
+only fetches the memory checkout and starts the runs, so its unit allows 15 minutes. It needs the
+memory checkout (`ENGINE_MEMORY_DIR`) and `git` signed in to fetch it.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-direction-review.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-direction-review.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-direction-review.timer
+```
+
+Run one review now and read what it did (one line per file: its id, its project and a stop, a
+refusal or the started run's id and unit):
+
+```sh
+systemctl --user start issuemill-engine-direction-review.service
+journalctl --user -u issuemill-engine-direction-review.service -n 120 --no-pager
+```
+
+Check that the timer is scheduled and the last review succeeded:
+
+```sh
+systemctl --user list-timers issuemill-engine-direction-review.timer
+systemctl --user status issuemill-engine-direction-review.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now issuemill-engine-direction-review.timer`.
+
 ## The weekly numbers issue
 
 A systemd user timer opens an issue in spy4x/ringmaster every Monday at 09:00

@@ -1,0 +1,12 @@
+# Runs the weekly direction review on Monday at 06:00 local time, before the daily review at 07:00
+# and the 09:00 digest. Persistent=true runs a review missed while the machine was off as soon as
+# it is back.
+[Unit]
+Description=Issuemill (next): the weekly direction review, Monday at 06:00
+
+[Timer]
+OnCalendar=Mon *-*-* 06:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

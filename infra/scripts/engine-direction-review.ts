@@ -1,0 +1,97 @@
+/**
+ * `deno task engine:direction-review`: the weekly direction review's trigger
+ * (docs/engine-direction-review.md). Wires the command to Postgres from the `DB_*` variables and
+ * the run lifecycle `engine:run` uses. It may run `systemctl` (the old engine's state),
+ * `systemd-run` (a run's unit), `git` (the memory checkout's fetch and reads) and, for a dry run
+ * only, `claude` in the foreground with a cleared environment, so the database password never
+ * reaches an agent. Prints one line per direction file and exits with the outcome's code.
+ *
+ * @module
+ */
+import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import { oldEngineState } from "../../libs/server/engine-queue/starter.ts"
+import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
+import { GH_TIMEOUT_MS } from "../../libs/server/engine-queue/github.ts"
+import {
+  DIRECTION_DEADLINE_SEC,
+  directionReads,
+  main as directionCli,
+} from "../../libs/server/engine-review/direction.ts"
+import { start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
+import { reviewEnv } from "./engine-review.ts"
+import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
+
+/** The task's permissions; `engine-direction-review.test.ts` holds the task to them. */
+export const PERMISSIONS = [
+  `--no-prompt`,
+  `-E`,
+  `-N=$DB_HOST:$DB_PORT`,
+  `-R`,
+  `-W=$HOME/${RUNS_DIR}`,
+  `--allow-run=systemctl,systemd-run,git,claude`,
+] as const
+
+/** How long the read of the old engine's state may take. */
+const GUARD_TIMEOUT_MS = 10_000
+
+/** Runs the weekly job or its dry run and answers its exit code. */
+export async function main(args: string[]): Promise<number> {
+  const home = processEnv.get(`HOME`)
+  if (!home) {
+    console.log(`Missing environment variable: HOME`)
+    return 1
+  }
+  const sql = createHostSql(processEnv)
+  if (!sql) {
+    console.log(`Missing environment variable: DB_HOST`)
+    return 1
+  }
+  try {
+    const engine = hostEngineDeps(sql, processEnv)
+    const now = () => new Date()
+    const outcome = await directionCli(args, {
+      oldEngineState: () =>
+        oldEngineState((argv) =>
+          runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })
+        ),
+      deployRefusal: () =>
+        deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
+      ...directionReads(sql, now),
+      git: async (argv) => {
+        const result = await runCommand([`git`, ...argv], {
+          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+        })
+        return { code: result.code, text: result.stdout }
+      },
+      readText: (path) => runtimeFileSystem.readText(path),
+      exists: (path) => runtimeFileSystem.exists(path),
+      start: (input) => start(engine, input),
+      ask: async (argv, brief, cwd) => {
+        const result = await runCommand([`claude`, `-p`, brief, ...argv], {
+          cwd,
+          env: reviewEnv((name) => processEnv.get(name)),
+          spawn: clearEnvSpawner,
+          signal: AbortSignal.timeout(DIRECTION_DEADLINE_SEC * 1000),
+        })
+        return {
+          code: result.code,
+          text: result.success ? result.stdout : `${result.stdout}\n${result.stderr}`,
+        }
+      },
+      now,
+    })
+    console.log(outcome.text)
+    return outcome.code
+  } catch (error) {
+    console.log(`the direction review could not run: ${(error as Error).message}`)
+    return 1
+  } finally {
+    await sql.end({ timeout: 5 })
+  }
+}
+
+if (import.meta.main) exitProcess(await main(processArgs()))

@@ -1,0 +1,124 @@
+# The weekly direction review
+
+The owner keeps a private direction file for each product and each client: the goal, the target
+states in priority order, how to act and what not to do. Every Monday the engine starts one
+read-only run per file. The run compares the work with the direction and files what is missing as
+issues, which the queue then builds. Then it pushes the owner one summary.
+
+## Where the files are
+
+The files live in the owner's memory repository, on its `main` branch, read from the memory
+checkout (`ENGINE_MEMORY_DIR`, [engine-runs.md](engine-runs.md)):
+
+- `directions/<name>.md` is a product's direction;
+- `directions/clients/<name>.md` is a client's;
+- `README.md`, at either level, and any file in another folder are never reviewed.
+
+A file's id is its path without `directions/` and `.md`: `widgets`, `clients/globex`. An id is
+lower-case letters, digits, `.`, `_` and `-`; a file whose name is not is refused.
+
+Each file names its repositories on its first line that starts with `repos:` (in its front matter),
+comma-separated, each `owner/repo` or `owner/*`:
+
+```yaml
+---
+repos: globex/*, acme/globex-app
+---
+```
+
+The run takes place in the main checkout (`<code root>/<repo>`) of the first `owner/repo` entry
+that has one. Its spend and account come from that project, as for the daily review.
+
+The job runs from the timer `issuemill-engine-direction-review.timer`, Monday at 06:00 local time.
+Install it once on the host, as
+[homelab-engine-jobs.md](homelab-engine-jobs.md#the-weekly-direction-review) says.
+
+## What the job does
+
+1. Checks the engine's stops below.
+2. Runs `git fetch -q origin main` in the memory checkout. A failed fetch prints one line, and the
+   job goes on with the last `origin/main` it knows.
+3. Lists the files with `git ls-tree` and reads each with `git show origin/main:<path>`. It never
+   reads the checkout's working tree.
+4. For each file: reads its `repos:` line, finds its checkout, checks the file's stops, and starts
+   one run named `direction-review` on a brief of three parts: the procedure
+   (`libs/server/engine-review/direction-brief.md`), the runner's notes (the file id, its kind, the
+   date, the repositories filing is allowed in and the push command), and the file's text, last,
+   under a heading that marks it as the owner's private data.
+
+A file with no `repos:` line, an empty one, an entry that is not `owner/repo` or `owner/*`, or no
+checkout for any repository it names is refused. So is a start the lifecycle refuses (no account,
+say). Each prints one line and makes the job exit 1, after the other files had their turn.
+
+## The run
+
+- **Limits:** model opus at effort medium, $4, 100 turns and 45 minutes per run, in read mode. Its
+  spend counts against the project's account and group limits.
+- **Tools:** `Read`, `Grep` and `Glob` inside the checkout, and `gh issue list`, `gh issue view`,
+  `gh pr list`, `gh pr view` and `gh search` to read, as in the
+  [daily review](engine-review.md#the-run); `gitleaks stdin --redact` to scan each body; the
+  engine's `engine:agent-run push`; and, for each entry `R` of the file's `repos:` line, only
+  `gh issue create --repo R …` and `gh issue comment --repo R …`. These rules do not confine a run
+  on their own: `gh` honours a later second `--repo`, and an issue URL wins over `--repo`. Keeping
+  a run to the named repositories rests on its brief, which allows only one `--repo` and a comment
+  by issue number, never by URL, like the privacy rule below.
+- **What it files:** at most ten issues a run, the highest targets first, each body starting with
+  `<!-- agent -->` and `From the owner's direction, <date>`, labelled `p3-medium` unless the file
+  gives the target a priority. It searches for an existing issue first. A target nothing can settle
+  gets no issue, only a proposed rewording.
+- **A client's file:** a build gap goes only to a repository where the file says issues are filed.
+  Anything about the relationship goes only into the push.
+- **The push:** one, titled `Direction review: <file id>`: how many issues it filed, with a GitHub
+  search link listing them; how many gaps remain; which lines to reword or drop, by section and
+  number.
+
+## Privacy
+
+The direction text is private. It reaches the run's brief and nothing else:
+
+- the run's brief file is private (mode 600), as for every run;
+- the run's start event, which the dashboard shows, is a note naming only the file id and its kind
+  (`direction review of clients/globex (client)`), never the brief's first lines;
+- the job's own output names only the file id, the project and the outcome; a refusal never quotes
+  the file;
+- the brief tells the run never to quote or retell the direction in an issue, a comment or the
+  push, to name a line to reword by its section and number only, and to give counts only as its
+  final answer, which the engine stores as the run's result.
+
+The last point is an instruction to the agent, not a check: nothing scans what the run writes for
+the direction's words. Each body is scanned for secrets with `gitleaks` before it is filed.
+
+## What stops it
+
+Checked in this order; the first that holds wins.
+
+1. The old engine may run, or a deploy runs: no run starts, exit 0.
+2. The engine is paused: no run starts, exit 0.
+3. The project's group reached its daily limit: that file is skipped.
+4. A direction review in the same checkout started in the last 6 days and did not fail or hit the
+   usage limit: that file is skipped. Two files whose first checkout is the same share this stop,
+   so only the first of them runs that week.
+5. The direction reviews of the last 7 days cost so much that this one's $4 budget would pass $16
+   (a running one counts at its budget): that file is skipped.
+
+## `engine:direction-review`
+
+```sh
+deno task engine:direction-review
+deno task engine:direction-review --dry-run clients/globex
+```
+
+Without arguments it is the weekly job. `--dry-run <file id>` builds the same brief, told to file,
+comment and push nothing, and runs `claude -p` in the foreground in the file's checkout with the
+read tools only, the same model and limits, and only `HOME` and `PATH` set. It prints what the run
+would file and starts nothing. An id that is not lower-case letters, digits, `.`, `_` and `-`
+(with an optional `clients/` before it) is exit 2; a file that is not on `origin/main` is exit 1.
+
+Run it on the host from the deployed checkout:
+
+```sh
+cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:direction-review --dry-run widgets
+```
+
+The task reaches only the database, writes only the runs folder and runs only `systemctl`,
+`systemd-run`, `git` and `claude`.

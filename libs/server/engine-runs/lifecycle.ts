@@ -167,6 +167,8 @@ export interface StartInput {
   finishing?: boolean
   /** The run whose Claude session it continues, forked under its own id (`runs.resume_id`). */
   resume?: string
+  /** The start event's text, for a brief that must stay private; the brief's start otherwise. */
+  startNote?: string
   /** A read run that gets no built-in tools at all (`Run.noTools`): `--no-tools` on its unit. */
   noTools?: boolean
 }
@@ -302,7 +304,8 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
     }
-    await addEvent(deps.sql, run.id, RunEventKind.Start, input.brief.slice(0, 300), deps.now())
+    const note = input.startNote ?? input.brief.slice(0, 300)
+    await addEvent(deps.sql, run.id, RunEventKind.Start, note, deps.now())
     return await deps.runner.start({
       id: run.id,
       deadlineSec: run.deadlineSec,

@@ -324,6 +324,26 @@ Deno.test(`start, supervise and finish record the status, cost, turns and result
   })
 })
 
+Deno.test(`a run started with a start note records that note as its start event, never the brief`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const brief = `# Private\n\nThe owner's private goals.`
+    const plain = await started(w, { ...INPUT, brief })
+    const noted = await started(w, {
+      ...INPUT,
+      brief,
+      startNote: `direction review of a (product)`,
+    })
+    expect((await runEvents(sql, plain))[0].detail).toBe(brief)
+    const [event] = await runEvents(sql, noted)
+    expect(event).toMatchObject({
+      kind: RunEventKind.Start,
+      detail: `direction review of a (product)`,
+    })
+    expect(w.files.text(runFiles(RUNS_DIR, noted).prompt)).toBe(brief)
+  })
+})
+
 Deno.test(`a run started to resume another stores it and forks that session under its own id`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

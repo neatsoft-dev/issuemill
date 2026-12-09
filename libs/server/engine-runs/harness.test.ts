@@ -58,13 +58,17 @@ function fakeFs(
 const AGENT =
   `---\nname: checker\ndescription: Checks things\ntools: Read, Grep\n---\n\nCheck it.\n`
 
-/** The briefs a run's text starts from: the lead's, the planner's, the retro's and the chat's. */
+/**
+ * The briefs a run's text starts from: the lead's, the planner's, the retro's, the chat's and the
+ * direction review's.
+ */
 const BRIEFS = [
   `../engine-queue/lead-brief.md`,
   `../engine-queue/plan-brief.md`,
   `../engine-lessons/retro-brief.md`,
   `./chat-brief.md`,
   `./chat-follow-up.md`,
+  `../engine-review/direction-brief.md`,
 ].map((path) => fromFileUrl(new URL(path, import.meta.url)))
 
 Deno.test(`an unset or empty ENGINE_HARNESS picks the shipped harness`, () => {

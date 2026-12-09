@@ -12,6 +12,7 @@ import {
   reviewReads,
   SIGNALS_BRIEF,
 } from "@server/engine-review/review.ts"
+import { DIRECTION_NAME, directionReads } from "@server/engine-review/direction.ts"
 import { readProjectReview, readProjectReviews } from "@server/engine-review/settings.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
@@ -162,6 +163,46 @@ Deno.test(`the day's review cost sums finished reviews' cost and running ones' b
     await run(sql, { at: new Date(T0.getTime() - 25 * HOUR), status: RunStatus.Done, cost: 9 })
     await run(sql, { name: `retro`, at: T0, status: RunStatus.Done, cost: 5_000_000 })
     expect(await dayCost()).toBe(700_000 + REVIEW_BUDGET_MICROS)
+  })
+})
+
+Deno.test(`the last direction review counts only direction reviews in that checkout that did not fail or hit the limit`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    await onAccount(sql, `ledger`, DEFAULT_ACCOUNT)
+    const { lastDirectionReview } = directionReads(sql, () => T0)
+    const name = DIRECTION_NAME
+    await run(sql, { at: new Date(T0.getTime() - HOUR) })
+    await run(sql, { name, cwd: `${TEST_INSTALL.codeRoot}/ledger`, at: T0 })
+    await run(sql, { name, at: new Date(T0.getTime() - 24 * HOUR), status: RunStatus.Failed })
+    await run(sql, { name, at: new Date(T0.getTime() - 25 * HOUR), status: RunStatus.Limited })
+    expect(await lastDirectionReview(SEED)).toBeNull()
+    await run(sql, { name, at: new Date(T0.getTime() - 120 * HOUR), status: RunStatus.Done })
+    expect(await lastDirectionReview(SEED)).toEqual(new Date(T0.getTime() - 120 * HOUR))
+  })
+})
+
+Deno.test(`the week's direction cost sums finished direction reviews' cost and running ones' budget, for 7 days`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `seed`, DEFAULT_ACCOUNT)
+    const { weekCost } = directionReads(sql, () => T0)
+    const name = DIRECTION_NAME
+    expect(await weekCost()).toBe(0)
+    await run(sql, {
+      name,
+      at: new Date(T0.getTime() - 6 * 24 * HOUR),
+      status: RunStatus.Done,
+      cost: 3_100_000,
+    })
+    await run(sql, { name, at: new Date(T0.getTime() - HOUR) })
+    await run(sql, {
+      name,
+      at: new Date(T0.getTime() - 8 * 24 * HOUR),
+      status: RunStatus.Done,
+      cost: 9,
+    })
+    await run(sql, { at: T0, status: RunStatus.Done, cost: 5_000_000 })
+    expect(await weekCost()).toBe(3_100_000 + REVIEW_BUDGET_MICROS)
   })
 })
 
