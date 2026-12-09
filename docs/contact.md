@@ -17,6 +17,12 @@ missing or unknown `service` preselects "Not sure yet, or a question", stored as
 2. The API refuses a cross-site post, then counts the post against the limit: 5 per IP address
    per hour (`apps/api/middlewares/contact-rate-limit.ts`). Over it, it answers 429 with
    `Retry-After`. A broken limit store lets the post through and logs the error.
+
+   The address is the `X-Real-IP` the MPA passes on (`apps/mpa/api.ts`). The MPA forwards the
+   header it received and fills it from the connection only when it is missing, and the API trusts
+   the MPA as a proxy (`PROXY_HOSTS` in `infra/compose/compose.shared.yml`). So the MPA must sit
+   behind Traefik, as the compose stack puts it, or another proxy that overwrites `X-Real-IP` on
+   every request. Reached directly, it lets a visitor choose their own address and skip the limit.
 3. A filled honeypot field (`website`, hidden from people) answers success and keeps nothing.
 4. The body is validated with the schema in `libs/domain/contact-messages`. A refused field is
    shown under its control, with focus on the first one.

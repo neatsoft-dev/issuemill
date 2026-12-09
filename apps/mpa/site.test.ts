@@ -132,6 +132,9 @@ const withOtherNumbers = siteWith(config, false, false, homePage(DEMO_VIDEO, OTH
 const withoutNumbers = siteWith(config, false, false, homePage(DEMO_VIDEO, {}))
 const { period: _, ...undated } = OTHER_NUMBERS
 const withoutPeriod = siteWith(config, false, false, homePage(DEMO_VIDEO, undated))
+/** The home page with the pilot price open, and with it closed, whatever `PILOT_OPEN` says. */
+const pilotOpen = siteWith(config, false, false, homePage(DEMO_VIDEO, undefined, true))
+const pilotShut = siteWith(config, false, false, homePage(DEMO_VIDEO, undefined, false))
 /** The same website with mail subscriptions on. */
 const withNewsletter = siteWith(config, true)
 /** The same website with a live blog post, so the header links the blog. */
@@ -408,7 +411,7 @@ describe("the public website", () => {
   })
 
   it("describes the service with its offers priced as the cards show them, and the five questions, in the home page's structured data", async () => {
-    const { html } = await page("/")
+    const { html } = await page("/", pilotShut)
     const graph = jsonLdGraph(html)
     const service = graph.find((entity) => entity["@type"] === "ProfessionalService")!
     const catalog = service.hasOfferCatalog as {
@@ -434,13 +437,21 @@ describe("the public website", () => {
     expect(html.slice(html.indexOf(`id="faq"`)).match(/<details\b/g)).toHaveLength(5)
   })
 
-  it("shows the setup's pilot price on the home page only while the pilot is open", async () => {
+  it("shows the setup's pilot price on the home page and offers it in the structured data only while the pilot is open", async () => {
     const pilot = `$${(PRICES.pilot / 100).toLocaleString(`en`)} for the first five customers`
     const band = (html: string) => html.slice(html.indexOf(`id="offers"`), html.indexOf(`id="faq"`))
-    const shut = siteWith(config, false, false, homePage(DEMO_VIDEO, undefined, false))
+    const prices = (html: string) => {
+      const service = jsonLdGraph(html).find((entity) => entity["@type"] === "ProfessionalService")!
+      const catalog = service.hasOfferCatalog as { itemListElement: { price: number }[] }
+      return catalog.itemListElement.map((offer) => offer.price * 100)
+    }
+    const opened = (await page("/", pilotOpen)).html
+    const shut = (await page("/", pilotShut)).html
 
-    expect(band((await page("/")).html)).toContain(pilot)
-    expect(band((await page("/", shut)).html)).not.toContain(pilot)
+    expect(band(opened)).toContain(pilot)
+    expect(prices(opened)).toContain(PRICES.pilot)
+    expect(band(shut)).not.toContain(pilot)
+    expect(prices(shut)).not.toContain(PRICES.pilot)
   })
 
   it("keeps developer words and round-the-clock claims out of the English home page's content", async () => {

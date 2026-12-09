@@ -181,6 +181,19 @@ describe(`the contact page`, () => {
     expect(control(html, `email`)).toContain(`value="${FILLED.email}"`)
   })
 
+  it(`replaces a malformed form id with a fresh one and keeps a valid one, after a refused send`, async () => {
+    const { app } = contactSite(unreachable)
+    const id = async (fields: Record<string, string>) => {
+      const html = await (await app(post(`/contact`, fields))).text()
+      return control(html, `id`).match(/value="([^"]+)"/)?.[1] ?? ``
+    }
+
+    const replaced = await id({ ...FILLED, id: `not-a-uuid` })
+    expect(replaced).not.toBe(`not-a-uuid`)
+    expect(isUuid(replaced)).toBe(true)
+    expect(await id(FILLED)).toBe(FILLED.id)
+  })
+
   it(`moves focus to the notice after a failed send or the rate limit, and to no field then`, async () => {
     const answers = {
       failed: unreachable,

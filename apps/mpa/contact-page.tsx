@@ -1,7 +1,7 @@
 import type { Context } from "@spy4x/preact-server"
 import { readFormBody } from "@spy4x/server/http/bounded-body"
 import { isRecord } from "@spy4x/platform/universal/is-record"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { isUuid, uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { Button } from "@spy4x/preact-ui/button"
 import { Field } from "@spy4x/preact-ui/field"
@@ -165,8 +165,9 @@ export const contactHandlers = define.handlers({
     }
     return renderContact(ctx, {
       values: {
-        // A form without a usable id gets a new one, so its next send can still be stored.
-        id: body.id || uuidV7(),
+        // A valid id is kept, so sending the same form again stays one message. A missing or
+        // malformed one is replaced, so the next send can still be stored.
+        id: isUuid(body.id) ? body.id : uuidV7(),
         name: body.name,
         email: body.email,
         service: isContactService(body.service) ? body.service : DEFAULT_CONTACT_SERVICE,

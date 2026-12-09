@@ -204,9 +204,28 @@ function faqItems(t: Translator<string>) {
 
 /**
  * The service Anton sells as a `ProfessionalService`, with him as its provider and the three
- * offers as its `OfferCatalog`, priced as the cards are.
+ * offers as its `OfferCatalog`, priced as the cards are. While `pilotOpen`, the setup's pilot
+ * price follows it as an offer of its own, as on the pricing page.
  */
-function serviceJsonLd(t: Translator<string>, origin: string): unknown {
+function serviceJsonLd(t: Translator<string>, origin: string, pilotOpen: boolean): unknown {
+  const offerJsonLd = (offer: Offer) => ({
+    "@type": `Offer`,
+    name: t.t(offer.name),
+    description: t.t(offer.text),
+    url: `${origin}${contactPath(offer.service)}`,
+    price: offer.amount / 100,
+    priceCurrency: CURRENCY,
+    ...(offer.from || offer.monthly
+      ? {
+        priceSpecification: {
+          "@type": offer.monthly ? `UnitPriceSpecification` : `PriceSpecification`,
+          ...(offer.from ? { minPrice: offer.amount / 100 } : { price: offer.amount / 100 }),
+          priceCurrency: CURRENCY,
+          ...(offer.monthly ? { unitText: `MONTH` } : {}),
+        },
+      }
+      : {}),
+  })
   return {
     "@type": `ProfessionalService`,
     "@id": `${origin}/#service`,
@@ -218,24 +237,14 @@ function serviceJsonLd(t: Translator<string>, origin: string): unknown {
     hasOfferCatalog: {
       "@type": `OfferCatalog`,
       name: t.t(`Home.offersTitle`),
-      itemListElement: HOME_OFFERS.map((offer) => ({
-        "@type": `Offer`,
-        name: t.t(offer.name),
-        description: t.t(offer.text),
-        url: `${origin}${contactPath(offer.service)}`,
-        price: offer.amount / 100,
-        priceCurrency: CURRENCY,
-        ...(offer.from || offer.monthly
-          ? {
-            priceSpecification: {
-              "@type": offer.monthly ? `UnitPriceSpecification` : `PriceSpecification`,
-              ...(offer.from ? { minPrice: offer.amount / 100 } : { price: offer.amount / 100 }),
-              priceCurrency: CURRENCY,
-              ...(offer.monthly ? { unitText: `MONTH` } : {}),
-            },
-          }
-          : {}),
-      })),
+      itemListElement: HOME_OFFERS.flatMap((offer) =>
+        pilotOpen && offer.service === `setup`
+          ? [
+            offerJsonLd(offer),
+            offerJsonLd({ ...offer, name: `Service.pilotOffer`, amount: PRICES.pilot }),
+          ]
+          : [offerJsonLd(offer)]
+      ),
     },
   }
 }
@@ -274,6 +283,7 @@ function homeJsonLd(
   language: Language,
   contactLinks: readonly PublicContactLink[],
   video: HomeVideo | undefined,
+  pilotOpen: boolean,
 ): unknown[] {
   const organization = organizationJsonLd(origin, contactLinks)
   return [
@@ -287,7 +297,7 @@ function homeJsonLd(
       about: { "@id": softwareId(origin) },
     },
     softwareJsonLd(origin, t.t(`Home.lead`)),
-    serviceJsonLd(t, origin),
+    serviceJsonLd(t, origin, pilotOpen),
     ...(video ? [videoJsonLd(t, origin, language, video)] : []),
     faqPageJsonLd(faqItems(t)),
     ...(organization ? [organization] : []),
@@ -441,6 +451,7 @@ function HowItWorks(): JSX.Element {
             screen="now"
             alt={t.t(`Home.shotAlt`, { site: SITE_NAME })}
             sizes="(min-width: 1152px) 1088px, calc(100vw - 2rem)"
+            e2e="home-how-shot"
           />
         </WindowFrame>
       </div>
@@ -716,7 +727,14 @@ export function homePage(
     const { t } = useSite()
     const head: SitePageHead = {
       ...homeHead(t),
-      jsonLd: homeJsonLd(t, state.webAppOrigin, state.language, state.contactLinks ?? [], video),
+      jsonLd: homeJsonLd(
+        t,
+        state.webAppOrigin,
+        state.language,
+        state.contactLinks ?? [],
+        video,
+        pilotOpen,
+      ),
     }
     return (
       <SiteFrame state={state} path="/" head={head}>

@@ -19,8 +19,8 @@ export const SERVICES_UPDATED = `2026-12-02`
 
 /**
  * The pilot price is open: the setup page, the pricing page and the home page show the $900 line,
- * and the first two its badge and its `Offer`. Set it to `false` once five pilot customers have
- * paid; no page shows a count.
+ * the first two its badge, and all three its `Offer` in their structured data. Set it to `false`
+ * once five pilot customers have paid; no page shows a count.
  */
 export const PILOT_OPEN = true
 

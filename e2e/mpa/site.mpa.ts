@@ -317,7 +317,7 @@ test("a phone visitor without JavaScript sees the Now screen under How it works,
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
 
-  const shots = page.locator("#how img")
+  const shots = page.locator("[data-e2e=home-how-shot]")
   await expect(shots).toHaveCount(1)
   for (const shot of await shots.all()) {
     await shot.scrollIntoViewIfNeeded()

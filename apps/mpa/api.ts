@@ -54,7 +54,9 @@ export const API_TIMEOUT_MS = 10_000
  * {@link FORWARDED_HEADERS}; a `Set-Cookie` the API answers with never reaches the browser.
  *
  * `remoteAddress` fills `X-Real-IP` when no proxy in front of the MPA set it, so the API's rate
- * limits count the browser, not the MPA.
+ * limits count the browser, not the MPA. A browser's own `X-Real-IP` passes on as it came, so the
+ * MPA must sit behind Traefik or another proxy that overwrites it on every request; without one,
+ * a visitor picks their own address and escapes the contact limit (docs/contact.md).
  *
  * `origins` is set when the MPA has its own domain (`MPA_DOMAIN`). The API accepts posts only from
  * its own origin, so a browser `Origin` equal to `origins.page` reaches the API as `origins.api`.

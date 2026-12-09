@@ -83,6 +83,21 @@ describe(`the contact message mail`, () => {
     expect(sender.sent[0].text).toContain(ROW.message)
   })
 
+  it(`keeps a name or address with line breaks from adding mail headers`, async () => {
+    const sender = fakeSender()
+    const row = {
+      ...ROW,
+      name: `Ada\r\nBcc: evil@example.com`,
+      email: `ada@example.com\r\nBcc: evil@example.com`,
+    }
+    await contactMailJob(deps({ sender, sql: fakeSql([row]) }))(event(CONTACT_MAIL_JOB))
+    expect(sender.sent).toHaveLength(1)
+    const { subject, replyTo } = sender.sent[0]
+    expect(subject).not.toMatch(/[\r\n]/)
+    expect(subject).toBe(`Website: Setup on your servers from Ada Bcc: evil@example.com`)
+    expect(replyTo ?? ``).not.toMatch(/[\r\n]/)
+  })
+
   it(`throws when the send fails, so the worker retries it`, async () => {
     const failed: SendResult = {
       ok: false,

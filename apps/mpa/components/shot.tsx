@@ -16,6 +16,8 @@ export interface ShotProps {
   /** How wide the image is drawn, for the browser's choice of file. */
   sizes: string
   class?: string
+  /** The image's `data-e2e` hook. */
+  e2e?: string
 }
 
 /**
@@ -23,7 +25,9 @@ export interface ShotProps {
  * the layout needs. Sized by `width` and `height`, so nothing moves when it loads, and loaded
  * lazily: no screenshot sits in the first screen.
  */
-export function Shot({ screen, alt, sizes, class: className = `` }: ShotProps): JSX.Element {
+export function Shot(
+  { screen, alt, sizes, class: className = ``, e2e }: ShotProps,
+): JSX.Element {
   const { width, height } = shotSize(`desktop`)
   return (
     <picture>
@@ -38,6 +42,7 @@ export function Shot({ screen, alt, sizes, class: className = `` }: ShotProps): 
         loading="lazy"
         decoding="async"
         class={`block h-auto w-full ${className}`}
+        data-e2e={e2e}
       />
     </picture>
   )
