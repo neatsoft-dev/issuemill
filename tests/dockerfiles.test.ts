@@ -172,6 +172,9 @@ Deno.test("the Node and Bun images fetch esbuild between the retried install and
     const install = lines.indexOf(RETRIED_INSTALL)
     expect({ path, next: lines[install + 1] }).toEqual({ path, next: RETRIED_ESBUILD_FETCH })
     expect(lines[install + 2]).toMatch(/^RUN\s.*\bdeno task mpa:build\b/)
+    // The final image copies apps/mpa/dist, so the healthcheck must be bundled there (#175).
+    const bundled = lines[install + 2].replace(/\s+/g, ` `).endsWith(` && ${HEALTHCHECK_BUNDLE}`)
+    expect({ path, bundled }).toEqual({ path, bundled: true })
   }
 })
 
@@ -196,6 +199,10 @@ const RETRIED_INSTALL =
 const ESBUILD_FETCH = "deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts"
 const RETRIED_ESBUILD_FETCH =
   `RUN ${ESBUILD_FETCH} || { sleep 10; ${ESBUILD_FETCH}; } || { sleep 30; ${ESBUILD_FETCH}; }`
+
+/** Bundles the website's healthcheck into the build output its Node and Bun images copy. */
+const HEALTHCHECK_BUNDLE =
+  `deno bundle --platform deno -o apps/mpa/dist/healthcheck.js apps/healthcheck.ts`
 
 /** The image of every `FROM` that is not pinned by a digest; an earlier stage is no image. */
 export function imagesWithoutDigest(dockerfile: string): string[] {
