@@ -252,6 +252,15 @@ Deno.test(`standstill-7:queued work with room and no lead run opens a stretch wi
   expect(pushes).toEqual([])
 })
 
+Deno.test(`standstill-7b: the cause counts only the reasons of the group's own queued items`, async () => {
+  const { deps, stretches } = fake()
+  const { decisions, room } = heldPass()
+  // Three holds of another project's issues, none in the queue, outnumber shop's two.
+  const others = [1, 2, 3].map((n) => skipped(`acme/blog#${n}`, Y))
+  await standstill([...decisions, ...others], room, deps)
+  expect(stretches[0].causes.map((c) => c.text)).toEqual([X])
+})
+
 Deno.test(`standstill-8: a stretch under three hours old sends no push`, async () => {
   const { deps, stretches, pushes } = fake({
     open: [openStretch(STANDSTILL_PUSH_MS - 60_000, [X, false])],
@@ -366,6 +375,11 @@ Deno.test(`standstill-16c: a red main whose fix is held names the queue's reason
 Deno.test(`standstill-16d: a red main without a fix issue says it has none yet`, async () => {
   const body = await redPush(null)
   expect(body).toContain(`main of acme/shop is red and has no fix issue yet`)
+})
+
+Deno.test(`standstill-16e: a red main whose fix the starter claimed says the fix is running`, async () => {
+  const body = await redPush(`acme/shop#5`, {}, [item(`acme/shop#5`, QueueStatus.Claimed)])
+  expect(body).toContain(`main of acme/shop is red; its fix acme/shop#5 is running`)
 })
 
 Deno.test(`standstill-17: a group with no live project is ignored`, async () => {

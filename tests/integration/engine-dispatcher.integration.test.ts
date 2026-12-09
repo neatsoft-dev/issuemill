@@ -465,10 +465,11 @@ async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<s
   const log: string[] = []
   await freshUsage(sql, at)
   await startingPass(tickDeps(sql, at), { ...deps, now: () => at }, (text) => log.push(text))
-  // A paused pass logs why its release steps wait after the tick's line, and a pass that starts
-  // nothing may open a standstill stretch.
+  // A paused pass logs why its release steps wait after the tick's line, and a pass may open,
+  // change the cause of or end a group's standstill stretch. A `standstill: failed:` line stays.
   const rest = log.filter((line) =>
-    !line.startsWith(`dispatcher: release steps wait: `) && !line.startsWith(`standstill: `)
+    !line.startsWith(`dispatcher: release steps wait: `) &&
+    !/^standstill: [^:]+: (opened: |cause: |ended$)/.test(line)
   )
   expect(rest.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
   return log

@@ -1217,11 +1217,12 @@ still goes. Every outcome is one `red-main:` line.
 
 ### Trouble pushes
 
-Last in each pass, the dispatcher reads the tick's decisions and its load hold for three kinds of
-trouble (`trouble-pushes.ts`); the first two are ported from the old engine's `pushGhFailures` and
-`dryPush`. Only live projects count, because the old engine still sends its two pushes for the
-projects in shadow mode; with no live project nothing is sent, and the `ci_stuck` mark below is
-cleared, so an old episode never decides the next one.
+Near the end of each pass, before the milestone and standstill pushes, the dispatcher reads the
+tick's decisions and its load hold for three kinds of trouble (`trouble-pushes.ts`); the first two
+are ported from the old engine's `pushGhFailures` and `dryPush`. Only live projects count, because
+the old engine still sends its two pushes for the projects in shadow mode; with no live project
+nothing is sent, and the `ci_stuck` mark below is cleared, so an old episode never decides the next
+one.
 
 - **gh failed:** each decision whose reason starts with `gh could not read` names a read site, the
   reason with its refs written as "an issue" (`gh could not read an issue`, `gh could not read what
