@@ -189,6 +189,8 @@ export function runFiles(runsDir: string, id: string) {
   return {
     dir,
     prompt: `${dir}/prompt.md`,
+    /** What an agent without a rules flag reads: the harness's rules, then `prompt.md`. */
+    rulesPrompt: `${dir}/rules-prompt.md`,
     events: `${dir}/events.jsonl`,
     stderr: `${dir}/stderr.log`,
     /** While it exists, a hook shows its text to the model after every tool call. */

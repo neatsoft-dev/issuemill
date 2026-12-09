@@ -10,7 +10,8 @@ $100 spent, without hurting quality. `agent-run` below is
 `deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
 
 Where this brief names a skill or an agent, use the installed one; when none is installed, the
-rules appended to your system prompt define it.
+installation's rules define it. They come appended to your system prompt or placed before this
+brief.
 
 ## How to work
 

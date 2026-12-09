@@ -31,6 +31,17 @@ the set changes. Remove one of the two folders to offer it again.
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
 
+## What each agent takes from the harness
+
+The harness is the agents and rules `ENGINE_HARNESS` picks
+([engine-runs.md](engine-runs.md#the-harness)). A lead, planning or write run gets it; a read run
+and `ENGINE_HARNESS=machine` get none of it, whatever the agent.
+
+- **Claude Code** takes both on its command line: the agents as `--agents`, `rules.md` as
+  `--append-system-prompt-file`. Its brief comes alone on standard input.
+- **Codex** and **Antigravity** take no agent definitions on the command line, so they get no
+  agents. They read `rules.md`'s text, a line that ends it, then the brief, on standard input.
+
 ## Codex
 
 Built from Codex's documented output; only the answer schema has been tried against a real

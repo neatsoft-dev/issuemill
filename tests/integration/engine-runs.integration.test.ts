@@ -64,6 +64,9 @@ import {
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
+import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
+import { codexRunFiles } from "@server/engine-runs/codex.ts"
+import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
   ANSWER,
@@ -594,15 +597,38 @@ Deno.test(`a sign-in that goes bad after the start fails the run with its cause`
   })
 })
 
-Deno.test(`the supervisor hands the installation's harness to claude`, async () => {
+/** A harness as `readHarness` returns it, with rules a prompt can be searched for. */
+const HARNESS: Harness = {
+  agents: { reviewer: { description: `Reviews`, prompt: `Review it.` } },
+  rulesFile: `/install/harness/rules.md`,
+  rules: `# Rules\n\n## git-flow\n\nOpen a pull request.\n`,
+}
+
+/** The text the agent of `argv` (as `supervise` runs it) reads on standard input. */
+const stdinOf = (w: World, argv: string[]) => w.files.text(argv[4])
+
+Deno.test(`the supervisor hands the installation's harness to claude in flags and feeds it the brief alone`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    const harness = { agents: {}, rulesFile: `/install/harness/rules.md` }
-    w.deps.harness = () => Promise.resolve(harness)
+    w.deps.harness = () => Promise.resolve(HARNESS)
     const id = await started(w, { ...INPUT, mode: RunMode.Lead })
     await supervise(w.deps, id)
     const argv = w.execs.at(-1)!
-    expect(argv[argv.indexOf(`--append-system-prompt-file`) + 1]).toBe(harness.rulesFile)
+    expect(argv[argv.indexOf(`--append-system-prompt-file`) + 1]).toBe(HARNESS.rulesFile)
+    expect(JSON.parse(argv[argv.indexOf(`--agents`) + 1])).toEqual(HARNESS.agents)
+    expect(stdinOf(w, argv)).toBe(INPUT.brief)
+  })
+})
+
+Deno.test(`a claude run on the machine's own harness gets no harness flags and the brief alone`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w, { ...INPUT, mode: RunMode.Lead })
+    await supervise(w.deps, id)
+    const argv = w.execs.at(-1)!
+    expect(argv).not.toContain(`--agents`)
+    expect(argv).not.toContain(`--append-system-prompt-file`)
+    expect(stdinOf(w, argv)).toBe(INPUT.brief)
   })
 })
 
@@ -2454,7 +2480,8 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     expect((await supervise(w.deps, id)).code).toBe(0)
     const argv = w.execs[0]
     expect(argv.slice(7, 12)).toEqual([`codex`, `exec`, `--json`, `-m`, `gpt-6.2-sol`])
-    expect(w.files.text(`${runFiles(RUNS_DIR, id).dir}/answer-schema.json`)).toBeDefined()
+    const [schema] = codexRunFiles(runFiles(RUNS_DIR, id).dir)
+    expect(w.files.text(schema.path)).toBe(schema.text)
     expect(w.childEnvs[0].CODEX_HOME).toBe(CODEX_HOME)
     // Only the kept set reaches codex: no host variable, whatever its name.
     expect(Object.keys(w.childEnvs[0]).sort()).toEqual([
@@ -2645,6 +2672,81 @@ async function agyWorld(sql: postgres.Sql): Promise<World> {
   w.tokens.set(AGY_ACCOUNT, `/home/owner/.config/agy-google`)
   return w
 }
+
+/** The agents that take no rules flag, each with its world and its write input. */
+const RULES_IN_PROMPT = [
+  [`a Codex`, codexWorld, CODEX_INPUT],
+  [`an Antigravity`, agyWorld, AGY_INPUT],
+] as const
+
+for (const [name, makeWorld, input] of RULES_IN_PROMPT) {
+  Deno.test(`${name} lead reads the harness rules, then its brief, and gets no harness flags`, async () => {
+    await withSchema(async (sql) => {
+      const w = await makeWorld(sql)
+      w.deps.harness = () => Promise.resolve(HARNESS)
+      const id = await started(w, { ...input, mode: RunMode.Lead })
+      await supervise(w.deps, id)
+      const argv = w.execs.at(-1)!
+      expect(stdinOf(w, argv)).toBe(rulesThenBrief(HARNESS.rules, input.brief))
+      expect(argv).not.toContain(`--agents`)
+      expect(argv).not.toContain(`--append-system-prompt-file`)
+      expect(argv).not.toContain(HARNESS.rulesFile)
+      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(input.brief)
+    })
+  })
+}
+
+Deno.test(`a Codex write run on the machine's own harness reads its brief alone`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
+    await supervise(w.deps, id)
+    expect(stdinOf(w, w.execs.at(-1)!)).toBe(CODEX_INPUT.brief)
+  })
+})
+
+Deno.test(`a Codex run supervised twice reads the harness rules once and keeps its brief file as it was`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, CODEX_INPUT)
+    await supervise(w.deps, id)
+    await supervise(w.deps, id)
+    expect(w.execs).toHaveLength(2)
+    expect(stdinOf(w, w.execs[1])).toBe(rulesThenBrief(HARNESS.rules, CODEX_INPUT.brief))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(CODEX_INPUT.brief)
+  })
+})
+
+Deno.test(`a Codex run whose brief is over the brief bound fails before codex starts`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, { ...CODEX_INPUT, brief: `x`.repeat(BRIEF_MAX_BYTES + 1) })
+    const outcome = await supervise(w.deps, id)
+    expect(outcome.code).toBe(1)
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `the prompt could not be written: the brief is over ${BRIEF_MAX_BYTES} bytes`,
+    })
+  })
+})
+
+Deno.test(`a Codex run whose brief file is gone fails before codex starts`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, CODEX_INPUT)
+    w.files.files.delete(runFiles(RUNS_DIR, id).prompt)
+    expect((await supervise(w.deps, id)).code).toBe(1)
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `the prompt could not be written: the brief is missing`,
+    })
+  })
+})
 
 Deno.test(`a write run on the Antigravity account runs agy with its hook and ends on its answer`, async () => {
   await withSchema(async (sql) => {

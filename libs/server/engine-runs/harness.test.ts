@@ -14,6 +14,7 @@ import {
   MEMORY_PLACE,
   OWNER_PLACE,
   readHarness,
+  rulesThenBrief,
   SHIPPED_HARNESS_DIR,
   WOODPECKER_PLACE,
 } from "./harness.ts"
@@ -138,7 +139,7 @@ Deno.test(`the shipped rules define every skill and agent the lead brief names`,
 })
 
 Deno.test(`a planning run gets the harness too, and a read run never does`, () => {
-  const harness: Harness = { agents: {}, rulesFile: `/h/rules.md` }
+  const harness: Harness = { agents: {}, rulesFile: `/h/rules.md`, rules: `# Rules\n` }
   expect(claudeArgs({ ...LEAD, mode: RunMode.Plan }, FLAG, MESSAGES, harness))
     .toContain(`--append-system-prompt-file`)
   expect(claudeArgs({ ...LEAD, mode: RunMode.Write }, FLAG, MESSAGES, harness))
@@ -154,9 +155,17 @@ Deno.test(`a folder of the installation's own passes its own agents and rules`, 
   const harness = await readHarness(harnessDir(env(dir))!, fs)
   const args = claudeArgs(LEAD, FLAG, MESSAGES, harness)
   expect(after(args, `--append-system-prompt-file`)).toBe(`${dir}/rules.md`)
+  expect(harness.rules).toBe(`# Mine\n`)
   expect(JSON.parse(after(args, `--agents`))).toEqual({
     checker: { description: `Checks things`, tools: [`Read`, `Grep`], prompt: `Check it.` },
   })
+})
+
+Deno.test(`an agent without a rules flag reads the rules, a line that ends them, then the brief`, () => {
+  const prompt = rulesThenBrief(`# Rules\n\nReview first.\n`, `# Brief\n\nFix it.`)
+  expect(prompt).toBe(
+    `# Rules\n\nReview first.\n\n---\n\nThe rules end here. Your brief follows.\n\n# Brief\n\nFix it.`,
+  )
 })
 
 Deno.test(`a harness folder without rules, without agents or with a broken agent fails`, async () => {

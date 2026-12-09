@@ -191,13 +191,16 @@ harness in `harness/` at the repository root:
 | `/an/abs/path`  | that folder, with the same layout                                              |
 | `machine`       | no harness: Claude Code uses the machine's own `~/.claude` (the owner's host)  |
 
-The supervisor reads the folder when `claude` starts and passes every `agents/*.md` as
-`--agents '<json>'` and `rules.md` as `--append-system-prompt-file`. Agents and rules passed this
-way come on top of whatever the machine's `~/.claude` holds. Any other value, or a relative path, stops every engine command at its start; a
+The supervisor reads the folder when a run's agent starts. To `claude` it passes every
+`agents/*.md` as `--agents '<json>'` and `rules.md` as `--append-system-prompt-file`. Agents and
+rules passed this way come on top of whatever the machine's `~/.claude` holds. Any other value, or a relative path, stops every engine command at its start; a
 folder without `rules.md`, without any `agents/*.md`, with an agent file that is a symbolic link
 or with a broken agent file, fails the run with an error
-event before `claude` starts. A read run (a chat question, the retro) gets no harness: it starts
-no agent and follows its brief alone. A Codex or Antigravity run gets no harness yet.
+event before its agent starts. A read run (a chat question, the retro) gets no harness: it starts
+no agent and follows its brief alone. A Codex or Antigravity run gets no agents, since neither
+takes them on its command line. It reads `rules.md`'s text, a line that ends it, then its brief,
+from `rules-prompt.md` in the run's folder, rewritten each time the run starts; `prompt.md` stays
+the brief alone.
 
 Every lead, planning or write run also gets a short headless rule as `--append-system-prompt`
 (`HEADLESS_RULE` in `claude-args.ts`), whatever `ENGINE_HARNESS` says, `machine` included: run

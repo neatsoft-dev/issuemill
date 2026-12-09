@@ -1,6 +1,7 @@
 /**
  * The harness a write run gets (docs/engine-runs.md, "The harness"): the agents its lead may start
- * and the rules appended to its system prompt. `ENGINE_HARNESS` picks it per installation: the
+ * and its rules, which Claude Code appends to its system prompt and the other agents read in front
+ * of the brief (docs/engine-providers.md). `ENGINE_HARNESS` picks it per installation: the
  * repository's `harness/` folder (`shipped`, the default), a folder of the installation's own with
  * the same layout (an absolute path), or nothing (`machine`), so Claude Code uses the machine's own
  * `~/.claude` alone.
@@ -53,10 +54,12 @@ export interface AgentDefinition {
 
 /** The harness of an installation, read once per run. */
 export interface Harness {
-  /** Each agent by its name, as `--agents` takes them. */
+  /** Each agent by its name, as `claude --agents` takes them; other agents take none. */
   agents: Record<string, AgentDefinition>
-  /** The rules file, appended to the system prompt with `--append-system-prompt-file`. */
+  /** The rules file, which `claude` appends to its system prompt (`--append-system-prompt-file`). */
   rulesFile: string
+  /** The rules file's text, which other agents read in front of the brief ({@link rulesThenBrief}). */
+  rules: string
 }
 
 /** A tool list in an agent file: a comma-separated line or a YAML list. */
@@ -134,7 +137,15 @@ export async function readHarness(
     if (agents[name]) throw new Error(`two agent files in ${agentsDir} name ${name}`)
     agents[name] = agent
   }
-  return { agents, rulesFile }
+  return { agents, rulesFile, rules }
+}
+
+/**
+ * The prompt of an agent that takes no rules file on its command line, such as Codex or
+ * Antigravity: the harness's `rules`, a line that ends them, then the `brief`.
+ */
+export function rulesThenBrief(rules: string, brief: string): string {
+  return `${rules.trimEnd()}\n\n---\n\nThe rules end here. Your brief follows.\n\n${brief}`
 }
 
 /**

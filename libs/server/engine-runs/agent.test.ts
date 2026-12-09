@@ -28,7 +28,7 @@ Deno.test(`a provider number with no agent is refused, naming the number`, () =>
 
 Deno.test(`the Claude agent starts the same claude command line, harness included`, () => {
   const run = { ...RUN, mode: RunMode.Write }
-  const harness = { agents: {}, rulesFile: `/h/rules.md` }
+  const harness = { agents: {}, rulesFile: `/h/rules.md`, rules: `# Rules\n` }
   const args = claudeAgent.args(run, PATHS, harness)
   expect(args).toEqual(claudeArgs(run, PATHS.stopFlag, PATHS.messages, harness))
   expect(args).toContain(`/h/rules.md`)

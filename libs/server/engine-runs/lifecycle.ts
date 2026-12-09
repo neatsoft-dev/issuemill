@@ -25,7 +25,8 @@ import { holdOnTwoFailures } from "./failure-pause.ts"
 import { answerStatus, finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
-import type { Harness } from "./harness.ts"
+import { type Harness, rulesThenBrief } from "./harness.ts"
+import { BRIEF_MAX_BYTES } from "./flags.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import {
@@ -97,8 +98,8 @@ export interface EngineDeps {
   exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
   files: RunFilesPort
   /**
-   * The installation's harness (`harness.ts`), read when a run's `claude` starts; `null` for
-   * `machine`. Throws when it cannot be read, and the run fails without starting `claude`.
+   * The installation's harness (`harness.ts`), read when a run's agent starts; `null` for
+   * `machine`. Throws when it cannot be read, and the run fails without starting the agent.
    */
   harness(): Promise<Harness | null>
   /** Writes one line to the engine's log (the unit's journal); never throws. */
@@ -354,6 +355,31 @@ export const NO_RESUME = `only a Claude Code run can continue another run's sess
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
 /**
+ * The file `supervise` feeds the agent: the brief (`prompt.md`) for Claude Code, which takes the
+ * harness's rules as a flag, for a read run and without a harness. Any other agent reads the
+ * harness's rules in front of the brief ({@link rulesThenBrief}), from a file of their own written
+ * anew each time, so `prompt.md` stays the brief and a second supervisor never adds the rules twice.
+ * Throws when the brief is missing or over {@link BRIEF_MAX_BYTES}.
+ */
+async function agentPrompt(
+  files: RunFilesPort,
+  run: Run,
+  agent: Agent,
+  harness: Harness | null,
+  paths: ReturnType<typeof runFiles>,
+): Promise<string> {
+  if (harness === null || run.mode === RunMode.Read || agent.provider === Provider.Claude) {
+    return paths.prompt
+  }
+  const brief = await files.readFrom(paths.prompt, 0, BRIEF_MAX_BYTES + 1)
+  if (brief === null) throw new Error(`the brief is missing`)
+  if (brief.length > BRIEF_MAX_BYTES) throw new Error(`the brief is over ${BRIEF_MAX_BYTES} bytes`)
+  const text = rulesThenBrief(harness.rules, new TextDecoder().decode(brief))
+  await files.writePrivate(paths.rulesPrompt, text)
+  return paths.rulesPrompt
+}
+
+/**
  * The unit's main process: runs the run's agent ({@link agentOf}) in an empty environment plus the
  * kept variables, a read run's database address ({@link readRunEnv}) and its account's sign-in
  * (`Agent.signInEnv`), read from the host now. With no sign-in the run fails with an error event
@@ -390,6 +416,14 @@ export async function supervise(
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
+  let prompt: string
+  try {
+    prompt = await agentPrompt(deps.files, run, agent, harness, paths)
+  } catch (error) {
+    const reason = `the prompt could not be written: ${(error as Error).message}`
+    await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
+    return fail(reason)
+  }
   const env = childEnv(deps.env, run, agent, signIn, paths)
   for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
   const child = deps.exec([
@@ -397,7 +431,7 @@ export async function supervise(
     `-c`,
     FEED,
     `sh`,
-    paths.prompt,
+    prompt,
     paths.events,
     paths.stderr,
     ...agent.args({ ...run, noTools: options.noTools }, paths, harness),

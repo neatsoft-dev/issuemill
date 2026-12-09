@@ -57,8 +57,9 @@ export interface LimitFiles {
 export interface Agent {
   provider: Provider
   /**
-   * The command line of `run`; the brief comes on standard input. `harness` adds the
-   * installation's agents and rules; `null` adds nothing.
+   * The command line of `run`; the brief comes on standard input. Claude Code's adds the
+   * installation's agents and rules from `harness` (`null` adds nothing); the other agents' take
+   * neither, and read the rules in front of the brief instead (`supervise`).
    */
   args(run: Run, paths: AgentPaths, harness: Harness | null): string[]
   /** Files the command line names, which the supervisor writes into the run's folder first. */
