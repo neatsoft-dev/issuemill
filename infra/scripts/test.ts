@@ -186,6 +186,7 @@ export const GROUPS: TestGroup[] = [
       `tests/compose-api-env.test.ts`,
       `tests/compose-exposure.test.ts`,
       `tests/compose-admin.test.ts`,
+      `tests/compose-host-redirects.test.ts`,
       `tests/compose-runtime.test.ts`,
     ],
   },

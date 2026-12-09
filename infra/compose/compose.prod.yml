@@ -41,6 +41,22 @@ services:
       - "traefik.http.routers.http-${PROJECT}.entrypoints=web"
       - "traefik.http.routers.http-${PROJECT}.middlewares=https-redirect-${PROJECT}"
       - "traefik.http.routers.http-${PROJECT}.service=noop@internal"
+      # Hosts that APP_REDIRECT_RULE matches, such as an old host of the product, answer a
+      # permanent redirect to the same path on DOMAIN. On the API, which always runs. The default
+      # rule is valid and matches no request.
+      - "traefik.http.middlewares.to-app-${PROJECT}.redirectregex.regex=^https?://[^/]+(.*)"
+      - "traefik.http.middlewares.to-app-${PROJECT}.redirectregex.replacement=https://${DOMAIN}$${1}"
+      - "traefik.http.middlewares.to-app-${PROJECT}.redirectregex.permanent=true"
+      - "traefik.http.routers.redirect-app-${PROJECT}.rule=${APP_REDIRECT_RULE:-!PathPrefix(`/`)}"
+      - "traefik.http.routers.redirect-app-${PROJECT}.entrypoints=websecure"
+      - "traefik.http.routers.redirect-app-${PROJECT}.tls=true"
+      - "traefik.http.routers.redirect-app-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
+      - "traefik.http.routers.redirect-app-${PROJECT}.middlewares=to-app-${PROJECT}"
+      - "traefik.http.routers.redirect-app-${PROJECT}.service=noop@internal"
+      - "traefik.http.routers.redirect-app-http-${PROJECT}.rule=${APP_REDIRECT_RULE:-!PathPrefix(`/`)}"
+      - "traefik.http.routers.redirect-app-http-${PROJECT}.entrypoints=web"
+      - "traefik.http.routers.redirect-app-http-${PROJECT}.middlewares=to-app-${PROJECT}"
+      - "traefik.http.routers.redirect-app-http-${PROJECT}.service=noop@internal"
 
   # Only with COMPOSE_PROFILES=files. Overrides compose.shared.yml's files router by name; plain
   # HTTP for DOMAIN already redirects through the api service's http router.
@@ -92,8 +108,7 @@ services:
       - "traefik.http.routers.redirect-mpa-http-${PROJECT}.middlewares=to-mpa-${PROJECT}"
       - "traefik.http.routers.redirect-mpa-http-${PROJECT}.service=noop@internal"
 
-  # Only with COMPOSE_PROFILES=admin. Overrides compose.shared.yml's admin routers by name. No
-  # old-host redirect: the admin app has had no other host.
+  # Only with COMPOSE_PROFILES=admin. Overrides compose.shared.yml's admin routers by name.
   admin:
     labels:
       - "traefik.docker.network=proxy"
@@ -109,3 +124,19 @@ services:
       - "traefik.http.routers.http-admin-${PROJECT}.entrypoints=web"
       - "traefik.http.routers.http-admin-${PROJECT}.middlewares=https-redirect-${PROJECT}"
       - "traefik.http.routers.http-admin-${PROJECT}.service=noop@internal"
+      # Hosts that ADMIN_REDIRECT_RULE matches, such as an old host of the admin app, answer a
+      # permanent redirect to the same path on ADMIN_DOMAIN. The default rule is valid and matches
+      # no request.
+      - "traefik.http.middlewares.to-admin-${PROJECT}.redirectregex.regex=^https?://[^/]+(.*)"
+      - "traefik.http.middlewares.to-admin-${PROJECT}.redirectregex.replacement=https://${ADMIN_DOMAIN:-}$${1}"
+      - "traefik.http.middlewares.to-admin-${PROJECT}.redirectregex.permanent=true"
+      - "traefik.http.routers.redirect-admin-${PROJECT}.rule=${ADMIN_REDIRECT_RULE:-!PathPrefix(`/`)}"
+      - "traefik.http.routers.redirect-admin-${PROJECT}.entrypoints=websecure"
+      - "traefik.http.routers.redirect-admin-${PROJECT}.tls=true"
+      - "traefik.http.routers.redirect-admin-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
+      - "traefik.http.routers.redirect-admin-${PROJECT}.middlewares=to-admin-${PROJECT}"
+      - "traefik.http.routers.redirect-admin-${PROJECT}.service=noop@internal"
+      - "traefik.http.routers.redirect-admin-http-${PROJECT}.rule=${ADMIN_REDIRECT_RULE:-!PathPrefix(`/`)}"
+      - "traefik.http.routers.redirect-admin-http-${PROJECT}.entrypoints=web"
+      - "traefik.http.routers.redirect-admin-http-${PROJECT}.middlewares=to-admin-${PROJECT}"
+      - "traefik.http.routers.redirect-admin-http-${PROJECT}.service=noop@internal"

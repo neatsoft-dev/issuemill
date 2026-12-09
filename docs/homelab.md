@@ -15,8 +15,8 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | ------------------ | ------------------------------------------------------------------------ |
 | Compose project    | `ringmaster` (containers `ringmaster-api`, `ringmaster-db` and the rest) |
 | Directory          | `/home/spy4x/apps/issuemill`, outside Syncthing                    |
-| The SPA and API    | `https://ringmaster.antonshubin.com`                                     |
-| The admin app      | `https://ringmaster-admin.antonshubin.com`                               |
+| The SPA and API    | `https://issuemill.antonshubin.com`; the old `ringmaster.antonshubin.com` redirects |
+| The admin app      | `https://issuemill-admin.antonshubin.com`; the old `ringmaster-admin.antonshubin.com` redirects |
 | The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
 | Profiles           | `admin,files,mpa`                                                        |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
@@ -31,14 +31,19 @@ owner's password manager; the engine update copies it into its own clone when it
 Nothing of Issuemill or its proxy listens beyond loopback: not for the internet, the home network
 or the VPN. The path of a request:
 
-1. Cloudflare DNS points both hosts at the cloud server, which passes them through (SNI) to
-   Pangolin.
+1. Cloudflare DNS points the two hosts, and the two old ones, at the cloud server, which passes
+   them through (SNI) to Pangolin.
 2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on portable. It asks
-   for no sign-in of its own on these two hosts (`sso-enabled: false`), so MCP clients reach
+   for no sign-in of its own on these hosts (`sso-enabled: false`), so MCP clients reach
    `/api/mcp` with their API token alone ([mcp.md](mcp.md#claude-desktop)).
 3. There the machine's shared Seed Traefik, container `traefik` on the `proxy` network, routes by
    host name to the SPA, the API or the admin app. It has no certificate for these hosts and serves
    its default one; Pangolin does not check the certificate of a target.
+
+The old hosts, `ringmaster.antonshubin.com` and `ringmaster-admin.antonshubin.com`, take the same
+path and only answer a permanent redirect to the same path on the new host (`APP_REDIRECT_RULE`
+and `ADMIN_REDIRECT_RULE`), so old links, bookmarks and push notifications keep working. A
+session is per host: after the move, sign in again on the new one.
 
 Seed's own sign-in is the only gate: sign-up is by invitation only ([The operator](#the-operator)).
 
