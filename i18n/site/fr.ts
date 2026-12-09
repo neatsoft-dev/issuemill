@@ -897,6 +897,20 @@ export default {
     "Le relecteur est lui aussi une IA, donc il peut manquer ce qu’une personne verrait. Vos tests sont la seconde ligne : meilleurs ils sont, moins il passe d’erreurs.",
   "HiwReviewer.not2":
     "Distinguer une panne passagère d’un vrai échec ne marche aujourd’hui qu’avec Woodpecker CI. La règle de merge elle-même marche avec toute CI qui remonte ses vérifications à GitHub.",
+  "HiwReviewer.videoTitle":
+    "Une modification renvoyée une fois, corrigée, puis fusionnée sur des vérifications au vert",
+  "HiwReviewer.video1": "Un carton de titre : « {site}. Le relecteur, et la fusion au vert. »",
+  "HiwReviewer.video2":
+    "La page d’une exécution : le rapport de l’agent principal sur l’issue « Export transactions to CSV » et la pull request qu’il a ouverte. L’exécution attend le relecteur.",
+  "HiwReviewer.video3":
+    "Le premier verdict du relecteur, dans les notes de l’exécution : une correction est nécessaire. Une virgule dans une note coupe sa ligne CSV en deux, et aucun test ne couvre ce cas.",
+  "HiwReviewer.video4":
+    "L’agent principal corrige et ajoute un test pour ce cas. Le second verdict du relecteur est favorable : plus rien à corriger.",
+  "HiwReviewer.video5":
+    "Les vérifications automatiques tournent sur la pull request. Les trois passent, et alors seulement la modification est fusionnée.",
+  "HiwReviewer.video6":
+    "En haut de la page, le statut de l’exécution indique qu’elle est terminée et que sa pull request est fusionnée. Rien n’est fusionné sans relecture validée ni vérifications au vert.",
+  "HiwReviewer.video7": "Un carton de fin : « antonshubin.com ».",
   "HiwLimits.title": "Plafonds de dépense quotidiens et rythme hebdomadaire dans {site}",
   "HiwLimits.description":
     "Un plafond en dollars par jour et par compte arrête les nouvelles exécutions ; une exécution déjà lancée va jusqu’au bout. Le rythme hebdomadaire classe le travail pour que le quota tienne la semaine.",

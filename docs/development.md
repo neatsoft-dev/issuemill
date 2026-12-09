@@ -83,6 +83,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `video:admin`                | Records the website's admin panel video from a local stack                                      |
 | `demo-video`                 | Records the home page's demo video into `media/demo`                                            |
 | `demo-video:how-it-works`    | Records the `/how-it-works` video into `media/how-it-works`                                     |
+| `demo-video:reviewer`        | Records the `/how-it-works/reviewer` video into `media/reviewer`                                |
 | `deps:check`, `deps:update`  | Lists outdated dependencies, or updates them one by one                                         |
 | `update:ubuntu`              | Upgrades the packages of an Ubuntu server, with `sudo`                                          |
 

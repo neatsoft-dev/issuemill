@@ -71,4 +71,19 @@ test.describe("with JavaScript off", () => {
     await page.getByRole("link", { name: "See every step" }).click()
     await expect(page).toHaveURL(/\/how-it-works$/)
   })
+
+  for (const path of ["/how-it-works/reviewer", "/ar/how-it-works/reviewer"]) {
+    test(`${path} shows the reviewer's video and its transcript on a 360 px phone without sideways scrolling`, async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 800 })
+      await page.goto(path)
+
+      const video = page.locator("[data-e2e=inner-video]")
+      await expect(video.locator("img[src*='reviewer-poster']")).toBeVisible()
+      await video.locator("summary").click()
+      await expect(video.locator("details li").first()).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        360,
+      )
+    })
+  }
 })

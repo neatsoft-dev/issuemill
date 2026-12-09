@@ -856,6 +856,19 @@ export default {
     "The reviewer is an AI too, so it can miss what a person would catch. Your tests are the second line: the better they are, the less slips through.",
   "HiwReviewer.not2":
     "Telling a passing fault from a real failure works only with Woodpecker CI today. The merge rule itself works with any CI that reports its checks to GitHub.",
+  "HiwReviewer.videoTitle": "A change sent back once, fixed, then merged on green checks",
+  "HiwReviewer.video1": "A title card: “{site}. The reviewer, and merge on green.”",
+  "HiwReviewer.video2":
+    "A run's page: the lead agent's report on the issue “Export transactions to CSV” and the pull request it opened. The run waits for the reviewer.",
+  "HiwReviewer.video3":
+    "The reviewer's first verdict, in the run's notes: needs a fix. A comma inside a note splits its CSV row in two, and no test covers it.",
+  "HiwReviewer.video4":
+    "The lead fixes it and adds a test for that case. The reviewer's second verdict passes, with nothing left to fix.",
+  "HiwReviewer.video5":
+    "The automatic checks run on the pull request. All three pass, and only then does the change merge.",
+  "HiwReviewer.video6":
+    "Back at the top, the run's status says it finished and its pull request merged. Nothing merges without a passed review and green checks.",
+  "HiwReviewer.video7": "An end card: “antonshubin.com”.",
   "HiwLimits.title": "Daily spend limits and weekly pace in {site}",
   "HiwLimits.description":
     "A dollar limit per day and per account stops new runs; a run already started finishes. Weekly pace ranks work so the quota lasts the week.",

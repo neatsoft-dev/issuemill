@@ -885,6 +885,20 @@ export default {
     "El revisor también es una IA, así que puede pasar por alto lo que una persona vería. Tus pruebas son la segunda línea: cuanto mejores sean, menos se escapa.",
   "HiwReviewer.not2":
     "Distinguir un fallo pasajero de uno real solo funciona hoy con Woodpecker CI. La regla de merge en sí funciona con cualquier CI que informe de sus comprobaciones a GitHub.",
+  "HiwReviewer.videoTitle":
+    "Un cambio devuelto una vez, corregido y fusionado solo con las comprobaciones en verde",
+  "HiwReviewer.video1": "Una tarjeta de título: «{site}. El revisor, y fusionar solo en verde».",
+  "HiwReviewer.video2":
+    "La página de una ejecución: el informe del agente principal sobre la issue «Export transactions to CSV» y la pull request que abrió. La ejecución espera al revisor.",
+  "HiwReviewer.video3":
+    "El primer veredicto del revisor, en las notas de la ejecución: hay que corregir algo. Una coma dentro de una nota parte su fila del CSV en dos, y ninguna prueba lo cubre.",
+  "HiwReviewer.video4":
+    "El agente principal lo corrige y añade una prueba para ese caso. El segundo veredicto del revisor es favorable: no queda nada que corregir.",
+  "HiwReviewer.video5":
+    "Las comprobaciones automáticas se ejecutan en la pull request. Pasan las tres, y solo entonces se fusiona el cambio.",
+  "HiwReviewer.video6":
+    "Arriba de la página, el estado de la ejecución dice que terminó y que su pull request se fusionó. Nada se fusiona sin una revisión aprobada y las comprobaciones en verde.",
+  "HiwReviewer.video7": "Una tarjeta final: «antonshubin.com».",
   "HiwLimits.title": "Límites diarios de gasto y ritmo semanal en {site}",
   "HiwLimits.description":
     "Un límite en dólares por día y por cuenta detiene las ejecuciones nuevas; la que ya ha empezado termina. El ritmo semanal ordena el trabajo para que el cupo dure toda la semana.",

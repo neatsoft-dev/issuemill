@@ -42,7 +42,7 @@ MP4's size the encoder prints, the upload date, and the transcript when the flow
 
 `record.ts` holds this video's story and shots. What every screen demo shares (the stack, the
 sign-up, the take and the encode) is in `stage.ts`, which `media/how-it-works/recipe/record.ts`
-uses too.
+and `media/reviewer/recipe/record.ts` use too.
 
 1. `record.ts` starts `deno task e2e:local` (`infra/scripts/e2e-local.sh`) with `E2E_COMMAND` set
    to itself with `--take`: throwaway Postgres and Valkey containers, the API, the worker and the

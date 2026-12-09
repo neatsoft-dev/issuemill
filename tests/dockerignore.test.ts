@@ -100,13 +100,21 @@ Deno.test("lets in each screen demo's videos and posters the video route serves,
       ["media/how-it-works/music.opus", true],
       ["media/how-it-works/captions.vtt", true],
       ["media/how-it-works/recipe/record.ts", true],
+      ["media/reviewer/reviewer.webm", false],
+      ["media/reviewer/reviewer.mp4", false],
+      ["media/reviewer/reviewer-poster.webp", false],
+      ["media/reviewer/reviewer-poster-640.webp", false],
+      ["media/reviewer/.take/take.mkv", true],
+      ["media/reviewer/music.opus", true],
+      ["media/reviewer/captions.vtt", true],
+      ["media/reviewer/recipe/record.ts", true],
     ] as const
   ) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored })
   }
 })
 
-Deno.test("deploys each screen demo's video and poster files the build context lets in, the small poster /how-it-works asks for too", async () => {
+Deno.test("deploys each screen demo's video and poster files the build context lets in, the small posters the How it works pages ask for too", async () => {
   // The server builds the MPA image from what rsync copied; a file missing there is a 500 on `/`.
   const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
   for (
@@ -121,6 +129,11 @@ Deno.test("deploys each screen demo's video and poster files the build context l
       "media/how-it-works/how-it-works.mp4",
       "media/how-it-works/how-it-works-poster.webp",
       "media/how-it-works/how-it-works-poster-640.webp",
+      "media/reviewer/",
+      "media/reviewer/reviewer.webm",
+      "media/reviewer/reviewer.mp4",
+      "media/reviewer/reviewer-poster.webp",
+      "media/reviewer/reviewer-poster-640.webp",
     ]
   ) {
     expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })

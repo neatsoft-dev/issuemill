@@ -72,3 +72,38 @@ export const HOW_IT_WORKS_VIDEO = {
     `Hiw.video9`,
   ],
 } as const
+
+/**
+ * The video of `/how-it-works/reviewer`: a change sent back once, fixed, and merged on a passed
+ * review and green checks (spy4x/ringmaster#657), in the shape of {@link HOW_IT_WORKS_VIDEO}.
+ * `deno task demo-video:reviewer` (`media/reviewer/recipe/`) records the files into
+ * `media/reviewer/` and prints their length and sizes.
+ */
+export const REVIEWER_VIDEO = {
+  webm: `/video/reviewer.webm`,
+  mp4: `/video/reviewer.mp4`,
+  /** The run's page once its change merged, without the pointer: the video's result. */
+  poster: `/video/reviewer-poster.webp`,
+  /** The same poster 640 px wide, the `srcset`'s small file. */
+  posterSmall: `/video/reviewer-poster-640.webp`,
+  width: 1280,
+  height: 800,
+  /** The length, rounded to whole seconds. */
+  seconds: 50,
+  /** The MP4's size. */
+  mp4Size: `1.4 MB`,
+  /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
+  uploadDate: `2026-12-05T09:20:00+07:00`,
+  /** What the clip shows, the player's name: a key. */
+  title: `HiwReviewer.videoTitle`,
+  /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
+  transcript: [
+    `HiwReviewer.video1`,
+    `HiwReviewer.video2`,
+    `HiwReviewer.video3`,
+    `HiwReviewer.video4`,
+    `HiwReviewer.video5`,
+    `HiwReviewer.video6`,
+    `HiwReviewer.video7`,
+  ],
+} as const

@@ -891,6 +891,20 @@ export default {
     "Der Reviewer ist auch eine KI, also kann er übersehen, was ein Mensch bemerken würde. Deine Tests sind die zweite Linie: Je besser sie sind, desto weniger rutscht durch.",
   "HiwReviewer.not2":
     "Einen vorübergehenden Fehler von einem echten Fehlschlag zu unterscheiden, klappt heute nur mit Woodpecker CI. Die Merge-Regel selbst funktioniert mit jeder CI, die ihre Prüfungen an GitHub meldet.",
+  "HiwReviewer.videoTitle":
+    "Eine Änderung, einmal zurückgeschickt, korrigiert und erst bei grünen Prüfungen gemergt",
+  "HiwReviewer.video1": "Eine Titelkarte: „{site}. Der Reviewer, und Merge erst bei Grün.“",
+  "HiwReviewer.video2":
+    "Die Seite eines Laufs: der Bericht des leitenden Agenten zum Issue „Export transactions to CSV“ und der Pull Request, den er geöffnet hat. Der Lauf wartet auf den Reviewer.",
+  "HiwReviewer.video3":
+    "Das erste Urteil des Reviewers in den Notizen des Laufs: Korrektur nötig. Ein Komma in einer Notiz teilt ihre CSV-Zeile in zwei, und kein Test deckt das ab.",
+  "HiwReviewer.video4":
+    "Der leitende Agent behebt es und ergänzt einen Test für genau diesen Fall. Das zweite Urteil des Reviewers: bestanden, nichts mehr zu beheben.",
+  "HiwReviewer.video5":
+    "Die automatischen Prüfungen laufen auf dem Pull Request. Alle drei sind grün, und erst dann wird die Änderung gemergt.",
+  "HiwReviewer.video6":
+    "Oben auf der Seite sagt der Status des Laufs: fertig, sein Pull Request ist gemergt. Ohne bestandenes Review und grüne Prüfungen wird nichts gemergt.",
+  "HiwReviewer.video7": "Eine Abschlusskarte: „antonshubin.com“.",
   "HiwLimits.title": "Tageslimits für Ausgaben und Wochentempo in {site}",
   "HiwLimits.description":
     "Ein Dollarlimit pro Tag und Konto stoppt neue Läufe; ein Lauf, der schon gestartet ist, wird fertig. Das Wochentempo ordnet die Arbeit so, dass das Kontingent die Woche reicht.",

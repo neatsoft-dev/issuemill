@@ -2,8 +2,9 @@
  * What every screen demo of the panel shares, so a video's `record.ts` holds only its story and
  * its shots: the stack of its own, the made-up operator and runs of `e2e/fixtures/showcase.ts`, the
  * recording page, the helpers that point, caption and wait on camera, the take written to disk and
- * the encode. The home page's video (`record.ts` beside this file) and `/how-it-works`'s
- * (`media/how-it-works/recipe/record.ts`) use it.
+ * the encode. The home page's video (`record.ts` beside this file), `/how-it-works`'s
+ * (`media/how-it-works/recipe/record.ts`) and `/how-it-works/reviewer`'s
+ * (`media/reviewer/recipe/record.ts`) use it.
  *
  * A video calls {@link makeVideo} with its {@link Video}, how it stages its story off camera, and
  * its flow on camera. Without arguments it records on a stack of its own and encodes; with

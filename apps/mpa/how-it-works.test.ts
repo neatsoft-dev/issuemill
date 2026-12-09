@@ -9,7 +9,7 @@ import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
 import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_STEPS, topicPath, TOPICS } from "./how-it-works-data.ts"
 import { glossaryPath } from "./glossary.ts"
 import { SITE_PAGES } from "./pages.ts"
-import { HOW_IT_WORKS_VIDEO } from "./demo-video.ts"
+import { HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO } from "./demo-video.ts"
 import { innerVideo } from "./page-video.ts"
 import { SITE_NAME } from "./brand.ts"
 import { websiteNumbers } from "./numbers.ts"
@@ -157,6 +157,46 @@ describe(`a topic page of How it works`, () => {
         ?.itemListElement as { item?: string }[]
       expect(trail.some(({ item }) => item?.endsWith(HOW_IT_WORKS_PATH)), slug).toBe(true)
     }
+  })
+
+  for (const language of SITE_LANGUAGES) {
+    it(`draws the reviewer's video with the poster, both files and the transcript in ${language}`, async () => {
+      const t = siteTranslator(language)
+      const body = main((await get(topicPath(`reviewer`, language))).html)
+      expect(body).toContain(`data-e2e="inner-video"`)
+      const figure = body.slice(body.indexOf(`data-e2e="inner-video"`))
+      expect(figure).toContain(`src="${REVIEWER_VIDEO.poster}`)
+      // The server draws a link to the first file only; the player loads both once it plays.
+      expect(figure).toContain(`href="${REVIEWER_VIDEO.webm}"`)
+      expect(innerVideo(REVIEWER_VIDEO, t).sources.map(({ src }) => src)).toEqual([
+        REVIEWER_VIDEO.webm,
+        REVIEWER_VIDEO.mp4,
+      ])
+      for (const key of REVIEWER_VIDEO.transcript) {
+        expect(unescape(figure)).toContain(t.t(key, { site: SITE_NAME }))
+      }
+    })
+  }
+
+  it(`describes the reviewer's video as a VideoObject in the page's language`, async () => {
+    const t = siteTranslator(`de`)
+    const graph = jsonLdGraph((await get(topicPath(`reviewer`, `de`))).html)
+    const video = graph.find((node) => node[`@type`] === `VideoObject`)
+    expect(video).toMatchObject({
+      name: t.t(`HiwReviewer.h1`, { site: SITE_NAME }),
+      inLanguage: `de`,
+      thumbnailUrl: expect.stringMatching(new RegExp(`${REVIEWER_VIDEO.poster}$`)),
+      contentUrl: expect.stringMatching(new RegExp(`${REVIEWER_VIDEO.mp4}$`)),
+      uploadDate: REVIEWER_VIDEO.uploadDate,
+      duration: `PT${REVIEWER_VIDEO.seconds}S`,
+      transcript: REVIEWER_VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME })).join(` `),
+    })
+  })
+
+  it(`draws no video and no VideoObject on a topic page without one`, async () => {
+    const { html } = await get(topicPath(`queue`))
+    expect(main(html)).not.toContain(`data-e2e="inner-video"`)
+    expect(jsonLdGraph(html).map((node) => node[`@type`])).not.toContain(`VideoObject`)
   })
 
   it(`quotes its example's numbers from numbers.json, with dates in the page's language`, async () => {

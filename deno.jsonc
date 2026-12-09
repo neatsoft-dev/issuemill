@@ -330,6 +330,10 @@
       "command": "deno run -A media/how-it-works/recipe/record.ts",
       "description": "Records the /how-it-works video into media/how-it-works on a stack of its own; --encode re-encodes the last take (media/how-it-works/recipe/README.md)"
     },
+    "demo-video:reviewer": {
+      "command": "deno run -A media/reviewer/recipe/record.ts",
+      "description": "Records the /how-it-works/reviewer video into media/reviewer on a stack of its own; --encode re-encodes the last take (media/reviewer/recipe/README.md)"
+    },
     // reads .volumes to refuse starting Postgres 18 beside unmoved Postgres 16 data; binds the host ports the project publishes, for a moment, to refuse a start when one is taken
     "compose": {
       "command": "deno run -R=./infra,./.volumes --allow-run=docker,podman --allow-net=127.0.0.1,0.0.0.0 ./infra/scripts/compose.ts",
@@ -643,6 +647,7 @@
     "media",
     "!media/demo/recipe",
     "!media/how-it-works/recipe",
+    "!media/reviewer/recipe",
     "*.lock"
   ],
   // infra stays out of fmt, lint, type checks and tests, except infra/scripts: the engine's host

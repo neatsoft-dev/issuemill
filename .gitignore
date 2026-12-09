@@ -45,6 +45,7 @@ apps/mpa/screenshots/.out/
 # The raw takes of the screen demos (media/*/recipe/record.ts): frames, kept for a re-encode.
 media/demo/.take/
 media/how-it-works/.take/
+media/reviewer/.take/
 
 # What `deno task changelog` writes for the website (apps/mpa/changelog-write.ts).
 apps/mpa/changelog.json
