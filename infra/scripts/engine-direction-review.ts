@@ -4,7 +4,8 @@
  * the run lifecycle `engine:run` uses. It may run `systemctl` (the old engine's state),
  * `systemd-run` (a run's unit), `git` (the memory checkout's fetch and reads) and, for a dry run
  * only, `claude` in the foreground with a cleared environment, so the database password never
- * reaches an agent. Prints one line per direction file and exits with the outcome's code.
+ * reaches an agent, signed in as the account a real read run there uses
+ * (`askSignedIn`). Prints one line per direction file and exits with the outcome's code.
  *
  * @module
  */
@@ -21,8 +22,8 @@ import {
 } from "../../libs/server/engine-review/direction.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
-import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
-import { reviewEnv } from "./engine-review.ts"
+import { hostEngineDeps } from "./engine-run.ts"
+import { askSignedIn } from "./engine-review.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
 /** The task's permissions; `engine-direction-review.test.ts` holds the task to them. */
@@ -70,18 +71,8 @@ export async function main(args: string[]): Promise<number> {
       readText: (path) => runtimeFileSystem.readText(path),
       exists: (path) => runtimeFileSystem.exists(path),
       start: (input) => start(engine, input),
-      ask: async (argv, brief, cwd) => {
-        const result = await runCommand([`claude`, `-p`, brief, ...argv], {
-          cwd,
-          env: reviewEnv((name) => processEnv.get(name)),
-          spawn: clearEnvSpawner,
-          signal: AbortSignal.timeout(DIRECTION_DEADLINE_SEC * 1000),
-        })
-        return {
-          code: result.code,
-          text: result.success ? result.stdout : `${result.stdout}\n${result.stderr}`,
-        }
-      },
+      ask: (argv, brief, cwd) =>
+        askSignedIn(sql, engine.signIn, argv, brief, cwd, DIRECTION_DEADLINE_SEC * 1000),
       now,
     })
     console.log(outcome.text)

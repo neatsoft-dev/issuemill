@@ -99,7 +99,12 @@ deno task engine:review --dry-run seed
 
 Without arguments it is the daily job. `--dry-run <project>` runs the project's signals task the
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
-the brief's dry-run section, with the read tools only and the same limits. It prints the bundle's
+the brief's dry-run section, with the read tools only and the same limits. That `claude` gets
+`HOME`, `PATH` and the sign-in of the account a real run there uses: the project's, or `personal`
+when the project's account runs Codex or Antigravity, as for any read run. It never uses the host's
+default `claude` login. A project with no usable account (none, one outside its
+group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
+account and the cause, and `claude` does not run. It prints the bundle's
 summary and what the run would file, and starts, files, comments and pushes nothing. The project
 need not be switched on. It checks none of the stops, and its cost is not recorded, so it does not
 count toward the $6 a day.

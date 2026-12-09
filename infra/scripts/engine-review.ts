@@ -4,7 +4,8 @@
  * `systemctl` (the old engine's state), `systemd-run` (a review run's unit), `deno` (a product's
  * `deno task signals`, in its checkout) and, for a dry run only, `claude` in the foreground. Both
  * `deno` and `claude` get a cleared environment, so the database password never reaches a
- * product's task or an agent. Prints the outcome and exits with its code.
+ * product's task or an agent; `claude` also gets the sign-in of the account a real read run
+ * there uses. Prints the outcome and exits with its code.
  *
  * @module
  */
@@ -24,6 +25,15 @@ import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
+import { noSignIn } from "../../libs/domain/engine/account.ts"
+import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
+import { RunMode } from "../../libs/domain/engine/run-mode.ts"
+import { readAccountProvider } from "../../libs/server/engine-settings/account.ts"
+import { claudeAgent } from "../../libs/server/engine-runs/agent.ts"
+import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
+import { readRunAccount, type RunAccount } from "../../libs/server/engine-settings/groups.ts"
+import { codeProject } from "../../libs/server/engine-settings/install.ts"
+import type postgres from "postgres"
 
 /** The `engine:review` task's permissions; `engine-review.test.ts` holds the task to them. */
 export const PERMISSIONS = [
@@ -39,17 +49,80 @@ export const PERMISSIONS = [
 const GUARD_TIMEOUT_MS = 10_000
 
 /**
- * The only settings a review's commands get: `HOME` and `PATH`. The product's signals task reads
- * its own settings from its checkout, and no secret of the engine's reaches it or the run.
+ * The only settings a review's commands get: `HOME` and `PATH`, plus the account's sign-in for a
+ * dry run's `claude` ({@link dryRunEnv}). The product's signals task reads its own settings from
+ * its checkout, and no secret of the engine's reaches it or the run.
  */
 export const reviewEnv = (get: (name: string) => string | undefined): Record<string, string> => ({
   HOME: get(`HOME`) ?? ``,
   PATH: get(`PATH`) ?? `/usr/bin:/bin`,
 })
 
-/** Runs `argv` in `cwd` with only {@link reviewEnv} set, and answers its code and output. */
-async function answer(argv: string[], cwd: string, timeoutMs: number) {
-  const env = reviewEnv((name) => processEnv.get(name))
+/** What a dry run's `claude` needs to sign in as the account a real run in its checkout uses. */
+export interface DryRunDeps {
+  /** The run account of the project `cwd` is the checkout of (`readRunAccount`). */
+  runAccount(cwd: string): Promise<RunAccount>
+  /** The host's Claude sign-in of `account`. */
+  signIn(account: string): Promise<SignInReading>
+  /** The agent `account` runs (`readAccountProvider`). */
+  provider(account: string): Promise<Provider>
+  /** The engine's own setting `name`. */
+  get(name: string): string | undefined
+}
+
+/**
+ * The settings of a dry run's `claude` in `cwd`: {@link reviewEnv} plus the sign-in of the account
+ * a real run there would use, the same way the run lifecycle picks it. Refused, with a line naming
+ * the account and the cause but never the sign-in's value, when that project has no usable account.
+ */
+export async function dryRunEnv(
+  deps: DryRunDeps,
+  cwd: string,
+): Promise<{ env: Record<string, string> } | { refused: string }> {
+  const run = await deps.runAccount(cwd)
+  const refused = (account: string | null, cause: string) => ({
+    refused: `the dry run cannot sign in${account === null ? `` : ` as ${account}`}: ${cause}`,
+  })
+  if (run.problem !== null) return refused(run.account, run.problem)
+  // A dry run is a read run: one whose account is not Claude's runs as personal (`runPlacement`).
+  const { account } = runPlacement(RunMode.Read, run.account, await deps.provider(run.account))
+  const reading = await deps.signIn(account)
+  if (reading.signIn === null) return refused(account, noSignIn(account, reading.cause))
+  return { env: { ...reviewEnv(deps.get), ...claudeAgent.signInEnv(reading.signIn) } }
+}
+
+/**
+ * Runs a dry run's `claude -p` with `brief` in `cwd`, signed in by {@link dryRunEnv}; a refusal
+ * answers exit 1 with its line, and `claude` does not run.
+ */
+export async function askSignedIn(
+  sql: postgres.Sql,
+  signIn: (provider: Provider, account: string) => Promise<SignInReading>,
+  argv: string[],
+  brief: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ code: number; text: string }> {
+  const ready = await dryRunEnv({
+    runAccount: (dir) => readRunAccount(sql, codeProject(null, dir)),
+    signIn: (account) => signIn(Provider.Claude, account),
+    provider: (account) => readAccountProvider(sql, account),
+    get: (name) => processEnv.get(name),
+  }, cwd)
+  if (`refused` in ready) return { code: 1, text: ready.refused }
+  return await answer([`claude`, `-p`, brief, ...argv], cwd, timeoutMs, ready.env)
+}
+
+/**
+ * Runs `argv` in `cwd` with only `env` set ({@link reviewEnv} by default), and answers its code
+ * and output.
+ */
+async function answer(
+  argv: string[],
+  cwd: string,
+  timeoutMs: number,
+  env = reviewEnv((name) => processEnv.get(name)),
+) {
   const result = await runCommand(argv, {
     cwd,
     env,
@@ -92,7 +165,7 @@ export async function main(args: string[]): Promise<number> {
         answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),
       start: (input) => start(engine, input),
       ask: (argv, brief, cwd) =>
-        answer([`claude`, `-p`, brief, ...argv], cwd, REVIEW_DEADLINE_SEC * 1000),
+        askSignedIn(sql, engine.signIn, argv, brief, cwd, REVIEW_DEADLINE_SEC * 1000),
       now,
       home,
     })

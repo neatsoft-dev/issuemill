@@ -332,6 +332,13 @@ Deno.test(`a dry run of a known file asks claude once with read tools only and s
   expect(ask.brief).toContain(MARKER)
 })
 
+Deno.test(`a dry run whose claude fails, or cannot sign in, exits 1 with its output`, async () => {
+  const { deps: d } = deps({ answer: { code: 1, text: `the dry run cannot sign in as neatsoft` } })
+  const outcome = await main([`--dry-run`, `clients/globex`], d)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`the dry run cannot sign in as neatsoft`)
+})
+
 Deno.test(`a dry run of an unknown file exits 1 and of a bad argument exits 2, running nothing`, async () => {
   const unknown = deps()
   const outcome = await main([`--dry-run`, `clients/initech`], unknown.deps)
