@@ -19,13 +19,13 @@ import { ACTIVITY_MAX, type StreamFacts } from "./stream.ts"
 
 /**
  * The Antigravity model a Claude tier runs on. A default, chosen by the engine, not the owner:
- * the strongest Pro slug for the two big tiers, the Flash slug for the small one. A `gemini-` name
- * passes through unchanged.
+ * Carbon, the pro tier priced like Opus 5.5, for `opus`; Neon, one step under it, for `sonnet`;
+ * Hydrogen, the cheapest, for `haiku`. A `gemini-` name passes through unchanged.
  */
 export const AGY_MODELS: Record<string, string> = {
-  opus: `gemini-3.1-pro-high`,
-  sonnet: `gemini-3.1-pro-high`,
-  haiku: `gemini-3.8-flash-medium`,
+  opus: `gemini-4-carbon-high`,
+  sonnet: `gemini-4-neon-high`,
+  haiku: `gemini-4-hydrogen-medium`,
 }
 
 /**
@@ -78,17 +78,15 @@ const AgyUsage = type({
 })
 
 /**
- * `agy`'s usage in the shape the engine prices. In the recorded stream `total_tokens` is
- * `input_tokens` plus `output_tokens`, so `input_tokens` counts the cache reads and
- * `output_tokens` the thinking: the cache reads are taken out of the input, and thinking is not
- * added again.
+ * `agy`'s usage in the shape the engine prices. `total_tokens` is `input_tokens` plus
+ * `output_tokens`: `input_tokens` counts only the uncached input, the cache reads come apart in
+ * `cache_read_tokens`, and `output_tokens` already counts the thinking, so it is not added again.
  */
 export function agyUsage(usage: typeof AgyUsage.infer): Usage {
-  const read = usage.cache_read_tokens ?? 0
   return {
-    input_tokens: Math.max(0, (usage.input_tokens ?? 0) - read),
+    input_tokens: usage.input_tokens ?? 0,
     output_tokens: usage.output_tokens ?? 0,
-    cache_read_input_tokens: read,
+    cache_read_input_tokens: usage.cache_read_tokens ?? 0,
   }
 }
 

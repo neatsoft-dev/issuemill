@@ -150,9 +150,10 @@ agy -p --output-format stream-json --json-schema '<answer schema>' \
   --model <model> --effort <effort> --dangerously-skip-permissions
 ```
 
-The brief comes on standard input. `opus` and `sonnet` run on `gemini-3.1-pro-high`, `haiku` on
-`gemini-3.8-flash-medium`, and a name starting `gemini-` runs as it is. The run's environment adds
-`ENGINE_AGY_HOOK` (its hook script) and `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+The brief comes on standard input. `opus` runs on `gemini-4-carbon-high`, `sonnet` on
+`gemini-4-neon-high`, `haiku` on `gemini-4-hydrogen-medium`, and a name starting `gemini-` runs as
+it is. The run's environment adds `ENGINE_AGY_HOOK` (its hook script) and
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 
 **Guards.** The same as for Codex: the gh shim comes first on the run's `PATH`, and the two guards
 that Codex lacks are missing here too, until

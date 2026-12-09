@@ -37,6 +37,28 @@ Deno.test(`the longest price prefix wins and an unknown model costs nothing`, ()
   expect(callMicros(`gpt-x`, { output_tokens: 1_000_000 })).toBe(0)
 })
 
+Deno.test(`Fable 5.2 has its own price, and Fable 5.1 keeps its own`, () => {
+  const million = { input_tokens: 1_000_000, output_tokens: 1_000_000 }
+  const cached = { cache_read_input_tokens: 1_000_000 }
+  // Fable 5.2 is $8 in, $40 out and $0.20 a cache read; Fable 5.1 is $10, $50 and $0.25.
+  expect(callMicros(`claude-fable-5-2-20261201`, million)).toBe(48_000_000)
+  expect(callMicros(`claude-fable-5-2`, cached)).toBe(200_000)
+  expect(callMicros(`claude-fable-5-1`, million)).toBe(60_000_000)
+  expect(callMicros(`claude-fable-5-1`, cached)).toBe(250_000)
+})
+
+Deno.test(`each Gemini 4 tier is priced, whatever its effort suffix`, () => {
+  const call = {
+    input_tokens: 1_000_000,
+    output_tokens: 1_000_000,
+    cache_read_input_tokens: 1_000_000,
+  }
+  // Carbon $4 + $20 + $0.20, Neon $3 + $15 + $0.15, Hydrogen $1.50 + $7.50 + $0.075.
+  expect(callCost(`gemini-4-carbon-medium`, call)).toBe(24_200_000)
+  expect(callCost(`gemini-4-neon-high`, call)).toBe(18_150_000)
+  expect(callCost(`gemini-4-hydrogen-low`, call)).toBe(9_075_000)
+})
+
 Deno.test(`cache writes and a long Haiku prompt use their own rates`, () => {
   // 1M input at $4, 1M 5-minute cache writes at 1.25 x $4, 1M 1-hour writes at 2 x $4.
   expect(callMicros(`claude-opus-5-5`, {

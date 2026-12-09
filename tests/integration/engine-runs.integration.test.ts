@@ -2773,7 +2773,8 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
     const w = await agyWorld(sql)
     w.env.set(`GEMINI_API_KEY`, `fake-gemini-key`)
     w.claude.run = (events) => {
-      // One step of 2,189 new, 8,113 cached and 582 output tokens on gemini-3.1-pro: $0.012985.
+      // One step of 10,302 uncached, 8,113 cached and 582 output tokens on gemini-4-carbon:
+      // $0.0544706.
       const lines = [
         AGY_TRANSCRIPT[0],
         AGY_TRANSCRIPT[2],
@@ -2789,7 +2790,7 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
     const argv = w.execs[0]
     expect(argv.slice(7, 9)).toEqual([`agy`, `-p`])
     expect(argv).toContain(`--dangerously-skip-permissions`)
-    expect(argv).toContain(`gemini-3.1-pro-high`)
+    expect(argv).toContain(`gemini-4-carbon-high`)
     const hook = `${runFiles(RUNS_DIR, id).dir}/agy-hook.sh`
     expect(w.files.text(hook)).toContain(runFiles(RUNS_DIR, id).stopFlag)
     expect(w.childEnvs[0].ENGINE_AGY_HOOK).toBe(hook)
@@ -2801,7 +2802,7 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
       output: { id, status: `done` },
     })
     const run = (await getRun(sql, id))!
-    expect(run.costMicros).toBe(12_985)
+    expect(run.costMicros).toBe(54_471)
     expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
     const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
     expect(tools.map((event) => event.detail)).toEqual([`run_command`])

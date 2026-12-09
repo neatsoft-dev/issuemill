@@ -5,6 +5,7 @@ import {
   agyArgs,
   agyHookScript,
   agyModel,
+  agyUsage,
   readAgyEvents,
   readAgyRefusal,
   readAgySignIn,
@@ -27,7 +28,7 @@ import { ANSWER, RUN } from "./testing/sample.ts"
 
 const PATHS = { dir: `/runs/x`, stopFlag: `/runs/x/stop`, messages: `/runs/x/messages` }
 const WRITE_RUN = { ...RUN, mode: RunMode.Write, model: `opus`, effort: `high` }
-const PRO = `gemini-3.1-pro-high`
+const PRO = `gemini-4-carbon-high`
 
 Deno.test(`agyArgs starts agy headless with the answer schema and permissions skipped`, () => {
   const args = agyArgs(WRITE_RUN, PATHS)
@@ -54,9 +55,23 @@ Deno.test(`agyArgs refuses a read run and a resumed run`, () => {
 
 Deno.test(`agyModel maps Claude tiers to Gemini and passes a gemini name through`, () => {
   expect(agyModel(`opus`)).toBe(PRO)
-  expect(agyModel(`claude-sonnet-5-5`)).toBe(PRO)
-  expect(agyModel(`haiku`)).toBe(`gemini-3.8-flash-medium`)
-  expect(agyModel(`gemini-4-neon-high`)).toBe(`gemini-4-neon-high`)
+  expect(agyModel(`claude-opus-5-5`)).toBe(PRO)
+  expect(agyModel(`sonnet`)).toBe(`gemini-4-neon-high`)
+  expect(agyModel(`claude-sonnet-5-5`)).toBe(`gemini-4-neon-high`)
+  expect(agyModel(`haiku`)).toBe(`gemini-4-hydrogen-medium`)
+  expect(agyModel(`gemini-4-neon-low`)).toBe(`gemini-4-neon-low`)
+})
+
+Deno.test(`agyUsage keeps the input as agy reports it, without the cache reads`, () => {
+  // A live gemini-4 step: total_tokens 2,124 is input plus output, so the 15,862 cache reads are
+  // not inside the input.
+  const live = { input_tokens: 2122, output_tokens: 2, cache_read_tokens: 15862 }
+  expect(agyUsage(live)).toEqual({
+    input_tokens: 2122,
+    output_tokens: 2,
+    cache_read_input_tokens: 15862,
+  })
+  expect(agyUsage({ input_tokens: 10, cache_read_tokens: 500 }).input_tokens).toBe(10)
 })
 
 Deno.test(`readAgyEvents reads the recorded transcript's activity, calls and outcome`, () => {
@@ -68,10 +83,11 @@ Deno.test(`readAgyEvents reads the recorded transcript's activity, calls and out
   expect(facts.calls[0]).toEqual({
     id: `c3b66b04-...:3`,
     model: PRO,
-    usage: { input_tokens: 10302 - 8113, output_tokens: 582, cache_read_input_tokens: 8113 },
+    usage: { input_tokens: 10302, output_tokens: 582, cache_read_input_tokens: 8113 },
   })
-  // No schema in the recorded run, so no answer: it ends failed, with its cost kept.
-  expect(facts.outcome).toEqual({ costMicros: 13301, turns: 1, result: { subtype: `success` } })
+  // No schema in the recorded run, so no answer: it ends failed, with its cost kept. 10,418
+  // uncached, 8,113 cached and 589 output tokens at Carbon's rates: $0.0550746.
+  expect(facts.outcome).toEqual({ costMicros: 55075, turns: 1, result: { subtype: `success` } })
 })
 
 Deno.test(`readAgyEvents never counts the result's running total as a call`, () => {
@@ -109,8 +125,8 @@ Deno.test(`readAgyEvents takes the structured output of a successful result as t
   const facts = readAgyEvents([agyResultLine(`SUCCESS`, ANSWER)], PRO)
   expect(facts.outcome?.result).toEqual({ ...ANSWER, subtype: `success` })
   expect(facts.outcome?.turns).toBe(2)
-  // 500k fresh input, 500k cache reads and 100k output, over 200k prompt tokens: the long rates.
-  expect(facts.outcome?.costMicros).toBe(4_000_000)
+  // 1M uncached input, 500k cache reads and 100k output at Carbon's rates: $4 + $0.10 + $2.
+  expect(facts.outcome?.costMicros).toBe(6_100_000)
   expect(finalStatus(`success`, facts.outcome?.result ?? null, false)).toBe(RunStatus.Done)
 })
 
@@ -131,9 +147,12 @@ Deno.test(`readAgyEvents notes an answer that does not match the schema`, () => 
 })
 
 Deno.test(`readAgyEvents prices at the init line's model, and leaves an unknown model unpriced`, () => {
-  const init = JSON.stringify({ event: `init`, init: { model: `gemini-3.8-flash-medium` } })
-  expect(readAgyEvents([init, agyResultLine(`SUCCESS`)], PRO).outcome?.costMicros).toBe(787_500)
+  // Hydrogen: 1M input at $1.50, 500k cache reads at $0.075 and 100k output at $7.50.
+  const init = JSON.stringify({ event: `init`, init: { model: `gemini-4-hydrogen-medium` } })
+  expect(readAgyEvents([init, agyResultLine(`SUCCESS`)], PRO).outcome?.costMicros).toBe(2_287_500)
   expect(readAgyEvents([agyResultLine(`SUCCESS`)], `gemini-4-neon-high`).outcome?.costMicros)
+    .toBe(4_575_000)
+  expect(readAgyEvents([agyResultLine(`SUCCESS`)], `gemini-unknown`).outcome?.costMicros)
     .toBeNull()
   expect(readAgyEvents(AGY_TRANSCRIPT).calls[0].model).toBe(``)
 })

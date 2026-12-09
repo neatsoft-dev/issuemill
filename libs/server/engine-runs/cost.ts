@@ -24,6 +24,7 @@ interface Price extends Rates {
 /** API list prices as of 2026-10, keyed by model-id prefix; the longest matching key wins. */
 export const PRICES: Record<string, Price> = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.20 },
+  "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.20 },
   "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
   "claude-opus-5": { input: 5, output: 25, cacheRead: 0.50 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.10 },
@@ -47,8 +48,15 @@ export const PRICES: Record<string, Price> = {
   "gpt-5.6-sol": { input: 5, output: 30, cacheRead: 0.50 },
   "gpt-5.5": { input: 5, output: 30, cacheRead: 0.50 },
   "gpt-5.4": { input: 2.50, output: 15, cacheRead: 0.25 },
-  // Gemini API list prices as of 2026-12-01, for an Antigravity run's estimate: a Google AI plan
-  // bills none of it. Flash's price doubles on 2026-12-31 (to $1.50, $0.15 and $7.50).
+  // Gemini API list prices as of 2026-12-10 (paid tier, standard), for an Antigravity run's
+  // estimate: a Google AI plan bills none of it. Argon is deprecated and runs on Carbon from
+  // 2026-12-15.
+  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.20 },
+  "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.20 },
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15 },
+  "gemini-4-hydrogen": { input: 1.50, output: 7.50, cacheRead: 0.075 },
+  // Gemini 3 list prices as of 2026-12-01, kept for older runs that ran on them. Flash's price
+  // doubles on 2026-12-31 (to $1.50, $0.15 and $7.50).
   "gemini-3.1-pro": {
     input: 2,
     output: 12,
