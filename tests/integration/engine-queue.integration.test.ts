@@ -44,7 +44,7 @@ import {
   readBriefItem,
   saveRedStreaks,
 } from "@server/engine-queue/store.ts"
-import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
+import { STALE_NOTE, tick, UNREAD_PULLS } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
@@ -433,6 +433,90 @@ Deno.test(`an item whose "Needs first" names its open parent epic is not held by
     await tick(deps(sql, fake))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.waits_on])).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, []],
+    ])
+  })
+})
+
+/** The owner's open pull request `acme/shop#20`, updated a day before `NOW`, closing `#99`. */
+const OPEN_PULL = {
+  state: `OPEN`,
+  author: { login: `acme` },
+  updatedAt: `2026-11-11T05:00:00Z`,
+  closingIssuesReferences: { nodes: [{ number: 99, repository: { nameWithOwner: SHOP } }] },
+}
+
+/** Whether `argv` is the start check's read of the pull requests an item names. */
+const readsNamedPulls = (argv: string[]) => argv.some((arg) => arg.includes(`p0: repository(`))
+
+Deno.test(`an item naming the owner's fresh open PR waits on it and is queued again once it merges`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(`${SHOP}#1`, {
+      ...fake.view(issue(1, [`p1-critical`]), SHOP),
+      body: `Base PR: #20`,
+    })
+    fake.namedPulls.set(`${SHOP}#20`, OPEN_PULL)
+    // The wake reads the waited-on ref with `issueOrPullRequest`, answered from `views`.
+    fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason, d.waits_on])[0]).toEqual(
+      [DecisionKind.Waiting, `${SHOP}#1`, `blocked by ${SHOP}#20`, [`${SHOP}#20`]],
+    )
+    fake.views.set(`${SHOP}#20`, { ...fake.view(issue(20), SHOP), state: `MERGED` })
+    fake.namedPulls.set(`${SHOP}#20`, { ...OPEN_PULL, state: `MERGED` })
+    await tick(deps(sql, fake))
+    expect((await items(sql)).map((q) => [q.issue, q.status, q.waits_on])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Queued, []],
+    ])
+  })
+})
+
+Deno.test(`an item waiting on the owner's open PR is queued again and starts once the PR is 8 days untouched`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(`${SHOP}#1`, {
+      ...fake.view(issue(1, [`p1-critical`]), SHOP),
+      body: `Base PR: #20`,
+    })
+    fake.namedPulls.set(`${SHOP}#20`, OPEN_PULL)
+    fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
+    await tick(deps(sql, fake))
+    expect((await items(sql)).map((q) => [q.issue, q.status, q.waits_on])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#20`]],
+    ])
+    // The PR stays open, last updated a day before `NOW`, and the clock moves 8 days.
+    const later = new Date(NOW.getTime() + 8 * 86_400_000)
+    await tick({ ...deps(sql, fake), now: () => later })
+    expect((await items(sql)).map((q) => [q.issue, q.status, q.waits_on])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Queued, []],
+    ])
+    expect((await decisions(sql)).filter((d) => d.issue === `${SHOP}#1`).map((d) => d.kind).at(-1))
+      .toBe(DecisionKind.WouldStart)
+  })
+})
+
+Deno.test(`an item naming no issue or pull request makes no read of named pull requests`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => d.kind)).toEqual([DecisionKind.WouldStart])
+    expect(fake.calls.filter(readsNamedPulls)).toEqual([])
+  })
+})
+
+Deno.test(`an item whose named pull requests gh cannot read is skipped with a reason`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(`${SHOP}#1`, { ...fake.view(issue(1, [`p1-critical`]), SHOP), body: `See #20` })
+    fake.failing.add(`${SHOP}#20`)
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.reason])[0]).toEqual([
+      DecisionKind.Skipped,
+      UNREAD_PULLS,
     ])
   })
 })
@@ -5046,6 +5130,22 @@ Deno.test(`an item that finishes a merge starts past open blockers and "Needs fi
     expect(asked.filter((path) => /issues\/[12]\//.test(path))).toEqual([])
     const row = (await items(sql)).find((item) => item.issue === `${SHOP}#3`)
     expect(row?.status).toBe(QueueStatus.Waiting)
+  })
+})
+
+Deno.test(`an item that finishes a merge starts past an open pull request it names`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${SHOP}#1`, { mergeAfter: true })
+    const fake = github(P1(1))
+    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), body: `Base PR: #20` })
+    fake.namedPulls.set(`${SHOP}#20`, OPEN_PULL)
+    const result = await tick(deps(sql, fake))
+    expect(result!.decisions.map((d) => [d.kind, d.issue])).toContainEqual([
+      DecisionKind.WouldStart,
+      `${SHOP}#1`,
+    ])
+    expect(fake.calls.filter(readsNamedPulls)).toEqual([])
   })
 })
 

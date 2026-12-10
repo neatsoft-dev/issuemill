@@ -31,6 +31,7 @@ export const GITHUB_READS = [
   `issueState`,
   `prState`,
   `blockerStates`,
+  `namedPulls`,
   `mergedReferences`,
   `labelHistory`,
   `mergeView`,

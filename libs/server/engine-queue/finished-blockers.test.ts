@@ -202,12 +202,12 @@ Deno.test(`the issues rule counts a finished blocker as closed only beside close
     [OTHER, { open: false, title: null }],
   ])
   const finished = new Map([[OKO, PR]])
-  expect(allIssuesClosed(states, finished)([OKO, OTHER])).toBe(
+  expect(allIssuesClosed(states, NOW, finished)([OKO, OTHER])).toBe(
     `${OKO} is dropped and its pull request ${PR} merged`,
   )
-  expect(allIssuesClosed(states)([OKO, OTHER])).toBe(null)
-  expect(allIssuesClosed(null, finished)([OKO])).toBe(null)
-  expect(allIssuesClosed(states, finished)([OTHER])).toBe(`every issue it waits on is closed`)
+  expect(allIssuesClosed(states, NOW)([OKO, OTHER])).toBe(null)
+  expect(allIssuesClosed(null, NOW, finished)([OKO])).toBe(null)
+  expect(allIssuesClosed(states, NOW, finished)([OTHER])).toBe(`every issue it waits on is closed`)
 })
 
 Deno.test(`a PR link is read as owner/repo#n, anything else as no PR`, () => {

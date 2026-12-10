@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { aliasMap, canonOf } from "./aliases.ts"
 import {
+  allIssuesClosed,
   anyIssueClosed,
   BLOCKER_STATES_MAX,
   dropClosedWaiting,
@@ -164,6 +165,20 @@ Deno.test(`a waiting item on a published JSR version is queued, and GitHub is no
   expect(lines).toEqual([`queued acme/seed#1 again: ${met} is published`])
   expect(rows.items.get(`acme/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(fake.calls).toEqual([])
+})
+
+Deno.test(`an open pull request untouched for over 7 days no longer holds a waiting item`, () => {
+  const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString()
+  const states = new Map([
+    [`acme/seed#20`, { open: true, title: null, updatedAt: daysAgo(8) }],
+    [`acme/seed#21`, { open: true, title: null, updatedAt: daysAgo(1) }],
+    [`acme/seed#22`, { open: true, title: null }],
+  ])
+  const wake = allIssuesClosed(states, NOW)
+  expect(wake([`acme/seed#20`])).toBe(`acme/seed#20 untouched for over 7 days`)
+  expect(wake([`acme/seed#21`])).toBe(null)
+  expect(wake([`acme/seed#22`])).toBe(null)
+  expect(wake([`acme/seed#20`, `acme/seed#21`])).toBe(null)
 })
 
 Deno.test(`a waiting item is queued on its start date, and GitHub is not asked about it`, async () => {

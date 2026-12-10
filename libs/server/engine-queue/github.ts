@@ -27,7 +27,7 @@
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install } from "@server/engine-settings/install.ts"
-import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
+import { ISSUE_REF, type NamedPull, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 
 /** Runs one command; the tick's only way to start a process. */
@@ -503,13 +503,16 @@ function refOf(issue: typeof RestIssue.infer): string | null {
 export interface BlockerState {
   open: boolean
   title: string | null
+  /** A pull request's last update; an issue has none. */
+  updatedAt?: string
 }
 
 /** What one alias of {@link blockerQuery} answers: `null` for a repository GitHub cannot find. */
 const BlockerNodes = type({
   data: {
     "[string]": type({
-      issueOrPullRequest: type({ "state?": `string`, "title?": `string` }).or(`null`),
+      issueOrPullRequest: type({ "state?": `string`, "title?": `string`, "updatedAt?": `string` })
+        .or(`null`),
     }).or(`null`),
   },
 })
@@ -518,7 +521,8 @@ const BlockerNodes = type({
 const GRAPHQL_INT_MAX = 2147483647
 
 /**
- * One GraphQL query for the state and title of every `[repo, n]` pair, the pair at index `i` under
+ * One GraphQL query for the state and title of every `[repo, n]` pair, and a pull request's
+ * `updatedAt`, the pair at index `i` under
  * the alias `b<i>`. The names are safe to inline: {@link parts} lets through only letters, digits,
  * `_`, `.` and `-`, and the number only digits, with leading zeros dropped because GraphQL refuses
  * an integer like `007`, which would fail the whole query.
@@ -528,7 +532,39 @@ function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
     const [owner, name] = repo.split(`/`)
     return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
       n.replace(/^0+(?=\d)/, ``)
-    }) { ... on Issue { state title } ... on PullRequest { state title } } }`
+    }) { ... on Issue { state title } ... on PullRequest { state title updatedAt } } }`
+  })
+  return `query { ${fields.join(` `)} }`
+}
+
+/** What one alias of {@link pullQuery} answers: an issue's node is empty. */
+const PullNodes = type({
+  data: {
+    "[string]": type({
+      issueOrPullRequest: type({
+        "state?": `string`,
+        "author?": type({ login: `string` }).or(`null`),
+        "updatedAt?": `string`,
+        "closingIssuesReferences?": {
+          nodes: type({ number: `number`, repository: { nameWithOwner: `string` } }).array(),
+        },
+      }).or(`null`),
+    }).or(`null`),
+  },
+})
+
+/**
+ * One GraphQL query for the pull request fields of every `[repo, n]` pair, the pair at index `i`
+ * under the alias `p<i>`, inlined as safely as in {@link blockerQuery}.
+ */
+function pullQuery(pairs: readonly [repo: string, n: string][]): string {
+  const pull = `state author { login } updatedAt ` +
+    `closingIssuesReferences(first: 25) { nodes { number repository { nameWithOwner } } }`
+  const fields = pairs.map(([repo, n], index) => {
+    const [owner, name] = repo.split(`/`)
+    return `p${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
+      n.replace(/^0+(?=\d)/, ``)
+    }) { ... on PullRequest { ${pull} } } }`
   })
   return `query { ${fields.join(` `)} }`
 }
@@ -637,12 +673,20 @@ export interface GitHub {
   /** The state of the pull request `ref`; throws when `gh` fails or answers another shape. */
   prState(ref: string): Promise<PrState>
   /**
-   * The state and title of each issue or pull request in `refs`, in one GraphQL call, keyed by the
+   * The state and title of each issue or pull request in `refs`, and a pull request's
+   * `updatedAt`, in one GraphQL call, keyed by the
    * lower-cased ref; none and no call for an empty list. A ref that is no `owner/repo#n`, or that
    * GitHub cannot find, is left out, so a deleted blocker never reads as closed. Throws when `gh`
    * prints no answer at all, so a caller never takes a failure for "all closed".
    */
   blockerStates(refs: readonly string[]): Promise<Map<string, BlockerState>>
+  /**
+   * The pull requests among `refs` (state, author, last update, the issues it closes), in one
+   * GraphQL call, keyed by the ref as given; none and no call for an empty list. An issue, a ref
+   * that is no `owner/repo#n` and one GitHub cannot find are left out. Throws when `gh` prints no
+   * answer at all, so a caller never takes a failure for "no pull request".
+   */
+  namedPulls(refs: readonly string[]): Promise<Map<string, NamedPull>>
   /**
    * The merged pull requests that reference the issue `ref` (GitHub's cross-reference events, the
    * newest 100), as `owner/repo#n`, sorted and once each. Throws when `gh` fails or answers another
@@ -1045,9 +1089,50 @@ export function ghCli(exec: Exec): GitHub {
       for (const [index, { key }] of asked.entries()) {
         const node = answer.data[`b${index}`]?.issueOrPullRequest
         if (!node?.state) continue
-        states.set(key, { open: node.state === `OPEN`, title: node.title ?? null })
+        const state = { open: node.state === `OPEN`, title: node.title ?? null }
+        states.set(key, node.updatedAt ? { ...state, updatedAt: node.updatedAt } : state)
       }
       return states
+    },
+    async namedPulls(refs) {
+      const asked = refs.flatMap((ref) => {
+        try {
+          const pair = parts(ref)
+          return Number(pair[1]) > GRAPHQL_INT_MAX ? [] : [{ ref, pair }]
+        } catch {
+          return []
+        }
+      })
+      const pulls = new Map<string, NamedPull>()
+      if (asked.length === 0) return pulls
+      const query = pullQuery(asked.map(({ pair }) => pair))
+      const argv = [`gh`, `api`, `graphql`, `-f`, `query=${query}`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      // A ref GitHub cannot find makes `gh` exit non-zero, with the others still in `data`.
+      let answer: typeof PullNodes.infer | type.errors
+      try {
+        answer = PullNodes(JSON.parse(out.stdout))
+      } catch {
+        throw new Error(`gh api graphql failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      if (answer instanceof type.errors) {
+        throw new Error(
+          `gh api graphql answered an unexpected shape: ${answer.summary.slice(0, 300)}`,
+        )
+      }
+      for (const [index, { ref }] of asked.entries()) {
+        const node = answer.data[`p${index}`]?.issueOrPullRequest
+        if (!node?.state || !node.updatedAt) continue
+        pulls.set(ref, {
+          state: node.state,
+          author: node.author?.login ?? null,
+          updatedAt: node.updatedAt,
+          closes: (node.closingIssuesReferences?.nodes ?? []).map((closed) =>
+            `${closed.repository.nameWithOwner}#${closed.number}`
+          ),
+        })
+      }
+      return pulls
     },
     async issueState(ref) {
       const [repo, n] = parts(ref)

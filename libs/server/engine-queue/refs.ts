@@ -362,16 +362,77 @@ export interface Comment {
  * can never block or unblock work. Fenced code is skipped. `own` itself is left out.
  */
 export function textBlockers(body: string, comments: readonly Comment[], own: string): string[] {
-  const owner = install().owner
-  const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
-  const texts = [body, ...owners.map((c) => c.body)].map((text) =>
-    unfenced(text.slice(0, TEXT_MAX))
-  )
-  const refs = texts.flatMap((text) => [
+  const refs = ownerTexts(body, comments).flatMap((text) => [
     ...needsFirst(text, own),
     ...[...text.matchAll(BLOCKER_LINE)].flatMap(([, rest]) =>
       refsIn(OBJECT_REFS.exec(rest.slice(0, OBJECT_MAX))?.[0] ?? ``, own)
     ),
   ])
   return [...new Set(refs)].filter((ref) => ref !== own)
+}
+
+/**
+ * The body and the owner's newest {@link COMMENTS_MAX} comments, each cut to {@link TEXT_MAX} with
+ * its fenced code blanked: the texts an issue says what it waits on in.
+ */
+function ownerTexts(body: string, comments: readonly Comment[]): string[] {
+  const owner = install().owner
+  const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
+  return [body, ...owners.map((c) => c.body)].map((text) => unfenced(text.slice(0, TEXT_MAX)))
+}
+
+/** The most refs an issue's text names that the start check reads; the rest are not read. */
+export const NAMED_REFS_MAX = 20
+
+/** A pull request URL: group 1 the repository, group 2 the number. */
+const PULL_URL = /(?:https?:\/\/)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
+
+/**
+ * Every issue or pull request an issue's text names anywhere, as `owner/repo#n` (see
+ * {@link refsIn}; pull request URLs too), in text order, once each and at most
+ * {@link NAMED_REFS_MAX}: read in the same texts as {@link textBlockers}. `own` is left out.
+ */
+export function namedRefs(body: string, comments: readonly Comment[], own: string): string[] {
+  const refs = ownerTexts(body, comments).flatMap((text) =>
+    refsIn(text.replace(PULL_URL, ` $1#$2`), own)
+  )
+  return [...new Set(refs)].filter((ref) => ref !== own).slice(0, NAMED_REFS_MAX)
+}
+
+/** A pull request an issue names, as `GitHub.namedPulls` reads it. */
+export interface NamedPull {
+  /** `OPEN`, `MERGED` or `CLOSED`. */
+  state: string
+  /** Its author's login; `null` for a deleted account. */
+  author: string | null
+  updatedAt: string
+  /** The issues it closes, as `owner/repo#n`. */
+  closes: string[]
+}
+
+/** How long after its last update the owner's open pull request still holds an issue naming it. */
+export const PULL_HOLD_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Whether a pull request last updated at `updatedAt` still holds at `now` ({@link PULL_HOLD_MS}). */
+export const pullFresh = (updatedAt: string, now: Date) =>
+  now.getTime() - Date.parse(updatedAt) <= PULL_HOLD_MS
+
+/**
+ * The pull requests of `pulls` that `own` waits on, sorted: each one open, by the installation's
+ * owner, updated within {@link PULL_HOLD_MS} before `now`, and closing no issue that `canon` maps
+ * to `own` (that one is a claim on `own`, not a base). A merged, closed, outsider's or stale pull
+ * request never holds it.
+ */
+export function pullHolds(
+  pulls: ReadonlyMap<string, NamedPull>,
+  own: string,
+  now: Date,
+  canon: (ref: string) => string,
+): string[] {
+  const owner = install().owner
+  return [...pulls].filter(([, pull]) =>
+    pull.state === `OPEN` && pull.author === owner &&
+    pullFresh(pull.updatedAt, now) &&
+    !pull.closes.some((ref) => canon(ref).toLowerCase() === own.toLowerCase())
+  ).map(([ref]) => ref).sort()
 }

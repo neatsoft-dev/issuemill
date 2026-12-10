@@ -303,7 +303,8 @@ Any other database error still fails the whole pass, which starts nothing.
    changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
-   queued again. A blocker GitHub cannot find counts as open. An open blocker counts as finished
+   queued again. A blocker GitHub cannot find counts as open. An open pull request counts as
+   closed when it was last updated over 7 days ago. An open blocker counts as finished
    when its own queue row is dropped and a PR the newest ended run on it (in `runs` or
    `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
    the waiting issue's own work. Only such blockers cost a `gh pr view`, and a failed read counts
@@ -406,7 +407,8 @@ Any other database error still fails the whole pass, which starts nothing.
      `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
      tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
-     `gh` could not read it or what blocks it, or it names more than 50 issues it needs first;
+     `gh` could not read it, what blocks it or the pull requests it names, or it names more than
+     50 issues it needs first;
    - `dropped`: it is closed, or it is no longer a candidate;
    - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
      quote, list marker, unchecked task box `- [ ]` or bold mark; the latest real date of several)
@@ -423,8 +425,16 @@ Any other database error still fails the whole pass, which starts nothing.
      refs, so the check reads the body again when the item comes back;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
      blocker lines), listed in `waits_on`. "Needs first:" counts only at a line's start or after a
-     full stop, `!` or `?`, so a sentence that quotes it names no blocker. An item with a merge to
-     finish skips this check and the two above: its gate passed with those issues open;
+     full stop, `!` or `?`, so a sentence that quotes it names no blocker. It also waits on each
+     pull request its body or the owner's comments name anywhere (`#n`, `owner/repo#n` or a pull
+     request URL, outside fenced code; the first 20 refs are read in one GraphQL call, none when
+     no ref is named) that is open, by the owner, updated in the last 7 days and does not close
+     the item's issue (that one is a claim). Its reason is `blocked by <refs>`, and the pull
+     request merging or closing wakes it like a closed blocker; so does the pull request staying
+     open with no update for over 7 days (reason `<refs> untouched for over 7 days`), so an
+     abandoned one never holds the item for good. `gh` failing that read skips the
+     item (reason `gh could not read the pull requests it names`). An item with a merge to finish
+     skips this check and the two above: its gate passed with those issues open;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not
@@ -531,8 +541,9 @@ a slow `deno install` or pre-push hook holds the pass; each step has its own dea
 runs under `timeout`, whose 15-minute deadline kills the whole process group, the pre-push hook
 and its children included, and the bump answers at that deadline even if something outlives it.
 
-A merge run skips the blockers and "Needs first" reads, and is still dropped when its issue is
-closed or no candidate. The overall ceiling, an exclusive item and "runs alone" still hold it back.
+A merge run skips the blockers, "Needs first" and named pull request reads, and is still dropped
+when its issue is closed or no candidate. The overall ceiling, an exclusive item and "runs alone"
+still hold it back.
 
 The dispatcher does not watch these conditions: it keeps polling, so a wake can reach the new engine
 one pass after the old tick acts on it. The parity report explains that delay as the cause

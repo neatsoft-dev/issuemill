@@ -236,6 +236,21 @@ Deno.test(`blocker states come in one query, keyed lower-case, leaving out what 
   expect(fake.calls.length).toBe(1)
 })
 
+Deno.test(`blocker states carry a pull request's last update and none for an issue`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
+  fake.views.set(`acme/seed#5`, fake.view(issue(5)))
+  fake.namedPulls.set(`acme/seed#5`, { state: `OPEN`, updatedAt: `2026-11-11T05:00:00Z` })
+  const states = await github.blockerStates([`acme/seed#1`, `acme/seed#5`])
+  expect(fake.calls[0].join(` `)).toContain(`... on PullRequest { state title updatedAt }`)
+  expect(states).toEqual(
+    new Map([
+      [`acme/seed#1`, { open: true, title: `Issue 1` }],
+      [`acme/seed#5`, { open: true, title: `Issue 5`, updatedAt: `2026-11-11T05:00:00Z` }],
+    ]),
+  )
+})
+
 Deno.test(`a blocker number with a leading zero goes to GraphQL as a valid integer`, async () => {
   const { fake, github } = setup()
   fake.views.set(`acme/seed#7`, fake.view(issue(7)))
@@ -1145,4 +1160,52 @@ Deno.test(`repoName reads a renamed repository's current name and throws on a fa
   fake.failing.add(`acme/shop`)
   await expect(github.repoName(`acme/shop`)).rejects.toThrow(`gh api failed: HTTP 502`)
   await expect(github.repoName(`acme/..`)).rejects.toThrow(`is no owner/repo#n`)
+})
+
+Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find is left out`, async () => {
+  const { fake, github } = setup()
+  expect(await github.namedPulls([])).toEqual(new Map())
+  expect(fake.calls).toEqual([])
+  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
+  fake.namedPulls.set(`acme/seed#2`, {
+    state: `OPEN`,
+    author: { login: `acme` },
+    updatedAt: `2026-12-09T00:00:00Z`,
+    closingIssuesReferences: { nodes: [{ number: 5, repository: { nameWithOwner: `acme/shop` } }] },
+  })
+  fake.namedPulls.set(`acme/seed#4`, {
+    state: `MERGED`,
+    author: null,
+    updatedAt: `2026-12-01T00:00:00Z`,
+    closingIssuesReferences: { nodes: [] },
+  })
+  const pulls = await github.namedPulls([
+    `acme/seed#1`,
+    `acme/seed#2`,
+    `acme/seed#3`,
+    `acme/seed#4`,
+  ])
+  expect(pulls).toEqual(
+    new Map([
+      [`acme/seed#2`, {
+        state: `OPEN`,
+        author: `acme`,
+        updatedAt: `2026-12-09T00:00:00Z`,
+        closes: [`acme/shop#5`],
+      }],
+      [`acme/seed#4`, {
+        state: `MERGED`,
+        author: null,
+        updatedAt: `2026-12-01T00:00:00Z`,
+        closes: [],
+      }],
+    ]),
+  )
+  expect(fake.calls.length).toBe(1)
+})
+
+Deno.test(`named pulls throw when gh prints no answer`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(`acme/seed#2`)
+  await expect(github.namedPulls([`acme/seed#2`])).rejects.toThrow(`HTTP 502`)
 })

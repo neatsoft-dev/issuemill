@@ -96,7 +96,14 @@ import {
   WATCHING,
 } from "./queue.ts"
 import { heldMerges, liveMains, shadowMains, shadowStep } from "./red-main.ts"
-import { neededPipelines, repoOf, startDateHold, textBlockers } from "./refs.ts"
+import {
+  namedRefs,
+  neededPipelines,
+  pullHolds,
+  repoOf,
+  startDateHold,
+  textBlockers,
+} from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
@@ -143,6 +150,9 @@ const ROW_KINDS = [DecisionKind.Skipped, DecisionKind.Waiting, DecisionKind.Drop
 
 /** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
 export const NEEDS_MAX = 50
+
+/** Why an item is skipped when `gh` cannot read the pull requests its text names. */
+export const UNREAD_PULLS = `gh could not read the pull requests it names`
 
 /**
  * The most distinct "Needs pipelines" lines the tick reads for one item: each costs up to 11
@@ -213,7 +223,10 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
  * blockers, as in the old
  * tick: more than {@link PIPELINES_MAX}, or one Woodpecker cannot read, skips it; the unmet ones
- * make it wait, named in the reason.
+ * make it wait, named in the reason. Last, the refs its text names that are no open blocker
+ * ({@link namedRefs}) are read in one call, none when there are none, and the owner's fresh open
+ * pull requests among them that do not close it ({@link pullHolds}) make it wait too, with its
+ * blockers; a failed read skips it.
  */
 async function check(
   github: GitHub,
@@ -273,7 +286,16 @@ async function check(
       if (need !== parent && await github.isOpenIssue(need)) open.push(need)
     }
   }
-  const waitsOn = [...new Set([...blockers.map(canon), ...open])].sort()
+  const known = new Set([...blockers.map(canon), ...open])
+  // Any other ref its text names may be a pull request it builds on; open issues are known already.
+  const named = [...new Set(namedRefs(view.body, view.comments, item.issue).map(canon))]
+    .filter((ref) => ref !== item.issue && !known.has(ref))
+  if (named.length > 0) {
+    const pulls = await github.namedPulls(named).catch(() => null)
+    if (!pulls) return { kind: DecisionKind.Skipped, reason: UNREAD_PULLS }
+    for (const ref of pullHolds(pulls, item.issue, now, canon)) known.add(ref)
+  }
+  const waitsOn = [...known].sort()
   if (waitsOn.length > 0) {
     return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn), waitsOn }
   }
@@ -333,10 +355,12 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * item without a handoff or a merge to finish while its project's milestone has work
  * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its issue; its body
  * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
- * `gh` could not read its blockers; a pull request its handoff names still has checks running; or
+ * `gh` could not read its blockers or the pull requests it names; a pull request its handoff names
+ * still has checks running; or
  * a run started or continued earlier in the pass on its issue), `dropped` (closed or no longer a
  * candidate), `waiting` (on its unmet "Needs pipelines" lines,
- * checked first, else with its blockers; an item that finishes a merge never waits on either),
+ * checked first, else with its blockers and the owner's fresh open pull requests it names; an item
+ * that finishes a merge never waits on either),
  * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
  * counts as finishing a merge. Every start or would-be start takes a slot in its project and under
  * the ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the

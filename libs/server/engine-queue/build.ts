@@ -26,6 +26,7 @@ import {
   NOT_BEFORE_REF,
   PIPELINES_REF,
   projectOf,
+  pullFresh,
   repoOf,
   startDateArrived,
   startDateReason,
@@ -107,20 +108,32 @@ export type Finished = ReadonlyMap<string, string>
 
 /**
  * The queue's own rule: every issue the row waits on is closed in `states`, this tick's
- * {@link refreshBlockers}, or is in `finished`. A ref `states` lacks counts as open, and no
- * `states` (a failed refresh) queues nothing again. The reason names each finished blocker and
- * its PR, so a library issue left open on the waiting issue's own work no longer holds it.
+ * {@link refreshBlockers}, or is in `finished`, or is an open pull request no longer fresh at
+ * `now` ({@link pullFresh}: updated in the last 7 days), so an abandoned pull request never holds the row for good.
+ * A ref `states` lacks counts as open, and no `states` (a failed refresh) queues nothing again.
+ * The reason names each finished blocker and its PR, so a library issue left open on the waiting
+ * issue's own work no longer holds it.
  */
 export const allIssuesClosed = (
   states: BlockerStates | null,
+  now: Date,
   finished: Finished = new Map(),
 ): IssuesReason =>
 (refs) => {
   if (!states) return null
   const open = refs.filter((ref) => states.get(ref.toLowerCase())?.open !== false)
-  if (open.length === 0) return `every issue it waits on is closed`
-  if (!open.every((ref) => finished.has(ref.toLowerCase()))) return null
-  return open.map((ref) =>
+  const stale = open.filter((ref) => {
+    const at = states.get(ref.toLowerCase())?.updatedAt
+    return at !== undefined && !pullFresh(at, now)
+  })
+  const held = open.filter((ref) => !stale.includes(ref))
+  if (held.length === 0) {
+    return stale.length === 0
+      ? `every issue it waits on is closed`
+      : `${stale.join(`, `)} untouched for over 7 days`
+  }
+  if (!held.every((ref) => finished.has(ref.toLowerCase()))) return null
+  return held.map((ref) =>
     `${ref} is dropped and its pull request ${finished.get(ref.toLowerCase())} merged`
   ).join(`; `)
 }
@@ -254,8 +267,8 @@ export async function dropClosedWaiting(
  * Queues a waiting item again, its reason and `waitsOn` cleared, when {@link requeueReason} gives a
  * reason from `states` (this tick's {@link refreshBlockers}, through {@link allIssuesClosed}),
  * `lists` (the open issues just read), `published` (the JSR versions that count as published),
- * `now` and `finished` (the open blockers that count as finished). Returns one line per item, by
- * rank.
+ * `now` (which also ages out a waited-on open pull request) and `finished` (the open blockers that
+ * count as finished). Returns one line per item, by rank.
  */
 export async function requeueWaiting(
   rows: Rows,
@@ -266,7 +279,7 @@ export async function requeueWaiting(
   finished: Finished = new Map(),
 ): Promise<string[]> {
   const updated = updatedTimes(lists)
-  const issues = allIssuesClosed(states, finished)
+  const issues = allIssuesClosed(states, now, finished)
   const lines: string[] = []
   for (const item of waitingByRank(rows)) {
     const why = await requeueReason(issues, item, updated, published, now)
