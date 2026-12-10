@@ -37,6 +37,7 @@ import {
   HOW_IT_WORKS_VIDEO,
   LIMITS_VIDEO,
   NEEDS_YOU_VIDEO,
+  QUEUE_VIDEO,
   REVIEWER_VIDEO,
   SECURITY_VIDEO,
 } from "./demo-video.ts"
@@ -300,7 +301,7 @@ describe("the public website", () => {
     const t = siteTranslator(`en`)
     const entry = xml.slice(xml.indexOf(`<url><loc>${site}/how-it-works</loc>`))
 
-    expect(xml.match(/<url>/g)).toHaveLength(7)
+    expect(xml.match(/<url>/g)).toHaveLength(8)
     expect(entry).toMatch(/^<url><loc>[^<]+<\/loc><video:video>/)
     expect(entry).toContain(
       `<video:thumbnail_loc>${site}${HOW_IT_WORKS_VIDEO.poster}</video:thumbnail_loc>`,
@@ -326,6 +327,7 @@ describe("the public website", () => {
       [`needs-you`, NEEDS_YOU_VIDEO, `HiwNeedsYou`],
       [`limits`, LIMITS_VIDEO, `HiwLimits`],
       [`digest`, DIGEST_VIDEO, `HiwDigest`],
+      [`queue`, QUEUE_VIDEO, `HiwQueue`],
     ] as const
   ) {
     it(`lists the ${slug} topic's video in the video sitemap under the topic's English headline and description`, async () => {
@@ -384,6 +386,7 @@ describe("the public website", () => {
         LIMITS_VIDEO,
         DIGEST_VIDEO,
         SECURITY_VIDEO,
+        QUEUE_VIDEO,
       ]
     ) {
       const small = `posterSmall` in video ? [video.posterSmall] : []

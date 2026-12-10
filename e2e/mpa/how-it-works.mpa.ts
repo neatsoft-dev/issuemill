@@ -12,9 +12,8 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
   )
 }
 
-// /ar is the right-to-left layout of the steps and the topic page; reviewer, needs-you, limits
-// and digest are topics with a video. /security plays a video in the same slot, and no other
-// spec walks it.
+// /ar is the right-to-left layout of the steps and the topic page; every topic has a video.
+// /security plays a video in the same slot, and no other spec walks it.
 const PAGES = [
   "/how-it-works",
   "/how-it-works/queue",
@@ -27,6 +26,7 @@ const PAGES = [
   "/ar/how-it-works/reviewer",
   "/ar/how-it-works/needs-you",
   "/ar/how-it-works/digest",
+  "/ar/how-it-works/queue",
   "/security",
   "/ar/security",
 ]

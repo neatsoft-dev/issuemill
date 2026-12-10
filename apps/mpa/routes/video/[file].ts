@@ -8,6 +8,7 @@ import {
   HOW_IT_WORKS_VIDEO,
   LIMITS_VIDEO,
   NEEDS_YOU_VIDEO,
+  QUEUE_VIDEO,
   REVIEWER_VIDEO,
   SECURITY_VIDEO,
 } from "../../demo-video.ts"
@@ -29,10 +30,9 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
 /**
  * A folder of screen demos at the repository root (`demo-video.ts`): `media/demo/` holds the home
  * page's video and its poster, `media/how-it-works/` the `/how-it-works` page's, and
- * `media/reviewer/`, `media/needs-you/`, `media/limits/` and `media/digest/` the topic pages
- * `/how-it-works/reviewer`, `/how-it-works/needs-you`, `/how-it-works/limits` and
- * `/how-it-works/digest`, and `media/security/` the `/security` page's. Their one copy stays
- * there (`.dockerignore` lets in only the files listed in {@link VIDEO_FILES}).
+ * `media/<slug>/` each topic page's (`/how-it-works/<slug>`), and `media/security/` the
+ * `/security` page's. Their one copy stays there (`.dockerignore` lets in only the files listed in
+ * {@link VIDEO_FILES}).
  */
 const media = (name: string) =>
   folder([`../../../../media/${name}/`, `../../../../../media/${name}/`], `media/${name}/`)
@@ -43,6 +43,7 @@ const NEEDS_YOU = await media(`needs-you`)
 const LIMITS = await media(`limits`)
 const SECURITY = await media(`security`)
 const DIGEST = await media(`digest`)
+const QUEUE = await media(`queue`)
 
 /** `media/video/` in this app: the feature loops and their posters (`feature-loops.ts`). */
 const LOOPS = await folder([`../../media/video/`, `../../../media/video/`], `media/video/`)
@@ -57,6 +58,7 @@ const ENTRIES: (readonly [string, URL])[] = [
     [LIMITS_VIDEO, LIMITS],
     [SECURITY_VIDEO, SECURITY],
     [DIGEST_VIDEO, DIGEST],
+    [QUEUE_VIDEO, QUEUE],
   ] as const).flatMap(([video, dir]) =>
     [video.webm, video.mp4, video.poster, ...(`posterSmall` in video ? [video.posterSmall] : [])]
       .map((path) => [path.slice(`/video/`.length), dir] as const)

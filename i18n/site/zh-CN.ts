@@ -788,6 +788,17 @@ export default {
   "HiwQueue.exampleTitle": "来自实际使用",
   "HiwQueue.example1":
     "从 {from} 到 {to}，队列在我的 {projects} 个项目中启动了 {runs} 次运行，合并了 {merged} 个拉取请求。",
+  "HiwQueue.videoTitle": "队列如何挑选下一项任务，以及你如何改变顺序",
+  "HiwQueue.video1": "标题卡：“{site}。工作原理：由代码挑选下一项任务。”",
+  "HiwQueue.video2":
+    "优先级页面按你希望完成的顺序列出项目：shop、ringmaster、seed、ts-libs 和 preact-components。每个项目旁的“今天重点”开关会把该项目排到第一，直到午夜。",
+  "HiwQueue.video3":
+    "seed 项目的页面列出它的队列，每项任务都写明它为什么在那里。标为紧急的缺陷“Password reset link expires at once”排在最前。接着是里程碑 Teams 中的“Invite teammates by link”。然后是来自待办池的“Export notes as Markdown”。",
+  "HiwQueue.video4":
+    "回到优先级页面，把 seed 移到列表顶部并保存顺序。页面提示 seed 将获得下一个空闲的运行。",
+  "HiwQueue.video5":
+    "在“现在”页面，下一次运行从 seed 的紧急缺陷开始。顺序是一条你能读懂、也能修改的规则，绝不是猜测。",
+  "HiwQueue.video6": "结尾卡：“antonshubin.com”。",
   "HiwReviewer.title": "合并前的 AI 代码评审：{site} 如何把关",
   "HiwReviewer.description":
     "每处改动都必须由另一个独立的评审智能体通过，只要你的 CI 是红的，就不会合并。它检查什么，又可能漏掉什么。",

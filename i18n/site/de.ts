@@ -881,6 +881,19 @@ export default {
   "HiwQueue.exampleTitle": "Aus dem echten Einsatz",
   "HiwQueue.example1":
     "Vom {from} bis zum {to} hat die Warteschlange {runs} Läufe in {projects} meiner Projekte gestartet, und {merged} Pull Requests wurden gemergt.",
+  "HiwQueue.videoTitle":
+    "Wie die Warteschlange die nächste Aufgabe wählt, und wie du die Reihenfolge änderst",
+  "HiwQueue.video1":
+    "Eine Titelkarte: „{site}. So funktioniert es: Code wählt die nächste Aufgabe.“",
+  "HiwQueue.video2":
+    "Die Seite Prioritäten listet die Projekte in der Reihenfolge, in der du sie erledigt haben willst: shop, ringmaster, seed, ts-libs und preact-components. Ein Schalter „Heute im Fokus“ neben jedem Projekt setzt es bis Mitternacht an die erste Stelle.",
+  "HiwQueue.video3":
+    "Die Seite des Projekts seed listet seine Warteschlange, und bei jeder Aufgabe steht, warum sie dort steht. Ein als kritisch markierter Fehler, „Password reset link expires at once“, kommt zuerst. Dann „Invite teammates by link“, Teil des Meilensteins Teams. Dann „Export notes as Markdown“, aus dem Backlog.",
+  "HiwQueue.video4":
+    "Zurück auf Prioritäten rückt seed an die Spitze der Liste, und die Reihenfolge wird gespeichert. Die Seite sagt, dass seed den nächsten freien Lauf bekommt.",
+  "HiwQueue.video5":
+    "Auf Jetzt startet der nächste Lauf mit dem kritischen Fehler von seed. Die Reihenfolge ist eine Regel, die du lesen und ändern kannst, nie ein Raten.",
+  "HiwQueue.video6": "Eine Schlusskarte: „antonshubin.com“.",
   "HiwReviewer.title": "KI-Code-Review vor dem Merge: wie {site} ihn absichert",
   "HiwReviewer.description":
     "Ein separater Reviewer-Agent muss jede Änderung freigeben, und nichts wird gemergt, solange deine CI rot ist. Was er prüft und was er übersehen kann.",

@@ -6,8 +6,8 @@
  * (`media/how-it-works/recipe/record.ts`), `/how-it-works/reviewer`'s
  * (`media/reviewer/recipe/record.ts`), `/how-it-works/needs-you`'s
  * (`media/needs-you/recipe/record.ts`), `/how-it-works/limits`'s
- * (`media/limits/recipe/record.ts`) and `/how-it-works/digest`'s (`media/digest/recipe/record.ts`)
- * use it.
+ * (`media/limits/recipe/record.ts`), `/how-it-works/digest`'s (`media/digest/recipe/record.ts`)
+ * and `/how-it-works/queue`'s (`media/queue/recipe/record.ts`) use it.
  *
  * A video calls {@link makeVideo} with its {@link Video}, how it stages its story off camera, and
  * its flow on camera. Without arguments it records on a stack of its own and encodes; with

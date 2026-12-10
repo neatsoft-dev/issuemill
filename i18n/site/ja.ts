@@ -864,6 +864,17 @@ export default {
   "HiwQueue.exampleTitle": "実際の利用から",
   "HiwQueue.example1":
     "{from} から {to} までに、キューは私の {projects} 個のプロジェクトで {runs} 回の実行を動かし、{merged} 件のプルリクエストがマージされました。",
+  "HiwQueue.videoTitle": "キューが次のタスクを選ぶ仕組みと、その順番の変え方",
+  "HiwQueue.video1": "タイトルカード：「{site}。仕組み：次のタスクはコードが選ぶ」",
+  "HiwQueue.video2":
+    "「優先度」ページは、片づけたい順にプロジェクトを並べています：shop、ringmaster、seed、ts-libs、preact-components。それぞれの横にある「今日の重点」スイッチで、そのプロジェクトを深夜0時まで先頭にできます。",
+  "HiwQueue.video3":
+    "seed プロジェクトのページにはキューが並び、各タスクにそこにいる理由が書かれています。緊急のラベルが付いたバグ「Password reset link expires at once」が最初。次にマイルストーン Teams の「Invite teammates by link」。最後にバックログの「Export notes as Markdown」。",
+  "HiwQueue.video4":
+    "「優先度」ページに戻り、seed をリストの先頭に上げて順番を保存します。ページには、seed が次の空いた実行枠を得ると表示されます。",
+  "HiwQueue.video5":
+    "「現在」ページで、次の実行が seed の緊急バグから始まります。順番は読めて変えられるルールで、推測ではありません。",
+  "HiwQueue.video6": "エンドカード：「antonshubin.com」",
   "HiwReviewer.title": "マージ前の AI コードレビュー：{site} の関門の仕組み",
   "HiwReviewer.description":
     "別のレビュー担当のエージェントがすべての変更を承認する必要があり、CI がレッドの間は何もマージされません。何を確認し、何を見落とすことがあるかを説明します。",

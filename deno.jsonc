@@ -358,6 +358,10 @@
       "command": "deno run -A media/digest/recipe/record.ts",
       "description": "Records the /how-it-works/digest video into media/digest on a stack of its own; --encode re-encodes the last take (media/digest/recipe/README.md)"
     },
+    "demo-video:queue": {
+      "command": "deno run -A media/queue/recipe/record.ts",
+      "description": "Records the /how-it-works/queue video into media/queue on a stack of its own; --encode re-encodes the last take (media/queue/recipe/README.md)"
+    },
     // reads .volumes to refuse starting Postgres 18 beside unmoved Postgres 16 data; binds the host ports the project publishes, for a moment, to refuse a start when one is taken
     "compose": {
       "command": "deno run -R=./infra,./.volumes --allow-run=docker,podman --allow-net=127.0.0.1,0.0.0.0 ./infra/scripts/compose.ts",
@@ -676,6 +680,7 @@
     "!media/limits/recipe",
     "!media/security/recipe",
     "!media/digest/recipe",
+    "!media/queue/recipe",
     "*.lock"
   ],
   // infra stays out of fmt, lint, type checks and tests, except infra/scripts: the engine's host

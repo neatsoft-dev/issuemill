@@ -14,6 +14,7 @@ import {
   HOW_IT_WORKS_VIDEO,
   LIMITS_VIDEO,
   NEEDS_YOU_VIDEO,
+  QUEUE_VIDEO,
   REVIEWER_VIDEO,
 } from "./demo-video.ts"
 import { innerVideo } from "./page-video.ts"
@@ -173,6 +174,7 @@ describe(`a topic page of How it works`, () => {
       [`needs-you`, NEEDS_YOU_VIDEO, `HiwNeedsYou.h1`, `ar`],
       [`limits`, LIMITS_VIDEO, `HiwLimits.h1`, `ja`],
       [`digest`, DIGEST_VIDEO, `HiwDigest.h1`, `ja`],
+      [`queue`, QUEUE_VIDEO, `HiwQueue.h1`, `ar`],
     ] as const
   ) {
     for (const language of SITE_LANGUAGES) {
@@ -209,12 +211,6 @@ describe(`a topic page of How it works`, () => {
       })
     })
   }
-
-  it(`draws no video and no VideoObject on a topic page without one`, async () => {
-    const { html } = await get(topicPath(`queue`))
-    expect(main(html)).not.toContain(`data-e2e="inner-video"`)
-    expect(jsonLdGraph(html).map((node) => node[`@type`])).not.toContain(`VideoObject`)
-  })
 
   it(`quotes its example's numbers from numbers.json, with dates in the page's language`, async () => {
     const { html } = await get(topicPath(`queue`, `ru`))

@@ -3,7 +3,13 @@
 // engine does: `docs/engine-queue.md`, `engine-runs.md`, `engine-budget.md`, `limits-page.md`,
 // `engine-asks.md`, `engine-waiting.md`, `digest-pages.md`, `engine-report.md` and the code they
 // name. The examples' numbers come from `numbers.json`, filled in by the topic page.
-import { DIGEST_VIDEO, LIMITS_VIDEO, NEEDS_YOU_VIDEO, REVIEWER_VIDEO } from "./demo-video.ts"
+import {
+  DIGEST_VIDEO,
+  LIMITS_VIDEO,
+  NEEDS_YOU_VIDEO,
+  QUEUE_VIDEO,
+  REVIEWER_VIDEO,
+} from "./demo-video.ts"
 import { localePath } from "./languages.ts"
 import type { PageVideoFiles } from "./page-video.ts"
 import type { Language } from "@domain/identity"
@@ -42,8 +48,8 @@ export interface Topic {
   /** The first paragraph, which answers the question on its own. */
   lead: string
   sections: readonly TopicSection[]
-  /** The topic's screen demo, drawn under the lead, when it has one. */
-  video?: PageVideoFiles
+  /** The topic's screen demo, drawn under the lead. */
+  video: PageVideoFiles
 }
 
 /** The address of a topic page under `/how-it-works/`. */
@@ -107,6 +113,7 @@ export const TOPICS: readonly Topic[] = [
       },
       { id: `example`, title: `HiwQueue.exampleTitle`, paragraphs: [`HiwQueue.example1`] },
     ],
+    video: QUEUE_VIDEO,
   },
   {
     slug: `reviewer`,

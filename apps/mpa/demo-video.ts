@@ -242,3 +242,37 @@ export const DIGEST_VIDEO = {
     `HiwDigest.video5`,
   ],
 } as const
+
+/**
+ * The video of the topic page `/how-it-works/queue`, how code picks the next issue
+ * (spy4x/issuemill#656), in the shape of {@link HOW_IT_WORKS_VIDEO}.
+ * `deno task demo-video:queue` (`media/queue/recipe/`) records the files into `media/queue/`
+ * and prints their length and sizes.
+ */
+export const QUEUE_VIDEO = {
+  webm: `/video/queue.webm`,
+  mp4: `/video/queue.mp4`,
+  /** A project's queue, each item with the reason it sits there, without the pointer. */
+  poster: `/video/queue-poster.webp`,
+  /** The same poster 640 px wide, the `srcset`'s small file. */
+  posterSmall: `/video/queue-poster-640.webp`,
+  width: 1280,
+  height: 800,
+  /** The length, rounded to whole seconds. */
+  seconds: 49,
+  /** The MP4's size. */
+  mp4Size: `1.3 MB`,
+  /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
+  uploadDate: `2026-12-10T10:33:00+07:00`,
+  /** What the clip shows, the player's name: a key. */
+  title: `HiwQueue.videoTitle`,
+  /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
+  transcript: [
+    `HiwQueue.video1`,
+    `HiwQueue.video2`,
+    `HiwQueue.video3`,
+    `HiwQueue.video4`,
+    `HiwQueue.video5`,
+    `HiwQueue.video6`,
+  ],
+} as const

@@ -702,6 +702,60 @@ Deno.test("the unblock route refuses outside development, no issues or a bad one
   }
 })
 
+Deno.test("the queue route writes a queued item with the source and rank it is given, and announces it", async () => {
+  for (
+    const source of [
+      `p1`,
+      `backlog`,
+      `backlog:p5-someday`,
+      `milestone:v2.0`,
+      `unblock:spy4x/seed#3`,
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(
+      { issue: `spy4x/seed#430`, title: `Sign-in fails after a reset`, source, rank: 2 },
+      `/engine-queue`,
+    )
+    expect(status).toBe(200)
+    expect(queries[0].text).toContain(
+      `INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at) VALUES ($1, $2, $3, $4, 'queued', NOW(), NOW())`,
+    )
+    expect(queries[0].text).toContain(`ON CONFLICT (issue) DO UPDATE SET`)
+    expect(queries[0].values).toEqual([`spy4x/seed#430`, `Sign-in fails after a reset`, source, 2])
+    expect(queries[1].text).toContain(`pg_notify`)
+  }
+})
+
+Deno.test("the queue route refuses outside development", async () => {
+  const outside = await devRoute(true, false).request("/engine-queue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ issue: `spy4x/seed#1`, title: `x`, source: `p1`, rank: 0 }),
+  })
+  expect(outside.status).toBe(403)
+})
+
+Deno.test("the queue route refuses a source the planner never writes, a rank out of bounds or a bad issue, and writes nothing", async () => {
+  const item = { issue: `spy4x/seed#430`, title: `Sign-in fails`, source: `p1`, rank: 0 }
+  for (
+    const body of [
+      { ...item, source: `github` },
+      { ...item, source: `milestone:` },
+      { ...item, source: `milestone:${`x`.repeat(101)}` },
+      { ...item, source: `unblock:seed#3` },
+      { ...item, rank: -1 },
+      { ...item, rank: 1001 },
+      { ...item, rank: 1.5 },
+      { ...item, issue: `seed#430` },
+      { ...item, title: `` },
+      { ...item, title: `x`.repeat(201) },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-queue`)
+    expect([status, queries], JSON.stringify(body)).toEqual([400, []])
+  }
+})
+
 /** Posts `body` to `/engine-digest` and answers the `at` and `since` values its insert binds. */
 async function postDigest(body: unknown) {
   const written: unknown[][] = []

@@ -17,10 +17,11 @@ says how each is made, and when one is made again.
   `/how-it-works/needs-you` in `media/needs-you/` (`deno task demo-video:needs-you`), the one
   on `/how-it-works/limits` in `media/limits/` (`deno task demo-video:limits`), the one on
   `/how-it-works/digest` in `media/digest/` (`deno task demo-video:digest`), and the one on
-  `/security` in `media/security/` (`deno task demo-video:security`). A recipe
+  `/security` in `media/security/` (`deno task demo-video:security`), and the one on
+  `/how-it-works/queue` in `media/queue/` (`deno task demo-video:queue`). A recipe
   holds only its story and shots; the stack, the take and the encode are shared in
-  `media/demo/recipe/stage.ts`. A topic page of `/how-it-works` plays its video once its `Topic`
-  in `apps/mpa/how-it-works-data.ts` names one, which also lists it in the video sitemap.
+  `media/demo/recipe/stage.ts`. Every topic page of `/how-it-works` plays the video its `Topic`
+  in `apps/mpa/how-it-works-data.ts` names, which also lists it in the video sitemap.
 - **Talking videos**, recorded by the owner: his face, his voice and his screen, never an avatar
   or a cloned voice. An agent cuts, captions and packages them with the global `talking-video`
   skill; the `weekly-content` skill has the recording kit, and a talking video can be that week's
@@ -40,7 +41,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 | --- | --- | --- | --- | --- | --- |
 | One issue from queue to merge | `/` | Screen demo | `media/demo/recipe/` (`deno task demo-video`) | Now, Priorities, one run's page as it works, is reviewed and merges, the morning digest, Limits | [#653](https://github.com/spy4x/ringmaster/issues/653) |
 | The loop in four steps | `/how-it-works` | Screen demo | `media/how-it-works/recipe/` (`deno task demo-video:how-it-works`) | Priorities, Now, Needs you, a run's page as it asks, is reviewed and merges, the morning digest | [#654](https://github.com/spy4x/ringmaster/issues/654) |
-| Code picks the next issue | `/how-it-works/queue` | Screen demo | its recipe, once made | Priorities, Now | [#656](https://github.com/spy4x/ringmaster/issues/656) |
+| Code picks the next issue | `/how-it-works/queue` | Screen demo | `media/queue/recipe/` (`deno task demo-video:queue`) | Priorities with Focus today, a project's queue with each item's reason (critical, a milestone, the backlog), Priorities with the project moved up and saved, Now as the next run starts on that project's first item | [#656](https://github.com/spy4x/ringmaster/issues/656) |
 | The reviewer, and merge on green | `/how-it-works/reviewer` | Screen demo | `media/reviewer/recipe/` (`deno task demo-video:reviewer`) | One run's page: the lead's report and pull request, the reviewer's first verdict (needs a fix), the fix, the second verdict (passed), the checks and the merge, and the run's status once merged | [#657](https://github.com/spy4x/ringmaster/issues/657) |
 | Daily limits and weekly pace | `/how-it-works/limits` | Screen demo | `media/limits/recipe/` (`deno task demo-video:limits`) | Limits: the group's daily limit and today's spend, the limit raised once, each account's weekly pace as one catches up; Spend: merged per $100 and each day's cost under the limit line | [#659](https://github.com/spy4x/ringmaster/issues/659) |
 | Answering a parked run | `/how-it-works/needs-you` | Screen demo | `media/needs-you/recipe/` (`deno task demo-video:needs-you`) | Now as a run asks under Needs you, Now's answer panel on a 390 px phone, the run's page with the answer | [#660](https://github.com/spy4x/ringmaster/issues/660) |

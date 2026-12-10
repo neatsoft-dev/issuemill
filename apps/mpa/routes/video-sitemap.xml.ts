@@ -12,8 +12,8 @@ function xml(text: string): string {
 
 /**
  * Each page's video, with the catalog keys of the title and description it is listed under: the
- * page's headline and its lead or description, in English. A topic page of How it works is listed
- * once its `Topic` has a video.
+ * page's headline and its lead or description, in English. Every topic page of How it works is
+ * listed.
  */
 const VIDEOS = [
   { path: `/`, video: DEMO_VIDEO, title: `Home.h1`, description: `Home.lead` },
@@ -23,9 +23,12 @@ const VIDEOS = [
     title: `Hiw.h1`,
     description: `Hiw.description`,
   },
-  ...TOPICS.flatMap(({ slug, video, h1, description }) =>
-    video ? [{ path: topicPath(slug), video, title: h1, description }] : []
-  ),
+  ...TOPICS.map(({ slug, video, h1, description }) => ({
+    path: topicPath(slug),
+    video,
+    title: h1,
+    description,
+  })),
   {
     path: SECURITY_PATH,
     video: SECURITY_VIDEO,

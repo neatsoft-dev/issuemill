@@ -116,6 +116,9 @@ export interface DevRouteDeps {
  * `POST /engine-queue/unblock` with `{ issues }` marks those blocked queue items done and drops
  * their "blocked by" links, so a spec's blocked runs leave Now's "Needs you" and never push another
  * spec's rows past its first ten.
+ * `POST /engine-queue` with `{ issue, title, source, rank }` queues that item, or queues it again
+ * with those values, as the planner writes one, and announces the change, so a project's page shows
+ * each queued item's reason line (the queue video, `media/queue/recipe/`).
  *
  * `POST /engine-digest` with `{ text }` stores a daily digest made now, its window the day before;
  * `hoursAgo` moves it back, `at` (an ISO 8601 date-time, which wins over `hoursAgo`) sets it to
@@ -458,6 +461,22 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
+    // A queued item as the planner writes one: its reason in `source`, its place in `rank`.
+    .post("/engine-queue", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineQueueSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const item = validation.data
+      await deps.sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+          VALUES (${item.issue}, ${item.title}, ${item.source}, ${item.rank}, 'queued', NOW(), NOW())
+          ON CONFLICT (issue) DO UPDATE SET title = EXCLUDED.title, source = EXCLUDED.source,
+            rank = EXCLUDED.rank, status = 'queued', updated_at = NOW()`
+        await announceEngineChange(tx, 1)
+      })
+      return c.json({ success: true })
+    })
     // What a mirror pass records when it sees a checkout on the host (docs/engine-mirror.md).
     .post("/engine-checkout", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
@@ -688,6 +707,18 @@ const engineChatAnswerSchema = type({
 const engineUnblockSchema = type({
   issues: type(/^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/).array().moreThanLength(0)
     .atMostLength(100),
+})
+
+/**
+ * The body of `POST /engine-queue`: an item with a source the planner writes (`plan.ts`, read by
+ * `queueSource` in `libs/ui/engine-overview-text.ts`) and a rank of at most 1000.
+ */
+const engineQueueSchema = type({
+  issue: /^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/,
+  title: "0 < string <= 200",
+  source:
+    /^(p1|p1-tooling|tooling|backlog|backlog:p4-low|backlog:p5-someday|milestone:\S[^\n]{0,99}|unblock:[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6})$/,
+  rank: "0 <= number.integer <= 1000",
 })
 
 /** The body of `POST /engine-run/finish`: an ending status and the report, as `/engine-run` takes it. */

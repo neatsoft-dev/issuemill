@@ -875,6 +875,18 @@ export default {
   "HiwQueue.exampleTitle": "Del uso real",
   "HiwQueue.example1":
     "Del {from} al {to}, la cola lanzó {runs} ejecuciones en {projects} de mis proyectos, y se fusionaron {merged} pull requests.",
+  "HiwQueue.videoTitle": "Cómo la cola elige la siguiente tarea, y cómo cambias el orden",
+  "HiwQueue.video1":
+    "Una tarjeta de título: «{site}. Cómo funciona: el código elige la siguiente tarea».",
+  "HiwQueue.video2":
+    "La página Prioridades lista los proyectos en el orden en que quieres terminarlos: shop, ringmaster, seed, ts-libs y preact-components. Un interruptor «Foco de hoy» junto a cada uno pone ese proyecto primero hasta medianoche.",
+  "HiwQueue.video3":
+    "La página del proyecto seed lista su cola, y cada tarea dice por qué está ahí. Un error marcado como crítico, «Password reset link expires at once», va primero. Después «Invite teammates by link», del hito Teams. Después «Export notes as Markdown», del backlog.",
+  "HiwQueue.video4":
+    "De vuelta en Prioridades, seed sube al principio de la lista y se guarda el orden. La página dice que seed recibe la siguiente ejecución libre.",
+  "HiwQueue.video5":
+    "En Ahora, la siguiente ejecución empieza con el error crítico de seed. El orden es una regla que puedes leer y cambiar, nunca una suposición.",
+  "HiwQueue.video6": "Una tarjeta final: «antonshubin.com».",
   "HiwReviewer.title": "Revisión de código con IA antes del merge: cómo la controla {site}",
   "HiwReviewer.description":
     "Un agente revisor independiente debe aprobar cada cambio, y no se hace merge de nada mientras tu CI esté en rojo. Qué revisa y qué se le puede escapar.",

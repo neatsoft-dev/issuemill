@@ -63,9 +63,7 @@ export const handler = define.handlers({
                 { name: t.t(`Hiw.crumb`), path: HOW_IT_WORKS_PATH },
                 { name: t.t(topic.crumb) },
               ],
-              ...topic.video && {
-                video: videoGraph(topic.video, t.t(topic.h1, { site: SITE_NAME }), t),
-              },
+              video: videoGraph(topic.video, t.t(topic.h1, { site: SITE_NAME }), t),
             }),
           }}
         >
@@ -92,7 +90,7 @@ function TopicPage({ topic }: { topic: Topic }): JSX.Element {
       lead={rich(topic.lead, terms, values)}
       updated={HOW_IT_WORKS_UPDATED}
       from={`how-it-works-${topic.slug}`}
-      video={topic.video && innerVideo(topic.video, t)}
+      video={innerVideo(topic.video, t)}
       sections={sections.map(({ id, title, paragraphs }) => ({
         id,
         title: t.t(title),

@@ -9,6 +9,7 @@ const sourceRoots = [
   "media/limits/recipe",
   "media/security/recipe",
   "media/digest/recipe",
+  "media/queue/recipe",
   "tests",
 ]
 const sourceFiles: string[] = []

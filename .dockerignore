@@ -52,6 +52,10 @@
 !media/digest/retro-digest.mp4
 !media/digest/retro-digest-poster.webp
 !media/digest/retro-digest-poster-640.webp
+!media/queue/queue.webm
+!media/queue/queue.mp4
+!media/queue/queue-poster.webp
+!media/queue/queue-poster-640.webp
 !deno.lock
 
 # 3. Bonus step: ignore any unnecessary files that may be inside those allowed directories in Step #2
