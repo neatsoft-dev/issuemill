@@ -924,6 +924,18 @@ export default {
   "HiwLimits.exampleTitle": "Del uso real",
   "HiwLimits.example1":
     "Del {from} al {to}, la mitad de los pull requests fusionados costó menos de {median} cada uno a precios de API, y uno de cada diez costó más de {p90}. Yo pago una suscripción, no esos precios.",
+  "HiwLimits.videoTitle":
+    "Fija un límite diario una sola vez y sigue el ritmo semanal de cada cuenta",
+  "HiwLimits.video1": "Una tarjeta de título: «{site}. Cómo funciona: límites y ritmo».",
+  "HiwLimits.video2":
+    "«Limits»: el límite diario del grupo, de 50 $, y el gasto de hoy frente a él. Cuando se alcanza el límite, ese día no empieza ninguna ejecución nueva; la que ya ha empezado termina.",
+  "HiwLimits.video3":
+    "Haces clic en la cantidad, escribes 60 y pulsas Enter. A partir de ahí, la cola se mantiene por sí sola por debajo de 60 $ al día.",
+  "HiwLimits.video4":
+    "Cada cuenta de Claude muestra su ritmo semanal. Una cuenta por detrás del ritmo tiene cupo de sobra, así que su trabajo pasa primero cuando las prioridades empatan. El uso de una cuenta se pone al día con la semana, y su línea cambia a «On pace». El ritmo solo ordena el trabajo; nunca detiene una ejecución.",
+  "HiwLimits.video5":
+    "«Spend»: cuántos cambios se fusionaron por cada 100 $ y cuánto costó cada día, bajo la línea del límite de 60 $. Fijas el tope una sola vez y la cola se mantiene por debajo por sí sola.",
+  "HiwLimits.video6": "Una tarjeta final: «antonshubin.com».",
   "HiwNeedsYou.title": "Cuando el agente te necesita: decisiones y traspasos en {site}",
   "HiwNeedsYou.description":
     "Una ejecución que necesita una decisión que solo tú puedes tomar se detiene y llega a «Te necesita». Respondes, y la siguiente ejecución la retoma.",

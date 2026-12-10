@@ -47,6 +47,7 @@ media/demo/.take/
 media/how-it-works/.take/
 media/reviewer/.take/
 media/needs-you/.take/
+media/limits/.take/
 media/digest/.take/
 
 # What `deno task changelog` writes for the website (apps/mpa/changelog-write.ts).

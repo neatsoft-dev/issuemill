@@ -342,6 +342,10 @@
       "command": "deno run -A media/needs-you/recipe/record.ts",
       "description": "Records the /how-it-works/needs-you video into media/needs-you on a stack of its own; --encode re-encodes the last take (media/needs-you/recipe/README.md)"
     },
+    "demo-video:limits": {
+      "command": "deno run -A media/limits/recipe/record.ts",
+      "description": "Records the /how-it-works/limits video into media/limits on a stack of its own; --encode re-encodes the last take (media/limits/recipe/README.md)"
+    },
     "demo-video:digest": {
       "command": "deno run -A media/digest/recipe/record.ts",
       "description": "Records the /how-it-works/digest video into media/digest on a stack of its own; --encode re-encodes the last take (media/digest/recipe/README.md)"
@@ -661,6 +665,7 @@
     "!media/how-it-works/recipe",
     "!media/reviewer/recipe",
     "!media/needs-you/recipe",
+    "!media/limits/recipe",
     "!media/digest/recipe",
     "*.lock"
   ],

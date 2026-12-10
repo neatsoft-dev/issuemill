@@ -9,7 +9,13 @@ import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
 import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_STEPS, topicPath, TOPICS } from "./how-it-works-data.ts"
 import { glossaryPath } from "./glossary.ts"
 import { SITE_PAGES } from "./pages.ts"
-import { DIGEST_VIDEO, HOW_IT_WORKS_VIDEO, NEEDS_YOU_VIDEO, REVIEWER_VIDEO } from "./demo-video.ts"
+import {
+  DIGEST_VIDEO,
+  HOW_IT_WORKS_VIDEO,
+  LIMITS_VIDEO,
+  NEEDS_YOU_VIDEO,
+  REVIEWER_VIDEO,
+} from "./demo-video.ts"
 import { innerVideo } from "./page-video.ts"
 import { SITE_NAME } from "./brand.ts"
 import { websiteNumbers } from "./numbers.ts"
@@ -165,6 +171,7 @@ describe(`a topic page of How it works`, () => {
     const [slug, VIDEO, h1, jsonLdLanguage] of [
       [`reviewer`, REVIEWER_VIDEO, `HiwReviewer.h1`, `de`],
       [`needs-you`, NEEDS_YOU_VIDEO, `HiwNeedsYou.h1`, `ar`],
+      [`limits`, LIMITS_VIDEO, `HiwLimits.h1`, `ja`],
       [`digest`, DIGEST_VIDEO, `HiwDigest.h1`, `ja`],
     ] as const
   ) {

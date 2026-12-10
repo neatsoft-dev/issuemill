@@ -6,6 +6,7 @@ import {
   DEMO_VIDEO,
   DIGEST_VIDEO,
   HOW_IT_WORKS_VIDEO,
+  LIMITS_VIDEO,
   NEEDS_YOU_VIDEO,
   REVIEWER_VIDEO,
 } from "../../demo-video.ts"
@@ -27,8 +28,9 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
 /**
  * A folder of screen demos at the repository root (`demo-video.ts`): `media/demo/` holds the home
  * page's video and its poster, `media/how-it-works/` the `/how-it-works` page's, and
- * `media/reviewer/`, `media/needs-you/` and `media/digest/` the topic pages
- * `/how-it-works/reviewer`, `/how-it-works/needs-you` and `/how-it-works/digest`. Their one copy
+ * `media/reviewer/`, `media/needs-you/`, `media/limits/` and `media/digest/` the topic pages
+ * `/how-it-works/reviewer`, `/how-it-works/needs-you`, `/how-it-works/limits` and
+ * `/how-it-works/digest`. Their one copy
  * stays there (`.dockerignore` lets in only the files listed in {@link VIDEO_FILES}).
  */
 const media = (name: string) =>
@@ -37,6 +39,7 @@ const DEMO = await media(`demo`)
 const HOW_IT_WORKS = await media(`how-it-works`)
 const REVIEWER = await media(`reviewer`)
 const NEEDS_YOU = await media(`needs-you`)
+const LIMITS = await media(`limits`)
 const DIGEST = await media(`digest`)
 
 /** `media/video/` in this app: the feature loops and their posters (`feature-loops.ts`). */
@@ -49,6 +52,7 @@ const ENTRIES: (readonly [string, URL])[] = [
     [HOW_IT_WORKS_VIDEO, HOW_IT_WORKS],
     [REVIEWER_VIDEO, REVIEWER],
     [NEEDS_YOU_VIDEO, NEEDS_YOU],
+    [LIMITS_VIDEO, LIMITS],
     [DIGEST_VIDEO, DIGEST],
   ] as const).flatMap(([video, dir]) =>
     [video.webm, video.mp4, video.poster, ...(`posterSmall` in video ? [video.posterSmall] : [])]

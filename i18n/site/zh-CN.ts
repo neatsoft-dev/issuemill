@@ -837,6 +837,17 @@ export default {
   "HiwLimits.exampleTitle": "来自实际使用",
   "HiwLimits.example1":
     "从 {from} 到 {to}，按 API 价格计算，一半已合并的拉取请求每个花费不到 {median}，十个中有一个超过 {p90}。我按订阅付费，而不是按这些价格。",
+  "HiwLimits.videoTitle": "每日预算设定一次，再看每个账号的每周用量节奏",
+  "HiwLimits.video1": "标题卡：“{site}。工作原理：预算与节奏。”",
+  "HiwLimits.video2":
+    "“Limits”：群组 $50 的每日预算，以及今天的花费与它的对比。达到预算后，当天不再启动新的运行；已经开始的运行会跑完。",
+  "HiwLimits.video3":
+    "你点一下金额，输入 60，按 Enter。从这时起，队列会自己把每天的花费控制在 $60 以内。",
+  "HiwLimits.video4":
+    "每个 Claude 账号都显示自己的每周用量节奏。落后于节奏的账号还有富余的额度，所以条件相同时，它的工作排在前面。一个账号的用量追上了本周的进度，它的那一行变成 “On pace”。节奏只给工作排序，从不叫停运行。",
+  "HiwLimits.video5":
+    "“Spend”：每花 $100 合并了多少改动，以及 $60 预算线下每天各花了多少。上限你只需设定一次，队列会自己保持在它之下。",
+  "HiwLimits.video6": "结尾卡：“antonshubin.com”。",
   "HiwNeedsYou.title": "智能体需要你的时候：{site} 中的决定与交接",
   "HiwNeedsYou.description":
     "需要只有你能做的选择时，运行会停下，进入“等你处理”。你回答后，下一次运行接着做。",

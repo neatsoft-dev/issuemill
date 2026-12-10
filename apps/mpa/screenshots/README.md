@@ -40,7 +40,8 @@ exits 1; the others are still written.
 
 Everything on the pictures is sample data from `e2e/fixtures/showcase.ts`, which the screen demos
 (`media/demo/recipe/`, `media/how-it-works/recipe/`, `media/reviewer/recipe/`,
-`media/needs-you/recipe/`, `media/digest/recipe/`) and the loops stage too: public projects only (seed, ts-libs,
+`media/needs-you/recipe/`, `media/limits/recipe/`, `media/digest/recipe/`) and the loops stage
+too: public projects only (seed, ts-libs,
 preact-components, pursekin and ringmaster) and invented issues.
 
 - Signs up one operator, `operator@example.com`, with a sign-up code and a password made per run,

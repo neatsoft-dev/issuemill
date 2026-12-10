@@ -936,6 +936,18 @@ export default {
   "HiwLimits.exampleTitle": "En usage réel",
   "HiwLimits.example1":
     "Du {from} au {to}, la moitié des pull requests fusionnées a coûté moins de {median} chacune aux prix de l’API, et une sur dix plus de {p90}. Je paie un abonnement, pas ces prix.",
+  "HiwLimits.videoTitle":
+    "Fixez un plafond quotidien une fois, et suivez le rythme hebdomadaire de chaque compte",
+  "HiwLimits.video1": "Un carton de titre : « {site}. Comment ça marche : plafonds et rythme. »",
+  "HiwLimits.video2":
+    "« Limits » : le plafond quotidien du groupe, 50 $, et la dépense du jour face à lui. Une fois le plafond atteint, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
+  "HiwLimits.video3":
+    "Vous cliquez sur le montant, tapez 60 et appuyez sur Enter. À partir de là, la file reste d’elle-même sous 60 $ par jour.",
+  "HiwLimits.video4":
+    "Chaque compte Claude affiche son rythme hebdomadaire. Un compte en retard sur le rythme a du quota en réserve, donc à priorité égale, son travail passe en premier. L’usage d’un compte rattrape la semaine, et sa ligne passe à « On pace ». Le rythme ne fait que classer le travail ; il n’arrête jamais une exécution.",
+  "HiwLimits.video5":
+    "« Spend » : combien de changements ont été fusionnés pour chaque tranche de 100 $, et ce qu’a coûté chaque jour, sous la ligne du plafond de 60 $. Vous fixez le plafond une fois, et la file reste d’elle-même en dessous.",
+  "HiwLimits.video6": "Un carton de fin : « antonshubin.com ».",
   "HiwNeedsYou.title": "Quand l’agent a besoin de vous : décisions et passations dans {site}",
   "HiwNeedsYou.description":
     "Une exécution qui demande un choix que vous seul pouvez faire s’arrête et arrive dans « Vous attend ». Vous répondez, et l’exécution suivante reprend.",

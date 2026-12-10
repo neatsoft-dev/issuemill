@@ -930,6 +930,18 @@ export default {
   "HiwLimits.exampleTitle": "Aus dem echten Einsatz",
   "HiwLimits.example1":
     "Vom {from} bis zum {to} kostete die Hälfte der gemergten Pull Requests zu API-Preisen weniger als {median} pro Stück, und jeder zehnte mehr als {p90}. Ich zahle per Abo, nicht zu diesen Preisen.",
+  "HiwLimits.videoTitle":
+    "Einmal ein Tageslimit festlegen und das Wochentempo jedes Kontos im Blick behalten",
+  "HiwLimits.video1": "Eine Titelkarte: „{site}. So funktioniert es: Limits und Tempo.“",
+  "HiwLimits.video2":
+    "„Limits“: das Tageslimit der Gruppe von 50 $ und die heutigen Ausgaben im Vergleich dazu. Ist das Limit erreicht, startet an diesem Tag kein neuer Lauf; ein Lauf, der schon gestartet ist, wird fertig.",
+  "HiwLimits.video3":
+    "Du klickst auf den Betrag, tippst 60 und drückst Enter. Ab dann bleibt die Warteschlange von selbst unter 60 $ pro Tag.",
+  "HiwLimits.video4":
+    "Jedes Claude-Konto zeigt sein Wochentempo. Ein Konto, das hinter dem Tempo liegt, hat noch Kontingent übrig, also kommt seine Arbeit bei sonst gleichen Aufgaben zuerst dran. Die Nutzung eines Kontos holt die Woche ein, und seine Zeile wechselt zu „On pace“. Das Tempo ordnet nur die Arbeit; es stoppt nie einen Lauf.",
+  "HiwLimits.video5":
+    "„Spend“: wie viele Änderungen pro 100 $ gemergt wurden und was jeder Tag gekostet hat, unter der Linie des 60-$-Limits. Du legst die Obergrenze einmal fest, und die Warteschlange bleibt von selbst darunter.",
+  "HiwLimits.video6": "Eine Schlusskarte: „antonshubin.com“.",
   "HiwNeedsYou.title": "Wenn der Agent dich braucht: Entscheidungen und Übergaben in {site}",
   "HiwNeedsYou.description":
     "Ein Lauf, der eine Entscheidung braucht, die nur du treffen kannst, stoppt und landet unter „Braucht dich“. Du antwortest, und der nächste Lauf übernimmt.",

@@ -39,6 +39,11 @@ media/needs-you/needs-you-answer.webm
 media/needs-you/needs-you-answer.mp4
 media/needs-you/needs-you-answer-poster.webp
 media/needs-you/needs-you-answer-poster-640.webp
+media/limits/
+media/limits/limits-pace.webm
+media/limits/limits-pace.mp4
+media/limits/limits-pace-poster.webp
+media/limits/limits-pace-poster-640.webp
 media/digest/
 media/digest/retro-digest.webm
 media/digest/retro-digest.mp4

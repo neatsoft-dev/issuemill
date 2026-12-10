@@ -894,6 +894,17 @@ export default {
   "HiwLimits.exampleTitle": "From real use",
   "HiwLimits.example1":
     "From {from} to {to}, half of the merged pull requests cost less than {median} each at API prices, and one in ten cost more than {p90}. I pay by subscription, not at those prices.",
+  "HiwLimits.videoTitle": "Set a daily limit once, and watch each account's weekly pace",
+  "HiwLimits.video1": "A title card: “{site}. How it works: Limits and pace.”",
+  "HiwLimits.video2":
+    "Limits: the group's daily limit of $50 and today's spend against it. Once the limit is reached, no new run starts that day; a run already started finishes.",
+  "HiwLimits.video3":
+    "You click the amount, type 60 and press Enter. From then on, the queue stays under $60 a day by itself.",
+  "HiwLimits.video4":
+    "Each Claude account shows its weekly pace. An account behind pace has quota to spare, so its work ranks first among equals. One account's use catches up with the week, and its line turns to “On pace”. Pace only ranks the work; it never stops a run.",
+  "HiwLimits.video5":
+    "Spend: how many changes merged for each $100, and what each day cost, under the $60 limit line. You set the ceiling once, and the queue stays under it by itself.",
+  "HiwLimits.video6": "An end card: “antonshubin.com”.",
   "HiwNeedsYou.title": "When the agent needs you: decisions and handovers in {site}",
   "HiwNeedsYou.description":
     'A run that needs a choice only you can make stops and lands in "Needs you". You answer, and the next run picks it up.',

@@ -6,6 +6,7 @@ const sourceRoots = [
   "media/demo/recipe",
   "media/how-it-works/recipe",
   "media/needs-you/recipe",
+  "media/limits/recipe",
   "media/digest/recipe",
   "tests",
 ]

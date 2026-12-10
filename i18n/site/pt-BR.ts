@@ -925,6 +925,18 @@ export default {
   "HiwLimits.exampleTitle": "No uso real",
   "HiwLimits.example1":
     "De {from} a {to}, metade dos pull requests mesclados custou menos de {median} cada um a preços de API, e um em cada dez custou mais de {p90}. Eu pago uma assinatura, não esses preços.",
+  "HiwLimits.videoTitle":
+    "Defina um limite diário uma vez e acompanhe o ritmo semanal de cada conta",
+  "HiwLimits.video1": "Um cartão de título: “{site}. Como funciona: limites e ritmo.”",
+  "HiwLimits.video2":
+    "“Limits”: o limite diário do grupo, de US$ 50, e o gasto de hoje em relação a ele. Quando o limite é atingido, nenhuma execução nova começa naquele dia; uma execução que já começou termina.",
+  "HiwLimits.video3":
+    "Você clica no valor, digita 60 e aperta Enter. A partir daí, a fila fica abaixo de US$ 60 por dia sozinha.",
+  "HiwLimits.video4":
+    "Cada conta do Claude mostra o seu ritmo semanal. Uma conta atrás do ritmo tem cota sobrando, então o trabalho dela vem primeiro entre tarefas equivalentes. O uso de uma das contas alcança a semana, e a linha dela passa para “On pace”. O ritmo só ordena o trabalho; ele nunca interrompe uma execução.",
+  "HiwLimits.video5":
+    "“Spend”: quantas mudanças receberam merge a cada US$ 100 e quanto custou cada dia, abaixo da linha do limite de US$ 60. Você define o teto uma vez, e a fila fica abaixo dele sozinha.",
+  "HiwLimits.video6": "Um cartão final: “antonshubin.com”.",
   "HiwNeedsYou.title": "Quando o agente precisa de você: decisões e passagens no {site}",
   "HiwNeedsYou.description":
     "Uma execução que precisa de uma escolha que só você pode fazer para e vai para “Precisa de você”. Você responde, e a próxima execução continua.",

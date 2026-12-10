@@ -35,6 +35,7 @@ import {
   DEMO_VIDEO,
   DIGEST_VIDEO,
   HOW_IT_WORKS_VIDEO,
+  LIMITS_VIDEO,
   NEEDS_YOU_VIDEO,
   REVIEWER_VIDEO,
 } from "./demo-video.ts"
@@ -298,7 +299,7 @@ describe("the public website", () => {
     const t = siteTranslator(`en`)
     const entry = xml.slice(xml.indexOf(`<url><loc>${site}/how-it-works</loc>`))
 
-    expect(xml.match(/<url>/g)).toHaveLength(5)
+    expect(xml.match(/<url>/g)).toHaveLength(6)
     expect(entry).toMatch(/^<url><loc>[^<]+<\/loc><video:video>/)
     expect(entry).toContain(
       `<video:thumbnail_loc>${site}${HOW_IT_WORKS_VIDEO.poster}</video:thumbnail_loc>`,
@@ -322,6 +323,7 @@ describe("the public website", () => {
     const [slug, VIDEO, keys] of [
       [`reviewer`, REVIEWER_VIDEO, `HiwReviewer`],
       [`needs-you`, NEEDS_YOU_VIDEO, `HiwNeedsYou`],
+      [`limits`, LIMITS_VIDEO, `HiwLimits`],
       [`digest`, DIGEST_VIDEO, `HiwDigest`],
     ] as const
   ) {
@@ -351,7 +353,14 @@ describe("the public website", () => {
 
   it("serves each screen demo's files and posters from its media folder, the posters as WebP, and nothing else there", async () => {
     for (
-      const video of [DEMO_VIDEO, HOW_IT_WORKS_VIDEO, REVIEWER_VIDEO, NEEDS_YOU_VIDEO, DIGEST_VIDEO]
+      const video of [
+        DEMO_VIDEO,
+        HOW_IT_WORKS_VIDEO,
+        REVIEWER_VIDEO,
+        NEEDS_YOU_VIDEO,
+        LIMITS_VIDEO,
+        DIGEST_VIDEO,
+      ]
     ) {
       const small = `posterSmall` in video ? [video.posterSmall] : []
       for (const path of [video.webm, video.mp4, video.poster, ...small]) {
