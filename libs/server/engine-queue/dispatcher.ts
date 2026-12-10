@@ -292,12 +292,14 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
  * logged and the pass goes on), then main of each live project (`live-red-main.ts`), whose urgent
  * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
- * `deps`, logged as the tick's JSON outcome on one line, then, with the tick committed, the lead
- * runs it decided to start, whose briefs reuse the load signals the tick read, so a pass reads each
- * at most once, and the gate-passed PRs it found ready to merge (`merge-green.ts`),
- * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
- * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
- * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
+ * `deps`, logged as the tick's JSON outcome on one line, then, with the tick committed, the
+ * gate-passed PRs it found ready to merge (`merge-green.ts`), whose red pipelines go through `ci`
+ * and whose conflicts through `mergeMain`, and only then the lead runs it decided to start, so each
+ * of them branches from a main that already holds those merges. Their briefs reuse the load
+ * signals the tick read, so a pass reads each at most once. The merges take only the lead room the
+ * tick left after reserving its own starts (`leadRoom`). Without `ci` no pipeline can be read or
+ * restarted, so every red PR goes to a lead run; without `mergeMain` every conflicting PR does.
+ * Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
  * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, and the standstill
  * push of each group that started nothing for hours (`standstill.ts`), through `push`. Without
  * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
@@ -310,8 +312,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  *
  * Once `signal` aborts (the unit's SIGTERM), the pass starts no further phase and logs one line
  * naming the phase it skipped. The phase it is in finishes: a tick refuses its GitHub reads
- * (`stoppingGitHub`) and keeps nothing it decided, the starts in hand go out, the merge in hand
- * finishes and the merge wait ends early.
+ * (`stoppingGitHub`) and keeps nothing it decided, the merge in hand finishes and the merge wait
+ * ends early, and the starts in hand go out.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -341,10 +343,8 @@ export async function startingPass(
     signal,
   })
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
-  if (stopped(`the starts`)) return
   // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
   const starts = signals ? { ...starter, signals } : starter
-  await startDecided(decisions, starts)
   if (stopped(`the merges`)) return
   await mergeGreen(toMerge, {
     github: deps.github,
@@ -361,6 +361,8 @@ export async function startingPass(
     signal,
     log,
   })
+  if (stopped(`the starts`)) return
+  await startDecided(decisions, starts)
   if (stopped(`the release steps`)) return
   const wait = await releaseWait(deps.sql, starter, deps.now())
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
