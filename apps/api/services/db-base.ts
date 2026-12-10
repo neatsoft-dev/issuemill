@@ -50,6 +50,7 @@ import { PostgresNoteOverview } from "@server/notes/note-overview.ts"
 import { PostgresBillingRepository } from "@server/billing/postgres-billing-repository.ts"
 import { emailChanges } from "@server/auth/email-verification.ts"
 import type { Lockout } from "@spy4x/server/lockout"
+import type { Clock } from "@spy4x/platform/universal/time"
 import { createPasswordCheckFailures } from "./password-locked.ts"
 import { signUpRequests } from "@server/auth/sign-up-requests.ts"
 import { signInCodeRequests } from "@server/auth/sign-in-codes.ts"
@@ -236,6 +237,8 @@ export interface AppDbBaseOptions {
    * tags out, and sign-up queues no starter data. Defaults to on.
    */
   notes?: NotesSetup
+  /** The clock of the signed-in password lock. Defaults to the host clock; tests inject their own. */
+  clock?: Clock
 }
 
 /**
@@ -253,11 +256,14 @@ export class AppDbBase extends DbServiceBase {
   private readonly userCache: RowCache<User>
   /** Not `#private` either, for the same reason. */
   private readonly notes: NotesSetup
+  /** Not `#private` either, for the same reason. */
+  private readonly clock: Clock | undefined
 
   constructor(options: AppDbBaseOptions) {
     super({ sql: options.sql })
     this.userCache = options.userCache ?? noCache
     this.notes = options.notes ?? NOTES_ON
+    this.clock = options.clock
   }
 
   /**
@@ -686,7 +692,7 @@ export class AppDbBase extends DbServiceBase {
    * update runs in a transaction of its own. Built per access, like `group`.
    */
   get passwordCheckFailures(): Lockout {
-    return createPasswordCheckFailures({ sql: this.sql })
+    return createPasswordCheckFailures({ sql: this.sql, clock: this.clock })
   }
 
   /** The address change waiting for its code. Built per access, like `group`. */

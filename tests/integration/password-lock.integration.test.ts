@@ -98,7 +98,7 @@ const openLockout = {
 async function buildApp(sql: postgres.Sql) {
   const clock = { ms: Date.UTC(2026, 9, 13, 8), now: () => clock.ms }
   const signIn = createSignIn({
-    db: new AppDbBase({ sql }),
+    db: new AppDbBase({ sql, clock }),
     pepper: PEPPER,
     cookieSecret: COOKIE_SECRET,
     secureCookie: false,
@@ -329,7 +329,7 @@ Deno.test("an account with a password turns two-factor on only with that passwor
 
 Deno.test("wrong passwords at every signed-in step share one lock per account (#406)", async (t) => {
   await withSchema(async (sql) => {
-    const { session, attempt } = await buildApp(sql)
+    const { clock, session, attempt } = await buildApp(sql)
     const post = await session()
     const wrong = "wrong-guess"
 
@@ -358,6 +358,10 @@ Deno.test("wrong passwords at every signed-in step share one lock per account (#
         }
         expect(await post("/auth/totp/disconnect", { password: PASSWORD })).toEqual(locked)
         expect(await post("/auth/totp/connect/start", { password: PASSWORD })).toEqual(locked)
+        // The lock reads the test's clock, not the host's, so a slow run cannot turn 60 into 59.
+        clock.ms += MINUTE_MS / 2
+        expect((await post("/auth/totp/disconnect", { password: PASSWORD })).retryAfter).toBe("30")
+        clock.ms -= MINUTE_MS / 2
         expect(await sql`SELECT 1 FROM user_totp`).toEqual([])
       },
     )
