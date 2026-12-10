@@ -3,10 +3,12 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-retro.ts"
 import {
+  RETRO_ALLOW,
   RETRO_COMMANDS,
   RETRO_DATABASE,
   RETRO_TEMPLATE,
 } from "../../libs/server/engine-lessons/retro.ts"
+import { SECRET_READS } from "../../libs/server/engine-runs/claude-args.ts"
 import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
@@ -99,9 +101,40 @@ Deno.test(`the retro's brief posts every issue body on standard input, never inl
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   // Booleans, so a failure does not print the whole brief.
   const has = (text: string) => template.includes(text)
-  expect(has(`gh issue create -R {{owner}}/ringmaster --title "<t>" --body-file - <<'EOF'`))
-    .toBe(true)
-  expect(has(`gh issue comment <n> -R {{owner}}/ringmaster --body-file - <<'EOF'`)).toBe(true)
+  expect(
+    has(`deno task engine:issue create -R {{owner}}/ringmaster --title "<t>" --label <l> <<'EOF'`),
+  ).toBe(true)
+  expect(has(`deno task engine:issue comment <n> -R {{owner}}/ringmaster <<'EOF'`)).toBe(true)
+  expect(has(`--body-file -`)).toBe(false)
   expect(has(`inline in single quotes`)).toBe(false)
   expect(has(`--body '`)).toBe(false)
+})
+
+Deno.test(`every post command the retro's brief names is allowed and, with a multi-line body, not refused by the read runs' guard`, async () => {
+  const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
+  const brief = retroBrief(
+    fillInstall(template, `/opt/ringmaster`),
+    { database: RETRO_DATABASE, state: `/state/runs`, commands: RETRO_COMMANDS },
+    KINDS,
+  )
+  // A command names its repository; a bare `gh issue create` in the prose is no command.
+  const commands = /`((?:gh issue (?:create|comment)|deno task engine:issue) [^`]*-R [^`]*)`/g
+  const posts = [...brief.matchAll(commands)]
+    .map((match) => `${match[1]}\n<!-- agent -->\n## In short\nThe tick waits.\nEOF`)
+  expect(posts.filter((post) => post.includes(` create `)).length).toBeGreaterThan(0)
+  expect(posts.filter((post) => post.includes(` comment `)).length).toBeGreaterThan(0)
+  // Claude Code's rules: `Bash(<prefix>:*)` allows a command that starts with the prefix, and
+  // `Bash(<glob>)` refuses one the whole glob matches, `*` standing for any text.
+  const prefixes = RETRO_ALLOW.filter((rule) => rule.endsWith(`:*)`))
+    .map((rule) => rule.slice(`Bash(`.length, -`:*)`.length))
+  const refusals = SECRET_READS.filter((rule) => rule.startsWith(`Bash(`))
+    .map((rule) => rule.slice(`Bash(`.length, -1).split(`*`).map(RegExp.escape).join(`.*`))
+    .map((glob) => new RegExp(`^${glob}$`, `s`))
+  expect(refusals.length).toBe(3)
+  for (const post of posts) {
+    expect({ post, allowed: prefixes.some((prefix) => post.startsWith(prefix)) })
+      .toEqual({ post, allowed: true })
+    expect({ post, refusedBy: refusals.filter((glob) => glob.test(post)).map(String) })
+      .toEqual({ post, refusedBy: [] })
+  }
 })

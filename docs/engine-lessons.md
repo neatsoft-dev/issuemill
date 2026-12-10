@@ -129,10 +129,11 @@ The daily retro, in this order:
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
    the read-only query, `systemctl --user` and `journalctl --user` reads, the live checkout's
    commit, branch and local changes (three exact `git` commands, no wildcard), `gh` issue and pull
-   request reads, `gh issue create`, `comment` and `close`, exactly `gitleaks stdin --redact`, and
-   the three engine
-   tasks. It cannot write a file, so the brief scans an issue body on standard input and posts it
-   the same way (`--body-file -`): Claude Code refuses a `--body` with newlines.
+   request reads, `gh issue close`, exactly `gitleaks stdin --redact`, and four engine tasks: the
+   three above and `deno task engine:issue`. It cannot write a file, so the brief scans an issue
+   body on standard input and posts it the same way, through [`engine:issue`](#engineissue). A
+   read run refuses every command that carries `--body-file` (`SECRET_READS` in `claude-args.ts`),
+   so it cannot post with `gh issue create` or `comment` itself.
 
 It prints `Expired <n> lessons.`, then the stop's line or `retro: started {"id":…,"unit":…}`.
 `ENGINE_BRIEFS_DIR` is required, an absolute path; without it the retro exits with 1 before it
@@ -144,6 +145,26 @@ The task may reach only Postgres, read files, write only the runs folder
 state, and `systemd-run`, which launches the run's unit. The run lives in that unit with its own
 deadline, so the task returns at once. A daily unit runs it at 00:05:
 [install it](homelab-engine-jobs.md#the-daily-retro).
+
+## engine:issue
+
+```sh
+deno task engine:issue create -R <owner>/ringmaster --title "<t>" --label <l> <<'EOF'
+<!-- agent -->
+...
+EOF
+deno task engine:issue comment <n> -R <owner>/ringmaster <<'EOF'
+```
+
+How the retro files an issue or a comment. The body arrives on standard input, at most 65,536
+bytes, its first line `<!-- agent -->`. The task scans it with `gitleaks` and posts it with
+`gh issue create` or `gh issue comment` only when the scan finds nothing; a finding, or a
+`gitleaks` that cannot run, posts nothing and exits 1 without quoting the finding. It accepts
+`-R`, `--title` and `--label` for `create`, `-R` for `comment`, and nothing else: no flag names a
+file, so it cannot post a file from disk. A bad argument or body exits 2. It prints one JSON line,
+`{"success":true,"output":"<the URL>"}` or the error. It may write only `/tmp`, where the scan's
+file waits and is removed after, and run only `gh` and `gitleaks`
+(`libs/server/engine-lessons/issue.ts`).
 
 ## engine:experiment
 

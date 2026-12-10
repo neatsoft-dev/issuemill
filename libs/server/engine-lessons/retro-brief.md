@@ -79,10 +79,12 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    `gitleaks stdin --redact <<'EOF'`, then the body, then `EOF`: the run refuses `gitleaks` with
    any other flag. When gitleaks finds something, redact it and scan again. Post only when it
    finds nothing, the same way:
-   `gh issue create -R {{owner}}/ringmaster --title "<t>" --body-file - <<'EOF'` (one
-   `--label <l>` per label) or `gh issue comment <n> -R {{owner}}/ringmaster --body-file - <<'EOF'`,
-   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Never pass a body
-   with newlines to `--body`: the run refuses that command.
+   `deno task engine:issue create -R {{owner}}/ringmaster --title "<t>" --label <l> <<'EOF'` (one
+   `--label <l>` per label) or `deno task engine:issue comment <n> -R {{owner}}/ringmaster <<'EOF'`,
+   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. The task scans the
+   body again and posts nothing when gitleaks finds a secret. Post no other way: `gh issue create`
+   and `gh issue comment` are refused. The run also refuses any command, body included, that
+   contains `-F` or `--body-file`, so keep those out of a body.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in {{memory}} by pull request,
    from a temporary worktree of `origin/main`, whatever state its main checkout is in. When

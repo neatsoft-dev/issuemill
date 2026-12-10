@@ -66,8 +66,6 @@ export const RETRO_ALLOW = [
   `Bash(git branch --show-current)`,
   `Bash(gh issue list:*)`,
   `Bash(gh issue view:*)`,
-  `Bash(gh issue create:*)`,
-  `Bash(gh issue comment:*)`,
   `Bash(gh issue close:*)`,
   `Bash(gh pr list:*)`,
   `Bash(gh pr view:*)`,
@@ -76,6 +74,7 @@ export const RETRO_ALLOW = [
   `Bash(deno task engine:agent-run:*)`,
   `Bash(deno task engine:lesson:*)`,
   `Bash(deno task engine:experiment:*)`,
+  `Bash(deno task engine:issue:*)`,
 ]
 
 /** What the command needs from the machine. */
