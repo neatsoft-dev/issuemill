@@ -42,13 +42,14 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's, the pushes' and the daily report's differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | `check:all` in a slot of `heavy.sh` (below the table)                                           |
-| `check:all`                  | Lint, format check, type check, the focused-test check and unit tests                           |
+| `check:all`                  | Lint, format check, type check, the focused-test and clock-bound checks and unit tests          |
 | `fix`                        | Fixes lint findings and formats every file                                                      |
 | `fix-n-check`                | `fix`, then `check`                                                                             |
 | `lint:check`, `lint:fix`     | Lint, or lint and fix                                                                           |
 | `fmt:check`, `fmt:fix`       | Check the format, or format                                                                     |
 | `ts:check`                   | Type check                                                                                      |
 | `only:check`                 | Fails on a focused test (`.only`) in a tracked test file, naming its file and line              |
+| `clock:check`                | Fails on a new upper bound on a duration measured from the clock in a test (below the table)    |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
@@ -107,7 +108,12 @@ an `it` inside a `describe` is a step and never matches, and a file with a top-l
 remove the `.only` before you commit: in a file with a top-level hook the run still passes, so a
 forgotten one would silently cut the file to that test. `deno task check` enforces it: its
 `only:check` step fails on `it.only(`, `describe.only(` or `test.only(` (which covers
-`Deno.test.only(` and `test.describe.only(`) and on `only: true` in a tracked test file. A filter
+`Deno.test.only(` and `test.describe.only(`) and on `only: true` in a tracked test file. Its
+`clock:check` step fails on a new upper bound on a duration measured from the real clock, such as
+`expect(performance.now() - started).toBeLessThan(1_000)` or `assert(elapsed < 1000)` after
+`const elapsed = performance.now() - t0`: on a busy host it fails with no defect in the code, so
+count the work (calls, rows, bytes) instead. `infra/scripts/clock-check.allow` holds each file's
+older bounds; lower its count when you remove one, and never raise it. A filter
 that selects no test fails the task, so a miss never looks like a pass. `--verbose`, or `CI=true`
 as in CI, prints the whole output of every run. The test groups and their permissions are in
 `infra/scripts/test.ts`. A full run fails at once, naming the file, when a test file is in no

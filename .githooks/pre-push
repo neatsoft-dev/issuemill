@@ -113,7 +113,7 @@ fi
 # The tasks `check:all` depends on in deno.jsonc, one after another: `deno task check:all` runs
 # them in parallel and kills the others when one fails, so a test run could end before naming its
 # failure. tests/pre-push-hook.test.ts fails when this list and deno.jsonc differ.
-parts='lint:check fmt:check ts:check only:check test'
+parts='lint:check fmt:check ts:check only:check clock:check test'
 
 logs=$(mktemp -d) || exit 1
 trap 'find "$logs" -delete' EXIT

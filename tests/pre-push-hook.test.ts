@@ -340,6 +340,7 @@ for (
     [`ts:check`, `TS2322 [ERROR]: Type mismatch\n    at /w/a.ts:2:3`, `/w/a.ts:2:3`],
     // Prints no error line, so the refusal shows its last lines.
     [`only:check`, `a focused test (.only) in a.test.ts`, `(.only) in a.test.ts`],
+    [`clock:check`, `a bound on the clock in a.test.ts:3`, `a.test.ts:3`],
   ]
 ) {
   Deno.test(`a red ${task} alone is named after the refusal with what it printed`, () =>

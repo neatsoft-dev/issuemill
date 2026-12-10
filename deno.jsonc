@@ -414,18 +414,23 @@
     },
     "check:all": {
       "command": "echo 'Checks passed!'",
-      "description": "Runs all checks: lint, format, types, the focused-test check and unit tests",
+      "description": "Runs all checks: lint, format, types, the focused-test and clock-bound checks and unit tests",
       "dependencies": [
         "lint:check",
         "fmt:check",
         "ts:check",
         "only:check",
+        "clock:check",
         "test"
       ]
     },
     "only:check": {
       "command": "deno run --allow-run=git --allow-read infra/scripts/only-check.ts",
       "description": "Fails on a focused test (.only) in a tracked test file"
+    },
+    "clock:check": {
+      "command": "deno run --allow-run=git --allow-read infra/scripts/clock-check.ts",
+      "description": "Fails on a new upper bound on a duration measured from the clock in a tracked test file, beyond infra/scripts/clock-check.allow"
     },
     "fmt:fix": {
       "command": "deno fmt",
