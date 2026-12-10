@@ -812,11 +812,11 @@ export default {
     "Una tarea que necesita tu decisión te espera, y cada mañana un breve informe cuenta qué pasó.",
   "Hiw.queueTitle": "La cola: qué va después",
   "Hiw.queueText":
-    "Las <issue>issues de GitHub</issue> abiertas en tus proyectos se convierten en tareas, salvo las de baja prioridad fuera de un hito y las marcadas como pendientes de ti. Un programa, no un modelo de IA, las pone en orden: primero el trabajo crítico, luego el hito que vence antes y después el resto del backlog. Una tarea bloqueada por otra tarea abierta espera hasta que esa se cierre.",
+    "Las issues de GitHub abiertas en tus proyectos se convierten en tareas, salvo las de baja prioridad fuera de un hito y las marcadas como pendientes de ti. Un programa, no un modelo de IA, las pone en orden: primero el trabajo crítico, luego el hito que vence antes y después el resto del backlog. Una tarea bloqueada por otra tarea abierta espera hasta que esa se cierre.",
   "Hiw.queueLink": "Cómo funciona la cola",
   "Hiw.runTitle": "La ejecución: un agente hace el trabajo",
   "Hiw.runText":
-    "{site} lanza una <run>ejecución</run> por tarea: Claude Code, trabajando en su propia copia del <repo>repositorio</repo> en tu <server>servidor</server> y con la sesión iniciada en tu <subscription>suscripción a Claude</subscription>. Cada ejecución tiene un límite de tiempo y un límite de memoria, así que una que se atasca se detiene. El cambio que hace se convierte en un <pr>pull request</pr>.",
+    "{site} lanza una <run>ejecución</run> por tarea: Claude Code, trabajando en su propia copia del <repo>repositorio</repo> en tu servidor y con la sesión iniciada en tu <subscription>suscripción a Claude</subscription>. Cada ejecución tiene un límite de tiempo y un límite de memoria, así que una que se atasca se detiene. El cambio que hace se convierte en un <pr>pull request</pr>.",
   "Hiw.reviewerTitle": "El revisor y el merge",
   "Hiw.reviewerText":
     "Un <reviewer>agente revisor</reviewer> independiente lee el cambio y debe aprobarlo. Después, {site} <merge>hace merge</merge> solo cuando todas las <ci>comprobaciones automáticas</ci> están en verde. Cuando una comprobación falla por un motivo real, una nueva ejecución lo arregla.",
@@ -866,6 +866,8 @@ export default {
   "HiwQueue.seeTitle": "Lo que ves",
   "HiwQueue.see1":
     "La página Prioridades del panel define cómo se reparten el trabajo tus proyectos. Cada proyecto recibe un peso de 0 a 10, y puedes marcar uno como «Foco de hoy» para ponerlo primero. También eliges lo máximo que un proyecto puede esperar su turno: seis horas si no lo cambias.",
+  "HiwQueue.see2":
+    "En Reparto, en esa misma página, eliges uno de dos modos. El modo de reparto distribuye las ejecuciones libres según el peso de cada proyecto, contando las últimas 24 horas. El modo estricto las asigna en el orden que fijaste.",
   "HiwQueue.decidesTitle": "Cómo decide",
   "HiwQueue.decides1":
     "Dentro de un proyecto, primero va el trabajo crítico. Después vienen las issues del hito que vence antes y luego el resto del backlog, en el orden que fijó la última ejecución de planificación. Los arreglos de las herramientas que usan los agentes esperan mientras el hito tenga trabajo, salvo que el hito los necesite.",

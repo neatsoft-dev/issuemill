@@ -783,11 +783,11 @@ export default {
     "A task that needs your choice waits for you, and each morning a short report says what happened.",
   "Hiw.queueTitle": "The queue: what comes next",
   "Hiw.queueText":
-    "Open <issue>GitHub issues</issue> in your projects become tasks, except low-priority ones outside a milestone and ones marked as waiting for you. Code, not an AI model, puts them in order: critical work first, then the milestone due soonest, then the rest of the backlog. A task blocked by another open task waits until that one is closed.",
+    "Open GitHub issues in your projects become tasks, except low-priority ones outside a milestone and ones marked as waiting for you. Code, not an AI model, puts them in order: critical work first, then the milestone due soonest, then the rest of the backlog. A task blocked by another open task waits until that one is closed.",
   "Hiw.queueLink": "How the queue works",
   "Hiw.runTitle": "The run: an agent does the work",
   "Hiw.runText":
-    "{site} starts one <run>run</run> per task: Claude Code, working in its own copy of the <repo>repository</repo> on your <server>server</server> and signed in to your <subscription>Claude subscription</subscription>. Each run has a time limit and a memory limit, so a stuck one is stopped. The change it makes becomes a <pr>pull request</pr>.",
+    "{site} starts one <run>run</run> per task: Claude Code, working in its own copy of the <repo>repository</repo> on your server and signed in to your <subscription>Claude subscription</subscription>. Each run has a time limit and a memory limit, so a stuck one is stopped. The change it makes becomes a <pr>pull request</pr>.",
   "Hiw.reviewerTitle": "The reviewer and the merge",
   "Hiw.reviewerText":
     "A separate <reviewer>reviewer agent</reviewer> reads the change and must pass it. {site} then <merge>merges</merge> it only when every <ci>automatic check</ci> is green. When a check fails for a real reason, a new run fixes it.",
@@ -836,6 +836,8 @@ export default {
   "HiwQueue.seeTitle": "What you see",
   "HiwQueue.see1":
     'The Priorities page of the panel sets how your projects share the work. Each project gets a weight from 0 to 10, and you can mark one "Focus today" to put it first. You also choose the longest any project may wait for its turn: six hours unless you change it.',
+  "HiwQueue.see2":
+    "Under Sharing on the same page, you choose one of two modes. Share mode splits free runs by weight over the last 24 hours. Strict mode gives them out in the order you set.",
   "HiwQueue.decidesTitle": "How it decides",
   "HiwQueue.decides1":
     "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use wait while the milestone still has work, unless the milestone needs them.",

@@ -812,11 +812,11 @@ export default {
     "Uma tarefa que precisa da sua escolha espera por você, e toda manhã um relatório curto conta o que aconteceu.",
   "Hiw.queueTitle": "A fila: o que vem a seguir",
   "Hiw.queueText":
-    "As <issue>issues do GitHub</issue> abertas nos seus projetos viram tarefas, exceto as de baixa prioridade fora de uma milestone e as marcadas como aguardando você. Um código, não um modelo de IA, coloca as tarefas em ordem: primeiro o trabalho crítico, depois a milestone com o prazo mais próximo, depois o resto do backlog. Uma tarefa bloqueada por outra tarefa aberta espera até que essa seja fechada.",
+    "As issues do GitHub abertas nos seus projetos viram tarefas, exceto as de baixa prioridade fora de uma milestone e as marcadas como aguardando você. Um código, não um modelo de IA, coloca as tarefas em ordem: primeiro o trabalho crítico, depois a milestone com o prazo mais próximo, depois o resto do backlog. Uma tarefa bloqueada por outra tarefa aberta espera até que essa seja fechada.",
   "Hiw.queueLink": "Como a fila funciona",
   "Hiw.runTitle": "A execução: um agente faz o trabalho",
   "Hiw.runText":
-    "O {site} inicia uma <run>execução</run> por tarefa: o Claude Code, trabalhando na própria cópia do <repo>repositório</repo> no seu <server>servidor</server> e conectado à sua <subscription>assinatura do Claude</subscription>. Cada execução tem um limite de tempo e um limite de memória, então uma execução travada é interrompida. A mudança que ela faz vira um <pr>pull request</pr>.",
+    "O {site} inicia uma <run>execução</run> por tarefa: o Claude Code, trabalhando na própria cópia do <repo>repositório</repo> no seu servidor e conectado à sua <subscription>assinatura do Claude</subscription>. Cada execução tem um limite de tempo e um limite de memória, então uma execução travada é interrompida. A mudança que ela faz vira um <pr>pull request</pr>.",
   "Hiw.reviewerTitle": "O revisor e o merge",
   "Hiw.reviewerText":
     "Um <reviewer>agente revisor</reviewer> separado lê a mudança e precisa aprová-la. Depois, o {site} <merge>faz o merge</merge> só quando todas as <ci>verificações automáticas</ci> estão verdes. Quando uma verificação falha por um motivo real, uma nova execução corrige o problema.",
@@ -866,6 +866,8 @@ export default {
   "HiwQueue.seeTitle": "O que você vê",
   "HiwQueue.see1":
     "A página Prioridades do painel define como seus projetos dividem o trabalho. Cada projeto recebe um peso de 0 a 10, e você pode marcar um como “Foco de hoje” para colocá-lo em primeiro. Você também escolhe o tempo máximo que um projeto pode esperar a vez dele: seis horas, a menos que você mude.",
+  "HiwQueue.see2":
+    "Na seção Divisão, na mesma página, você escolhe um de dois modos. O modo de divisão reparte as vagas de execução livres conforme o peso de cada projeto nas últimas 24 horas. O modo estrito distribui essas vagas na ordem que você definiu.",
   "HiwQueue.decidesTitle": "Como ele decide",
   "HiwQueue.decides1":
     "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues da milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam esperam enquanto a milestone ainda tem trabalho, a não ser que ela precise delas.",

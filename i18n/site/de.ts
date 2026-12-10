@@ -804,7 +804,7 @@ export default {
   "Hiw.title": "So funktioniert {site}: vom GitHub-Issue zum gemergten Code",
   "Hiw.description":
     "Code wählt das nächste Issue, Claude Code erledigt die Arbeit auf deinem Server, ein separater Reviewer prüft sie, und gemergt wird nur, wenn die Tests bestehen. Jeder Schritt in einfachen Worten.",
-  "Hiw.crumb": "So funktioniert es",
+  "Hiw.crumb": "So funktioniert’s",
   "Hiw.h1": "Wie {site} aus deiner Aufgabenliste fertigen Code macht",
   "Hiw.lead":
     "Du schreibst Aufgaben als <issue>GitHub-Issues</issue>. {site} wählt das nächste, ein <agent>KI-Agent</agent> erledigt die Arbeit auf deinem <server>Server</server>, ein zweiter Agent prüft sie, und die Änderung kommt nur rein, wenn jeder Test besteht. Hier ist jeder Schritt in einfachen Worten.",
@@ -818,11 +818,11 @@ export default {
     "Eine Aufgabe, die deine Entscheidung braucht, wartet auf dich, und jeden Morgen sagt ein kurzer Bericht, was passiert ist.",
   "Hiw.queueTitle": "Die Warteschlange: was als Nächstes kommt",
   "Hiw.queueText":
-    "Offene <issue>GitHub-Issues</issue> in deinen Projekten werden zu Aufgaben, außer solchen mit niedriger Priorität außerhalb eines Meilensteins und solchen, die als „wartet auf dich“ markiert sind. Code, kein KI-Modell, bringt sie in eine Reihenfolge: zuerst kritische Arbeit, dann der Meilenstein, der am frühesten fällig ist, dann der Rest des Backlogs. Eine Aufgabe, die von einer anderen offenen Aufgabe blockiert wird, wartet, bis diese geschlossen ist.",
+    "Offene GitHub-Issues in deinen Projekten werden zu Aufgaben, außer solchen mit niedriger Priorität außerhalb eines Meilensteins und solchen, die als „wartet auf dich“ markiert sind. Code, kein KI-Modell, bringt sie in eine Reihenfolge: zuerst kritische Arbeit, dann der Meilenstein, der am frühesten fällig ist, dann der Rest des Backlogs. Eine Aufgabe, die von einer anderen offenen Aufgabe blockiert wird, wartet, bis diese geschlossen ist.",
   "Hiw.queueLink": "So funktioniert die Warteschlange",
   "Hiw.runTitle": "Der Lauf: ein Agent erledigt die Arbeit",
   "Hiw.runText":
-    "{site} startet einen <run>Lauf</run> pro Aufgabe: Claude Code, das in einer eigenen Kopie des <repo>Repositorys</repo> auf deinem <server>Server</server> arbeitet und mit deinem <subscription>Claude-Abo</subscription> angemeldet ist. Jeder Lauf hat ein Zeitlimit und ein Speicherlimit, damit ein hängender Lauf gestoppt wird. Die Änderung, die er macht, wird zu einem <pr>Pull Request</pr>.",
+    "{site} startet einen <run>Lauf</run> pro Aufgabe: Claude Code, das in einer eigenen Kopie des <repo>Repositorys</repo> auf deinem Server arbeitet und mit deinem <subscription>Claude-Abo</subscription> angemeldet ist. Jeder Lauf hat ein Zeitlimit und ein Speicherlimit, damit ein hängender Lauf gestoppt wird. Die Änderung, die er macht, wird zu einem <pr>Pull Request</pr>.",
   "Hiw.reviewerTitle": "Der Reviewer und der Merge",
   "Hiw.reviewerText":
     "Ein separater <reviewer>Reviewer-Agent</reviewer> liest die Änderung und muss sie freigeben. Danach <merge>mergt</merge> {site} sie nur, wenn jede <ci>automatische Prüfung</ci> grün ist. Schlägt eine Prüfung aus einem echten Grund fehl, behebt ein neuer Lauf das.",
@@ -872,6 +872,8 @@ export default {
   "HiwQueue.seeTitle": "Was du siehst",
   "HiwQueue.see1":
     "Auf der Seite „Prioritäten“ im Panel legst du fest, wie sich deine Projekte die Arbeit teilen. Jedes Projekt bekommt ein Gewicht von 0 bis 10, und du kannst eines als „Heute im Fokus“ markieren, um es nach vorn zu holen. Du wählst auch, wie lange ein Projekt höchstens auf seine Reihe warten darf: sechs Stunden, wenn du nichts änderst.",
+  "HiwQueue.see2":
+    "Unter „Aufteilung“ auf derselben Seite wählst du einen von zwei Modi. Der Anteilsmodus verteilt freie Läufe nach Gewicht über die letzten 24 Stunden. Der strikte Modus vergibt sie in der Reihenfolge, die du festlegst.",
   "HiwQueue.decidesTitle": "Wie es entscheidet",
   "HiwQueue.decides1":
     "Innerhalb eines Projekts kommt kritische Arbeit zuerst. Dann kommen die Issues des Meilensteins, der am frühesten fällig ist, dann der Rest des Backlogs, in der Reihenfolge, die ein Planungslauf zuletzt festgelegt hat. Fixes an den Werkzeugen, die die Agenten nutzen, warten, solange der Meilenstein noch Arbeit hat, außer der Meilenstein braucht sie.",

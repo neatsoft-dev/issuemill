@@ -824,11 +824,11 @@ export default {
     "Une tâche qui demande votre choix vous attend, et chaque matin un court rapport dit ce qui s’est passé.",
   "Hiw.queueTitle": "La file d’attente : ce qui vient ensuite",
   "Hiw.queueText":
-    "Les <issue>issues GitHub</issue> ouvertes dans vos projets deviennent des tâches, sauf celles de faible priorité hors milestone et celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis la milestone la plus proche de son échéance, puis le reste du backlog. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
+    "Les issues GitHub ouvertes dans vos projets deviennent des tâches, sauf celles de faible priorité hors milestone et celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis la milestone la plus proche de son échéance, puis le reste du backlog. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
   "Hiw.queueLink": "Comment marche la file d’attente",
   "Hiw.runTitle": "L’exécution : un agent fait le travail",
   "Hiw.runText":
-    "{site} lance une <run>exécution</run> par tâche : Claude Code, qui travaille dans sa propre copie du <repo>dépôt</repo> sur votre <server>serveur</server> et qui est connecté à votre <subscription>abonnement Claude</subscription>. Chaque exécution a une limite de temps et une limite de mémoire, donc une exécution bloquée est arrêtée. Le changement qu’elle fait devient une <pr>pull request</pr>.",
+    "{site} lance une <run>exécution</run> par tâche : Claude Code, qui travaille dans sa propre copie du <repo>dépôt</repo> sur votre serveur et qui est connecté à votre <subscription>abonnement Claude</subscription>. Chaque exécution a une limite de temps et une limite de mémoire, donc une exécution bloquée est arrêtée. Le changement qu’elle fait devient une <pr>pull request</pr>.",
   "Hiw.reviewerTitle": "Le relecteur et le merge",
   "Hiw.reviewerText":
     "Un <reviewer>agent relecteur</reviewer> distinct lit le changement et doit le valider. Ensuite, {site} le <merge>merge</merge> seulement si toutes les <ci>vérifications automatiques</ci> sont au vert. Quand une vérification échoue pour une vraie raison, une nouvelle exécution corrige le problème.",
@@ -878,6 +878,8 @@ export default {
   "HiwQueue.seeTitle": "Ce que vous voyez",
   "HiwQueue.see1":
     "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10, et vous pouvez en marquer un « Focus du jour » pour le faire passer en premier. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
+  "HiwQueue.see2":
+    "Dans la section Partage de la même page, vous choisissez entre deux modes. Le mode partage répartit les exécutions disponibles selon le poids de chaque projet, sur les dernières 24 heures. Le mode strict les attribue dans l’ordre que vous avez fixé.",
   "HiwQueue.decidesTitle": "Comment il décide",
   "HiwQueue.decides1":
     "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues de la milestone la plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents attendent tant que la milestone a du travail, sauf si elle en a besoin.",

@@ -6,8 +6,9 @@ import { renderToString } from "preact-render-to-string"
 import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import HowItWorks, { DEVELOPERS_PATH } from "./routes/[[lang]]/how-it-works.tsx"
 import { handler as topic } from "./routes/[[lang]]/how-it-works/[slug].tsx"
+import Pricing from "./routes/[[lang]]/pricing.tsx"
 import { HOW_IT_WORKS_PATH, HOW_IT_WORKS_STEPS, topicPath, TOPICS } from "./how-it-works-data.ts"
-import { glossaryPath } from "./glossary.ts"
+import { GLOSSARY_PATH, glossaryPath } from "./glossary.ts"
 import { SITE_PAGES } from "./pages.ts"
 import {
   DIGEST_VIDEO,
@@ -32,6 +33,15 @@ const get = pageApp([
 /** The `@type` of every node in the page's JSON-LD graph. */
 async function types(path: string): Promise<unknown[]> {
   return jsonLdGraph((await get(path)).html).map((node) => node[`@type`])
+}
+
+/** The `href` of every link above `<main>` that is marked `aria-current="page"`. */
+function currentLinks(html: string): string[] {
+  const header = html.slice(0, html.indexOf(`<main`))
+  return hrefs(
+    [...header.matchAll(/<a\b[^>]*>/g)].map(([tag]) => tag)
+      .filter((tag) => tag.includes(`aria-current="page"`)).join(``),
+  )
 }
 
 describe(`How it works`, () => {
@@ -65,6 +75,17 @@ describe(`How it works`, () => {
       expect(links).toContain(localePath(`fr`, glossaryPath(id)))
     }
   })
+
+  for (const language of SITE_LANGUAGES) {
+    it(`links each glossary term once per page, on the page and every topic, in ${language}`, async () => {
+      const glossary = `${localePath(language, GLOSSARY_PATH)}#`
+      for (const path of [HOW_IT_WORKS_PATH, ...TOPICS.map(({ slug }) => topicPath(slug))]) {
+        const links = hrefs(main((await get(localePath(language, path))).html))
+          .filter((link) => link.startsWith(glossary))
+        expect(links.filter((link, i) => links.indexOf(link) !== i), path).toEqual([])
+      }
+    })
+  }
 
   it(`is marked up as a WebPage with its breadcrumbs and no FAQ`, async () => {
     const found = await types(HOW_IT_WORKS_PATH)
@@ -153,6 +174,25 @@ describe(`a topic page of How it works`, () => {
       expect(links, slug).toContain(localePath(`ja`, HOW_IT_WORKS_PATH))
       expect(links, slug).toContain(localePath(`ja`, DEVELOPERS_PATH))
     }
+  })
+
+  for (const language of [`en`, `de`] as const) {
+    it(`marks How it works as the current page in the header, in ${language}`, async () => {
+      const { html } = await get(topicPath(`queue`, language))
+      expect(currentLinks(html)).toContain(localePath(language, HOW_IT_WORKS_PATH))
+    })
+  }
+
+  it(`leaves How it works unmarked in the header of another page`, async () => {
+    const pricing = pageApp([{ path: `/pricing`, component: Pricing }])
+    const links = currentLinks((await pricing(`/pricing`)).html)
+    expect(links).toContain(`/pricing`)
+    expect(links).not.toContain(HOW_IT_WORKS_PATH)
+  })
+
+  it(`says what share mode and strict mode are on the queue page`, async () => {
+    const t = siteTranslator(`en`)
+    expect(unescape(main((await get(topicPath(`queue`))).html))).toContain(t.t(`HiwQueue.see2`))
   })
 
   it(`is marked up as a TechArticle under How it works in its breadcrumbs, with no FAQ`, async () => {

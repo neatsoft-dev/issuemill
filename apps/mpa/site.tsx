@@ -242,6 +242,14 @@ export function SiteFrame(
     const empty = to === BLOG_PATH && target !== language && !state.blogLanguages?.has(target)
     return localePath(target, empty ? `/` : to)
   }
+  const links = [
+    { label: t.t(`SiteNav.howItWorks`), href: href(`/how-it-works`) },
+    { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
+    { label: t.t(`SiteNav.developers`), href: href(`/developers`) },
+    ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
+  ]
+  // A page under a link's path, such as a topic of How it works, marks that link as current.
+  const here = href(path)
   return (
     <>
       <Head>
@@ -279,13 +287,8 @@ export function SiteFrame(
       </a>
       <SiteHeaderBar
         home={href(`/`)}
-        links={[
-          { label: t.t(`SiteNav.howItWorks`), href: href(`/how-it-works`) },
-          { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
-          { label: t.t(`SiteNav.developers`), href: href(`/developers`) },
-          ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
-        ]}
-        currentPath={href(path)}
+        links={links}
+        currentPath={links.find((link) => here.startsWith(`${link.href}/`))?.href ?? here}
         languages={{
           current: language,
           hrefs: Object.fromEntries(SITE_LANGUAGES.map((tag) => [tag, languageHref(tag)])),
