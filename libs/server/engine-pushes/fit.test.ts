@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { spy } from "@std/testing/mock"
 import { cutBytes, fitPush } from "./fit.ts"
 
 const bytes = (text: string) => new TextEncoder().encode(text).length
@@ -31,12 +32,21 @@ Deno.test(`a cut never splits a multi-byte character`, () => {
   expect(cutBytes(`abc`, 3)).toBe(`abc`)
 })
 
-Deno.test(`a large text with many items fits in linear time`, () => {
-  const text = [`Report`, ...Array.from({ length: 50_000 }, (_, i) => `- item ${i}\n  more`)]
+/** `fitPush` on a report of `items` items, and how many characters it encoded to measure them. */
+function fitCounted(items: number) {
+  const text = [`Report`, ...Array.from({ length: items }, (_, i) => `- item ${i}\n  more`)]
     .join(`\n`)
-  const started = performance.now()
+  using encode = spy(TextEncoder.prototype, `encode`)
   const fitted = fitPush(text, 4096, `cmd`)
-  expect(performance.now() - started).toBeLessThan(2000)
-  expect(bytes(fitted)).toBeLessThanOrEqual(4096)
-  expect(fitted).toMatch(/\n\n\d+ items left out\. All of them: cmd$/)
+  const encoded = encode.calls.reduce((sum, call) => sum + (call.args[0]?.length ?? 0), 0)
+  return { fitted, encoded }
+}
+
+Deno.test(`a large text with many items fits in linear time`, () => {
+  const half = fitCounted(2_000)
+  const full = fitCounted(4_000)
+  // Linear work doubles with the input; quadratic work quadruples.
+  expect(full.encoded / half.encoded).toBeLessThan(2.5)
+  expect(bytes(full.fitted)).toBeLessThanOrEqual(4096)
+  expect(full.fitted).toMatch(/\n\n\d+ items left out\. All of them: cmd$/)
 })
