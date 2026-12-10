@@ -102,8 +102,9 @@ fi
 
 # CI installs with a frozen lockfile before its check, so a stale deno.lock fails there first.
 # Three attempts, 10 and 30 seconds apart, as in .woodpecker/ci.yml, so a network blip passes.
-if ! { deno install --frozen || { sleep 10; deno install --frozen; } ||
-  { sleep 30; deno install --frozen; }; }; then
+# Each is killed after five minutes, so a stalled download is retried instead of hanging the push.
+if ! { timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } ||
+  { sleep 30; timeout 300 deno install --frozen; }; }; then
   echo "Push refused: the install failed (network or a stale deno.lock)." \
     "Run the task that needs the new dependency once with network access," \
     "then commit deno.lock." >&2

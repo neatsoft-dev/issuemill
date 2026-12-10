@@ -142,7 +142,7 @@ Deno.test("every FROM in every Dockerfile names its registry", async () => {
   expect(short).toEqual([])
 })
 
-Deno.test("every deno install and deno cache in every Dockerfile runs with --frozen", async () => {
+Deno.test("every deno install and cache is frozen, and each install attempt has a deadline", async () => {
   const unfrozen: string[] = []
   for (const path of await dockerfiles()) {
     unfrozen.push(...unfrozenInstalls(await read(path)).map((command) => `${path}: ${command}`))
@@ -191,14 +191,22 @@ const NODE_BUN_DOCKERFILES = ["apps/api/dockerfile.node", "apps/api/dockerfile.b
 /** The images of the website on Node and Bun (#623). */
 const WEBSITE_NODE_BUN_DOCKERFILES = ["apps/mpa/dockerfile.node", "apps/mpa/dockerfile.bun"]
 
+/**
+ * Three attempts, 10 and 30 seconds apart, each with a five-minute deadline: a stalled download
+ * never exits, so without one the retries never run and the build hangs until killed (#1140).
+ */
+const threeAttempts = (command: string) => {
+  const attempt = `timeout 300 ${command}`
+  return `${attempt} || { sleep 10; ${attempt}; } || { sleep 30; ${attempt}; }`
+}
+
 /** The install of those four images and the base image: a dropped download gets two more attempts. */
-const RETRIED_INSTALL =
-  "RUN deno install --frozen || { sleep 10; deno install --frozen; } || { sleep 30; deno install --frozen; }"
+const RETRIED_INSTALL = `RUN ${threeAttempts(`deno install --frozen`)}`
 
 /** Bundles one small file to download esbuild before the build: three attempts, as the install. */
-const ESBUILD_FETCH = "deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts"
-const RETRIED_ESBUILD_FETCH =
-  `RUN ${ESBUILD_FETCH} || { sleep 10; ${ESBUILD_FETCH}; } || { sleep 30; ${ESBUILD_FETCH}; }`
+const RETRIED_ESBUILD_FETCH = `RUN ${
+  threeAttempts(`deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts`)
+}`
 
 /** Bundles the website's healthcheck into the build output its Node and Bun images copy. */
 const HEALTHCHECK_BUNDLE =
@@ -302,12 +310,15 @@ Deno.test("an install is unfrozen without --frozen, with --frozen=false, or besi
     RUN deno cache --frozen=true apps/healthcheck.ts
     RUN deno task mpa:build
     RUN deno install --frozen || { sleep 10; deno install; }
+    RUN timeout 300 deno install
+    RUN timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; }
   `)).toEqual([
     "deno install",
     "deno install --frozen=false",
     "deno cache apps/healthcheck.ts",
     "deno i --allow-scripts",
     "deno install",
+    "timeout 300 deno install",
   ])
 })
 

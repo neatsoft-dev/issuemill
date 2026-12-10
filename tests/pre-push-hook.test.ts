@@ -52,6 +52,15 @@ const FAKE_SLEEP = `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_SLEEP_LOG"
 `
 
+// Logs its arguments and runs the command; while the log holds no more calls than
+// FAKE_TIMEOUT_KILLS, it exits 124 without running it instead, as a deadline killing a stall does.
+const FAKE_TIMEOUT = `#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"
+[ "$(wc -l < "$FAKE_TIMEOUT_LOG")" -gt "$FAKE_TIMEOUT_KILLS" ] || exit 124
+shift
+exec "$@"
+`
+
 const call = (task: string, slot = ``) =>
   `task ${task} LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR= SLOT=${slot}`
 /** The scoped check's type check of `files`, outside any heavy.sh slot. */
@@ -70,6 +79,8 @@ const PARTS = config.tasks[`check:all`].dependencies
 const FULL_CHECK = PARTS.map((task) => call(task, `1`))
 const FORMAT_CHECK = call(`fmt:check`)
 const FROZEN_INSTALL = `install --frozen LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GIT_DIR= SLOT=`
+/** The fake timeout's arguments for one install attempt: 300 seconds, as in CI (#1140). */
+const DEADLINE = `300 deno install --frozen`
 
 interface Repo {
   /** The work tree's path. */
@@ -94,6 +105,10 @@ interface Repo {
   flakyInstall(times: number): void
   /** The fake sleep's arguments, one per call. */
   sleeps(): Promise<string[]>
+  /** The fake timeout's arguments, one line per call. */
+  deadlines(): Promise<string[]>
+  /** Makes the next `times` attempts stall until their deadline kills them, then pass. */
+  stalledInstall(times: number): void
   /** From now on only `deno task <task>` fails, printing `output`; the other tasks pass. */
   red(task: string, output: string): void
   /** Makes the fake limiter exit with `code` from now on, without running the check. */
@@ -116,6 +131,10 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     await Deno.writeTextFile(`${dir}/bin/sleep`, FAKE_SLEEP, { mode: 0o755 })
     const sleepLog = `${dir}/sleep.log`
     await Deno.writeTextFile(sleepLog, ``)
+    await Deno.writeTextFile(`${dir}/bin/timeout`, FAKE_TIMEOUT, { mode: 0o755 })
+    const timeoutLog = `${dir}/timeout.log`
+    await Deno.writeTextFile(timeoutLog, ``)
+    let timeoutKills = 0
     await Deno.copyFile(HOOK, `${dir}/hooks/pre-push`)
     const log = `${dir}/deno.log`
     await Deno.writeTextFile(log, ``)
@@ -146,6 +165,8 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           FAKE_DENO_SCRATCH: `${dir}/scratch`,
           FAKE_DENO_INSTALL_FAILS: String(installFails),
           FAKE_SLEEP_LOG: sleepLog,
+          FAKE_TIMEOUT_LOG: timeoutLog,
+          FAKE_TIMEOUT_KILLS: String(timeoutKills),
           FAKE_DENO_RED: red.task,
           FAKE_DENO_RED_OUTPUT: red.output,
           HEAVY_SH: `${dir}/bin/heavy`,
@@ -189,6 +210,10 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
         installFails = times
       },
       sleeps: async () => (await Deno.readTextFile(sleepLog)).split(`\n`).filter(Boolean),
+      deadlines: async () => (await Deno.readTextFile(timeoutLog)).split(`\n`).filter(Boolean),
+      stalledInstall: (times) => {
+        timeoutKills = times
+      },
       red: (task, output) => {
         red = { task, output }
       },
@@ -370,6 +395,26 @@ Deno.test(`a stale deno.lock refuses the push after three installs, before the c
     expect(await repo.sleeps()).toEqual([`10`, `30`])
     expect(await repo.calls()).toEqual([])
     expect(await repo.remoteSha(`feature`)).toBe(``)
+  }))
+
+Deno.test(`each install attempt runs under a five-minute deadline`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    repo.staleLock()
+    await repo.git([`push`, `origin`, `feature`], 0)
+    expect(await repo.deadlines()).toEqual([DEADLINE, DEADLINE, DEADLINE])
+  }))
+
+Deno.test(`an install that stalls is killed at its deadline, retried, and the push goes on`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    repo.stalledInstall(1)
+    const push = await repo.git([`push`, `origin`, `feature`], 0)
+    expect(push.code).toBe(0)
+    expect(await repo.deadlines()).toEqual([DEADLINE, DEADLINE])
+    expect(await repo.installs()).toEqual([FROZEN_INSTALL])
+    expect(await repo.sleeps()).toEqual([`10`])
+    expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
 Deno.test(`an install that fails once, as on a network blip, is retried and the push goes on`, () =>
