@@ -154,7 +154,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   get_run: `One run by id, with its timeline events and its result: summary, needs_owner, ` +
     `decision and prs.`,
   queue: `The work queue: counts by status, and the blocked, waiting, claimed and queued ` +
-    `items, blocked first, then by rank. Optional project.`,
+    `items, blocked first, then by rank, each with its source (why the planner queued it: ` +
+    `p1, p1-tooling, tooling, milestone:<title>, backlog, backlog:p4-low, backlog:p5-someday ` +
+    `or unblock:<issue>). Optional project.`,
   needs_me: `What waits on the owner, oldest first: open asks, and blocked queue items no ` +
     `open ask of their run covers, without the ones answered on Now. Optional project.`,
   spend:

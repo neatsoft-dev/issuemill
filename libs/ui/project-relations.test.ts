@@ -16,6 +16,7 @@ const item = (
   issue: `spy4x/seed#${n}`,
   title: `Item ${n}`,
   status,
+  source: `backlog`,
   reason: null,
   attempts: 0,
   prs: [],

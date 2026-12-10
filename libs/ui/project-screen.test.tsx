@@ -76,6 +76,7 @@ const item = (over: Partial<EngineQueueItem> = {}): EngineQueueItem => ({
   issue: `acme/shop#110`,
   title: `Budgets per category`,
   status: `queued`,
+  source: ``,
   reason: null,
   attempts: 0,
   prs: [],
@@ -816,6 +817,50 @@ describe(`A project's sections`, () => {
     ])
     expect(rows[0]).toContain(`CI failed twice`)
     expect(text(`project-queue-waits`)).toBe(`Waits on #99`)
+  })
+
+  it(`says why each queued or claimed item is queued, from its source`, async () => {
+    const cases: [string, string, string][] = [
+      [`queued`, `p1`, `Labelled critical, so it goes first.`],
+      [`queued`, `p1-tooling`, `An obstacle in the agents' tools, so it goes early.`],
+      [`queued`, `tooling`, `A high-priority fix to the agents' tools.`],
+      [`queued`, `milestone:Beta 2`, `Part of the milestone ${isolate(`Beta 2`)}.`],
+      [`queued`, `backlog`, `From the backlog.`],
+      [`queued`, `backlog:p4-low`, `From the backlog, low priority.`],
+      [`queued`, `backlog:p5-someday`, `From the backlog, someday.`],
+      [`queued`, `unblock:acme/shop#99`, `Goes first: ${isolate(`acme/shop#99`)} waits on it.`],
+      [`claimed`, `p1`, `Labelled critical, so it goes first.`],
+    ]
+    for (const [status, source, line] of cases) {
+      await mount({
+        overview: overview({ queue: { counts: {}, open: [item({ status, source })] } }),
+      })
+      const shown = all(`project-queue-source`)
+      expect({ source, status, lines: shown.map((s) => s.textContent) })
+        .toEqual({ source, status, lines: [line] })
+      expect(shown[0].getAttribute(`dir`)).toBe(`auto`)
+      expect(shown[0].className.split(` `)).toEqual(
+        expect.arrayContaining([`text-sm`, `text-muted`, `wrap-anywhere`]),
+      )
+    }
+  })
+
+  it(`says nothing of an empty, unknown or half-written source, nor on a blocked or waiting row`, async () => {
+    const cases: [string, string][] = [
+      [`queued`, ``],
+      [`queued`, `github`],
+      [`queued`, `milestone:`],
+      [`blocked`, `p1`],
+      [`waiting`, `p1`],
+    ]
+    for (const [status, source] of cases) {
+      await mount({
+        overview: overview({ queue: { counts: {}, open: [item({ status, source })] } }),
+      })
+      expect({ source, status, lines: all(`project-queue-source`).length })
+        .toEqual({ source, status, lines: 0 })
+      expect(all(`project-queue-row`).length).toBe(1)
+    }
   })
 
   it(`makes a whole queue row its issue's link, and what it waits on a finger-sized link`, async () => {

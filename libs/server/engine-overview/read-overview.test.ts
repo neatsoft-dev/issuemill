@@ -67,6 +67,7 @@ const queueItem = (project: string): EngineQueueItem => ({
   issue: `acme/${project}#3`,
   title: `Queued in ${project}`,
   status: `queued`,
+  source: `backlog`,
   reason: null,
   attempts: 0,
   prs: [],

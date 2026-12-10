@@ -33,7 +33,9 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
 - **Running now** and **Needs you**: Now's rows for this project, hidden when empty. A "Needs you"
   row opens its run or its GitHub item; answering stays on [Now](engine-overview.md#now).
 - **Queue · N**: the open items, blocked first, each with what its status means; a waiting item
-  says what it waits on. The whole row opens its issue on GitHub; the issues it waits on are links
+  says what it waits on, and a queued or claimed one why the planner queued it, from its source
+  ("Part of the milestone Beta 2.", "From the backlog, low priority."; an unknown or empty source
+  adds no line). The whole row opens its issue on GitHub; the issues it waits on are links
   of their own. Empty, it says "The queue is empty. Open issues join it at the lead's
   next check."
 - **Relations**: which open issues block which queue items, hidden while no listed item has an

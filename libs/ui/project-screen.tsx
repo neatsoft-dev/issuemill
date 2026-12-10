@@ -45,6 +45,7 @@ import {
   duration,
   issueNumber,
   modeName,
+  queueSource,
   queueStatus,
   runStatus,
 } from "./engine-overview-text.ts"
@@ -902,6 +903,9 @@ function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps
   const t = useAppText()
   const label = queueStatus(item.status, item.reason, t)
   const reason = item.status === `blocked` && item.reason ? item.reason : null
+  const why = item.status === `queued` || item.status === `claimed`
+    ? queueSource(item.source, t)
+    : null
   return (
     <CursorRowBox cursor={cursor} e2e="project-queue-row">
       <div class={`${ROW} relative sm:py-2`}>
@@ -917,6 +921,17 @@ function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps
           </span>
         </span>
         <span class="text-sm text-muted" data-e2e="project-queue-meaning">{label.title}</span>
+        {why
+          ? (
+            <span
+              class="text-sm text-muted wrap-anywhere"
+              dir="auto"
+              data-e2e="project-queue-source"
+            >
+              {why}
+            </span>
+          )
+          : null}
         {item.status === `waiting` && item.waitsOn.length > 0
           ? (
             <span class="text-sm text-muted" data-e2e="project-queue-waits">

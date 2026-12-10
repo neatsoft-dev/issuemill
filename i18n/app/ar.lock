@@ -1657,6 +1657,14 @@ QueueCount.dropped	327735a9552059d4
 QueueCount.other	de7c83e4a1f7666d
 QueueCount.queued	9d1dd26fead34b1a
 QueueCount.waiting	7f950c1526601f8d
+QueueSource.backlog	90a551ebfcf05c5c
+QueueSource.backlogLow	f83f2382e7f7d7be
+QueueSource.backlogSomeday	f5ad6f76458e7bb9
+QueueSource.milestone	4152ba204eda1bb1
+QueueSource.p1	f1f7c3b4f0467c54
+QueueSource.p1Tooling	440e3be9889f61de
+QueueSource.tooling	8da378c29d2caefc
+QueueSource.unblock	cad7ed6584940e26
 QueueStatus.blocked	18f2a0947f9d6523
 QueueStatus.blockedLine	dff4684f007a2177
 QueueStatus.claimed	ddcd2779294a61f0

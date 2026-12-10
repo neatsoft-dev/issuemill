@@ -9,6 +9,7 @@ const item = (issue: string, status: string): EngineQueueItem => ({
   issue,
   title: issue,
   status,
+  source: `backlog`,
   reason: null,
   attempts: 0,
   prs: [],

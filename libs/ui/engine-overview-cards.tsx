@@ -20,6 +20,7 @@ import {
 import {
   duration,
   issueNumber,
+  queueSource,
   queueStatus,
   runName,
   runStatus,
@@ -184,7 +185,19 @@ function RunCell(
   )
 }
 
-/** The open queue items: the issue, why it stopped, its PRs and what it waits on, and its status. */
+/** Why a queued or claimed item is queued, in one line; nothing for any other item. */
+function QueueSourceLine({ item }: { item: EngineQueueItem }): JSX.Element | null {
+  const t = useAppText()
+  const why = item.status === `queued` || item.status === `claimed`
+    ? queueSource(item.source, t)
+    : null
+  return why ? <span class="text-xs text-muted wrap-anywhere" dir="auto">{why}</span> : null
+}
+
+/**
+ * The open queue items: the issue, why it is queued or stopped, its PRs and what it waits on, and
+ * its status.
+ */
 export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] }): JSX.Element {
   const t = useAppText()
   return (
@@ -207,6 +220,7 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
               <span class="line-clamp-2 wrap-anywhere">
                 <IssueLink issue={item.issue} /> {item.title}
               </span>
+              <QueueSourceLine item={item} />
               {item.reason || item.attempts
                 ? (
                   <span class="line-clamp-3 text-xs text-muted wrap-anywhere">

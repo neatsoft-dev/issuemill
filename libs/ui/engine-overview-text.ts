@@ -1,7 +1,8 @@
 /**
  * The dashboard's number formats, kept as the old engine's dashboard wrote them, so the two read
  * the same during the handover, and the labels it builds from the `i18n/app` catalog: a run's and
- * a queue item's status (`RunStatus.*`, `QueueStatus.*`), the queue's counts (`QueueCount.*`), the
+ * a queue item's status (`RunStatus.*`, `QueueStatus.*`) and why it is queued (`QueueSource.*`),
+ * the queue's counts (`QueueCount.*`), the
  * kinds of session (`SessionKind.*`) and the run names (`RunName.*`). The screens read the
  * dashboard's own words from the catalog too (`EngineOverview.*`). Money is in `en-US` unless the
  * caller passes the person's region format, as Spend does; counts and percents stay in `en-US`;
@@ -11,6 +12,7 @@
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
+import { isolate } from "@spy4x/preact-ui/bdi"
 import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
 import {
   FAILED_STATUSES,
@@ -209,6 +211,29 @@ export function queueStatus(
   if (!Object.hasOwn(QUEUE_STATUS, status)) return { text: status, status: `queued` }
   const known = QUEUE_STATUS[status]
   return { text: t.t(known.text), status: known.status, title: t.t(known.title) }
+}
+
+/** The `i18n/app` key of each source the planner writes without a value (`plan.ts`). */
+const QUEUE_SOURCES: Record<string, string> = {
+  p1: `QueueSource.p1`,
+  "p1-tooling": `QueueSource.p1Tooling`,
+  tooling: `QueueSource.tooling`,
+  backlog: `QueueSource.backlog`,
+  "backlog:p4-low": `QueueSource.backlogLow`,
+  "backlog:p5-someday": `QueueSource.backlogSomeday`,
+}
+
+/**
+ * Why a queue item sits where it does, in one line, from its `source`: a fixed source, a milestone
+ * (`milestone:<title>`) or the issue an unblock item frees (`unblock:<issue>`). An empty, unknown
+ * or half-written source has no line, so the row shows none.
+ */
+export function queueSource(source: string, t: Translator<string>): string | null {
+  if (Object.hasOwn(QUEUE_SOURCES, source)) return t.t(QUEUE_SOURCES[source])
+  const [, kind, value] = source.match(/^(milestone|unblock):(.*\S.*)$/s) ?? []
+  if (kind === `milestone`) return t.t(`QueueSource.milestone`, { milestone: isolate(value) })
+  if (kind === `unblock`) return t.t(`QueueSource.unblock`, { issue: isolate(value) })
+  return null
 }
 
 /** Each known kind's badge, with the `i18n/app` key of its word. */

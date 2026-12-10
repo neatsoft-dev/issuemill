@@ -614,6 +614,11 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
       "acme/shop#1",
       "acme/shop#3",
     ])
+    expect(queue.open.map((item: { source: string }) => item.source)).toEqual([
+      "plan",
+      "plan",
+      "plan",
+    ])
     expect(queue.open[0].waitsOn).toEqual(["spy4x/seed#1"])
     expect(queue.open[0].blockers).toEqual([{ issue: "spy4x/seed#1", title: "Login" }])
     expect(queue.open[1].blockers).toEqual([])

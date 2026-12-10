@@ -19,7 +19,8 @@ import {
   perHundred,
 } from "./engine-overview-screen.tsx"
 import { spendTone } from "./engine-parts.tsx"
-import { duration, queueCounts, queueStatus, usd } from "./engine-overview-text.ts"
+import { isolate } from "@spy4x/preact-ui/bdi"
+import { duration, queueCounts, queueSource, queueStatus, usd } from "./engine-overview-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -103,6 +104,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
         issue: `spy4x/seed#40`,
         title: `Add export`,
         status: `waiting`,
+        source: `p1`,
         reason: null,
         attempts: 1,
         prs: [`https://github.com/spy4x/seed/pull/41`, `javascript:alert(1)`],
@@ -316,6 +318,31 @@ describe(`EngineOverviewScreen`, () => {
     expect(text(markup)).toContain(`Waits on #39`)
   })
 
+  it(`says under a queued or claimed item's title why it is queued, never on a waiting one`, () => {
+    const base = overview().queue
+    const item = (issue: string, status: string, source: string) => ({
+      ...base.open[0],
+      issue,
+      status,
+      source,
+      prs: [],
+      waitsOn: [],
+    })
+    const markup = text(html(overview({
+      queue: {
+        ...base,
+        open: [
+          item(`spy4x/seed#50`, `queued`, `milestone:Beta 2`),
+          item(`spy4x/seed#51`, `claimed`, `backlog`),
+          item(`spy4x/seed#52`, `waiting`, `p1`),
+        ],
+      },
+    })))
+    expect(markup).toContain(`Part of the milestone ${isolate(`Beta 2`)}.`)
+    expect(markup).toContain(`From the backlog.`)
+    expect(markup).not.toContain(`Labelled critical`)
+  })
+
   it(`says nothing waits when GitHub was checked and the list is empty`, () => {
     expect(text(html(overview()))).toContain(`Nothing needs you.`)
   })
@@ -456,6 +483,32 @@ describe(`queueStatus`, () => {
 
   it(`shows an unknown status as its own word`, () => {
     expect(queueStatus(`odd`, null, PSEUDO)).toEqual({ text: `odd`, status: `queued` })
+  })
+})
+
+describe(`queueSource`, () => {
+  it(`gives each source the planner writes its own line`, () => {
+    const cases: [string, string, Record<string, string>?][] = [
+      [`p1`, `QueueSource.p1`],
+      [`p1-tooling`, `QueueSource.p1Tooling`],
+      [`tooling`, `QueueSource.tooling`],
+      [`milestone:Beta 2`, `QueueSource.milestone`, { milestone: isolate(`Beta 2`) }],
+      [`backlog`, `QueueSource.backlog`],
+      [`backlog:p4-low`, `QueueSource.backlogLow`],
+      [`backlog:p5-someday`, `QueueSource.backlogSomeday`],
+      [`unblock:acme/shop#99`, `QueueSource.unblock`, { issue: isolate(`acme/shop#99`) }],
+    ]
+    for (const [source, key, params] of cases) {
+      expect(queueSource(source, PSEUDO)).toBe(PSEUDO.t(key, params))
+    }
+  })
+
+  it(`gives no line for an empty, unknown or half-written source`, () => {
+    for (
+      const source of [``, `github`, `backlog:p3-medium`, `milestone:`, `milestone: `, `unblock:`]
+    ) {
+      expect(queueSource(source, PSEUDO)).toBeNull()
+    }
   })
 })
 

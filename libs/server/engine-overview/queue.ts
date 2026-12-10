@@ -32,13 +32,14 @@ export async function readQueue(
       issue: string
       title: string
       status: string
+      source: string
       reason: string | null
       attempts: number
       waitsOn: unknown
       prs: unknown
     }[]
   >`
-    SELECT q.issue, q.title, q.status, q.reason, q.attempts, q.waits_on AS "waitsOn",
+    SELECT q.issue, q.title, q.status, q.source, q.reason, q.attempts, q.waits_on AS "waitsOn",
       r.result -> 'prs' AS prs
     FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
     WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
@@ -53,6 +54,7 @@ export async function readQueue(
       issue: row.issue,
       title: row.title,
       status: row.status,
+      source: row.source,
       reason: row.reason,
       attempts: row.attempts,
       prs: stringList(row.prs),

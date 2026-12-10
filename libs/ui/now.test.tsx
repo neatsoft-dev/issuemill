@@ -366,6 +366,7 @@ describe(`Now's alarms`, () => {
       issue: `acme/ringmaster#95`,
       title: `Export`,
       status: `blocked`,
+      source: `backlog`,
       reason: null,
       attempts: 2,
       prs: [],
