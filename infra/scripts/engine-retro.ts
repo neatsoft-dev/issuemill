@@ -18,6 +18,7 @@ import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, runsDir } from "./engine-run.ts"
+import { updatePaths } from "./engine-update.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
 /** The `engine:retro` task's permissions; `tests` in this folder hold the task to them. */
@@ -65,6 +66,7 @@ export async function main(args: string[]): Promise<number> {
       start: (input) => start(engine, input),
       now,
       state: runsDir(processEnv),
+      updateState: updatePaths(processEnv).state,
       cwd: INSTALL_DIR,
     })
     console.log(outcome.text)

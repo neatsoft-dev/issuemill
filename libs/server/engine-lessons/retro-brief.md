@@ -18,10 +18,8 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `journalctl --user -u issuemill-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
 limiting the output with `-n` and `--since`.
 
-The start folder is the live engine's checkout. Read the commit it runs with
-`git log -1 --format='%H %cI %s'`, its branch with `git branch --show-current` and any local
-change with `git status --short`, in the start folder, as written
-here: `git -C` and any git write are refused.
+{{deployed}} The start folder is a deployed copy with no git history, so `git` cannot read it
+and is refused: judge whether a merged fix is live by that commit.
 
 Every command you run is a single command, started from `{{install}}`: a command
 this brief names, a `gh issue` or `gh pr` read, `gh search`, or one under "Commands" below. No
@@ -52,25 +50,25 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    password in it with `<REDACTED:KIND>`. Then rank the remaining waste by measured minutes and
    tokens, never by impression.
 3. Check each flow fix merged in the last 7 days in both repositories, the new engine's
-   {{owner}}/ringmaster and the old engine's {{owner}}/ringmaster-prototype (PRs that close a retro issue:
-   `gh pr list -R {{owner}}/ringmaster --state merged --search "retro"` and
+   {{owner}}/issuemill and the old engine's {{owner}}/ringmaster-prototype (PRs that close a retro issue:
+   `gh pr list -R {{owner}}/issuemill --state merged --search "retro"` and
    `gh pr list -R {{owner}}/ringmaster-prototype --state merged --search "retro"`), and the open
-   measurement issues in both (`gh issue list -R {{owner}}/ringmaster --state open --search "retro"`
+   measurement issues in both (`gh issue list -R {{owner}}/issuemill --state open --search "retro"`
    and the same with `-R {{owner}}/ringmaster-prototype`), against the numbers before and after it:
    merged issues per $100 spent, reverts, red `main` periods, reviewer rounds per PR. The old
    repository is archived, so it is read only: an issue there whose target was met, or that still
-   matters, gets a comment on a matching issue in {{owner}}/ringmaster, or a new one there. A fix that
-   hurts quality is reverted even when it is cheaper: file a `p2-high` issue in {{owner}}/ringmaster to
+   matters, gets a comment on a matching issue in {{owner}}/issuemill, or a new one there. A fix that
+   hurts quality is reverted even when it is cheaper: file a `p2-high` issue in {{owner}}/issuemill to
    revert it. Splitting an issue into steps raises merged issues without more work done, so judge each
    fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`
    of `v_goal`), and say so in the decision when they disagree with merged issues per $100. Close a
    measurement issue whose target was met, with a one-line comment:
-   `gh issue close <n> -R {{owner}}/ringmaster --comment '<!-- agent --> <one line naming the evidence>'`. A lead
+   `gh issue close <n> -R {{owner}}/issuemill --comment '<!-- agent --> <one line naming the evidence>'`. A lead
    run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
    that is a finish, not a stop; judge parking by runs parked with work left only.
 4. Besides the blind spots, file every lesson kind whose lessons cost at least 30 minutes in the
    last 7 days, summed over that kind's `minutes` in `lessons`, whatever the count. Each goes to
-   {{owner}}/ringmaster at `p1-tooling` (a flow fix removes an obstacle: the global rule
+   {{owner}}/issuemill at `p1-tooling` (a flow fix removes an obstacle: the global rule
    "Self-improving tools") plus a type label, one issue per kind, in the "Issues and reports"
    shape, first line `<!-- agent -->`, with the measured cost in its evidence. Waste below that
    bar is not filed: name it in `summary`, so the digest shows it.
@@ -79,8 +77,8 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    `gitleaks stdin --redact <<'EOF'`, then the body, then `EOF`: the run refuses `gitleaks` with
    any other flag. When gitleaks finds something, redact it and scan again. Post only when it
    finds nothing, the same way:
-   `deno task engine:issue create -R {{owner}}/ringmaster --title "<t>" --label <l> <<'EOF'` (one
-   `--label <l>` per label) or `deno task engine:issue comment <n> -R {{owner}}/ringmaster <<'EOF'`,
+   `deno task engine:issue create -R {{owner}}/issuemill --title "<t>" --label <l> <<'EOF'` (one
+   `--label <l>` per label) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
    then the body, its first line `<!-- agent -->`, then `EOF` on its own line. The task scans the
    body again and posts nothing when gitleaks finds a secret. Post no other way: `gh issue create`
    and `gh issue comment` are refused. The run also refuses any command, body included, that

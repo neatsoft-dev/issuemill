@@ -404,6 +404,7 @@ function retro(sql: postgres.Sql, now = T0) {
         start: (input) => start(deps, input),
         now: () => now,
         state: RUNS_DIR,
+        updateState: `/home/owner/.local/state/issuemill/engine-update.json`,
         cwd: `/home/owner/apps/issuemill`,
       }),
   }

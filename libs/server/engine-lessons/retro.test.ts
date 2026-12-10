@@ -7,6 +7,7 @@ import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 import {
   briefsDir,
+  DEPLOYED_PLACE,
   main,
   RETRO_ALLOW,
   RETRO_COMMANDS,
@@ -22,6 +23,11 @@ const CWD = `/home/owner/apps/issuemill`
 const NOW = new Date(`2026-11-20T17:05:00.000Z`)
 const HOUR = 3_600_000
 const TEMPLATE_FILE: Record<string, string> = { [`/old/src/${RETRO_TEMPLATE}`]: TEMPLATE }
+const UPDATE_STATE = `/home/owner/.local/state/issuemill/engine-update.json`
+const SHA = `0123456789abcdef0123456789abcdef01234567`
+/** The engine update's state file, as it writes it, with `deployed`. */
+const stateFile = (deployed: string | null) =>
+  JSON.stringify({ deployed, tried: null, failures: 0, held: null })
 const STARTED: Outcome = { code: 0, body: { success: true, output: { id: `r1`, unit: `u1` } } }
 
 /** What a test sets; every other read answers a day that lets the retro start. */
@@ -76,6 +82,7 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
       },
       now: () => NOW,
       state: STATE,
+      updateState: UPDATE_STATE,
       cwd: CWD,
     },
   }
@@ -146,24 +153,66 @@ Deno.test(`the retro run may close an issue whose target was met`, () => {
   expect(RETRO_ALLOW).toContain(`Bash(gh issue close:*)`)
 })
 
-const GIT_READS = [
-  `git log -1 --format='%H %cI %s'`,
-  `git status --short`,
-  `git branch --show-current`,
-]
+Deno.test(`the retro run may run no git command, since its start folder has no git history`, () => {
+  expect(RETRO_ALLOW.filter((tool) => tool.startsWith(`Bash(git `))).toEqual([])
+})
 
-Deno.test(`the retro run may read the live checkout's commit, status and branch, exactly`, () => {
-  // A `:*` wildcard would let `git log --output=<file>` write any file.
-  expect(RETRO_ALLOW.filter((tool) => tool.startsWith(`Bash(git `))).toEqual(
-    GIT_READS.map((command) => `Bash(${command})`),
+Deno.test(`the shipped retro brief names the live commit, asks for no git read and forbids loops`, async () => {
+  const shipped = await Deno.readTextFile(new URL(`./${RETRO_TEMPLATE}`, import.meta.url))
+  const { brief } = await starts({
+    files: { [`/old/src/${RETRO_TEMPLATE}`]: shipped, [UPDATE_STATE]: stateFile(SHA) },
+  })
+  expect(brief).toContain(`The live engine runs commit ${SHA}`)
+  expect(brief).not.toContain(DEPLOYED_PLACE)
+  expect(brief).not.toMatch(/`git (log|status|branch)/)
+  expect(brief).toContain(`no \`for\` or \`while\` loop`)
+})
+
+/** The brief of a retro whose template is only the live commit's place, on `state`. */
+async function liveLine(state: string | null | Error): Promise<string> {
+  const files: Record<string, string> = { [`/old/src/${RETRO_TEMPLATE}`]: DEPLOYED_PLACE }
+  if (typeof state === `string`) files[UPDATE_STATE] = state
+  const { deps: d, calls } = deps({ files })
+  const read = d.readText
+  if (state instanceof Error) {
+    d.readText = (path) => path === UPDATE_STATE ? Promise.reject(state) : read(path)
+  }
+  expect((await main([], d)).code).toBe(0)
+  expect(calls.starts.length).toBe(1)
+  return calls.starts[0].brief.split(`\n\n`)[0]
+}
+
+const UNKNOWN = `The live engine's commit is unknown: the engine update's state file ` +
+  `\`${UPDATE_STATE}\``
+
+Deno.test(`a missing state file leaves the live commit unknown and still starts the retro`, async () => {
+  expect(await liveLine(null)).toBe(`${UNKNOWN} is missing.`)
+})
+
+Deno.test(`an unreadable state file leaves the live commit unknown and still starts the retro`, async () => {
+  expect(await liveLine(new Error(`permission denied`))).toBe(
+    `${UNKNOWN} could not be read: permission denied.`,
   )
 })
 
-Deno.test(`the shipped retro brief names each git read and forbids loops`, async () => {
-  const shipped = await Deno.readTextFile(new URL(`./${RETRO_TEMPLATE}`, import.meta.url))
-  const { brief } = await starts({ files: { [`/old/src/${RETRO_TEMPLATE}`]: shipped } })
-  for (const command of GIT_READS) expect(brief).toContain(command)
-  expect(brief).toContain(`no \`for\` or \`while\` loop`)
+Deno.test(`a state file that is not JSON leaves the live commit unknown`, async () => {
+  expect(await liveLine(`{"deployed":`)).toBe(`${UNKNOWN} is not JSON.`)
+})
+
+Deno.test(`a state file with nothing deployed yet leaves the live commit unknown`, async () => {
+  expect(await liveLine(stateFile(null))).toBe(`${UNKNOWN} records no deploy yet.`)
+})
+
+Deno.test(`a state file whose deployed value is no full commit sha leaves the live commit unknown`, async () => {
+  expect(await liveLine(stateFile(`main; rm -rf /`))).toBe(`${UNKNOWN} records no commit sha.`)
+  expect(await liveLine(stateFile(SHA.slice(0, 7)))).toBe(`${UNKNOWN} records no commit sha.`)
+})
+
+Deno.test(`a state file with a deployed sha names that commit as the live one`, async () => {
+  expect(await liveLine(stateFile(SHA))).toBe(
+    `The live engine runs commit ${SHA}, the one the engine update last deployed ` +
+      `(its state file \`${UPDATE_STATE}\`).`,
+  )
 })
 
 Deno.test(`the old engine's unit, active or unreadable, stops the retro`, async () => {

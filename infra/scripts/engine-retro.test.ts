@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-retro.ts"
 import {
+  DEPLOYED_PLACE,
   RETRO_ALLOW,
   RETRO_COMMANDS,
   RETRO_DATABASE,
@@ -57,7 +58,7 @@ Deno.test(`the retro unit reads this repository's brief, which names only tasks 
 Deno.test(`the retro's brief names the new engine's tables as today's source, every lesson kind and both repositories`, async () => {
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(
-    fillInstall(template, `/opt/ringmaster`),
+    fillInstall(template, `/opt/ringmaster`).replaceAll(DEPLOYED_PLACE, `The live commit.`),
     { database: RETRO_DATABASE, state: `/state/runs`, commands: RETRO_COMMANDS },
     KINDS,
   )
@@ -80,20 +81,22 @@ Deno.test(`the retro's brief names the new engine's tables as today's source, ev
   for (const [kind, meaning] of Object.entries(LESSON_KINDS)) {
     expect(brief).toContain(`- \`${kind}\`: ${meaning}`)
   }
-  for (const repo of [`acme/ringmaster`, `acme/ringmaster-prototype`]) {
+  for (const repo of [`acme/issuemill`, `acme/ringmaster-prototype`]) {
     expect(brief).toContain(`gh pr list -R ${repo} --state merged`)
   }
-  expect(brief).toContain(`gh issue list -R acme/ringmaster --state open`)
+  expect(brief).toContain(`gh issue list -R acme/issuemill --state open`)
   expect(brief).toContain(`\`-R acme/ringmaster-prototype\``)
-  expect(brief).toContain(`acme/ringmaster at \`p1-tooling\``)
-  expect(brief).toContain(`gh issue close <n> -R acme/ringmaster --comment`)
+  expect(brief).toContain(`acme/issuemill at \`p1-tooling\``)
+  expect(brief).toContain(`gh issue close <n> -R acme/issuemill --comment`)
   expect(brief).not.toMatch(/shadow/i)
 })
 
 Deno.test(`the retro's brief names the repositories by their names after the rename`, async () => {
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
-  // ringmaster-next is now ringmaster; the old engine's repository is the prototype.
-  expect(template.includes(`{{owner}}/ringmaster-next`)).toBe(false)
+  // ringmaster-next became ringmaster, now issuemill, whose old name GitHub's search does not
+  // follow; the old engine's repository is the prototype.
+  expect(template.match(/\{\{owner\}\}\/ringmaster(?!-prototype\b)\S*/g)).toBeNull()
+  expect(template.includes(`{{owner}}/issuemill`)).toBe(true)
   expect(template.includes(`archived, so it is read only`)).toBe(true)
 })
 
@@ -102,9 +105,9 @@ Deno.test(`the retro's brief posts every issue body on standard input, never inl
   // Booleans, so a failure does not print the whole brief.
   const has = (text: string) => template.includes(text)
   expect(
-    has(`deno task engine:issue create -R {{owner}}/ringmaster --title "<t>" --label <l> <<'EOF'`),
+    has(`deno task engine:issue create -R {{owner}}/issuemill --title "<t>" --label <l> <<'EOF'`),
   ).toBe(true)
-  expect(has(`deno task engine:issue comment <n> -R {{owner}}/ringmaster <<'EOF'`)).toBe(true)
+  expect(has(`deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`)).toBe(true)
   expect(has(`--body-file -`)).toBe(false)
   expect(has(`inline in single quotes`)).toBe(false)
   expect(has(`--body '`)).toBe(false)

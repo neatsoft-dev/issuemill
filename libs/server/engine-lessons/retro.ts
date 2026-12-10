@@ -7,6 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { type } from "arktype"
 import { RunMode } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
@@ -60,10 +61,6 @@ export const RETRO_ALLOW = [
   `Bash(systemctl --user list-timers:*)`,
   `Bash(systemctl --user status:*)`,
   `Bash(journalctl --user:*)`,
-  // Exact commands, no `:*`: `git log --output=<file>` writes any file.
-  `Bash(git log -1 --format='%H %cI %s')`,
-  `Bash(git status --short)`,
-  `Bash(git branch --show-current)`,
   `Bash(gh issue list:*)`,
   `Bash(gh issue view:*)`,
   `Bash(gh issue close:*)`,
@@ -76,6 +73,36 @@ export const RETRO_ALLOW = [
   `Bash(deno task engine:experiment:*)`,
   `Bash(deno task engine:issue:*)`,
 ]
+
+/** The brief's place for {@link deployedLine}. */
+export const DEPLOYED_PLACE = `{{deployed}}`
+
+/** The part of the engine update's state file the retro reads: a full commit sha or null. */
+const Deployed = type({ deployed: type(/^[0-9a-f]{40}$/).or(`null`) })
+
+/**
+ * The brief's sentence on the live engine's commit, from the engine update's state file at `path`:
+ * `text` is its content, null when it is missing, or the error its read threw. The start folder is
+ * a deployed copy with no git history, so this file is the only record. A file that names no
+ * commit makes the commit unknown, with the reason; it never stops the retro.
+ */
+export function deployedLine(path: string, text: string | null | Error): string {
+  const unknown = (why: string) =>
+    `The live engine's commit is unknown: the engine update's state file \`${path}\` ${why}.`
+  if (text === null) return unknown(`is missing`)
+  if (text instanceof Error) return unknown(`could not be read: ${text.message}`)
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    return unknown(`is not JSON`)
+  }
+  const state = Deployed(json)
+  if (state instanceof type.errors) return unknown(`records no commit sha`)
+  if (state.deployed === null) return unknown(`records no deploy yet`)
+  return `The live engine runs commit ${state.deployed}, the one the engine update last deployed ` +
+    `(its state file \`${path}\`).`
+}
 
 /** What the command needs from the machine. */
 export interface RetroDeps {
@@ -107,6 +134,8 @@ export interface RetroDeps {
   now(): Date
   /** The engine's state folder, which `{{state}}` names. */
   state: string
+  /** The engine update's state file, whose `deployed` commit `{{deployed}}` names. */
+  updateState: string
   /**
    * The deployed checkout the run starts in, where the brief's `deno task`s are defined; the
    * brief's `{{install}}` names it.
@@ -205,7 +234,10 @@ export async function main(args: readonly string[], deps: RetroDeps): Promise<Re
     if (stop) return { code: 0, text: `${expired}\nretro: ${stop}` }
     const template = await deps.readText(path)
     if (template === null) throw new Error(`no retro template at ${path}`)
-    const brief = retroBrief(fillInstall(template, deps.cwd), {
+    const update = await deps.readText(deps.updateState).catch((error: Error) => error)
+    const filled = fillInstall(template, deps.cwd)
+      .replaceAll(DEPLOYED_PLACE, deployedLine(deps.updateState, update))
+    const brief = retroBrief(filled, {
       database: RETRO_DATABASE,
       state: deps.state,
       commands: RETRO_COMMANDS,

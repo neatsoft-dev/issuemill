@@ -120,15 +120,19 @@ The daily retro, in this order:
    which makes a plain query read only: it stops an accidental write, not a deliberate one such as
    `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's
    runs folder (`ENGINE_RUNS_DIR`; the shipped brief no longer names it, since the retro run may
-   not read run folders) and
+   not read run folders), `{{deployed}}` a sentence naming the live engine's commit, the
+   `deployed` sha in the engine update's state file (`~/.local/state/issuemill/engine-update.json`,
+   or `ENGINE_UPDATE_STATE`; the start folder is a copy with no git history), or saying it is
+   unknown and why when that file is missing, unreadable, not JSON, or holds no full sha, which
+   never stops the retro, and
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
    `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.
 4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/issuemill`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
-   the read-only query, `systemctl --user` and `journalctl --user` reads, the live checkout's
-   commit, branch and local changes (three exact `git` commands, no wildcard), `gh` issue and pull
+   the read-only query, `systemctl --user` and `journalctl --user` reads (no `git`: the start
+   folder has no history), `gh` issue and pull
    request reads, `gh issue close`, exactly `gitleaks stdin --redact`, and four engine tasks: the
    three above and `deno task engine:issue`. It cannot write a file, so the brief scans an issue
    body on standard input and posts it the same way, through [`engine:issue`](#engineissue). A
