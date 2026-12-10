@@ -75,9 +75,10 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    shape, first line `<!-- agent -->`, with the measured cost in its evidence. Waste below that
    bar is not filed: name it in `summary`, so the digest shows it.
    Search open issues first and comment on an existing one instead of filing a second. You cannot
-   write files, so every body goes on standard input. Scan it first,
-   `gitleaks stdin --no-banner <<'EOF'` with the body and then `EOF`; when gitleaks finds
-   something, redact it and scan again. Post only when it finds nothing, the same way:
+   write files, so every body goes on standard input. Scan it first with exactly
+   `gitleaks stdin --redact <<'EOF'`, then the body, then `EOF`: the run refuses `gitleaks` with
+   any other flag. When gitleaks finds something, redact it and scan again. Post only when it
+   finds nothing, the same way:
    `gh issue create -R {{owner}}/ringmaster --title "<t>" --body-file - <<'EOF'` (one
    `--label <l>` per label) or `gh issue comment <n> -R {{owner}}/ringmaster --body-file - <<'EOF'`,
    then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Never pass a body

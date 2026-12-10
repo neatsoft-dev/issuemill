@@ -132,6 +132,16 @@ Deno.test(`the retro run may run its brief's database query, but no bare docker 
   expect(RETRO_ALLOW.filter((tool) => tool.startsWith(`Bash(docker exec`)).length).toBe(1)
 })
 
+Deno.test(`the retro run may scan a body only with the exact gitleaks command`, async () => {
+  // A `:*` rule lets any flag through, and `--gitleaks-ignore-path <file>` prints a file's lines.
+  expect(RETRO_ALLOW.filter((tool) => tool.includes(`gitleaks`))).toEqual([
+    `Bash(gitleaks stdin --redact)`,
+  ])
+  const brief = await Deno.readTextFile(new URL(`./retro-brief.md`, import.meta.url))
+  expect(brief).toContain(`\`gitleaks stdin --redact <<'EOF'\``)
+  expect(brief.match(/gitleaks stdin[^`]*/g)).toEqual([`gitleaks stdin --redact <<'EOF'`])
+})
+
 Deno.test(`the retro run may close an issue whose target was met`, () => {
   expect(RETRO_ALLOW).toContain(`Bash(gh issue close:*)`)
 })

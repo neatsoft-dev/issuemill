@@ -72,7 +72,7 @@ export const RETRO_ALLOW = [
   `Bash(gh pr list:*)`,
   `Bash(gh pr view:*)`,
   `Bash(gh search:*)`,
-  `Bash(gitleaks stdin:*)`,
+  `Bash(gitleaks stdin --redact)`,
   `Bash(deno task engine:agent-run:*)`,
   `Bash(deno task engine:lesson:*)`,
   `Bash(deno task engine:experiment:*)`,
