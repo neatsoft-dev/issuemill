@@ -1,7 +1,8 @@
 import { siteEnglishText } from "@ui/site-text.ts"
 import { SITE_NAME } from "../brand.ts"
-import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO } from "../demo-video.ts"
+import { DEMO_VIDEO, HOW_IT_WORKS_VIDEO, SECURITY_VIDEO } from "../demo-video.ts"
 import { HOW_IT_WORKS_PATH, topicPath, TOPICS } from "../how-it-works-data.ts"
+import { SECURITY_PATH } from "./[[lang]]/security.tsx"
 import { define } from "../utils.ts"
 
 /** Escapes the five characters XML gives a meaning to. */
@@ -25,6 +26,12 @@ const VIDEOS = [
   ...TOPICS.flatMap(({ slug, video, h1, description }) =>
     video ? [{ path: topicPath(slug), video, title: h1, description }] : []
   ),
+  {
+    path: SECURITY_PATH,
+    video: SECURITY_VIDEO,
+    title: `Security.heading`,
+    description: `Security.description`,
+  },
 ]
 
 /**

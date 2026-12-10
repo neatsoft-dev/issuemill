@@ -142,6 +142,40 @@ export const NEEDS_YOU_VIDEO = {
 } as const
 
 /**
+ * The video of `/security`: a run stopped from its page, the engine paused until a set time, and
+ * a reviewer and checks before any merge (spy4x/ringmaster#662), in the shape of
+ * {@link HOW_IT_WORKS_VIDEO}. `deno task demo-video:security` (`media/security/recipe/`) records
+ * the files into `media/security/` and prints their length and sizes.
+ */
+export const SECURITY_VIDEO = {
+  webm: `/video/security-brakes.webm`,
+  mp4: `/video/security-brakes.mp4`,
+  /** The stopped run's page, without the pointer: the video's result. */
+  poster: `/video/security-brakes-poster.webp`,
+  /** The same poster 640 px wide, the `srcset`'s small file. */
+  posterSmall: `/video/security-brakes-poster-640.webp`,
+  width: 1280,
+  height: 800,
+  /** The length, rounded to whole seconds. */
+  seconds: 60,
+  /** The MP4's size. */
+  mp4Size: `1.5 MB`,
+  /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
+  uploadDate: `2026-12-10T07:37:00+07:00`,
+  /** What the clip shows, the player's name: a key. */
+  title: `Security.videoTitle`,
+  /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
+  transcript: [
+    `Security.video1`,
+    `Security.video2`,
+    `Security.video3`,
+    `Security.video4`,
+    `Security.video5`,
+    `Security.video6`,
+  ],
+} as const
+
+/**
  * The video of the topic page `/how-it-works/limits`, a group's daily limit, each account's weekly
  * pace and Spend (spy4x/issuemill#659), in the shape of {@link HOW_IT_WORKS_VIDEO}.
  * `deno task demo-video:limits` (`media/limits/recipe/`) records the files into `media/limits/`

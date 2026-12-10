@@ -489,6 +489,18 @@ export default {
     "Les failles de Claude Code, de GitHub ou de votre CI relèvent de leurs éditeurs. Signalez-les-leur.",
   "Security.readHow": "Comment fonctionne {site}, étape par étape",
   "Security.readDevelopers": "Les détails techniques pour votre développeur",
+  "Security.videoTitle":
+    "Une exécution arrêtée depuis sa page, le moteur en pause, et un merge retenu",
+  "Security.video1": "Un carton de titre : « {site}. Sécurité : chaque exécution a des freins. »",
+  "Security.video2":
+    "La page d’une exécution pendant qu’elle travaille. « Arrêter l’exécution » est dans son menu, et la boîte de dialogue demande : terminer puis s’arrêter, ou s’arrêter tout de suite ?",
+  "Security.video3":
+    "Terminer puis s’arrêter : la page dit quand on l’a demandé et quand elle s’arrête d’elle-même, et décompte le temps restant. « Arrêter maintenant » met fin à l’exécution sur-le-champ, et son statut indique qu’elle a été arrêtée à la main.",
+  "Security.video4":
+    "La page des limites met le moteur en pause pour deux heures, avec un motif. Aucune nouvelle exécution ne démarre pendant la pause.",
+  "Security.video5":
+    "Les notes d’une autre exécution : l’agent relecteur approuve le changement, puis une vérification automatique échoue, et le merge attend qu’elle soit corrigée.",
+  "Security.video6": "Un carton de fin : « antonshubin.com ».",
   "Dev.title": "Faire tourner Claude Code sans surveillance sur des issues GitHub : {site}",
   "Dev.description":
     "Une file choisie par du code, un git worktree par issue, des unités systemd avec délais et plafonds, un agent relecteur, un merge quand la CI est verte. AGPL-3.0.",

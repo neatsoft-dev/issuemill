@@ -4,6 +4,8 @@ import { useFormat } from "@spy4x/preact-ui/format"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { contactPath } from "../../contact-path.ts"
+import { SECURITY_VIDEO } from "../../demo-video.ts"
+import { innerVideo, videoGraph } from "../../page-video.ts"
 import { glossaryPath, type GlossaryTermId } from "../../glossary.ts"
 import { SITE_NAME, SiteFrame } from "../../site.tsx"
 import { useSite } from "../../use-site.tsx"
@@ -13,7 +15,7 @@ import { define } from "../../utils.ts"
 export const SECURITY_PATH = `/security`
 
 /** The day the page's content last changed. */
-export const SECURITY_UPDATED = `2026-12-02`
+export const SECURITY_UPDATED = `2026-12-10`
 
 /** The day Anthropic's terms below were read; the page shows it next to their links. */
 export const TERMS_READ_ON = `2026-12-02`
@@ -58,6 +60,7 @@ export default define.page(function Security({ state }) {
       updated: SECURITY_UPDATED,
       kind: `TechArticle`,
       trail: [{ name: t.t(`Security.crumb`) }],
+      video: videoGraph(SECURITY_VIDEO, t.t(`Security.heading`), t),
     }),
   }
   /** A link to a term's entry in the glossary, for the term's first use on the page. */
@@ -82,6 +85,7 @@ export default define.page(function Security({ state }) {
         lead={rich(`Security.lead`, { run: term(`run`), server: term(`server`) }, site)}
         updated={SECURITY_UPDATED}
         from="security"
+        video={innerVideo(SECURITY_VIDEO, t)}
         inShort={[
           t.t(`Security.short1`),
           t.t(`Security.short2`),

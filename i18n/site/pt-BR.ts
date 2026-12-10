@@ -480,6 +480,17 @@ export default {
     "Falhas no Claude Code, no GitHub ou na sua CI são responsabilidade de quem os faz. Relate a eles.",
   "Security.readHow": "Como o {site} funciona, passo a passo",
   "Security.readDevelopers": "Detalhes técnicos para o seu desenvolvedor",
+  "Security.videoTitle": "Uma execução parada pela sua página, o motor pausado e um merge retido",
+  "Security.video1": "Cartela de abertura: “{site}. Segurança: toda execução tem freios.”",
+  "Security.video2":
+    "A página de uma execução enquanto ela trabalha. “Parar execução” fica no menu dela, e o diálogo pergunta se ela deve concluir e parar ou parar agora.",
+  "Security.video3":
+    "Concluir e parar: a página diz quando isso foi pedido e quando ela para sozinha, e faz a contagem regressiva do tempo restante. “Parar agora” encerra a execução na hora, e o status dela diz que foi parada manualmente.",
+  "Security.video4":
+    "A página de limites pausa o motor por duas horas, com um motivo. Nenhuma execução nova começa enquanto ele está pausado.",
+  "Security.video5":
+    "As notas de outra execução: o agente revisor aprova a mudança, depois uma verificação automática falha, e o merge espera até ela ser corrigida.",
+  "Security.video6": "Um cartão final: “antonshubin.com”.",
   "Dev.title": "Rode o Claude Code sem supervisão em issues do GitHub: {site}",
   "Dev.description":
     "Uma fila escolhida por código, um git worktree por issue, unidades systemd com prazos e tetos, um agente revisor e merge com a CI verde. AGPL-3.0.",

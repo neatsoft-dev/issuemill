@@ -437,6 +437,16 @@ export default {
     "Claude Code、GitHub 或你的 CI 中的漏洞归各自的开发方处理。请向他们报告。",
   "Security.readHow": "一步步看 {site} 如何工作",
   "Security.readDevelopers": "给你的开发者看的技术细节",
+  "Security.videoTitle": "在页面上停止运行、暂停引擎，以及被拦下的合并",
+  "Security.video1": "标题卡：“{site}。安全：每次运行都有刹车。”",
+  "Security.video2":
+    "一次运行工作中的页面。“停止运行”在它的菜单里，对话框会问：先收尾再停止，还是立即停止？",
+  "Security.video3":
+    "收尾后停止：页面写明何时提出、何时会自行停止，并倒数剩余时间。“立即停止”会马上结束这次运行，它的状态会写明是被手动停止的。",
+  "Security.video4": "限额页面暂停引擎两小时，并写明原因。暂停期间不会开始新的运行。",
+  "Security.video5":
+    "另一次运行的记录：评审智能体批准了改动，接着一项自动检查失败，合并会一直等到它被修好。",
+  "Security.video6": "结束卡：“antonshubin.com”。",
   "Dev.title": "让 Claude Code 无人值守地处理 GitHub Issue：{site}",
   "Dev.description":
     "由代码挑选的队列、每个 Issue 一个 git worktree、带时限和上限的 systemd 单元、评审智能体，CI 全绿即合并。AGPL-3.0。",

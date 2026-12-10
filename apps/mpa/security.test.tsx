@@ -5,6 +5,8 @@ import { contactPath } from "./contact-path.ts"
 import { glossaryPath } from "./glossary.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { SITE_NAME } from "./brand.ts"
+import { SECURITY_VIDEO } from "./demo-video.ts"
+import { innerVideo } from "./page-video.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import { headingOne, hrefs, jsonLdGraph, main, pageApp, unescape } from "./page-test-kit.ts"
 
@@ -74,9 +76,44 @@ describe(`the security page`, () => {
     const graph = jsonLdGraph(html)
     const article = graph.find((node) => node[`@type`] === `TechArticle`)
     expect(article?.headline).toBe(siteTranslator(`en`).t(`Security.title`, { site: SITE_NAME }))
-    expect(article?.dateModified).toBe(`2026-12-02`)
+    expect(article?.dateModified).toBe(`2026-12-10`)
     expect(graph.some((node) => node[`@type`] === `BreadcrumbList`)).toBe(true)
     expect(graph.some((node) => node[`@type`] === `FAQPage`)).toBe(false)
+  })
+
+  it(`draws its video with the poster, both files and the transcript in ar`, async () => {
+    const t = siteTranslator(`ar`)
+    const body = main((await get(localePath(`ar`, SECURITY_PATH))).html)
+    expect(body).toContain(`data-e2e="inner-video"`)
+    const figure = body.slice(body.indexOf(`data-e2e="inner-video"`))
+    expect(figure).toContain(`src="${SECURITY_VIDEO.poster}`)
+    // Each file may carry the build's `?__v=` stamp.
+    const srcset = figure.match(/srcset="([^"]+)"/)?.[1].replace(/\?__v=[^ ]+/g, ``)
+    expect(srcset).toBe(`${SECURITY_VIDEO.posterSmall} 640w, ${SECURITY_VIDEO.poster} 1280w`)
+    // The server draws a link to the first file only; the player loads both once it plays.
+    expect(figure).toContain(`href="${SECURITY_VIDEO.webm}"`)
+    expect(innerVideo(SECURITY_VIDEO, t).sources.map(({ src }) => src)).toEqual([
+      SECURITY_VIDEO.webm,
+      SECURITY_VIDEO.mp4,
+    ])
+    for (const key of SECURITY_VIDEO.transcript) {
+      expect(unescape(figure)).toContain(t.t(key, { site: SITE_NAME }))
+    }
+  })
+
+  it(`describes its video as a VideoObject in the page's language`, async () => {
+    const t = siteTranslator(`ar`)
+    const graph = jsonLdGraph((await get(localePath(`ar`, SECURITY_PATH))).html)
+    const video = graph.find((node) => node[`@type`] === `VideoObject`)
+    expect(video).toMatchObject({
+      name: t.t(`Security.heading`),
+      inLanguage: `ar`,
+      thumbnailUrl: expect.stringMatching(new RegExp(`${SECURITY_VIDEO.poster}$`)),
+      contentUrl: expect.stringMatching(new RegExp(`${SECURITY_VIDEO.mp4}$`)),
+      uploadDate: SECURITY_VIDEO.uploadDate,
+      duration: `PT${SECURITY_VIDEO.seconds}S`,
+      transcript: SECURITY_VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME })).join(` `),
+    })
   })
 
   it(`is in the sitemap and llms.txt's page list`, () => {

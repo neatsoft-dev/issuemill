@@ -44,6 +44,11 @@ media/limits/limits-pace.webm
 media/limits/limits-pace.mp4
 media/limits/limits-pace-poster.webp
 media/limits/limits-pace-poster-640.webp
+media/security/
+media/security/security-brakes.webm
+media/security/security-brakes.mp4
+media/security/security-brakes-poster.webp
+media/security/security-brakes-poster-640.webp
 media/digest/
 media/digest/retro-digest.webm
 media/digest/retro-digest.mp4

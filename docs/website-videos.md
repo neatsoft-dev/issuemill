@@ -15,8 +15,9 @@ says how each is made, and when one is made again.
   `/how-it-works` in `media/how-it-works/` (`deno task demo-video:how-it-works`), the one on
   `/how-it-works/reviewer` in `media/reviewer/` (`deno task demo-video:reviewer`), the one on
   `/how-it-works/needs-you` in `media/needs-you/` (`deno task demo-video:needs-you`), the one
-  on `/how-it-works/limits` in `media/limits/` (`deno task demo-video:limits`), and the one on
-  `/how-it-works/digest` in `media/digest/` (`deno task demo-video:digest`). A recipe
+  on `/how-it-works/limits` in `media/limits/` (`deno task demo-video:limits`), the one on
+  `/how-it-works/digest` in `media/digest/` (`deno task demo-video:digest`), and the one on
+  `/security` in `media/security/` (`deno task demo-video:security`). A recipe
   holds only its story and shots; the stack, the take and the encode are shared in
   `media/demo/recipe/stage.ts`. A topic page of `/how-it-works` plays its video once its `Topic`
   in `apps/mpa/how-it-works-data.ts` names one, which also lists it in the video sitemap.
@@ -44,7 +45,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 | Daily limits and weekly pace | `/how-it-works/limits` | Screen demo | `media/limits/recipe/` (`deno task demo-video:limits`) | Limits: the group's daily limit and today's spend, the limit raised once, each account's weekly pace as one catches up; Spend: merged per $100 and each day's cost under the limit line | [#659](https://github.com/spy4x/ringmaster/issues/659) |
 | Answering a parked run | `/how-it-works/needs-you` | Screen demo | `media/needs-you/recipe/` (`deno task demo-video:needs-you`) | Now as a run asks under Needs you, Now's answer panel on a 390 px phone, the run's page with the answer | [#660](https://github.com/spy4x/ringmaster/issues/660) |
 | The nightly retro and the morning digest | `/how-it-works/digest` | Screen demo | `media/digest/recipe/` (`deno task demo-video:digest`) | Digests, a digest with its spend and "What the retro changed", the next run's page following the lesson | [#661](https://github.com/spy4x/ringmaster/issues/661) |
-| What a run can touch and how it stops | `/security` | Screen demo | its recipe, once made | A run, Stop, Pause, a reviewer verdict | [#662](https://github.com/spy4x/ringmaster/issues/662) |
+| What a run can touch and how it stops | `/security` | Screen demo | `media/security/recipe/` (`deno task demo-video:security`) | A run's page as it works, its Stop dialog, the wrap-up countdown, Stop now and the run's status once stopped; Limits paused until a set time; another run's notes with the reviewer's verdict and a failed check holding the merge | [#662](https://github.com/spy4x/ringmaster/issues/662) |
 | Developers' deep dive | `/developers` | Talking | the owner's recording | Priorities, a run, Limits, the MCP server | [#664](https://github.com/spy4x/ringmaster/issues/664) |
 | What is free and what you pay for | `/pricing` | Talking | the owner's recording | None | [#666](https://github.com/spy4x/ringmaster/issues/666) |
 | Setup on your servers, day by day | `/services/setup` | Talking | the owner's recording | Limits, Priorities | [#667](https://github.com/spy4x/ringmaster/issues/667) |

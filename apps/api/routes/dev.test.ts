@@ -486,6 +486,13 @@ Deno.test("the new engine's run end route ends only a running run, and answers 4
   expect(update.values).toEqual([2, id, 1])
 })
 
+Deno.test("the new engine's run end route ends a run as stopped by hand when asked, as the engine does after Stop", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  const { queries } = await postEngineRun({ id, stopped: true }, `/engine-new-run/end`)
+  // RunStatus.Stopped, for that run, only while RunStatus.Running.
+  expect(queries[0].values).toEqual([10, id, 1])
+})
+
 Deno.test("the chat answer route refuses outside development", async () => {
   const response = await devRoute(true, false).request("/engine-chat/answer", {
     method: "POST",

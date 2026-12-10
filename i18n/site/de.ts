@@ -488,6 +488,18 @@ export default {
     "Lücken in Claude Code, GitHub oder deiner CI sind Sache ihrer Hersteller. Melde sie dort.",
   "Security.readHow": "So funktioniert {site}, Schritt für Schritt",
   "Security.readDevelopers": "Technische Details für deinen Entwickler",
+  "Security.videoTitle":
+    "Ein Lauf, auf seiner Seite gestoppt, die Engine pausiert und ein Merge zurückgehalten",
+  "Security.video1": "Eine Titelkarte: „{site}. Sicherheit: Jeder Lauf hat Bremsen.“",
+  "Security.video2":
+    "Die Seite eines Laufs, während er arbeitet. „Lauf stoppen“ steht in seinem Menü, und der Dialog fragt: erst abschließen und dann stoppen, oder sofort stoppen?",
+  "Security.video3":
+    "Abschließen und stoppen: Die Seite zeigt, wann darum gebeten wurde und wann er von selbst stoppt, und zählt die verbleibende Zeit herunter. „Jetzt stoppen“ beendet den Lauf sofort, und sein Status sagt, dass er von Hand gestoppt wurde.",
+  "Security.video4":
+    "Die Seite „Limits“ pausiert die Engine für zwei Stunden, mit einem Grund. Solange sie pausiert, startet kein neuer Lauf.",
+  "Security.video5":
+    "Die Notizen eines anderen Laufs: Der Reviewer-Agent gibt die Änderung frei, dann schlägt eine automatische Prüfung fehl, und der Merge wartet, bis sie behoben ist.",
+  "Security.video6": "Eine Abschlusskarte: „antonshubin.com“.",
   "Dev.title": "Claude Code unbeaufsichtigt an GitHub-Issues arbeiten lassen: {site}",
   "Dev.description":
     "Eine Queue, die Code auswählt, ein git worktree pro Issue, systemd-Units mit Fristen und Obergrenzen, ein Reviewer-Agent, Merge bei grüner CI. AGPL-3.0.",

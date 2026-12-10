@@ -476,6 +476,17 @@ export default {
     "Claude Code、GitHub、お客様の CI のセキュリティホールは、それぞれの開発元が扱うものです。そちらに報告してください。",
   "Security.readHow": "{site} のしくみをステップごとに",
   "Security.readDevelopers": "開発者向けの技術的な詳細",
+  "Security.videoTitle": "ページから止める実行、一時停止したエンジン、保留されたマージ",
+  "Security.video1": "タイトルカード：「{site}。セキュリティ：どの実行にもブレーキがある」",
+  "Security.video2":
+    "作業中の実行のページ。「実行を停止」はメニューにあり、ダイアログが「作業をまとめてから停止」か「今すぐ停止」かを尋ねます。",
+  "Security.video3":
+    "まとめてから停止：ページには依頼した時刻と自動で止まる時刻が表示され、残り時間をカウントダウンします。「今すぐ停止」を押すと実行はすぐに終わり、状態には手動で停止されたと表示されます。",
+  "Security.video4":
+    "制限ページで、理由を添えてエンジンを 2 時間一時停止します。一時停止中は新しい実行が始まりません。",
+  "Security.video5":
+    "別の実行のメモ：レビュー担当エージェントが変更を承認し、続いて自動チェックが 1 つ失敗し、修正されるまでマージは待ちます。",
+  "Security.video6": "エンドカード：「antonshubin.com」",
   "Dev.title": "GitHub の Issue で Claude Code を無人で動かす：{site}",
   "Dev.description":
     "コードが選ぶキュー、Issue ごとの git worktree、期限と上限付きの systemd ユニット、レビュー担当のエージェント、CI がグリーンならマージ。AGPL-3.0。",

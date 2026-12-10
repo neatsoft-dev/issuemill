@@ -464,6 +464,17 @@ export default {
     "Holes in Claude Code, GitHub or your CI belong to their makers. Report those to them.",
   "Security.readHow": "How {site} works, step by step",
   "Security.readDevelopers": "Technical details for your developer",
+  "Security.videoTitle": "A run stopped from its page, the engine paused, and a merge held",
+  "Security.video1": "A title card: “{site}. Security: every run has brakes.”",
+  "Security.video2":
+    "A run's page while it works. Stop run sits in its menu, and the dialog asks whether to wrap up and stop or to stop now.",
+  "Security.video3":
+    "Wrap up and stop: the page says when it was asked and when it stops by itself, and counts down the time left. Stop now ends the run at once, and its status says it was stopped by hand.",
+  "Security.video4":
+    "The Limits page pauses the engine for two hours, with a reason. No new run starts while it is paused.",
+  "Security.video5":
+    "Another run's notes: the reviewer agent approves the change, then one automatic check fails, and the merge waits until it is fixed.",
+  "Security.video6": "An end card: “antonshubin.com”.",
   "Dev.title": "Run Claude Code unattended on GitHub issues: {site}",
   "Dev.description":
     "A queue picked by code, a git worktree per issue, systemd units with deadlines and caps, a reviewer agent, merge on green CI. AGPL-3.0.",

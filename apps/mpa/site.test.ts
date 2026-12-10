@@ -38,6 +38,7 @@ import {
   LIMITS_VIDEO,
   NEEDS_YOU_VIDEO,
   REVIEWER_VIDEO,
+  SECURITY_VIDEO,
 } from "./demo-video.ts"
 import type { WebsiteNumbers } from "./numbers.ts"
 import { PRICES } from "./services.ts"
@@ -299,7 +300,7 @@ describe("the public website", () => {
     const t = siteTranslator(`en`)
     const entry = xml.slice(xml.indexOf(`<url><loc>${site}/how-it-works</loc>`))
 
-    expect(xml.match(/<url>/g)).toHaveLength(6)
+    expect(xml.match(/<url>/g)).toHaveLength(7)
     expect(entry).toMatch(/^<url><loc>[^<]+<\/loc><video:video>/)
     expect(entry).toContain(
       `<video:thumbnail_loc>${site}${HOW_IT_WORKS_VIDEO.poster}</video:thumbnail_loc>`,
@@ -351,6 +352,28 @@ describe("the public website", () => {
     })
   }
 
+  it("lists the /security video in the video sitemap under the page's English headline and description", async () => {
+    const response = await handler(new Request(`${site}/video-sitemap.xml`), info)
+    const xml = await response.text()
+    const t = siteTranslator(`en`)
+    const start = xml.indexOf(`<url><loc>${site}${SECURITY_PATH}</loc><video:video>`)
+    expect(start).toBeGreaterThan(-1)
+    const entry = xml.slice(start, xml.indexOf(`</url>`, start))
+
+    expect(entry).toContain(
+      `<video:thumbnail_loc>${site}${SECURITY_VIDEO.poster}</video:thumbnail_loc>`,
+    )
+    expect(entry).toContain(`<video:content_loc>${site}${SECURITY_VIDEO.mp4}</video:content_loc>`)
+    expect(entry).toContain(`<video:title>${t.t(`Security.heading`)}</video:title>`)
+    expect(entry).toContain(
+      `<video:description>${t.t(`Security.description`)}</video:description>`,
+    )
+    expect(entry).toContain(`<video:duration>${SECURITY_VIDEO.seconds}</video:duration>`)
+    expect(entry).toContain(
+      `<video:publication_date>${SECURITY_VIDEO.uploadDate}</video:publication_date>`,
+    )
+  })
+
   it("serves each screen demo's files and posters from its media folder, the posters as WebP, and nothing else there", async () => {
     for (
       const video of [
@@ -360,6 +383,7 @@ describe("the public website", () => {
         NEEDS_YOU_VIDEO,
         LIMITS_VIDEO,
         DIGEST_VIDEO,
+        SECURITY_VIDEO,
       ]
     ) {
       const small = `posterSmall` in video ? [video.posterSmall] : []
