@@ -7,8 +7,8 @@ to this repo. Every doc is listed in [docs/README.md](docs/README.md).
 
 Issuemill rebuilt on Seed: it runs AI coding agents (Claude Code) on your GitHub issues, on your
 own Linux machine, and a realtime panel shows what runs, what waits on you and what it cost. One
-person signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) keeps
-running until the handover.
+person signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) is
+off: this instance's engine starts the runs.
 
 The SPA shows Issuemill's pages only (Now, Projects, Runs, Spend, Limits, All groups, Priorities and the daily digests); Seed's notes, tags, groups,
 invitations, guest accounts, newsletter, billing and benchmark keep their code, routes, API and

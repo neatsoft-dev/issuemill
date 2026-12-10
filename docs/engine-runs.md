@@ -559,8 +559,8 @@ spent so far. The Runs page still reads only the mirror. The daily charts read t
 
 ## Apart from the old instance
 
-The old engine (`agent-run`, in [acme/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) keeps
-running on the same machine. The new one shares nothing with it: its units are
+The old engine (`agent-run`, in [acme/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) is
+off. The new one shares nothing with it: its units are
 `issuemill-run-*`, never `agent-run-*`; its state is under `issuemill`, and
 `ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.
 These machine names (the repository, the folders and the unit names) live in one module,
