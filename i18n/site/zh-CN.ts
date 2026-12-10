@@ -885,6 +885,15 @@ export default {
     "它开头是一个小型 AI 模型写的三到五句简单的话；如果没有事情在等你，它就直接这么说。如果这段总结提到了事实里没有的 Issue，或者明明有事情在等却说没有，它就会被删掉，你只会看到事实。",
   "HiwDigest.notTitle": "它不做什么",
   "HiwDigest.not1": "它不会转述智能体写的内容：智能体自己的话会原样引用，并标明是哪次运行写的。",
+  "HiwDigest.videoTitle": "晨间摘要，以及让同一个错误不再出现的夜间复盘",
+  "HiwDigest.video1": "标题卡：“{site}。工作原理：复盘与摘要。”",
+  "HiwDigest.video2":
+    "摘要页面每天早上一份，最新的排在最前。今天早上的摘要写着夜里合并了什么（每个 issue 及其拉取请求）、什么在等你，以及花费：今天 12.10 美元，每日上限 40 美元；本周已用每周上限的 38%，节奏正常。",
+  "HiwDigest.video3":
+    "最后一节“What the retro changed”写着夜间复盘总结的教训：shop#86 合并时仪表盘的图表是坏的，因为没有运行这个页面的浏览器测试。还写着复盘改了哪条规则：审查者在批准之前，现在会先运行改动页面的浏览器测试。",
+  "HiwDigest.video4":
+    "下一次运行的页面：它的笔记说，它的任务说明里带着这条教训；它的审查者运行了仪表盘页面的 14 个浏览器测试，看到全部通过后才批准。",
+  "HiwDigest.video5": "结尾卡：“antonshubin.com”。",
   "Service.feeMeLabel": "付给我",
   "Service.feeClaudeLabel": "付给 Anthropic",
   "Service.feeHostLabel": "付给服务器提供商",

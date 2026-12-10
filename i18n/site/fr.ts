@@ -989,6 +989,15 @@ export default {
   "HiwDigest.notTitle": "Ce qu’il ne fait pas",
   "HiwDigest.not1":
     "Il ne reformule pas ce qu’ont écrit les agents : leurs propres mots sont cités tels quels, avec l’exécution qui les a écrits.",
+  "HiwDigest.videoTitle": "Le résumé du matin, et la rétro qui empêche une erreur de revenir",
+  "HiwDigest.video1": "Un carton de titre : « {site}. Comment ça marche : rétro et résumé. »",
+  "HiwDigest.video2":
+    "La page des résumés en montre un par matin, le plus récent en premier. Celui de ce matin dit ce qui a été fusionné pendant la nuit, chaque issue avec sa pull request, ce qui vous attend et ce que cela a coûté : aujourd’hui 12,10 $ sur une limite quotidienne de 40 $, et 38 % de la limite hebdomadaire, dans le rythme.",
+  "HiwDigest.video3":
+    "Sa dernière section, « What the retro changed », contient la leçon écrite par la rétro de la nuit : shop#86 a été fusionné avec un graphique cassé dans le tableau de bord, car aucun test navigateur de sa page n’avait tourné. Puis la règle que la rétro a changée : le relecteur lance désormais les tests navigateur d’une page modifiée avant d’approuver.",
+  "HiwDigest.video4":
+    "La page de l’exécution suivante : ses notes disent que ses consignes portent cette leçon, et son relecteur lance les 14 tests navigateur de la page du tableau de bord, les voit passer, et n’approuve qu’ensuite.",
+  "HiwDigest.video5": "Un carton de fin : « antonshubin.com ».",
   "Service.feeMeLabel": "Vous me payez",
   "Service.feeClaudeLabel": "Vous payez Anthropic",
   "Service.feeHostLabel": "Vous payez votre hébergeur",

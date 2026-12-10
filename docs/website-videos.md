@@ -13,8 +13,9 @@ says how each is made, and when one is made again.
   (`apps/mpa/routes/video/[file].ts`). Each lives in its own folder of `media/` with its recipe
   in `recipe/` beside it: the home page's in `media/demo/` (`deno task demo-video`), the one on
   `/how-it-works` in `media/how-it-works/` (`deno task demo-video:how-it-works`), the one on
-  `/how-it-works/reviewer` in `media/reviewer/` (`deno task demo-video:reviewer`), and the one on
-  `/how-it-works/needs-you` in `media/needs-you/` (`deno task demo-video:needs-you`). A recipe
+  `/how-it-works/reviewer` in `media/reviewer/` (`deno task demo-video:reviewer`), the one on
+  `/how-it-works/needs-you` in `media/needs-you/` (`deno task demo-video:needs-you`), and the one
+  on `/how-it-works/digest` in `media/digest/` (`deno task demo-video:digest`). A recipe
   holds only its story and shots; the stack, the take and the encode are shared in
   `media/demo/recipe/stage.ts`. A topic page of `/how-it-works` plays its video once its `Topic`
   in `apps/mpa/how-it-works-data.ts` names one, which also lists it in the video sitemap.
@@ -41,7 +42,7 @@ token or path on screen. A number said or shown in a video comes from the websit
 | The reviewer, and merge on green | `/how-it-works/reviewer` | Screen demo | `media/reviewer/recipe/` (`deno task demo-video:reviewer`) | One run's page: the lead's report and pull request, the reviewer's first verdict (needs a fix), the fix, the second verdict (passed), the checks and the merge, and the run's status once merged | [#657](https://github.com/spy4x/ringmaster/issues/657) |
 | Daily limits and weekly pace | `/how-it-works/limits` | Screen demo | its recipe, once made | Limits, Spend | [#659](https://github.com/spy4x/ringmaster/issues/659) |
 | Answering a parked run | `/how-it-works/needs-you` | Screen demo | `media/needs-you/recipe/` (`deno task demo-video:needs-you`) | Now as a run asks under Needs you, Now's answer panel on a 390 px phone, the run's page with the answer | [#660](https://github.com/spy4x/ringmaster/issues/660) |
-| The nightly retro and the morning digest | `/how-it-works/retro` | Screen demo | its recipe, once made | Digests, a digest, a run's brief | [#661](https://github.com/spy4x/ringmaster/issues/661) |
+| The nightly retro and the morning digest | `/how-it-works/digest` | Screen demo | `media/digest/recipe/` (`deno task demo-video:digest`) | Digests, a digest with its spend and "What the retro changed", the next run's page following the lesson | [#661](https://github.com/spy4x/ringmaster/issues/661) |
 | What a run can touch and how it stops | `/security` | Screen demo | its recipe, once made | A run, Stop, Pause, a reviewer verdict | [#662](https://github.com/spy4x/ringmaster/issues/662) |
 | Developers' deep dive | `/developers` | Talking | the owner's recording | Priorities, a run, Limits, the MCP server | [#664](https://github.com/spy4x/ringmaster/issues/664) |
 | What is free and what you pay for | `/pricing` | Talking | the owner's recording | None | [#666](https://github.com/spy4x/ringmaster/issues/666) |

@@ -40,6 +40,10 @@
 !media/needs-you/needs-you-answer.mp4
 !media/needs-you/needs-you-answer-poster.webp
 !media/needs-you/needs-you-answer-poster-640.webp
+!media/digest/retro-digest.webm
+!media/digest/retro-digest.mp4
+!media/digest/retro-digest-poster.webp
+!media/digest/retro-digest-poster-640.webp
 !deno.lock
 
 # 3. Bonus step: ignore any unnecessary files that may be inside those allowed directories in Step #2

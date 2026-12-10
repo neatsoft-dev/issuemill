@@ -983,6 +983,16 @@ export default {
   "HiwDigest.notTitle": "Was es nicht tut",
   "HiwDigest.not1":
     "Er erzählt nicht nach, was die Agenten geschrieben haben: Ihre eigenen Worte werden unverändert zitiert, markiert mit dem Lauf, der sie geschrieben hat.",
+  "HiwDigest.videoTitle":
+    "Der Morgenbericht, und die Retro, die einen Fehler nicht wiederkommen lässt",
+  "HiwDigest.video1": "Eine Titelkarte: „{site}. So funktioniert es: Retro und Bericht.“",
+  "HiwDigest.video2":
+    "Die Seite „Digests“ zeigt einen Bericht pro Morgen, den neuesten zuerst. Der von heute Morgen sagt, was über Nacht gemergt wurde, jedes Issue mit seinem Pull Request, was auf dich wartet und was es gekostet hat: heute 12,10 $ von 40 $ Tageslimit und 38 % des Wochenlimits, im Plan.",
+  "HiwDigest.video3":
+    "Sein letzter Abschnitt, „What the retro changed“, enthält die Lehre, die die nächtliche Retro aufgeschrieben hat: shop#86 wurde mit einem kaputten Diagramm im Dashboard gemergt, weil kein Browsertest dieser Seite lief. Dazu die Regel, die die Retro geändert hat: Der Reviewer führt jetzt die Browsertests einer geänderten Seite aus, bevor er freigibt.",
+  "HiwDigest.video4":
+    "Die Seite des nächsten Laufs: Seine Notizen sagen, dass sein Auftrag diese Lehre enthält, und sein Reviewer führt die 14 Browsertests der Dashboard-Seite aus, sieht sie bestehen und gibt erst dann frei.",
+  "HiwDigest.video5": "Eine Schlusskarte: „antonshubin.com“.",
   "Service.feeMeLabel": "Du zahlst mir",
   "Service.feeClaudeLabel": "Du zahlst Anthropic",
   "Service.feeHostLabel": "Du zahlst deinem Hoster",

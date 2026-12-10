@@ -977,6 +977,15 @@ export default {
   "HiwDigest.notTitle": "Lo que no hace",
   "HiwDigest.not1":
     "No vuelve a contar lo que escribieron los agentes: sus propias palabras se citan tal cual, marcadas con la ejecución que las escribió.",
+  "HiwDigest.videoTitle": "El resumen de la mañana, y la retro que evita repetir un error",
+  "HiwDigest.video1": "Una tarjeta de título: «{site}. Cómo funciona: retro y resumen».",
+  "HiwDigest.video2":
+    "La página de resúmenes muestra uno por mañana, el más reciente primero. El de esta mañana dice qué se fusionó durante la noche, cada issue con su pull request, qué te espera y cuánto se gastó: hoy 12,10 $ de un límite diario de 40 $, y el 38 % del límite semanal, al ritmo previsto.",
+  "HiwDigest.video3":
+    "Su última sección, «What the retro changed», trae la lección que escribió la retro nocturna: shop#86 se fusionó con un gráfico roto en el panel porque no se ejecutó ninguna prueba de navegador de esa página. Y la regla que cambió: ahora el revisor ejecuta las pruebas de navegador de una página modificada antes de aprobar.",
+  "HiwDigest.video4":
+    "La página de la siguiente ejecución: sus notas dicen que sus instrucciones incluyen esa lección, y su revisor ejecuta las 14 pruebas de navegador de la página del panel, ve que pasan y solo entonces aprueba.",
+  "HiwDigest.video5": "Una tarjeta final: «antonshubin.com».",
   "Service.feeMeLabel": "Me pagas a mí",
   "Service.feeClaudeLabel": "Pagas a Anthropic",
   "Service.feeHostLabel": "Pagas a tu proveedor de hosting",

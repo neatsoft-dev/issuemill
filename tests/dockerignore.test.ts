@@ -116,6 +116,14 @@ Deno.test("lets in each screen demo's videos and posters the video route serves,
       ["media/needs-you/music.opus", true],
       ["media/needs-you/captions.vtt", true],
       ["media/needs-you/recipe/record.ts", true],
+      ["media/digest/retro-digest.webm", false],
+      ["media/digest/retro-digest.mp4", false],
+      ["media/digest/retro-digest-poster.webp", false],
+      ["media/digest/retro-digest-poster-640.webp", false],
+      ["media/digest/.take/take.mkv", true],
+      ["media/digest/music.opus", true],
+      ["media/digest/captions.vtt", true],
+      ["media/digest/recipe/record.ts", true],
     ] as const
   ) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored })
@@ -147,6 +155,11 @@ Deno.test("deploys each screen demo's video and poster files the build context l
       "media/needs-you/needs-you-answer.mp4",
       "media/needs-you/needs-you-answer-poster.webp",
       "media/needs-you/needs-you-answer-poster-640.webp",
+      "media/digest/",
+      "media/digest/retro-digest.webm",
+      "media/digest/retro-digest.mp4",
+      "media/digest/retro-digest-poster.webp",
+      "media/digest/retro-digest-poster-640.webp",
     ]
   ) {
     expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })

@@ -140,3 +140,36 @@ export const NEEDS_YOU_VIDEO = {
     `HiwNeedsYou.video5`,
   ],
 } as const
+
+/**
+ * The video of the topic page `/how-it-works/digest`, the morning digest and the nightly retro
+ * (spy4x/ringmaster#661), in the shape of {@link HOW_IT_WORKS_VIDEO}.
+ * `deno task demo-video:digest` (`media/digest/recipe/`) records the files into `media/digest/`
+ * and prints their length and sizes.
+ */
+export const DIGEST_VIDEO = {
+  webm: `/video/retro-digest.webm`,
+  mp4: `/video/retro-digest.mp4`,
+  /** The next run's page, its reviewer following the retro's rule, without the pointer. */
+  poster: `/video/retro-digest-poster.webp`,
+  /** The same poster 640 px wide, the `srcset`'s small file. */
+  posterSmall: `/video/retro-digest-poster-640.webp`,
+  width: 1280,
+  height: 800,
+  /** The length, rounded to whole seconds. */
+  seconds: 42,
+  /** The MP4's size. */
+  mp4Size: `1.3 MB`,
+  /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
+  uploadDate: `2026-12-10T06:50:00+07:00`,
+  /** What the clip shows, the player's name: a key. */
+  title: `HiwDigest.videoTitle`,
+  /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
+  transcript: [
+    `HiwDigest.video1`,
+    `HiwDigest.video2`,
+    `HiwDigest.video3`,
+    `HiwDigest.video4`,
+    `HiwDigest.video5`,
+  ],
+} as const

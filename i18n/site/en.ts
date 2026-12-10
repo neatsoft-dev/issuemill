@@ -947,6 +947,15 @@ export default {
   "HiwDigest.notTitle": "What it does not do",
   "HiwDigest.not1":
     "It does not retell what the agents wrote: their own words are quoted as they are, marked with the run that wrote them.",
+  "HiwDigest.videoTitle": "The morning digest, and the retro that keeps a mistake from repeating",
+  "HiwDigest.video1": "A title card: “{site}. How it works: the retro and the digest.”",
+  "HiwDigest.video2":
+    "The digests page lists one digest each morning, newest first. This morning's says what merged overnight, each issue with its pull request, what waits for you, and the spend: $12.10 of the $40 daily limit today, and 38% of the weekly limit, on pace.",
+  "HiwDigest.video3":
+    "Its last section, “What the retro changed”, holds the lesson the nightly retro wrote: shop#86 merged with a broken dashboard chart because no browser test of its page ran. It also holds the rule the retro changed: the reviewer now runs a changed page's browser tests before it approves.",
+  "HiwDigest.video4":
+    "The next run's page: its notes say its brief carries that lesson, and its reviewer runs the dashboard page's 14 browser tests, sees them pass, and only then approves.",
+  "HiwDigest.video5": "An end card: “antonshubin.com”.",
   "Service.feeMeLabel": "You pay me",
   "Service.feeClaudeLabel": "You pay Anthropic",
   "Service.feeHostLabel": "You pay your host",

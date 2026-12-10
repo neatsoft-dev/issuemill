@@ -85,6 +85,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `demo-video:how-it-works`    | Records the `/how-it-works` video into `media/how-it-works`                                     |
 | `demo-video:reviewer`        | Records the `/how-it-works/reviewer` video into `media/reviewer`                                |
 | `demo-video:needs-you`       | Records the `/how-it-works/needs-you` video into `media/needs-you`                              |
+| `demo-video:digest`          | Records the `/how-it-works/digest` video into `media/digest`                                    |
 | `deps:check`, `deps:update`  | Lists outdated dependencies, or updates them one by one                                         |
 | `update:ubuntu`              | Upgrades the packages of an Ubuntu server, with `sudo`                                          |
 
