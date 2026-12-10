@@ -262,6 +262,7 @@ export default {
   "SiteFooter.about": "关于我",
   "SiteFooter.install": "安装",
   "NewsletterForm.submitClosed": "开放时发邮件通知我",
+  "NewsletterForm.submitPosts": "有新文章时发邮件给我",
   "InnerPage.byline": "作者：<author>{name}</author>",
   "InnerPage.updated": "更新于{date}",
   "InnerPage.inShort": "简而言之",
@@ -331,8 +332,8 @@ export default {
   "About.lead":
     "我是 Anton Shubin，一名开发者，用遵循书面规则的 AI 智能体来构建软件。我为自己的项目打造了 {site}，它每天都在这些项目上工作。软件是免费的，由我的安装和托管运维服务来支撑。",
   "About.short1": "我从 2013 年起为客户开发软件。",
-  "About.short2": "我打造 {site} 来推进自己的项目，现在仍然如此。",
-  "About.short3": "软件是免费的。由我的安装和托管运维服务来支撑。",
+  "About.short2": "我在 Upwork 上是 Expert-Vetted，这个徽章只给那里排名前 1% 的自由职业者。",
+  "About.short3": "我打造了 SmartLite：新加坡滨海湾花园约 200 根灯杆的照明控制。",
   "About.short4": "如果我停下，你的副本会继续在你的服务器上运行。",
   "About.whoTitle": "我是谁",
   "About.who1":
@@ -394,7 +395,7 @@ export default {
   "Security.cannot1": "超过时限继续运行。主管运行有 3 小时。",
   "Security.cannot2": "使用超过 8 GB 内存或 4,000 个进程。",
   "Security.cannot3":
-    "通过设置拿到密钥，它自己的 Claude 登录除外。运行启动时的设置是空的，只加上一个简短的列表。",
+    "在启动时拿到密钥，它自己的 Claude 登录除外。运行启动时几乎什么都拿不到，只有一份简短的基本值列表。",
   "Security.touchAdvice":
     "所以，请把 {site} 放在这样的服务器和用户下：上面只有你愿意让智能体接触到的东西。",
   "Security.loginsTitle": "它用的是谁的订阅和登录",
@@ -437,6 +438,10 @@ export default {
     "Claude Code、GitHub 或你的 CI 中的漏洞归各自的开发方处理。请向他们报告。",
   "Security.readHow": "一步步看 {site} 如何工作",
   "Security.readDevelopers": "给你的开发者看的技术细节",
+  "Security.contactTitle": "想知道怎样安全地运行它吗？",
+  "Security.contactText":
+    "安装之前，可以问我一次运行能在你的服务器上碰到什么。每条消息都由我亲自阅读和回复。",
+  "Security.contactAction": "咨询安全问题",
   "Security.videoTitle": "在页面上停止运行、暂停引擎，以及被拦下的合并",
   "Security.video1": "标题卡：“{site}。安全：每次运行都有刹车。”",
   "Security.video2":

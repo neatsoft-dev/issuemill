@@ -288,6 +288,7 @@ export default {
   "SiteFooter.about": "自己紹介",
   "SiteFooter.install": "インストール",
   "NewsletterForm.submitClosed": "公開されたらメールを受け取る",
+  "NewsletterForm.submitPosts": "新しい記事をメールで受け取る",
   "InnerPage.byline": "文：<author>{name}</author>",
   "InnerPage.updated": "更新日：{date}",
   "InnerPage.inShort": "要点",
@@ -363,9 +364,10 @@ export default {
   "About.lead":
     "私は Anton Shubin、文書にしたルールに従う AI エージェントとソフトウェアを作っている開発者です。{site} は自分のプロジェクトのために作り、毎日そこで働いています。ソフトウェアは無料で、私のセットアップと運用のサービスが費用をまかなっています。",
   "About.short1": "2013 年からクライアントのためにソフトウェアを作っています。",
-  "About.short2": "{site} は自分のプロジェクトを回すために作り、今もそこで動いています。",
+  "About.short2":
+    "Upwork では Expert-Vetted です。上位 1% のフリーランサーに与えられるバッジです。",
   "About.short3":
-    "ソフトウェアは無料です。私のセットアップと運用のサービスが費用をまかなっています。",
+    "SmartLite を作りました。シンガポールの Gardens by the Bay にある約 200 本の街灯の照明制御です。",
   "About.short4": "私がやめても、お客様のコピーはお客様のサーバーで動き続けます。",
   "About.whoTitle": "私について",
   "About.who1":
@@ -432,7 +434,7 @@ export default {
   "Security.cannot1": "期限を過ぎて動き続けること。リードの実行は3時間です。",
   "Security.cannot2": "8 GB を超えるメモリや 4,000 を超えるプロセスを使うこと。",
   "Security.cannot3":
-    "自分の Claude ログイン以外の秘密情報を、設定として渡されること。実行は空の設定に短いリストを加えた状態で始まります。",
+    "自分の Claude ログイン以外の秘密情報を、起動時に渡されること。実行は起動時にほとんど何も渡されず、渡されるのは基本的な値の短いリストだけです。",
   "Security.touchAdvice":
     "ですから、{site} は、エージェントに触れられても構わないものだけを置いたサーバーとユーザーで動かしてください。",
   "Security.loginsTitle": "誰のサブスクリプションとログインを使うか",
@@ -476,6 +478,10 @@ export default {
     "Claude Code、GitHub、お客様の CI のセキュリティホールは、それぞれの開発元が扱うものです。そちらに報告してください。",
   "Security.readHow": "{site} のしくみをステップごとに",
   "Security.readDevelopers": "開発者向けの技術的な詳細",
+  "Security.contactTitle": "安全に動かせるか気になりますか？",
+  "Security.contactText":
+    "導入する前に、実行がお客様のサーバーで何にアクセスできるかを聞いてください。メッセージはすべて私自身が読み、返信します。",
+  "Security.contactAction": "セキュリティについて質問する",
   "Security.videoTitle": "ページから止める実行、一時停止したエンジン、保留されたマージ",
   "Security.video1": "タイトルカード：「{site}。セキュリティ：どの実行にもブレーキがある」",
   "Security.video2":

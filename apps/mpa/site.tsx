@@ -146,6 +146,20 @@ export function pageTitle(title: string): string {
   return title.includes(SITE_NAME) ? title : `${title} · ${SITE_NAME}`
 }
 
+/** U+2068 and U+2069: in a right-to-left language the translator wraps every inserted value in them. */
+const ISOLATE_MARKS = /[⁨⁩]/g
+
+/**
+ * `value` without the translator's isolate marks, for the head tags and the JSON-LD: a search
+ * result or a social preview shows them as boxes or stray spaces. The visible text keeps them,
+ * where they keep "{site}" in one piece inside Arabic.
+ */
+export function withoutIsolates<T>(value: T): T {
+  return typeof value === `string`
+    ? value.replace(ISOLATE_MARKS, ``) as T
+    : JSON.parse(JSON.stringify(value).replace(ISOLATE_MARKS, ``))
+}
+
 /**
  * The language versions of the page at `path`, as `hreflang` alternates: every served language at
  * its own address, or the page's own {@link SitePageHead.alternates}, then `x-default`, the default
@@ -232,18 +246,18 @@ export function SiteFrame(
     <>
       <Head>
         <SEOHead
-          title={pageTitle(head.title)}
-          description={head.description}
+          title={withoutIsolates(pageTitle(head.title))}
+          description={withoutIsolates(head.description)}
           canonical={`${origin}${localePath(head.oneLanguage ? DEFAULT_LANGUAGE : language, path)}`}
           ogType={head.ogType}
           ogImage={head.image?.url ?? ogImageUrl(origin, og)}
-          imageAlt={head.image?.alt ?? ogImageAlt(og)}
+          imageAlt={withoutIsolates(head.image?.alt ?? ogImageAlt(og))}
           imageWidth={head.image ? head.image.width : OG_IMAGE_SIZE.width}
           imageHeight={head.image ? head.image.height : OG_IMAGE_SIZE.height}
           siteName={SITE_NAME}
           locale={ogLocale(language)}
           noindex={head.noindex}
-          jsonLd={head.jsonLd}
+          jsonLd={head.jsonLd && withoutIsolates(head.jsonLd)}
           alternates={languageAlternates(origin, path, head)
             .map(({ hreflang, href }) => ({ lang: hreflang, url: href }))}
         />
@@ -251,7 +265,7 @@ export function SiteFrame(
           <link
             rel="alternate"
             type="application/rss+xml"
-            title={t.t(`Blog.name`, { site: SITE_NAME })}
+            title={withoutIsolates(t.t(`Blog.name`, { site: SITE_NAME }))}
             href={`${origin}${RSS_PATH}`}
           />
         )}
@@ -511,8 +525,10 @@ function FooterNewsletter(): JSX.Element {
  * field (`<id>-email`) and its `data-e2e` hooks, so two forms never share an id; a page shows at
  * most one besides the footer's, and hides the footer's then (`SiteFrameProps.footerNewsletter`).
  * The field and button sit side by side where the form has room, and stack where it does not.
+ * The button offers new posts unless `submit` says what the form offers there instead, as the
+ * developers' page does with the stage's opening.
  */
-export function NewsletterForm({ id }: { id: string }): JSX.Element {
+export function NewsletterForm({ id, submit }: { id: string; submit?: string }): JSX.Element {
   const { t, href, language } = useSite()
   return (
     <div class="@container">
@@ -541,7 +557,7 @@ export function NewsletterForm({ id }: { id: string }): JSX.Element {
           class="@lg:shrink-0 @lg:whitespace-nowrap"
           data-e2e={`${id}-subscribe-submit`}
         >
-          {t.t(stageActions().subscribe)}
+          {submit ?? t.t(`NewsletterForm.submitPosts`)}
         </Button>
       </form>
     </div>

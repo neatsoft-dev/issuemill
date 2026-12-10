@@ -5,6 +5,7 @@ import { contactPath } from "./contact-path.ts"
 import { glossaryPath } from "./glossary.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { SITE_NAME } from "./brand.ts"
+import { withoutIsolates } from "./site.tsx"
 import { SECURITY_VIDEO } from "./demo-video.ts"
 import { innerVideo } from "./page-video.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
@@ -64,6 +65,21 @@ describe(`the security page`, () => {
     expect(hrefs(main(html)).filter((href) => href === contact).length).toBe(2)
   })
 
+  it(`says nothing about settings in its visible English text`, async () => {
+    const { html } = await get(SECURITY_PATH)
+    const body = html.slice(html.indexOf(`</head>`)).replace(/<script\b[\s\S]*?<\/script>/g, ``)
+    expect(body.replace(/<[^>]+>/g, ` `)).not.toMatch(/setting/i)
+  })
+
+  it(`ends with its own question about running it safely, not the shared one`, async () => {
+    const t = siteTranslator(`en`)
+    const { html } = await get(SECURITY_PATH)
+    expect(main(html)).toMatch(
+      new RegExp(`id="contact-title"[^>]*>${t.t(`Security.contactTitle`).replace(`?`, `\\?`)}<`),
+    )
+    expect(main(html)).not.toContain(t.t(`InnerPage.contactTitle`))
+  })
+
   it(`ends with "Read next" to how it works and the developers' page`, async () => {
     const { html } = await get(localePath(`de`, SECURITY_PATH))
     expect(hrefs(main(html))).toEqual(
@@ -112,7 +128,9 @@ describe(`the security page`, () => {
       contentUrl: expect.stringMatching(new RegExp(`${SECURITY_VIDEO.mp4}$`)),
       uploadDate: SECURITY_VIDEO.uploadDate,
       duration: `PT${SECURITY_VIDEO.seconds}S`,
-      transcript: SECURITY_VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME })).join(` `),
+      transcript: withoutIsolates(
+        SECURITY_VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME })).join(` `),
+      ),
     })
   })
 

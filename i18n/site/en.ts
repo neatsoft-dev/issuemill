@@ -278,6 +278,7 @@ export default {
   "SiteFooter.about": "About me",
   "SiteFooter.install": "Install",
   "NewsletterForm.submitClosed": "Email me when it opens",
+  "NewsletterForm.submitPosts": "Email me new posts",
   "InnerPage.byline": "By <author>{name}</author>",
   "InnerPage.updated": "Updated {date}",
   "InnerPage.inShort": "In short",
@@ -352,8 +353,9 @@ export default {
   "About.lead":
     "I'm Anton Shubin, a developer who builds software with AI agents that follow written rules. I built {site} for my own projects, and it works on them every day. The software is free, and my setup and managed services pay for it.",
   "About.short1": "I have built software for clients since 2013.",
-  "About.short2": "I built {site} to run my own projects, and it still does.",
-  "About.short3": "The software is free. My setup and managed services pay for it.",
+  "About.short2": "On Upwork I am Expert-Vetted, a badge for the top 1% of its freelancers.",
+  "About.short3":
+    "I built SmartLite, the lighting control for about 200 lamp poles at Gardens by the Bay in Singapore.",
   "About.short4": "If I stop, your copy keeps running on your server.",
   "About.whoTitle": "Who I am",
   "About.who1":
@@ -420,7 +422,7 @@ export default {
   "Security.cannot1": "Run past its deadline. Lead runs get 3 hours.",
   "Security.cannot2": "Use more than 8 GB of memory or 4,000 processes.",
   "Security.cannot3":
-    "Get a secret as a setting, apart from its own Claude login. A run starts with an empty set of settings plus a short list.",
+    "Get a secret handed to it when it starts, apart from its own Claude login. A run starts with almost nothing handed to it, only a short list of basic values.",
   "Security.touchAdvice":
     "So put {site} on a server, and under a user, that holds only what you are happy for the agents to reach.",
   "Security.loginsTitle": "Whose subscription and logins it uses",
@@ -464,6 +466,10 @@ export default {
     "Holes in Claude Code, GitHub or your CI belong to their makers. Report those to them.",
   "Security.readHow": "How {site} works, step by step",
   "Security.readDevelopers": "Technical details for your developer",
+  "Security.contactTitle": "Questions about running it safely?",
+  "Security.contactText":
+    "Ask me what a run could reach on your server before you set it up. I read and answer every message myself.",
+  "Security.contactAction": "Ask me about security",
   "Security.videoTitle": "A run stopped from its page, the engine paused, and a merge held",
   "Security.video1": "A title card: “{site}. Security: every run has brakes.”",
   "Security.video2":

@@ -4,6 +4,7 @@ import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
+import { stageActions } from "../../config.ts"
 import { websiteNumber } from "../../numbers.ts"
 import { NewsletterForm, SITE_NAME, SiteFrame } from "../../site.tsx"
 import { code, useSite } from "../../use-site.tsx"
@@ -231,7 +232,7 @@ export default define.page(function Developers({ state }) {
               ? (
                 <div class="flex flex-col gap-4" data-e2e="developers-install">
                   <P>{t.t(`Dev.installText`, site)}</P>
-                  <NewsletterForm id="developers" />
+                  <NewsletterForm id="developers" submit={t.t(stageActions().subscribe)} />
                 </div>
               )
               : <P>{t.t(`Dev.installNoForm`)}</P>,

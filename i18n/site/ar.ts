@@ -290,6 +290,7 @@ export default {
   "SiteFooter.about": "من أنا",
   "SiteFooter.install": "التثبيت",
   "NewsletterForm.submitClosed": "أبلغني بالبريد حين تُفتح الشيفرة",
+  "NewsletterForm.submitPosts": "أرسل لي المقالات الجديدة",
   "InnerPage.byline": "بقلم <author>{name}</author>",
   "InnerPage.updated": "حُدّثت في {date}",
   "InnerPage.inShort": "باختصار",
@@ -362,8 +363,9 @@ export default {
   "About.lead":
     "أنا أنطون شوبين، مطوّر أبني البرمجيات مع وكلاء ذكاء اصطناعي يتبعون قواعد مكتوبة. بنيت {site} لمشاريعي الخاصة، وهو يعمل عليها كل يوم. البرنامج مجاني، وتموّله خدماتي في الإعداد والتشغيل.",
   "About.short1": "أبني البرمجيات للعملاء منذ 2013.",
-  "About.short2": "بنيت {site} لإدارة مشاريعي الخاصة، وما زال يفعل ذلك.",
-  "About.short3": "البرنامج مجاني. وتموّله خدماتي في الإعداد والتشغيل.",
+  "About.short2": "على Upwork أحمل شارة Expert-Vetted، وهي لأفضل 1% من المستقلين هناك.",
+  "About.short3":
+    "بنيت SmartLite، نظام التحكم في إنارة نحو 200 عمود إنارة في حدائق Gardens by the Bay في سنغافورة.",
   "About.short4": "إن توقفت، تبقى نسختك تعمل على خادمك.",
   "About.whoTitle": "من أنا",
   "About.who1":
@@ -425,7 +427,7 @@ export default {
   "Security.cannot1": "العمل بعد انقضاء مهلته. تحصل تشغيلات القائد على 3 ساعات.",
   "Security.cannot2": "استخدام أكثر من 8 غيغابايت من الذاكرة أو 4000 عملية.",
   "Security.cannot3":
-    "تلقّي سر كإعداد، باستثناء تسجيل دخوله إلى Claude. يبدأ التشغيل بمجموعة إعدادات فارغة مع قائمة قصيرة.",
+    "تلقّي سرّ عند بدئه، باستثناء تسجيل دخوله إلى Claude. يبدأ التشغيل ولا يُسلَّم إليه شيء تقريبًا، سوى قائمة قصيرة من القيم الأساسية.",
   "Security.touchAdvice":
     "لذا ضع {site} على خادم، وتحت مستخدم، لا يحوي إلا ما ترضى أن يصل إليه الوكلاء.",
   "Security.loginsTitle": "اشتراك مَن وتسجيلات دخول مَن يستخدم",
@@ -468,6 +470,10 @@ export default {
   "Security.reportText3": "الثغرات في Claude Code أو GitHub أو CI لديك من شأن صانعيها. أبلغهم بها.",
   "Security.readHow": "كيف يعمل {site}، خطوة بخطوة",
   "Security.readDevelopers": "تفاصيل تقنية للمطوّر لديك",
+  "Security.contactTitle": "أسئلة عن تشغيله بأمان؟",
+  "Security.contactText":
+    "اسألني عمّا يمكن أن يصل إليه التشغيل على خادمك قبل أن تثبّته. أقرأ كل رسالة وأردّ عليها بنفسي.",
+  "Security.contactAction": "اسألني عن الأمان",
   "Security.videoTitle": "تشغيل يُوقَف من صفحته، والمحرّك متوقّف مؤقتًا، ودمج مُعلَّق",
   "Security.video1": "بطاقة عنوان: «{site}. الأمان: لكل تشغيل مكابح».",
   "Security.video2":

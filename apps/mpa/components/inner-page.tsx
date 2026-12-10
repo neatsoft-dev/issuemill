@@ -83,8 +83,9 @@ export interface InnerPageProps {
   /** The byline links the author's name to `/about`; only `/about` itself turns it off. */
   bylineLink?: boolean
   /**
-   * The closing band's words, for a page that sells one offer, such as a service page. Without
-   * them the band asks the general question every inner page shares.
+   * The closing band's words, for a page that sells one offer, such as a service page, or asks a
+   * question of its own, such as the security page. Without them the band asks the general
+   * question every inner page shares.
    */
   contact?: { title: string; text: string; action: string }
 }

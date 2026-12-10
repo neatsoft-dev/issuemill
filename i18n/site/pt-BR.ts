@@ -293,6 +293,7 @@ export default {
   "SiteFooter.about": "Sobre mim",
   "SiteFooter.install": "Instalação",
   "NewsletterForm.submitClosed": "Me avise quando abrir",
+  "NewsletterForm.submitPosts": "Me envie os novos posts",
   "InnerPage.byline": "Por <author>{name}</author>",
   "InnerPage.updated": "Atualizado em {date}",
   "InnerPage.inShort": "Em resumo",
@@ -367,8 +368,9 @@ export default {
   "About.lead":
     "Sou Anton Shubin, um desenvolvedor que constrói software com agentes de IA que seguem regras escritas. Criei o {site} para os meus próprios projetos, e ele trabalha neles todos os dias. O software é livre; meus serviços de instalação e gestão pagam por ele.",
   "About.short1": "Construo software para clientes desde 2013.",
-  "About.short2": "Criei o {site} para tocar meus próprios projetos, e ele continua fazendo isso.",
-  "About.short3": "O software é livre. Meus serviços de instalação e gestão pagam por ele.",
+  "About.short2": "No Upwork, sou Expert-Vetted, um selo para o 1% melhor dos freelancers de lá.",
+  "About.short3":
+    "Construí o SmartLite, o controle de iluminação de cerca de 200 postes no Gardens by the Bay, em Singapura.",
   "About.short4": "Se eu parar, sua cópia continua rodando no seu servidor.",
   "About.whoTitle": "Quem sou eu",
   "About.who1":
@@ -436,7 +438,7 @@ export default {
   "Security.cannot1": "Passar do prazo. Execuções lead têm 3 horas.",
   "Security.cannot2": "Usar mais de 8 GB de memória ou 4.000 processos.",
   "Security.cannot3":
-    "Receber um segredo como configuração, além do próprio login do Claude. Uma execução começa com um conjunto vazio de configurações mais uma lista curta.",
+    "Receber um segredo ao começar, além do próprio login do Claude. Uma execução começa quase sem nada, só com uma lista curta de valores básicos.",
   "Security.touchAdvice":
     "Então coloque o {site} em um servidor, e sob um usuário, que guarde só o que você aceita deixar ao alcance dos agentes.",
   "Security.loginsTitle": "De quem são a assinatura e os logins que ele usa",
@@ -480,6 +482,10 @@ export default {
     "Falhas no Claude Code, no GitHub ou na sua CI são responsabilidade de quem os faz. Relate a eles.",
   "Security.readHow": "Como o {site} funciona, passo a passo",
   "Security.readDevelopers": "Detalhes técnicos para o seu desenvolvedor",
+  "Security.contactTitle": "Dúvidas sobre como rodar com segurança?",
+  "Security.contactText":
+    "Pergunte o que uma execução poderia alcançar no seu servidor antes de instalar. Eu mesmo leio e respondo cada mensagem.",
+  "Security.contactAction": "Pergunte sobre segurança",
   "Security.videoTitle": "Uma execução parada pela sua página, o motor pausado e um merge retido",
   "Security.video1": "Cartela de abertura: “{site}. Segurança: toda execução tem freios.”",
   "Security.video2":

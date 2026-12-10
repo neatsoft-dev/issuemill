@@ -19,7 +19,10 @@ export interface StageActions {
   source?: string
   /** The install guide; `undefined` while it does not exist. */
   install?: string
-  /** The newsletter button's message key: it promises the opening while there is none. */
+  /**
+   * The message key of the newsletter button on the developers' page, which is about the code
+   * opening: it promises the opening while there is none. Every other form offers new posts.
+   */
   subscribe: `NewsletterForm.submitClosed` | `NewsletterForm.submit`
 }
 

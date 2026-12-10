@@ -19,6 +19,7 @@ import {
 } from "./demo-video.ts"
 import { innerVideo } from "./page-video.ts"
 import { SITE_NAME } from "./brand.ts"
+import { withoutIsolates } from "./site.tsx"
 import { websiteNumbers } from "./numbers.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import { headingOne, hrefs, jsonLdGraph, main, pageApp, unescape } from "./page-test-kit.ts"
@@ -201,13 +202,15 @@ describe(`a topic page of How it works`, () => {
       const graph = jsonLdGraph((await get(topicPath(slug, jsonLdLanguage))).html)
       const video = graph.find((node) => node[`@type`] === `VideoObject`)
       expect(video).toMatchObject({
-        name: t.t(h1, { site: SITE_NAME }),
+        name: withoutIsolates(t.t(h1, { site: SITE_NAME })),
         inLanguage: jsonLdLanguage,
         thumbnailUrl: expect.stringMatching(new RegExp(`${VIDEO.poster}$`)),
         contentUrl: expect.stringMatching(new RegExp(`${VIDEO.mp4}$`)),
         uploadDate: VIDEO.uploadDate,
         duration: `PT${VIDEO.seconds}S`,
-        transcript: VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME })).join(` `),
+        transcript: withoutIsolates(
+          VIDEO.transcript.map((key) => t.t(key, { site: SITE_NAME })).join(` `),
+        ),
       })
     })
   }

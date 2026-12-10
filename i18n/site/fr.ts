@@ -297,6 +297,7 @@ export default {
   "SiteFooter.about": "À propos de moi",
   "SiteFooter.install": "Installation",
   "NewsletterForm.submitClosed": "Me prévenir à l’ouverture",
+  "NewsletterForm.submitPosts": "Recevoir les nouveaux articles",
   "InnerPage.byline": "Par <author>{name}</author>",
   "InnerPage.updated": "Mis à jour le {date}",
   "InnerPage.inShort": "En bref",
@@ -375,8 +376,9 @@ export default {
     "Je suis Anton Shubin, un développeur qui construit des logiciels avec des agents IA qui suivent des règles écrites. J’ai créé {site} pour mes propres projets, et il y travaille chaque jour. Le logiciel est libre ; mes services d’installation et de gestion le financent.",
   "About.short1": "Je construis des logiciels pour des clients depuis 2013.",
   "About.short2":
-    "J’ai créé {site} pour faire tourner mes propres projets, et il le fait toujours.",
-  "About.short3": "Le logiciel est libre. Mes services d’installation et de gestion le financent.",
+    "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants.",
+  "About.short3":
+    "J’ai construit SmartLite, la commande de l’éclairage d’environ 200 lampadaires à Gardens by the Bay, à Singapour.",
   "About.short4": "Si j’arrête, votre copie continue de tourner sur votre serveur.",
   "About.whoTitle": "Qui je suis",
   "About.who1":
@@ -445,7 +447,7 @@ export default {
   "Security.cannot1": "Dépasser son délai. Les exécutions lead disposent de 3 heures.",
   "Security.cannot2": "Utiliser plus de 8 Go de mémoire ou 4 000 processus.",
   "Security.cannot3":
-    "Recevoir un secret comme paramètre, à part son propre identifiant Claude. Une exécution démarre avec un ensemble de paramètres vide, plus une courte liste.",
+    "Recevoir un secret au démarrage, à part son propre identifiant Claude. Une exécution démarre presque sans rien, avec seulement une courte liste de valeurs de base.",
   "Security.touchAdvice":
     "Installez donc {site} sur un serveur, et sous un utilisateur, qui ne contient que ce que vous acceptez de laisser à la portée des agents.",
   "Security.loginsTitle": "À qui appartiennent l’abonnement et les connexions qu’il utilise",
@@ -489,6 +491,10 @@ export default {
     "Les failles de Claude Code, de GitHub ou de votre CI relèvent de leurs éditeurs. Signalez-les-leur.",
   "Security.readHow": "Comment fonctionne {site}, étape par étape",
   "Security.readDevelopers": "Les détails techniques pour votre développeur",
+  "Security.contactTitle": "Des questions pour le faire tourner en sécurité ?",
+  "Security.contactText":
+    "Demandez-moi ce qu’une exécution pourrait atteindre sur votre serveur avant de l’installer. Je lis chaque message et j’y réponds moi-même.",
+  "Security.contactAction": "Poser une question de sécurité",
   "Security.videoTitle":
     "Une exécution arrêtée depuis sa page, le moteur en pause, et un merge retenu",
   "Security.video1": "Un carton de titre : « {site}. Sécurité : chaque exécution a des freins. »",

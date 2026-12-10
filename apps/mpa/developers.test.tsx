@@ -4,6 +4,7 @@ import { MEMORY_MAX, TASKS_MAX } from "@server/engine-runs/systemd-runner.ts"
 import { LEAD_DEADLINE_SEC } from "@server/engine-queue/starter.ts"
 import Developers, { DEVELOPERS_PATH } from "./routes/[[lang]]/developers.tsx"
 import { contactPath } from "./contact-path.ts"
+import { stageActions } from "./config.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import {
@@ -69,6 +70,18 @@ describe(`the developers page`, () => {
     expect(main(html)).toContain(`data-e2e="developers-subscribe-email"`)
     expect(hrefs(main(html))).toContain(`#install`)
     expect(html).not.toContain(`data-e2e="footer-subscribe-email"`)
+  })
+
+  it(`labels its newsletter button with the stage's promise, not new posts`, async () => {
+    const { html } = await get(DEVELOPERS_PATH)
+    expect(main(html)).toMatch(
+      new RegExp(
+        `data-e2e="developers-subscribe-submit"[^>]*>\\s*${
+          siteTranslator(`en`).t(stageActions().subscribe)
+        }\\s*<`,
+      ),
+    )
+    expect(main(html)).not.toContain(siteTranslator(`en`).t(`NewsletterForm.submitPosts`))
   })
 
   it(`says the source opens soon, with no form, while the newsletter is off`, async () => {

@@ -296,6 +296,7 @@ export default {
   "SiteFooter.about": "Über mich",
   "SiteFooter.install": "Installation",
   "NewsletterForm.submitClosed": "Benachrichtige mich, wenn es öffnet",
+  "NewsletterForm.submitPosts": "Neue Beiträge per E-Mail",
   "InnerPage.byline": "Von <author>{name}</author>",
   "InnerPage.updated": "Aktualisiert am {date}",
   "InnerPage.inShort": "Kurz gesagt",
@@ -372,9 +373,10 @@ export default {
   "About.lead":
     "Ich bin Anton Shubin, ein Entwickler, der Software mit KI-Agenten baut, die festen, aufgeschriebenen Regeln folgen. Ich habe {site} für meine eigenen Projekte gebaut, und es arbeitet jeden Tag daran. Die Software ist frei; meine Einrichtung und mein Betrieb für Kunden bezahlen sie.",
   "About.short1": "Ich baue seit 2013 Software für Kunden.",
-  "About.short2": "Ich habe {site} für meine eigenen Projekte gebaut, und es läuft dort bis heute.",
+  "About.short2":
+    "Auf Upwork bin ich Expert-Vetted, eine Auszeichnung für die besten 1 % der Freelancer dort.",
   "About.short3":
-    "Die Software ist frei. Meine Einrichtung und mein Betrieb für Kunden bezahlen sie.",
+    "Ich habe SmartLite gebaut, die Lichtsteuerung für rund 200 Laternenmasten in Gardens by the Bay in Singapur.",
   "About.short4": "Wenn ich aufhöre, läuft deine Kopie auf deinem Server weiter.",
   "About.whoTitle": "Wer ich bin",
   "About.who1":
@@ -444,7 +446,7 @@ export default {
   "Security.cannot1": "Über seine Frist hinaus laufen. Lead-Läufe bekommen 3 Stunden.",
   "Security.cannot2": "Mehr als 8 GB Arbeitsspeicher oder 4.000 Prozesse nutzen.",
   "Security.cannot3":
-    "Ein Secret als Einstellung bekommen, außer seinem eigenen Claude-Login. Ein Lauf startet mit leeren Einstellungen plus einer kurzen Liste.",
+    "Beim Start ein Secret übergeben bekommen, außer seinem eigenen Claude-Login. Ein Lauf bekommt zum Start fast nichts mit, nur eine kurze Liste einfacher Werte.",
   "Security.touchAdvice":
     "Stell {site} also auf einen Server und unter einen Benutzer, der nur das enthält, worauf die Agenten ruhig zugreifen dürfen.",
   "Security.loginsTitle": "Wessen Abo und Logins es nutzt",
@@ -488,6 +490,10 @@ export default {
     "Lücken in Claude Code, GitHub oder deiner CI sind Sache ihrer Hersteller. Melde sie dort.",
   "Security.readHow": "So funktioniert {site}, Schritt für Schritt",
   "Security.readDevelopers": "Technische Details für deinen Entwickler",
+  "Security.contactTitle": "Fragen zum sicheren Betrieb?",
+  "Security.contactText":
+    "Frag mich, was ein Lauf auf deinem Server erreichen könnte, bevor du es einrichtest. Ich lese und beantworte jede Nachricht selbst.",
+  "Security.contactAction": "Frag mich zur Sicherheit",
   "Security.videoTitle":
     "Ein Lauf, auf seiner Seite gestoppt, die Engine pausiert und ein Merge zurückgehalten",
   "Security.video1": "Eine Titelkarte: „{site}. Sicherheit: Jeder Lauf hat Bremsen.“",

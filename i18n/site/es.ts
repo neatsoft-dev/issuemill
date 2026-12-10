@@ -294,6 +294,7 @@ export default {
   "SiteFooter.about": "Sobre mí",
   "SiteFooter.install": "Instalación",
   "NewsletterForm.submitClosed": "Avísame cuando se abra",
+  "NewsletterForm.submitPosts": "Envíame las nuevas entradas",
   "InnerPage.byline": "Por <author>{name}</author>",
   "InnerPage.updated": "Actualizado el {date}",
   "InnerPage.inShort": "En resumen",
@@ -369,8 +370,9 @@ export default {
   "About.lead":
     "Soy Anton Shubin, un desarrollador que construye software con agentes de IA que siguen reglas escritas. Creé {site} para mis propios proyectos, y trabaja en ellos cada día. El software es libre; mis servicios de instalación y gestión lo pagan.",
   "About.short1": "Construyo software para clientes desde 2013.",
-  "About.short2": "Creé {site} para llevar mis propios proyectos, y lo sigue haciendo.",
-  "About.short3": "El software es libre. Mis servicios de instalación y gestión lo pagan.",
+  "About.short2": "En Upwork soy Expert-Vetted, una insignia para el 1 % mejor de sus freelancers.",
+  "About.short3":
+    "Construí SmartLite, el control de iluminación de unas 200 farolas en Gardens by the Bay, en Singapur.",
   "About.short4": "Si lo dejo, tu copia sigue funcionando en tu servidor.",
   "About.whoTitle": "Quién soy",
   "About.who1":
@@ -438,7 +440,7 @@ export default {
   "Security.cannot1": "Seguir después de su plazo. Las ejecuciones lead tienen 3 horas.",
   "Security.cannot2": "Usar más de 8 GB de memoria o 4000 procesos.",
   "Security.cannot3":
-    "Recibir un secreto como ajuste, aparte de su propio inicio de sesión de Claude. Una ejecución arranca con un conjunto de ajustes vacío más una lista corta.",
+    "Recibir un secreto al arrancar, aparte de su propio inicio de sesión de Claude. Una ejecución arranca casi sin nada, solo con una lista corta de valores básicos.",
   "Security.touchAdvice":
     "Así que pon {site} en un servidor, y con un usuario, que solo tenga lo que no te importa que los agentes alcancen.",
   "Security.loginsTitle": "De quién son la suscripción y las sesiones que usa",
@@ -482,6 +484,10 @@ export default {
     "Los fallos de Claude Code, GitHub o tu CI corresponden a quienes los crean. Infórmales a ellos.",
   "Security.readHow": "Cómo funciona {site}, paso a paso",
   "Security.readDevelopers": "Detalles técnicos para tu desarrollador",
+  "Security.contactTitle": "¿Dudas sobre cómo usarlo con seguridad?",
+  "Security.contactText":
+    "Pregúntame qué podría alcanzar una ejecución en tu servidor antes de instalarlo. Leo y respondo cada mensaje yo mismo.",
+  "Security.contactAction": "Pregúntame por la seguridad",
   "Security.videoTitle":
     "Una ejecución detenida desde su página, el motor en pausa y un merge retenido",
   "Security.video1": "Una tarjeta de título: «{site}. Seguridad: cada ejecución tiene frenos».",

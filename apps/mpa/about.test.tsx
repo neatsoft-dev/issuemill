@@ -2,6 +2,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import About, { MANAGED_PATH, SETUP_PATH } from "./routes/[[lang]]/about.tsx"
 import Glossary from "./routes/[[lang]]/glossary.tsx"
+import Security, { SECURITY_PATH } from "./routes/[[lang]]/security.tsx"
 import { ABOUT_PATH } from "./components/inner-page.tsx"
 import { AUTHOR_URL, SITE_NAME } from "./brand.ts"
 import { contactPath } from "./contact-path.ts"
@@ -70,6 +71,38 @@ describe(`the about page`, () => {
     expect(hrefs(main(html))).toEqual(
       expect.arrayContaining([localePath(`de`, `/how-it-works`), localePath(`de`, `/security`)]),
     )
+  })
+
+  it(`says in short what its lead does not: the Upwork badge and SmartLite`, async () => {
+    const t = siteTranslator(`en`)
+    const { html } = await get(ABOUT_PATH)
+    const lead = unescape(t.t(`About.lead`, { site: SITE_NAME }))
+    const shorts = [`About.short1`, `About.short2`, `About.short3`, `About.short4`]
+      .map((key) => unescape(t.t(key, { site: SITE_NAME })))
+    expect(shorts.some((short) => short.includes(`Expert-Vetted`))).toBe(true)
+    expect(shorts.some((short) => short.includes(`SmartLite`))).toBe(true)
+    // No point of "In short" starts like a lead sentence after the name ("I built {site}",
+    // "The software is").
+    for (const sentence of lead.split(`. `).slice(1)) {
+      const opening = sentence.split(` `).slice(0, 3).join(` `)
+      for (const short of shorts) expect(short).not.toContain(opening)
+    }
+    for (const short of shorts) expect(unescape(main(html))).toContain(short)
+  })
+
+  it(`keeps the direction marks out of the head and the structured data in Arabic`, async () => {
+    for (const [path, component] of [[ABOUT_PATH, About], [SECURITY_PATH, Security]] as const) {
+      const { html } = await pageApp([{ path, component }])(localePath(`ar`, path))
+      const head = html.slice(0, html.indexOf(`</head>`))
+      const title = head.match(/<title>[^<]*<\/title>/)?.[0] ?? ``
+      const metas = head.match(/<meta [^>]*(name="description"|property="og:description")[^>]*>/g)
+      const jsonLd = html.match(/<script type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/g)
+      expect(title, path).toContain(SITE_NAME)
+      expect(metas?.length, path).toBe(2)
+      expect(jsonLd?.length, path).toBeGreaterThan(0)
+      for (const tag of [title, ...metas!, ...jsonLd!]) expect(tag, path).not.toMatch(/[⁨⁩]/)
+      expect(main(html), path).toContain(`⁨${SITE_NAME}⁩`)
+    }
   })
 
   it(`marks the page up as an AboutPage by its author, with its trail`, async () => {

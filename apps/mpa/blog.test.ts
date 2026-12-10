@@ -608,6 +608,21 @@ describe("a blog post", () => {
     expect(body).not.toContain(`data-e2e="cta-github"`)
   })
 
+  it("offers new posts on the blog's, the post's and the footer's newsletter buttons (#733)", async () => {
+    const button = (body: string, id: string) =>
+      textOf(
+        body.match(new RegExp(`data-e2e="${id}-subscribe-submit"[^>]*>([\\s\\S]*?)</button>`))
+          ?.[1] ?? ``,
+      ).trim()
+    const empty = (await (await blogSite(listing([]))).get("/blog")).body
+    const listed = (await (await blogSite(listing([NEWER, OLDER]))).get("/blog")).body
+    const post = (await (await blogSite(answers(FULL))).get("/blog/cron-jobs")).body
+
+    expect(button(empty, `blog`)).toBe(`Email me new posts`)
+    expect(button(listed, `footer`)).toBe(`Email me new posts`)
+    expect(button(post, `post`)).toBe(`Email me new posts`)
+  })
+
   it("puts the newsletter and read next in the post's column, under a heading smaller than the title (#416)", async () => {
     const { get } = await blogSite(answers(FULL))
     const { body } = await get("/blog/cron-jobs")

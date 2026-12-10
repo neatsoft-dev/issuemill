@@ -8,7 +8,7 @@ import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { SITE_NAME } from "./brand.ts"
 import { h } from "preact"
-import { SiteFrame } from "./site.tsx"
+import { SiteFrame, withoutIsolates } from "./site.tsx"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import type { State } from "./utils.ts"
 import siteEn from "@i18n/site/en.ts"
@@ -108,7 +108,9 @@ describe("the newsletter under another product's name", () => {
       const page = await html(localePath(language, "/subscribe"))
 
       expect(page).toContain(
-        `<title>${t.t(`NewsletterPage.subscribeTitle`, { site: SITE_NAME })}</title>`,
+        `<title>${
+          withoutIsolates(t.t(`NewsletterPage.subscribeTitle`, { site: SITE_NAME }))
+        }</title>`,
       )
       const about = page.match(/<section\b[^>]*aria-label="[^"]*"[^>]*>[\s\S]*?<\/section>/)?.[0]
       expect(text(about ?? "")).toMatch(

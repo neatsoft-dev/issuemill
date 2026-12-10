@@ -85,6 +85,11 @@ export default define.page(function Security({ state }) {
         lead={rich(`Security.lead`, { run: term(`run`), server: term(`server`) }, site)}
         updated={SECURITY_UPDATED}
         from="security"
+        contact={{
+          title: t.t(`Security.contactTitle`),
+          text: t.t(`Security.contactText`),
+          action: t.t(`Security.contactAction`),
+        }}
         video={innerVideo(SECURITY_VIDEO, t)}
         inShort={[
           t.t(`Security.short1`),

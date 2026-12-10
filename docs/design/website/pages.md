@@ -360,7 +360,7 @@ One form, used in the hero, the closing band and the footer.
 | --- | --- |
 | Label | Email |
 | Placeholder | you@example.com |
-| Button | Email me when it opens (stage 1) · Subscribe (stages 2 and 3) |
+| Button | Email me new posts (the footer and the blog) · on `/developers`, by stage: Email me when it opens (stage 1) · Subscribe (stages 2 and 3) |
 | Note under the field | One short email when something ships. You confirm first, and every email has an unsubscribe link. |
 | While sending | Sending… |
 | Success, heading | Check your inbox |
