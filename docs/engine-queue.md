@@ -880,11 +880,20 @@ line names each repost, and it starts no stuck lead run; the next sweep merges i
 the red path below. A post GitHub refuses is named on the line and changes nothing else. A shadow PR
 posts nothing.
 
+The same read tells a queued pipeline from a running one. When nothing was reposted and the
+workflow named by a pending status is `pending` in Woodpecker (queued, not started), or the
+pipeline has no workflow of that name and is itself `pending`, the PR is held with the note
+`its pipeline <id>/<n> is queued in Woodpecker, so it waits without a lead run`, and the pending
+clock below is given back, so its 2 hours count from when the pipeline runs. The workflow decides
+first because a pipeline can be `running` while one of its workflows still waits for an agent. A
+queued wait has no time limit: a lead run cannot move a Woodpecker backlog. A running, blocked or
+unreadable pipeline keeps the clock.
+
 #### A stuck PR
 
 A live gate-passed head that its checks hold for over 2 hours, counted from the first sweep that saw
-them hold it (act 7, given back by a restart), unless a sweep reposted a stale Woodpecker status
-(above), or whose merge GitHub refused 12 times (act 8 counts
+them hold it (act 7, given back by a restart and by a sweep that found its pipeline queued in
+Woodpecker), unless a sweep reposted a stale Woodpecker status (above), or whose merge GitHub refused 12 times (act 8 counts
 them), gets one lead run on its item with the reason in its brief, as a red head's lead run starts:
 with the same room, once per head (act 9), and a lead run that did not start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test
@@ -913,8 +922,10 @@ pipeline, its failed steps are read, service containers left out:
 | ------------------------------------------------------------------------------------ | -------------------------------------- |
 | A pipeline unread                                                                    | A lead run                             |
 | A pipeline ended `killed` or `canceled` that ran its repository's whole time limit   | A lead run, no log read, no restart    |
-| A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Never restarted, no log read           |
-| Every red pipeline was canceled                                                      | Held, as checks that did not finish    |
+| A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Canceled, no log read                  |
+| Every red pipeline was canceled, and this head was not restarted                     | The canceled pipelines restarted       |
+| Every red pipeline was canceled, and this head was restarted before                  | Held, as checks that did not finish    |
+| Canceled pipelines beside failed ones                                                | Only the failed ones judged            |
 | Any other pipeline with no failed step listed                                        | A lead run                             |
 | Every failed step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`  | A lead run, no log read                |
 | A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
@@ -923,15 +934,16 @@ pipeline, its failed steps are read, service containers left out:
 
 A passing fault is a dropped connection, a timeout, a registry error or a Lighthouse performance
 score, in the last 50 lines of the log; a failed test, a type error, a refused connection or a wrong
-package checksum anywhere in the log is a real failure and wins. A canceled pipeline is never a
-passing fault: a person, an agent, a newer push or the CI server itself (as when its agent dies)
-stopped it, often a lead folding the PR into a merge train, and a restart would take a CI slot
-from work that ships. Woodpecker 3.21 ends a pipeline that hits its time limit the same way as a
+package checksum anywhere in the log is a real failure and wins. A canceled pipeline is no failure
+of the code: a person, an agent, a newer push or the CI server itself (as when its agent dies)
+stopped it. Woodpecker 3.21 ends a pipeline that hits its time limit the same way as a
 cancel: `killed`, its running step `killed` with error `Canceled`. So the engine reads the
 repository's time limit too, and a pipeline that ran at least that long counts as timed out: a lead
-run takes it, since a restart would use another full CI slot. A PR
-whose red pipelines were all canceled waits like one whose checks are still running, and after 2
-hours a stuck lead run takes it. `ci_red_heads` holds one row per
+run takes it, since a restart would use another full CI slot. When every red pipeline of a head
+was canceled, they are restarted once per head, like a passing fault (act 1, written first), and
+the pending clock is given back; a restart Woodpecker refuses is named on the line (act 3). A head
+canceled again after that restart, or whose restart was refused, waits like one whose checks are still running, and after 2 hours
+a stuck lead run takes it. `ci_red_heads` holds one row per
 PR, head and act, so a head is restarted once and gets one lead run, two after a failed one: the
 row is written before the restart or rerun, and one the CI refuses is not tried again; its own
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start

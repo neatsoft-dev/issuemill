@@ -17,6 +17,7 @@ import {
   type CheckRule,
   checksHold,
   type LeadRoom,
+  MAX_PENDING_MS,
   MergeAct,
   type MergeCandidate,
   mergeCandidates,
@@ -1475,7 +1476,7 @@ for (
   })
 }
 
-for (const workflow of [`running`, `pending`, `blocked`, `skipped`, `something new`]) {
+for (const workflow of [`running`, `blocked`, `skipped`, `something new`]) {
   Deno.test(`a stale Woodpecker status whose workflow is ${workflow} is not reposted`, async () => {
     const { ci, fake, log } = await staleSweep(30, staleOn([PENDING_CI], [[`ci`, workflow]]))
     expect(ci.reads).toEqual([`19/3153`])
@@ -1495,6 +1496,67 @@ Deno.test(`a stale Woodpecker status with no workflow of its name is not reposte
   const { fake, log } = await staleSweep(30, staleOn([PENDING_CI], [[`ci-browser`, `success`]]))
   expect(fake.statuses).toEqual([])
   expect(log).toEqual([PLAIN_HOLD])
+})
+
+// A pipeline queued in Woodpecker (docs/engine-queue.md, "A stuck PR").
+
+const QUEUED_HOLD =
+  `${PLAIN_HOLD}; its pipeline 19/3153 is queued in Woodpecker, so it waits without a lead run`
+/** Over {@link MAX_PENDING_MS}, in minutes. */
+const PAST_STUCK = MAX_PENDING_MS / 60_000 + 1
+
+Deno.test(`a queued Woodpecker workflow pending for under 10 minutes is only held, with no pipeline read`, async () => {
+  const minutes = STALE_STATUS_AFTER_MS / 60_000 - 1
+  const { ci, heads, leads, log } = await staleSweep(
+    minutes,
+    staleOn([PENDING_CI], [[`ci`, `pending`]]),
+  )
+  expect(ci.reads).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.tallies.size).toBe(1)
+  expect(log).toEqual([PLAIN_HOLD])
+})
+
+Deno.test(`a workflow queued in Woodpecker for over 2 hours is held without a lead run, its pending clock given back`, async () => {
+  // Pipeline 3153 runs another workflow while this one waits for an agent.
+  const { ci, fake, heads, leads, log } = await staleSweep(
+    PAST_STUCK,
+    staleOn([PENDING_CI], [[`ci`, `pending`], [`ci-browser`, `running`]]),
+  )
+  expect(ci.reads).toEqual([`19/3153`])
+  expect(fake.statuses).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.tallies.size).toBe(0)
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([QUEUED_HOLD])
+})
+
+Deno.test(`a pipeline queued in Woodpecker with no workflow of the status's name is held without a lead run`, async () => {
+  const { heads, leads, log } = await staleSweep(PAST_STUCK, (gh, { ci }) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: [PENDING_CI] }))
+    ci.pipelines.set(`19/3153`, { status: `pending`, workflows: null })
+  })
+  expect(leads.started).toEqual([])
+  expect(heads.tallies.size).toBe(0)
+  expect(log).toEqual([QUEUED_HOLD])
+})
+
+Deno.test(`a running Woodpecker workflow pending for over 2 hours starts a stuck lead run`, async () => {
+  const { heads, leads } = await staleSweep(PAST_STUCK, staleOn([PENDING_CI], [[`ci`, `running`]]))
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Stuck}`]))
+})
+
+Deno.test(`a pending status whose pipeline cannot be read starts a stuck lead run after 2 hours`, async () => {
+  const { ci, leads } = await staleSweep(PAST_STUCK, staleOn([PENDING_CI], null))
+  expect(ci.reads).toEqual([`19/3153`])
+  expect(leads.causes).toEqual([`merge-stopped`])
+})
+
+Deno.test(`a status pending after its workflow finished is reposted, with no lead run, after 2 hours`, async () => {
+  const { fake, leads } = await staleSweep(PAST_STUCK, staleOn([PENDING_CI], [[`ci`, `success`]]))
+  expect(fake.statuses).toEqual([postOf(`success`)])
+  expect(leads.started).toEqual([])
 })
 
 Deno.test(`a pending check that is no Woodpecker status on its pipeline is never reposted`, async () => {
@@ -1674,31 +1736,69 @@ const canceledOn = (gh: FakeGh, { ci }: Fakes) => {
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `killed`, 7]], `killed`))
 }
 
-Deno.test(`a canceled pipeline of a gate-passed PR is never restarted and starts its pending clock`, async () => {
-  const { ci, heads, leads, log } = await run([candidate()], canceledOn)
-  expect(ci.restarts).toEqual([])
+Deno.test(`a canceled pipeline of a gate-passed PR is restarted once, its pending clock given back`, async () => {
+  const heads = fakeRedHeads()
+  await heads.tally(PR, HEAD, RedAct.Pending)
+  const { ci, leads, log } = await run([candidate()], canceledOn, undefined, sweepWith(heads))
+  expect(ci.restarts).toEqual([`3/41`])
   expect(ci.logReads).toEqual([])
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(1)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: its red pipelines were canceled, so they are not restarted`,
+  expect(heads.tallies.size).toBe(0)
+  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Restarted}`]))
+  expect(log).toEqual([`merge-green: ${PR} restarted 1 canceled pipeline(s) at aaaaaaa`])
+})
+
+Deno.test(`a canceled pipeline whose restart Woodpecker refuses is named and not tried again`, async () => {
+  const refuse = (gh: FakeGh, fakes: Fakes) => {
+    canceledOn(gh, fakes)
+    fakes.ci.refused.add(`3/41`)
+  }
+  const first = await run([candidate()], refuse)
+  expect(first.ci.restarts).toEqual([`3/41`])
+  expect(first.log).toEqual([`merge-green: ${PR} Woodpecker refused the restart of 3/41`])
+  expect(first.heads.rows).toEqual(
+    new Set([`${PR}@${HEAD}:${RedAct.Restarted}`, `${PR}@${HEAD}:${RedAct.Refused}`]),
+  )
+  const again = await run([candidate()], refuse, undefined, sweepWith(first.heads))
+  expect(again.ci.restarts).toEqual([])
+  expect(again.leads.started).toEqual([])
+  expect(again.log).toEqual([
+    `merge-green: ${PR} held: Woodpecker refused the restart of its canceled pipelines at aaaaaaa`,
   ])
 })
 
-Deno.test(`a canceled pipeline held for over 2 hours starts one stuck lead run, never a restart`, async () => {
-  const { ci, leads } = await run(
-    [candidate()],
-    canceledOn,
-    undefined,
-    sweepWith(fakeRedHeads(pendingSince(1))),
-  )
+Deno.test(`a pipeline canceled again after its one restart is held as checks not finished`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, `acme/rostok#1`)
+  const { ci, leads, log } = await run([candidate()], canceledOn, undefined, sweepWith(heads))
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.tallies.size).toBe(1)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: its red pipelines were canceled again after one restart at aaaaaaa`,
+  ])
+})
+
+Deno.test(`a pipeline canceled again after its one restart, held for over 2 hours, starts one stuck lead run`, async () => {
+  const heads = fakeRedHeads(pendingSince(1))
+  await heads.claim(PR, HEAD, RedAct.Restarted, `acme/rostok#1`)
+  const { ci, leads } = await run([candidate()], canceledOn, undefined, sweepWith(heads))
   expect(ci.restarts).toEqual([])
   expect(leads.causes).toEqual([`merge-stopped`])
   expect(leads.started.map(({ reason }) => reason)).toEqual([
     `${PR} passed the reviewer gate but merge on green cannot merge it: its checks held it for ` +
-    `over 2 hours at aaaaaaa: its red pipelines were canceled, so they are not restarted. Find ` +
-    `what holds it and fix that; a new head needs the reviewer gate again.`,
+    `over 2 hours at aaaaaaa: its red pipelines were canceled again after one restart at ` +
+    `aaaaaaa. Find what holds it and fix that; a new head needs the reviewer gate again.`,
   ])
+})
+
+Deno.test(`a canceled pipeline of a shadow PR is only said to be restarted, and nothing is recorded`, async () => {
+  const { ci, heads, leads, log } = await run([candidate({ live: false })], canceledOn)
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(heads.tallies.size).toBe(0)
+  expect(log).toEqual([`merge-green: ${PR} would restart 1 canceled pipeline(s)`])
 })
 
 Deno.test(`a restart Woodpecker refuses is not tried again`, async () => {

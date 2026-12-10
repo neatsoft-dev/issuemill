@@ -181,12 +181,25 @@ const CANCELED = pipelineOf(
   `killed`,
 )
 
-Deno.test(`a canceled pipeline with no failed step is never restarted and reads no log`, async () => {
+Deno.test(`every red pipeline canceled names each canceled pipeline once, for its one restart`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, CANCELED)
-  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  ci.pipelines.set(`3/42`, pipelineOf([[`e2e`, `killed`, 7]], `canceled`))
+  // Two red statuses of pipeline 41 (one per workflow) name it once.
+  expect(await judgeRed(ci, REPO, [URL, `${URL}/2`, pipelineUrl(42)])).toEqual({
+    kind: RedKind.Canceled,
+    pipelines: [REF, { id: `3`, number: `42` }],
+  })
+  expect(ci.logReads).toEqual([])
+  expect(ci.restarts).toEqual([])
+})
+
+Deno.test(`a canceled pipeline with no failed step is judged canceled and reads no log`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, CANCELED)
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled, pipelines: [REF] })
   ci.pipelines.set(`3/41`, pipelineOf([[`lint`, `killed`, 7]], `canceled`))
-  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled, pipelines: [REF] })
   expect(ci.logReads).toEqual([])
 })
 
@@ -205,9 +218,9 @@ const LIMIT_REASON = `https://ci.example.com/repos/3/pipeline/41 ran past its 60
 Deno.test(`a killed pipeline that stopped before its time limit is canceled`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, timed(3599, 60))
-  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled, pipelines: [REF] })
   ci.pipelines.set(`3/41`, timed(3623, Number.MAX_SAFE_INTEGER))
-  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled, pipelines: [REF] })
 })
 
 Deno.test(`a killed pipeline that ran its full time limit goes to a lead unread and unrestarted`, async () => {
@@ -237,14 +250,14 @@ Deno.test(`a killed pipeline with no run time, or one ending before it started, 
     ]
   ) {
     ci.pipelines.set(`3/41`, pipeline)
-    expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+    expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled, pipelines: [REF] })
   }
 })
 
 Deno.test(`a killed pipeline whose repository's time limit is unknown is canceled`, async () => {
   const ci = fakeCi()
   ci.pipelines.set(`3/41`, timed(3623))
-  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled })
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({ kind: RedKind.Canceled, pipelines: [REF] })
 })
 
 Deno.test(`a timed-out pipeline next to a canceled one goes to a lead`, async () => {

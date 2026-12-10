@@ -19,6 +19,7 @@ import {
   type CiPipelines,
   judgeRed,
   type Pipeline,
+  type PipelineRef,
   pipelineRef,
   quote,
   RedKind,
@@ -591,18 +592,15 @@ async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDep
  * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
  * failed one ({@link RedHeads}), when the room allows it ({@link LeadRoom}); else the head waits
- * for a later sweep, unrecorded. A head whose every red pipeline was canceled is never restarted:
- * it waits as one whose checks did not finish ({@link holdChecks}). A shadow PR only says what
- * would happen and records nothing, so it cannot tell a restarted head from a new one.
+ * for a later sweep, unrecorded. A head whose every red pipeline was canceled goes to
+ * {@link settleCanceled}. A shadow PR only says what would happen and records nothing, so it
+ * cannot tell a restarted head from a new one.
  */
 async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): Promise<string> {
   const repo = repoOf(pr.pr)
   const call = await judgeRed(deps.ci, repo, urls)
   const head = pr.head.slice(0, 7)
-  if (call.kind === RedKind.Canceled) {
-    const why = `its red pipelines were canceled, so they are not restarted`
-    return await holdChecks(pr, why, `held: ${why}`, deps)
-  }
+  if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
   let reason = call.kind === RedKind.Lead ? call.reason : ``
   if (call.kind !== RedKind.Lead) {
     const woodpecker = call.kind === RedKind.Restart
@@ -713,6 +711,40 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeD
 }
 
 /**
+ * What to do about `pr`, whose every red pipeline, `pipelines`, was canceled: restart them once per
+ * head ({@link RedAct.Restarted}, claimed first), as a passing fault is in {@link settleRed}. All
+ * restarted gives the pending clock back, so the new pipelines get the full wait; a refused one
+ * claims {@link RedAct.Refused} and is named. A head restarted before, canceled again, waits as one
+ * whose checks did not finish ({@link holdChecks}), so it goes to a lead run only after
+ * {@link MAX_PENDING_MS}. A shadow PR only says what would happen and records nothing.
+ */
+async function settleCanceled(
+  pr: MergeCandidate,
+  pipelines: PipelineRef[],
+  deps: MergeDeps,
+): Promise<string> {
+  const head = pr.head.slice(0, 7)
+  const what = `${pipelines.length} canceled pipeline(s)`
+  if (!pr.live) return `would restart ${what}`
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
+    const why = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
+      ? `Woodpecker refused the restart of its canceled pipelines at ${head}`
+      : `its red pipelines were canceled again after one restart at ${head}`
+    return await holdChecks(pr, why, `held: ${why}`, deps)
+  }
+  const refused = []
+  for (const ref of pipelines) {
+    if (!await deps.ci.restart(ref)) refused.push(`${ref.id}/${ref.number}`)
+  }
+  if (refused.length === 0) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+    return `restarted ${what} at ${head}`
+  }
+  await deps.redHeads.claim(pr.pr, pr.head, RedAct.Refused, pr.item)
+  return `Woodpecker refused the restart of ${refused.join(`, `)}`
+}
+
+/**
  * What to do about `pr`, stuck for `why`: past {@link MAX_MERGE_FAILURES} failed merges or
  * {@link MAX_PENDING_MS} of checks holding its head. A lead run on its item takes it, as a red
  * head's does ({@link settleRed}): when the room allows it, once per head ({@link RedAct.Stuck}),
@@ -742,7 +774,10 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
  * for over {@link MAX_PENDING_MS}, counted from the first sweep that saw them hold it, then
  * {@link settleStuck}. From {@link STALE_STATUS_AFTER_MS} on, a stale Woodpecker status in `rollup`
  * is reposted first ({@link repostStale}); a sweep that reposted one answers `line` with what it
- * posted, and starts no lead run. A shadow PR keeps no clock and only answers `line`.
+ * posted, and starts no lead run. Otherwise a status whose pipeline Woodpecker still queues gives
+ * the pending clock back and answers `line` with a note, whatever the wait: a lead run cannot move
+ * a Woodpecker backlog, so the wait counts from when the pipeline runs. A shadow PR keeps no clock
+ * and only answers `line`.
  */
 async function holdChecks(
   pr: MergeCandidate,
@@ -756,8 +791,15 @@ async function holdChecks(
   const waited = deps.now().getTime() - since.getTime()
   const stale = waited >= STALE_STATUS_AFTER_MS
     ? await repostStale(pr, rollup, deps)
-    : { reposted: false, notes: [] }
+    : { reposted: false, queued: null, notes: [] }
   // A repost settles the head on the next sweep, green or red, so it needs no lead run now.
+  if (!stale.reposted && stale.queued) {
+    // A lead run cannot move a Woodpecker backlog: the wait counts from when the pipeline runs.
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+    const queued = `its pipeline ${stale.queued} is queued in Woodpecker, so it waits without a ` +
+      `lead run`
+    return [line, queued, ...stale.notes].join(`; `)
+  }
   if (stale.reposted || waited <= MAX_PENDING_MS) return [line, ...stale.notes].join(`; `)
   const hours = MAX_PENDING_MS / 3_600_000
   const held = `its checks held it for over ${hours} hours at ${pr.head.slice(0, 7)}: ${why}`
@@ -780,6 +822,9 @@ const FINISHED = new Map<string, StatusState>([
   [`canceled`, `error`],
 ])
 
+/** Woodpecker's state of a workflow or pipeline that waits for an agent and has not started. */
+const QUEUED = `pending`
+
 /** The description of a status {@link repostStale} posts. */
 const REPOSTED = `Reposted by merge on green from the finished pipeline`
 
@@ -788,12 +833,15 @@ const REPOSTED = `Reposted by merge on green from the finished pipeline`
  * finished: Woodpecker sometimes ends a pipeline and never updates its status on GitHub. Each
  * distinct pipeline its link names is read once; the workflow named by the context's last segment
  * decides the state ({@link FINISHED}). A pipeline that cannot be read, or has no such workflow,
- * posts nothing. Answers whether a post went through, and one note per post or failed post.
+ * posts nothing. Answers whether a post went through, the first pipeline (`id/number`) whose such
+ * workflow, or when it has none the pipeline itself, Woodpecker still queues ({@link QUEUED}), and
+ * one note per post or failed post.
  */
 async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) {
   const reads = new Map<string, Promise<Pipeline | null>>()
   const notes: string[] = []
   let reposted = false
+  let queued: string | null = null
   for (const check of rollup) {
     const context = check.context ?? ``
     if (!context.startsWith(WOODPECKER_CONTEXT) || checkState(check) !== `PENDING`) continue
@@ -803,7 +851,10 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
     const at = `${ref.id}/${ref.number}`
     if (!reads.has(at)) reads.set(at, deps.ci.pipeline(ref).catch(() => null))
     const name = context.slice(context.lastIndexOf(`/`) + 1)
-    const workflow = (await reads.get(at))?.workflows?.find((flow) => flow.name === name)
+    const pipeline = await reads.get(at)
+    const workflow = pipeline?.workflows?.find((flow) => flow.name === name)
+    // A running pipeline can still queue one workflow, so the workflow decides when there is one.
+    if ((workflow?.state ?? pipeline?.status) === QUEUED) queued ??= at
     const state = workflow ? FINISHED.get(workflow.state) : undefined
     if (!state) continue
     const status = { state, context, targetUrl, description: REPOSTED }
@@ -816,7 +867,7 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
         : `could not repost ${context}: ${error}`,
     )
   }
-  return { reposted, notes }
+  return { reposted, queued, notes }
 }
 
 /**

@@ -287,8 +287,9 @@ export enum RedKind {
   /** Every red check is a GitHub Actions job of the PR's repository: re-run these runs' failed jobs. */
   Rerun,
   /**
-   * Every red pipeline was canceled, by a person, an agent, a newer push or the CI server: nothing
-   * to restart, so the PR waits like one whose checks did not finish.
+   * Every red pipeline was canceled, by a person, an agent, a newer push or the CI server: restart
+   * these pipelines once per head (`merge-green.ts`), then wait like a PR whose checks did not
+   * finish.
    */
   Canceled,
 }
@@ -298,7 +299,7 @@ export type RedCall =
   | { kind: RedKind.Restart; pipelines: PipelineRef[]; faults: CiFault[] }
   | { kind: RedKind.Rerun; runs: string[] }
   | { kind: RedKind.Lead; reason: string }
-  | { kind: RedKind.Canceled }
+  | { kind: RedKind.Canceled; pipelines: PipelineRef[] }
 
 const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })
 
@@ -327,10 +328,10 @@ export function actionsRun(url: string, repo: string): string | null {
  * quotes. Only when every log ends on a passing fault is it a restart. A pipeline that ran into its
  * time limit ({@link timedOut}) goes to a lead run at once, without a log read or a restart, since
  * a restart would use another full CI slot. A pipeline that was canceled with no failed step
- * ({@link canceledRun}) is never restarted and needs no log read: a person, an agent, a newer push
- * or the CI server stopped it, often a lead folding the PR into a merge train, and a restart would
- * take a CI slot from work that ships. When every red pipeline was canceled, the call is
- * {@link RedKind.Canceled}; beside failed ones, only the failed ones are judged.
+ * ({@link canceledRun}) needs no log read: a person, an agent, a newer push or the CI server
+ * stopped it. When every red pipeline was canceled, the call is {@link RedKind.Canceled} with each
+ * canceled pipeline once, which merge on green restarts once per head; beside failed ones, only
+ * the failed ones are judged, and the canceled ones are not restarted.
  */
 export async function judgeRed(
   ci: CiPipelines,
@@ -345,6 +346,8 @@ export async function judgeRed(
     return lead(`its red checks run on GitHub Actions and another CI, so none was restarted`)
   }
   const reads: { ref: PipelineRef; steps: Step[] }[] = []
+  // By `id/number`: two red workflows of one pipeline name it once.
+  const canceled = new Map<string, PipelineRef>()
   for (const url of urls) {
     const ref = pipelineRef(url)
     if (!ref) return lead(`a red check runs on a CI the engine cannot restart`)
@@ -356,12 +359,15 @@ export async function judgeRed(
         `${where} ran past its ${pipeline.timeout}-minute time limit, so it was not restarted`,
       )
     }
-    if (canceledRun(pipeline)) continue
+    if (canceledRun(pipeline)) {
+      canceled.set(`${ref.id}/${ref.number}`, ref)
+      continue
+    }
     const steps = redSteps(pipeline)
     if (steps.length === 0) return lead(`${where} lists no failed step`)
     reads.push({ ref, steps })
   }
-  if (reads.length === 0) return { kind: RedKind.Canceled }
+  if (reads.length === 0) return { kind: RedKind.Canceled, pipelines: [...canceled.values()] }
   const steps = reads.flatMap((read) => read.steps)
   const names = steps.map((step) => quote(step.name, MAX_STEP_NAME)).join(`, `)
   if (steps.every((step) => DETERMINISTIC.test(step.name))) {
