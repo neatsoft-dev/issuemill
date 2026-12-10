@@ -588,8 +588,8 @@ describe("the public website", () => {
     const cards: [string, OgImageKey, ReturnType<typeof siteWith>?][] = [
       ["/", "home"],
       ["/de", "home"],
-      ["/how-it-works", "features"],
-      ["/how-it-works/queue", "features"],
+      ["/how-it-works", "how-it-works"],
+      ["/how-it-works/queue", "how-it-works"],
       ["/compare", "compare"],
       ["/compare/claude-code", "compare"],
       ["/pricing", "pricing"],

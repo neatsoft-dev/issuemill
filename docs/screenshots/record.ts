@@ -145,8 +145,9 @@ const FONTS = new URL("../../apps/mpa/static/fonts/", import.meta.url)
 
 /**
  * The 1280x640 image GitHub shows when the repository link is shared. It copies the website's
- * home card (`apps/mpa/screenshots/og.html`, `apps/mpa/static/og/home.png`): the same words,
- * typefaces, colours and sprout lockup, with the dark profile capture in place of the notes one.
+ * home card (`apps/mpa/screenshots/og.html`, `apps/mpa/static/og/home.png`): the same typefaces,
+ * colours and sprout lockup, with the dark profile capture in place of the notes one. Its words
+ * are its own: the home card's words come from `OG_IMAGES` (`apps/mpa/og-images.ts`).
  */
 async function socialPreview(browser: Browser, profile: Uint8Array): Promise<Uint8Array> {
   const sans = dataUrl(await Deno.readFile(new URL("geist-sans.var.woff2", FONTS)), "font/woff2")

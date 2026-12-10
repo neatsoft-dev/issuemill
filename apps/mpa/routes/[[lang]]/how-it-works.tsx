@@ -39,7 +39,7 @@ export default define.page(function HowItWorks({ state }) {
   const values = { site: SITE_NAME }
   const head = {
     ...howItWorksHead(t),
-    og: `features` as const,
+    og: `how-it-works` as const,
     jsonLd: innerPageJsonLd({
       origin: state.webAppOrigin,
       language,

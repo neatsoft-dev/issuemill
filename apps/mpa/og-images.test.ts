@@ -3,6 +3,8 @@ import { describe, it } from "@std/testing/bdd"
 import { OG_IMAGE_SIZE, OG_IMAGES, ogImageAlt } from "./og-images.ts"
 
 const OG = new URL(`static/og/`, import.meta.url)
+/** The words `deno task og` last drew, written by `screenshots/og.ts`. */
+const DRAWN = new URL(`screenshots/og-drawn.json`, import.meta.url)
 /** Every PNG starts with these eight bytes, then its IHDR chunk (PNG spec, section 5.2). */
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
@@ -31,11 +33,24 @@ describe("the Open Graph cards of the website's pages", () => {
     expect(files.sort()).toEqual(Object.keys(OG_IMAGES).map((key) => `${key}.png`).sort())
   })
 
+  it("ships cards drawn from the words in OG_IMAGES, not from older ones", async () => {
+    // A missing file reads as `undefined`, so it fails with the same hint as stale words.
+    const drawn = await Deno.readTextFile(DRAWN).then(JSON.parse, () => undefined)
+    expect(drawn, `The cards are stale: run \`deno task --cwd apps/mpa og\``).toEqual(OG_IMAGES)
+  })
+
   it("describes each card in its alt text by the product, its headline and its line", () => {
     for (const [key, { headline, line }] of Object.entries(OG_IMAGES)) {
       expect(ogImageAlt(key as keyof typeof OG_IMAGES)).toBe(
-        `Issuemill card: ${headline}. ${line}.`,
+        `Issuemill card: ${headline.replace(/\.$/, ``)}. ${line}.`,
       )
+    }
+  })
+
+  it("never puts two periods in a row in the alt text, even after a headline that ends in one", () => {
+    expect(OG_IMAGES.home.headline.endsWith(`.`)).toBe(true)
+    for (const key of Object.keys(OG_IMAGES)) {
+      expect(ogImageAlt(key as keyof typeof OG_IMAGES)).not.toContain(`..`)
     }
   })
 })

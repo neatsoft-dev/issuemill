@@ -10,6 +10,8 @@ import { OG_IMAGE_SIZE, OG_IMAGES } from "../og-images.ts"
 
 const MPA = new URL(`../`, import.meta.url)
 const OUT = new URL(`static/og/`, MPA)
+/** The words of every card as last drawn, outside `static/` so it is not served. */
+const DRAWN = new URL(`screenshots/og-drawn.json`, MPA)
 const ORIGIN = `http://og.invalid`
 /** A card past this size is too heavy for a link preview. */
 const MAX_BYTES = 150 * 1024
@@ -58,6 +60,8 @@ try {
     if (size > MAX_BYTES) throw new Error(`${target} is ${size} bytes, over ${MAX_BYTES}`)
     console.log(`${target} ${size} bytes`)
   }
+  // The words just drawn, so `og-images.test.ts` fails when `OG_IMAGES` changes without a redraw.
+  await Deno.writeTextFile(DRAWN, `${JSON.stringify(OG_IMAGES, null, 2)}\n`)
 } finally {
   await browser.close()
   await Deno.remove(scratch, { recursive: true })

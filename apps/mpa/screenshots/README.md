@@ -109,3 +109,6 @@ deno task --cwd apps/mpa og
 It opens `og.html` in the pinned Playwright's Chromium, with no server and nothing loaded from
 outside, and shrinks each file with ImageMagick (`magick`). It fails when a card is over 150 KB.
 A new key needs its PNG, or `apps/mpa/og-images.test.ts` fails.
+The script also writes the words it drew to `apps/mpa/screenshots/og-drawn.json`, and that test
+fails when they differ from `OG_IMAGES`, so a change to a card's words (or to a price on the
+pricing card) without a redraw cannot land.

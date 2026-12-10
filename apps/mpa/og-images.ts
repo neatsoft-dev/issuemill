@@ -13,7 +13,7 @@ function usd(cents: number): string {
 /** The pages that have an Open Graph image of their own, at `/og/<key>.png`. */
 export type OgImageKey =
   | `home`
-  | `features`
+  | `how-it-works`
   | `compare`
   | `pricing`
   | `docs`
@@ -36,19 +36,19 @@ export interface OgImage {
  */
 export const OG_IMAGES: Record<OgImageKey, OgImage> = {
   home: {
-    eyebrow: `Live panel for Claude Code`,
-    headline: `Every headless Claude Code run, live in one panel`,
-    line: `GitHub issues · a reviewer before every merge · a daily limit per group`,
+    eyebrow: `Software built by AI agents`,
+    headline: `AI agents build your software. I run them for you.`,
+    line: `You say what to build · agents write and check it · I answer for the result`,
   },
-  features: {
-    eyebrow: `Features`,
-    headline: `What ${SITE_NAME} does while you are not watching`,
-    line: `An issue queue · one lead per issue · a reviewer · a daily limit per group`,
+  "how-it-works": {
+    eyebrow: `How it works`,
+    headline: `How ${SITE_NAME} turns your task list into finished code`,
+    line: `An agent does each task · a second one checks it · it goes in when tests pass`,
   },
   compare: {
     eyebrow: `Compare`,
-    headline: `${SITE_NAME} vs Copilot agent, Codex, Jules, OpenHands`,
-    line: `Who picks the work, who reviews and merges, what it costs`,
+    headline: `${SITE_NAME} compared: Claude Code, hosted agents, hiring`,
+    line: `What each option costs, where it runs and when to choose it`,
   },
   pricing: {
     eyebrow: `Pricing`,
@@ -93,5 +93,6 @@ export function ogImageUrl(origin: string, key: OgImageKey): string {
 /** The alt text of a page's Open Graph image: the card's words, as a reader hears them. */
 export function ogImageAlt(key: OgImageKey): string {
   const { headline, line } = OG_IMAGES[key]
-  return `${SITE_NAME} card: ${headline}. ${line}.`
+  // A headline that is a full sentence ends in its own period; add none after it.
+  return `${SITE_NAME} card: ${headline.replace(/\.$/, ``)}. ${line}.`
 }

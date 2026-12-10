@@ -50,7 +50,7 @@ export const handler = define.handlers({
           path={topicPath(topic.slug)}
           head={{
             ...head,
-            og: `features`,
+            og: `how-it-works`,
             ogType: `article`,
             jsonLd: innerPageJsonLd({
               origin: ctx.state.webAppOrigin,

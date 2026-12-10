@@ -416,4 +416,4 @@ The "what you pay Anthropic" figure is two plain cards for now; it moves to the 
 | the source opens | launch, go live | Matches the stage |
 | I | we, our team | One person builds it |
 
-Seed's leftover strings break this list today: the blog intro, the subscribe form and the unsubscribe page say "we", and the features pages and the share images (`apps/mpa/og-images.ts`) say "daily budget".
+Seed's leftover strings break this list today: the blog intro, the blog's share image (`apps/mpa/og-images.ts`), the subscribe form and the unsubscribe page say "we".
