@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { ghCli, PENDING_PULLS_MAX, REPO_IDENTITY_JQ } from "./github.ts"
+import { ghCli, PENDING_PULLS_MAX, PULL_BODY_JQ, REPO_IDENTITY_JQ } from "./github.ts"
 import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -874,6 +874,80 @@ Deno.test(`a status post to a malformed repository or commit never reaches gh`, 
   await expect(github.postStatus(`acme/..`, SHA, POSTED)).rejects.toThrow(`no owner/repo#n`)
   await expect(github.postStatus(`acme/shop`, `../x`, POSTED)).rejects.toThrow(`no commit`)
   expect(fake.calls).toEqual([])
+})
+
+const MARKER = `<!-- ci-trigger ${SHA} -->`
+const OLD_MARKER = `<!-- ci-trigger ${`b`.repeat(40)} -->`
+/** The body `triggerPipeline` last wrote to {@link REF}. */
+const written = (fake: FakeGh) => fake.pullBodies.get(REF)
+
+Deno.test(`triggering a pipeline appends a hidden line naming the head to the PR body`, async () => {
+  const { fake, github } = setup()
+  fake.pullBodies.set(REF, `Fixes #2`)
+  await github.triggerPipeline(REF, SHA)
+  expect(written(fake)).toBe(`Fixes #2\n\n${MARKER}`)
+  expect(fake.triggered).toEqual([REF])
+  expect(fake.calls).toEqual([
+    [`gh`, `api`, `repos/acme/shop/pulls/3`, `--jq`, PULL_BODY_JQ],
+    [
+      `gh`,
+      `api`,
+      `--method`,
+      `PATCH`,
+      `repos/acme/shop/pulls/3`,
+      `-f`,
+      `body=Fixes #2\n\n${MARKER}`,
+    ],
+  ])
+})
+
+Deno.test(`triggering a pipeline replaces the line an earlier head left`, async () => {
+  const { fake, github } = setup()
+  fake.pullBodies.set(REF, `Fixes #2\n\n${OLD_MARKER}`)
+  await github.triggerPipeline(REF, SHA)
+  expect(written(fake)).toBe(`Fixes #2\n\n${MARKER}`)
+})
+
+Deno.test(`triggering a pipeline again at the same head removes its line, so the body still changes`, async () => {
+  const { fake, github } = setup()
+  fake.pullBodies.set(REF, `Fixes #2\n\n${MARKER}`)
+  await github.triggerPipeline(REF, SHA)
+  expect(written(fake)).toBe(`Fixes #2`)
+  await github.triggerPipeline(REF, SHA)
+  expect(written(fake)).toBe(`Fixes #2\n\n${MARKER}`)
+})
+
+Deno.test(`triggering a pipeline on an empty body writes the line alone`, async () => {
+  const { fake, github } = setup()
+  await github.triggerPipeline(REF, SHA)
+  expect(written(fake)).toBe(MARKER)
+})
+
+Deno.test(`a trigger at a malformed head or pull request never reaches gh`, async () => {
+  const { fake, github } = setup()
+  await expect(github.triggerPipeline(REF, `../x`)).rejects.toThrow(`no commit sha`)
+  await expect(github.triggerPipeline(REF, `A`.repeat(40))).rejects.toThrow(`no commit sha`)
+  await expect(github.triggerPipeline(`acme/..#3`, SHA)).rejects.toThrow(`no owner/repo#n`)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`a trigger whose body read or write fails throws without the body's text`, async () => {
+  const secret = `the body names a secret`
+  const fails = (failing: `read` | `write`) =>
+    ghCli((argv) => {
+      const write = argv.includes(`PATCH`)
+      const fail = write === (failing === `write`)
+      return Promise.resolve({
+        success: !fail,
+        code: fail ? 1 : 0,
+        stdout: fail ? `` : `${secret}\n`,
+        stderr: fail ? `gh: ${secret} (HTTP 422)` : ``,
+      })
+    })
+  for (const failing of [`read`, `write`] as const) {
+    const error = await fails(failing).triggerPipeline(REF, SHA).catch((error) => error)
+    expect(error.message).toBe(`gh api repos/acme/shop/pulls/3 failed (HTTP 422)`)
+  }
 })
 
 Deno.test(`the merge squashes, deletes the branch and pins the head commit`, async () => {

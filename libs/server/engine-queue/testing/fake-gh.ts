@@ -17,6 +17,7 @@ import {
   type Issue,
   type MainCommit,
   MERGE_PR_FIELDS,
+  PULL_BODY_JQ,
   RAW_FILE,
   REPO_IDENTITY_JQ,
   REPO_NAME_JQ,
@@ -217,6 +218,13 @@ export interface FakeGh {
   /** The delivery ids a redelivery was sent for, in order. */
   redelivered: string[]
   /**
+   * Pull request bodies by `owner/repo#n`, empty when missing; a body edit sets it. A ref in
+   * `failing` fails the read, and `trigger <ref>` in `refused` makes the edit fail.
+   */
+  pullBodies: Map<string, string>
+  /** The pull requests whose body an edit changed, in order. */
+  triggered: string[]
+  /**
    * The commit statuses posted, in order. A post also sets that context's state and link in the
    * rollup of every merge view whose head is that commit, as GitHub does. `status <repo>` in
    * `refused` makes every post there fail.
@@ -274,6 +282,8 @@ export function fakeGh(): FakeGh {
     noPullUrl: new Set(),
     hooks: new Map(),
     redelivered: [],
+    pullBodies: new Map(),
+    triggered: [],
     statuses: [],
     view: (issue, repo = `spy4x/seed`) => ({
       ...issue,
@@ -364,6 +374,24 @@ function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandRes
   return missing
     ? { success: false, code: 1, stdout, stderr: `gh: Could not resolve` }
     : done(stdout)
+}
+
+/** The answer to a body read or edit `triggerPipeline` sends, or `null` for any other call. */
+function pullBodyAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
+  const edit = args[1] === `--method` && args[2] === `PATCH`
+  const path = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec((edit ? args[3] : args[1]) ?? ``)
+  if (args[0] !== `api` || !path) return null
+  const ref = `${path[1]}#${path[2]}`
+  if (!edit) {
+    if (args[2] !== `--jq` || args[3] !== PULL_BODY_JQ) return failed(`unknown filter`)
+    if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    return done(`${fake.pullBodies.get(ref) ?? ``}\n`)
+  }
+  if (args[4] !== `-f` || !args[5]?.startsWith(`body=`)) return failed(`HTTP 422`)
+  if (fake.refused.has(`trigger ${ref}`)) return failed(`HTTP 422: Validation Failed`)
+  fake.pullBodies.set(ref, args[5].slice(`body=`.length))
+  fake.triggered.push(ref)
+  return done(`{}`)
 }
 
 /** The answer to a commit status post `postStatus` sends, or `null` for any other call. */
@@ -619,6 +647,8 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (hookCall) return hookCall
   const statusCall = statusAnswer(fake, args)
   if (statusCall) return statusCall
+  const bodyCall = pullBodyAnswer(fake, args)
+  if (bodyCall) return bodyCall
   if (args[0] === `api` && args[1] === `--method` && args[2] === `POST`) {
     const link = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(args[3])
     const id = Number(args[5]?.slice(`issue_id=`.length))

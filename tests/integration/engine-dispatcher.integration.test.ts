@@ -2264,6 +2264,18 @@ Deno.test(`a conflicting head's lead run is claimed once and can be released`, a
   })
 })
 
+Deno.test(`a head's pipeline trigger is claimed once and can be released`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    const claim = () => heads.claim(GATE_PR, GATE_HEAD, RedAct.Triggered, GATE_PR)
+    expect(await claim()).toBe(true)
+    expect(await claim()).toBe(false)
+    await heads.release(GATE_PR, GATE_HEAD, RedAct.Triggered)
+    expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Triggered)).toBe(false)
+    expect(await claim()).toBe(true)
+  })
+})
+
 Deno.test(`a tallied act counts each record and keeps the time of the first`, async () => {
   await withSchema(async (sql) => {
     let at = NOW

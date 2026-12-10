@@ -293,7 +293,7 @@ export function redChecks(all: Rollup): string[] | null {
   return red.length > 0 ? red.map((check) => check.targetUrl ?? check.detailsUrl ?? ``) : null
 }
 
-/** Why a head with no checks at all is held: its webhook may be lost ({@link redeliverLost}). */
+/** Why a head with no checks at all is held: its webhook may be lost ({@link wakeLostPipeline}). */
 const NO_CHECKS = `its head has no checks`
 
 /**
@@ -301,6 +301,13 @@ const NO_CHECKS = `its head has no checks`
  * `pull_request` webhook counts as lost: 10 minutes, as the old engine waited.
  */
 export const REDELIVER_AFTER_MS = 10 * 60 * 1000
+
+/**
+ * How long a gate-passed head may have no checks, counted from its gate comment, before the
+ * engine triggers a pipeline itself by editing the PR's body ({@link GitHub.triggerPipeline}): 30
+ * minutes, time for a redelivery at {@link REDELIVER_AFTER_MS} to bring the checks first.
+ */
+export const TRIGGER_AFTER_MS = 30 * 60 * 1000
 
 /**
  * The pause before a second read of a PR GitHub calls `UNKNOWN`. GitHub works out mergeability
@@ -419,6 +426,8 @@ export enum RedAct {
   MergeFailed = 8,
   /** A lead run took a head stuck past {@link MAX_MERGE_FAILURES} or {@link MAX_PENDING_MS}. */
   Stuck = 9,
+  /** A pipeline was triggered by a body edit on a head with no checks ({@link TRIGGER_AFTER_MS}). */
+  Triggered = 10,
 }
 
 /** How often an act on a head was recorded, and when first. */
@@ -560,9 +569,10 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
  * counts as lost: GitHub is asked to redeliver it ({@link GitHub.redeliverPull}), once per head
  * ({@link RedAct.Redelivered}), the row written first so no later sweep sends a second one. Only
  * a pass that found no delivery to send, or could not read the deliveries, gives the row back, so
- * a later sweep looks again. A shadow PR only says what would happen.
+ * a later sweep looks again. From {@link TRIGGER_AFTER_MS} on, {@link triggerLost} replaces the
+ * redelivery. A shadow PR only says what would happen.
  */
-async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
+async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
   const marker = `<!-- gate-passed ${pr.head} -->`
   const gate = (view.comments ?? []).findLast((comment) =>
     comment.author?.login === install().owner && comment.body.slice(0, TEXT_MAX).includes(marker)
@@ -570,6 +580,7 @@ async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDep
   const waited = deps.now().getTime() - Date.parse(gate?.createdAt ?? ``)
   // No gate time reads as NaN, which never reaches the wait.
   if (!(waited >= REDELIVER_AFTER_MS)) return null
+  if (waited >= TRIGGER_AFTER_MS) return await triggerLost(pr, deps)
   const head = pr.head.slice(0, 7)
   if (!pr.live) return `would redeliver its lost webhook at ${head}`
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Redelivered, pr.item)) {
@@ -585,6 +596,28 @@ async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDep
   if (sent.kind === Redelivered.Refused) return `${sent.why}, not tried again at ${head}`
   await deps.redHeads.release(pr.pr, pr.head, RedAct.Redelivered)
   return `no webhook to redeliver at ${head}: ${sent.why}`
+}
+
+/**
+ * What to add to the hold of `pr`, whose head has had no checks for {@link TRIGGER_AFTER_MS}: a
+ * pipeline triggered by a body edit ({@link GitHub.triggerPipeline}), once per head
+ * ({@link RedAct.Triggered}), the row written first so no later sweep edits again. A trigger gives
+ * the pending clock back, so a stuck lead run waits {@link MAX_PENDING_MS} from it; one that fails
+ * gives its row back, so a later sweep tries again. A shadow PR only says what would happen.
+ */
+async function triggerLost(pr: MergeCandidate, deps: MergeDeps) {
+  const head = pr.head.slice(0, 7)
+  if (!pr.live) return `would trigger a pipeline at ${head}`
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Triggered, pr.item)) {
+    return `a pipeline was triggered once at ${head} already`
+  }
+  const error = await deps.github.triggerPipeline(pr.pr, pr.head).then(() => null, messageOf)
+  if (error !== null) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.Triggered)
+    return `could not trigger a pipeline at ${head}: ${error}`
+  }
+  await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+  return `triggered a pipeline at ${head} by editing the PR body`
 }
 
 /**
@@ -898,7 +931,7 @@ async function settlePull(
   const decided = verdict(pr, view, main)
   const head = pr.head.slice(0, 7)
   if (decided.act === MergeAct.Hold) {
-    const lost = decided.why === NO_CHECKS ? await redeliverLost(pr, view, deps) : null
+    const lost = decided.why === NO_CHECKS ? await wakeLostPipeline(pr, view, deps) : null
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
     const rollup = view.statusCheckRollup ?? []

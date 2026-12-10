@@ -851,8 +851,8 @@ guard: it makes GitHub itself refuse a merge the engine should not make, by any 
 
 A gate-passed head with no checks at all, on a project that lists required checks, most likely lost
 its `pull_request` webhook, so nothing
-would ever start its pipeline. Ten minutes after the owner's gate comment on that head, merge on
-green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
+would ever start its pipeline. From ten minutes after the owner's gate comment on that head until
+the trigger at 30 minutes (below), merge on green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
 `redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
 the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), it takes the newest failed delivery of an `opened`, `synchronize` or
 `reopened` event whose payload names the PR at that head, reading at most 10 payloads, and
@@ -865,6 +865,20 @@ later sweep sends a second one, even when GitHub refused it. Only a pass that fo
 delivery, or could not read the hooks or their deliveries, gives the row back, so a later sweep
 looks again. The PR stays held either way, and its line says what happened. A shadow PR only says
 it would redeliver.
+
+Often there is nothing to redeliver: Woodpecker answered the webhook but made no pipeline. So 30
+minutes after the gate comment (`TRIGGER_AFTER_MS`, `merge-green.ts`) the engine triggers a
+pipeline itself instead of redelivering, and spends no lead run on it. Woodpecker has no API call
+that starts a pull request pipeline for a head, so merge on green edits the PR's body
+(`triggerPipeline`, `github.ts`): it keeps one hidden line, `<!-- ci-trigger <head> -->`, replacing
+an earlier head's, and removes the line when it already names this head, since GitHub sends its
+`edited` webhook only when the body changes. On that webhook Woodpecker runs a
+`pull_request_metadata` pipeline on the same head. It reports as `ci/woodpecker/pr/*`, the
+required checks, only on an installation whose status format maps `pull_request_metadata` to `pr`
+and whose workflows run on that event, as this one's do. Each head is triggered once: its
+`ci_red_heads` row (act 10) is written before the edit, and an edit that fails gives the row back,
+so a later sweep tries again. A trigger gives the pending clock (act 7, below) back, so the stuck
+lead run's 2 hours count from it. A shadow PR only says it would trigger a pipeline.
 
 #### A stale pending Woodpecker status
 
@@ -892,8 +906,8 @@ unreadable pipeline keeps the clock.
 #### A stuck PR
 
 A live gate-passed head that its checks hold for over 2 hours, counted from the first sweep that saw
-them hold it (act 7, given back by a restart and by a sweep that found its pipeline queued in
-Woodpecker), unless a sweep reposted a stale Woodpecker status (above), or whose merge GitHub refused 12 times (act 8 counts
+them hold it (act 7, given back by a restart, by a triggered pipeline and by a sweep that found
+its pipeline queued in Woodpecker), unless a sweep reposted a stale Woodpecker status (above), or whose merge GitHub refused 12 times (act 8 counts
 them), gets one lead run on its item with the reason in its brief, as a red head's lead run starts:
 with the same room, once per head (act 9), and a lead run that did not start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test

@@ -4,9 +4,10 @@
  * shape throws, naming the command. These methods write to GitHub, the same list as
  * `GITHUB_WRITES` (`read-only.ts`):
  * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed},
- *   {@link GitHub.redeliverPull} and {@link GitHub.postStatus}: only merge on green
- *   (`merge-green.ts`), the last three for a red GitHub Actions run, a gate-passed head with no
- *   checks and a Woodpecker status left pending after its workflow finished;
+ *   {@link GitHub.redeliverPull}, {@link GitHub.triggerPipeline} and {@link GitHub.postStatus}:
+ *   only merge on green (`merge-green.ts`), the last four for a red GitHub Actions run, a
+ *   gate-passed head with no checks (the middle two) and a Woodpecker status left pending after
+ *   its workflow finished;
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
  *   (`release-tag.ts`);
  * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
@@ -434,6 +435,12 @@ export const woodpeckerHooksJq = (origin: string): string =>
 /** The `--jq` filter that prints the pull request a delivery's payload names: number and head. */
 export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\(.head.sha)"`
 
+/** The `--jq` filter that prints a pull request's body, or nothing when it has none. */
+export const PULL_BODY_JQ = `.body // ""`
+
+/** The hidden line {@link GitHub.triggerPipeline} keeps in a PR's body, at any head. */
+const CI_TRIGGER = /\n*<!-- ci-trigger [0-9a-f]{40} -->/g
+
 /** The `pull_request` actions that start a Woodpecker pipeline. */
 const PIPELINE_ACTIONS = [`opened`, `synchronize`, `reopened`]
 
@@ -745,6 +752,15 @@ export interface GitHub {
    * error text, when a read fails.
    */
   redeliverPull(ref: string, head: string): Promise<Redelivery>
+  /**
+   * Edits the body of the pull request `ref` so GitHub sends an `edited` webhook, on which
+   * Woodpecker runs a pipeline at the PR's head. The body keeps one hidden line,
+   * `<!-- ci-trigger <head> -->`, which replaces any earlier head's; when the body already holds
+   * `head`'s, the line is removed instead, so the body always changes (GitHub sends `edited` only
+   * on a change). Throws on a malformed `ref` or `head` before any `gh` call, and when `gh` fails,
+   * naming only the path and HTTP code: `gh`'s error text could quote the body.
+   */
+  triggerPipeline(ref: string, head: string): Promise<void>
   /**
    * Sets the commit status `status.context` on the commit `sha` of `repo`. GitHub keeps the newest
    * status of each context, so the same post twice changes nothing. Throws on a malformed `repo`
@@ -1429,6 +1445,24 @@ export function ghCli(exec: Exec): GitHub {
         }
       }
       return nothing
+    },
+    async triggerPipeline(ref, head) {
+      const [repo, n] = parts(ref)
+      if (!/^[0-9a-f]{40}$/.test(head)) throw new Error(`${head.slice(0, 40)} is no commit sha`)
+      const path = `repos/${repo}/pulls/${n}`
+      const api = async (args: string[]) => {
+        const out = await exec([`gh`, `api`, ...args], {
+          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+        })
+        if (out.success) return out.stdout
+        const code = /HTTP \d{3}/.exec(out.stderr)?.[0]
+        throw new Error(`gh api ${path} failed${code ? ` (${code})` : ``}`)
+      }
+      const body = (await api([path, `--jq`, PULL_BODY_JQ])).replace(/\n$/, ``)
+      const marker = `<!-- ci-trigger ${head} -->`
+      const rest = body.replace(CI_TRIGGER, ``)
+      const next = body.includes(marker) ? rest : rest ? `${rest}\n\n${marker}` : marker
+      await api([`--method`, `PATCH`, path, `-f`, `body=${next}`])
     },
     async postStatus(repo, sha, { state, context, targetUrl, description }) {
       const [checked] = parts(`${repo}#1`)

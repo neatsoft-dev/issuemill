@@ -28,6 +28,7 @@ import {
   RedAct,
   redChecks,
   STALE_STATUS_AFTER_MS,
+  TRIGGER_AFTER_MS,
   UNKNOWN_WAIT_MS,
   verdict,
 } from "./merge-green.ts"
@@ -1100,6 +1101,108 @@ Deno.test(`a shadow PR with no checks only says it would redeliver its webhook`,
   expect(hookCalls(fake)).toEqual([])
   expect(heads.rows).toEqual(new Set())
   expect(log).toEqual([`${LOST_HELD}; would redeliver its lost webhook at aaaaaaa`])
+})
+
+// A head with no checks past TRIGGER_AFTER_MS (docs/engine-queue.md, "A head with no checks").
+
+const TRIGGERED = `${LOST_HELD}; triggered a pipeline at aaaaaaa by editing the PR body`
+const row = (act: RedAct) => `${PR}@${HEAD}:${act}`
+const LOST_HOOKS = [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]
+const TRIGGER_MINUTES = TRIGGER_AFTER_MS / 60_000
+
+Deno.test(`a head with no checks for 30 minutes gets a pipeline triggered by a body edit, not a redelivery`, async () => {
+  const { fake, log, heads, leads } = await run(
+    [listed()],
+    lostSetup(LOST_HOOKS, TRIGGER_MINUTES),
+  )
+  expect(fake.triggered).toEqual([PR])
+  expect(hookCalls(fake)).toEqual([])
+  expect(heads.rows).toEqual(new Set([row(RedAct.Triggered)]))
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([TRIGGERED])
+})
+
+Deno.test(`a head with no checks for 29 minutes is still only redelivered`, async () => {
+  const { fake, log } = await run([listed()], lostSetup(LOST_HOOKS, TRIGGER_MINUTES - 1))
+  expect(fake.triggered).toEqual([])
+  expect(fake.redelivered).toEqual([LOST])
+  expect(log).toEqual([`${LOST_HELD}; redelivered its lost webhook at aaaaaaa (delivery ${LOST})`])
+})
+
+Deno.test(`a head with no checks under 10 minutes triggers nothing`, async () => {
+  const { fake, log } = await run([listed()], lostSetup(LOST_HOOKS, 9))
+  expect(fake.triggered).toEqual([])
+  expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/pulls/`)))).toEqual([])
+  expect(log).toEqual([LOST_HELD])
+})
+
+Deno.test(`a head whose webhook was redelivered at 10 minutes still gets a pipeline triggered at 30`, async () => {
+  const heads = fakeRedHeads()
+  heads.rows.add(row(RedAct.Redelivered))
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
+  const { fake, log } = await run([listed()], lostSetup(LOST_HOOKS, 31), undefined, fakes)
+  expect(fake.triggered).toEqual([PR])
+  expect(log).toEqual([TRIGGERED])
+})
+
+Deno.test(`a shadow PR with no checks for 30 minutes only says it would trigger a pipeline`, async () => {
+  const { fake, log, heads } = await run([listed({ live: false })], lostSetup(LOST_HOOKS, 31))
+  expect(fake.triggered).toEqual([])
+  expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/pulls/`)))).toEqual([])
+  expect(heads.rows).toEqual(new Set())
+  expect(log).toEqual([`${LOST_HELD}; would trigger a pipeline at aaaaaaa`])
+})
+
+Deno.test(`a head with checks never gets a pipeline triggered`, async () => {
+  const { fake } = await run([listed()], (fake) => {
+    lostSetup(LOST_HOOKS, 31)(fake)
+    fake.mergeViews.set(PR, { ...unchecked(31), statusCheckRollup: [status(CI, `PENDING`)] })
+  })
+  expect(fake.triggered).toEqual([])
+})
+
+Deno.test(`a pipeline is triggered once per head, and the next sweep says so`, async () => {
+  const first = await run([listed()], lostSetup(LOST_HOOKS, 31))
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() }
+  const second = await run([listed()], lostSetup(LOST_HOOKS, 40), undefined, fakes)
+  expect(second.fake.triggered).toEqual([])
+  expect(hookCalls(second.fake)).toEqual([])
+  expect(second.log).toEqual([
+    `${LOST_HELD}; a pipeline was triggered once at aaaaaaa already`,
+  ])
+})
+
+Deno.test(`a trigger GitHub refuses is one line, and a later sweep tries again`, async () => {
+  const first = await run([listed()], (fake) => {
+    lostSetup(LOST_HOOKS, 31)(fake)
+    fake.refused.add(`trigger ${PR}`)
+  })
+  expect(first.fake.triggered).toEqual([])
+  expect(first.heads.rows).toEqual(new Set())
+  expect(first.log).toEqual([
+    `${LOST_HELD}; could not trigger a pipeline at aaaaaaa: ` +
+    `gh api repos/${REPO}/pulls/5 failed (HTTP 422)`,
+  ])
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() }
+  const second = await run([listed()], lostSetup(LOST_HOOKS, 41), undefined, fakes)
+  expect(second.fake.triggered).toEqual([PR])
+})
+
+Deno.test(`a trigger gives the pending clock back, so the stuck lead run counts from it`, async () => {
+  const hours = (n: number) => new Date(ROOM_NOW.getTime() - n * 3_600_000)
+  const heads = fakeRedHeads()
+  heads.tallies.set(row(RedAct.Pending), { count: 20, since: hours(3) })
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
+  const first = await run([listed()], lostSetup(LOST_HOOKS, 181), undefined, fakes)
+  expect(first.log).toEqual([TRIGGERED])
+  expect(first.leads.started).toEqual([])
+  expect(heads.tallies.get(row(RedAct.Pending))?.since).toEqual(ROOM_NOW)
+  // An hour after the trigger, still no checks: held, no lead run.
+  heads.tallies.set(row(RedAct.Pending), { count: 4, since: hours(1) })
+  const later = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
+  const second = await run([listed()], lostSetup(LOST_HOOKS, 241), undefined, later)
+  expect(second.leads.started).toEqual([])
+  expect(second.log).toEqual([`${LOST_HELD}; a pipeline was triggered once at aaaaaaa already`])
 })
 
 // Rows 17 to 20: main.

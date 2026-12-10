@@ -60,6 +60,7 @@ export const GITHUB_WRITES = [
   `commentIssue`,
   `createPull`,
   `redeliverPull`,
+  `triggerPipeline`,
   `postStatus`,
 ] as const satisfies readonly (keyof GitHub)[]
 
