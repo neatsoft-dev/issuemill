@@ -21,8 +21,13 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **A change a person sees:** before review, walk each changed screen in Chromium at 390 and 360 px,
   in English and in Arabic (or the app's other right-to-left language), with
   `deno task screens <route>` (`--admin` for the admin app) where the repository has it, never a
-  temporary walk spec. Check that every interpolated name, number, sum or duration reads whole and
-  in order in Arabic, a zero or plural form chosen from the number, never its formatted digits;
+  temporary walk spec. The brief names each changed state `screens` cannot reach (seeded rows, a
+  conflict, a website page) and how to reach it, so neither the implementer nor the reviewer writes
+  a seeding script. Fill the screen with the longest realistic values (a long name, a large sum, a
+  many-word label). List every component that draws a changed style, class or token, found with
+  `git grep`, and walk each one. Check that every interpolated name, number, sum or duration reads
+  whole and in order in Arabic, a zero or plural form chosen from the number, never its formatted
+  digits; code and sample blocks keep left-to-right (`dir="ltr"`) inside the Arabic page;
   every label, hint, empty and offline state, and each earlier state kept unless the spec removes
   it; every dialog closes with focus back on the control that opened it. The report lists each spec
   line with the `file:line` that meets it, or the departure and why; a line that changes with the
@@ -37,7 +42,7 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   permissions (its task's Deno flags, user and environment), with the command and output in the PR
   body.
 - **A demo video:** run its recipe's browser steps once against the dev stack before the full
-  recording.
+  recording, and check each shot-list item against what the screen renders in that state.
 - **A `preact-components` bump:** run the e2e specs of every screen that uses a component the
   release changed, found by grepping the app.
 - **A library child:** before review, try it the way the app will use it and record in the PR body
@@ -114,7 +119,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **`Refs` for live data.** A `Closes` line would close the issue before anyone reads the result.
 - **Production data fixes.** The owner's answer to `decision` brings the issue back to a run.
 - **Per-kind rules.** The design gate rejects what the 390 and 360 px walk shows and a rule the
-  implementer was never told; a temporary walk spec costs a run about 40 minutes; real data shows
+  implementer was never told, most often right-to-left layout, a long value or another user of a
+  changed style; a temporary walk spec costs a run about 40 minutes; real data shows
   the unexplained start a parity fixture misses; narrower permissions can make moved code fail
   silently while tests with wider ones pass; a recording that dies on a stale step loses its whole
   length; the smoke set misses screens outside it; a library defect found after the release costs
