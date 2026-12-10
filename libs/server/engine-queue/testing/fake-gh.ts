@@ -200,6 +200,8 @@ export interface FakeGh {
    * one in `failing` fails.
    */
   bumpViews: Map<string, unknown>
+  /** `gh pr view --json files` answers by `owner/repo#n`; a missing one or one in `failing` fails. */
+  pullFiles: Map<string, unknown>
   /**
    * The squash commit each bump PR merges into, by `owner/repo#n`: a merge that goes through sets
    * its view in `bumpViews` to `MERGED` with this commit.
@@ -267,6 +269,7 @@ export function fakeGh(): FakeGh {
     branchPulls: new Map(),
     createdPulls: [],
     bumpViews: new Map(),
+    pullFiles: new Map(),
     squashes: new Map(),
     noPullUrl: new Set(),
     hooks: new Map(),
@@ -452,6 +455,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.bumpViews.get(ref)
     return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
+  if (args[0] === `pr` && args[1] === `view` && args.at(-1) === `files`) {
+    const ref = `${args[4]}#${args[2]}`
+    const files = fake.pullFiles.get(ref)
+    return files && !fake.failing.has(ref) ? json(files) : failed(`Could not resolve to a PR`)
   }
   if (args[0] === `pr` && args[1] === `view` && args.at(-1) === `state`) {
     const ref = `${args[4]}#${args[2]}`

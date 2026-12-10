@@ -598,7 +598,7 @@ async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDep
  */
 async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): Promise<string> {
   const repo = repoOf(pr.pr)
-  const call = await judgeRed(deps.ci, repo, urls)
+  const call = await judgeRed(deps.ci, repo, urls, () => deps.github.pullFiles(pr.pr))
   const head = pr.head.slice(0, 7)
   if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
   let reason = call.kind === RedKind.Lead ? call.reason : ``

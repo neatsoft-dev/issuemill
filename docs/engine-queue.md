@@ -929,14 +929,21 @@ pipeline, its failed steps are read, service containers left out:
 | Any other pipeline with no failed step listed                                        | A lead run                             |
 | Every failed step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`  | A lead run, no log read                |
 | A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
+| A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
-A passing fault is a dropped connection, a timeout, a registry error or a Lighthouse performance
-score, in the last 50 lines of the log; a failed test, a type error, a refused connection or a wrong
-package checksum anywhere in the log is a real failure and wins. A canceled pipeline is no failure
-of the code: a person, an agent, a newer push or the CI server itself (as when its agent dies)
-stopped it. Woodpecker 3.21 ends a pipeline that hits its time limit the same way as a
+A passing fault is a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
+a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
+refused connection or a wrong package checksum anywhere in the log is a real failure and wins. One
+kind of failed test is a passing fault too, a clock miss: every failing test in Deno's `ERRORS`
+block missed a time bound (`Expected 1910.45 to be lower than 1000`, a bound of 100 or more or a
+fraction) or read a countdown one second late (`retryAfter: "59"` for `"60"`, a multiple of 60 or
+a line naming a time), and Deno's summary counts no other failure, such as a test file that
+failed to load. It is restarted only when the PR changes none of those tests' files, read with
+`gh pr view --json files`. A canceled pipeline is no failure of the code: a person, an agent, a
+newer push or the CI server itself (as when its agent dies) stopped it. Woodpecker 3.21 ends a
+pipeline that hits its time limit the same way as a
 cancel: `killed`, its running step `killed` with error `Canceled`. So the engine reads the
 repository's time limit too, and a pipeline that ran at least that long counts as timed out: a lead
 run takes it, since a restart would use another full CI slot. When every red pipeline of a head

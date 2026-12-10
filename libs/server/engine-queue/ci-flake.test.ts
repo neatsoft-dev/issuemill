@@ -13,6 +13,8 @@ import {
 import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
 import actionsRed from "./testing/ci/actions-red.json" with { type: "json" }
 import circleRed from "./testing/ci/circleci-red.json" with { type: "json" }
+import aptDns from "./testing/ci/apt-dns-log.json" with { type: "json" }
+import retryAfter from "./testing/ci/retry-after-log.json" with { type: "json" }
 
 const URL = pipelineUrl(41)
 const REF = { id: `3`, number: `41` }
@@ -131,6 +133,162 @@ Deno.test(`the failing tests of Deno's FAILURES block are named`, () => {
 Deno.test(`the failing tests under Playwright's summary are named by their title`, () => {
   const lines = [`  2 failed`, `    [chromium] › e2e/notes.e2e.ts:12:3 › notes › adds a note`]
   expect(classifyLog(lines).tests).toEqual([`notes › adds a note`])
+})
+
+// Name resolution.
+
+Deno.test(`apt's unresolved mirror in the recorded log is a network fault`, () => {
+  expect(classifyLog(aptDns.lines).fault).toBe(`network`)
+})
+
+Deno.test(`git's unresolved host is a network fault`, () => {
+  const line =
+    `fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com`
+  expect(classifyLog([line]).fault).toBe(`network`)
+})
+
+Deno.test(`a bundler's unresolved module is no network fault`, () => {
+  expect(classifyLog([`building`, `✘ [ERROR] Could not resolve "./foo"`]).fault).toBeNull()
+})
+
+Deno.test(`other tools' failed name lookups are network faults`, () => {
+  for (
+    const line of [
+      `Err:1 http://deb.debian.org/debian stable InRelease Temporary failure resolving 'deb.debian.org'`,
+      `dial tcp: lookup registry-1.docker.io: no such host`,
+      `Error: getaddrinfo ENOTFOUND registry.npmjs.org`,
+      `error sending request: dns error: failed to lookup address information`,
+    ]
+  ) expect([line, classifyLog([line]).fault]).toEqual([line, `network`])
+})
+
+// Clock misses.
+
+const DENO_TEST = `./tests/clock.test.ts:4:6`
+
+/** A `deno test` log whose ERRORS block holds one section per `[name, body]`, as Deno prints it. */
+function denoLog(...sections: [name: string, body: string[]][]): string[] {
+  return [
+    `a passing test ... ok (3ms)`,
+    ``,
+    ` ERRORS `,
+    ``,
+    ...sections.flatMap(([name, body]) => [`${name} => ${DENO_TEST}`, ...body, ``]),
+    ` FAILURES `,
+    ``,
+    ...sections.map(([name]) => `${name} => ${DENO_TEST}`),
+    ``,
+    `FAILED | 3 passed | ${sections.length} failed (2s)`,
+    ``,
+    `error: Test failed`,
+  ]
+}
+
+/** An assertion's message and its stack. */
+const missed = (message: string) => [
+  `error: AssertionError: ${message}`,
+  `  throw new AssertionError(message);`,
+  `    at file:///src/tests/clock.test.ts:9:3`,
+]
+
+/** `assertEquals`' diff of an object, one `[actual, expected]` per changed line. */
+const diffOf = (...changes: [actual: string, expected: string][]) => [
+  `error: AssertionError: Values are not equal.`,
+  ``,
+  `    [Diff] Actual / Expected`,
+  ``,
+  `    {`,
+  ...changes.flatMap(([actual, expected]) => [`-     ${actual}`, `+     ${expected}`]),
+  `      status: 429,`,
+  `    }`,
+]
+
+const TIMING = { fault: `timing`, tests: [`lock`], files: [`tests/clock.test.ts`] }
+
+Deno.test(`a countdown read one second late in the recorded log is a timing fault naming its file`, () => {
+  expect(classifyLog(retryAfter.lines)).toEqual({
+    fault: `timing`,
+    tests: [
+      `wrong passwords at a token create count on the account's lock, which refuses the right ` +
+      `one (#406)`,
+    ],
+    files: [`tests/integration/api-tokens.integration.test.ts`],
+  })
+})
+
+Deno.test(`a duration over a bound of 100 or more is a timing fault`, () => {
+  expect(classifyLog(denoLog([`lock`, missed(`Expected 1910.45 to be lower than 1000`)])))
+    .toEqual(TIMING)
+})
+
+Deno.test(`a fractional duration over a small bound is a timing fault`, () => {
+  expect(classifyLog(denoLog([`lock`, missed(`Expect 2.5 < 2`)])).fault).toBe(`timing`)
+})
+
+Deno.test(`assertLessOrEqual's missed bound is a timing fault`, () => {
+  expect(classifyLog(denoLog([`lock`, missed(`Expect 2456 <= 2000`)]))).toEqual(TIMING)
+})
+
+Deno.test(`a whole number over a small bound is a real failure`, () => {
+  expect(classifyLog(denoLog([`lock`, missed(`Expected 5 to be lower than 3`)])).fault)
+    .toBeNull()
+})
+
+Deno.test(`a countdown one above its expected value is a real failure`, () => {
+  const log = denoLog([`lock`, diffOf([`retryAfter: "61",`, `retryAfter: "60",`])])
+  expect(classifyLog(log).fault).toBeNull()
+})
+
+Deno.test(`a number one below a multiple of 60 is a timing fault`, () => {
+  expect(classifyLog(denoLog([`lock`, diffOf([`count: 59,`, `count: 60,`])]))).toEqual(TIMING)
+})
+
+Deno.test(`a number one below another that names no time is a real failure`, () => {
+  expect(classifyLog(denoLog([`lock`, diffOf([`count: 4,`, `count: 5,`])])).fault).toBeNull()
+})
+
+Deno.test(`a number one below another on a line that names a time is a timing fault`, () => {
+  const log = denoLog([`lock`, diffOf([`remainingSeconds: 4,`, `remainingSeconds: 5,`])])
+  expect(classifyLog(log).fault).toBe(`timing`)
+})
+
+Deno.test(`a diff that changes two lines is a real failure`, () => {
+  const log = denoLog([`lock`, diffOf([`retryAfter: 59,`, `retryAfter: 60,`], [`a: 1,`, `a: 2,`])])
+  expect(classifyLog(log).fault).toBeNull()
+})
+
+Deno.test(`a clock miss next to another failing test is a real failure`, () => {
+  const log = denoLog(
+    [`lock`, missed(`Expected 1910.45 to be lower than 1000`)],
+    [`names`, diffOf([`name: "a",`, `name: "b",`])],
+  )
+  expect(classifyLog(log)).toEqual({ fault: null, tests: [`lock`, `names`] })
+})
+
+Deno.test(`a clock miss next to a type error is a real failure`, () => {
+  const log = [`Type checking failed`, ...denoLog([`lock`, missed(`Expect 2456 <= 2000`)])]
+  expect(classifyLog(log).fault).toBeNull()
+})
+
+Deno.test(`a failing test with no ERRORS section makes a clock miss a real failure`, () => {
+  const log = denoLog([`lock`, missed(`Expect 2456 <= 2000`)])
+  log.splice(log.indexOf(` FAILURES `) + 2, 0, `other => ./tests/other.test.ts:1:6`)
+  expect(classifyLog(log)).toEqual({ fault: null, tests: [`other`, `lock`] })
+})
+
+Deno.test(`a clock miss next to a test file that failed to load is a real failure`, () => {
+  const log = denoLog([`lock`, missed(`Expect 2456 <= 2000`)])
+  const uncaught = `./tests/b.test.ts (uncaught error)`
+  log.splice(log.indexOf(` FAILURES `), 0, uncaught, `error: Error: boom`, ``)
+  log.splice(log.indexOf(` FAILURES `) + 3, 0, uncaught)
+  log[log.findIndex((line) => line.startsWith(`FAILED |`))] = `FAILED | 0 passed | 2 failed (1s)`
+  expect(classifyLog(log).fault).toBeNull()
+})
+
+Deno.test(`a clock miss with no Deno summary line is a real failure`, () => {
+  const log = denoLog([`lock`, missed(`Expect 2456 <= 2000`)])
+    .filter((line) => !line.startsWith(`FAILED |`))
+  expect(classifyLog(log).fault).toBeNull()
 })
 
 Deno.test(`a quoted CI name opens no comment and carries no line break`, () => {
@@ -340,6 +498,58 @@ Deno.test(`one step with a passing fault and one unknown goes to a lead`, async 
   ci.logs.set(`3/41/7`, [`ECONNRESET`])
   ci.logs.set(`3/41/8`, [`something new`])
   expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+})
+
+/** A pipeline red on the recorded countdown, and a read of the PR's changed files answering `files`. */
+function clockMiss(files: readonly string[] | null) {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`integration`, `failure`, 7]]))
+  ci.logs.set(`3/41/7`, retryAfter.lines)
+  const reads: number[] = []
+  const prFiles = () => {
+    reads.push(1)
+    return Promise.resolve(files)
+  }
+  return { ci, reads, prFiles }
+}
+
+const MISSED_FILE = `tests/integration/api-tokens.integration.test.ts`
+
+Deno.test(`a clock miss in a test file the PR does not change is restarted after one files read`, async () => {
+  const { ci, reads, prFiles } = clockMiss([`src/a.ts`, `tests/a.test.ts`])
+  expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`timing`],
+  })
+  expect(reads).toHaveLength(1)
+})
+
+Deno.test(`a clock miss in a test file the PR changes goes to a lead naming that file`, async () => {
+  const { ci, prFiles } = clockMiss([`src/a.ts`, MISSED_FILE])
+  expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+    kind: RedKind.Lead,
+    reason: `its test file "${MISSED_FILE}" missed a clock bound, but the PR changes that file, ` +
+      `so it was not restarted`,
+  })
+})
+
+Deno.test(`a clock miss whose PR files cannot be read in full goes to a lead`, async () => {
+  const reason = `its tests missed a clock bound, but the PR's changed files could not be read ` +
+    `in full, so it was not restarted`
+  for (const files of [null, Array.from({ length: 100 }, (_, i) => `src/${i}.ts`)]) {
+    const { ci, prFiles } = clockMiss(files)
+    expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({ kind: RedKind.Lead, reason })
+  }
+  // Without a way to read them, the same.
+  expect(await judgeRed(clockMiss([]).ci, REPO, [URL])).toEqual({ kind: RedKind.Lead, reason })
+})
+
+Deno.test(`a network fault is restarted without reading the PR's files`, async () => {
+  const { ci, reads, prFiles } = clockMiss([])
+  ci.logs.set(`3/41/7`, aptDns.lines)
+  expect((await judgeRed(ci, REPO, [URL], prFiles)).kind).toBe(RedKind.Restart)
+  expect(reads).toEqual([])
 })
 
 for (

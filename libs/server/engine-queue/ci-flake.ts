@@ -3,7 +3,8 @@
  * engine's `src/ci-flake.ts` and `readFailedLogs` (`src/merge-ready.ts`): which failed steps a
  * restart can cure. A deterministic step (lint, format, type check, secrets scan) or a log that
  * proves a real failure goes to a lead run; only a log that ends on a passing fault (a dropped
- * connection, a timeout, a registry error, a Lighthouse performance score) is restarted.
+ * connection, a failed name lookup, a timeout, a registry error, a Lighthouse performance score)
+ * or whose failing tests only missed a clock, in files the PR does not change, is restarted.
  *
  * Log text and step names come from a build, so they are untrusted: every pattern here is linear,
  * every line, count and name is cut to a fixed size, and whatever a reason quotes is JSON-quoted
@@ -15,8 +16,11 @@
 import { type } from "arktype"
 import { type ConditionHost, pipelineAddress, pipelineUrl, tokenOf, woodpecker } from "./wakes.ts"
 
-/** The passing faults a restart can cure. */
-export type CiFault = `network` | `timeout` | `registry` | `lighthouse`
+/**
+ * The passing faults a restart can cure. `timing` is a test that missed a clock bound
+ * ({@link clockMissFiles}); a restart cures it only when the PR does not change its file.
+ */
+export type CiFault = `network` | `timeout` | `registry` | `lighthouse` | `timing`
 
 /** What one step's log shows. */
 export interface LogReading {
@@ -24,6 +28,8 @@ export interface LogReading {
   fault: CiFault | null
   /** The failing tests the log names, as untrusted text. */
   tests: string[]
+  /** For a `timing` fault only: the failing tests' files, `./` dropped, as untrusted text. */
+  files?: string[]
 }
 
 /** The newest log lines read, and the characters kept of each. */
@@ -38,6 +44,10 @@ const MAX_TESTS = 10
 const MAX_TEST_NAME = 160
 /** The characters kept of a step name in a reason. */
 const MAX_STEP_NAME = 80
+/** The characters kept of a failing test's file. */
+const MAX_FILE = 200
+/** `gh pr view --json files` lists at most 100 files, so a list this long may be cut. */
+const MAX_PR_FILES = 100
 
 // deno-lint-ignore no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
@@ -48,7 +58,18 @@ const DENO_FAILURES = /(?:^|[\s\]])FAILURES$/
 const PLAYWRIGHT_FAILED = /(?:^|[\s\]])\d+ failed$/
 const LIGHTHOUSE_PERFORMANCE = /categories[.:]performance failure for minScore/
 const LIGHTHOUSE_ASSERTION = / failure for (?:minScore|maxNumericValue|maxLength)\b/
+const DENO_ERRORS = /(?:^|[\s\]])ERRORS$/
 const LINE_PREFIX = /^\s*(?:\[[^\]]*\]\s*)?/
+/** What follows ` => ` on a line that opens an `ERRORS` section: the test's file and position. */
+const SECTION_FILE = /^(?:\.\/)?(\S+):\d+:\d+$/
+/** Deno's summary line, whose count of failures includes test files that failed to load. */
+const DENO_SUMMARY = /^FAILED \|.* \| (\d{1,6}) failed\b/
+/** `@std/expect`'s `toBeLessThan[OrEqual]` and `@std/assert`'s `assertLess[OrEqual]` messages. */
+const BOUND = /Expected (\d+(?:\.\d+)?) to be lower than(?: or equal)? (\d+(?:\.\d+)?)$/
+const ASSERT_LESS = /Expect (\d+(?:\.\d+)?) <=? (\d+(?:\.\d+)?)$/
+/** A line of `assertEquals`' diff: `-` for the actual value, `+` for the expected. */
+const DIFF_LINE = /^([-+]) {3}(.*)$/
+const TIME_WORD = /retry|after|second|ttl|expire|remain|elapsed|wait/i
 const PLAYWRIGHT_TEST = /\[[\w -]+\] › (.+)$/
 const TEST_LOCATION = /:\d+:\d+ › /g
 
@@ -57,7 +78,13 @@ const FAULTS: [CiFault, RegExp][] = [
   [
     `network`,
     // A refused connection is no passing fault: it usually means the app under test never started.
-    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|Temporary failure in name resolution|Could not resolve host|unexpected EOF/,
+    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|unexpected EOF/,
+  ],
+  // A failed name lookup: git's and apt's (a host in single quotes; a bundler's module in double
+  // quotes is a real failure), Go's, Node's and Rust's.
+  [
+    `network`,
+    /Temporary failure in name resolution|Could not resolve host|Could not resolve '[^'\s/]+'|Temporary failure resolving|no such host|getaddrinfo ENOTFOUND|dns error/,
   ],
   [`timeout`, /did not finish within \d+ s|context deadline exceeded/],
   [
@@ -138,16 +165,100 @@ function failingTests(lines: readonly string[]): string[] {
   return [...names].slice(0, MAX_TESTS)
 }
 
+/** One section of Deno's `ERRORS` block: a failing test, its file and what it printed. */
+interface ErrorSection {
+  name: string
+  file: string
+  body: string[]
+}
+
+/** The sections of every Deno `ERRORS` block, each up to the next section or `FAILURES`. */
+function errorSections(lines: readonly string[]): ErrorSection[] {
+  const sections: ErrorSection[] = []
+  let inBlock = false
+  for (const line of lines) {
+    if (DENO_ERRORS.test(line)) inBlock = true
+    else if (DENO_FAILURES.test(line)) inBlock = false
+    else if (inBlock) {
+      const text = line.replace(LINE_PREFIX, ``)
+      const at = text.indexOf(` => `)
+      const file = at > 0 ? SECTION_FILE.exec(text.slice(at + 4))?.[1] : undefined
+      if (file) sections.push({ name: text.slice(0, at), file: file.slice(0, MAX_FILE), body: [] })
+      else sections.at(-1)?.body.push(line)
+    }
+  }
+  return sections
+}
+
+/** Whether `line` is a missed upper bound a slow machine explains: a duration, not a count. */
+function missedBound(line: string): boolean {
+  const [, actual, bound] = BOUND.exec(line) ?? ASSERT_LESS.exec(line) ?? []
+  return bound !== undefined && (Number(bound) >= 100 || !Number.isInteger(Number(actual)))
+}
+
 /**
- * Judges a failed step by its log. A real failure anywhere in the newest {@link MAX_LINES} lines
- * wins; otherwise a passing fault counts only in the last {@link TAIL} non-empty lines, since the
- * fatal error comes last and retried noise before it proves nothing.
+ * Whether `body` holds a countdown read a second late: one removed (actual) and one added
+ * (expected) diff line, the same but for one whole number, the actual one less than the expected,
+ * which is a multiple of 60 or sits on a line that names a time.
+ */
+function lateCountdown(body: readonly string[]): boolean {
+  const diff = body.flatMap((line) => {
+    const [, sign, text] = DIFF_LINE.exec(line.replace(LINE_PREFIX, ``)) ?? []
+    return sign ? [{ sign, text }] : []
+  })
+  const removed = diff.filter((line) => line.sign === `-`)
+  const added = diff.filter((line) => line.sign === `+`)
+  if (removed.length !== 1 || added.length !== 1) return false
+  // Split on whole numbers: the numbers sit at the odd indexes.
+  const actual = removed[0].text.split(/(\d+)/)
+  const expected = added[0].text.split(/(\d+)/)
+  if (actual.length !== expected.length) return false
+  const changed = actual.flatMap((part, i) => part === expected[i] ? [] : [i])
+  if (changed.length !== 1 || changed[0] % 2 === 0) return false
+  const [late, due] = [Number(actual[changed[0]]), Number(expected[changed[0]])]
+  return late === due - 1 && (due % 60 === 0 || TIME_WORD.test(added[0].text))
+}
+
+/**
+ * The files of the failing tests when every one of them only missed a clock: each test Deno's
+ * `FAILURES` block names has an `ERRORS` section that holds a {@link missedBound} or a
+ * {@link lateCountdown}, and the log shows no real failure besides Deno's own summary. `null` for
+ * anything else.
+ */
+function clockMissFiles(lines: readonly string[], tests: readonly string[]): string[] | null {
+  const sections = errorSections(lines)
+  const names = new Set(sections.map((section) => section.name))
+  if (sections.length === 0 || names.size !== tests.length) return null
+  if (!tests.every((test) => names.has(test))) return null
+  // Every summary's failures must be these sections: a file that failed to load has none.
+  const counts = lines.map((line) => DENO_SUMMARY.exec(line.replace(LINE_PREFIX, ``))?.[1])
+    .filter((count) => count !== undefined)
+  const failed = counts.reduce((sum, count) => sum + Number(count), 0)
+  if (counts.length === 0 || failed !== sections.length) return null
+  const real = lines.filter((line) =>
+    isRealFailure(line) && !DENO_FAILURES.test(line) &&
+    line.replace(LINE_PREFIX, ``) !== `error: Test failed`
+  )
+  if (real.length > 0) return null
+  const missed = sections.every((section) =>
+    section.body.some(missedBound) || lateCountdown(section.body)
+  )
+  return missed ? [...new Set(sections.map((section) => section.file))] : null
+}
+
+/**
+ * Judges a failed step by its log. A log whose failing tests only missed a clock
+ * ({@link clockMissFiles}) is a `timing` fault. Otherwise a real failure anywhere in the newest
+ * {@link MAX_LINES} lines wins, and a passing fault counts only in the last {@link TAIL} non-empty
+ * lines, since the fatal error comes last and retried noise before it proves nothing.
  */
 export function classifyLog(lines: readonly string[]): LogReading {
   const clean = lines.slice(-MAX_LINES).map((line) =>
     line.slice(0, MAX_LINE).replace(ANSI, ``).trimEnd()
   )
   const tests = failingTests(clean)
+  const files = clockMissFiles(clean, tests)
+  if (files) return { fault: `timing`, tests, files }
   if (clean.some(isRealFailure)) return { fault: null, tests }
   const tail = clean.filter(Boolean).slice(-TAIL)
   const fault = FAULTS.find(([, signature]) => tail.some((line) => signature.test(line)))
@@ -317,6 +428,31 @@ export function actionsRun(url: string, repo: string): string | null {
 }
 
 /**
+ * Why a clock miss in the test files `files` is not restarted, or `null` when the PR changes none
+ * of them. `prFiles` answers the PR's changed files; a failed read, or a list of
+ * {@link MAX_PR_FILES} that may be cut, counts as changing them. A file matches a changed path
+ * equal to it or ending it, so an absolute path in the log still matches.
+ */
+async function clockMissInPr(
+  files: readonly string[],
+  prFiles: () => Promise<readonly string[] | null>,
+): Promise<string | null> {
+  const changed = await prFiles().catch(() => null)
+  if (!changed || changed.length >= MAX_PR_FILES) {
+    return `its tests missed a clock bound, but the PR's changed files could not be read in ` +
+      `full, so it was not restarted`
+  }
+  const hit = files.find((file) =>
+    changed.some((path) => file === path || file.endsWith(`/${path}`))
+  )
+  return hit === undefined
+    ? null
+    : `its test file ${
+      quote(hit, MAX_FILE)
+    } missed a clock bound, but the PR changes that file, so it was not restarted`
+}
+
+/**
  * Reads the checks behind `urls`, a PR's red checks in `repo`, and decides. When every one is a
  * GitHub Actions job of `repo`, their runs' failed jobs are re-run, without a log read: a second red
  * on the same head goes to a lead run (`merge-green.ts`). A mix of GitHub Actions and another CI
@@ -325,7 +461,9 @@ export function actionsRun(url: string, repo: string): string | null {
  * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
  * log all go to a lead run. So does a pipeline whose failed steps are all {@link DETERMINISTIC},
  * without a log read, and any log that shows no passing fault, whose failing tests the reason
- * quotes. Only when every log ends on a passing fault is it a restart. A pipeline that ran into its
+ * quotes. Only when every log ends on a passing fault is it a restart. A `timing` fault also needs
+ * the PR's changed files, read once through `prFiles` (by default unreadable), to leave every
+ * missed test's file alone ({@link clockMissInPr}); otherwise a lead run. A pipeline that ran into its
  * time limit ({@link timedOut}) goes to a lead run at once, without a log read or a restart, since
  * a restart would use another full CI slot. A pipeline that was canceled with no failed step
  * ({@link canceledRun}) needs no log read: a person, an agent, a newer push or the CI server
@@ -337,6 +475,7 @@ export async function judgeRed(
   ci: CiPipelines,
   repo: string,
   urls: readonly string[],
+  prFiles: () => Promise<readonly string[] | null> = () => Promise.resolve(null),
 ): Promise<RedCall> {
   const runs = urls.map((url) => actionsRun(url, repo))
   if (runs.length > 0 && runs.every((run) => run !== null)) {
@@ -375,15 +514,21 @@ export async function judgeRed(
   }
   const faults: CiFault[] = []
   const tests = new Set<string>()
+  const clockFiles = new Set<string>()
   let passing = true
   for (const { ref, steps } of reads) {
     for (const step of steps) {
       const lines = step.id === undefined ? null : await ci.stepLog(ref, step.id)
-      const reading = lines ? classifyLog(lines) : { fault: null, tests: [] }
+      const reading: LogReading = lines ? classifyLog(lines) : { fault: null, tests: [] }
       if (reading.fault) faults.push(reading.fault)
       else passing = false
       for (const test of reading.tests) tests.add(quote(test, MAX_TEST_NAME))
+      for (const file of reading.files ?? []) clockFiles.add(file)
     }
+  }
+  if (passing && clockFiles.size > 0) {
+    const why = await clockMissInPr([...clockFiles], prFiles)
+    if (why) return lead(why)
   }
   if (passing) {
     return {

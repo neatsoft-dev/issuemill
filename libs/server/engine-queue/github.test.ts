@@ -617,6 +617,23 @@ Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => 
   await expect(github.mergeView(REF)).rejects.toThrow(`unexpected shape`)
 })
 
+Deno.test(`a PR's changed files are read with one gh pr view`, async () => {
+  const { fake, github } = setup()
+  fake.pullFiles.set(REF, { files: [{ path: `src/a.ts`, additions: 1 }, { path: `b.md` }] })
+  expect(await github.pullFiles(REF)).toEqual([`src/a.ts`, `b.md`])
+  expect(fake.calls).toEqual([[`gh`, `pr`, `view`, `3`, `-R`, `acme/shop`, `--json`, `files`]])
+})
+
+Deno.test(`a PR's changed files that cannot be read, or are of another shape, are null`, async () => {
+  const { fake, github } = setup()
+  expect(await github.pullFiles(REF)).toBeNull()
+  fake.pullFiles.set(REF, { files: [{ path: 7 }] })
+  expect(await github.pullFiles(REF)).toBeNull()
+  fake.raw.set(`pr view 3 -R`, `not json`)
+  expect(await github.pullFiles(REF)).toBeNull()
+  expect(await github.pullFiles(`not a ref`)).toBeNull()
+})
+
 const BUMP_VIEW = {
   state: `MERGED`,
   headRefOid: `a`.repeat(40),

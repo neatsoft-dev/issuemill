@@ -229,6 +229,9 @@ export const BumpView = MergeView.pick(
 ).and({ mergeCommit: type({ oid: `string` }).or(`null`) })
 export type BumpView = typeof BumpView.infer
 
+/** A pull request's changed files as {@link GitHub.pullFiles} reads them. */
+const PullFiles = type({ files: type({ path: `string` }).array() })
+
 /** The fields {@link GitHub.closingPulls} reads of a repository's open pull requests. */
 export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
 
@@ -649,6 +652,11 @@ export interface GitHub {
   mergeView(ref: string): Promise<MergeView>
   /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
   bumpView(ref: string): Promise<BumpView>
+  /**
+   * The paths the pull request `ref` changes, at most 100 (`gh pr view --json files` lists no
+   * more), or `null` when they cannot be read; never throws.
+   */
+  pullFiles(ref: string): Promise<string[] | null>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
   mainCommits(repo: string): Promise<MainCommit[]>
   /**
@@ -1104,6 +1112,15 @@ export function ghCli(exec: Exec): GitHub {
     bumpView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, BUMP_PR_FIELDS], BumpView)
+    },
+    async pullFiles(ref) {
+      try {
+        const [repo, n] = parts(ref)
+        const { files } = await gh([`pr`, `view`, n, `-R`, repo, `--json`, `files`], PullFiles)
+        return files.map((file) => file.path)
+      } catch {
+        return null
+      }
     },
     async mainCommits(repo) {
       const [owner, name] = parts(`${repo}#1`)[0].split(`/`)

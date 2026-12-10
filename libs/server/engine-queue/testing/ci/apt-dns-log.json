@@ -1,0 +1,12 @@
+{
+  "source": "Woodpecker step log, decoded: spy4x/issuemill pipeline 3541, workflow 19, step check (apt could not resolve its mirror)",
+  "recordedAt": "2026-12-11",
+  "lines": [
+    "▶  apt-get update -qq && apt-get install -y -qq --no-install-recommends git",
+    "W: Failed to fetch http://deb.debian.org/debian/dists/stable/InRelease  Could not resolve 'deb.debian.org'",
+    "W: Failed to fetch http://deb.debian.org/debian/dists/stable-updates/InRelease  Could not resolve 'deb.debian.org'",
+    "W: Failed to fetch http://deb.debian.org/debian-security/dists/stable-security/InRelease  Could not resolve 'deb.debian.org'",
+    "W: Some index files failed to download. They have been ignored, or old ones used instead.",
+    "E: Unable to locate package git"
+  ]
+}

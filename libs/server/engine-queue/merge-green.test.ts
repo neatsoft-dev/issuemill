@@ -53,6 +53,7 @@ import {
 import { inputs, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 import { stopReason } from "./stops.ts"
+import retryAfter from "./testing/ci/retry-after-log.json" with { type: "json" }
 
 const HEAD = `a`.repeat(40)
 const OTHER = `b`.repeat(40)
@@ -1675,6 +1676,28 @@ Deno.test(`a red gate-passed PR with a passing fault is restarted once per head,
     issue: `acme/rostok#1`,
     reason: `${PR} is red: it failed again after one restart at aaaaaaa${READ_RED}`,
   }])
+})
+
+Deno.test(`a red head on a clock miss outside the PR is restarted once, then goes to a lead run`, async () => {
+  /** {@link PR} red on the recorded countdown read a second late, changing none of its tests. */
+  const clockMiss = (gh: FakeGh, fakes: Fakes) => {
+    redOn(retryAfter.lines, `integration`)(gh, fakes)
+    gh.pullFiles.set(PR, { files: [{ path: `src/lock.ts` }] })
+  }
+  const first = await run([candidate()], clockMiss)
+  expect(first.ci.restarts).toEqual([`3/41`])
+  expect(first.leads.started).toEqual([])
+  expect(first.log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on timing at aaaaaaa`])
+  const again = await run([candidate()], clockMiss, undefined, {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: first.heads,
+    leads: fakeLeads(),
+  })
+  expect(again.ci.restarts).toEqual([])
+  expect(again.leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: it failed again after one restart at aaaaaaa${READ_RED}`,
+  ])
 })
 
 Deno.test(`a red PR on a new head is restarted again`, async () => {
