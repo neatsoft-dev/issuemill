@@ -75,13 +75,19 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Commit and push after each step.** A session that dies on a network error loses whatever is
   not pushed.
 - **One full check, and the loaded host.** Each full run costs minutes and slows every session on
-  the machine, and browser tests time out on a loaded machine.
+  the machine, and browser tests time out on a loaded machine. The tick's `Load` is one reading,
+  and the load can rise during the run, so the implementer reads `uptime` again before each test
+  run. Reruns of whole integration files and end-to-end mutations that time out under load were
+  the largest implementer cost (spy4x/issuemill#1176). Under load a red CI browser step is one
+  fix round, cheaper than local reruns. A pre-push hook already runs the full check, so a second
+  run before the push repeats it.
 - **The decision list in the PR body.** A review rejected for an untested case costs a fix round
   and a second review as long as the first.
 - **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
   unblocks or lacks its decision file.
 - **Checking each claim and stale wording.** A false sentence or stale wording blocks a review as
-  surely as a bug; a race may not reproduce on the first mutation run.
+  surely as a bug; a race may not reproduce on the first mutation run. A timeout proves nothing
+  about a mutation, which is why it counts only on its target assertion, and one run under load.
 - **`rm`, `cd ~/...`, heredocs and `.age`.** Claude Code refuses, even in bypass mode, a Bash
   command whose `rm` it cannot check, a heredoc, every read after a `cd ~/...` it cannot resolve,
   and any `.age` key material; each refusal costs a turn or a skipped test run.

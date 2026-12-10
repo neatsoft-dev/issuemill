@@ -92,10 +92,11 @@ Settle these in the brief:
 ### What every implementer brief says
 
 - Commit and push after each step that passes its checks. Run the full repository check once,
-  after the scoped tests pass. When `Load` under "Your issue" shows user CPU pressure above 40% or
-  a CI backlog above 4 pending, say the host is loaded: run the scoped tests plus format, lint and
-  type check, leave the full check and browser tests to CI, and say so in the PR body (a red CI
-  browser step is then one fix round). Brief reviewers the same way under that load.
+  after the scoped tests pass; a pre-push hook running it counts. The host is loaded when `Load`
+  shows user CPU pressure above 40% or a CI backlog above 4 pending, or when `uptime`'s 1-minute
+  load exceeds `nproc` before a test run. Loaded → run each scoped test once plus format, lint and
+  type check, leave the full check, whole integration files and browser tests to CI, and say so
+  in the PR body. Brief reviewers the same.
 - Before the first review, list in the PR body each branch of every decision the diff adds or
   changes, each path that returns or throws a failure, and, for untrusted input, the worst input
   accepted and its cost in time and memory. Each item gets a test.
@@ -106,15 +107,16 @@ Settle these in the brief:
   the code or a measurement, and grep every path and test name they name. Grep the docs for the
   issue number and for lists the change makes untrue, and `git grep` the docs and code comments for
   the names and phrases of the replaced behaviour; fix each hit in the same PR. After a conflict,
-  check each comment still sits above its line. Run an end-to-end mutation at least twice before
-  claiming it goes red. Create sign-up's test data through the real sign-up path.
-- Keep `rm` and heredocs out of the shell commands it builds, writing files with Write and Edit, and
-  search another checkout by absolute path, never after `cd ~/...` (`git -C <path> grep ...`,
-  `grep -r <pattern> <path>/src`): Claude Code refuses all three. A test container follows the
-  `tests` skill, "Test services". Never name a `.age` directory or a path in it; a worktree's env
-  comes the `git-flow` skill's way ("Env setup"), and a value still missing or stale → end
-  `blocked` with `needs_owner` naming the variable and the env file. Brief reviewers the same. You
-  write files with Write and Edit too, a `.woodpecker` file included, never a shell heredoc.
+  check each comment still sits above its line. Claim an end-to-end mutation red on its target
+  assertion, never a timeout, after two runs, or one when loaded. Create sign-up's test data
+  through the real sign-up path.
+- You and it keep `rm` and heredocs out of shell commands, writing files (a `.woodpecker` one too)
+  with Write and Edit, and search another checkout by absolute path, never after `cd ~/...`
+  (`git -C <path> grep ...`, `grep -r <pattern> <path>/src`): Claude Code refuses all three. A
+  test container follows the `tests` skill, "Test services". Never name a `.age` directory or a
+  path in it; a worktree's env comes the `git-flow` skill's way ("Env setup"), and a value still
+  missing or stale → end `blocked` with `needs_owner` naming the variable and the env file. Brief
+  reviewers the same.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
 "By kind of change", before you write the brief, and put them in it: a flaky test, a screen, a
