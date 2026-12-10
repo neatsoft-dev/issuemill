@@ -84,8 +84,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   and the load can rise during the run, so the implementer reads `uptime` again before each test
   run. Reruns of whole integration files and end-to-end mutations that time out under load were
   the largest implementer cost (spy4x/issuemill#1176). Under load a red CI browser step is one
-  fix round, cheaper than local reruns. A pre-push hook already runs the full check, so a second
-  run before the push repeats it.
+  fix round, cheaper than local reruns. The pre-push hook runs the full check only with
+  `FULL_CHECK=1` or a change to `deno.jsonc`, a `deno.json` or `deno.lock`; otherwise it runs a
+  scoped check of the changed files.
 - **The decision list in the PR body.** A review rejected for an untested case costs a fix round
   and a second review as long as the first.
 - **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
