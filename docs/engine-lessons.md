@@ -124,7 +124,8 @@ The daily retro, in this order:
    `deployed` sha in the engine update's state file (`~/.local/state/issuemill/engine-update.json`,
    or `ENGINE_UPDATE_STATE`; the start folder is a copy with no git history), or saying it is
    unknown and why when that file is missing, unreadable, not JSON, or holds no full sha, which
-   never stops the retro, and
+   never stops the retro (the sentence never names the file's path, since the retro is refused a
+   read outside its start folder), and
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
    `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.

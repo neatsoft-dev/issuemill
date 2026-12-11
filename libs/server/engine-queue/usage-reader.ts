@@ -25,6 +25,7 @@ export const USAGE_RETRIES = 3
 
 const USAGE_COMMAND = [`claude`, `-p`, `/usage`, `--no-session-persistence`]
 const WEEKLY_LINE = /^Current week \(all models\): (\d{1,3})% used/m
+const COST_LINE = /^Estimated cost: /m
 
 /**
  * The weekly usage in percent in the output of `claude -p /usage`, or `null` without the line.
@@ -39,7 +40,9 @@ export function parseWeekly(text: string): number | null {
  * What `claude -p /usage` printed on 2026-11-27 with an account's setup token
  * (`claude setup-token`, as `claude-as <profile> --setup` stores it) in `CLAUDE_CODE_OAUTH_TOKEN`:
  * the cost summary and no limits, because such a token lacks the `user:profile` scope the usage
- * read needs. So only the default login is read this way. Stderr is left out.
+ * read needs. So only the default login is read this way. Stderr is left out. The default login
+ * prints the same once it has ended (`loginEnded` in `~/.claude/.credentials.json`, seen on
+ * 2026-12-11 with Claude Code 2.1.341 to 2.1.345), so {@link readWeekly} names that cause.
  */
 export const TOKEN_USAGE_OUTPUT = `Estimated cost:        $0.0000
 Total duration (API):  0s
@@ -54,7 +57,8 @@ export type WeeklyRead = { success: true; output: number } | { success: false; e
 /**
  * Reads the weekly usage through `run` with the host's default login, so `run` adds no token to
  * the child's environment. A failure says which of three it was: the timeout fired, the command
- * exited non-zero or never started (with its last stderr line), or it printed no weekly line.
+ * exited non-zero or never started (with its last stderr line), it printed only the cost summary
+ * ({@link TOKEN_USAGE_OUTPUT}: the default login has ended), or it printed no weekly line.
  */
 export async function readWeekly(run: Exec): Promise<WeeklyRead> {
   const signal = AbortSignal.timeout(USAGE_READ_TIMEOUT_MS)
@@ -69,9 +73,12 @@ export async function readWeekly(run: Exec): Promise<WeeklyRead> {
     return { success: false, error: `${command} failed with exit code ${result.code}${tail}` }
   }
   const weekly = parseWeekly(result.stdout)
-  return weekly === null
-    ? { success: false, error: `${command} printed no weekly line` }
-    : { success: true, output: weekly }
+  if (weekly !== null) return { success: true, output: weekly }
+  const error = COST_LINE.test(result.stdout)
+    ? `${command} printed only the cost summary: the host's default login has ended, ` +
+      `so sign in again with \`claude /login\``
+    : `${command} printed no weekly line`
+  return { success: false, error }
 }
 
 /** What the refresher needs from the database. */

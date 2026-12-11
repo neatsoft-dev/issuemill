@@ -604,7 +604,12 @@ one `dispatcher: usage not refreshed: <reason>` line, where the reason is one of
 - `claude -p /usage timed out after 60 s`: the read was killed.
 - `claude -p /usage failed with exit code <n>: <last stderr line>`: it exited non-zero or never
   started; the stderr part, at most 200 characters, is left out when stderr is empty.
-- `claude -p /usage printed no weekly line`: it exited 0 without the weekly line.
+- ``claude -p /usage printed only the cost summary: the host's default login has ended, so sign in
+  again with `claude /login` ``: it exited 0 with only the cost summary
+  (`TOKEN_USAGE_OUTPUT`), which is what the default login prints once it has ended. The owner
+  signs in again; no code change helps.
+- `claude -p /usage printed no weekly line`: it exited 0 with neither the weekly line nor the cost
+  summary, so the output's shape changed and the parser needs the new line.
 - The error message of a start or a database write that threw.
 
 Then it records whether pushes are on and sends the test pushes the API recorded

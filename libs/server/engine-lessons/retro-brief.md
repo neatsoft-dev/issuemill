@@ -21,6 +21,10 @@ limiting the output with `-n` and `--since`.
 {{deployed}} The start folder is a deployed copy with no git history, so `git` cannot read it
 and is refused: judge whether a merged fix is live by that commit.
 
+Read no file outside `{{install}}`: the Read tool and every command are refused there, the
+engine update's state file and the files where the harness saves a long tool output included, so
+keep each output short enough that it is not saved to a file.
+
 Every command you run is a single command, started from `{{install}}`: a command
 this brief names, a `gh issue` or `gh pr` read, `gh search`, or one under "Commands" below. No
 `cd`, no `;`, `&&` or `$(…)`, no pipe into `grep`, `awk`, `cut` or `head`, no `awk`,

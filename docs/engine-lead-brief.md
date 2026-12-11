@@ -95,7 +95,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   surely as a bug; a race may not reproduce on the first mutation run. A timeout proves nothing
   about a mutation, which is why it counts only on its target assertion, and one run under load.
 - **`rm`, `cd ~/...`, heredocs and `.age`.** Claude Code refuses, even in bypass mode, a Bash
-  command whose `rm` it cannot check, a heredoc, every read after a `cd ~/...` it cannot resolve,
+  command whose `rm` it cannot check, a heredoc, zsh-only syntax it cannot parse (a lead's
+  test-list loop was refused on `${(s:,:)…}`), every read after a `cd ~/...` it cannot resolve,
   and any `.age` key material; each refusal costs a turn or a skipped test run.
 - **Foreground subagents.** The run ends when the lead's last reply does; `SendMessage` to a
   finished subagent resumes it in the background, and the run parks before its result lands.

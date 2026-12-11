@@ -305,8 +305,14 @@ Deno.test(`a row dated in the future is read again and overwritten`, async () =>
 
 const FAILED_READS: [string, Exec, string][] = [
   [
-    `output with no weekly line`,
+    `the cost summary alone, as a signed-out default login prints it`,
     () => Promise.resolve(ran(TOKEN_USAGE_OUTPUT)),
+    `claude -p /usage printed only the cost summary: the host's default login has ended, ` +
+    `so sign in again with \`claude /login\``,
+  ],
+  [
+    `output with neither a weekly line nor the cost summary`,
+    () => Promise.resolve(ran(`You are currently using your subscription\n`)),
     `claude -p /usage printed no weekly line`,
   ],
   [

@@ -182,8 +182,7 @@ async function liveLine(state: string | null | Error): Promise<string> {
   return calls.starts[0].brief.split(`\n\n`)[0]
 }
 
-const UNKNOWN = `The live engine's commit is unknown: the engine update's state file ` +
-  `\`${UPDATE_STATE}\``
+const UNKNOWN = `The live engine's commit is unknown: the engine update's state file`
 
 Deno.test(`a missing state file leaves the live commit unknown and still starts the retro`, async () => {
   expect(await liveLine(null)).toBe(`${UNKNOWN} is missing.`)
@@ -211,7 +210,7 @@ Deno.test(`a state file whose deployed value is no full commit sha leaves the li
 Deno.test(`a state file with a deployed sha names that commit as the live one`, async () => {
   expect(await liveLine(stateFile(SHA))).toBe(
     `The live engine runs commit ${SHA}, the one the engine update last deployed ` +
-      `(its state file \`${UPDATE_STATE}\`).`,
+      `(read from its state file, which this run may not read itself).`,
   )
 })
 

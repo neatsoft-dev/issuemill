@@ -81,14 +81,15 @@ export const DEPLOYED_PLACE = `{{deployed}}`
 const Deployed = type({ deployed: type(/^[0-9a-f]{40}$/).or(`null`) })
 
 /**
- * The brief's sentence on the live engine's commit, from the engine update's state file at `path`:
- * `text` is its content, null when it is missing, or the error its read threw. The start folder is
+ * The brief's sentence on the live engine's commit, from the engine update's state file: `text` is
+ * its content, null when it is missing, or the error its read threw. The start folder is
  * a deployed copy with no git history, so this file is the only record. A file that names no
- * commit makes the commit unknown, with the reason; it never stops the retro.
+ * commit makes the commit unknown, with the reason; it never stops the retro. The sentence never
+ * names the file's path, since the retro run is refused a read outside its start folder.
  */
-export function deployedLine(path: string, text: string | null | Error): string {
+export function deployedLine(text: string | null | Error): string {
   const unknown = (why: string) =>
-    `The live engine's commit is unknown: the engine update's state file \`${path}\` ${why}.`
+    `The live engine's commit is unknown: the engine update's state file ${why}.`
   if (text === null) return unknown(`is missing`)
   if (text instanceof Error) return unknown(`could not be read: ${text.message}`)
   let json: unknown
@@ -101,7 +102,7 @@ export function deployedLine(path: string, text: string | null | Error): string 
   if (state instanceof type.errors) return unknown(`records no commit sha`)
   if (state.deployed === null) return unknown(`records no deploy yet`)
   return `The live engine runs commit ${state.deployed}, the one the engine update last deployed ` +
-    `(its state file \`${path}\`).`
+    `(read from its state file, which this run may not read itself).`
 }
 
 /** What the command needs from the machine. */
@@ -236,7 +237,7 @@ export async function main(args: readonly string[], deps: RetroDeps): Promise<Re
     if (template === null) throw new Error(`no retro template at ${path}`)
     const update = await deps.readText(deps.updateState).catch((error: Error) => error)
     const filled = fillInstall(template, deps.cwd)
-      .replaceAll(DEPLOYED_PLACE, deployedLine(deps.updateState, update))
+      .replaceAll(DEPLOYED_PLACE, deployedLine(update))
     const brief = retroBrief(filled, {
       database: RETRO_DATABASE,
       state: deps.state,

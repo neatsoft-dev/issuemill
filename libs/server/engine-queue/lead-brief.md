@@ -110,11 +110,11 @@ Settle these in the brief:
   check each comment still sits above its line. Claim an end-to-end mutation red on its target
   assertion, never a timeout, after two runs, or one when loaded. Create sign-up's test data
   through the real sign-up path.
-- You and it keep `rm` and heredocs out of shell commands, writing files (a `.woodpecker` one too)
-  with Write and Edit, and search another checkout by absolute path, never after `cd ~/...`
-  (`git -C <path> grep ...`, `grep -r <pattern> <path>/src`): Claude Code refuses all three. A
-  test container follows the `tests` skill, "Test services". Never name a `.age` directory or a
-  path in it; a worktree's env comes the `git-flow` skill's way ("Env setup"), and a value still
+- You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
+  files (a `.woodpecker` one too) with Write and Edit, looping in one `deno eval` script, and
+  searching another checkout by absolute path (`git -C <path> grep ...`): Claude Code refuses all
+  four. A test container follows the `tests` skill, "Test services". Never name a `.age` directory
+  or a path in it; a worktree's env comes the `git-flow` skill's way ("Env setup"), and a value still
   missing or stale → end `blocked` with `needs_owner` naming the variable and the env file. Brief
   reviewers the same.
 
