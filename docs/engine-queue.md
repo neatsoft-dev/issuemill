@@ -401,7 +401,7 @@ Any other database error still fails the whole pass, which starts nothing.
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
      project has milestone work queued, claimed now (in this queue, the old queue's `claimed`
      status, or a running run) or waiting on another issue or a JSR version (not on the owner, a
-     date or only on pipelines), unless that work needs it first or the item has a handoff or a
+     date, only on pipelines or only on issues of stopped projects), unless that work needs it first or the item has a handoff or a
      merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
      `merge_after` or a watch that passed, or an exclusive item holds the project), its body names

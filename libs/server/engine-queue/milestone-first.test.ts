@@ -74,6 +74,51 @@ Deno.test(`a waiting milestone item holds only while it waits on an issue or a J
   }
 })
 
+const seedStopped = inputs({ stops: new Map([[`seed`, `paused by the owner`]]) })
+const waiting = (...waitsOn: string[]) =>
+  milestone(`acme/ringmaster#268`, { status: QueueStatus.Waiting, waitsOn })
+
+Deno.test(`a milestone item waiting only on an issue of a stopped project does not hold`, () => {
+  const work = waiting(`acme/seed#1180`)
+  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(null)
+})
+
+Deno.test(`a milestone item waiting on an issue of a live project holds`, () => {
+  const work = waiting(`acme/seed#1180`)
+  expect(milestoneFirst(fix, [fix, work], none)).toBe(work.issue)
+})
+
+Deno.test(`a milestone item waiting on several issues of a stopped project does not hold`, () => {
+  const work = waiting(`acme/seed#1180`, `acme/seed#1181`)
+  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(null)
+})
+
+Deno.test(`a milestone item waiting on a stopped and a live project's issue holds`, () => {
+  const work = waiting(`acme/seed#1180`, `acme/other#2`)
+  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(work.issue)
+})
+
+Deno.test(`a milestone item waiting on a stopped project's issue and a JSR version holds`, () => {
+  const work = waiting(`acme/seed#1180`, `jsr:@spy4x/platform@1.2.3`)
+  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(work.issue)
+})
+
+Deno.test(`a milestone item waiting on a stopped project's issue and pipelines does not hold`, () => {
+  const work = waiting(`acme/seed#1180`, `pipelines spy4x/seed pull_request_metadata 20 after 2231`)
+  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(null)
+})
+
+Deno.test(`a queued milestone item holds whatever project is stopped`, () => {
+  const work = milestone(`acme/ringmaster#268`, { waitsOn: [`acme/seed#1180`] })
+  expect(milestoneFirst(fix, [fix, work], seedStopped)).toBe(work.issue)
+})
+
+Deno.test(`a milestone item waiting on an issue of its own stopped project does not hold`, () => {
+  const work = waiting(`acme/ringmaster#5`)
+  const stopped = inputs({ stops: new Map([[`ringmaster`, `paused by the owner`]]) })
+  expect(milestoneFirst(fix, [fix, work], stopped)).toBe(null)
+})
+
 Deno.test(`a tooling item the milestone needs through a chain of waits is never held`, () => {
   const work = milestone(`acme/ringmaster#268`, {
     status: QueueStatus.Waiting,
