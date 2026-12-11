@@ -34,7 +34,14 @@ import {
   Redelivered,
   type StatusState,
 } from "./github.ts"
-import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
+import {
+  emptyParkHeld,
+  emptyParkHold,
+  idleHold,
+  projectHeld,
+  projectHold,
+  projectStopped,
+} from "./holds.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
@@ -190,6 +197,11 @@ export interface MergeCandidate extends GatePassed {
    * no merge of its base branch and no lead run.
    */
   failurePause: string | null
+  /**
+   * Why the owner stopped its project (`project_stops`, docs/engine-projects.md, "Stop a
+   * project"), or `null`. A stop holds the PR: merge on green reads nothing for it.
+   */
+  stopped: string | null
 }
 
 /**
@@ -199,11 +211,12 @@ export interface MergeCandidate extends GatePassed {
  * Only those of a project off shadow mode are `live`. `items` are the queue's rows, read for
  * {@link MergeCandidate.builtFor}. The red main of a live PR's repository is the engine's own
  * (`own`, its `tick_red_mains` rows, `live-red-main.ts`); a shadow PR's is the mirrored one. Each
- * gets its project's rule from `rules`, else {@link NO_RULE}.
+ * gets its project's rule from `rules`, else {@link NO_RULE}, and its project's stop from
+ * `inputs.stops` ({@link MergeCandidate.stopped}).
  */
 export function mergeCandidates(
   found: readonly GatePassed[],
-  inputs: Pick<Inputs, `paused` | `running` | `redMains`>,
+  inputs: Pick<Inputs, `paused` | `running` | `redMains` | `stops`>,
   live: ReadonlySet<string>,
   decisions: readonly Decision[],
   items: Iterable<Pick<QueueItem, `issue` | `merges`>> = [],
@@ -237,6 +250,7 @@ export function mergeCandidates(
         builtFor: builtFor(pr),
         checks: rules.get(projectOf(pr.item)) ?? NO_RULE,
         failurePause: inputs.paused,
+        stopped: inputs.stops.get(projectOf(pr.item)) ?? null,
       }
     })
 }
@@ -1019,10 +1033,12 @@ async function issuesHold(
 
 /**
  * Acts on `candidates` one after another, after the tick has committed. A pass without one reads
- * nothing. With a live PR among them the start guard (`guard`, `starter.ts`) is read once: while
- * the old engine may be running or a deploy runs, this pass writes nothing for a live PR, because
- * two engines must never merge at once; the shadow
- * PRs, which write nothing, still go. Each PR logs one line, and a merged one also a line per
+ * nothing. A PR whose project is stopped ({@link MergeCandidate.stopped}) is held unread: each
+ * stopped project logs one line with how many PRs it holds, and the first pass after the stop
+ * ends reads them again. With a live PR among the rest the start guard (`guard`, `starter.ts`) is
+ * read once: while the old engine may be running or a deploy runs, this pass writes nothing for a
+ * live PR, because two engines must never merge at once; the shadow PRs, which write nothing,
+ * still go. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs how many it left; the PR it is on finishes, since a merge cut half-way would skip its
  * close-out. A PR GitHub first calls `UNKNOWN` is read again after the others, all such PRs
@@ -1032,11 +1048,21 @@ export async function mergeGreen(
   candidates: readonly MergeCandidate[],
   deps: MergeDeps,
 ): Promise<void> {
-  if (candidates.length === 0) return
-  const live = candidates.filter((pr) => pr.live)
+  const held = new Map<string, { count: number; why: string }>()
+  for (const { item, stopped } of candidates) {
+    if (stopped === null) continue
+    const project = projectOf(item)
+    held.set(project, { count: (held.get(project)?.count ?? 0) + 1, why: stopped })
+  }
+  for (const [project, { count, why }] of held) {
+    deps.log(oneLine(`${SOURCE}: held ${count} PR(s) of ${project}: ${projectStopped(why)}`))
+  }
+  const open = candidates.filter((pr) => pr.stopped === null)
+  if (open.length === 0) return
+  const live = open.filter((pr) => pr.live)
   const refused = live.length > 0 ? await guard(deps) : null
   if (refused) deps.log(oneLine(`${SOURCE}: refused ${live.length} PR(s): ${refused}`))
-  const settled = refused ? candidates.filter((pr) => !pr.live) : candidates
+  const settled = refused ? open.filter((pr) => !pr.live) : open
   const unknown: MergeCandidate[] = []
   for (const [index, pr] of settled.entries()) {
     if (stopped(settled.length - index + unknown.length, deps)) return

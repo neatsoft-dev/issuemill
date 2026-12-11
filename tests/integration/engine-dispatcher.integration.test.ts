@@ -8,7 +8,7 @@ import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
+import { ghCli, MERGE_PR_FIELDS } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
 import { RedAct } from "@server/engine-queue/merge-green.ts"
 import { readParked, readRelations } from "@server/engine-queue/mirror.ts"
@@ -2201,7 +2201,7 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
   })
 })
 
-Deno.test(`a red gate-passed PR starts no lead run while the owner holds its project`, async () => {
+Deno.test(`a red gate-passed PR of a stopped project is held unread and starts no lead run`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     // What `engine.project.stop` writes. A live project never reads the old engine's
@@ -2232,8 +2232,9 @@ Deno.test(`a red gate-passed PR starts no lead run while the owner holds its pro
     await startingPass(tick, deps, (text) => log.push(text))
     expect(started).toEqual([])
     expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
-      `merge-green: ${GATE_PR} held: no room for a lead run: its project is stopped: broken CI`,
+      `merge-green: held 1 PR(s) of shop: its project is stopped: broken CI`,
     ])
+    expect(fake.calls.filter((argv) => argv.includes(MERGE_PR_FIELDS))).toEqual([])
     expect(await sql`SELECT pr FROM ci_red_heads`).toEqual([])
   })
 })

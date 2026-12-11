@@ -110,6 +110,7 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   builtFor: null,
   checks: MERGING,
   failurePause: null,
+  stopped: null,
   ...over,
 })
 
@@ -272,6 +273,62 @@ Deno.test(`a pass with no PR to merge reads nothing and logs nothing`, async () 
   expect(log).toEqual([])
 })
 
+// A project stop holds merge on green without a read (spy4x/issuemill#1200).
+
+/** A {@link candidate} of project `project`, stopped for `why`, numbered `n`. */
+const stoppedPr = (project: string, n: number, why = `broken CI`) =>
+  candidate({ pr: `acme/${project}#${n}`, item: `acme/${project}#1${n}`, stopped: why })
+
+Deno.test(`a PR of a stopped project is held without any read and logged once`, async () => {
+  let reads = 0
+  const { fake, log, writes } = await run([stoppedPr(`seed`, 2)], () => {}, () => {
+    reads++
+    return Promise.resolve(`inactive\n`)
+  })
+  expect(fake.calls).toEqual([])
+  expect(reads).toBe(0)
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: held 1 PR(s) of seed: its project is stopped: broken CI`])
+})
+
+Deno.test(`a stopped project's PRs are one line, and a running project's PR still merges`, async () => {
+  const prs = [stoppedPr(`seed`, 2), candidate(), stoppedPr(`seed`, 3), stoppedPr(`seed`, 4)]
+  const { fake, log, writes } = await run(prs)
+  expect(log).toEqual([
+    `merge-green: held 3 PR(s) of seed: its project is stopped: broken CI`,
+    `merge-green: ${PR} merged at aaaaaaa`,
+  ])
+  expect(writes).toEqual([mergeOf()])
+  expect(fake.calls.filter((argv) => argv.some((arg) => arg.includes(`seed`)))).toEqual([])
+})
+
+Deno.test(`each stopped project gets its own line, in the order its PRs came`, async () => {
+  const away = `owner away`
+  const prs = [stoppedPr(`ts-libs`, 2, away), stoppedPr(`seed`, 3), stoppedPr(`ts-libs`, 4, away)]
+  const { fake, log } = await run(prs)
+  expect(fake.calls).toEqual([])
+  expect(log).toEqual([
+    `merge-green: held 2 PR(s) of ts-libs: its project is stopped: owner away`,
+    `merge-green: held 1 PR(s) of seed: its project is stopped: broken CI`,
+  ])
+})
+
+Deno.test(`a stopped PR is not counted among the PRs the old engine refuses`, async () => {
+  const prs = [stoppedPr(`seed`, 2), candidate()]
+  const { fake, log } = await run(prs, () => {}, () => Promise.resolve(`active\n`))
+  expect(fake.calls).toEqual([])
+  expect(log[0]).toBe(`merge-green: held 1 PR(s) of seed: its project is stopped: broken CI`)
+  expect(log[1]).toContain(`merge-green: refused 1 PR(s): runs-dashboard.service`)
+  expect(log).toHaveLength(2)
+})
+
+Deno.test(`a PR is handed over with its project's stop, and another project's stop is none`, () => {
+  const stops = new Map([[`rostok`, `broken CI`]])
+  expect(mergeCandidates([found], inputs({ stops }), LIVE, [])[0].stopped).toBe(`broken CI`)
+  const other = new Map([[`seed`, `broken CI`]])
+  expect(mergeCandidates([found], inputs({ stops: other }), LIVE, [])[0].stopped).toBeNull()
+})
+
 // Rows 2 and 3: what the tick hands over.
 
 const found = { pr: PR, head: HEAD, item: `acme/rostok#1`, title: `feat: thing` }
@@ -287,6 +344,7 @@ Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, (
       builtFor: null,
       checks: NO_RULE,
       failurePause: null,
+      stopped: null,
     },
   ])
 })
@@ -301,6 +359,7 @@ Deno.test(`a PR of a live project is handed over`, () => {
       builtFor: null,
       checks: NO_RULE,
       failurePause: null,
+      stopped: null,
     },
   ])
 })
@@ -366,6 +425,7 @@ Deno.test(`a pass the engine paused after failed lead runs hands over its PRs, m
       builtFor: null,
       checks: NO_RULE,
       failurePause: FAILURE_PAUSE,
+      stopped: null,
     },
   ])
 })

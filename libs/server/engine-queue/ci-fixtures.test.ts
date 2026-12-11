@@ -50,6 +50,7 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
     builtFor: null,
     checks,
     failurePause: null,
+    stopped: null,
   }
   const view = {
     title: `feat: thing`,

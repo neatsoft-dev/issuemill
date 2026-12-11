@@ -298,8 +298,9 @@ The tick reads the stops only on a pass with a live project, as it reads every o
 ([engine-queue.md](engine-queue.md#what-it-reads)); the old engine has no such stop, so with no
 project live a stop does nothing. A stopped project's queue items are skipped with
 `its project is stopped: <reason>`, its parked runs stay parked, it plans nothing, and merge on
-green starts no lead run for its red PRs. Every other project in the same pass starts as before.
-A stop never ends runs already going and never holds a merge. No page sets it yet, so the command
+green holds its PRs without reading them, with one line per pass
+([engine-queue.md](engine-queue.md#merge-on-green)). Every other project in the same pass starts
+and merges as before. A stop never ends runs already going. No page sets it yet, so the command
 is sent over the socket or `POST /api/call/engine.project.stop`.
 
 ## Turn on the daily review

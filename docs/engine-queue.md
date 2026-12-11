@@ -748,6 +748,11 @@ of `engine.project.checks` ([Set a project's checks](engine-projects.md#set-a-pr
 The migration `t_2026_12_03_220223_queue_projects_merge_on_green.sql` turned it on for every
 project that existed then, so they merge as before.
 
+A project stop ([Stop a project](engine-projects.md#stop-a-project)) holds every PR of the
+project without reading it: no fresh read, no read of main, nothing written. Each stopped project
+logs one line, `merge-green: held <n> PR(s) of <project>: its project is stopped: <reason>`, and
+the first pass after the stop is cleared reads its PRs again.
+
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
