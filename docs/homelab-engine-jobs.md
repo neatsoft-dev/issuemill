@@ -73,7 +73,9 @@ systemctl --user enable --now issuemill-engine-dispatcher.service
 systemctl --user restart issuemill-engine-dispatcher.service
 ```
 
-Check that it runs and read its passes, one `dispatcher:` line each with the tick's JSON:
+Check that it runs and read its passes, one short `dispatcher: tick` line each: the tick's id, a
+count per decision kind, the stop reasons, the load hold, the queue changes and the waiting read.
+Each decision and its reason is in the `tick_decisions` table, not the journal:
 
 ```sh
 systemctl --user status issuemill-engine-dispatcher.service --no-pager

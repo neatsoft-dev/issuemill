@@ -9,7 +9,7 @@ import type { MergeCandidate, RoomState } from "./merge-green.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import type { FocusState } from "./plan.ts"
 import { readOnlyGitHub } from "./read-only.ts"
-import { dryTick, tick, type TickDeps } from "./tick.ts"
+import { dryTick, tick, type TickDeps, type TickResult } from "./tick.ts"
 
 /** The exit code and the JSON body the script prints. */
 export interface Outcome {
@@ -38,6 +38,36 @@ export const KINDS: Record<DecisionKind, string> = {
 }
 
 /**
+ * One short journal line for a committed pass: its id, a count per decision kind in kind order,
+ * each distinct stop reason, the load hold, the queue changes and the waiting read. The full list
+ * of decisions is in the `tick_decisions` table, never in the journal, where one line per pass of
+ * a few hundred KB made every read too long (spy4x/issuemill#1212).
+ */
+export function tickLine(
+  result: Pick<TickResult, `tickId` | `decisions` | `lines` | `waiting` | `hold`>,
+): string {
+  const counts = new Map<DecisionKind, number>()
+  for (const d of result.decisions) counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1)
+  const kinds = [...counts].sort(([a], [b]) => a - b).map(([kind, n]) => `${n} ${KINDS[kind]}`)
+  const parts = [`tick ${result.tickId}: ${kinds.join(`, `) || `no decisions`}`]
+  const stops = new Set(
+    result.decisions.filter((d) => d.kind === DecisionKind.Stopped).map((d) => d.reason),
+  )
+  if (stops.size) parts.push(`stopped: ${[...stops].join(` | `)}`)
+  if (result.hold) parts.push(`held: ${result.hold.why}`)
+  if (result.lines.length) parts.push(`queue: ${result.lines.join(` | `)}`)
+  const w = result.waiting
+  if (w.read) {
+    parts.push(
+      `waiting: ${w.repos} repos, ${w.rows} rows, ${w.opened} opened, ${w.closed} closed, ` +
+        `${w.stale} stale`,
+    )
+  }
+  if (w.errors.length) parts.push(`waiting errors: ${w.errors.join(` | `)}`)
+  return parts.join(`; `)
+}
+
+/**
  * Runs one tick and answers its outcome and, once its transaction has committed, its decisions and
  * the PRs the dispatcher may merge, the focus, load hold and load signals it read; none when
  * another tick held it back or it failed, so `hold` is then `undefined`: not read this pass.
@@ -46,6 +76,8 @@ export async function runTick(
   deps: TickDeps,
 ): Promise<{
   outcome: Outcome
+  /** The pass in one short line for the dispatcher's journal ({@link tickLine}). */
+  line: string
   decisions: readonly Decision[]
   toMerge: readonly MergeCandidate[]
   room: RoomState | null
@@ -65,7 +97,7 @@ export async function runTick(
     const result = await tick(deps)
     if (!result) {
       const body = { success: true as const, output: { skipped: `another tick runs` } }
-      return { outcome: { code: 0, body }, ...none }
+      return { outcome: { code: 0, body }, line: `tick skipped: another tick runs`, ...none }
     }
     const output = {
       tickId: result.tickId,
@@ -75,6 +107,7 @@ export async function runTick(
     }
     return {
       outcome: { code: 0, body: { success: true, output } },
+      line: tickLine(result),
       decisions: result.decisions,
       toMerge: result.toMerge,
       room: result.room,
@@ -84,7 +117,7 @@ export async function runTick(
     }
   } catch (error) {
     const body = { success: false as const, error: (error as Error).message }
-    return { outcome: { code: 1, body }, ...none }
+    return { outcome: { code: 1, body }, line: `tick failed: ${body.error}`, ...none }
   }
 }
 

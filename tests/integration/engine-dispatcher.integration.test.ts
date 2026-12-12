@@ -301,7 +301,7 @@ Deno.test(`a pass in shadow mode records would_start, runs only gh and starts no
     expect(fake.calls.length).toBeGreaterThan(0)
     expect(fake.calls.filter((argv) => argv[0] !== `gh`)).toEqual([])
     expect(log.length).toBe(1)
-    expect(log[0]).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log[0]).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
   })
 })
 
@@ -335,7 +335,7 @@ Deno.test(`a live project's run starts only after the tick's transaction has com
     expect(seen[0].kinds).toEqual([DecisionKind.Start])
     expect(seen[0].brief).toContain(`## Your issue\n\n- Issue: acme/shop#1\n- Title: `)
     expect(log.length).toBe(1)
-    expect(log[0]).toContain(`"kind":"start"`)
+    expect(log[0]).toMatch(/^dispatcher: tick [0-9a-f-]{36}: 1 start/)
   })
 })
 
@@ -437,7 +437,7 @@ Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothin
       (text) => log.push(text),
     )
     expect(log.length).toBe(1)
-    expect(log[0]).toMatch(/^dispatcher: \{"success":false,"error":/)
+    expect(log[0]).toMatch(/^dispatcher: tick failed: /)
     expect(started).toEqual([])
     expect(calls.state).toBe(0)
   })
@@ -471,7 +471,7 @@ async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<s
     !line.startsWith(`dispatcher: release steps wait: `) &&
     !/^standstill: [^:]+: (opened: |cause: |ended$)/.test(line)
   )
-  expect(rest.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+  expect(rest.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
   return log
 }
 
@@ -1283,7 +1283,7 @@ async function planPass(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise
   await freshUsage(sql, at)
   const tick = { ...tickDeps(sql, at), github: ghCli(fake.exec) }
   await startingPass(tick, { ...deps, now: () => at }, (text) => log.push(text))
-  expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+  expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
 }
 
 const planRows = (sql: postgres.Sql) =>
@@ -1759,7 +1759,7 @@ async function passWith(
     { ...deps, now: () => NOW },
     (text) => log.push(text),
   )
-  return log.filter((text) => text.startsWith(`dispatcher: {`))
+  return log.filter((text) => text.startsWith(`dispatcher: tick `))
 }
 
 Deno.test(`a pass keeps its work when a run settles its item during the pass`, async () => {
@@ -1771,7 +1771,7 @@ Deno.test(`a pass keeps its work when a run settles its item during the pass`, a
     // Gives the next pass a write for the claimed row: the title GitHub has.
     await sql`UPDATE queue_items SET title = 'Old title' WHERE issue = ${ISSUE}`
     const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
     const [row] = await sql`SELECT status, reason, title FROM queue_items WHERE issue = ${ISSUE}`
     expect({ ...row }).toEqual({
@@ -1816,7 +1816,7 @@ Deno.test(`a pass fails when a save fails with an error other than a changed row
       CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON queue_items
         FOR EACH ROW EXECUTE FUNCTION refuse_write();`)
     const log = await passWith(sql, sql)
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":false,"error":/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick failed: /)
     expect(log.at(-1)).toContain(`refused by the test`)
   })
 })
@@ -1827,7 +1827,7 @@ Deno.test(`a pass keeps a planning run's new rank and still records the item's s
     // `Fix it` is not the title GitHub has, so the pass saves the row.
     await queueRow(sql, QueueStatus.Queued)
     const log = await passWith(sql, writtenDuringPass(sql, rerankIssue))
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
     const [row] = await sql`SELECT rank, reason, title FROM queue_items WHERE issue = ${ISSUE}`
     expect({ ...row }).toEqual({ rank: 7, reason: `planned again`, title: `Fix it` })
@@ -1843,7 +1843,7 @@ Deno.test(`a pass records no drop of an item a planning run re-ranks during the 
     const gh = shopGh()
     gh.views.set(ISSUE, { ...gh.view(issue(1, [`p1-critical`]), `acme/shop`), state: `CLOSED` })
     const log = await passWith(sql, writtenDuringPass(sql, rerankIssue), ghCli(gh.exec))
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
     const [row] = await sql`SELECT status, rank FROM queue_items WHERE issue = ${ISSUE}`
     expect({ ...row }).toEqual({ status: QueueStatus.Queued, rank: 7 })
@@ -1870,7 +1870,7 @@ Deno.test(`a pass leaves a merged item for the next pass when a planning run re-
       }),
     )
     const log = await passWith(sql, writtenDuringPass(sql, rerankIssue), ghCli(gh.exec))
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
     const [row] = await sql`SELECT rank, reason, merges FROM queue_items WHERE issue = ${ISSUE}`
     expect({ ...row }).toEqual({ rank: 7, reason: `planned again`, merges: [RELEASE_ENTRY] })
@@ -1896,7 +1896,7 @@ Deno.test(`a pass keeps the blocker links a run writes during the pass`, async (
         VALUES (${ISSUE}, 'acme/shop#3', 'blocked_by', true, 'Three, from the run', ${NOW})`
     }
     const log = await passWith(sql, writtenDuringPass(sql, linked), ghCli(gh.exec))
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(`kept the links to acme/shop#2 as one changed during the pass`)
     expect(log.at(-1)).toContain(
       `kept the link ${ISSUE} → acme/shop#3 as it changed during the pass`,
@@ -1913,7 +1913,7 @@ Deno.test(`a pass leaves a lease expiry to the next pass when the claim changes 
     await liveShop(sql)
     await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
     const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
-    expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
     expect(log.at(-1)).toContain(
       `lease expiry left for the next pass: a claim changed during the pass`,
     )
@@ -2470,7 +2470,7 @@ Deno.test(`a pass opens the release bumps after the tick commits and logs their 
       null,
       bumps,
     )
-    const tick = log.findIndex((line) => line.startsWith(`dispatcher: {"success":true,`))
+    const tick = log.findIndex((line) => line.startsWith(`dispatcher: tick `))
     const bumped = log.findIndex((line) => line.includes(`release of acme/ts-libs`))
     expect(tick).toBeGreaterThanOrEqual(0)
     expect(bumped).toBeGreaterThan(tick)
@@ -2683,7 +2683,7 @@ Deno.test(`a pass stopped during its tick reads no more, keeps no decision and s
     }
     const pass = await stoppedPass(sql, stop.signal, exec)
     expect(lists.length).toBe(1)
-    expect(pass.log.at(-2)).toMatch(/^dispatcher: \{"success":false,"error":".*stopping/)
+    expect(pass.log.at(-2)).toMatch(/^dispatcher: tick failed: .*stopping/)
     expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the merges`)
     expect(pass).toMatchObject({ started: [], bumped: false, rows: 0 })
   })

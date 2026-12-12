@@ -16,7 +16,11 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `systemctl --user status issuemill-engine-dispatcher.service --no-pager` (any
 `issuemill-engine-*` unit) and
 `journalctl --user -u issuemill-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
-limiting the output with `-n` and `--since`.
+limiting the output with `-n` and `--since`. The dispatcher logs one short `dispatcher: tick` line
+per pass, with a count per decision kind only. Why an item did or did not start is in the table
+`tick_decisions` (`issue`, `at`, `kind`, `reason`; kind 2 skipped, 3 waiting, 4 dropped, 5
+stopped, 14 start, 15 continue, 16 plan), never in the journal: read it there with
+`WHERE issue = '<owner/repo#n>'` and a `LIMIT`.
 
 {{deployed}} The start folder is a deployed copy with no git history, so `git` cannot read it
 and is refused: judge whether a merged fix is live by that commit.

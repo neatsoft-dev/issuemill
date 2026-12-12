@@ -292,7 +292,7 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
  * logged and the pass goes on), then main of each live project (`live-red-main.ts`), whose urgent
  * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
- * `deps`, logged as the tick's JSON outcome on one line, then, with the tick committed, the
+ * `deps`, logged as one short line (`tickLine`, `cli.ts`), then, with the tick committed, the
  * gate-passed PRs it found ready to merge (`merge-green.ts`), whose red pipelines go through `ci`
  * and whose conflicts through `mergeMain`, and only then the lead runs it decided to start, so each
  * of them branches from a main that already holds those merges. Their briefs reuse the load
@@ -337,12 +337,12 @@ export async function startingPass(
   if (stopped(`the red mains`)) return
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
   if (stopped(`the tick`)) return
-  const { outcome, decisions, toMerge, room, focus, hold, signals } = await runTick({
+  const { line, decisions, toMerge, room, focus, hold, signals } = await runTick({
     ...deps,
     github: stoppingGitHub(deps.github, signal),
     signal,
   })
-  log(`dispatcher: ${JSON.stringify(outcome.body)}`)
+  log(`dispatcher: ${line}`)
   // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
   const starts = signals ? { ...starter, signals } : starter
   if (stopped(`the merges`)) return
