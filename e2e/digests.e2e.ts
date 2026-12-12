@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * The daily digests (`/digests`, spy4x/ringmaster-next#340): Now's Today strip opens the list,
@@ -13,9 +13,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  */
 
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -27,21 +25,6 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
     data: { login: email },
   })
   expect.soft(response.status(), await response.text()).toBe(200)
-}
-
-/** Signs up `email`, then makes them the operator, who may open the digests; signed out after. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
-  const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(response.ok(), await response.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
 /** Deletes every stored digest. */
@@ -91,7 +74,7 @@ test.describe("Daily digests", () => {
     test.setTimeout(60_000)
     const email = `e2e-digests-empty-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await clearDigests(request)
       await signIn(page, email, password)
       const empty = page.locator("[data-e2e=digests-empty]")
@@ -112,7 +95,7 @@ test.describe("Daily digests", () => {
     const email = `e2e-digests-${uuidV7().slice(-8)}@example.com`
     const longUrl = `https://example.com/${"a".repeat(300)}`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await clearDigests(request)
       // A run gives Now a project, so it shows its Today strip.
       const run = await request.post(`${appBase}/api/test/engine-run`, {

@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * One run's page (`/runs/:id`, docs/engine-run-page.md): Now's row opens it without a
@@ -14,9 +14,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  */
 
 const appBase = "http://app.localhost"
-const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -51,21 +49,6 @@ const lines = (page: Page) =>
     Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight))
   )
 
-/** Signs up `email` and makes it an operator, signed out again, so the page can sign it in. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
-  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-    headers,
-    data: { email, password },
-  })
-  expect(signedUp.ok(), await signedUp.text()).toBe(true)
-  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-  expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
-  })
-  expect(promoted.ok(), await promoted.text()).toBe(true)
-}
-
 /** Adds a run through the development route and answers its id. */
 async function addRun(request: APIRequestContext, data: Record<string, unknown>): Promise<string> {
   const added = await request.post(`${appBase}/api/test/engine-run`, {
@@ -99,7 +82,7 @@ test.describe("a run's page", () => {
   test("opens from Now, shows Try again after a failed read, and its activity line changes live", async ({ page, request }) => {
     const email = `e2e-run-page-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const id = await addRun(request, {
         activity: "Claiming the issue.",
         issue: uniqueIssue(),
@@ -166,7 +149,7 @@ test.describe("a run's page", () => {
   test("passes axe-core at 390 and 1440 px, sits in Runs, and keeps a long title on one line on a phone", async ({ page, request }) => {
     const email = `e2e-run-layout-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const id = await addRun(request, {
         activity: "Claiming the issue.",
         issue: uniqueIssue(),
@@ -202,7 +185,7 @@ test.describe("a run's page", () => {
     const email = `e2e-run-done-${uuidV7().slice(-8)}@example.com`
     const pr = "https://github.com/spy4x/seed/pull/3"
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const id = await addRun(request, {
         issue: uniqueIssue(),
         title: "Fix the sync",
@@ -247,7 +230,7 @@ test.describe("a run's page", () => {
     test.setTimeout(60_000)
     const email = `e2e-run-live-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const id = await addRun(request, { activity: "Working on it." })
       await addNotes(request, id, Array.from({ length: 30 }, (_, i) => `Step ${i + 1} done.`))
       await signIn(page, email, password)
@@ -298,7 +281,7 @@ test.describe("a run's page", () => {
   test("says a run is not found when the mirror holds none", async ({ page, request }) => {
     const email = `e2e-run-missing-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await signIn(page, email, password)
       const missing = page.locator("[data-e2e=engine-run-missing]")
       await gotoApp(page, `/runs/${uuidV7()}`, missing)
