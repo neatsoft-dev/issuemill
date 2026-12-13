@@ -28,7 +28,7 @@ import {
   RED_MAIN_KINDS,
   RELEASE_KINDS,
   RELEASING,
-  WAITS_IN_QUEUE,
+  waitsInQueue,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
@@ -296,7 +296,7 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
       waits_on: waitsOn,
     })
     expect(rows).toEqual([
-      row(DecisionKind.Skipped, 1, WAITS_IN_QUEUE),
+      row(DecisionKind.Skipped, 1, `it waits in the new queue on acme/seed#4`),
       row(DecisionKind.Dropped, 2, `closed`),
       row(DecisionKind.Skipped, 3, `gh could not read it`),
       row(DecisionKind.Skipped, 4, `gh could not read what blocks it`),
@@ -911,7 +911,7 @@ Deno.test(`a live project's old waiting item waits in the new queue and starts w
     await oldItem(sql, `${SHOP}#1`, { status: `waiting`, waitsOn: [BLOCKER] })
     const first = await tick(deps(sql, gh(`OPEN`, P1(1))))
     expect(rowsOf(first?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([BLOCKER])],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
     expect((await items(sql)).map((row) => [row.issue, row.status, row.waits_on])).toEqual([
@@ -933,7 +933,7 @@ Deno.test(`a live project's old blocked, done and waiting items are carried once
     const open = () => gh(`OPEN`, P1(1), P1(2), P1(3), P1(4))
     const result = await tick(deps(sql, open()))
     expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#3`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#3`, waitsInQueue([BLOCKER])],
       [DecisionKind.Start, `${SHOP}#4`, `next in the queue: p1`],
     ])
     expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
@@ -947,7 +947,7 @@ Deno.test(`a live project's old blocked, done and waiting items are carried once
       WHERE issue = ${`${SHOP}#1`}`
     const again = await tick(deps(sql, open()))
     expect(rowsOf(again?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#3`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#3`, waitsInQueue([BLOCKER])],
       [DecisionKind.Start, `${SHOP}#1`, `next in the queue: p1`],
       [DecisionKind.Start, `${SHOP}#4`, `next in the queue: p1`],
     ])
@@ -995,7 +995,35 @@ Deno.test(`a live project's frozen old wait no longer wakes its item`, async () 
     await ownWaiting(sql, `${SHOP}#1`, [BLOCKER])
     const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
     expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([BLOCKER])],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
+  })
+})
+
+Deno.test(`a waiting item that names nothing it waits on is skipped until its issue changes`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    await ownWaiting(sql, `${SHOP}#1`, [])
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [
+        DecisionKind.Skipped,
+        `${SHOP}#1`,
+        `it waits in the new queue until its issue changes: it names nothing it waits on`,
+      ],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
+  })
+})
+
+Deno.test(`a waiting item's skip names every wait in stored order, a JSR version included`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    await ownWaiting(sql, `${SHOP}#1`, [JSR, BLOCKER])
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue on ${JSR}, ${BLOCKER}`],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
   })
@@ -1083,7 +1111,7 @@ Deno.test(`in a full project, a blocked item waits from its plan on and its bloc
       `queued acme/seed#4 first: acme/shop#1 waits on it`,
     ])
     expect(first?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
       [
         DecisionKind.WouldStart,
         `acme/seed#4`,
@@ -1800,7 +1828,7 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
     await tick(deps(sql, fake))
     const second = await tick(deps(sql, fake))
     expect(second?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
       [
         DecisionKind.WouldStart,
         `acme/seed#4`,
@@ -1833,7 +1861,7 @@ Deno.test(`a waiting item whose own issue closed is dropped, so it holds no tool
     const perIssue = async () =>
       (await decisions(sql)).filter((d) => d.issue).map((d) => [d.kind, d.issue, d.reason])
     expect(await perIssue()).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue`],
+      [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue on acme/seed#4`],
       [DecisionKind.Skipped, `${SHOP}#2`, `tooling waits while acme/shop#1 is open`],
     ])
     // The milestone issue closes while what it waited on stays open.
@@ -4268,8 +4296,8 @@ Deno.test(`a pass writes one row for each item already waiting, and none for one
     fake.views.set(`${SHOP}#11`, fake.view(issue(11), SHOP))
     await tick(deps(sql, fake))
     expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
-      [DecisionKind.Skipped, `${SHOP}#2`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
+      [DecisionKind.Skipped, `${SHOP}#2`, waitsInQueue([`acme/seed#4`])],
       [DecisionKind.Waiting, `${SHOP}#3`, `blocked by ${SHOP}#11`],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
@@ -4282,7 +4310,7 @@ Deno.test(`a pass with only waiting items still ends as a pass with no queued it
     await planned(sql)
     await tick(deps(sql, blockedByLink()))
     expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
   })
@@ -4518,8 +4546,8 @@ Deno.test(`between the limits a blocker the focus reaches through a chain starts
     fake.blockedBy.set(`${SEED}#5`, [blocker(SEED, 6)])
     await tick(deps(sql, fake, BETWEEN))
     expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
-      [DecisionKind.Skipped, `${SEED}#5`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`${SEED}#5`])],
+      [DecisionKind.Skipped, `${SEED}#5`, waitsInQueue([`${SEED}#6`])],
       [DecisionKind.WouldStart, `${SEED}#6`, START],
       [DecisionKind.Skipped, `${SEED}#7`, FOR_FOCUS],
     ])
@@ -4535,7 +4563,7 @@ Deno.test(`between the limits an unblock item whose root is in the focus starts`
     fake.blockedBy.set(`${SHOP}#1`, [blocker(OKO, 3)])
     await tick(deps(sql, fake, BETWEEN))
     expect(await held(sql)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`${OKO}#3`])],
       [
         DecisionKind.WouldStart,
         `${OKO}#3`,

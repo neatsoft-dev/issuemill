@@ -122,10 +122,27 @@ export const RELEASING = `the tick finishes its release`
 export const WATCHING = `the tick watches its pipeline until it settles`
 
 /**
- * Why an item the shadow queue holds as waiting is recorded in a pass that never walks it: the
- * parity report reads this row to explain an old start of the item (spy4x/ringmaster-prototype#449).
+ * How the skip of an item the queue holds as waiting begins, in a pass that never walks it; the
+ * tick writes {@link waitsInQueue}, which names the wait. The parity report reads this row to
+ * explain an old start of the item (spy4x/ringmaster-prototype#449). Rows written before
+ * spy4x/issuemill#1214 hold the bare text.
  */
 export const WAITS_IN_QUEUE = `it waits in the new queue`
+
+/**
+ * Why a waiting item is skipped: {@link WAITS_IN_QUEUE} and what it waits on, as stored, or, when
+ * it names nothing, that it waits until its issue changes, as `requeueWaiting` (`build.ts`) then
+ * queues it again only on a newer issue update.
+ */
+export function waitsInQueue(waitsOn: readonly string[]): string {
+  return waitsOn.length > 0
+    ? `${WAITS_IN_QUEUE} on ${waitsOn.join(`, `)}`
+    : `${WAITS_IN_QUEUE} until its issue changes: it names nothing it waits on`
+}
+
+/** Whether `reason` is a skip for a wait in the queue: bare, as old rows hold it, or named. */
+export const isWaitInQueue = (reason: string) =>
+  reason === WAITS_IN_QUEUE || reason.startsWith(`${WAITS_IN_QUEUE} `)
 
 /**
  * How the skip of a parked item whose pipeline still runs begins. The tick writes it only after

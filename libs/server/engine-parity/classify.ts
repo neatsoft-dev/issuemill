@@ -11,10 +11,10 @@ import {
   CHECKS_RUNNING,
   CONTINUE_KINDS,
   DecisionKind,
+  isWaitInQueue,
   oldQueueHolds,
   RELEASING,
   START_KINDS,
-  WAITS_IN_QUEUE,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import { NoSlot, noSlotIn } from "@server/engine-queue/room.ts"
@@ -148,7 +148,7 @@ const ahead = (a: DecisionRow, b: { rank: number | null; issue: string }) =>
 /** Whether `row` shows the new engine still holding its issue behind a blocker. */
 const holdsItem = (row: DecisionRow) =>
   row.kind === DecisionKind.Waiting ||
-  row.kind === DecisionKind.Skipped && row.reason === WAITS_IN_QUEUE
+  row.kind === DecisionKind.Skipped && isWaitInQueue(row.reason)
 
 /**
  * Whether `row` shows its issue free to run: the tick's `check()` found no open blocker, or the item
@@ -270,9 +270,10 @@ function reopenedUnseen(
  * engine started each of them between the pass and this start (`oldStarts`: every old start per
  * issue, ISO): several slots freed at once. Skipped for exactly a reason of {@link WAKE_SKIPS} is
  * explained too: the old engine saw the condition before the new engine's next pass. So is a skip
- * for {@link WAITS_IN_QUEUE}, unless the issue's rows after the start leave it {@link stillHeld}
- * (`heldLater`): then nothing shows the new engine agrees that the condition was met. A skip for
- * {@link RELEASING} is explained only when {@link releaseEndedFirst} holds.
+ * for a wait in the new queue ({@link isWaitInQueue}), unless the issue's rows after the start
+ * leave it {@link stillHeld} (`heldLater`): then nothing shows the new engine agrees that the
+ * condition was met. A skip for {@link RELEASING} is explained only when {@link releaseEndedFirst}
+ * holds.
  */
 function onlyOldCause(
   line: ReportLine,
@@ -309,7 +310,7 @@ function onlyOldCause(
   const waitedInQueue = decision.kind === DecisionKind.Skipped &&
     (byTick.get(decision.tickId) ?? []).some((row) =>
       row.issue === line.issue && row.kind === DecisionKind.Skipped &&
-      row.reason === WAITS_IN_QUEUE
+      isWaitInQueue(row.reason)
     )
   if (waitedInQueue) {
     return { cause: heldLater ? Cause.OtherDecision : Cause.WokenFirst, detail: null }

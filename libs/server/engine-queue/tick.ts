@@ -92,7 +92,7 @@ import {
   QueueStatus,
   RELEASING,
   UNBLOCK,
-  WAITS_IN_QUEUE,
+  waitsInQueue,
   WATCHING,
 } from "./queue.ts"
 import { heldMerges, liveMains, shadowMains, shadowStep } from "./red-main.ts"
@@ -792,7 +792,7 @@ async function pass(
   // named, because the old tick clears it when it wakes the item, whatever else the item waits on.
   for (const item of rows.items.values()) {
     if (item.status !== QueueStatus.Waiting) continue
-    const reason = watching.has(item.issue) ? WATCHING : WAITS_IN_QUEUE
+    const reason = watching.has(item.issue) ? WATCHING : waitsInQueue(item.waitsOn)
     decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
   }
   const byRank = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)

@@ -20,7 +20,10 @@ limiting the output with `-n` and `--since`. The dispatcher logs one short `disp
 per pass, with a count per decision kind only. Why an item did or did not start is in the table
 `tick_decisions` (`issue`, `at`, `kind`, `reason`; kind 2 skipped, 3 waiting, 4 dropped, 5
 stopped, 14 start, 15 continue, 16 plan), never in the journal: read it there with
-`WHERE issue = '<owner/repo#n>'` and a `LIMIT`.
+`WHERE issue = '<owner/repo#n>'` and a `LIMIT`. A waiting item's kind 2 row names what it waits
+on (`it waits in the new queue on …`), or says it waits until its issue changes because it names
+nothing; its `queue_items` row holds the same: the waits in `waits_on`, or, with none, that note
+before the run's summary in `reason`.
 
 {{deployed}} The start folder is a deployed copy with no git history, so `git` cannot read it
 and is refused: judge whether a merged fix is live by that commit.

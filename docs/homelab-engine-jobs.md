@@ -75,7 +75,10 @@ systemctl --user restart issuemill-engine-dispatcher.service
 
 Check that it runs and read its passes, one short `dispatcher: tick` line each: the tick's id, a
 count per decision kind, the stop reasons, the load hold, the queue changes and the waiting read.
-Each decision and its reason is in the `tick_decisions` table, not the journal:
+Each decision and its reason is in the `tick_decisions` table, not the journal. A waiting item's
+`skipped` row (kind 2) names what it waits on, or says it waits until its issue changes because it
+names nothing; its `queue_items` row holds the same: the waits in `waits_on`, or, with none, that
+note before the run's summary in `reason`:
 
 ```sh
 systemctl --user status issuemill-engine-dispatcher.service --no-pager

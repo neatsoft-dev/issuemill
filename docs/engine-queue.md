@@ -357,8 +357,11 @@ Any other database error still fails the whole pass, which starts nothing.
    hold holds (see step 7) is passed over without a row, as the old tick does
    ([spy4x/ringmaster-prototype#413](https://github.com/spy4x/ringmaster-prototype/issues/413)). No lead slot is
    `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
-7. **Each item already `waiting`** in the shadow queue gets one `skipped` row, `it waits in the new
-   queue`, before the walk below. It takes no slot and counts in no total, so the pass ends as it
+7. **Each item already `waiting`** in the shadow queue gets one `skipped` row before the walk below:
+   `it waits in the new queue on <its waits_on>`, or, when its `waits_on` is empty,
+   `it waits in the new queue until its issue changes: it names nothing it waits on`, since
+   `requeueWaiting` then queues it again only after its issue is updated. A lead run that ends
+   `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It takes no slot and counts in no total, so the pass ends as it
    would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
    in the order of [the ranking](#the-ranking)), then gets one row:

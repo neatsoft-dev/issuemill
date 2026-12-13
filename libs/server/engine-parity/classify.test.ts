@@ -11,6 +11,7 @@ import {
   oldQueueHolds,
   RELEASING,
   WAITS_IN_QUEUE,
+  waitsInQueue,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import { ceilingReached, projectFull } from "@server/engine-queue/room.ts"
@@ -289,6 +290,15 @@ Deno.test(`an old start of an item waiting in the new queue is explained when th
   expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.WokenFirst, explained: true })
 })
 
+Deno.test(`a skip that names what the item waits on in the new queue reads as that wait`, () => {
+  for (const reason of [waitsInQueue([`${SEED}#4`]), waitsInQueue([])]) {
+    const lines = classify([decision(`05:00`, `${SEED}#1`, { reason })], [
+      run(`05:04`, `${SEED}#1`),
+    ])
+    expect(lines[`${SEED}#1`], reason).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+  }
+})
+
 Deno.test(`an old start of an item the next pass parks again on its blocker stays unexplained`, () => {
   const lines = classify([
     parked(`05:00`, `${SEED}#1`),
@@ -435,7 +445,8 @@ Deno.test(`the oldest pass that decides wins over a later one`, () => {
 
 Deno.test(`a hold and a clear row in one pass leave the old start unexplained`, () => {
   const clear = decision(`05:10`, PARKED, { reason: anotherRunWorks(PARKED), rank: 1 })
-  for (const hold of [WAITING_ROW, { reason: WAITS_IN_QUEUE }]) {
+  const named = { reason: waitsInQueue([`${SEED}#4`]) }
+  for (const hold of [WAITING_ROW, { reason: WAITS_IN_QUEUE }, named]) {
     const line = afterStart(clear, decision(`05:10`, PARKED, { ...hold, rank: 2 }))
     expect(line).toMatchObject({ cause: Cause.OtherDecision, explained: false })
   }
