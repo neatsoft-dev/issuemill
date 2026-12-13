@@ -91,8 +91,10 @@ Settle these in the brief:
 
 ### What every implementer brief says
 
-- Commit and push after each step that passes its checks. Run the full repository check once,
-  after the scoped tests pass; a pre-push hook running it counts. The host is loaded when `Load`
+- Commit and push after each step that passes its checks. You and it push with
+  `run_in_background` inside `timeout 2400` (4200 with a full check) and wait on its output in the
+  same turn with a bounded loop: a foreground push dies at 10 minutes. Run the full repository
+  check once, after the scoped tests pass; a `FULL_CHECK=1` push counts. The host is loaded when `Load`
   shows user CPU pressure above 40% or a CI backlog above 4 pending, or when `uptime`'s 1-minute
   load exceeds `nproc` before a test run. Loaded → run each scoped test once plus format, lint and
   type check, leave the full check, whole integration files and browser tests to CI, and say so
@@ -127,10 +129,8 @@ of an exported `ts-libs` or `preact-components` type.
 ### Review and merge
 
 - Claim the issue (the `git-flow` skill), build it with one implementer and the full reviewer gate,
-  merge, and apply what the repository's `AGENTS.md` says to apply after a merge. Run every
-  subagent in the foreground and wait for it. A fix round or a re-review is a new `Agent` call with
-  `run_in_background: false` and the full brief, never `SendMessage` to a finished subagent: that
-  resumes it in the background, and the run parks before its result lands. A dead implementer → a
+  merge, and apply what the repository's `AGENTS.md` says to apply after a merge. A fix round or a
+  re-review is a new `Agent` call with the full brief (the headless rule). A dead implementer → a
   fresh one on the pushed branch, with the original brief and the last commit named.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit), rerun the
   check and push. List the conflicted files with `git diff --name-only --diff-filter=U` and resolve

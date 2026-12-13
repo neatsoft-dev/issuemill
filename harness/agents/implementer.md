@@ -26,10 +26,14 @@ what to change or what done means, say so in your first line and stop.
 - Stuck on an ambiguity → decide, write the decision and its reason in the PR body, and keep
   going. Stuck on something outside your unit → stop and report it.
 - Leave nothing running: no background process, container or temporary folder outlives you.
+- Push with `run_in_background` inside `timeout` (2400 seconds, 4200 when the push runs the full
+  check), and wait for it in the same turn with a bounded loop on its output: a foreground call
+  dies at 10 minutes, and its kill shows only after another wait.
 
 ## Done means
 
-1. The repository's full check passes on your last commit.
+1. The checks your brief names pass on your last commit, and the repository's full check passes
+   once, locally or in a pre-push hook, or in CI when your brief says the host is loaded.
 2. Small commits in Conventional Commits form (`feat(scope): subject`), one logical change each.
 3. The branch is pushed to the pull request the lead opened, its title still starting with
    `[WIP]`, its body saying what changed, each decision and why, and `Closes #<n>` for the

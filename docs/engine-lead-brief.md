@@ -78,7 +78,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   touches. `engine-facts` writes the literal output at the head, because the reviewer checks what
   ran there, never a transcription.
 - **Commit and push after each step.** A session that dies on a network error loses whatever is
-  not pushed.
+  not pushed. A push waits for a `heavy.sh` slot and then runs the hook, which can outlast the
+  10-minute limit of a foreground Bash call; the kill was noticed only after another wait
+  (the evidence of spy4x/issuemill#1181). A background push inside `timeout` ends on its own deadline instead, and
+  the bounded wait keeps the run from ending while it runs.
 - **One full check, and the loaded host.** Each full run costs minutes and slows every session on
   the machine, and browser tests time out on a loaded machine. The tick's `Load` is one reading,
   and the load can rise during the run, so the implementer reads `uptime` again before each test
@@ -99,7 +102,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   test-list loop was refused on `${(s:,:)…}`), every read after a `cd ~/...` it cannot resolve,
   and any `.age` key material; each refusal costs a turn or a skipped test run.
 - **Foreground subagents.** The run ends when the lead's last reply does; `SendMessage` to a
-  finished subagent resumes it in the background, and the run parks before its result lands.
+  finished subagent resumes it in the background, and the run parks before its result lands. The
+  headless rule (`HEADLESS_RULE` in `libs/server/engine-runs/claude-args.ts`) tells every run so,
+  so the brief only names it.
 - **Merging `origin/main` before each review round.** Main moves while the implementer works, and a
   conflict found after the gate costs a fix round and a second review. A file never opened before
   `git add -A` is committed with its conflict markers, and a textual union of a translation
