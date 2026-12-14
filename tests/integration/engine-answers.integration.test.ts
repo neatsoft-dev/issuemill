@@ -539,9 +539,9 @@ Deno.test(`two answers to one row at once store one; the others answer answered_
     const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
-      answerRow(app, { askId: DECISION, option: 0 }, actor),
-      answerRow(app, { askId: DECISION, option: 1 }, actor),
-      answerRow(app, { askId: DECISION, note: `Neither` }, actor),
+      answerRow(app, { askId: DECISION, option: 0 }, actor, null),
+      answerRow(app, { askId: DECISION, option: 1 }, actor, null),
+      answerRow(app, { askId: DECISION, note: `Neither` }, actor, null),
     ])
     expect(outcomes.map(({ outcome }) => outcome).toSorted()).toEqual([
       `answered`,

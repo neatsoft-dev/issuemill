@@ -450,19 +450,20 @@ Deno.test("needs_me leaves out an ask and a blocked item answered on Now, and li
       QUESTION_ROW,
     ])
 
-    const action = await answerRow(sql, { askId: ACTION_ROW.ask.id }, actor)
+    const action = await answerRow(sql, { askId: ACTION_ROW.ask.id }, actor, null)
     const blocked = await answerRow(
       sql,
       { issue: BLOCKED_ROW.issue, since: BLOCKED_ROW.since },
       actor,
+      null,
     )
     if (action.outcome !== "answered" || blocked.outcome !== "answered") {
       throw new Error(`not answered: ${action.outcome}, ${blocked.outcome}`)
     }
     expect((await tool(secret, "needs_me")).rows).toEqual([DECISION_ROW, QUESTION_ROW])
 
-    expect(await undoAnswer(sql, action.answer.id, actor)).toBe("undone")
-    expect(await undoAnswer(sql, blocked.answer.id, actor)).toBe("undone")
+    expect(await undoAnswer(sql, action.answer.id, actor, null)).toBe("undone")
+    expect(await undoAnswer(sql, blocked.answer.id, actor, null)).toBe("undone")
     expect((await tool(secret, "needs_me")).rows).toEqual([
       ACTION_ROW,
       DECISION_ROW,
@@ -479,13 +480,15 @@ Deno.test("answers the new engine's GitHub question by one of its options, and l
     const { secret, userId } = await personWithToken(sql, UserRole.OPERATOR)
     const actor = { userId, requestId: null }
     const askId = QUESTION_ROW.ask.id
-    expect((await answerRow(sql, { askId, option: 2 }, actor)).outcome).toBe("option_invalid")
-    const answered = await answerRow(sql, { askId, option: 1 }, actor)
+    expect((await answerRow(sql, { askId, option: 2 }, actor, null)).outcome).toBe(
+      "option_invalid",
+    )
+    const answered = await answerRow(sql, { askId, option: 1 }, actor, null)
     if (answered.outcome !== "answered") throw new Error(`not answered: ${answered.outcome}`)
     expect(answered.answer).toMatchObject({ kind: "answer", option: "AGPL", note: null })
     expect((await tool(secret, "needs_me")).rows).not.toContainEqual(QUESTION_ROW)
 
-    expect(await undoAnswer(sql, answered.answer.id, actor)).toBe("undone")
+    expect(await undoAnswer(sql, answered.answer.id, actor, null)).toBe("undone")
     expect((await tool(secret, "needs_me")).rows).toContainEqual(QUESTION_ROW)
   })
 })

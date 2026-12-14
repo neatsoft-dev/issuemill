@@ -146,9 +146,9 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | 400    | `ANSWER_INVALID`        | The body is no answer: no address, another key, a note over 2,000 characters, an option on a blocked item. |
 | 400    | `ANSWER_EMPTY`          | A decision with neither an option nor a note.                            |
 | 400    | `ANSWER_OPTION_INVALID` | An index past the decision's or question's options, an option on any other ask, an `optionLabel` without an option, or an option whose label changed since the page loaded. The SPA reads Now again then, so the new options show. |
-| 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
+| 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. Also a row of a project of a group the writer is not in ([Groups](engine-projects.md#groups)), answered or not. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
-| 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |
+| 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has, or of an answer on a project of a group the writer is not in, undone or not. |
 | 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted or filed on GitHub, or of one the tick has applied: a Mark done that moved its item or closed its action, or an answer whose own ask is closed. |
 
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's

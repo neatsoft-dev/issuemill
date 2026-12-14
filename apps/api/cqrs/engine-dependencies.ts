@@ -32,7 +32,7 @@ import { sql } from "../services/db.ts"
  */
 export const engineDependencies: EngineHandlerDependencies = {
   addProject: (name, account, actor, scope) => addProject(sql, name, account, actor, scope),
-  answer: (input, actor) => answerRow(sql, input, actor),
+  answer: (input, actor, scope) => answerRow(sql, input, actor, scope),
   messageRun: (id, text, actor, scope, at) => sendMessage(sql, id, text, actor, scope, at),
   projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
   requestTestPush: (actor, at) => requestTestPush(sql, actor, at),
@@ -58,5 +58,5 @@ export const engineDependencies: EngineHandlerDependencies = {
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
   stopRun: (id, now, actor, scope, at) => askStop(sql, id, now, actor, scope, at),
-  undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
+  undoAnswer: (id, actor, scope) => undoAnswer(sql, id, actor, scope),
 }

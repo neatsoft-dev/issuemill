@@ -88,8 +88,11 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<AddProjectOutcome>
-  /** Stores an answer to one "Needs you" row, with its audit row. */
-  answer(input: AnswerInput, actor: AnswerActor): Promise<AnswerOutcome>
+  /**
+   * Stores an answer to one "Needs you" row, with its audit row; a row of a project of a group
+   * outside `scope` is `not_waiting`.
+   */
+  answer(input: AnswerInput, actor: AnswerActor, scope: GroupScope): Promise<AnswerOutcome>
   /**
    * Records the trimmed message `text` to run `id` at `at`, with its audit row; a run of a group
    * outside `scope` is `not_found`.
@@ -227,8 +230,11 @@ export interface EngineHandlerDependencies {
     scope: GroupScope,
     at: Date,
   ): Promise<AskStopOutcome>
-  /** Undoes the live answer `id`, with its audit row. */
-  undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
+  /**
+   * Undoes the live answer `id`, with its audit row; an answer on a project of a group outside
+   * `scope` is `not_found`.
+   */
+  undoAnswer(id: string, actor: AnswerActor, scope: GroupScope): Promise<UndoOutcome>
 }
 
 const Uuid = type(`string.uuid`)
@@ -275,7 +281,8 @@ async function memberScope(
 /**
  * `engine.answer`: answers one "Needs you" row with an {@link AnswerBody}. A payload that is no
  * `AnswerBody` is `ANSWER_INVALID`; the store's refusals are `ANSWER_EMPTY`,
- * `ANSWER_OPTION_INVALID`, `ASK_NOT_WAITING` and `ASK_ANSWERED`. Each refusal writes nothing.
+ * `ANSWER_OPTION_INVALID`, `ASK_NOT_WAITING` and `ASK_ANSWERED`; a row of a project of a group the
+ * writer is not in is `ASK_NOT_WAITING`, whether it is answered or not. Each refusal writes nothing.
  */
 export function createEngineAnswerHandler(
   dependencies: EngineHandlerDependencies,
@@ -284,7 +291,8 @@ export function createEngineAnswerHandler(
     const actor = await administrator(dependencies, data)
     const input = AnswerBody(data.payload)
     if (input instanceof type.errors) throw new EngineError(`ANSWER_INVALID`)
-    const result = await dependencies.answer(input, actor)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.answer(input, actor, scope)
     switch (result.outcome) {
       case `answered`:
         return result.answer
@@ -302,7 +310,9 @@ export function createEngineAnswerHandler(
 
 /**
  * `engine.answer.undo`: Undo of the answer `{ id }`. A payload that is not one answer's UUID under
- * `id`, or an id no answer has, is `ANSWER_NOT_FOUND`; an answer undone already is `ANSWER_UNDONE`.
+ * `id`, an id no answer has, or an answer on a project of a group the writer is not in, is
+ * `ANSWER_NOT_FOUND`, the last whether it is undone or not; an answer undone already is
+ * `ANSWER_UNDONE`. Each refusal writes nothing.
  */
 export function createEngineAnswerUndoHandler(
   dependencies: EngineHandlerDependencies,
@@ -312,7 +322,8 @@ export function createEngineAnswerUndoHandler(
     const payload = UndoPayload(data.payload)
     const id = payload instanceof type.errors ? null : Uuid(payload.id)
     if (id === null || id instanceof type.errors) throw new EngineError(`ANSWER_NOT_FOUND`)
-    const outcome = await dependencies.undoAnswer(id, actor)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const outcome = await dependencies.undoAnswer(id, actor, scope)
     if (outcome === `not_found`) throw new EngineError(`ANSWER_NOT_FOUND`)
     if (outcome === `undone_already`) throw new EngineError(`ANSWER_UNDONE`)
     return { id }

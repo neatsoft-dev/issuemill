@@ -15,11 +15,13 @@ import {
   ASK_ANSWERED_EVENT,
   ASK_DONE_EVENT,
   ASK_UNDONE_EVENT,
+  projectOf,
   type WaitingAnswer,
 } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { type GroupScope, inScope, readProjectGroup } from "@server/engine-settings/groups.ts"
 
 /** Who answers: the signed-in operator and the request, for the audit row. */
 export interface AnswerActor {
@@ -43,12 +45,15 @@ export const ANSWER_ENTITY = `ask_answer`
  * rule {@link readWaiting} lists rows by, and has no live answer. In one transaction it writes the
  * answer, its `ask.answered` or `ask.done` audit row and a change notice that refreshes open
  * dashboards; every refusal writes nothing. Two answers to one row at once: the partial unique
- * index lets one insert and the other comes to `answered_already`.
+ * index lets one insert and the other comes to `answered_already`. A row of a project of a group
+ * outside `scope` (docs/engine-projects.md, "Groups"; `null`, the host's, sees all) is
+ * `not_waiting`, answered or not.
  */
 export async function answerRow(
   sql: postgres.Sql,
   input: AnswerInput,
   actor: AnswerActor,
+  scope: GroupScope | null,
 ): Promise<AnswerOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
@@ -62,6 +67,8 @@ export async function answerRow(
         : row.askId === null && row.issue === issue && row.since === since
     )
     if (!row) return { outcome: `not_waiting` }
+    // Before the answered check, so a writer outside the group learns nothing of the row.
+    if (!inScope(scope, await readProjectGroup(db, row.project))) return { outcome: `not_waiting` }
     if (row.answer !== null) return { outcome: `answered_already` }
     // The row's options, validated by readWaiting, are the ones the answer panel offered.
     const options = row.options.map((choice) => choice.label)
@@ -116,18 +123,37 @@ export async function answerRow(
  * has is `not_found`; one undone already, one the tick has posted on GitHub (`commented_at`, as
  * the comment is public by then), a Mark done the tick has applied (`applied_at`, as its item has
  * moved on), or one whose own ask is closed because the tick applied it or `closeStaleDecisions`
- * found its item moved on, is `undone_already`; neither writes anything.
+ * found its item moved on, is `undone_already`; neither writes anything. An answer on a project of
+ * a group outside `scope` (docs/engine-projects.md, "Groups"; `null`, the host's, sees all) is
+ * `not_found` too, undone or not, and writes nothing; an answer whose ask is gone counts as of no
+ * group.
  */
 export async function undoAnswer(
   sql: postgres.Sql,
   id: string,
   actor: AnswerActor,
+  scope: GroupScope | null,
 ): Promise<UndoOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     // Its own statement: it waits for a tick applying or posting this answer, so the update
-    // below takes a newer snapshot and sees the ask closed or the answer commented or applied.
-    await db`SELECT 1 FROM ask_answers WHERE id = ${id} FOR UPDATE`
+    // below takes a newer snapshot and sees the ask closed or the answer commented or applied. It
+    // reads the project readWaiting listed the answer's row under: its ask's, else its item's.
+    const [owner] = await db<
+      { project: string | null; askId: string | null; issue: string | null }[]
+    >`
+      SELECT COALESCE(
+          (SELECT a.project FROM asks a WHERE a.id = ans.ask_id),
+          (SELECT e.project FROM engine_asks e WHERE e.id = ans.ask_id),
+          (SELECT q.project FROM queue_items q WHERE ans.ask_id IS NULL AND q.issue = ans.issue)
+        ) AS project, ans.ask_id AS "askId", ans.issue
+      FROM ask_answers ans WHERE ans.id = ${id} FOR UPDATE OF ans`
+    if (!owner) return `not_found`
+    // A blocked item of the old engine's queue: its project is its issue's repository.
+    const project = owner.project ?? (owner.askId === null ? projectOf(owner.issue, ``, ``) : null)
+    const group = project === null ? null : await readProjectGroup(db, project)
+    // Before the update, so a writer outside the group learns nothing of whether it is undone.
+    if (!inScope(scope, group)) return `not_found`
     const [undone] = await db<{ askId: string | null; issue: string | null; since: Date | null }[]>`
       UPDATE ask_answers ans SET undone_at = now()
       WHERE ans.id = ${id} AND ans.undone_at IS NULL AND ans.commented_at IS NULL AND ans.applied_at IS NULL

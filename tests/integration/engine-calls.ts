@@ -115,8 +115,8 @@ export function engineCalls(
   bus.use(createIdempotencyMiddleware({ store: new PostgresIdempotencyStore(app) }))
   const dependencies = fakeEngineDependencies({
     roleOf: (id) => liveUserRole(app, id),
-    answer: (input, actor) => answerRow(app, input, actor),
-    undoAnswer: (id, actor) => undoAnswer(app, id, actor),
+    answer: (input, actor, scope) => answerRow(app, input, actor, scope),
+    undoAnswer: (id, actor, scope) => undoAnswer(app, id, actor, scope),
     stopRun: (id, stopNow, actor, scope, at) => askStop(app, id, stopNow, actor, scope, at),
     messageRun: (id, text, actor, scope, at) => sendMessage(app, id, text, actor, scope, at),
     sendChat: (question, actor, scope, at) => sendChat(app, question, actor, scope, at),

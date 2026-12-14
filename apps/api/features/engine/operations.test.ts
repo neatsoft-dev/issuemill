@@ -93,6 +93,9 @@ const UNKNOWN_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c02`
 /** A running run of {@link OTHER_GROUP}, and a chat about it. */
 const THEIR_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c03`
 const THEIR_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e04`
+/** An ask of a project of {@link OTHER_GROUP}, and an answer on such a project. */
+const THEIR_ASK = `01a1cc62-8ac8-75b4-ba95-0229c4530a06`
+const THEIR_ANSWER = `01a1cc62-8ac8-75b4-ba95-0229c4530b02`
 /** The group the caller is a member of, which owns `personal`, `neatsoft` and `seed`. */
 const OWN_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
 /** A group the caller is not a member of, which owns `outsider` and the project `theirs`. */
@@ -244,11 +247,14 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       accounts.set(name, account)
       return Promise.resolve({ outcome: `set` as const, change })
     },
-    answer: (input: AnswerInput, actor: Audit) => {
+    answer: (input: AnswerInput, actor: Audit, scope: GroupScope) => {
       answers.push([input, actor])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       if (!(`askId` in input)) {
         return Promise.resolve({ outcome: `answered` as const, answer: stored(`done`) })
+      }
+      if (input.askId === THEIR_ASK && !inScope(scope, OTHER_GROUP)) {
+        return Promise.resolve({ outcome: `not_waiting` as const })
       }
       if (input.askId === GONE) return Promise.resolve({ outcome: `not_waiting` as const })
       if (input.askId === EMPTY) return Promise.resolve({ outcome: `empty` as const })
@@ -259,8 +265,11 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       answered.add(input.askId)
       return Promise.resolve({ outcome: `answered` as const, answer: stored(`answer`) })
     },
-    undoAnswer: (id: string, actor: Audit) => {
+    undoAnswer: (id: string, actor: Audit, scope: GroupScope) => {
       undos.push([id, actor])
+      if (id === THEIR_ANSWER && inScope(scope, OTHER_GROUP)) {
+        return Promise.resolve(`undone` as const)
+      }
       if (id !== ANSWER_ID) return Promise.resolve(`not_found` as const)
       if (undone.has(id)) return Promise.resolve(`undone_already` as const)
       undone.add(id)
@@ -1422,6 +1431,19 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
       // As for a run that does not exist: the same answer, so a guess learns nothing.
       const error = await refusal(await call(name, body))
       expect(error, body).toMatchObject({ status: 404, message: ENGINE_ERROR_MESSAGES[code] })
+    }
+  })
+
+  it(`refuses an answer or an Undo on a project of a group the caller is not in, with the caller's scope`, async () => {
+    const bodies = [
+      [`engine.answer`, json({ askId: THEIR_ASK }), 409, `ASK_NOT_WAITING`],
+      [`engine.answer.undo`, json({ id: THEIR_ANSWER }), 404, `ANSWER_NOT_FOUND`],
+    ] as const
+    for (const [name, body, status, code] of bodies) {
+      const { call } = harness()
+      // As for a row that waits no more or an answer that does not exist, so a guess learns nothing.
+      const error = await refusal(await call(name, body))
+      expect(error, body).toMatchObject({ status, message: ENGINE_ERROR_MESSAGES[code] })
     }
   })
 

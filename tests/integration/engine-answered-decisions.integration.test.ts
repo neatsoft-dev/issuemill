@@ -316,7 +316,7 @@ Deno.test(`Undo of an applied answer reports undone already and writes nothing`,
     const actor = await operator(sql)
     const made = await scene(sql)
     await apply(sql)
-    expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone_already`)
+    expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone_already`)
     const [answer] = await sql`SELECT undone_at FROM ask_answers WHERE id = ${made.answerId}`
     expect(answer.undone_at).toBeNull()
     expect(await sql`SELECT 1 FROM audit_events WHERE entity_id = ${made.answerId}`).toHaveLength(0)
@@ -327,7 +327,7 @@ Deno.test(`Undo before the tick takes the answer back, so the item stays blocked
   await withSchema(async (sql, app) => {
     const actor = await operator(sql)
     const made = await scene(sql)
-    expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone`)
+    expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone`)
     await expectUntouched(sql, made)
   })
 })
@@ -339,7 +339,7 @@ Deno.test(`Undo during a pass that applies the answer waits and reports undone a
     let undo: Promise<unknown> = Promise.resolve()
     await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
       await applyAnswers(tx, NOW, new Set([made.issue]))
-      undo = undoAnswer(app, made.answerId, actor)
+      undo = undoAnswer(app, made.answerId, actor, null)
       const deadline = Date.now() + 5000
       while (true) {
         const waiting = await sql`SELECT 1 FROM pg_stat_activity
@@ -362,7 +362,7 @@ Deno.test(`Undo committed after a pass began fails that pass, so the item stays 
     const made = await scene(sql)
     const pass = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
       await tx`SELECT 1 FROM queue_items`
-      expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone`)
+      expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone`)
       await applyAnswers(tx, NOW, new Set([made.issue]))
     })
     await expect(pass).rejects.toThrow(`could not serialize access`)
@@ -446,10 +446,10 @@ Deno.test(`an own decision takes a valid option and refuses an index past its op
   await withSchema(async (sql, app) => {
     const actor = await operator(sql)
     const made = await scene(sql, { answer: null })
-    expect(await answerRow(app, { askId: made.askId, option: 2 }, actor))
+    expect(await answerRow(app, { askId: made.askId, option: 2 }, actor, null))
       .toEqual({ outcome: `option_invalid` })
     expect(await sql`SELECT 1 FROM ask_answers WHERE ask_id = ${made.askId}`).toHaveLength(0)
-    expect(await answerRow(app, { askId: made.askId, option: 1 }, actor)).toMatchObject({
+    expect(await answerRow(app, { askId: made.askId, option: 1 }, actor, null)).toMatchObject({
       outcome: `answered`,
       answer: { option: `Wait` },
     })
@@ -588,7 +588,7 @@ Deno.test(`an answer undone before the pass removes no label and stays blocked`,
   await withSchema(async (sql, app) => {
     await focusShop(sql)
     const made = await scene(sql)
-    expect(await undoAnswer(app, made.answerId, await operator(sql))).toBe(`undone`)
+    expect(await undoAnswer(app, made.answerId, await operator(sql), null)).toBe(`undone`)
     const fake = githubWith(made.issue, LABELLED)
     await tickWith(sql, fake)
     expect(removals(fake)).toEqual([])
@@ -614,7 +614,7 @@ Deno.test(`an answer that arrives after the labels were read waits for the next 
       ...github,
       viewIssue: async (ref) => {
         if (ref === first.issue && ++reads === 2) {
-          await answerRow(app, { askId: late.askId, option: 0 }, actor)
+          await answerRow(app, { askId: late.askId, option: 0 }, actor, null)
         }
         return await github.viewIssue(ref)
       },
@@ -700,7 +700,7 @@ Deno.test(`a pass that plans nothing keeps an answered item its lead left in-pro
     const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
     // The first pass saves the plan, so the pass that applies the answer has no reason to plan.
     await tickWith(sql, fake)
-    await answerRow(app, { askId: made.askId, option: 0 }, await operator(sql))
+    await answerRow(app, { askId: made.askId, option: 0 }, await operator(sql), null)
     const result = await tickWith(sql, fake)
     expect(result?.lines).toContain(`decision answered: ${made.issue}`)
     expect(result?.lines.filter((line) => line.startsWith(`planned `))).toEqual([])
@@ -975,7 +975,7 @@ Deno.test(`Undo of an applied Mark done reports undone already and writes nothin
     const actor = await operator(sql)
     const made = await blockedDone(sql)
     await markDone(sql)
-    expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone_already`)
+    expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone_already`)
     const [answer] = await sql`SELECT undone_at FROM ask_answers WHERE id = ${made.answerId}`
     expect(answer.undone_at).toBeNull()
     expect(await sql`SELECT 1 FROM audit_events WHERE entity_id = ${made.answerId}`).toHaveLength(0)
@@ -989,7 +989,7 @@ Deno.test(`Undo during a pass that applies a Mark done waits and reports undone 
     let undo: Promise<unknown> = Promise.resolve()
     await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
       await applyDone(tx, NOW, new Set([made.issue]))
-      undo = undoAnswer(app, made.answerId, actor)
+      undo = undoAnswer(app, made.answerId, actor, null)
       const deadline = Date.now() + 5000
       while (true) {
         const waiting = await sql`SELECT 1 FROM pg_stat_activity
@@ -1014,7 +1014,7 @@ Deno.test(`Undo of a Mark done committed after a pass began fails that pass, so 
     const made = await blockedDone(sql)
     const pass = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
       await tx`SELECT 1 FROM queue_items`
-      expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone`)
+      expect(await undoAnswer(app, made.answerId, actor, null)).toBe(`undone`)
       await applyDone(tx, NOW, new Set([made.issue]))
     })
     await expect(pass).rejects.toThrow(`could not serialize access`)

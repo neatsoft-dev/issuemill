@@ -318,7 +318,7 @@ Deno.test(`Undo of a posted answer answers undone already and writes nothing`, a
     const actor = await operator(sql)
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
     await pass(sql, githubWith([`${SHOP}#7`]))
-    expect(await undoAnswer(app, id, actor)).toBe(`undone_already`)
+    expect(await undoAnswer(app, id, actor, null)).toBe(`undone_already`)
     const [answer] = await sql`SELECT undone_at FROM ask_answers WHERE id = ${id}`
     expect(answer.undone_at).toBeNull()
     expect(await sql`SELECT 1 FROM audit_events WHERE entity_id = ${id}`).toHaveLength(0)
@@ -331,7 +331,7 @@ Deno.test(`Undo while a pass holds the answer's row lock waits, then answers und
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
     let undo: Promise<unknown> = Promise.resolve()
     const marked = await sqlCommentStore(sql).locked(id, async () => {
-      undo = undoAnswer(app, id, actor)
+      undo = undoAnswer(app, id, actor, null)
       const deadline = Date.now() + 5000
       while (true) {
         const waiting = await sql`SELECT 1 FROM pg_stat_activity
@@ -355,7 +355,7 @@ Deno.test(`Undo before the pass takes the answer back, so nothing is posted`, as
   await withSchema(async (sql, app) => {
     const actor = await operator(sql)
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
-    expect(await undoAnswer(app, id, actor)).toBe(`undone`)
+    expect(await undoAnswer(app, id, actor, null)).toBe(`undone`)
     const fake = githubWith([`${SHOP}#7`])
     expect(await pass(sql, fake)).toEqual([])
     expect(fake.calls).toEqual([])

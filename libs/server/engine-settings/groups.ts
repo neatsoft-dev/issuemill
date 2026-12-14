@@ -159,6 +159,11 @@ export async function readProjectGroups(sql: postgres.Sql): Promise<Map<string, 
   )
 }
 
+/** The group of project `name` now; `null` when it has none, or no project has the name. */
+export async function readProjectGroup(sql: postgres.Sql, name: string): Promise<string | null> {
+  return (await readProjectGroups(sql)).get(name)?.group.id ?? null
+}
+
 /** What decides a run's group: its issue and folder (its project), and its account. */
 export interface RunOwner {
   issue: string | null

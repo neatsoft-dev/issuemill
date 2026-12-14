@@ -166,7 +166,10 @@ exist: reads leave it out (Now included: [Who sees what](engine-overview.md#who-
 write answers 404 as for a missing name. A run belongs to its project's group, or, for a project of
 no group, to its account's; a stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
-([From the API](engine-runs.md#from-the-api)). Limits and Projects
+([From the API](engine-runs.md#from-the-api)). A "Needs you" row and its answer belong to the
+row's project's group; an answer to a row of another group answers 409 `ASK_NOT_WAITING` and an
+Undo of such an answer 404 `ANSWER_NOT_FOUND`, whether the row is answered or the answer undone,
+and neither writes anything ([engine-asks.md](engine-asks.md)). Limits and Projects
 show one group at a time: the one chosen in the rail's group picker (`selectionStore`, which the
 SPA reads with `GET /api/engine/projects?group=<id>`), plus those of no group for an
 administrator. A group the person is not a member of answers 404 `GROUP_NOT_FOUND`. The groups a
