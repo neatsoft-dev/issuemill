@@ -100,7 +100,8 @@ export interface ChatDeps {
   runData(id: string): Promise<RunData | null>
   /**
    * The newest {@link RECENT_RUNS} runs of the groups person `asker` is in now, and of no group
-   * when they are an administrator (docs/engine-projects.md, "Groups"); none for `null`.
+   * when they are an administrator (docs/engine-projects.md, "Groups"); none for `null`, nor for a
+   * blocked or deleted asker.
    */
   recentRuns(asker: number | null): Promise<Run[]>
   /** Starts one run through the lifecycle. */

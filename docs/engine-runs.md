@@ -488,13 +488,18 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
    came to 42,774), or, for a chat about no run, the newest 30 runs of the groups its asker is in
    now, plus runs of no group for an administrator ([Groups](engine-projects.md#groups)), one
    line each. The groups are read when the run starts, so a person removed from a group meanwhile
-   no longer gets its runs, and a chat whose asker was deleted gets none. Each is in a
+   no longer gets its runs, and a chat whose asker was deleted, or is blocked or waiting to be
+   deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
 4. A follow-up resumes the chat's newest earlier answer whose run ran `claude` (its `turns` is
    set, from claude's result event): `claude --resume <that run> --fork-session --session-id <this
    run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only the newest one
    holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the run's current
    row. A follow-up whose earlier runs all failed before `claude` ran gets a first turn's brief.
+   The resumed session still holds its first brief, so a person removed from a group since then
+   can be answered from the runs that brief named, never from a newer run of that group. This is
+   kept on purpose (spy4x/ringmaster#1245): that brief held only what the asker could see when
+   they asked, and a fresh brief on every shrunk scope would need each session's scope stored.
 5. links the run to the turn and announces the change in one transaction.
 
 The run answers in its `summary`, with status `done`. Its end, as every run's end, announces a

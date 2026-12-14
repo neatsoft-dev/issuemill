@@ -97,12 +97,16 @@ async function firstRunDefaults(db: postgres.Sql, group: string, actor: ProjectA
   }
 }
 
-/** What person `userId` of role `role` may see: their live groups, and the unassigned if admin. */
+/**
+ * What person `userId` of role `role` may see: their live groups, and the unassigned if admin.
+ * Nothing for `null`, the live role of a blocked or deleted person, whose memberships stay.
+ */
 export async function readGroupScope(
   sql: postgres.Sql,
   userId: number,
   role: UserRole | null,
 ): Promise<GroupScope> {
+  if (role === null) return { groups: new Set(), unassigned: false }
   const rows = await sql<{ id: string }[]>`
     SELECT g.id FROM group_members m JOIN groups g ON g.id = m.group_id
      WHERE m.user_id = ${userId} AND g.deleted_at IS NULL`

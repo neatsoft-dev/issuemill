@@ -466,6 +466,11 @@ Deno.test(`a person sees and changes only their own groups' accounts and project
     const member = await person(sql, UserRole.VIEWER)
     await joinEngineGroup(sql, member)
     expect((await readGroupScope(app, member, UserRole.VIEWER)).unassigned).toBe(false)
+    // A blocked or deleted person, whose live role is `null`, keeps no group.
+    expect(await readGroupScope(app, member, null)).toEqual({
+      groups: new Set(),
+      unassigned: false,
+    })
     expect(
       (await call(`engine.project.account`, {
         name: `shop`,

@@ -161,7 +161,8 @@ until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
-an administrator also sees those of no group. To anyone else a project of another group does not
+an administrator also sees those of no group. A blocked or deleted person sees no group's, though
+their memberships stay (`readGroupScope`). To anyone else a project of another group does not
 exist: reads leave it out (Now included: [Who sees what](engine-overview.md#who-sees-what)), and a
 write answers 404 as for a missing name. A run belongs to its project's group, or, for a project of
 no group, to its account's; a stop, a message or a chat about a run of another group answers 404

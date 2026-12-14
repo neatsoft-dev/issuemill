@@ -251,6 +251,33 @@ Deno.test(`a chat about no run still finds its asker's runs behind more than a p
   })
 })
 
+Deno.test(`a chat about no run finds its asker's run that shares its start with the page boundary`, async () => {
+  await withSchema(async (sql) => {
+    const admin = await person(sql, UserRole.ADMIN)
+    await joinEngineGroup(sql, admin)
+    await accountInGroup(sql, `mine`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    // Made first, so its id is the lowest of the runs that start at this moment: only the id
+    // in the keyset reaches it past the first page.
+    const mine = await runOn(sql, `mine`, 2)
+    for (let i = 0; i < 230; i++) await runOn(sql, `client`, 2)
+    expect(await generalBrief(sql, admin)).toContain(mine)
+  })
+})
+
+for (const [state, set] of [[`blocked`, `blocked_at`], [`waiting to be deleted`, `deleted_at`]]) {
+  Deno.test(`a chat about no run whose asker is ${state} briefs none of their groups' runs`, async () => {
+    await withSchema(async (sql) => {
+      const admin = await person(sql, UserRole.ADMIN)
+      await joinEngineGroup(sql, admin)
+      await accountInGroup(sql, `mine`)
+      const mine = await runOn(sql, `mine`, 1)
+      await sql`UPDATE users SET ${sql(set)} = ${NOW} WHERE id = ${admin}`
+      expect(await generalBrief(sql, admin)).not.toContain(mine)
+    })
+  })
+}
+
 Deno.test(`a chat about no run whose asker is gone briefs no run`, async () => {
   await withSchema(async (sql) => {
     await endedRun(sql, 2, `merged spy4x/seed#12`)
