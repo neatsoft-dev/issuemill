@@ -10,6 +10,8 @@ import { addDays, zonedDateTime } from "@spy4x/time/tz"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { dailySeries, readDaily, readDailyIn } from "@server/engine-overview/daily.ts"
 import { localDays } from "@server/engine-overview/days.ts"
+import { readStalls } from "@server/engine-overview/banner.ts"
+import { readRunStats } from "@server/engine-overview/runs.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
@@ -292,5 +294,70 @@ Deno.test(`the daily spend matches v_daily_spend across a daylight saving change
     await insertEdges(sql, [week[0], addDays(week[6], 1, `UTC`)], `UTC`)
     expect(await readDaily(sql, NOW)).toEqual(await viewDaily(sql, days, null))
     expect(await readDailyIn(sql, week)).toEqual(await viewDaily(sql, week, week[6]))
+  })
+})
+
+/**
+ * 3,000 headless runs' sessions, each with a reviewer subagent, 100 messages a minute apart 40
+ * days back and 100 Bash calls that wait on CI: 300,000 messages and 300,000 tool calls, about
+ * this instance's size. The first `recent` sessions also have 50 messages in the last day, 700
+ * seconds apart: 50 stalls each, the first since their old messages.
+ */
+async function seedTranscripts(sql: postgres.Sql, recent: number) {
+  await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+    SELECT md5('t' || n)::uuid::text, 't' || n, false, 'p' FROM generate_series(0, 2999) n`
+  await sql`INSERT INTO engine_sessions (id, transcript_session, parent_id, is_subagent,
+      agent_type, project)
+    SELECT 't' || n || ':r', 't' || n, md5('t' || n)::uuid::text, true, 'reviewer', 'p'
+    FROM generate_series(0, 2999) n`
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status)
+    SELECT md5('t' || n)::uuid, 'lead', 3, 'opus', 'medium', '/home/me', 600, 1000000, 10, '[]',
+      ${ANCIENT}, 'done'
+    FROM generate_series(0, 2999) n`
+  await sql`INSERT INTO engine_messages (uuid, session_id, at, role)
+    SELECT 'm' || n || '-' || i, md5('t' || n)::uuid::text,
+      ${ANCIENT}::timestamptz - make_interval(mins => i), 'assistant'
+    FROM generate_series(0, 2999) n, generate_series(1, 100) i`
+  await sql`INSERT INTO engine_messages (uuid, session_id, at, role)
+    SELECT 'r' || n || '-' || i, md5('t' || n)::uuid::text,
+      ${NOW}::timestamptz - make_interval(secs => i * 700), 'assistant'
+    FROM generate_series(0, ${recent - 1}::int4) n, generate_series(0, 49) i`
+  await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
+    SELECT 'c' || n || '-' || i, md5('t' || n)::uuid::text, 'Bash',
+      '{"command":"gh pr checks 1 --watch"}', ${ANCIENT}, 1000
+    FROM generate_series(0, 2999) n, generate_series(1, 100) i`
+}
+
+Deno.test(`the stall and run stats reads touch only the sessions they answer for`, async () => {
+  await withSchema(async (sql) => {
+    await seedTranscripts(sql, 20)
+    await sql`ANALYZE`
+    const read = <T>(body: (tx: postgres.Sql) => Promise<T>) =>
+      rowsRead(sql, async (tx) => {
+        // A parallel scan's workers count their rows apart from this transaction's statistics.
+        await tx`SET LOCAL max_parallel_workers_per_gather = 0`
+        const result = await body(tx)
+        await tx`SELECT pg_stat_force_next_flush()`
+        return result
+      })
+    const stalls = await read((tx) => readStalls(tx, daysAgo(1)))
+    expect(stalls.result.length).toBe(20 * 50)
+    // The 6,000 sessions and 3,000 runs once, each session's newest message by index, and the 20
+    // recent sessions' 3,000 messages: some 18,000 rows. The windowed view reads all 301,000
+    // messages.
+    expect(stalls.rows).toBeLessThan(25_000)
+    const [{ sessionIds }] = await sql<{ sessionIds: string[] }[]>`
+      SELECT array_agg(md5('t' || n)::uuid::text) AS "sessionIds"
+      FROM generate_series(0, 49) n`
+    const stats = await read((tx) => readRunStats(tx, sessionIds))
+    expect(stats.result.get(sessionIds[0])).toEqual({
+      id: sessionIds[0],
+      reviewRounds: 1,
+      ciWaitSec: 100,
+    })
+    // The 50 sessions' 5,000 tool calls, read for the CI wait and again for resumes, and their
+    // subagents; `v_sessions` sums all 300,000 tool calls first.
+    expect(stats.rows).toBeLessThan(15_000)
   })
 })

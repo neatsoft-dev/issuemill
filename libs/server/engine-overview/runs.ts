@@ -152,11 +152,54 @@ export async function readRuns(
     WHERE ${ids === null ? sql`TRUE` : sql`r.id = ANY(${ids}::uuid[])`}
     ORDER BY r.started_at DESC, r.id DESC LIMIT ${RUNS_SHOWN}`
   if (rows.length === 0) return []
-  const stats = await sql<RunStats[]>`
-    SELECT id, review_rounds AS "reviewRounds", ci_wait_sec AS "ciWaitSec" FROM v_sessions
-    WHERE id = ANY(${rows.map((row) => row.id)}::text[])`
-  const byId = new Map(stats.map((row) => [row.id, row]))
+  const byId = await readRunStats(sql, rows.map((row) => row.id))
   return rows.map((row) => toEngineRun(row, byId.get(row.id)))
+}
+
+/**
+ * The review rounds and CI wait of the sessions `ids`, by id, worked out as `v_sessions` does:
+ * reviewer and design-reviewer subagents spawned or resumed, and the time of Bash calls that wait
+ * on CI. The view sums every session's tool calls and subagents before it filters; this reads
+ * only those of `ids`, by index. An id with no session has no entry, as it has no view row.
+ */
+export async function readRunStats(
+  sql: postgres.Sql,
+  ids: string[],
+): Promise<Map<string, RunStats>> {
+  const rows = await sql<{ id: string; reviewRounds: string; ciWaitSec: number }[]>`
+    WITH
+    s AS (SELECT id, transcript_session FROM engine_sessions WHERE id = ANY(${ids}::text[])),
+    tools AS (
+      SELECT session_id,
+        engine_round(SUM(CASE WHEN name = 'Bash' AND (input::json ->> 'command') ILIKE ANY (ARRAY[
+          '%gh pr checks%', '%gh run watch%', '%--watch%', '%woodpecker%'])
+          THEN COALESCE(duration_ms, 0) ELSE 0 END)::FLOAT8 / 1000, 1) AS ci_wait_sec
+      FROM engine_tool_calls WHERE session_id = ANY(${ids}::text[]) GROUP BY session_id),
+    resumed AS (
+      SELECT t.session_id,
+        SUM((a.agent_type IN ('reviewer', 'design-reviewer'))::INT4) AS reviewer_resumes
+      FROM engine_tool_calls t
+      JOIN s ON s.id = t.session_id
+      JOIN engine_sessions a ON a.id = s.transcript_session || ':' || t.resumed_agent_id
+      WHERE t.session_id = ANY(${ids}::text[]) AND t.name = 'SendMessage'
+        AND t.resumed_agent_id IS NOT NULL
+      GROUP BY t.session_id),
+    spawned AS (
+      SELECT parent_id AS session_id,
+        SUM((agent_type IN ('reviewer', 'design-reviewer'))::INT4) AS reviewer_spawns
+      FROM engine_sessions WHERE is_subagent AND parent_id = ANY(${ids}::text[])
+      GROUP BY parent_id)
+    SELECT s.id,
+      COALESCE(sp.reviewer_spawns, 0) + COALESCE(r.reviewer_resumes, 0) AS "reviewRounds",
+      COALESCE(t.ci_wait_sec, 0) AS "ciWaitSec"
+    FROM s LEFT JOIN tools t ON t.session_id = s.id
+      LEFT JOIN resumed r ON r.session_id = s.id
+      LEFT JOIN spawned sp ON sp.session_id = s.id`
+  return new Map(rows.map((row) => [row.id, {
+    id: row.id,
+    reviewRounds: Number(row.reviewRounds),
+    ciWaitSec: Number(row.ciWaitSec),
+  }]))
 }
 
 /**

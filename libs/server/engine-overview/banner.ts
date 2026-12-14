@@ -8,6 +8,28 @@ import { readRecentRuns } from "./runs.ts"
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
+ * When each headless stall that ended at or after `since` ended, oldest first: the rows of
+ * `v_stalls` (a gap of 600 s or more between two messages of a session) of headless runs. Headless
+ * only: a pause in the owner's own session is not the loop stalling. The view finds the gaps over
+ * every message ever stored; this read looks only at the headless sessions whose newest message is
+ * at or after `since`, over all their messages, so a gap that began before `since` still has its
+ * first message. The newest message is one index lookup per session, and the gaps are worked out
+ * per session, so the plan reads by index whatever the planner guesses.
+ */
+export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]> {
+  const rows = await sql<{ toAt: Date }[]>`
+    SELECT g.to_at AS "toAt" FROM v_session_kind k CROSS JOIN LATERAL (
+      SELECT at AS to_at, engine_round(
+        (engine_julianday(at) - engine_julianday(LAG(at) OVER (ORDER BY at))) * 86400) AS gap_sec
+      FROM engine_messages WHERE session_id = k.id) g
+    WHERE k.kind = 'headless'
+      AND (SELECT MAX(at) FROM engine_messages WHERE session_id = k.id) >= ${since}
+      AND g.gap_sec >= 600 AND g.to_at >= ${since}
+    ORDER BY g.to_at`
+  return rows.map((row) => row.toAt)
+}
+
+/**
  * The facts the "Needs you" banner decides from: the pause a pass obeys and its end ({@link readPassActivePause}), the
  * sum of the group limits ({@link readLimitsSum}), the groups held by theirs ({@link readHeldGroups}), the runs and headless stalls of the last 24 hours, and the newest
  * imported session. On a project's page the runs are that project's; everything else is the
@@ -19,11 +41,7 @@ export async function readBanner(
   todayMicros: number,
   project: string | null = null,
 ): Promise<BannerFacts> {
-  const since = new Date(now.getTime() - DAY_MS)
-  // Headless runs only: a pause in the owner's own session is not the loop stalling.
-  const stalls = await sql<{ toAt: Date }[]>`
-    SELECT to_at AS "toAt" FROM v_stalls
-    WHERE to_at >= ${since} AND kind = 'headless' ORDER BY to_at`
+  const stalls = await readStalls(sql, new Date(now.getTime() - DAY_MS))
   // The sessions table, not v_sessions: the view sums every API call to answer.
   const [last] = await sql<{ at: Date | null }[]>`
     SELECT MAX(COALESCE(ended_at, started_at)) AS at FROM engine_sessions`
@@ -36,7 +54,7 @@ export async function readBanner(
     limitsUsd: await readLimitsSum(sql),
     held: await readHeldGroups(sql, now),
     runs: await readRecentRuns(sql, now, project),
-    stalls: stalls.map((row) => row.toAt.toISOString()),
+    stalls: stalls.map((at) => at.toISOString()),
     lastImport: isoTime(last?.at ?? null),
   }
 }

@@ -17,6 +17,7 @@ import {
 } from "@domain/engine"
 import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
+import { readRunStats } from "@server/engine-overview/runs.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/mirror.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
@@ -174,9 +175,7 @@ async function readMirrorRun(
         LEFT JOIN engine_runs p ON p.id = r.parent
       WHERE r.id = ${id}`
   if (!row) return null
-  const [stats] = await db<RunPageStats[]>`
-      SELECT review_rounds AS "reviewRounds", ci_wait_sec AS "ciWaitSec" FROM v_sessions
-      WHERE id = ${id}::text`
+  const stats = (await readRunStats(db, [id])).get(id)
   const events = await db<{ at: Date; kind: string; detail: string }[]>`
       SELECT at, kind, detail FROM (
         SELECT at, kind, left(detail, ${MAX_TEXT}) AS detail, source_rowid FROM engine_events
