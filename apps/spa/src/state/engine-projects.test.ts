@@ -207,6 +207,17 @@ describe(`engine projects store`, () => {
     expect(data.projects.value).toEqual([])
   })
 
+  it(`shows no group's limits under another group while its read is pending`, async () => {
+    const { data, pending, selected } = store(signal<string | null>(GROUP_A))
+    const limitA = { id: GROUP_A, name: `A`, limitUsd: 5, todayMicros: 1_000_000 }
+    data.open()
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0, groupLimits: [limitA] })
+    await tick()
+    expect(data.groupLimits.value).toEqual([limitA])
+    selected.value = GROUP_B
+    expect(data.groupLimits.value).toEqual([])
+  })
+
   it(`reads nothing when the group changes while the page is closed`, () => {
     const { data, asked, selected } = store()
     data.open()()

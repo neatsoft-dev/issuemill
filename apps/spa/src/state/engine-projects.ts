@@ -65,9 +65,10 @@ export const engineProjectsHttp: EngineProjectsDependencies = {
  * read, or one that arrives after the page closed or the person signed out, is dropped. A failed
  * read keeps the projects already shown, unless the server refused this person.
  *
- * The rows and accounts are those of the `selected` group (`null`: every group). While a page is
- * open, choosing another group reads again and clears the rows and accounts shown, so no group's
- * rows show under another's name; an answer for a group no longer selected is dropped. The device
+ * The rows, accounts and group limits are those of the `selected` group (`null`: every group).
+ * While a page is open, choosing another group reads again and clears the rows, accounts and group
+ * limits shown, so no group's rows show under another's name; an answer for a group no longer
+ * selected is dropped. The device
  * keeps each group's last answer; it shows at once while no rows of that group are shown, until the
  * server's answer replaces it.
  */
@@ -181,6 +182,7 @@ export function createEngineProjectsStore(
             projects.value = null
             readAt.value = null
             accounts.value = []
+            groupLimits.value = []
           }
           void refresh()
         })
