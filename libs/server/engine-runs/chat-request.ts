@@ -9,6 +9,12 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { CHAT_QUESTION_ASKED_EVENT } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import {
+  type GroupScope,
+  inScope,
+  readRunGroup,
+  type RunOwner,
+} from "@server/engine-settings/groups.ts"
 import { RunStatus } from "./run.ts"
 import type { StopActor } from "./stop-request.ts"
 
@@ -32,9 +38,11 @@ export type SendChatOutcome =
 /**
  * Records `question` at `at`. One transaction writes the chat when it is new, the turn, its
  * `chat.question_asked` audit row (the ids, never the text) and a change notice. A new chat's run
- * must be in `runs`, whatever its status (`run_not_found`). A follow-up locks its chat's row first,
- * so two follow-ups at once cannot both find the chat free: the chat must exist
- * (`chat_not_found`), a `runId` given must be the chat's own (`run_mismatch`), and its last turn
+ * must be in `runs`, whatever its status, and in `scope` (docs/engine-projects.md, "Groups";
+ * `null`, the host's, sees all), else `run_not_found`. A follow-up locks its chat's row first, so
+ * two follow-ups at once cannot both find the chat free: the chat must exist and its run, when it
+ * has one, be in `scope` (`chat_not_found`, before any other check, so a chat out of scope tells
+ * nothing), a `runId` given must be the chat's own (`run_mismatch`), and its last turn
  * must be answered, by a run that is not running any more (`busy`). A refusal writes nothing. A
  * retry is caught by the command's idempotency key, not here.
  */
@@ -42,6 +50,7 @@ export async function sendChat(
   sql: postgres.Sql,
   question: ChatQuestion,
   actor: StopActor,
+  scope: GroupScope | null,
   at: Date,
 ): Promise<SendChatOutcome> {
   return await sql.begin(async (tx) => {
@@ -49,16 +58,24 @@ export async function sendChat(
     let chatId = question.chatId
     if (chatId === null) {
       if (question.runId !== null) {
-        const [run] = await db`SELECT 1 FROM runs WHERE id = ${question.runId}`
-        if (!run) return { outcome: `run_not_found` }
+        const [run] = await db<RunOwner[]>`
+          SELECT issue, cwd, account FROM runs WHERE id = ${question.runId}`
+        if (!run || !inScope(scope, await readRunGroup(db, run))) {
+          return { outcome: `run_not_found` }
+        }
       }
       chatId = uuidV7()
       await db`INSERT INTO chats (id, run_id, user_id, created_at)
         VALUES (${chatId}, ${question.runId}, ${actor.userId}, ${at})`
     } else {
-      const [chat] = await db<{ runId: string | null }[]>`
-        SELECT run_id AS "runId" FROM chats WHERE id = ${chatId} FOR UPDATE`
+      const [chat] = await db<({ runId: string | null } & RunOwner)[]>`
+        SELECT c.run_id AS "runId", r.issue, r.cwd, r.account
+          FROM chats c LEFT JOIN runs r ON r.id = c.run_id
+         WHERE c.id = ${chatId} FOR UPDATE OF c`
       if (!chat) return { outcome: `chat_not_found` }
+      if (chat.runId !== null && !inScope(scope, await readRunGroup(db, chat))) {
+        return { outcome: `chat_not_found` }
+      }
       if (question.runId !== null && question.runId !== chat.runId) {
         return { outcome: `run_mismatch` }
       }

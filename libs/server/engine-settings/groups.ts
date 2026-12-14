@@ -2,7 +2,7 @@
  * Groups own Claude accounts and projects (docs/engine-projects.md, "Groups"): `account_groups`
  * says which group each account belongs to, and `project_accounts` each project's account and
  * group, whose pair the database ties to `account_groups`. This module is the one place that reads
- * a project's or an account's group and the groups a person may see, so per-group limits and
+ * a project's, an account's or a run's group and the groups a person may see, so per-group limits and
  * statistics reuse it.
  *
  * @module
@@ -157,6 +157,33 @@ export async function readProjectGroups(sql: postgres.Sql): Promise<Map<string, 
       row,
     ) => [row.project, { account: row.account, group: { id: row.id, name: row.name } }]),
   )
+}
+
+/** What decides a run's group: its issue and folder (its project), and its account. */
+export interface RunOwner {
+  issue: string | null
+  cwd: string
+  /** `null` for an old engine's run: its table names no account. */
+  account: string | null
+}
+
+/**
+ * The group of `run` now, by id: its project's group, else, for a project of no group, the group
+ * of the account it ran on; `null` for neither. `owners` and `accounts` are what
+ * {@link readProjectGroups} and {@link readAccountGroups} read.
+ */
+export function runGroup(
+  run: RunOwner,
+  owners: ReadonlyMap<string, ProjectGroup>,
+  accounts: ReadonlyMap<string, GroupRef>,
+): string | null {
+  return owners.get(codeProject(run.issue, run.cwd))?.group.id ??
+    (run.account === null ? null : accounts.get(run.account)?.id ?? null)
+}
+
+/** The group of `run` now ({@link runGroup}), read with `sql`, such as a write's transaction. */
+export async function readRunGroup(sql: postgres.Sql, run: RunOwner): Promise<string | null> {
+  return runGroup(run, await readProjectGroups(sql), await readAccountGroups(sql))
 }
 
 /**
@@ -405,9 +432,8 @@ export async function readGroupSpendToday(
   const accounts = await readAccountGroups(sql)
   const spend = new Map<string, number>()
   for (const run of runs) {
-    const group = owners.get(codeProject(run.issue, run.cwd))?.group.id ??
-      (run.account === null ? undefined : accounts.get(run.account)?.id)
-    if (group === undefined || run.micros === null) continue
+    const group = runGroup(run, owners, accounts)
+    if (group === null || run.micros === null) continue
     spend.set(group, (spend.get(group) ?? 0) + Number(run.micros))
   }
   return spend

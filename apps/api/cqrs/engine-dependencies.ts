@@ -33,12 +33,12 @@ import { sql } from "../services/db.ts"
 export const engineDependencies: EngineHandlerDependencies = {
   addProject: (name, account, actor, scope) => addProject(sql, name, account, actor, scope),
   answer: (input, actor) => answerRow(sql, input, actor),
-  messageRun: (id, text, actor, at) => sendMessage(sql, id, text, actor, at),
+  messageRun: (id, text, actor, scope, at) => sendMessage(sql, id, text, actor, scope, at),
   projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
   requestTestPush: (actor, at) => requestTestPush(sql, actor, at),
   roleOf: (userId) => liveUserRole(sql, userId),
   scopeOf: async (userId) => readGroupScope(sql, userId, await liveUserRole(sql, userId)),
-  sendChat: (question, actor, at) => sendChat(sql, question, actor, at),
+  sendChat: (question, actor, scope, at) => sendChat(sql, question, actor, scope, at),
   setAccountGroup: (account, group, expected, actor, scope) =>
     setAccountGroup(sql, account, group, expected, actor, scope),
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
@@ -57,6 +57,6 @@ export const engineDependencies: EngineHandlerDependencies = {
   setProjectReview: (name, on, actor) => setProjectReview(sql, { name, on }, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
-  stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
+  stopRun: (id, now, actor, scope, at) => askStop(sql, id, now, actor, scope, at),
   undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
 }

@@ -10,6 +10,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -20,6 +21,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
+import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -264,5 +266,58 @@ Deno.test(`below administrator, without the second factor, cross-site or signed 
     expect((await sender(app, admin)(body, crossSiteHeaders)).status).toBe(403)
     expect((await sender(app, null)(body, sameOriginWithoutCookieHeaders)).status).toBe(401)
     expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a message to a run of a group the administrator is not in answers 404 and writes nothing, running or ended`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const running = await otherGroupRun(sql)
+    const ended = await otherGroupRun(sql, RunStatus.Done)
+    const before = await written(sql)
+    for (const { id } of [running, ended]) {
+      const response = await sender(app, admin)({ id, text: `hi` })
+      // As for a run that does not exist, so the answer tells nothing of the run, its status either.
+      expect(response.status, id).toBe(404)
+      expect((await response.json()).error.message).toBe(`No such run`)
+    }
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a message to a run of a group the administrator is in is sent`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    await joinEngineGroup(sql, admin, run.group)
+    expect((await sender(app, admin)({ id: run.id, text: `hi` })).status).toBe(200)
+    expect((await messages(sql)).map((event) => [event.run_id, event.detail])).toEqual([
+      [run.id, `hi`],
+    ])
+  })
+})
+
+Deno.test(`a message to a run of no group is sent for a scope that sees what has no group, and not found for one that does not`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await insertRun(sql, RUN)
+    const actor = { userId: admin, requestId: null }
+    const blind = { groups: new Set<string>(), unassigned: false }
+    expect(await sendMessage(app, RUN.id, `hi`, actor, blind, NOW)).toEqual({
+      outcome: `not_found`,
+    })
+    expect(await messages(sql)).toEqual([])
+    const sees = { groups: new Set<string>(), unassigned: true }
+    expect((await sendMessage(app, RUN.id, `hi`, actor, sees, NOW)).outcome).toBe(`sent`)
+    expect(await messages(sql)).toHaveLength(1)
+  })
+})
+
+Deno.test(`a message with no scope, the host's, is sent to a run of any group`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    const actor = { userId: admin, requestId: null }
+    expect((await sendMessage(app, run.id, `hi`, actor, null, NOW)).outcome).toBe(`sent`)
   })
 })

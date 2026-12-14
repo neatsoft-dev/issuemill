@@ -90,6 +90,9 @@ const ANSWER_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530b01`
 const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const ENDED_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c01`
 const UNKNOWN_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c02`
+/** A running run of {@link OTHER_GROUP}, and a chat about it. */
+const THEIR_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c03`
+const THEIR_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e04`
 /** The group the caller is a member of, which owns `personal`, `neatsoft` and `seed`. */
 const OWN_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
 /** A group the caller is not a member of, which owns `outsider` and the project `theirs`. */
@@ -263,23 +266,44 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       undone.add(id)
       return Promise.resolve(`undone` as const)
     },
-    stopRun: (id: string, now: boolean, actor: Audit, at: Date) => {
+    stopRun: (id: string, now: boolean, actor: Audit, scope: GroupScope, at: Date) => {
       stops.push([id, now, actor, at])
+      if (id === THEIR_RUN && !inScope(scope, OTHER_GROUP)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
       if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` as const })
-      if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` as const })
+      if (id !== RUN_ID && id !== THEIR_RUN) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
       const stop = pending.get(id) ?? (now ? STOP_NOW : GRACEFUL)
       pending.set(id, stop)
       return Promise.resolve({ outcome: `asked` as const, stop })
     },
-    messageRun: (id: string, text: string, actor: Audit, at: Date) => {
+    messageRun: (id: string, text: string, actor: Audit, scope: GroupScope, at: Date) => {
       messages.push([id, text, actor, at])
+      if (id === THEIR_RUN && !inScope(scope, OTHER_GROUP)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
       if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` as const })
-      if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` as const })
+      if (id !== RUN_ID && id !== THEIR_RUN) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
       return Promise.resolve({ outcome: `sent` as const, messageId: MESSAGE_ID })
     },
-    sendChat: (question: ChatQuestion, actor: Audit, at: Date) => {
+    sendChat: (question: ChatQuestion, actor: Audit, scope: GroupScope, at: Date) => {
       chats.push([question, actor, at])
       const sent = { outcome: `sent` as const, chatId: question.chatId ?? CHAT_ID, turnId: TURN_ID }
+      if (!inScope(scope, OTHER_GROUP)) {
+        if (question.chatId === THEIR_CHAT) {
+          return Promise.resolve({ outcome: `chat_not_found` as const })
+        }
+        if (question.chatId === null && question.runId === THEIR_RUN) {
+          return Promise.resolve({ outcome: `run_not_found` as const })
+        }
+      }
+      if (question.chatId === THEIR_CHAT || question.runId === THEIR_RUN) {
+        return Promise.resolve(sent)
+      }
       if (question.chatId === null) {
         if (question.runId !== null && question.runId !== RUN_ID) {
           return Promise.resolve({ outcome: `run_not_found` as const })
@@ -1378,6 +1402,26 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
         message: ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND,
       })
       expect(writes().flat(), name).toEqual([])
+    }
+  })
+
+  it(`answers 404 to a stop, a message or a chat about a run of a group the caller is not in, with the caller's scope`, async () => {
+    const bodies = [
+      [`engine.run.stop`, json({ id: THEIR_RUN, now: true }), `RUN_NOT_FOUND`],
+      [`engine.run.message`, json({ id: THEIR_RUN, text: `hi` }), `RUN_NOT_FOUND`],
+      [`engine.chat.send`, json({ runId: THEIR_RUN, text: `hi` }), `RUN_NOT_FOUND`],
+      [`engine.chat.send`, json({ chatId: THEIR_CHAT, text: `hi` }), `CHAT_NOT_FOUND`],
+      [
+        `engine.chat.send`,
+        json({ chatId: THEIR_CHAT, runId: THEIR_RUN, text: `hi` }),
+        `CHAT_NOT_FOUND`,
+      ],
+    ] as const
+    for (const [name, body, code] of bodies) {
+      const { call } = harness()
+      // As for a run that does not exist: the same answer, so a guess learns nothing.
+      const error = await refusal(await call(name, body))
+      expect(error, body).toMatchObject({ status: 404, message: ENGINE_ERROR_MESSAGES[code] })
     }
   })
 

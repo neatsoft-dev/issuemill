@@ -10,6 +10,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { sendChat } from "@server/engine-runs/chat-request.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -20,6 +21,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
+import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -396,5 +398,57 @@ Deno.test(`below administrator, without the second factor, cross-site or signed 
     expect((await asker(app, admin)(body, crossSiteHeaders)).status).toBe(403)
     expect((await asker(app, null)(body, sameOriginWithoutCookieHeaders)).status).toBe(401)
     expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a question about a run of a group the administrator is not in answers 404 RUN_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    const before = await written(sql)
+    const response = await asker(app, admin)({ runId: run.id, text: `Why?` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.message).toBe(`No such run`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a follow-up in a chat about a run of a group the administrator is not in answers 404 CHAT_NOT_FOUND before any other check, and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    await insertRun(sql, RUN)
+    // Asked from the host, which sees every group; its turn is not answered, so the chat is busy.
+    const actor = { userId: admin, requestId: null }
+    const chat = await sendChat(
+      app,
+      { chatId: null, runId: run.id, text: `Why?` },
+      actor,
+      null,
+      NOW,
+    )
+    if (chat.outcome !== `sent`) throw new Error(`the chat was not opened: ${chat.outcome}`)
+    const before = await written(sql)
+    for (const runId of [undefined, run.id, RUN.id]) {
+      const response = await asker(app, admin)({ chatId: chat.chatId, runId, text: `hi` })
+      expect(response.status, runId).toBe(404)
+      expect((await response.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    }
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a question and a follow-up about a run of a group the administrator is in are recorded`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    await joinEngineGroup(sql, admin, run.group)
+    const ask = asker(app, admin)
+    const first = await ask({ runId: run.id, text: `Why?` })
+    expect(first.status).toBe(200)
+    const ids = await first.json()
+    await answer(sql, ids.turnId, await endedRun(sql))
+    expect((await ask({ chatId: ids.chatId, text: `And then?` })).status).toBe(200)
+    expect((await written(sql)).turns.map((turn) => turn.text)).toEqual([`Why?`, `And then?`])
   })
 })

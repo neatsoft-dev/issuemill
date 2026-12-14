@@ -12,6 +12,7 @@ import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/tes
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { stopCheck } from "@server/engine-runs/lifecycle.ts"
 import { GRACEFUL_STOP_SEC, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { askStop } from "@server/engine-runs/stop-request.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
@@ -28,6 +29,7 @@ import {
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
+import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -310,5 +312,61 @@ Deno.test(`below administrator, cross-site or signed out, a stop is refused and 
     const signedOut = await api(app, null).stop(RUN.id, true, sameOriginWithoutCookieHeaders)
     expect(signedOut.status).toBe(401)
     expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a stop of a run of a group the administrator is not in answers 404 and writes nothing, running or ended`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const running = await otherGroupRun(sql)
+    const ended = await otherGroupRun(sql, RunStatus.Done)
+    const before = await written(sql)
+    for (const { id } of [running, ended]) {
+      const response = await api(app, { id: admin, role: UserRole.ADMIN }).stop(id, true)
+      // As for a run that does not exist, so the answer tells nothing of the run, its status either.
+      expect(response.status, id).toBe(404)
+      expect((await response.json()).error.message).toBe(`No such run`)
+    }
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a stop of a run of a group the administrator is in is asked`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    await joinEngineGroup(sql, admin, run.group)
+    const response = await api(app, { id: admin, role: UserRole.ADMIN }).stop(run.id, true)
+    expect(response.status).toBe(200)
+    expect((await written(sql)).events).toEqual([
+      {
+        run_id: run.id,
+        kind: RunEventKind.StopNowRequest,
+        detail: `api stop now by user ${admin}`,
+      },
+    ])
+  })
+})
+
+Deno.test(`a stop of a run of no group is asked for a scope that sees what has no group, and not found for one that does not`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await insertRun(sql, RUN)
+    const actor = { userId: admin, requestId: null }
+    const blind = { groups: new Set<string>(), unassigned: false }
+    expect(await askStop(app, RUN.id, true, actor, blind, NOW)).toEqual({ outcome: `not_found` })
+    expect((await written(sql)).events).toEqual([])
+    const sees = { groups: new Set<string>(), unassigned: true }
+    expect((await askStop(app, RUN.id, true, actor, sees, NOW)).outcome).toBe(`asked`)
+    expect((await written(sql)).events).toHaveLength(1)
+  })
+})
+
+Deno.test(`a stop with no scope, the host's, is asked of a run of any group`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await otherGroupRun(sql)
+    const actor = { userId: admin, requestId: null }
+    expect((await askStop(app, run.id, false, actor, null, NOW)).outcome).toBe(`asked`)
   })
 })

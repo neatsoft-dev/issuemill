@@ -9,6 +9,12 @@
 import type postgres from "postgres"
 import { RUN_STOP_ASKED_EVENT, type RunStop } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import {
+  type GroupScope,
+  inScope,
+  readRunGroup,
+  type RunOwner,
+} from "@server/engine-settings/groups.ts"
 import { GRACEFUL_STOP_SEC, RunEventKind, RunStatus } from "./run.ts"
 import { addEvent } from "./store.ts"
 
@@ -69,22 +75,24 @@ export async function recordStop(
  * Asks run `id` of the new engine to stop, gracefully or now, for the operator. One transaction
  * locks the run's row, so two asks at once write once, and writes the event, its `run.stop_asked`
  * audit row and a change notice that refreshes open dashboards. An id the `runs` table lacks (the
- * mirror's runs among them) is `not_found` and a run that is not running is `ended`; neither, nor
- * an ask a pending stop covers already, writes anything.
+ * mirror's runs among them) or a run of a group outside `scope` (docs/engine-projects.md,
+ * "Groups"; `null`, the host's, sees all) is `not_found`, whatever its status, and a run that is
+ * not running is `ended`; neither, nor an ask a pending stop covers already, writes anything.
  */
 export async function askStop(
   sql: postgres.Sql,
   id: string,
   now: boolean,
   actor: StopActor,
+  scope: GroupScope | null,
   at: Date,
 ): Promise<AskStopOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     const [run] = await db<
-      { status: number }[]
-    >`SELECT status FROM runs WHERE id = ${id} FOR UPDATE`
-    if (!run) return { outcome: `not_found` }
+      (RunOwner & { status: number })[]
+    >`SELECT status, issue, cwd, account FROM runs WHERE id = ${id} FOR UPDATE`
+    if (!run || !inScope(scope, await readRunGroup(db, run))) return { outcome: `not_found` }
     if (run.status !== RunStatus.Running) return { outcome: `ended` }
     const how = now ? `stop now` : `graceful stop`
     const { stop, added } = await recordStop(db, id, now, `api ${how} by user ${actor.userId}`, at)

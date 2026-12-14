@@ -389,8 +389,10 @@ The command `engine.run.stop` (`POST /api/call/engine.run.stop` or the socket) w
 page's Stop dialog. An administrator only, with the second factor and the same-origin check: anyone
 else signed in gets 403 `ENGINE_ADMIN_ONLY`. A retry with the same idempotency key asks once. It
 answers `{ id, stop }`: when the stop was asked, the deadline of a graceful stop (10 minutes
-later) and whether it is a stop now. An id that is no run of this engine answers 404, a run that is
-not running 409 `RUN_ENDED`, and a body that is neither 400 `STOP_INVALID`.
+later) and whether it is a stop now. An id that is no run of this engine, or a run of a group the
+writer is not in ([Groups](engine-projects.md#groups)), answers 404 `RUN_NOT_FOUND` and writes
+nothing, whatever the run's status; a run that is not running answers 409 `RUN_ENDED`, and a body
+that is neither 400 `STOP_INVALID`.
 
 The API runs in a container that reaches neither systemd nor the runs folder, so it only records
 the ask in Postgres, in one transaction with a `run.stop_asked` audit row (who, how, when) and a
@@ -414,8 +416,10 @@ The command `engine.run.message` (`POST /api/call/engine.run.message` or the soc
 administrator only, with the second factor and the same-origin check; anyone else signed in gets
 403 `ENGINE_ADMIN_ONLY`. A retry with the same idempotency key records once; the same text with a
 new key is a second message. `text` is trimmed and holds 1 to 2,000 characters. It answers
-`{ id, messageId }`. An id that is no run of this engine answers 404, a run that is not running
-409 `RUN_ENDED`, and a body without an `id` or a valid `text` 400 `MESSAGE_INVALID`.
+`{ id, messageId }`. An id that is no run of this engine, or a run of a group the writer is not in,
+answers 404 `RUN_NOT_FOUND` and writes nothing, whatever the run's status; a run that is not
+running answers 409 `RUN_ENDED`, and a body without an `id` or a valid `text` 400
+`MESSAGE_INVALID`.
 
 The API records the message in one transaction: a `run_events` row of kind 12 whose detail is
 the whole text (its id is the `messageId`), a `run.message_sent` audit row (who, the message's
@@ -446,8 +450,10 @@ included) or, without `runId`, about the engine's data in general; with `{ chatI
 a follow-up in that chat. The same guards as `engine.run.stop`: an administrator only, with the
 second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
 retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
-characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine
-answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat 404 `CHAT_NOT_FOUND`; a follow-up whose
+characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine,
+or a run of a group the writer is not in, answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat,
+or a chat about a run of such a group, 404 `CHAT_NOT_FOUND`, checked before the other refusals
+below, so it tells nothing of that chat; neither writes anything. A follow-up whose
 `runId` is not the chat's own, or a body with another key or no valid `text`, 400
 `CHAT_INVALID`; and a follow-up while the chat's last question has no answering run yet, or that
 run still runs, 409 `CHAT_BUSY`.

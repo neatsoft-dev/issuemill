@@ -10,6 +10,12 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RUN_MESSAGE_SENT_EVENT } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import {
+  type GroupScope,
+  inScope,
+  readRunGroup,
+  type RunOwner,
+} from "@server/engine-settings/groups.ts"
 import type { RunFilesPort } from "./files.ts"
 import { RunEventKind, runFiles, RunStatus } from "./run.ts"
 import { RUN_ENTITY, type StopActor } from "./stop-request.ts"
@@ -23,8 +29,10 @@ export type SendMessageOutcome =
 /**
  * Records the owner's message `text` (checked and trimmed already) to run `id`. One transaction
  * locks the run's row and writes the `MessageRequest` event with the whole text, its
- * `run.message_sent` audit row and a change notice. An id the `runs` table lacks is `not_found`
- * and a run that is not running is `ended`; neither writes anything. Every call that is `sent`
+ * `run.message_sent` audit row and a change notice. An id the `runs` table lacks or a run of a
+ * group outside `scope` (docs/engine-projects.md, "Groups"; `null`, the host's, sees all) is
+ * `not_found`, whatever its status, and a run that is not running is `ended`; neither writes
+ * anything. Every call that is `sent`
  * writes a new message: a retry is caught by the command's idempotency key, not here.
  */
 export async function sendMessage(
@@ -32,14 +40,15 @@ export async function sendMessage(
   id: string,
   text: string,
   actor: StopActor,
+  scope: GroupScope | null,
   at: Date,
 ): Promise<SendMessageOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     const [run] = await db<
-      { status: number }[]
-    >`SELECT status FROM runs WHERE id = ${id} FOR UPDATE`
-    if (!run) return { outcome: `not_found` }
+      (RunOwner & { status: number })[]
+    >`SELECT status, issue, cwd, account FROM runs WHERE id = ${id} FOR UPDATE`
+    if (!run || !inScope(scope, await readRunGroup(db, run))) return { outcome: `not_found` }
     if (run.status !== RunStatus.Running) return { outcome: `ended` }
     const messageId = uuidV7()
     await db`INSERT INTO run_events (id, run_id, at, kind, detail)

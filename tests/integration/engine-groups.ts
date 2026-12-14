@@ -1,5 +1,8 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { closeRun, insertRun } from "@server/engine-runs/store.ts"
+import { RUN } from "@server/engine-runs/testing/sample.ts"
 
 /**
  * What the engine integration tests share about groups (docs/engine-projects.md, "Groups"): one
@@ -57,6 +60,23 @@ export async function onAccount(
     INSERT INTO project_accounts (project, account, group_id, updated_by)
     SELECT ${project}, account, group_id, 1 FROM account_groups WHERE account = ${account}
     ON CONFLICT (project) DO UPDATE SET account = EXCLUDED.account, group_id = EXCLUDED.group_id`
+}
+
+/**
+ * A new run of the new engine, of no project, on the account `client` of the {@link otherGroup},
+ * so it belongs to that group; ended with `status` unless that is running. Answers its id and its
+ * group's.
+ */
+export async function otherGroupRun(
+  sql: postgres.Sql,
+  status = RunStatus.Running,
+): Promise<{ id: string; group: string }> {
+  const group = await otherGroup(sql)
+  await accountInGroup(sql, `client`, group)
+  const id = uuidV7()
+  await insertRun(sql, { ...RUN, id, account: `client` })
+  if (status !== RunStatus.Running) await closeRun(sql, id, status, RUN.startedAt)
+  return { id, group }
 }
 
 /** Makes `userId` a member of `group` (the engine's by default), so its accounts and projects are in their scope. */

@@ -90,8 +90,17 @@ export interface EngineHandlerDependencies {
   ): Promise<AddProjectOutcome>
   /** Stores an answer to one "Needs you" row, with its audit row. */
   answer(input: AnswerInput, actor: AnswerActor): Promise<AnswerOutcome>
-  /** Records the trimmed message `text` to run `id` at `at`, with its audit row. */
-  messageRun(id: string, text: string, actor: AnswerActor, at: Date): Promise<SendMessageOutcome>
+  /**
+   * Records the trimmed message `text` to run `id` at `at`, with its audit row; a run of a group
+   * outside `scope` is `not_found`.
+   */
+  messageRun(
+    id: string,
+    text: string,
+    actor: AnswerActor,
+    scope: GroupScope,
+    at: Date,
+  ): Promise<SendMessageOutcome>
   now?: () => Date
   /** The group of project `name` now; `null` when it has none, or no project has the name. */
   projectGroupOf(name: string): Promise<string | null>
@@ -104,8 +113,16 @@ export interface EngineHandlerDependencies {
    * they are a member of, and what belongs to no group when they are an administrator.
    */
   scopeOf(userId: number): Promise<GroupScope>
-  /** Records the chat question `question` at `at`, with its audit row. */
-  sendChat(question: ChatQuestion, actor: AnswerActor, at: Date): Promise<SendChatOutcome>
+  /**
+   * Records the chat question `question` at `at`, with its audit row; a run of a group outside
+   * `scope` is `run_not_found`, and a chat about one `chat_not_found`.
+   */
+  sendChat(
+    question: ChatQuestion,
+    actor: AnswerActor,
+    scope: GroupScope,
+    at: Date,
+  ): Promise<SendChatOutcome>
   /** Assigns or moves `account` to `group` when its group is `expected` now, with its audit row. */
   setAccountGroup(
     account: string,
@@ -199,8 +216,17 @@ export interface EngineHandlerDependencies {
     expected: string | null,
     actor: AnswerActor,
   ): Promise<SetProjectStopOutcome>
-  /** Asks run `id` to stop at `at`, gracefully or now, with its audit row. */
-  stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
+  /**
+   * Asks run `id` to stop at `at`, gracefully or now, with its audit row; a run of a group outside
+   * `scope` is `not_found`.
+   */
+  stopRun(
+    id: string,
+    now: boolean,
+    actor: AnswerActor,
+    scope: GroupScope,
+    at: Date,
+  ): Promise<AskStopOutcome>
   /** Undoes the live answer `id`, with its audit row. */
   undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
 }
@@ -296,9 +322,9 @@ export function createEngineAnswerUndoHandler(
 /**
  * `engine.run.stop`: asks run `id` of the new engine to wrap up and stop (`now: false`) or to stop
  * now, with `{ id, now }`. A payload that is no object, or whose other keys are no
- * {@link StopRunBody}, is `STOP_INVALID`; an id that is no UUID or no run of the new engine is
- * `RUN_NOT_FOUND`; a run that is not running is `RUN_ENDED`. Asking again what is pending answers
- * the same stop and writes nothing.
+ * {@link StopRunBody}, is `STOP_INVALID`; an id that is no UUID, no run of the new engine or a run
+ * of a group the writer is not in is `RUN_NOT_FOUND`; a run that is not running is `RUN_ENDED`.
+ * Asking again what is pending answers the same stop and writes nothing.
  */
 export function createEngineRunStopHandler(
   dependencies: EngineHandlerDependencies,
@@ -313,7 +339,8 @@ export function createEngineRunStopHandler(
     if (id instanceof type.errors) throw new EngineError(`RUN_NOT_FOUND`)
     const body = StopRunBody(rest)
     if (body instanceof type.errors) throw new EngineError(`STOP_INVALID`)
-    const result = await dependencies.stopRun(id, body.now, actor, now())
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.stopRun(id, body.now, actor, scope, now())
     switch (result.outcome) {
       case `asked`:
         return { id, stop: result.stop }
@@ -328,8 +355,9 @@ export function createEngineRunStopHandler(
 /**
  * `engine.run.message`: sends running run `id` of the new engine the owner's message, with
  * `{ id, text }`, and answers `{ id, messageId }`. A payload that is no object, has no `id`, or
- * whose other keys are no {@link RunMessageBody} is `MESSAGE_INVALID`; an id that is no UUID or
- * no run of the new engine is `RUN_NOT_FOUND`; a run that is not running is `RUN_ENDED`.
+ * whose other keys are no {@link RunMessageBody} is `MESSAGE_INVALID`; an id that is no UUID, no
+ * run of the new engine or a run of a group the writer is not in is `RUN_NOT_FOUND`; a run that is
+ * not running is `RUN_ENDED`.
  */
 export function createEngineRunMessageHandler(
   dependencies: EngineHandlerDependencies,
@@ -344,7 +372,8 @@ export function createEngineRunMessageHandler(
     if (body instanceof type.errors) throw new EngineError(`MESSAGE_INVALID`)
     const id = Uuid(given)
     if (id instanceof type.errors) throw new EngineError(`RUN_NOT_FOUND`)
-    const result = await dependencies.messageRun(id, body.text, actor, now())
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.messageRun(id, body.text, actor, scope, now())
     switch (result.outcome) {
       case `sent`:
         return { id, messageId: result.messageId }
@@ -360,9 +389,10 @@ export function createEngineRunMessageHandler(
  * `engine.chat.send`: records the owner's question with `{ chatId?, runId?, text }` and answers
  * `{ chatId, turnId }`: a new chat about run `runId` (or none) without `chatId`, a follow-up in
  * chat `chatId` with it. A payload that is no {@link ChatSendBody}, or a `runId` beside a `chatId`
- * that is not that chat's run, is `CHAT_INVALID`; a `chatId` that is no UUID or no chat is
- * `CHAT_NOT_FOUND`; a new chat's `runId` that is no UUID or no run is `RUN_NOT_FOUND`; a chat whose
- * last question is not answered yet is `CHAT_BUSY`. Each refusal writes nothing.
+ * that is not that chat's run, is `CHAT_INVALID`; a `chatId` that is no UUID, no chat or a chat
+ * about a run of a group the writer is not in is `CHAT_NOT_FOUND`; a new chat's `runId` that is no
+ * UUID, no run or a run of such a group is `RUN_NOT_FOUND`; a chat whose last question is not
+ * answered yet is `CHAT_BUSY`. Each refusal writes nothing.
  */
 export function createEngineChatSendHandler(
   dependencies: EngineHandlerDependencies,
@@ -386,7 +416,9 @@ export function createEngineChatSendHandler(
       }
       runId = id.toLowerCase()
     }
-    const result = await dependencies.sendChat({ chatId, runId, text: body.text }, actor, now())
+    const question = { chatId, runId, text: body.text }
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.sendChat(question, actor, scope, now())
     switch (result.outcome) {
       case `sent`:
         return { chatId: result.chatId, turnId: result.turnId }
