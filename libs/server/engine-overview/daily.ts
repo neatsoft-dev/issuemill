@@ -1,10 +1,10 @@
 import type postgres from "postgres"
-import { isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
+import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import { DAILY_DAYS, type EngineDaily } from "@domain/engine"
 import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
 import { localDays } from "./days.ts"
 
-/** One `v_daily_spend` sum, in micros. */
+/** One day's spend of one kind of session, in micros, as `v_daily_spend` sums it. */
 export interface DailyRow {
   day: string
   kind: string
@@ -86,8 +86,17 @@ export async function readDaily(
 }
 
 /**
- * Spend per day by kind of session (`v_daily_spend`) on `days`, from its first day to `last`
- * included; a `null` `last` has no end, as {@link readDaily} reads.
+ * Wider than any gap between two zones' days (26 hours), so the time bound keeps every call of the
+ * days even when the database counts them in another zone than {@link engineTimeZone}.
+ */
+const MARGIN_MS = 2 * 24 * 60 * 60 * 1000
+
+/**
+ * Spend per day by kind of session on `days`, from its first day to `last` included; a `null`
+ * `last` has no end, as {@link readDaily} reads. The sums are `v_daily_spend`'s, read from
+ * `engine_api_calls` directly: the view groups every call by day before a filter on its day
+ * applies, a full scan of all of them (spy4x/issuemill#899). A bound on `at` lets Postgres read
+ * only the calls of these days by its index, and `engine_local_day` still decides each call's day.
  */
 export async function readDailyIn(
   sql: postgres.Sql,
@@ -95,12 +104,18 @@ export async function readDailyIn(
   last: string | null = days.at(-1) ?? null,
 ): Promise<EngineDaily> {
   if (days.length === 0) return { days: [], kinds: {} }
-  // The view's `cost_usd` is its micros over 1e6 as `float8`: rounding gives the micros back, and
-  // their `int8` sum is exact where a sum of dollars would drift.
+  const tz = engineTimeZone()
+  const from = new Date(zonedDateTime(days[0], `00:00`, tz).getTime() - MARGIN_MS)
+  const to = last === null
+    ? null
+    : new Date(zonedDateTime(addDays(last, 1, tz), `00:00`, tz).getTime() + MARGIN_MS)
+  // An exact `int8` sum of micros, where the view's `float8` dollars would drift.
   const rows = await sql<(Omit<DailyRow, `micros`> & { micros: string })[]>`
-    SELECT day, kind, COALESCE(SUM(ROUND(cost_usd * 1e6)::int8), 0)::int8 AS micros
-    FROM v_daily_spend
-    WHERE day >= ${days[0]} AND ${last === null ? sql`TRUE` : sql`day <= ${last}`}
-    GROUP BY day, kind ORDER BY day, kind`
+    SELECT engine_local_day(a.at) AS day, k.kind, COALESCE(SUM(a.cost_micros), 0)::int8 AS micros
+    FROM engine_api_calls a JOIN v_session_kind k ON k.id = a.session_id
+    WHERE a.at >= ${from} AND ${to === null ? sql`TRUE` : sql`a.at < ${to}`}
+      AND engine_local_day(a.at) >= ${days[0]}
+      AND ${last === null ? sql`TRUE` : sql`engine_local_day(a.at) <= ${last}`}
+    GROUP BY 1, 2 ORDER BY 1, 2`
   return dailySeries(days, rows.map((row) => ({ ...row, micros: Number(row.micros) })))
 }

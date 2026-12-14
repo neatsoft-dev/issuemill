@@ -1827,6 +1827,7 @@ CREATE TABLE engine_api_calls (
 
 -- The old file also has `api_calls_by_session (session_id)`, which this one already covers.
 CREATE INDEX engine_api_calls_by_session_at ON engine_api_calls (session_id, at);
+CREATE INDEX engine_api_calls_at ON engine_api_calls (at);
 
 CREATE TABLE engine_tool_calls (
     id TEXT PRIMARY KEY,

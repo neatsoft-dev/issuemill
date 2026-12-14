@@ -1,9 +1,15 @@
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
+import { DAILY_DAYS, type EngineDaily } from "@domain/engine"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { addDays, zonedDateTime } from "@spy4x/time/tz"
 import { readKpis } from "@server/engine-overview/kpis.ts"
+import { dailySeries, readDaily, readDailyIn } from "@server/engine-overview/daily.ts"
+import { localDays } from "@server/engine-overview/days.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
@@ -166,4 +172,125 @@ Deno.test(`v_goal_merged and the new v_goal count the merged issues per day the 
     expect(await days(`v_goal_merged`)).toEqual(old)
     expect(await days(`v_goal`)).toEqual(old)
   }, before)
+})
+
+/**
+ * 3,000 sessions, by `n % 3`: 0 a subagent, 1 headless (a run of the mirror's engine), 2
+ * interactive; and `calls` API calls 100 seconds apart back from `NOW`, every 50th unpriced.
+ * 340,000 calls, this instance's size, span 393 days.
+ */
+async function seedCalls(sql: postgres.Sql, calls: number) {
+  await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+    SELECT md5('s' || n)::uuid::text, 't' || n, n % 3 = 0, 'p' FROM generate_series(0, 2999) n`
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status)
+    SELECT md5('s' || n)::uuid, 'lead', 3, 'opus', 'medium', '/home/me', 600, 1000000, 10, '[]',
+      ${NOW}, 'done'
+    FROM generate_series(1, 2999, 3) n`
+  await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+      output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
+    SELECT 'm' || i, md5('s' || (i % 3000))::uuid::text,
+      ${NOW}::timestamptz - make_interval(secs => i * 100), 'opus', 1, 1, 0, 0, 0,
+      CASE WHEN i % 50 = 0 THEN NULL ELSE i % 997 END
+    FROM generate_series(1, ${calls}::int4) i`
+}
+
+/** One call of a dollar for each kind at each of `times`, in milliseconds since the epoch. */
+async function insertCalls(sql: postgres.Sql, times: readonly number[]) {
+  await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+      output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
+    SELECT 'edge-' || e.ms || '-' || n, md5('s' || n)::uuid::text, to_timestamp(e.ms / 1000.0),
+      'opus', 1, 1, 0, 0, 0, 1000000
+    FROM unnest(${times}::float8[]) e(ms), generate_series(0, 2) n`
+}
+
+/**
+ * {@link insertCalls} at the first instant of each of `days` in `tz` and a millisecond before it,
+ * so a day's edge that moves by a millisecond changes a sum.
+ */
+async function insertEdges(sql: postgres.Sql, days: readonly string[], tz: string) {
+  await insertCalls(
+    sql,
+    days.flatMap((day) => {
+      const start = zonedDateTime(day, `00:00`, tz).getTime()
+      return [start, start - 1]
+    }),
+  )
+}
+
+/** The daily series the old read took from `v_daily_spend`, for `days` up to `last` included. */
+async function viewDaily(
+  sql: postgres.Sql,
+  days: readonly string[],
+  last: string | null,
+): Promise<EngineDaily> {
+  const rows = await sql<{ day: string; kind: string; micros: string }[]>`
+    SELECT day, kind, COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros FROM v_daily_spend
+    WHERE day >= ${days[0]} AND (${last}::text IS NULL OR day <= ${last})`
+  return dailySeries(days, rows.map((row) => ({ ...row, micros: Number(row.micros) })))
+}
+
+Deno.test(`the daily spend reads only its days' API calls and sums what v_daily_spend does`, async () => {
+  await withSchema(async (sql) => {
+    const tz = TEST_INSTALL.timeZone
+    await sql`INSERT INTO engine_time_zone (zone) VALUES (${tz})
+      ON CONFLICT (id) DO UPDATE SET zone = EXCLUDED.zone`
+    await seedCalls(sql, 340_000)
+    const days = localDays(NOW, DAILY_DAYS, tz)
+    const week = days.slice(5, 12)
+    await insertEdges(sql, [days[0], week[0], addDays(week[6], 1, tz)], tz)
+    await sql`ANALYZE`
+    const { result, rows } = await rowsRead(sql, async (tx) => {
+      await tx`SET LOCAL statement_timeout = 2000`
+      // A parallel scan's workers count their rows apart from this transaction's statistics.
+      await tx`SET LOCAL max_parallel_workers_per_gather = 0`
+      const daily = await readDaily(tx, NOW)
+      await tx`SELECT pg_stat_force_next_flush()`
+      return daily
+    })
+    // About 27,600 calls fall in the 30 days and the two before them, each joined to its session
+    // and run by index: some 85,000 rows. `v_daily_spend` groups all 340,000 calls before its day
+    // filter applies.
+    expect(rows).toBeLessThan(120_000)
+    await sql`SELECT pg_stat_clear_snapshot()`
+    const [atIndex] = await sql<{ scans: number }[]>`
+      SELECT idx_scan::int AS scans FROM pg_stat_user_indexes
+      WHERE schemaname = current_schema() AND indexrelname = 'engine_api_calls_at'`
+    expect(atIndex?.scans ?? 0).toBeGreaterThan(0)
+    expect(result).toEqual(await viewDaily(sql, days, null))
+    expect(await readDailyIn(sql, week)).toEqual(await viewDaily(sql, week, week[6]))
+  })
+})
+
+Deno.test(`the daily spend matches v_daily_spend across a daylight saving change and another database zone`, async () => {
+  await withSchema(async (sql) => {
+    await seedCalls(sql, 40_000)
+    const berlin = `Europe/Berlin`
+    // Berlin's clocks go back an hour on 25 October 2026.
+    const change = [`2026-10-24`, `2026-10-25`, `2026-10-26`]
+    await insertEdges(sql, [...change, `2026-10-27`], berlin)
+    await sql`INSERT INTO engine_time_zone (zone) VALUES (${berlin})
+      ON CONFLICT (id) DO UPDATE SET zone = EXCLUDED.zone`
+    setInstall({ ...TEST_INSTALL, timeZone: berlin })
+    try {
+      expect(await readDailyIn(sql, change)).toEqual(await viewDaily(sql, change, change[2]))
+      expect(await readDailyIn(sql, change, null)).toEqual(await viewDaily(sql, change, null))
+      // Calls just outside two days with none of their own give no kind, as the view's read did.
+      const quiet = [`2026-09-01`, `2026-09-02`]
+      const after = zonedDateTime(`2026-09-03`, `00:00`, berlin).getTime()
+      await insertCalls(sql, [zonedDateTime(quiet[0], `00:00`, berlin).getTime() - 1, after])
+      const { kinds } = await readDailyIn(sql, quiet)
+      expect({ kinds }).toEqual({ kinds: {} })
+      expect(await readDailyIn(sql, quiet)).toEqual(await viewDaily(sql, quiet, quiet[1]))
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+    // The database counts UTC days while the code's are UTC+7: the sums are still the view's.
+    await sql`DELETE FROM engine_time_zone`
+    const days = localDays(NOW, DAILY_DAYS)
+    const week = days.slice(5, 12)
+    await insertEdges(sql, [week[0], addDays(week[6], 1, `UTC`)], `UTC`)
+    expect(await readDaily(sql, NOW)).toEqual(await viewDaily(sql, days, null))
+    expect(await readDailyIn(sql, week)).toEqual(await viewDaily(sql, week, week[6]))
+  })
 })
