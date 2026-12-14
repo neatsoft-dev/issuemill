@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
 import { UserRole } from "@domain/identity"
-import { PROJECT_ADDED_EVENT, Provider, RunMode } from "@domain/engine"
+import { ENGINE_ERROR_MESSAGES, PROJECT_ADDED_EVENT, Provider, RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { PLAN_ORDER_MAX } from "@server/engine-overview/plan-orders.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -30,7 +30,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
-import { accountInGroup, engineGroup, joinEngineGroup } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 
 /**
  * "Add project" (docs/engine-projects.md) through `engine.project.add` and the check route on a real Postgres with every
@@ -77,6 +77,16 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
+/** An administrator who is a member of the {@link otherGroup} only. */
+async function outsider(sql: postgres.Sql): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, 'Test', 'Outsider', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+  await joinEngineGroup(sql, id, await otherGroup(sql))
+  return id
+}
+
 /** The API's engine route on `app`, signed in as `userId` with `role`, or signed out. */
 function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
   const route = createEngineRoute({
@@ -99,7 +109,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     digests: () => Promise.reject(new Error(`not read here`)),
     digest: () => Promise.reject(new Error(`not read here`)),
     pushes: () => Promise.reject(new Error(`not read here`)),
-    roleOf: () => Promise.reject(new Error(`not read here`)),
+    roleOf: () => Promise.resolve(who?.role ?? null),
   })
   const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
   const mounted = mountRoute(`/engine`, route, auth)
@@ -226,6 +236,34 @@ Deno.test(`a name the old engine registered answers 409 and writes nothing`, asy
     expect((await response.json()).error.reason).toBe(`PROJECT_EXISTS`)
     expect(await written(sql)).toEqual(before)
     expect(await (await client.check(`seed`)).json()).toEqual({ name: `seed`, state: `exists` })
+  })
+})
+
+Deno.test(`an administrator outside a project's group learns from the check and the add only that its name is taken, as a member does`, async () => {
+  await withSchema(async (sql, app) => {
+    const member = await account(sql, UserRole.ADMIN)
+    const other = await outsider(sql)
+    await recordCheckouts(sql, [`shop`], NOW)
+    expect((await api(app, { id: member, role: UserRole.ADMIN }).add(body(`shop`))).status).toBe(
+      200,
+    )
+    const before = await written(sql)
+
+    const answers = []
+    for (const id of [member, other]) {
+      const client = api(app, { id, role: UserRole.ADMIN })
+      const check = await client.check(`shop`)
+      const add = await client.add(body(`shop`))
+      const { message, reason } = (await add.json()).error
+      answers.push({
+        check: [check.status, await check.json()],
+        add: [add.status, message, reason],
+      })
+    }
+    expect(answers[0].check).toEqual([200, { name: `shop`, state: `exists` }])
+    expect(answers[0].add).toEqual([409, ENGINE_ERROR_MESSAGES.PROJECT_EXISTS, `PROJECT_EXISTS`])
+    expect(answers[1]).toEqual(answers[0])
+    expect(await written(sql)).toEqual(before)
   })
 })
 

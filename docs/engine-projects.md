@@ -21,9 +21,12 @@ has seen.
 
 The command goes over the socket or `POST /api/call/engine.project.add`, with an idempotency key:
 a retry with the same key adds once and answers the first answer again. Anyone below operator gets
-404 from the check, and the page sends them home. An operator or supervisor may run the check, but
-the add needs the administrator role with the second factor: anyone else signed in gets 403
-`ENGINE_ADMIN_ONLY`, before the payload is read, and nothing is written. The add takes the
+404 from the check, and the page sends them home. The check and the add need the administrator
+role with the second factor: anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`, before the name
+or the payload is read, and nothing is written. Project names are one namespace for every group, so
+a name another group's project holds answers `exists` and `PROJECT_EXISTS` as any other
+taken name does: an administrator learns that it is taken, never its group or anything else about
+it ([Groups](#groups)). The add takes the
 same-origin check every signed-in write takes: a request from another site, or without the
 session cookie, is refused and writes nothing.
 
@@ -164,7 +167,8 @@ A person sees and changes only the accounts and projects of their own groups (`g
 an administrator also sees those of no group. A blocked or deleted person sees no group's, though
 their memberships stay (`readGroupScope`). To anyone else a project of another group does not
 exist: reads leave it out (Now included: [Who sees what](engine-overview.md#who-sees-what)), and a
-write answers 404 as for a missing name. A run belongs to its project's group, or, for a project of
+write answers 404 as for a missing name. Only its name stays visible, as taken, to an administrator
+adding a project of that name ([What it checks](#what-it-checks)). A run belongs to its project's group, or, for a project of
 no group, to its account's; a stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
 ([From the API](engine-runs.md#from-the-api)). A "Needs you" row and its answer belong to the

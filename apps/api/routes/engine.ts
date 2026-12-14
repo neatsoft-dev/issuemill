@@ -55,6 +55,12 @@ export const ENGINE_NOT_FOUND = `Not found`
 /** The answer to an operator or supervisor asking for the push state, which names the topic. */
 export const PUSHES_ADMIN_ONLY = `Only an administrator can see the push settings.`
 
+/**
+ * The answer to an operator or supervisor checking a name to add. Only an administrator may add a
+ * project, and the check would tell anyone else which names the projects of other groups take.
+ */
+export const CHECK_ADMIN_ONLY = `Only an administrator can add a project.`
+
 /** The answer to a project name that is not valid, or that no project with a page has. */
 export const PROJECT_NOT_FOUND = ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND
 
@@ -202,7 +208,10 @@ export interface EngineRouteDependencies {
  *   exist.
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
- *   `PROJECT_NAME_INVALID` without a read.
+ *   `PROJECT_NAME_INVALID` without a read. Only an administrator, their role read live as for
+ *   `/pushes`, gets it, since only they may add; an operator or supervisor gets 403
+ *   `ENGINE_ADMIN_ONLY` without a read. A name registered in any group answers `exists`, as the
+ *   add answers `PROJECT_EXISTS` for it: neither names its group.
  * - `GET /pushes` answers the {@link EnginePushStatus} (docs/engine-pushes.md, "Push state and test
  *   pushes"): whether pushes are on as the dispatcher last recorded it, with the server's host and
  *   the topic, never the token, and the latest test push request with its outcome. Only an
@@ -317,6 +326,12 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
         : errorResponse(c, `not_found`, { message: CHAT_NOT_FOUND, reason: `CHAT_NOT_FOUND` })
     })
     .get(`/projects/:name/check`, async (c) => {
+      if (!canSteerEngine(await dependencies.roleOf(c.get(`auth`)!.user.id))) {
+        return errorResponse(c, `forbidden`, {
+          message: CHECK_ADMIN_ONLY,
+          reason: `ENGINE_ADMIN_ONLY`,
+        })
+      }
       const name = RepositoryName(c.req.param(`name`))
       if (typeof name !== `string`) return invalidName(c)
       return c.json({ name, state: await dependencies.checkProject(name) })

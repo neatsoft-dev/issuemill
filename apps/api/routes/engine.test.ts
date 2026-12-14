@@ -30,6 +30,7 @@ import {
 import {
   CHAT_NOT_FOUND,
   CHATS_QUERY_INVALID,
+  CHECK_ADMIN_ONLY,
   createEngineRoute,
   DIGEST_NOT_FOUND,
   DIGESTS_QUERY_INVALID,
@@ -618,8 +619,10 @@ describe(`project list route`, () => {
 })
 
 describe(`add project check`, () => {
-  it(`answers each name's state to the check as you type`, async () => {
-    const { app, checks } = buildApp(operator)
+  const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
+
+  it(`answers each name's state to an administrator's check as you type`, async () => {
+    const { app, checks } = buildApp(admin)
     for (
       const [name, state] of [[`shop`, `free`], [`seed`, `exists`], [`ghost`, `no_checkout`]]
     ) {
@@ -631,7 +634,7 @@ describe(`add project check`, () => {
   })
 
   it(`answers 400 PROJECT_NAME_INVALID to the check of a bad name and reads nothing`, async () => {
-    const { app, checks } = buildApp(operator)
+    const { app, checks } = buildApp(admin)
     // `..` never reaches the route: the URL parser folds `/projects/../check` into `/check`.
     for (const name of [`-rf`, `.git`, `a%20b`, `%2Fetc`, `fin%0Acy`, `a`.repeat(101)]) {
       const response = await checkName(app, name)
@@ -639,6 +642,22 @@ describe(`add project check`, () => {
       expect((await apiError(response)).reason).toBe(`PROJECT_NAME_INVALID`)
     }
     expect(checks).toEqual([])
+  })
+
+  it(`answers 403 ENGINE_ADMIN_ONLY below administrator, for any name, and reads nothing`, async () => {
+    for (const role of [UserRole.OPERATOR, UserRole.SUPERVISOR]) {
+      const { app, calls, checks } = buildApp(buildAuthData({ user: { id: 7, role } }))
+      for (const name of [`seed`, `shop`, `-rf`]) {
+        const response = await checkName(app, name)
+        expect(response.status, `${role} ${name}`).toBe(403)
+        expect(await apiError(response)).toMatchObject({
+          message: CHECK_ADMIN_ONLY,
+          reason: `ENGINE_ADMIN_ONLY`,
+        })
+      }
+      expect(checks).toEqual([])
+      expect(calls).toEqual([[`roleOf`, 7], [`roleOf`, 7], [`roleOf`, 7]])
+    }
   })
 
   it(`answers 404 to a viewer's check and reads nothing`, async () => {
@@ -757,7 +776,7 @@ describe(`engine reads`, () => {
     }
   })
 
-  it(`lets an operator and a supervisor read every page and the name check`, async () => {
+  it(`lets an operator and a supervisor read every page`, async () => {
     for (const reader of [operator, supervisor]) {
       const { app } = buildApp(reader)
       expect((await get(app)).status).toBe(200)
@@ -766,7 +785,6 @@ describe(`engine reads`, () => {
       expect((await getDigests(app)).status).toBe(200)
       expect((await getDigest(app, DIGEST_ID)).status).toBe(200)
       expect((await getProject(app, `seed`)).status).toBe(200)
-      expect((await checkName(app, `shop`)).status).toBe(200)
       expect(
         (await app.request(`${API_URL}/engine/projects`, { headers: sameOriginHeaders })).status,
       ).toBe(200)
