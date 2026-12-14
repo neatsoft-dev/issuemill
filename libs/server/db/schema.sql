@@ -2281,6 +2281,9 @@ CREATE TABLE runs (
     -- (docs/engine-providers.md).
     provider INT2 NOT NULL DEFAULT 1
         CONSTRAINT runs_provider_check CHECK (provider BETWEEN 1 AND 3),
+    -- What the stream's reader carries from one batch to the next (docs/engine-runs.md); NULL
+    -- before the first read and for Claude Code.
+    stream_state JSONB,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),

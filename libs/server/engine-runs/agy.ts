@@ -15,7 +15,7 @@ import { quoted } from "./claude-args.ts"
 import { type Call, callCost, type Usage } from "./cost.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
-import { ACTIVITY_MAX, type StreamFacts } from "./stream.ts"
+import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 
 /**
  * The Antigravity model a Claude tier runs on. A default, chosen by the engine, not the owner:
@@ -159,8 +159,9 @@ function outcomeOf(result: (typeof Result.infer)[`result`], model: string): RunO
 }
 
 /**
- * The facts of `lines`, in order. `model` is the run's `agy` model, used to price the calls when
- * no `init` line of the batch names one (`init` comes once, in the first batch).
+ * The facts of `lines`, in order. The model of the `init` line, which comes once, prices the calls
+ * and the result; `state` carries it from the batch that read it to the later ones. `model`, the
+ * run's `agy` model, prices them while no batch has named one.
  *
  * - An `agent_response` step's text is the activity, at most {@link ACTIVITY_MAX} characters.
  * - A finished `tool` step is a tool line with the tool's name only, never its parameters or
@@ -171,16 +172,22 @@ function outcomeOf(result: (typeof Result.infer)[`result`], model: string): RunO
  *   replaces it instead of adding it.
  * - The `result` is the outcome; `limits` stays null, because Antigravity reports none.
  */
-export function readAgyEvents(lines: readonly string[], model = ``): StreamFacts {
+export function readAgyEvents(
+  lines: readonly string[],
+  model = ``,
+  state?: StreamState | null,
+): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
-  let callModel = model
+  let initModel = state?.model
+  let callModel = initModel ?? model
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
     if (value === undefined) continue
     const init = Init(value)
     if (!(init instanceof type.errors)) {
-      callModel = init.init.model ?? callModel
+      initModel = init.init.model ?? initModel
+      callModel = initModel ?? callModel
       continue
     }
     const result = Result(value)
@@ -202,6 +209,7 @@ export function readAgyEvents(lines: readonly string[], model = ``): StreamFacts
       facts.tools.push(s.tool_info?.name ?? s.tool_name ?? `tool`)
     }
   }
+  if (initModel) facts.state = { model: initModel }
   return facts
 }
 

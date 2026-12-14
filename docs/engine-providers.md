@@ -189,7 +189,8 @@ the flag exists. For an `agy` the engine did not start, such as the owner's own,
 
 **Stream.** An `agent_response` step's text is the activity. A finished `tool` step is a tool line
 with the tool's name only. Each step's token use is one call, priced at Google's Gemini API list
-prices (`PRICES` in `cost.ts`). The `result` line holds the answer (`structured_output`). The
+prices (`PRICES` in `cost.ts`) for the model the stream's `init` line names, or the run's model
+before one is seen. The `result` line holds the answer (`structured_output`). The
 plan bills none of the estimate.
 
 **Budget, turns and limits.** As for Codex, the supervisor stops a run whose estimate passes its

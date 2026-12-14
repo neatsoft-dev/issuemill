@@ -12,7 +12,7 @@ import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
-import { ACTIVITY_MAX } from "./stream.ts"
+import { ACTIVITY_MAX, type StreamState, toStreamState } from "./stream.ts"
 import { saveUsage, type UsageReading } from "./usage.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
@@ -160,16 +160,21 @@ export async function runEvents(
 export interface IngestState {
   offset: number
   estimate: Estimate
+  /** What the reader's last batch left; null at the start or when the saved value is malformed. */
+  stream: StreamState | null
 }
 
-/** The read position and cost estimate of run `id`, or null when there is no such run. */
+/**
+ * The read position, cost estimate and reader state of run `id`, or null when there is no such run.
+ */
 export async function ingestState(sql: postgres.Sql, id: string): Promise<IngestState | null> {
-  const [row] = await sql`SELECT events_offset, estimate_micros, estimate_recent FROM runs
-    WHERE id = ${id}`
+  const [row] = await sql`SELECT events_offset, estimate_micros, estimate_recent, stream_state
+    FROM runs WHERE id = ${id}`
   if (!row) return null
   return {
     offset: Number(row.events_offset),
     estimate: { micros: Number(row.estimate_micros), recent: row.estimate_recent },
+    stream: toStreamState(row.stream_state),
   }
 }
 
@@ -184,13 +189,16 @@ export interface IngestStep {
   outcome: RunOutcome | null
   /** The run's account's usage in the read's last `rate_limit_event`, saved as of `at`. */
   limits: UsageReading | null
+  /** The reader's state after the read, for the next one. */
+  stream: StreamState | null
   at: Date
 }
 
 /**
  * Saves one read in one transaction: its tool events, the activity, the result event, the new
- * offset and estimate, and its usage reading as the run's account's (`saveUsage`). A saved read announces the change (`announceEngineChange`) at its commit. Answers
- * false, and saves and announces nothing, when the offset is no longer `step.from`.
+ * offset, estimate and reader state, and its usage reading as the run's account's (`saveUsage`).
+ * A saved read announces the change (`announceEngineChange`) at its commit. Answers false, and
+ * saves and announces nothing, when the offset is no longer `step.from`.
  */
 export async function saveIngest(
   sql: postgres.Sql,
@@ -201,7 +209,8 @@ export async function saveIngest(
     const moved = await tx`
       UPDATE runs SET events_offset = ${step.to}, estimate_micros = ${step.estimate.micros},
         estimate_recent = ${tx.json(step.estimate.recent)},
-        activity = COALESCE(${step.activity}, activity)
+        activity = COALESCE(${step.activity}, activity),
+        stream_state = ${step.stream ? tx.json({ ...step.stream }) : null}
       WHERE id = ${id} AND events_offset = ${step.from}
       RETURNING account`
     if (moved.count !== 1) return false

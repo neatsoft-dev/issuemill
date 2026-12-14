@@ -1,7 +1,8 @@
 /**
  * Reads a run's new stream lines into the database: from the offset the last read stopped at, at
  * most {@link CHUNK_BYTES} at a time, so a large `events.jsonl` never sits in memory whole and no
- * line is read twice.
+ * line is read twice. The reader's state between batches is saved with the offset, so the next
+ * read, maybe in another process, continues from it.
  *
  * @module
  */
@@ -9,13 +10,19 @@ import type postgres from "postgres"
 import { addCall } from "./cost.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingestState, saveIngest } from "./store.ts"
-import { CHUNK_BYTES, readEvents, splitChunk, type StreamFacts } from "./stream.ts"
+import {
+  CHUNK_BYTES,
+  readEvents,
+  splitChunk,
+  type StreamFacts,
+  type StreamState,
+} from "./stream.ts"
 
 /**
  * Reads run `id`'s events file from its offset to its end. Without `final`, a last line with no
  * newline yet waits for the next read; with it (the run has ended), that line counts too.
- * `read` is the run's agent's reader of its stream (`Agent.readEvents`), Claude Code's by default.
- * Answers how many bytes this call consumed.
+ * `read` is the run's agent's reader of its stream (`Agent.readEvents`), Claude Code's by default;
+ * it gets the state the run's last batch left. Answers how many bytes this call consumed.
  */
 export async function ingest(
   sql: postgres.Sql,
@@ -24,7 +31,7 @@ export async function ingest(
   events: string,
   now: () => Date,
   final: boolean,
-  read: (lines: readonly string[]) => StreamFacts = readEvents,
+  read: (lines: readonly string[], state: StreamState | null) => StreamFacts = readEvents,
 ): Promise<number> {
   let consumed = 0
   while (true) {
@@ -35,7 +42,7 @@ export async function ingest(
     const atEnd = bytes.length < CHUNK_BYTES
     const chunk = splitChunk(bytes, final && atEnd)
     if (chunk.consumed === 0) return consumed
-    const facts = read(chunk.lines)
+    const facts = read(chunk.lines, state.stream)
     const saved = await saveIngest(sql, id, {
       from: state.offset,
       to: state.offset + chunk.consumed,
@@ -44,6 +51,7 @@ export async function ingest(
       activity: facts.activity,
       outcome: facts.outcome,
       limits: facts.limits,
+      stream: facts.state ?? null,
       at: now(),
     })
     // Another read moved the offset first: it saved these lines.

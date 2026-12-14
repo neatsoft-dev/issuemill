@@ -16,7 +16,9 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
 2. The unit's main process is `engine:run supervise <id>`. It runs `claude -p` in an empty
    environment plus the variables in "Variables" (below), with the brief on its input and its
    stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
-   the tools used (`run_events`), the latest text (`activity`) and a cost estimate. The first time
+   the tools used (`run_events`), the latest text (`activity`) and a cost estimate. What the
+   reader must remember between reads, such as the model Antigravity named or whether Codex's
+   last message was its answer, is saved with the read's offset (`runs.stream_state`). The first time
    the estimate passes $100 it sends one urgent push. A lead run whose deadline is longer than
    105 minutes is advised to hand off 90 minutes after its launch, once, unless a stop was asked:
    the supervisor writes the advice to the `stop` flag and records a `run_events` row of kind 9

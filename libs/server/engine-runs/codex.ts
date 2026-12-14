@@ -14,7 +14,7 @@ import { hookSettings } from "./claude-args.ts"
 import type { RunFilesPort } from "./files.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
-import { ACTIVITY_MAX, type StreamFacts, TOOL_DETAIL_MAX } from "./stream.ts"
+import { ACTIVITY_MAX, type StreamFacts, type StreamState, TOOL_DETAIL_MAX } from "./stream.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
 
 /**
@@ -264,6 +264,8 @@ function toolLines(item: unknown): string[] {
 
 /**
  * What a batch of `codex exec --json` lines shows, for `run`, whose model prices the usage.
+ * `state` is what the run's earlier batches left: whether the last message was prose or the
+ * answer, so a turn that ends a batch after its last message still knows it.
  *
  * - A completed `agent_message` is the activity. One whose text is a JSON object is the answer
  *   (`--output-schema` makes the last message one): it becomes the outcome at once, with
@@ -274,9 +276,13 @@ function toolLines(item: unknown): string[] {
  * - Every other completed item is a tool line ({@link toolLines}). Codex reports no limits in
  *   the stream; `readCodexLimits` reads them from its session file.
  */
-export function readCodexEvents(lines: readonly string[], run: Run): StreamFacts {
+export function readCodexEvents(
+  lines: readonly string[],
+  run: Run,
+  state?: StreamState | null,
+): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
-  let lastMessage: `prose` | `answer` | null = null
+  let lastMessage = state?.lastMessage
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
@@ -324,6 +330,7 @@ export function readCodexEvents(lines: readonly string[], run: Run): StreamFacts
     }
     lastMessage = `answer`
   }
+  if (lastMessage) facts.state = { lastMessage }
   return facts
 }
 

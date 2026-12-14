@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { ACTIVITY_MAX, CHUNK_BYTES, readEvents, splitChunk } from "./stream.ts"
+import { ACTIVITY_MAX, CHUNK_BYTES, readEvents, splitChunk, toStreamState } from "./stream.ts"
 import {
   RATE_LIMIT_LINE,
   rateLimitLine,
@@ -119,4 +119,13 @@ Deno.test(`splitChunk counts the bytes it consumed, not characters`, () => {
 Deno.test(`splitChunk consumes a full chunk with no newline as one line too long to keep`, () => {
   const chunk = splitChunk(new Uint8Array(CHUNK_BYTES).fill(0x61), false)
   expect(chunk).toEqual({ lines: [], consumed: CHUNK_BYTES })
+})
+
+Deno.test(`toStreamState reads a saved state and a malformed one as none`, () => {
+  const saved = { model: `gemini-4-hydrogen-medium`, lastMessage: `prose` }
+  expect(toStreamState(saved)).toEqual(saved)
+  expect(toStreamState({})).toEqual({})
+  for (const bad of [null, `prose`, 3, [], { lastMessage: `shout` }, { model: 7 }]) {
+    expect(toStreamState(bad)).toBeNull()
+  }
 })

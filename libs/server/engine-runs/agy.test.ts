@@ -179,6 +179,28 @@ Deno.test(`readAgyEvents prices at the init line's model, and leaves an unknown 
   expect(readAgyEvents(AGY_TRANSCRIPT).calls[0].model).toBe(``)
 })
 
+const HYDROGEN = `gemini-4-hydrogen-medium`
+const initLine = (model: string) => JSON.stringify({ event: `init`, init: { model } })
+const [STEP_A, STEP_B] = AGY_TRANSCRIPT.filter((line) => line.includes(`"usage"`))
+
+Deno.test(`readAgyEvents prices a later batch at the init model an earlier batch named`, () => {
+  const first = readAgyEvents([initLine(HYDROGEN), STEP_A], PRO)
+  const second = readAgyEvents([STEP_B, agyResultLine(`SUCCESS`)], PRO, first.state)
+  expect(second.calls[0].model).toBe(HYDROGEN)
+  expect(second.outcome?.costMicros).toBe(2_287_500)
+})
+
+Deno.test(`readAgyEvents prices at the run's model while no batch named one`, () => {
+  const first = readAgyEvents([STEP_A], PRO)
+  expect(readAgyEvents([STEP_B], PRO, first.state).calls[0].model).toBe(PRO)
+})
+
+Deno.test(`readAgyEvents prices at a later batch's init model over an earlier one`, () => {
+  const first = readAgyEvents([initLine(`gemini-4-neon-high`)], PRO)
+  const second = readAgyEvents([initLine(HYDROGEN), STEP_A], PRO, first.state)
+  expect(second.calls[0].model).toBe(HYDROGEN)
+})
+
 Deno.test(`readAgyRefusal reads an AGY_ERROR naming the quota as a refusal without a reset`, () => {
   expect(readAgyRefusal(AGY_TRANSCRIPT, [`[agy] something`, AGY_QUOTA_ERROR]))
     .toEqual({ resetsAt: null, weeklyReset: null })

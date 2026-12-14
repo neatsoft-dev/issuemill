@@ -59,7 +59,7 @@ Deno.test(`the Claude agent reads its stream's refusal at the usage limit`, () =
 })
 
 Deno.test(`the Claude agent reads its stream's facts, and none from a line that is no JSON`, () => {
-  expect(claudeAgent.readEvents([`{not json`], RUN)).toEqual({
+  expect(claudeAgent.readEvents([`{not json`], RUN, null)).toEqual({
     tools: [],
     activity: null,
     calls: [],
@@ -78,7 +78,7 @@ Deno.test(`the Claude agent reads its stream's facts, and none from a line that 
       ],
     },
   })
-  expect(claudeAgent.readEvents([call], RUN)).toEqual({
+  expect(claudeAgent.readEvents([call], RUN, null)).toEqual({
     tools: [`Bash: List files`],
     activity: `Reading the brief.`,
     calls: [{

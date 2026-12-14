@@ -69,6 +69,8 @@ import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-ru
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
 import { codexRunFiles } from "@server/engine-runs/codex.ts"
+import { codexAgent } from "@server/engine-runs/agent.ts"
+import type { StreamState } from "@server/engine-runs/stream.ts"
 import { agyStdin } from "@server/engine-runs/agy.ts"
 import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
@@ -1206,10 +1208,37 @@ Deno.test(`ingest reads only new bytes and drops a read whose offset moved`, asy
       activity: null,
       outcome: null,
       limits: null,
+      stream: { lastMessage: `prose` },
       at: w.deps.now(),
     })
     expect(stale).toBe(false)
-    expect((await ingestState(sql, id))!.offset).toBe(state.offset)
+    expect(await ingestState(sql, id)).toEqual(state)
+  })
+})
+
+Deno.test(`ingest carries the reader's state to a later call, and reads a malformed one as none`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    // The reader is Codex's, whatever agent started the run: only the state between calls counts.
+    const run = (await getRun(sql, id))!
+    const events = runFiles(RUNS_DIR, id).events
+    const read = (lines: readonly string[], state: StreamState | null) =>
+      codexAgent.readEvents(lines, run, state)
+    const message = { type: `item.completed`, item: { type: `agent_message`, text: `Done.` } }
+    w.files.append(events, `${JSON.stringify(message)}\n`)
+    await ingest(sql, w.files, id, events, w.deps.now, false, read)
+    expect((await ingestState(sql, id))!.stream).toEqual({ lastMessage: `prose` })
+    const usage = { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 }
+    w.files.append(events, `${JSON.stringify({ type: `turn.completed`, usage })}\n`)
+    await ingest(sql, w.files, id, events, w.deps.now, false, read)
+    expect((await getRun(sql, id))!.result).toEqual({
+      subtype: `success`,
+      answer_error: `the last message is no JSON answer`,
+    })
+
+    await sql`UPDATE runs SET stream_state = '"prose"' WHERE id = ${id}`
+    expect((await ingestState(sql, id))!.stream).toBeNull()
   })
 })
 
@@ -3046,6 +3075,7 @@ Deno.test(`a read that moves a run's offset announces an engine change, a stale 
         activity: `listing files`,
         outcome: null,
         limits: null,
+        stream: null,
         at: w.deps.now(),
       }
       const before = await hints.fence()

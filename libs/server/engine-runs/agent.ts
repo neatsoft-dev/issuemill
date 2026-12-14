@@ -38,7 +38,7 @@ import {
 import type { RunFilesPort } from "./files.ts"
 import { type LimitRefusal, readRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
-import { readEvents, type StreamFacts } from "./stream.ts"
+import { readEvents, type StreamFacts, type StreamState } from "./stream.ts"
 import type { UsageReading } from "./usage.ts"
 
 /** The run's files a command line names: its folder, the stop flag and the owner's messages. */
@@ -80,8 +80,11 @@ export interface Agent {
   signInEnv(signIn: string): Record<string, string>
   /** Any other variables the run's CLI needs, such as where its hook script is. */
   runEnv?(paths: AgentPaths): Record<string, string>
-  /** What a batch of `run`'s stream lines shows. */
-  readEvents(lines: readonly string[], run: Run): StreamFacts
+  /**
+   * What a batch of `run`'s stream lines shows. `state` is what the run's earlier batches left
+   * (`StreamFacts.state`), null for the first batch or a reader that carries nothing.
+   */
+  readEvents(lines: readonly string[], run: Run, state: StreamState | null): StreamFacts
   /**
    * The refusal at the account's usage limit the stream's last lines show, or `null`. `stderr` is
    * the run's last stderr lines, for an agent that writes its refusal there.
@@ -159,7 +162,7 @@ export const agyAgent: Agent = {
   signedInAccounts: (files, home) => accountsUnder(files, home, `agy`, readAgySignIn),
   signInEnv: () => ({}),
   runEnv: agyRunEnv,
-  readEvents: (lines, run) => readAgyEvents(lines, agyModel(run.model)),
+  readEvents: (lines, run, state) => readAgyEvents(lines, agyModel(run.model), state),
   readRefusal: readAgyRefusal,
   reportsCost: false,
   enforcesBudget: false,

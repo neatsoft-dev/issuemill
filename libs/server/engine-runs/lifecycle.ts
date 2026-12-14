@@ -29,6 +29,7 @@ import type { RunFilesPort } from "./files.ts"
 import { type Harness, rulesThenBrief } from "./harness.ts"
 import { BRIEF_MAX_BYTES } from "./flags.ts"
 import { ingest } from "./ingest.ts"
+import type { StreamState } from "./stream.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import {
   DEFAULT_ACCOUNT,
@@ -552,8 +553,9 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
 export const BUDGET_STOP = `budget passed`
 
 /** The stream reader of `run`'s agent, for `ingest`. */
-const readerOf = (agent: Agent, run: Run) => (lines: readonly string[]) =>
-  agent.readEvents(lines, run)
+const readerOf =
+  (agent: Agent, run: Run) => (lines: readonly string[], state: StreamState | null) =>
+    agent.readEvents(lines, run, state)
 
 /**
  * Stores the usage of `run`'s account as its agent recorded it on the host, for an agent whose

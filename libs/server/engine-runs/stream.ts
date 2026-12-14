@@ -91,6 +91,31 @@ export interface StreamFacts {
   outcome: RunOutcome | null
   /** The account's usage in the last `rate_limit_event` with a window, or null. */
   limits: UsageReading | null
+  /** What the reader carries to the run's next batch; absent when it carries nothing. */
+  state?: StreamState
+}
+
+/**
+ * What a stream's earlier batches leave for its next one. Each `ingest` call reads a batch, maybe in
+ * another process, so the state is saved with the run's offset (`runs.stream_state`).
+ */
+export interface StreamState {
+  /** The model Antigravity's `init` line named. */
+  model?: string
+  /** Whether Codex's last message so far was prose or the answer. */
+  lastMessage?: `prose` | `answer`
+}
+
+const StreamStateJson = type({
+  "model?": `0 < string <= 200`,
+  "lastMessage?": `'prose' | 'answer'`,
+})
+
+/** A saved state read back from the database; anything not of its shape is no state. */
+export function toStreamState(value: unknown): StreamState | null {
+  const state = StreamStateJson(value)
+  // arktype takes an array for an object with only optional keys.
+  return state instanceof type.errors || Array.isArray(state) ? null : state
 }
 
 function parse(line: string): unknown {

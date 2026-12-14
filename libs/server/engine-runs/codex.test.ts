@@ -98,6 +98,33 @@ Deno.test(`a JSON message is the run's answer at once, and its summary the activ
   expect(after.outcome?.result).toEqual({ ...ANSWER, subtype: `success` })
 })
 
+/** The outcome of the second of two batches, read with the state the first one left. */
+const secondOutcome = (first: string[], second: string[]) =>
+  readCodexEvents(second, CODEX_RUN, readCodexEvents(first, CODEX_RUN).state).outcome
+
+Deno.test(`a turn ending in the next batch after a prose message has no answer`, () => {
+  expect(secondOutcome([message(`Done, I think.`)], [turn(10, 0, 5)])?.result).toEqual({
+    subtype: `success`,
+    answer_error: `the last message is no JSON answer`,
+  })
+})
+
+Deno.test(`a turn ending in the next batch after the answer keeps that answer`, () => {
+  expect(secondOutcome([message(JSON.stringify(ANSWER))], [turn(10, 0, 5)])).toBeNull()
+})
+
+Deno.test(`an answer in the next batch after prose is no missing answer`, () => {
+  const outcome = secondOutcome([message(`Working.`)], [
+    message(JSON.stringify(ANSWER)),
+    turn(1, 0, 1),
+  ])
+  expect(outcome?.result).toEqual({ ...ANSWER, subtype: `success` })
+})
+
+Deno.test(`a turn ending in the next batch after no message at all has no outcome`, () => {
+  expect(secondOutcome([], [turn(10, 0, 5)])).toBeNull()
+})
+
 Deno.test(`a failed turn or a stream error is a failed outcome with its message`, () => {
   const failed = readCodexEvents(
     [JSON.stringify({ type: `turn.failed`, error: { message: `model overloaded` } })],
