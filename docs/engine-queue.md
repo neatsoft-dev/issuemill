@@ -705,8 +705,8 @@ information for the Limits page, they tell a refusal with no reset which window 
 weekly pace in [the ranking](#the-ranking).
 
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
-JSON on one line prefixed `dispatcher:`. After the tick has committed and merge on green has
-merged what it could ([Merge on green](#merge-on-green)), the starter (`starter.ts`) starts one lead run per `start` row, in order, through the
+JSON on one line prefixed `dispatcher:`. Right after the tick has committed, before merge on green
+([Merge on green](#merge-on-green)), the starter (`starter.ts`) starts one lead run per `start` row, in order, through the
 [run lifecycle](engine-runs.md):
 
 - **The old engine must be stopped.** A pass with a `start` row runs
@@ -747,11 +747,11 @@ failure there is one log line and the pass goes on.
 
 ### Merge on green
 
-Before its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
-(`merge-green.ts`), so each lead run the pass then starts branches from a main that already holds
-those merges, and a green PR does not wait while new work moves main under it. The merges use only
-the lead room the tick left after reserving its own starts, so merging first takes no slot a
-decided start needs. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
+After its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
+(`merge-green.ts`). The merges walk every open PR of every live project and can take ten minutes,
+while a merge never frees a slot the tick already decided on, so the decided runs start first and
+do not wait for them (spy4x/ringmaster#1255). The merges use only the lead room the tick left after
+reserving its own starts, so a lead run merge on green starts takes no slot a decided start needs. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
 happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
 no running run holds its item, and the pass did not just decide to start a run on that item. An old
 failure pause the engine set itself, before it held only the failing account, is the exception to "not paused": a merge costs no budget, so a

@@ -2104,7 +2104,7 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
   })
 })
 
-Deno.test(`a pass merges a gate-passed PR before it starts the lead run its tick decided`, async () => {
+Deno.test(`a pass starts the lead run its tick decided before it merges a gate-passed PR`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await freshUsage(sql, NOW)
@@ -2130,7 +2130,7 @@ Deno.test(`a pass merges a gate-passed PR before it starts the lead run its tick
       deps,
       () => {},
     )
-    expect(order).toEqual([`merge`, `start:acme/shop#1`])
+    expect(order).toEqual([`start:acme/shop#1`, `merge`])
   })
 })
 
@@ -2722,7 +2722,7 @@ Deno.test(`a pass stopped during its tick reads no more, keeps no decision and s
     const pass = await stoppedPass(sql, stop.signal, exec)
     expect(lists.length).toBe(1)
     expect(pass.log.at(-2)).toMatch(/^dispatcher: tick failed: .*stopping/)
-    expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the merges`)
+    expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the starts`)
     expect(pass).toMatchObject({ started: [], bumped: false, rows: 0 })
   })
 })
@@ -2742,7 +2742,7 @@ Deno.test(`a tick whose signal aborted keeps nothing it decided and ends failed`
   })
 })
 
-Deno.test(`a pass stopped while it starts a run, after its merge, finishes the starts and runs no release step`, async () => {
+Deno.test(`a pass stopped while it starts a run finishes the starts and runs no merge or release step`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await freshUsage(sql, NOW)
@@ -2750,13 +2750,13 @@ Deno.test(`a pass stopped while it starts a run, after its merge, finishes the s
     const fake = gatePassedGh()
     const pass = await stoppedPass(sql, stop.signal, fake.exec, () => stop.abort())
     expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
-    expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the release steps`)
-    expect(fake.calls.filter(isMerge).length).toBe(1)
+    expect(pass.log.at(-1)).toBe(`dispatcher: stopping, pass ends before the merges`)
+    expect(fake.calls.filter(isMerge).length).toBe(0)
     expect(pass.bumped).toBe(false)
   })
 })
 
-Deno.test(`a pass stopped during a merge finishes it and starts no run, release step or push`, async () => {
+Deno.test(`a pass stopped during a merge, after its starts, finishes it and runs no release step or push`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await freshUsage(sql, NOW)
@@ -2771,9 +2771,9 @@ Deno.test(`a pass stopped during a merge finishes it and starts no run, release 
     expect(fake.calls.filter(isMerge).length).toBe(1)
     expect(pass.log.slice(-2)).toEqual([
       `merge-green: ${GATE_PR} merged at aaaaaaa`,
-      `dispatcher: stopping, pass ends before the starts`,
+      `dispatcher: stopping, pass ends before the release steps`,
     ])
-    expect(pass.started).toEqual([])
+    expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
     expect(pass.bumped).toBe(false)
   })
 })
