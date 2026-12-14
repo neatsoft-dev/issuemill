@@ -101,6 +101,14 @@ Deno.test(`a closed issue is not searched for or closed again`, async () => {
   expect(fake.calls.some((argv) => argv.includes(`--search`))).toBe(false)
 })
 
+Deno.test(`an unreadable issue stays open with a line and is never searched for`, async () => {
+  const fake = narrowedFake((fake) => fake.views.delete(ISSUE))
+  const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
+  expect(line).toMatch(/^acme\/shop#5 stays open: gh issue view failed/)
+  expect(fake.calls.some((argv) => argv.includes(`--search`))).toBe(false)
+  expect(closes(fake)).toEqual([])
+})
+
 Deno.test(`a failed search keeps the issue open with a line`, async () => {
   const fake = narrowedFake((fake) => fake.stepHits.delete(REPO))
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
@@ -128,7 +136,7 @@ for (
   ]
 ) {
   Deno.test(`a merged PR mentioning another narrowed issue leaves it open: ${JSON.stringify(body)}`, async () => {
-    const fake = narrowedFake()
+    const fake = narrowedFake((fake) => fake.views.set(`acme/shop#7`, fake.view(issue(7), REPO)))
     expect(await closeNarrowed(ghCli(fake.exec), PR, `acme/shop#7`, body)).toEqual([])
     expect(closes(fake)).toEqual([])
   })

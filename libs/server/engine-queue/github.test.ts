@@ -183,21 +183,28 @@ Deno.test(`openBlockedBy keeps each repository's own name in its cache`, async (
   expect(await github.openBlockedBy(`acme/seed#6`)).toEqual([`acme/seed#7`, `acme/store#8`])
 })
 
-Deno.test(`an open pull request, a closed issue or an unreadable one is no open issue`, async () => {
+Deno.test(`an open pull request or a closed issue is no open issue`, async () => {
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, { ...fake.view(issue(1)), url: `https://github.com/x/pull/1` })
   fake.views.set(`acme/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
   fake.views.set(`acme/seed#4`, fake.view(issue(4)))
   expect(await github.isOpenIssue(`acme/seed#1`)).toBe(false)
   expect(await github.isOpenIssue(`acme/seed#2`)).toBe(false)
-  expect(await github.isOpenIssue(`acme/seed#3`)).toBe(false)
   expect(await github.isOpenIssue(`acme/seed#4`)).toBe(true)
+})
+
+Deno.test(`isOpenIssue throws when GitHub could not say, so its caller fails closed`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`acme/seed#4`, fake.view(issue(4)))
+  fake.failing.add(`acme/seed#4`)
+  await expect(github.isOpenIssue(`acme/seed#3`)).rejects.toThrow(`gh issue view failed`)
+  await expect(github.isOpenIssue(`acme/seed#4`)).rejects.toThrow()
 })
 
 Deno.test(`a ref naming . or .. never reaches gh`, async () => {
   const { fake, github } = setup()
   await expect(github.viewIssue(`acme/..#1`)).rejects.toThrow(`no owner/repo#n`)
-  expect(await github.isOpenIssue(`../x#1`)).toBe(false)
+  await expect(github.isOpenIssue(`../x#1`)).rejects.toThrow(`no owner/repo#n`)
   expect(fake.calls).toEqual([])
 })
 

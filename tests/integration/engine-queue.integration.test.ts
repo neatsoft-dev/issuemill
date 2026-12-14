@@ -416,6 +416,32 @@ Deno.test(`an issue under its repository's new name is queued once, under the re
   })
 })
 
+Deno.test(`an item whose "Needs first" issue cannot be read is skipped, never started`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 2)
+    const fake = github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))
+    // 1 needs 11, whose read fails; 2 needs 12, which is closed.
+    fake.views.set(`${SHOP}#1`, {
+      ...fake.view(issue(1, [`p1-critical`]), SHOP),
+      body: `Needs first: #11`,
+    })
+    fake.views.set(`${SHOP}#11`, fake.view(issue(11), SHOP))
+    fake.failing.add(`${SHOP}#11`)
+    fake.views.set(`${SHOP}#2`, {
+      ...fake.view(issue(2, [`p1-critical`]), SHOP),
+      body: `Needs first: #12`,
+    })
+    fake.views.set(`${SHOP}#12`, { ...fake.view(issue(12), SHOP), state: `CLOSED` })
+    await tick(deps(sql, fake))
+    const rows = (await decisions(sql)).filter((d) => String(d.issue).startsWith(`${SHOP}#`))
+    expect(rows.map((d) => [d.kind, d.issue])).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`],
+      [DecisionKind.WouldStart, `${SHOP}#2`],
+    ])
+    expect(rows[0].reason).toBe(`gh could not read ${SHOP}#11`)
+  })
+})
+
 Deno.test(`an item whose "Needs first" names its open parent epic is not held by it`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)

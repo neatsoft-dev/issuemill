@@ -283,7 +283,13 @@ async function check(
     // The parent epic closes only after its children, so naming it never blocks.
     const parent = await github.parent(item.issue).then((ref) => ref && canon(ref))
     for (const need of needs) {
-      if (need !== parent && await github.isOpenIssue(need)) open.push(need)
+      if (need === parent) continue
+      const isOpen = await github.isOpenIssue(need).catch(() => null)
+      // An unread blocker may be open: skip the item rather than start it out of order.
+      if (isOpen === null) {
+        return { kind: DecisionKind.Skipped, reason: `gh could not read ${need}` }
+      }
+      if (isOpen) open.push(need)
     }
   }
   const known = new Set([...blockers.map(canon), ...open])

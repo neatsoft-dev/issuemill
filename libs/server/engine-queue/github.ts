@@ -634,7 +634,10 @@ export interface GitHub {
   openBlockedBy(ref: string): Promise<string[]>
   /** `ref`'s parent issue, or `null` when it has none or GitHub could not say. */
   parent(ref: string): Promise<string | null>
-  /** Whether `ref` is an open issue (not a pull request); `false` when GitHub could not say. */
+  /**
+   * Whether `ref` is an open issue (not a pull request). Throws when GitHub could not say, so a
+   * caller fails closed.
+   */
   isOpenIssue(ref: string): Promise<boolean>
   /** Whether `gh issue view` shows `ref` as open; `true` when GitHub could not say. */
   isOpen(ref: string): Promise<boolean>
@@ -939,13 +942,9 @@ export function ghCli(exec: Exec): GitHub {
       )
     },
     async isOpenIssue(ref) {
-      try {
-        const found = await gh(view(ref, `state,url`), NeedView)
-        // `gh issue view` answers for a pull request too; only its URL tells them apart.
-        return found.state === `OPEN` && found.url.includes(`/issues/`)
-      } catch {
-        return false
-      }
+      const found = await gh(view(ref, `state,url`), NeedView)
+      // `gh issue view` answers for a pull request too; only its URL tells them apart.
+      return found.state === `OPEN` && found.url.includes(`/issues/`)
     },
     async isOpen(ref) {
       try {
