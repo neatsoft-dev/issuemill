@@ -723,6 +723,8 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       finishCap: 1,
     })
     expect(shadow.projects.some((row) => row.live)).toBe(false)
+    // Only `queued` counts as queued, from the old engine's queue while zond is not live.
+    expect(shadow.projects.find((row) => row.name === `zond`)?.queued).toBe(2)
 
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('zond', false, ${FIXTURE_NOW})`
@@ -757,13 +759,13 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       account: null,
       group: null,
     })
-    // Only `queued` counts as queued; the session at the cutoff counts, the $99 one a millisecond
-    // older does not.
+    // Live, zond's queue is the new engine's, which is empty; the session at the cutoff counts,
+    // the $99 one a millisecond older does not.
     expect(byName.get(`zond`)).toEqual({
       name: `zond`,
       running: 1,
       leadLimit: 2,
-      queued: 2,
+      queued: 0,
       needsYou: 1,
       spend7Micros: 300_000,
       live: true,

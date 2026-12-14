@@ -18,7 +18,7 @@ import type { Language } from "@domain/identity"
 import { codeProject } from "@server/engine-settings/install.ts"
 import { translatorFor } from "@server/telegram/words.ts"
 import { createFormatters, type FormatSettings } from "@spy4x/time/format"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { isoTime } from "./days.ts"
 
 interface RunRecord {
@@ -101,10 +101,14 @@ export async function readRunFacts(
 }
 
 /**
- * Every run of the new engine as a {@link RunFact}, at its cost or, without one, at its estimate.
- * Apart from {@link readRunFacts}, whose ids {@link readRuns} looks up in `engine_runs`.
+ * Every run of the new engine that started at or after `since` (all of them without it) as a
+ * {@link RunFact}, at its cost or, without one, at its estimate. Apart from {@link readRunFacts},
+ * whose ids {@link readRuns} looks up in `engine_runs`.
  */
-export async function readNewRunFacts(sql: postgres.Sql): Promise<RunFact[]> {
+export async function readNewRunFacts(
+  sql: postgres.Sql,
+  since: Date | null = null,
+): Promise<RunFact[]> {
   const rows = await sql<
     {
       id: string
@@ -117,7 +121,7 @@ export async function readNewRunFacts(sql: postgres.Sql): Promise<RunFact[]> {
   >`
     SELECT id, issue, cwd, status, started_at AS "startedAt",
       COALESCE(cost_micros, estimate_micros) AS "costMicros"
-    FROM runs`
+    FROM runs WHERE ${since === null ? sql`TRUE` : sql`started_at >= ${since}`}`
   return rows.map((row) => ({
     id: row.id,
     issue: row.issue,
@@ -238,8 +242,8 @@ export function runPage(
 /**
  * The newest {@link RUNNING_MAX} runs going now in either engine, then those of `project` when
  * given, newest first, each with its newest progress note ({@link nowNote}). The note's detail is
- * cut in the query, so a huge note costs no memory. A run of the new engine records no notes, and
- * shows its estimate until it ends.
+ * cut in the query, so a huge note costs no memory. A run of the new engine shows its estimate
+ * until it ends.
  */
 export async function readRunning(
   sql: postgres.Sql,
@@ -258,7 +262,9 @@ export async function readRunning(
     UNION ALL
     SELECT r.id, r.name, r.mode, r.cwd, NULL::uuid, NULL::text, r.issue, r.started_at, r.ended_at,
       ${STATUS_NAMES[RunStatus.Running]}::text, COALESCE(r.cost_micros, r.estimate_micros), q.title,
-      NULL::text
+      (SELECT left(e.detail, ${MAX_NOW_NOTE * 4}) FROM run_events e
+        WHERE e.run_id = r.id AND e.kind = ${RunEventKind.Note}
+        ORDER BY e.at DESC, e.id DESC LIMIT 1)
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
     WHERE r.status = ${RunStatus.Running}
     ORDER BY "startedAt" DESC, id DESC LIMIT ${RUNNING_MAX}`
@@ -267,14 +273,18 @@ export async function readRunning(
     .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))
 }
 
-/** The runs that started in the last 24 hours, of `project` when given, for the banner. */
+/**
+ * Both engines' runs that started in the last 24 hours, of `project` when given, newest first, for
+ * the banner.
+ */
 export async function readRecentRuns(
   sql: postgres.Sql,
   now: Date,
   project: string | null = null,
 ): Promise<BannerRun[]> {
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-  return (await readRunFacts(sql, since))
+  return [...await readRunFacts(sql, since), ...await readNewRunFacts(sql, since)]
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
     .filter((run) => project === null || run.project === project)
     .map(({ id, issue, project, status, startedAt, costMicros }) => ({
       id,

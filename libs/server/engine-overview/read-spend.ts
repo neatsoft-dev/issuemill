@@ -61,7 +61,7 @@ export async function readEngineSpend(
     const todayMicros = await readTodayMicros(db, now)
     const banner = await readBanner(db, now, todayMicros)
     const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun"`
+      SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun"`
     const span = days.length === 0 ? null : daysSpan(days)
     const known = span === null ? [] : await readProjectNames(db)
     return {

@@ -1,5 +1,6 @@
 import type postgres from "postgres"
 import { type EngineQueue, projectOf, type QueueBlocker } from "@domain/engine"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { stringList } from "./json.ts"
 
 /** How many open items the queue card lists at most. */
@@ -8,12 +9,45 @@ export const QUEUE_SHOWN = 200
 /** How many "blocked by" links one queue read takes at most. */
 export const BLOCKERS_READ = 1000
 
+/** Each new-engine queue status by its number, named as the old engine's `engine_queue` names it. */
+const STATUS_NAMES: Record<QueueStatus, string> = {
+  [QueueStatus.Queued]: `queued`,
+  [QueueStatus.Waiting]: `waiting`,
+  [QueueStatus.Dropped]: `dropped`,
+  [QueueStatus.Claimed]: `claimed`,
+  [QueueStatus.Blocked]: `blocked`,
+  [QueueStatus.Done]: `done`,
+}
+
+/** An issue's repository name, as {@link projectOf} reads it from the issue alone. */
+const REPO_OF_ISSUE = String.raw`^[\w.-]+/([\w.-]+)#\d+$`
+
 /**
- * The queue, of `project` when given: how many items have each status, and the blocked, waiting,
- * claimed and queued items, in that order and then by rank, at most `shown` ({@link QUEUE_SHOWN}
- * for the queue card; `null` lists every one, as the MCP `queue` tool does). An item's project is
- * its issue's repository; its PRs are the strings of its last run's `result.prs`; its blockers
- * are its open "blocked by" links ({@link readBlockers}).
+ * Every queue item of the engine that plans its project, as a subquery `q` with the old engine's
+ * columns and status names: the new engine's `queue_items` of the live projects (`queue_projects`
+ * off shadow mode), and the mirrored `engine_queue` of every other project. Each item's `prs` is
+ * its last run's `result.prs`.
+ */
+export function queueRows(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
+  return sql`(
+    SELECT q.issue, q.title, q.status, q.source, q.reason, q.attempts, q.waits_on, q.rank,
+      r.result -> 'prs' AS prs
+    FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
+    WHERE NOT EXISTS (SELECT 1 FROM queue_projects p
+      WHERE NOT p.shadow AND p.project = substring(q.issue FROM ${REPO_OF_ISSUE}))
+    UNION ALL
+    SELECT i.issue, i.title, ${sql.json(STATUS_NAMES)} ->> i.status::text, i.source, i.reason,
+      i.attempts, to_jsonb(i.waits_on), i.rank, r.result -> 'prs'
+    FROM queue_items i JOIN queue_projects p ON p.project = i.project AND NOT p.shadow
+      LEFT JOIN runs r ON r.id = i.run_id) q`
+}
+
+/**
+ * The queue ({@link queueRows}), of `project` when given: how many items have each status, and
+ * the blocked, waiting, claimed and queued items, in that order and then by rank, at most `shown`
+ * ({@link QUEUE_SHOWN} for the queue card; `null` lists every one, as the MCP `queue` tool does).
+ * An item's project is its issue's repository; its PRs are the strings of its last run's
+ * `result.prs`; its blockers are its open "blocked by" links ({@link readBlockers}).
  */
 export async function readQueue(
   sql: postgres.Sql,
@@ -22,7 +56,8 @@ export async function readQueue(
 ): Promise<EngineQueue> {
   const mine = (issue: string) => project === null || projectOf(issue, ``, ``) === project
   const counts = (await sql<{ issue: string; status: string }[]>`
-    SELECT issue, status FROM engine_queue ORDER BY status, issue`).filter((row) => mine(row.issue))
+    SELECT issue, status FROM ${queueRows(sql)} ORDER BY status, issue`)
+    .filter((row) => mine(row.issue))
     .reduce<Map<string, number>>(
       (sums, row) => sums.set(row.status, (sums.get(row.status) ?? 0) + 1),
       new Map(),
@@ -40,8 +75,8 @@ export async function readQueue(
     }[]
   >`
     SELECT q.issue, q.title, q.status, q.source, q.reason, q.attempts, q.waits_on AS "waitsOn",
-      r.result -> 'prs' AS prs
-    FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
+      q.prs
+    FROM ${queueRows(sql)}
     WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
     ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
       ELSE 3 END, q.rank, q.issue

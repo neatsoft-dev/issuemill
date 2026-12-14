@@ -62,8 +62,8 @@ every app language; durations stay English until #539):
 5. **Running now**: the newest 50 runs with status `running` in either engine (`RUNNING_MAX`: an
    old-engine run left `running` after a crash stays so forever), newest first, each linking to
    its page with its project, issue and title, a ticking time, its cost and "Now: <note>", the run's
-   newest progress note cut to 200 characters. A run with no note shows no Now line, and a run of the
-   new engine records no notes; its cost is its estimate until it ends. With nothing running, the section says
+   newest progress note cut to 200 characters. A run with no note shows no Now line. A run of the
+   new engine takes its notes from its `run_events`, and its cost is its estimate until it ends. With nothing running, the section says
    the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
    with **Open projects**.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new

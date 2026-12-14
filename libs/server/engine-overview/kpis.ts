@@ -1,12 +1,16 @@
 import type postgres from "postgres"
 import { type EngineKpis, FAILED_STATUSES } from "@domain/engine"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { localDayBounds, localDays } from "./days.ts"
 import { readNewRunFacts, readRunFacts, type RunFact } from "./runs.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+/** The `runs.status` codes whose names are in {@link FAILED_STATUSES}. */
+const FAILED_CODES = Object.entries(STATUS_NAMES)
+  .filter(([, name]) => FAILED_STATUSES.includes(name)).map(([code]) => Number(code))
 
 /**
  * What the lead's runs that started on today's engine day cost, in micros (millionths of a
@@ -31,9 +35,9 @@ export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<num
  * cost of the rest of `v_goal`) and spend in micros over 7 and 30 engine days, runs started today,
  * runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal_merged` has no
  * project, so a project's figures come from its runs instead ({@link projectKpis}). The new
- * engine's runs count in the spend, the runs started today and the runs running now, and in every
- * figure of a project. The overall merged figures count both engines' issues, as `v_goal` does;
- * the overall failed figure is still the old engine's.
+ * engine's runs count in the spend, the runs started today, the runs running now and the failed
+ * runs, and in every figure of a project. The overall merged figures count both engines' issues, as
+ * `v_goal` does.
  */
 export async function readKpis(
   sql: postgres.Sql,
@@ -65,11 +69,13 @@ export async function readKpis(
         ::int8 AS "cost30Micros"
     FROM engine_runs`
   const [own] = await sql<
-    { today: number; running: number; cost7Micros: string; cost30Micros: string }[]
+    { today: number; running: number; failed: number; cost7Micros: string; cost30Micros: string }[]
   >`
     SELECT
       COUNT(*) FILTER (WHERE started_at >= ${localDayBounds(now).start})::int4 AS today,
       COUNT(*) FILTER (WHERE status = ${RunStatus.Running})::int4 AS running,
+      COUNT(*) FILTER (WHERE started_at >= ${new Date(now.getTime() - WEEK_MS)}
+        AND status = ANY(${FAILED_CODES}::int2[]))::int4 AS failed,
       COALESCE(SUM(COALESCE(cost_micros, estimate_micros))
         FILTER (WHERE engine_local_day(started_at) >= ${days[23]}), 0)::int8 AS "cost7Micros",
       COALESCE(SUM(COALESCE(cost_micros, estimate_micros))
@@ -82,7 +88,7 @@ export async function readKpis(
     cost30Micros: Number(runs.cost30Micros) + Number(own.cost30Micros),
     runsToday: runs.today + own.today,
     runningNow: runs.running + own.running,
-    failed7: runs.failed,
+    failed7: runs.failed + own.failed,
   }
 }
 

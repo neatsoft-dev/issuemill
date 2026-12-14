@@ -6,16 +6,23 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { readKpis, readTodayMicros } from "@server/engine-overview/kpis.ts"
-import { readRunningByProject } from "@server/engine-overview/project-list.ts"
+import { readOutcomes } from "@server/engine-overview/outcomes.ts"
+import { readProjectList, readRunningByProject } from "@server/engine-overview/project-list.ts"
+import { readQueue } from "@server/engine-overview/queue.ts"
 import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
-import { readRunning } from "@server/engine-overview/runs.ts"
+import { readRecentRuns, readRunning } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { runTick } from "@server/engine-queue/cli.ts"
 import { readSignals } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { readParked, readRelations, spentToday } from "@server/engine-queue/mirror.ts"
-import { anotherRunWorks, type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
+import {
+  anotherRunWorks,
+  type Decision,
+  DecisionKind,
+  QueueStatus,
+} from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
 import {
@@ -30,7 +37,7 @@ import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
@@ -459,5 +466,137 @@ Deno.test(`a new run's page shows its issue and its queue title`, async () => {
       title: `Fix it`,
       project: `shop`,
     })
+  })
+})
+
+const HOUR_MS = 60 * 60 * 1000
+
+/** `hours` before {@link NOW}. */
+const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * HOUR_MS)
+
+/** Gives shop a page, live (`shadow` false), in shadow mode, or with no `queue_projects` row. */
+async function shopProject(sql: postgres.Sql, shadow: boolean | null) {
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('shop', 'acme/shop', ${NOW}, 0)`
+  if (shadow === null) return
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('shop', ${shadow}, ${NOW})`
+}
+
+/** A queued item of the old engine's mirrored queue. */
+async function oldQueued(sql: postgres.Sql, ref: string) {
+  await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+    VALUES (${ref}, 'Fix it', 'backlog', 1, 'queued', ${NOW}, ${NOW})`
+}
+
+const QUEUE_CASES: { name: string; shadow: boolean | null; old: boolean; shown: boolean }[] = [
+  { name: `a live project's new-engine item`, shadow: false, old: false, shown: true },
+  { name: `a shadow project's new-engine item`, shadow: true, old: false, shown: false },
+  { name: `an unregistered project's new-engine item`, shadow: null, old: false, shown: false },
+  { name: `a live project's old-engine item`, shadow: false, old: true, shown: false },
+  { name: `a shadow project's old-engine item`, shadow: true, old: true, shown: true },
+]
+
+for (const { name, shadow, old, shown } of QUEUE_CASES) {
+  Deno.test(`${name} ${shown ? `shows` : `is left out`} in the queue and its queued count`, async () => {
+    await withSchema(async (sql) => {
+      await shopProject(sql, shadow)
+      await (old ? oldQueued : queued)(sql, ISSUE)
+      for (const queue of [await readQueue(sql), await readQueue(sql, `shop`, null)]) {
+        expect(queue.counts).toEqual(shown ? { queued: 1 } : {})
+        expect(queue.open.map((item) => [item.issue, item.status])).toEqual(
+          shown ? [[ISSUE, `queued`]] : [],
+        )
+      }
+      const list = await readProjectList(sql, NOW)
+      expect(list.projects.find((project) => project.name === `shop`)?.queued).toBe(shown ? 1 : 0)
+    })
+  })
+}
+
+Deno.test(`a live project's claimed item lists the PRs of its new-engine run`, async () => {
+  await withSchema(async (sql) => {
+    await shopProject(sql, false)
+    const run = await newRun(sql, { issue: ISSUE })
+    await sql`UPDATE runs SET result = ${sql.json({ prs: [`acme/shop#50`] })} WHERE id = ${run}`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+        lease_until, planned_at, updated_at)
+      VALUES (${uuidV7()}, ${ISSUE}, 'shop', 'Fix it', 'p1', 1, ${QueueStatus.Claimed}, ${run},
+        ${NOW}, ${NOW}, ${NOW})`
+    expect((await readQueue(sql)).open.map((item) => [item.status, item.prs])).toEqual([
+      [`claimed`, [`acme/shop#50`]],
+    ])
+  })
+})
+
+Deno.test(`the banner lists a failed new run of the last 24 hours, not an older one`, async () => {
+  await withSchema(async (sql) => {
+    const recent = await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(23) })
+    await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(25) })
+    for (const project of [null, `shop`]) {
+      expect((await readRecentRuns(sql, NOW, project)).map((run) => [run.id, run.status]))
+        .toEqual([[recent, `failed`]])
+    }
+  })
+})
+
+Deno.test(`the failed figure counts new runs that ended badly in the last 7 days`, async () => {
+  await withSchema(async (sql) => {
+    const statuses = [
+      RunStatus.Failed,
+      RunStatus.Timeout,
+      RunStatus.Budget,
+      RunStatus.Turns,
+      RunStatus.Done,
+      RunStatus.Parked,
+    ]
+    for (const status of statuses) await newRun(sql, { status, startedAt: hoursAgo(24) })
+    await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(8 * 24) })
+    await oldRun(sql, { status: `failed` })
+    expect((await readKpis(sql, NOW)).failed7).toBe(5)
+  })
+})
+
+Deno.test(`run outcomes merge both engines' ended runs by status, without running ones`, async () => {
+  await withSchema(async (sql) => {
+    await oldRun(sql, { status: `done` })
+    await oldRun(sql, { status: `failed` })
+    await newRun(sql, { status: RunStatus.Done })
+    await newRun(sql, { status: RunStatus.Done, issue: ISSUE })
+    await newRun(sql, { status: RunStatus.Parked, issue: OTHER_ISSUE })
+    await newRun(sql)
+    expect(await readOutcomes(sql, NOW)).toEqual([
+      { status: `done`, runs: 3 },
+      { status: `failed`, runs: 1 },
+      { status: `parked`, runs: 1 },
+    ])
+  })
+})
+
+Deno.test(`Now shows a running new run's newest note, and none without one`, async () => {
+  await withSchema(async (sql) => {
+    const noted = await newRun(sql, { startedAt: new Date(NOW.getTime() - 60_000) })
+    const silent = await newRun(sql, { issue: ISSUE })
+    const events: [number, RunEventKind, string][] = [
+      [30_000, RunEventKind.Note, `first`],
+      [10_000, RunEventKind.Note, `second`],
+      [5_000, RunEventKind.Tool, `Bash: not a note`],
+    ]
+    for (const [ago, kind, detail] of events) {
+      await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${noted}, ${new Date(NOW.getTime() - ago)}, ${kind}, ${detail})`
+    }
+    expect((await readRunning(sql)).map((run) => [run.id, run.note])).toEqual([
+      [silent, null],
+      [noted, `second`],
+    ])
+  })
+})
+
+Deno.test(`a mirror with only new-engine runs and no import is not empty`, async () => {
+  await withSchema(async (sql) => {
+    await newRun(sql, { status: RunStatus.Done })
+    expect((await readEngineOverview(sql, NOW)).empty).toBe(false)
+    expect((await readEngineSpend(sql, NOW, null)).empty).toBe(false)
   })
 })

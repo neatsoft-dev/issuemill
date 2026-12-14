@@ -86,7 +86,7 @@ async function readCards(
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
     { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
   >`
-    SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun",
+    SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun",
       EXISTS (SELECT 1 FROM v_lead_limits
         WHERE max_leads > 0 AND ${project === null ? db`TRUE` : db`project = ${project}`}
       ) AS "anyLeadLimit",

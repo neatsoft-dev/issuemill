@@ -29,7 +29,8 @@ The admin app has no project pages: it shows the overview with project names as 
    failed runs over 7 days.
 5. **Lead runs**: the last 20, newest first. Each opens [the run's page](engine-run-page.md).
 6. **Spend per day**: 30 days, one series per kind of session.
-7. **Queue**: counts per status and the open items, blocked first.
+7. **Queue**: counts per status and the open items, blocked first: a live project's from the new
+   engine's queue, any other's from the old one's.
 8. **Spend by project, 7 days**: what the sessions of the last 7 × 24 hours cost and how many there
    were, per project read from the session's folder, the 8 costliest.
 9. **Time lost, 7 days**: open lessons that cost minutes, one row per kind, and the measured CI
@@ -37,8 +38,8 @@ The admin app has no project pages: it shows the overview with project names as 
    estimate only when no wait was measured.
 10. **Slowest steps, 7 days**: the 5 longest tool calls, by tool name, project and run. A call's
     input is never read: it can hold prompts or secrets.
-11. **Run outcomes, 7 days**: the runs that started in the last 7 × 24 hours and have ended,
-    counted per status.
+11. **Run outcomes, 7 days**: both engines' runs that started in the last 7 × 24 hours and have
+    ended, counted per status.
 
 Cards 8 to 11 are on the overview only, as on the old dashboard. Each is a table with its
 numbers in columns, so a screen reader reads every row.
