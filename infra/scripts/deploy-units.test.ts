@@ -62,7 +62,7 @@ interface Server {
 
 /**
  * A temporary server: an app folder (under a name with a space and a quote, reached through a
- * symlink, as `~/apps/ringmaster-next` is) holding the script and `files` in infra/systemd, a
+ * symlink, as a renamed app's old path may be) holding the script and `files` in infra/systemd, a
  * home, and fake `systemctl` and `sleep`. Removed after `body`.
  */
 async function withServer(
