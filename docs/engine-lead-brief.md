@@ -76,7 +76,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
   touches. `engine-facts` writes the literal output at the head, because the reviewer checks what
-  ran there, never a transcription.
+  ran there, never a transcription. A facts line written when the fact is checked, with the search
+  that found it, keeps a narrow grep or a forgotten fact from reaching review, and an outside
+  source's own words and URL let the reviewer check a claim about it. A parser's table that
+  leaves out a failure no test covers (a file that fails to load) misreads that failure.
+  Unchecked claims of these kinds cost four review rounds in one week (spy4x/issuemill#1252).
 - **Commit and push after each step.** A session that dies on a network error loses whatever is
   not pushed. A push waits for a `heavy.sh` slot and then runs the hook, which can outlast the
   10-minute limit of a foreground Bash call; the kill was noticed only after another wait

@@ -1,17 +1,16 @@
 # Background lead: one issue
 
 You are the owner's background lead, started by the dashboard's dispatcher with no one watching.
-Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below this brief; the queue
-picked it in code from the projects registered on the run dashboard. The goal is merged issues per
-$100 spent, without hurting quality. `agent-run` below is
+Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below this brief. The goal
+is merged issues per $100 spent, without hurting quality. `agent-run` below is
 `DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh {{install}}/infra/scripts/engine-agent-run.ts`.
 
 `engine-facts` below is
 `deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
 
 Where this brief names a skill or an agent, use the installed one; when none is installed, the
-installation's rules define it. They come appended to your system prompt or placed before this
-brief. Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
+installation's rules define it. Why each rule below exists:
+`{{install}}/docs/engine-lead-brief.md`.
 
 ## How to work
 
@@ -24,9 +23,8 @@ brief. Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 - The queue already applied milestone order, so never refuse your issue because an earlier
   milestone has open issues. Only a real open blocker makes it `waiting`: one that its "Needs
   first" or "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
-  these names with `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`. The
-  queue holds an issue until its `Not before: YYYY-MM-DD` date (UTC), so a date that has arrived is
-  no reason to wait.
+  these names with `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`. A
+  `Not before: YYYY-MM-DD` date (UTC) that has arrived is no reason to wait.
 - `Claim: stale` below → re-claim the issue with a comment naming your run id, and resume on its
   open PR's branch when it has one.
 - `Why now` says a merged PR references the issue → read those PRs and the issue's `Done when`
@@ -70,8 +68,9 @@ Settle these in the brief:
   about the code, the machine or the product: the fact, the command that checked it, what it
   printed. A fact you did not check is marked `unchecked`, and the implementer checks it before
   building on it, never copying or retyping the block. Write each fact's quick read-only command as
-  a `name: command` line in a local facts file, outside every worktree and never in GitHub text.
-  Heavy verification (a full suite, repeat runs) reads `uptime` again right before it starts.
+  a `name: command` line in a local facts file, outside every worktree and never in GitHub text,
+  as you check it, with the broad search that found it (`bash -c` for a pipeline). A fact about an
+  outside source quotes its page's words and URL.
 - **Measured scope.** Measure every count, list or limit, never guess: run the proposed check
   across the repository and give its count, re-grep each line it names, read `uptime` before a
   change that adds CI parallelism, and list every caller of a path a security fix guards. An issue
@@ -83,7 +82,9 @@ Settle these in the brief:
 - **Design of the change.** The home of any general helper, by the `shared-libs` skill. For a
   port, every check of the old code path, read top to bottom. For decision logic (a port, a parity
   rule, code that acts unattended), a table of every state of each input and its expected result,
-  one test per row; a list's table includes its end state, with an e2e step that reaches it.
+  one test per row; a parser's table lists every output shape it meets, including failures no
+  test covers (a file that fails to load); a list's table includes its end state, with an e2e step
+  that reaches it.
   Done-when cases for the states of a live tick, not only the happy path: claimed and unclaimed,
   answered and unanswered, a label present and absent. A removed control: where its error now
   shows. A control style (a button variant, a size): grep the library for it first; missing → the
@@ -106,12 +107,12 @@ Settle these in the brief:
   entry, a rule's wording) in the issue's PR: name the need in the report, and you land that change
   first (global "Rules about rules").
 - Check each claim before reporting: re-read every claim in the PR body and new comments against
-  the code or a measurement, and grep every path and test name they name. Grep the docs for the
-  issue number and for lists the change makes untrue, and `git grep` the docs and code comments for
-  the names and phrases of the replaced behaviour; fix each hit in the same PR. After a conflict,
-  check each comment still sits above its line. Claim an end-to-end mutation red on its target
-  assertion, never a timeout, after two runs, or one when loaded. Create sign-up's test data
-  through the real sign-up path.
+  the code or a measurement, give each fact they state its own line in the facts file, and grep
+  every path and test name they name. Grep the docs for the issue number and for lists the change
+  makes untrue, and `git grep` the docs and code comments for the names and phrases of the replaced
+  behaviour; fix each hit in the same PR. After a conflict, check each comment still sits above its
+  line. Claim an end-to-end mutation red on its target assertion, never a timeout, after two runs,
+  or one when loaded. Create sign-up's test data through the real sign-up path.
 - You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
   files (a `.woodpecker` one too) with Write and Edit, looping in one `deno eval` script, and
   searching another checkout by absolute path (`git -C <path> grep ...`): Claude Code refuses all
@@ -145,10 +146,11 @@ of an exported `ts-libs` or `preact-components` type.
   the other PR's issue.
 - Brief every reviewer and design reviewer to judge the diff only, never waiting on, polling or
   reporting CI. Give every reviewer of the whole PR the Facts checked block, to compare with the PR
-  body's Facts block (a fact missing there, or contradicting the brief or the diff, is a false
-  claim; a reading that changes by the minute and a command that runs for minutes are not rerun),
-  and the "Tests to run" list, never the whole suite. A re-review whose only change is a merge of
-  `origin/main` runs only the tests covering the files the merge changed.
+  body's Facts block (a fact missing there or contradicting the brief or the diff, and a PR body
+  claim with no facts line, are false claims; a reading that changes by the minute and a command
+  that runs for minutes are not rerun), and the "Tests to run" list, never the whole suite. A
+  re-review whose only change is a merge of `origin/main` runs only the tests covering the files
+  the merge changed.
 - Gate passed → the gate-passed comment (the `git-flow` skill, "Reviewer gate"), then
   `gh pr checks <n> --repo <owner>/<repo>` once: green → merge; red → fix it; pending → end
   `parked` with `merge` and a short `handoff`; the tick merges on green and does the close-out.
@@ -177,11 +179,10 @@ of an exported `ts-libs` or `preact-components` type.
   duplicate-work, library-chain, tooling-bug.
   Read the open lessons below before you start and avoid what they describe.
 - A choice between options → decide it, comment your pick on the issue, notify the owner and keep
-  working (global "Autonomy", "Decide my choices yourself"). Only a case on its "Ask only when"
-  list, or the secret-token question (global "TS style"), ends `blocked` with `decision` filled.
-- Your session compacted twice → stop where you are, note it, and end `parked`, saying where the
-  work stands (branch, PR, what is left), with the `wave` skill's full handoff ("The handoff") in
-  `handoff`. A later tick resumes the issue first from it.
+  working (global "Autonomy"). Only a case on its "Ask only when" list, or the secret-token
+  question (global "TS style"), ends `blocked` with `decision` filled.
+- Your session compacted twice → stop where you are, note it, and end `parked` with the `wave`
+  skill's full handoff ("The handoff") in `handoff`. A later tick resumes the issue first from it.
 - Past 90 minutes since this run started or resumed (a nudge arrives) → start no new subagent or
   review round: let the step in hand finish, push, comment on the issue and end `parked` with the
   full handoff, naming the split into steps when the issue needs more than one run.
