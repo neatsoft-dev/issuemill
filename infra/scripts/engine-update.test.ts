@@ -1,6 +1,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { dirname, fromFileUrl } from "@std/path"
 import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
 import {
@@ -168,6 +169,9 @@ const CLONE = `/h/clone`
 const MAIN_KEY = `/code/ringmaster/.age/key.txt`
 const CLONE_KEY = `${CLONE}/.age/key.txt`
 const CLONE_COMMAND = `git clone --quiet git@github.com:spy4x/issuemill.git ${CLONE}`
+/** The running installation on the fake host, and the push command it runs from there. */
+const INSTALL = `/apps/issuemill`
+const PUSH = `deno task --config=${INSTALL}/deno.jsonc engine:push`
 
 /** A disk on which the clone exists already. */
 const cloned = (files: Record<string, string> = {}) =>
@@ -198,14 +202,15 @@ function host(
   let current = state
   const deps: UpdateDeps = {
     checkout: CLONE,
+    installation: INSTALL,
     key: MAIN_KEY,
     fs,
     run(argv, _ms, cwd) {
       const key = argv.join(` `)
       ran.push(key)
       if (cwd !== undefined) cwds.set(key, cwd)
-      // A push's argv ends in its body, so a push is answered by its first three words.
-      const command = argv.slice(0, 3).join(` `)
+      // A push's argv ends in its body, so a push is answered by its first four words (PUSH).
+      const command = argv.slice(0, 4).join(` `)
       return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
     },
     github: {
@@ -606,7 +611,7 @@ Deno.test(`a deploy that fails twice for one commit pushes once and is not tried
     success: true,
     output: `deployed nothing: aaaaaaa failed to deploy 2 times; waiting for a newer commit`,
   })
-  const pushes = ran.filter((key) => key.startsWith(`deno task engine:push --urgent`))
+  const pushes = ran.filter((key) => key.startsWith(`${PUSH} --urgent`))
   expect(pushes).toHaveLength(1)
   expect(pushes[0]).toContain(`aaaaaaa`)
   expect(ran.filter((key) => key === `deno task deploy`)).toHaveLength(2)
@@ -655,11 +660,9 @@ const holding = (held: Held | null, over: Partial<UpdateState> = {}): UpdateStat
   held,
   ...over,
 })
-/** The stuck pushes a fake host ran: urgent `engine:push` with that title. */
+/** The stuck pushes a fake host ran: the installation's urgent `engine:push` with that title. */
 const stuckPushes = (ran: string[]) =>
-  ran.filter((key) =>
-    key.startsWith(`deno task engine:push --urgent --title issuemill: update stuck`)
-  )
+  ran.filter((key) => key.startsWith(`${PUSH} --urgent --title issuemill: update stuck`))
 
 Deno.test(`a first skip starts a hold at now and pushes nothing`, async () => {
   const { deps, ran, written } = host(DIRTY)
@@ -814,7 +817,7 @@ Deno.test(`main deployed already or failed twice clears the hold without a push`
     clock.now = T0 + HOLD_MS
     await updatePass(deps)
     expect(written).toEqual([{ ...state, held: null }])
-    expect(ran.filter((key) => key.startsWith(`deno task engine:push`))).toEqual([])
+    expect(ran.filter((key) => key.includes(`engine:push`))).toEqual([])
   }
 })
 
@@ -853,14 +856,14 @@ Deno.test(`a hold is one reason, however its text changes as main moves`, async 
 Deno.test(`a stuck push that fails is not recorded and goes out next pass`, async () => {
   const answers: Record<string, RunCommandResult> = {
     ...DIRTY,
-    "deno task engine:push": no(1, `ntfy down`),
+    [PUSH]: no(1, `ntfy down`),
   }
   const { deps, ran, clock } = host(answers, undefined, holding(dirtySince(T0)))
   clock.now = T0 + HOLD_MS
   expect((await updatePass(deps)).success).toBe(true)
   expect(stuckPushes(ran)).toHaveLength(1)
   expect((await deps.readState()).held?.pushed).toBe(false)
-  delete answers[`deno task engine:push`]
+  delete answers[PUSH]
   clock.now += 5 * MIN
   await updatePass(deps)
   expect(stuckPushes(ran)).toHaveLength(2)
@@ -910,7 +913,7 @@ Deno.test(`a stuck push that went out is not sent again when later writes fail`,
 /** The `engine-update push` line a stuck push answered by `result` logs. */
 async function stuckPushLog(result: RunCommandResult) {
   const { deps, lines, clock } = host(
-    { ...DIRTY, "deno task engine:push": result },
+    { ...DIRTY, [PUSH]: result },
     undefined,
     holding(dirtySince(T0)),
   )
@@ -962,6 +965,58 @@ Deno.test(`a pass that fails for an hour pushes once and still fails`, async () 
     pushed: true,
     pushedAt: T0 + HOLD_MS,
   })
+})
+
+/** A hold of the error `why` since T0, not pushed yet. */
+const erredSince = (why: string): Held => ({
+  reason: SkipReason.Error,
+  why,
+  since: T0,
+  pushed: false,
+})
+
+/**
+ * Runs a due stuck pass on `fs` with `answers`, and checks its one push ran the installation's
+ * `engine:push` from the installation and was stored as sent.
+ */
+async function expectStuckPushFromInstallation(
+  answers: Record<string, RunCommandResult>,
+  fs: MemoryFileSystem,
+) {
+  const { deps, ran, cwds, clock } = host(answers, undefined, holding(erredSince(`x`)), fs)
+  clock.now = T0 + HOLD_MS
+  await updatePass(deps)
+  const pushes = stuckPushes(ran)
+  expect(pushes).toHaveLength(1)
+  expect(cwds.get(pushes[0])).toBe(INSTALL)
+  expect((await deps.readState()).held?.pushed).toBe(true)
+}
+
+Deno.test(`a stuck update whose clone cannot be made pushes from the installation`, async () => {
+  await expectStuckPushFromInstallation(
+    { [CLONE_COMMAND]: no(128, `Permission denied (publickey).`) },
+    memoryFileSystem(),
+  )
+})
+
+Deno.test(`a stuck update whose clone cannot decrypt its env pushes from the installation`, async () => {
+  await expectStuckPushFromInstallation(
+    { "deno task env:decrypt": no(1, `no identity matched`) },
+    cloned({ [MAIN_KEY]: `AGE-SECRET-KEY-NEW\n` }),
+  )
+})
+
+Deno.test(`a stuck update whose clone is fine pushes from the installation`, async () => {
+  await expectStuckPushFromInstallation(DIRTY, cloned())
+})
+
+Deno.test(`a deploy that fails twice pushes from the installation`, async () => {
+  const { deps, ran, cwds } = host({ "deno task deploy": no(1, `ssh: refused`) })
+  await updatePass(deps)
+  await updatePass(deps)
+  const pushes = ran.filter((key) => key.startsWith(`${PUSH} --urgent --title issuemill: deploy`))
+  expect(pushes).toHaveLength(1)
+  expect(cwds.get(pushes[0])).toBe(INSTALL)
 })
 
 Deno.test(`a failed pass whose state cannot be written still reports its own error`, async () => {
@@ -1084,10 +1139,13 @@ Deno.test(`a state file whose hold alone is malformed keeps what it deployed and
 })
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
+/** This repository's root, resolved from this file. */
+const ROOT = dirname(fromFileUrl(new URL(`../../deno.jsonc`, import.meta.url)))
 
 Deno.test(`the checkout is the update's own clone under HOME, not the main checkout in the code root`, () => {
   expect(updatePaths(env({ HOME: `/h`, ENGINE_CODE_ROOT: `/srv/code` }))).toEqual({
     checkout: `/h/.local/share/issuemill/checkout`,
+    installation: ROOT,
     key: `/srv/code/ringmaster/.age/key.txt`,
     state: `/h/.local/state/issuemill/engine-update.json`,
     marker: `/h/.local/state/issuemill/deploying`,
@@ -1102,7 +1160,13 @@ Deno.test(`ENGINE_UPDATE_CHECKOUT, ENGINE_UPDATE_STATE and ENGINE_UPDATE_MARKER 
       ENGINE_UPDATE_STATE: `/s.json`,
       ENGINE_UPDATE_MARKER: `/m`,
     })),
-  ).toEqual({ checkout: `/c`, key: null, state: `/s.json`, marker: `/m` })
+  ).toEqual({ checkout: `/c`, installation: ROOT, key: null, state: `/s.json`, marker: `/m` })
+})
+
+Deno.test(`the installation is this repository's root, the folder of its deno.jsonc`, async () => {
+  const { installation } = updatePaths(env({ HOME: `/h` }))
+  expect(installation).toBe(ROOT)
+  expect((await Deno.stat(`${installation}/deno.jsonc`)).isFile).toBe(true)
 })
 
 Deno.test(`a pass with no HOME and no ENGINE_UPDATE_CHECKOUT has no checkout and says HOME is missing`, () => {
@@ -1159,7 +1223,7 @@ Deno.test(`the main checkout's age key reaches the clone, mode 0600, when the cl
     expect((await updatePass(deps)).success).toBe(true)
     expect(fs.files.get(CLONE_KEY)).toBe(`AGE-SECRET-KEY-NEW\n`)
     expect(fs.modes.get(CLONE_KEY)).toBe(0o600)
-    // The clone's env file, which engine:push reads, decrypted with it before anything else.
+    // The new key proven on the clone's env files before anything else.
     expect(ran[0]).toBe(`deno task env:decrypt`)
   }
 })
@@ -1197,9 +1261,10 @@ Deno.test(`a main checkout with no age key leaves the clone's key as it is and t
   expect(ran).toContain(`deno task deploy`)
 })
 
-Deno.test(`every command of a pass runs in the update's own clone, never in the main checkout`, async () => {
+Deno.test(`every command of a pass without a push runs in the update's own clone, never in the main checkout`, async () => {
   const paths = {
     checkout: CLONE,
+    installation: INSTALL,
     key: MAIN_KEY,
     state: `/h/state.json`,
     marker: `/h/deploying`,
@@ -1237,6 +1302,19 @@ Deno.test(`every command of a pass runs in the update's own clone, never in the 
   ])
   expect(seen.filter(([, cwd]) => cwd !== CLONE)).toEqual([[CLONE_COMMAND, `/h`]])
   expect(fs.files.get(CLONE_KEY)).toBe(`AGE-SECRET-KEY-NEW\n`)
+})
+
+Deno.test(`the host's push runs in the installation while the clone cannot be made`, async () => {
+  const paths = { checkout: CLONE, installation: INSTALL, key: null, state: `/h/s`, marker: `/h/m` }
+  const held = { ...erredSince(`x`), since: Date.now() - HOLD_MS - MIN }
+  const fs = memoryFileSystem({ [paths.state]: JSON.stringify(holding(held)) })
+  const seen: [string, string | undefined][] = []
+  const exec = (argv: readonly string[], options: RunCommandOptions = {}) => {
+    seen.push([argv.join(` `), options.cwd])
+    return Promise.resolve(argv[1] === `clone` ? no(128, `Permission denied`) : ok())
+  }
+  await updatePass(updateDeps(paths, exec, fs))
+  expect(seen.filter(([key]) => key.startsWith(PUSH)).map(([, cwd]) => cwd)).toEqual([INSTALL])
 })
 
 Deno.test(`the engine:update task may run git, gh and deno and no other program`, async () => {

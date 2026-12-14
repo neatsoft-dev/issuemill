@@ -18,7 +18,7 @@
  *
  * @module
  */
-import { dirname } from "@std/path"
+import { dirname, fromFileUrl } from "@std/path"
 import { type } from "arktype"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
@@ -314,6 +314,11 @@ export type PassResult = { success: true; output: string } | { success: false; e
 export interface UpdateDeps {
   /** The update's own clone of {@link REPO}, which no session works in ({@link updatePaths}). */
   checkout: string
+  /**
+   * The running installation, whose `engine:push` sends every push of a pass: the clone may be
+   * missing or undecrypted exactly when a push is due ({@link updatePaths}).
+   */
+  installation: string
   /** The main checkout's age key, copied into the clone; `null` when there is none to copy. */
   key: string | null
   /** Where the clone and the age keys are. */
@@ -447,7 +452,8 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   await fs.writeText(temp, key, { mode: 0o600 })
   await fs.rename(temp, target)
   logStep(deps, `copy the age key`, true)
-  // `engine:push` reads the clone's env file, which a new clone or a new key has not decrypted.
+  // Proves a new key decrypts the clone's env files before the pass gathers or deploys; the
+  // deploy decrypts again after its fast-forward.
   const argv = [`deno`, `task`, `env:decrypt`]
   const result = await deps.run(argv, DEADLINE_MS.decrypt)
   logStep(deps, argv.join(` `), result.success)
@@ -486,11 +492,17 @@ async function switchToMain(deps: UpdateDeps): Promise<void> {
 /** Where a push sends the reader to learn why. */
 const READ_WHY = `Read why: journalctl --user -u ${engineUnit(`update`)}`
 
-/** Sends one push through `engine:push` and logs it; answers whether it went out. Fail-open. */
+/**
+ * Sends one push through the installation's `engine:push`, from the installation, and logs it;
+ * answers whether it went out. Fail-open. The clone is no place for it: a push is due exactly when
+ * the clone cannot be made or its env file cannot be decrypted, as `engine-update-failed.sh` knows.
+ */
 async function push(deps: UpdateDeps, flags: string[], title: string, body: string) {
+  const config = `--config=${deps.installation}/deno.jsonc`
   const result = await deps.run(
-    [`deno`, `task`, `engine:push`, ...flags, `--title`, title, body],
+    [`deno`, `task`, config, `engine:push`, ...flags, `--title`, title, body],
     DEADLINE_MS.push,
+    deps.installation,
   )
   deps.log(JSON.stringify({
     msg: `engine-update push`,
@@ -595,9 +607,13 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
   }
 }
 
+/** The running installation: the folder of the `deno.jsonc` two levels above this script. */
+const INSTALLATION = dirname(fromFileUrl(new URL(`../../deno.jsonc`, import.meta.url)))
+
 /** The files and folders one pass works with ({@link updatePaths}). */
 export interface UpdatePaths {
   checkout: string
+  installation: string
   key: string | null
   state: string
   marker: string
@@ -608,7 +624,8 @@ export interface UpdatePaths {
  * unless the environment names them. The clone is never the main checkout (`ringmaster` in
  * `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there stopped every deploy
  * (#866). The main checkout is only where the age key comes from, `null` without
- * `ENGINE_CODE_ROOT`. The dispatcher reads the marker only at its `HOME` default
+ * `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never from
+ * the clone ({@link UpdateDeps.installation}). The dispatcher reads the marker only at its `HOME` default
  * (`deployMarkerPath`), so `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the
  * live engine.
  */
@@ -621,7 +638,13 @@ export function updatePaths(env: EnvReader): UpdatePaths {
     (home && `${home}/${STATE_DIR}/engine-update.json`)
   const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))
   if (!checkout || !state || !marker) throw new Error(`Missing environment variable: HOME`)
-  return { checkout, key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null, state, marker }
+  return {
+    checkout,
+    installation: INSTALLATION,
+    key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null,
+    state,
+    marker,
+  }
 }
 
 /** What a pass needs from this host: `exec` runs each command, `fs` reads and writes files. */
@@ -632,6 +655,7 @@ export function updateDeps(
 ): UpdateDeps {
   return {
     checkout: paths.checkout,
+    installation: paths.installation,
     key: paths.key,
     fs,
     run: (argv, ms, cwd = paths.checkout) => exec(argv, { cwd, signal: AbortSignal.timeout(ms) }),

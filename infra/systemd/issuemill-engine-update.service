@@ -19,8 +19,8 @@ Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # infra/envs/.env.
 Environment=ENGINE_UPDATE_CHECKOUT=%h/.local/share/issuemill/checkout
 Environment=ENGINE_UPDATE_STATE=%h/.local/state/issuemill/engine-update.json
-# For the one push after two failed deploys: engine:push reads infra/envs/.env.prod of the
-# clone, and the pass itself the installation's infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
+# The pass, and engine:push for its pushes, run from the installation and read its
+# infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
 # gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
 # keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub

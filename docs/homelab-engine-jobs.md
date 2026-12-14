@@ -353,10 +353,12 @@ main checkout, or a branch switch there, no longer stops a deploy, as it did for
 `git clone` over SSH; a clone that fails fails the pass. Each pass copies the age key,
 `.age/key.txt`, from the main checkout (`ringmaster` in `ENGINE_CODE_ROOT`, read from the
 installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
-follows, and then runs `deno task env:decrypt` there, so `engine:push` finds the clone's env file
-before its first deploy; with no key there, the clone keeps the one it has. The `.age/` folder is gitignored, so the
+follows, and then runs `deno task env:decrypt` there, so a key that cannot decrypt fails the pass
+before it gathers or deploys; with no key there, the clone keeps the one it has. The `.age/` folder is gitignored, so the
 copy leaves the clone clean. The state file below does not depend on the checkout, so the first
-pass in a new clone does not redeploy the deployed commit.
+pass in a new clone does not redeploy the deployed commit. Every push of a pass runs the
+installation's `engine:push` from the installation, never from the clone, so a clone that cannot
+be made or decrypted still sends `issuemill: update stuck`.
 
 Each pass, `deno task engine:update`:
 
