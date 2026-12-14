@@ -1263,7 +1263,9 @@ a live project nothing reads `engine_red_mains`.
 | Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed; no second push                      |
 | Red                    | Its push did not go out                 | The push is tried again                                         |
 | Red                    | Its fix issue's state cannot be read    | Nothing filed this pass                                         |
-| Green                  | Any                                     | Row deleted, its fix issue closed with a comment when still open |
+| Green                  | Fix issue open, or its state unread     | Fix issue closed with a comment, then the row deleted           |
+| Green                  | Fix issue closing failed                | Row kept, one line; the next pass tries the close again         |
+| Green                  | No fix issue, or it is closed or gone   | Row deleted                                                     |
 | Green                  | None                                    | Nothing                                                         |
 | Unreadable, unfinished | Any                                     | Nothing, one line                                               |
 
@@ -1274,8 +1276,10 @@ link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one
 failed check with a plain `https` link), the first red commit and the failed checks. The push
 (`PushKind.Urgent`, titled `Red main: owner/repo`) is recorded in the row's `pushed`; a row the
 shadow tick wrote, or one there before, counts as pushed. A fix issue that cannot be filed keeps the
-row without one, and the next pass tries again. A fix issue that cannot be closed is a line; the row
-still goes. Every outcome is one `red-main:` line.
+row without one, and the next pass tries again. On a green main the fix issue is closed before the
+row goes, so a failed close or a crash between the two leaves the row, and the next pass closes the
+issue or finds it closed or gone. The kept row holds no merge: merge on green reads main itself
+and lets every PR through once it is green. Every outcome is one `red-main:` line.
 
 ### Trouble pushes
 

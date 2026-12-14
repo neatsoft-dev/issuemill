@@ -308,15 +308,18 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   const plan = livePlan(call, row, fix)
   if (plan.act === LiveAct.Nothing) return
   if (plan.act === LiveAct.Clear && call.kind === `green`) {
-    await deps.store.remove(repo)
     const at = `${short(call.commit)} (${call.url ?? NO_LINK})`
+    if (plan.close && row?.issue) {
+      const body = `<!-- agent -->\nMain is green again at ${at}; closing.`
+      try {
+        await deps.github.closeIssue(row.issue, body)
+        log(`closed ${row.issue}`)
+      } catch (error) {
+        return log(`closing ${row.issue} failed, its row kept to retry: ${messageOf(error)}`)
+      }
+    }
+    await deps.store.remove(repo)
     log(`main of ${repo} is green again at ${at}; merges resume`)
-    if (!plan.close || !row?.issue) return
-    const body = `<!-- agent -->\nMain is green again at ${at}; closing.`
-    await deps.github.closeIssue(row.issue, body).then(
-      () => log(`closed ${row.issue}`),
-      (error) => log(`closing ${row.issue} failed: ${messageOf(error)}`),
-    )
     return
   }
   if (plan.act !== LiveAct.Red || call.kind !== `red`) return

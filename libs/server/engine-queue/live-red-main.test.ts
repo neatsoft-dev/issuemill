@@ -454,15 +454,41 @@ Deno.test(`a green main ends the streak and closes its open fix issue naming the
   expect(s.pushes).toEqual([])
 })
 
-Deno.test(`a green main ends the streak even when its fix issue cannot be closed`, async () => {
+Deno.test(`a fix issue that cannot be closed keeps the row, and the next pass closes it and ends the streak`, async () => {
   const s = setup(GREEN_MAIN, [row({ issue: `${REPO}#40` })])
   openIssue(s.fake, 40, `Red main: x`)
   s.fake.refused.add(`close ${REPO}#40`)
   await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#40` }))
+  expect(s.log).toEqual([
+    `red-main: closing ${REPO}#40 failed, its row kept to retry: gh issue close failed: GitHub refused the close`,
+  ])
+  s.fake.refused.delete(`close ${REPO}#40`)
+  await s.pass()
   expect(s.store.rows.size).toBe(0)
-  expect(s.log).toContainEqual(
-    `red-main: closing ${REPO}#40 failed: gh issue close failed: GitHub refused the close`,
-  )
+  expect(writes(s.fake).map((call) => call.slice(0, 4))).toEqual([
+    [`gh`, `issue`, `close`, `40`],
+    [`gh`, `issue`, `close`, `40`],
+  ])
+  expect(s.log.slice(1, 2)).toEqual([`red-main: closed ${REPO}#40`])
+  expect(s.log[2]).toContain(`red-main: main of ${REPO} is green again at`)
+})
+
+Deno.test(`a fix issue whose state cannot be read and that cannot be closed keeps the row`, async () => {
+  const s = setup(GREEN_MAIN, [row({ issue: `${REPO}#40` })])
+  openIssue(s.fake, 40, `Red main: x`)
+  s.fake.failing.add(`${REPO}#40`)
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#40` }))
+  expect(s.log[0]).toContain(`state of ${REPO}#40 not read`)
+  expect(s.log[1]).toContain(`closing ${REPO}#40 failed, its row kept to retry`)
+})
+
+Deno.test(`a green main whose fix issue is gone ends the streak without a close`, async () => {
+  const s = setup(GREEN_MAIN, [row({ issue: `${REPO}#41` })])
+  await s.pass()
+  expect(s.store.rows.size).toBe(0)
+  expect(writes(s.fake)).toEqual([])
 })
 
 Deno.test(`a green main with a closed fix issue ends the streak without a close`, async () => {
