@@ -35,6 +35,7 @@ const TURN: ChatTurn = {
   text: `Why did this run fail?`,
   askedAt: ASKED,
   chatRunId: RUN.id,
+  askerId: 7,
 }
 const ENDED: Run = {
   ...RUN,
@@ -60,6 +61,7 @@ function world() {
     resumable: null as string | null,
     data: DATA as RunData | null,
     recent: [ENDED] as Run[],
+    askers: [] as (number | null)[],
     outcome: ok,
     started: [] as StartInput[],
     failures: [] as [StartInput, string][],
@@ -77,7 +79,10 @@ function world() {
     unanswered: (limit) => Promise.resolve(state.unanswered.slice(0, limit)),
     resumable: () => Promise.resolve(state.resumable),
     runData: () => Promise.resolve(state.data),
-    recentRuns: () => Promise.resolve(state.recent),
+    recentRuns: (asker) => {
+      state.askers.push(asker)
+      return Promise.resolve(state.recent)
+    },
     start: (input) => {
       state.started.push(input)
       return Promise.resolve(state.outcome)
@@ -127,11 +132,12 @@ Deno.test(`every chat run is a read run with no tool allowed and its own limits`
   expect([CHAT_DEADLINE_SEC, CHAT_BUDGET_MICROS, CHAT_MAX_TURNS]).toEqual([900, 2_000_000, 40])
 })
 
-Deno.test(`a first turn about no run gets the recent runs in its brief`, async () => {
+Deno.test(`a first turn about no run gets its asker's recent runs in its brief`, async () => {
   const { state, deps } = world()
   state.unanswered = [{ ...TURN, chatRunId: null }]
   state.data = null
   await chatPass(deps)
+  expect(state.askers).toEqual([TURN.askerId])
   const brief = state.started[0].brief
   expect(brief).toContain(`The newest 30 runs`)
   expect(brief).toContain(`"summary":"tests red on main"`)

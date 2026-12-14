@@ -274,6 +274,48 @@ Deno.test(`a follow-up in an unknown chat or one that is no UUID answers 404 CHA
   })
 })
 
+Deno.test(`a follow-up by another administrator in a chat about no run answers 404 CHAT_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const starter = await account(sql, UserRole.ADMIN)
+    const other = await account(sql, UserRole.ADMIN)
+    const first = await (await asker(app, starter)({ text: `What failed?` })).json()
+    await answer(sql, first.turnId, await endedRun(sql))
+    const before = await written(sql)
+    const response = await asker(app, other)({ chatId: first.chatId, text: `And mine?` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a follow-up by another administrator in a busy chat about a run both see answers 404 CHAT_NOT_FOUND, not 409`, async () => {
+  await withSchema(async (sql, app) => {
+    const starter = await account(sql, UserRole.ADMIN)
+    const other = await account(sql, UserRole.ADMIN)
+    await insertRun(sql, RUN)
+    const first = await (await asker(app, starter)({ runId: RUN.id, text: `Why?` })).json()
+    const before = await written(sql)
+    const response = await asker(app, other)({ chatId: first.chatId, text: `Well?` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a follow-up in a chat whose starter is gone answers 404 CHAT_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const first = await (await asker(app, admin)({ text: `What failed?` })).json()
+    await answer(sql, first.turnId, await endedRun(sql))
+    await sql`UPDATE chats SET user_id = NULL WHERE id = ${first.chatId}`
+    const before = await written(sql)
+    const response = await asker(app, admin)({ chatId: first.chatId, text: `Again?` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
 Deno.test(`a follow-up while the last turn has no run yet answers 409 CHAT_BUSY and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)

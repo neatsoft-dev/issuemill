@@ -10,6 +10,8 @@ import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { addEvent, closeRun, getRun, insertRun, runEvents } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
+import { UserRole } from "@domain/identity"
+import { accountInGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -81,11 +83,42 @@ async function endedRun(sql: postgres.Sql, turns: number | null, summary = `ok`)
   return id
 }
 
-/** A chat about `runId` (or none); answers its id. */
-async function chat(sql: postgres.Sql, runId: string | null): Promise<string> {
+/** A chat about `runId` (or none), started by `userId` (or nobody left); answers its id. */
+async function chat(
+  sql: postgres.Sql,
+  runId: string | null,
+  userId: number | null = null,
+): Promise<string> {
   const id = uuidV7()
-  await sql`INSERT INTO chats (id, run_id, created_at) VALUES (${id}, ${runId}, ${NOW})`
+  await sql`INSERT INTO chats (id, run_id, user_id, created_at)
+    VALUES (${id}, ${runId}, ${userId}, ${NOW})`
   return id
+}
+
+/** A person of `role`, as the users table holds them; answers their id. */
+async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, 'Test', 'Asker', ${role} FROM auth_user RETURNING id`
+  return id
+}
+
+/** A run on `account` started `minutes` after NOW and ended `done`; answers its id. */
+async function runOn(sql: postgres.Sql, account: string, minutes: number): Promise<string> {
+  const id = uuidV7()
+  const startedAt = new Date(NOW.getTime() + minutes * 60_000)
+  await insertRun(sql, { ...RUN, id, account, startedAt })
+  await closeRun(sql, id, RunStatus.Done, NOW)
+  return id
+}
+
+/** The brief a pass starts for one new chat about no run, asked by `userId`. */
+async function generalBrief(sql: postgres.Sql, userId: number | null): Promise<string> {
+  await turn(sql, await chat(sql, null, userId), 1)
+  const { deps, started } = ports(sql)
+  await chatPass(deps)
+  return started[0].brief
 }
 
 /** A turn of `chatId` asked `minutes` after NOW, answered by `runId` or not; answers its id. */
@@ -180,14 +213,62 @@ Deno.test(`a run's end announces one change, so the answer shows live, and a sec
   })
 })
 
-Deno.test(`a first turn about no run gets the recent runs in its brief`, async () => {
+Deno.test(`a first turn about no run gets the recent runs, of no group for an administrator, in its brief`, async () => {
   await withSchema(async (sql) => {
     await endedRun(sql, 2, `merged spy4x/seed#12`)
-    await turn(sql, await chat(sql, null), 1)
+    await turn(sql, await chat(sql, null, await person(sql, UserRole.ADMIN)), 1)
     const { deps, started } = ports(sql)
     await chatPass(deps)
     expect(started[0].brief).toContain(`"summary":"merged spy4x/seed#12"`)
     expect(started[0].resume).toBeUndefined()
+  })
+})
+
+Deno.test(`a chat about no run briefs the runs of its asker's groups only, not a newer one of another`, async () => {
+  await withSchema(async (sql) => {
+    const admin = await person(sql, UserRole.ADMIN)
+    await joinEngineGroup(sql, admin)
+    await accountInGroup(sql, `mine`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    const mine = await runOn(sql, `mine`, 1)
+    const theirs = await runOn(sql, `client`, 2)
+    const brief = await generalBrief(sql, admin)
+    expect(brief).toContain(mine)
+    expect(brief).not.toContain(theirs)
+  })
+})
+
+Deno.test(`a chat about no run still finds its asker's runs behind more than a page of newer runs of another group`, async () => {
+  await withSchema(async (sql) => {
+    const admin = await person(sql, UserRole.ADMIN)
+    await joinEngineGroup(sql, admin)
+    await accountInGroup(sql, `mine`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    const mine = await runOn(sql, `mine`, 1)
+    // Every newer run starts at the same moment, so the pages part on the id alone.
+    for (let i = 0; i < 230; i++) await runOn(sql, `client`, 2)
+    expect(await generalBrief(sql, admin)).toContain(mine)
+  })
+})
+
+Deno.test(`a chat about no run whose asker is gone briefs no run`, async () => {
+  await withSchema(async (sql) => {
+    await endedRun(sql, 2, `merged spy4x/seed#12`)
+    expect(await generalBrief(sql, null)).not.toContain(`"id":`)
+  })
+})
+
+Deno.test(`a chat about no run reads its asker's groups when its run starts, not when it was asked`, async () => {
+  await withSchema(async (sql) => {
+    const admin = await person(sql, UserRole.ADMIN)
+    await joinEngineGroup(sql, admin)
+    await accountInGroup(sql, `mine`)
+    const mine = await runOn(sql, `mine`, 1)
+    await turn(sql, await chat(sql, null, admin), 1)
+    await sql`DELETE FROM group_members WHERE user_id = ${admin}`
+    const { deps, started } = ports(sql)
+    await chatPass(deps)
+    expect(started[0].brief).not.toContain(mine)
   })
 })
 

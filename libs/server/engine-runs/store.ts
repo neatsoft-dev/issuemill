@@ -259,8 +259,29 @@ export async function closeRun(
   })
 }
 
-/** The newest runs first, at most `limit`. */
-export async function recentRuns(sql: postgres.Sql, limit: number): Promise<Run[]> {
-  const rows = await sql`SELECT * FROM runs ORDER BY started_at DESC LIMIT ${limit}`
-  return rows.map(toRun)
+/**
+ * The newest runs first that `keep` keeps, at most `limit`. Runs are read `page` at a time, newest
+ * first, until `limit` are kept or the table ends, so the runs `keep` drops never crowd out older
+ * ones it keeps. At worst, when it keeps fewer than `limit`, it reads the whole table, a page at a
+ * time.
+ */
+export async function recentRunsWhere(
+  sql: postgres.Sql,
+  limit: number,
+  keep: (run: Run) => boolean,
+  page = 200,
+): Promise<Run[]> {
+  const kept: Run[] = []
+  let last: Run | null = null
+  while (kept.length < limit) {
+    const after = last === null
+      ? sql``
+      : sql`WHERE (started_at, id) < (${last.startedAt}, ${last.id})`
+    const rows: Run[] = (await sql`SELECT * FROM runs ${after}
+      ORDER BY started_at DESC, id DESC LIMIT ${page}`).map(toRun)
+    kept.push(...rows.filter(keep))
+    if (rows.length < page) break
+    last = rows[rows.length - 1]
+  }
+  return kept.slice(0, limit)
 }

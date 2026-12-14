@@ -454,8 +454,10 @@ second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_
 retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
 characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine,
 or a run of a group the writer is not in, answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat,
-or a chat about a run of such a group, 404 `CHAT_NOT_FOUND`, checked before the other refusals
-below, so it tells nothing of that chat; neither writes anything. A follow-up whose
+a chat someone else started (or whose starter was deleted), or a chat about a run of such a group,
+404 `CHAT_NOT_FOUND`, checked before the other refusals below, so it tells nothing of that chat;
+neither writes anything. A chat takes follow-ups only from its starter because a follow-up
+resumes their Claude session, which holds their earlier answers. A follow-up whose
 `runId` is not the chat's own, or a body with another key or no valid `text`, 400
 `CHAT_INVALID`; and a follow-up while the chat's last question has no answering run yet, or that
 run still runs, 409 `CHAT_BUSY`.
@@ -483,7 +485,10 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
    and no database). The brief carries the data instead. A first turn's brief
    (`chat-brief.md`) holds the question, then the asked-about run's row, its answer and its
    events with its notes, newest kept within 60,000 characters (the biggest real run's 474 events
-   came to 42,774), or, for a chat about no run, the newest 30 runs, one line each. Each is in a
+   came to 42,774), or, for a chat about no run, the newest 30 runs of the groups its asker is in
+   now, plus runs of no group for an administrator ([Groups](engine-projects.md#groups)), one
+   line each. The groups are read when the run starts, so a person removed from a group meanwhile
+   no longer gets its runs, and a chat whose asker was deleted gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
 4. A follow-up resumes the chat's newest earlier answer whose run ran `claude` (its `turns` is
    set, from claude's result event): `claude --resume <that run> --fork-session --session-id <this

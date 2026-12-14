@@ -14,7 +14,15 @@ import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { type Outcome, runView, type StartInput } from "./lifecycle.ts"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
-import { DETAIL_MAX, getRun, recentRuns } from "./store.ts"
+import { liveUserRole } from "@server/auth/admin-users.ts"
+import {
+  inScope,
+  readAccountGroups,
+  readGroupScope,
+  readProjectGroups,
+  runGroup,
+} from "@server/engine-settings/groups.ts"
+import { DETAIL_MAX, getRun, recentRunsWhere } from "./store.ts"
 
 /** Every chat run's name. */
 export const CHAT_NAME = `chat`
@@ -57,6 +65,8 @@ export interface ChatTurn {
   askedAt: Date
   /** The run the chat asks about, or `null` for the engine's data in general. */
   chatRunId: string | null
+  /** Who started the chat (`chats.user_id`); `null` once they are deleted. */
+  askerId: number | null
 }
 
 /** One event as the brief shows it. */
@@ -88,8 +98,11 @@ export interface ChatDeps {
   resumable(turn: ChatTurn): Promise<string | null>
   /** Run `id` with its newest {@link EVENTS_READ_MAX} events, or `null`. */
   runData(id: string): Promise<RunData | null>
-  /** The newest {@link RECENT_RUNS} runs. */
-  recentRuns(): Promise<Run[]>
+  /**
+   * The newest {@link RECENT_RUNS} runs of the groups person `asker` is in now, and of no group
+   * when they are an administrator (docs/engine-projects.md, "Groups"); none for `null`.
+   */
+  recentRuns(asker: number | null): Promise<Run[]>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   /** Records `input` as a failed run with `error`, unless a run with its id exists already. */
@@ -210,7 +223,7 @@ export async function chatBrief(
     : [
       fenced(
         `The newest ${RECENT_RUNS} runs, newest first, one JSON line each`,
-        (await deps.recentRuns()).map(recentLine).join(`\n`),
+        (await deps.recentRuns(turn.askerId)).map(recentLine).join(`\n`),
       ),
     ]
   return {
@@ -320,7 +333,7 @@ export function chatReads(
     unanswered: async (limit) =>
       await sql<ChatTurn[]>`
         SELECT t.id, t.chat_id AS "chatId", t.text, t.asked_at AS "askedAt",
-          c.run_id AS "chatRunId"
+          c.run_id AS "chatRunId", c.user_id AS "askerId"
         FROM chat_turns t JOIN chats c ON c.id = t.chat_id
         WHERE t.run_id IS NULL ORDER BY t.asked_at, t.id LIMIT ${limit}`,
     resumable: async (turn) => {
@@ -341,7 +354,16 @@ export function chatReads(
         SELECT count(*)::int4 AS n FROM run_events WHERE run_id = ${id}`
       return { run, events: rows.reverse(), eventCount: n }
     },
-    recentRuns: () => recentRuns(sql, RECENT_RUNS),
+    recentRuns: async (asker) => {
+      const scope = asker === null
+        ? { groups: new Set<string>(), unassigned: false }
+        : await readGroupScope(sql, asker, await liveUserRole(sql, asker))
+      const owners = await readProjectGroups(sql)
+      const accounts = await readAccountGroups(sql)
+      const groupOf = (run: Run) =>
+        runGroup({ ...run, account: run.account ?? null }, owners, accounts)
+      return await recentRunsWhere(sql, RECENT_RUNS, (run) => inScope(scope, groupOf(run)))
+    },
     recordFailure: (input, error) =>
       sql.begin(async (tx) => {
         const at = now()

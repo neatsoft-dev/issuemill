@@ -40,8 +40,10 @@ export type SendChatOutcome =
  * `chat.question_asked` audit row (the ids, never the text) and a change notice. A new chat's run
  * must be in `runs`, whatever its status, and in `scope` (docs/engine-projects.md, "Groups";
  * `null`, the host's, sees all), else `run_not_found`. A follow-up locks its chat's row first, so
- * two follow-ups at once cannot both find the chat free: the chat must exist and its run, when it
- * has one, be in `scope` (`chat_not_found`, before any other check, so a chat out of scope tells
+ * two follow-ups at once cannot both find the chat free: the chat must exist, have been started by
+ * `actor` (a follow-up resumes the starter's Claude session, which holds their earlier answers;
+ * a chat whose starter is deleted takes none), and its run, when it has one, be in `scope`
+ * (`chat_not_found`, before any other check, so another's chat or one out of scope tells
  * nothing), a `runId` given must be the chat's own (`run_mismatch`), and its last turn
  * must be answered, by a run that is not running any more (`busy`). A refusal writes nothing. A
  * retry is caught by the command's idempotency key, not here.
@@ -68,11 +70,11 @@ export async function sendChat(
       await db`INSERT INTO chats (id, run_id, user_id, created_at)
         VALUES (${chatId}, ${question.runId}, ${actor.userId}, ${at})`
     } else {
-      const [chat] = await db<({ runId: string | null } & RunOwner)[]>`
-        SELECT c.run_id AS "runId", r.issue, r.cwd, r.account
+      const [chat] = await db<({ runId: string | null; userId: number | null } & RunOwner)[]>`
+        SELECT c.run_id AS "runId", c.user_id AS "userId", r.issue, r.cwd, r.account
           FROM chats c LEFT JOIN runs r ON r.id = c.run_id
          WHERE c.id = ${chatId} FOR UPDATE OF c`
-      if (!chat) return { outcome: `chat_not_found` }
+      if (!chat || chat.userId !== actor.userId) return { outcome: `chat_not_found` }
       if (chat.runId !== null && !inScope(scope, await readRunGroup(db, chat))) {
         return { outcome: `chat_not_found` }
       }
