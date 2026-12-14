@@ -13,7 +13,7 @@ import {
 } from "@server/engine-settings/groups.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { readPriorities } from "@server/engine-settings/priorities.ts"
+import { readPriorities, viewPriorities } from "@server/engine-settings/priorities.ts"
 import { readAccountUsage } from "./accounts.ts"
 import { readPlanOrders } from "./plan-orders.ts"
 import { readProjectNames } from "./projects.ts"
@@ -59,8 +59,9 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * sees are listed (`null`: the host, which sees all), with the groups `choices` sees
  * ({@link readGroupChoices}; `scope` when left out), so a page scoped to one group still offers
  * every group to move to, and the daily limit and spend today of each group `scope` sees
- * ({@link readGroupLimits}); the pause, the limits, the priorities and the planning orders are the
- * host's, for all.
+ * ({@link readGroupLimits}). The priorities list the projects of every group `choices` sees
+ * ({@link viewPriorities}), the ones the Priorities page sets, with the host-wide mode and longest
+ * wait; the pause, the limits and the planning orders are the host's, for all.
  */
 export async function readProjectList(
   sql: postgres.Sql,
@@ -102,13 +103,19 @@ export async function readProjectList(
       group: owners.get(name)?.group ?? null,
     }))
     const pause = await readActivePause(db, now)
+    const priorities = await readPriorities(db, now)
     return {
       projects,
       pause: pause?.reason ?? null,
       pauseUntil: pause?.until?.toISOString() ?? null,
       ceiling: await readCeiling(db),
       loadLimits: await readLoadLimits(db),
-      priorities: await readPriorities(db, now),
+      priorities: viewPriorities(
+        priorities,
+        new Set(
+          priorities.order.filter((name) => inScope(choices, owners.get(name)?.group.id ?? null)),
+        ),
+      ),
       plans: await readPlanOrders(db),
       accounts: await readAccountUsage(db, seen, now, scope),
       groups: await readGroupChoices(db, choices),

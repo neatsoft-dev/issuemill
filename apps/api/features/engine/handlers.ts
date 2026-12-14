@@ -172,11 +172,15 @@ export interface EngineHandlerDependencies {
     until: Date | null,
     at: Date,
   ): Promise<SetPauseOutcome>
-  /** Sets the own project priorities to `value` when the ones in force at `at` are `expected`. */
+  /**
+   * Sets the priorities of the projects `scope` sees to `value` when what it sees of the ones in
+   * force at `at` is `expected`; every other project keeps its place, weight and focus.
+   */
   setPriorities(
     value: Priorities,
     expected: Priorities,
     actor: AnswerActor,
+    scope: GroupScope,
     at: Date,
   ): Promise<SetPrioritiesOutcome>
   /**
@@ -869,10 +873,13 @@ export function createEngineLoadLimitsSetHandler(
 
 /**
  * `engine.priorities.set`: sets the new engine's own project priorities with a `PrioritiesBody`
- * `{ value, expected }` and answers the `PrioritiesChange`. A payload that is no `PrioritiesBody`,
- * or whose `value` does not list exactly the registered projects, is `PRIORITIES_INVALID`;
- * priorities that are neither `expected` nor `value` now are `PRIORITIES_CHANGED` with the
- * priorities now. A `value` equal to the priorities now writes nothing whatever `expected` says.
+ * `{ value, expected }` and answers the `PrioritiesChange`, both within the writer's group scope:
+ * they order, weigh and focus the projects of their groups (and, for an administrator, those of
+ * no group), and every other project keeps its place, weight and focus, unnamed in any answer. A
+ * payload that is no `PrioritiesBody`, or whose `value` does not list exactly the projects in
+ * scope, is `PRIORITIES_INVALID`; priorities in scope that are neither `expected` nor `value` now
+ * are `PRIORITIES_CHANGED` with those priorities now. A `value` equal to the priorities now
+ * writes nothing whatever `expected` says. The mode and the longest wait are host-wide.
  */
 export function createEnginePrioritiesSetHandler(
   dependencies: EngineHandlerDependencies,
@@ -882,7 +889,8 @@ export function createEnginePrioritiesSetHandler(
     const actor = await administrator(dependencies, data)
     const body = PrioritiesBody(data.payload)
     if (body instanceof type.errors) throw new EngineError(`PRIORITIES_INVALID`)
-    const result = await dependencies.setPriorities(body.value, body.expected, actor, now())
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setPriorities(body.value, body.expected, actor, scope, now())
     if (result.outcome === `invalid`) throw new EngineError(`PRIORITIES_INVALID`)
     if (result.outcome === `changed`) throw new EngineError(`PRIORITIES_CHANGED`, result.current)
     return result.change

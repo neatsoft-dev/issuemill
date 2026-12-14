@@ -701,7 +701,9 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
       setPause(sql, value, expected, actor, until, now),
     setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
-    setPriorities: (value, expected, actor, now) => setPriorities(sql, value, expected, actor, now),
+    // The host's command line sees every group.
+    setPriorities: (value, expected, actor, now) =>
+      setPriorities(sql, value, expected, actor, null, now),
     setProjectLive: (project, live, actor) => setProjectLive(sql, project, live, actor),
     setProjectChecks: (project, rule, actor) => setProjectChecks(sql, project, rule, actor),
     setProjectStop: (project, value, expected, actor) =>

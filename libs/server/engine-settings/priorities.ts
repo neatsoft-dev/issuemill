@@ -23,6 +23,7 @@ import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
+import { type GroupScope, inScope, readProjectGroups } from "./groups.ts"
 import { engineTimeZone } from "./install.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
@@ -130,6 +131,45 @@ export async function readPriorities(sql: postgres.Sql, now: Date): Promise<Prio
   return (await readStanding(sql, now)).priorities
 }
 
+/**
+ * What a writer who sees only the `visible` projects reads of `priorities`: the order, weights
+ * and focus of those projects alone, with the host-wide mode and longest wait.
+ */
+export function viewPriorities(priorities: Priorities, visible: ReadonlySet<string>): Priorities {
+  const order = priorities.order.filter((name) => visible.has(name))
+  return {
+    order,
+    weights: Object.fromEntries(order.map((name) => [name, priorities.weights[name]])),
+    focus: priorities.focus.filter((name) => visible.has(name)),
+    mode: priorities.mode,
+    waitHours: priorities.waitHours,
+  }
+}
+
+/**
+ * The `full` priorities after a writer who sees only the `visible` projects sets `value`, which
+ * lists exactly those ({@link fits}). Every other project keeps its place in the order, its weight
+ * and its focus; the visible projects' places are filled, first first, with `value.order`, and
+ * their weights and focus come from `value`, as do the mode and the longest wait.
+ */
+export function mergePriorities(
+  full: Priorities,
+  value: Priorities,
+  visible: ReadonlySet<string>,
+): Priorities {
+  let next = 0
+  const order = full.order.map((name) => visible.has(name) ? value.order[next++] : name)
+  const on = new Set([...full.focus.filter((name) => !visible.has(name)), ...value.focus])
+  const source = (name: string) => visible.has(name) ? value : full
+  return {
+    order,
+    weights: Object.fromEntries(order.map((name) => [name, source(name).weights[name]])),
+    focus: order.filter((name) => on.has(name)),
+    mode: value.mode,
+    waitHours: value.waitHours,
+  }
+}
+
 /** Whether `a` and `b` hold the same order, weights, focus (in any order), mode and wait. */
 function same(a: Priorities, b: Priorities): boolean {
   const list = (names: readonly string[]) => JSON.stringify(names)
@@ -157,21 +197,26 @@ function fits(value: Priorities, known: readonly string[]): boolean {
 }
 
 /**
- * Sets the priorities to `value` when the priorities in force at `now` are `expected`, in one
- * transaction with their `engine.priorities_set` audit row (`{ old, new }`) and a change notice that
- * refreshes open dashboards. A `value` that does not fit the projects known now is `invalid`.
- * A `value` equal to the priorities now is `unchanged`, whatever `expected` says, so a retried set
- * that landed already answers as it did; any other priorities that are not `expected` are `changed`
- * with the priorities now. None of the three writes anything. A set writes the policy row and every
- * project's row: a focus turned on ends at the next engine-local midnight after `now`, one already
- * on keeps its end, one off is `NULL`. Two sets take one lock, so the second reads the first's
- * priorities. `value` must be a valid `PrioritiesBody` value already.
+ * Sets the priorities of the projects `scope` sees (`null`: the host, which sees all) to `value`
+ * when what that scope sees of the priorities in force at `now` ({@link viewPriorities}) is
+ * `expected`, in one transaction with their `engine.priorities_set` audit row (`{ old, new }`, the
+ * full priorities) and a change notice that refreshes open dashboards. Every other project keeps
+ * its place, weight and focus ({@link mergePriorities}); the mode and the longest wait are
+ * host-wide and come from `value`. A `value` that does not list exactly the projects `scope` sees
+ * now is `invalid`, naming nothing. A `value` equal to the priorities now is `unchanged`, whatever
+ * `expected` says, so a retried set that landed already answers as it did; any other priorities
+ * that are not `expected` are `changed` with what `scope` sees now. None of the three writes
+ * anything. A set writes the policy row and every project's row: a focus turned on ends at the
+ * next engine-local midnight after `now`, one already on keeps its end, one off is `NULL`. The
+ * answer's `change` shows only what `scope` sees. Two sets take one lock, so the second reads the
+ * first's priorities. `value` must be a valid `PrioritiesBody` value already.
  */
 export async function setPriorities(
   sql: postgres.Sql,
   value: Priorities,
   expected: Priorities,
   actor: ProjectActor,
+  scope: GroupScope | null,
   now: Date,
 ): Promise<SetPrioritiesOutcome> {
   return await sql.begin(async (tx) => {
@@ -179,19 +224,18 @@ export async function setPriorities(
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${PRIORITIES_LOCK})`
     const { priorities: current, until } = await readStanding(db, now)
-    if (!fits(value, current.order)) return { outcome: `invalid` }
-    const on = new Set(value.focus)
-    const priorities: Priorities = {
-      order: [...value.order],
-      weights: Object.fromEntries(value.order.map((name) => [name, value.weights[name]])),
-      focus: value.order.filter((name) => on.has(name)),
-      mode: value.mode,
-      waitHours: value.waitHours,
-    }
-    const change = { priorities, previous: current }
+    const groups = await readProjectGroups(db)
+    const visible = new Set(
+      current.order.filter((name) => inScope(scope, groups.get(name)?.group.id ?? null)),
+    )
+    if (!fits(value, [...visible])) return { outcome: `invalid` }
+    const priorities = mergePriorities(current, value, visible)
+    const seen = viewPriorities(current, visible)
+    const change = { priorities: viewPriorities(priorities, visible), previous: seen }
     // Checked before `expected`: a retried set that already landed is unchanged, not a conflict.
     if (same(priorities, current)) return { outcome: `unchanged`, change }
-    if (!same(current, expected)) return { outcome: `changed`, current }
+    if (!same(seen, expected)) return { outcome: `changed`, current: seen }
+    const on = new Set(priorities.focus)
     const midnight = nextEngineMidnight(now)
     const rows = priorities.order.map((project, position) => ({
       project,

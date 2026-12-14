@@ -13,7 +13,7 @@ save needs the administrator role (an operator or supervisor gets 403 `ENGINE_AD
 | Where                                | What                                                                                                    |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | SPA, `/priorities`                   | The page. Limits' last row "Edit priorities" and the palette's "Go to priorities" (or "order", "rank", "focus", "focus today", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
-| `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force, and `plans`, each repository's newest planning order, beside what Limits reads. |
+| `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force of the projects in every group the person sees (and, for an administrator, of no group), and `plans`, each repository's newest planning order, beside what Limits reads. |
 | The command `engine.priorities.set`  | Its one write ([engine-queue.md](engine-queue.md#set-the-priorities)).                                  |
 
 The admin app has no Priorities page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -21,7 +21,7 @@ The admin app has no Priorities page: its counterpart waits for the owner's word
 ## What it shows
 
 One card with a row per project the Projects page lists (registered, or known only from runs, the
-queue or a lead limit), first first: a drag handle, the position, the name
+queue or a lead limit) in a group the person sees, first first: a drag handle, the position, the name
 (two lines at most) with a muted line under it, Move up and Move down buttons (named "Move
 <project> up" and "down"), the word "Weight" with a stepper from 0 to 10 (named "Weight:
 <project>"), and the "Focus today" switch (named "Focus today: <project>"). The muted line says

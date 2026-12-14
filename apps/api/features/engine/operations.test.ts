@@ -178,7 +178,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const ceilingSets: [number, number, Audit][] = []
   const testPushes: [Audit, Date][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
-  const prioritySets: [Priorities, Priorities, Audit, Date][] = []
+  const prioritySets: [Priorities, Priorities, Audit, GroupScope, Date][] = []
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2], [`theirs`, 1]])
   const live = new Set<string>()
@@ -470,8 +470,14 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       loadLimits = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
-    setPriorities: (value: Priorities, expected: Priorities, actor: Audit, at: Date) => {
-      prioritySets.push([value, expected, actor, at])
+    setPriorities: (
+      value: Priorities,
+      expected: Priorities,
+      actor: Audit,
+      scope: GroupScope,
+      at: Date,
+    ) => {
+      prioritySets.push([value, expected, actor, scope, at])
       const current = priorities
       const change = { priorities: value, previous: current }
       const same = (a: Priorities, b: Priorities) => JSON.stringify(a) === JSON.stringify(b)
@@ -2177,8 +2183,19 @@ describe(`engine.priorities.set over POST /api/call`, () => {
     const { call, prioritySets } = harness()
     const response = await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
     expect(await response.json()).toEqual({ result: { priorities: FOCUSED, previous: PRIORITIES } })
-    expect(prioritySets.map(([value, expected, actor, at]) => [value, expected, actor.userId, at]))
-      .toEqual([[FOCUSED, PRIORITIES, USER, NOW]])
+    expect(
+      prioritySets.map((
+        [value, expected, actor, _scope, at],
+      ) => [value, expected, actor.userId, at]),
+    ).toEqual([[FOCUSED, PRIORITIES, USER, NOW]])
+  })
+
+  it(`sets the priorities within the writer's group scope`, async () => {
+    const { call, prioritySets } = harness()
+    expect((await call(`engine.priorities.set`, prioritiesBody(FOCUSED))).status).toBe(200)
+    expect(prioritySets.map(([, , , scope]) => scope)).toEqual([
+      { groups: new Set([OWN_GROUP, SPARE_GROUP]), unassigned: true },
+    ])
   })
 
   it(`answers 409 PRIORITIES_CHANGED with the priorities now in its details`, async () => {

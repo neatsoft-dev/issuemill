@@ -41,9 +41,9 @@ const mode = type(`'share' | 'strict'`)
  * The payload of `engine.priorities.set` (docs/engine-queue.md, "Set the priorities"): the new
  * priorities as `value`, with weights from 0 to {@link MAX_WEIGHT} and a longest wait from 0 to
  * {@link MAX_WAIT_HOURS}, and the priorities the caller last saw as `expected`. Every key is
- * required; any other key, at either level, is refused. That `value.order` lists every registered
- * project once, `weights` has exactly those keys and `focus` names each of them at most once is
- * checked by the set, against the projects registered then.
+ * required; any other key, at either level, is refused. That `value.order` lists every project the
+ * writer sees once, `weights` has exactly those keys and `focus` names each of them at most once is
+ * checked by the set, against the projects in the writer's groups then.
  */
 export const PrioritiesBody = type({
   "+": `reject`,
@@ -75,7 +75,7 @@ export interface PrioritiesChange {
 
 /**
  * Why a priorities set was refused: a body that is no {@link PrioritiesBody} or does not fit the
- * registered projects, or priorities that are neither `expected` nor `value` any more
+ * projects the writer sees, or priorities that are neither `expected` nor `value` any more
  * (`details.current` holds them).
  */
 export type PrioritiesErrorCode = `PRIORITIES_INVALID` | `PRIORITIES_CHANGED`

@@ -1737,19 +1737,27 @@ every part the owner can edit there:
 }
 ```
 
-`value.order` lists every project the Projects page lists once, first first: the registered ones
-(mirrored or added here) and those known only from runs, the queue or a lead limit;
+`value.order` lists once, first first, every project the Projects page lists that belongs to one of
+the writer's groups, or to no group (an administrator sees those): the registered ones (mirrored or
+added here) and those known only from runs, the queue or a lead limit;
 `weights` gives each of them a whole number from 0 to 10 and names no other; `focus` names the
 projects with "Focus today" on, each once; `mode` is `share` or `strict`; `waitHours`, the longest
 wait, is whole hours from 0 to 48, 0 for off. `expected` holds the priorities the page showed. Who
 may send it, the idempotency key and the same-origin check are as for the lead limit
-([engine-projects.md](engine-projects.md#set-the-lead-limit)). The answers, in order:
+([engine-projects.md](engine-projects.md#set-the-lead-limit)).
+
+The writer sees and sets only their groups' projects (spy4x/issuemill#1232). Every other project
+keeps its place in the order, its weight and its focus: the writer's projects fill the places
+theirs held, in `value.order`'s order. No answer names another group's project, and a `value`
+naming one is `PRIORITIES_INVALID` like any other that breaks a rule. The mode and the longest
+wait are host-wide, like the pause and the limits, so any administrator sets them. Someone who
+sees every group, and the host's command line, set the whole list. The answers, in order:
 
 | Answer | Code                 | When                                                                                          |
 | ------ | -------------------- | --------------------------------------------------------------------------------------------- |
 | 400    | `PRIORITIES_INVALID` | The payload is not exactly `{ value, expected }`, each with the five keys and no other, or `value` breaks a rule above. |
-| 409    | `PRIORITIES_CHANGED` | The priorities now are neither `expected` nor `value`; `details.current` holds them.         |
-| 200    |                      | `{ priorities, previous }`: the priorities now and the ones before.                           |
+| 409    | `PRIORITIES_CHANGED` | The writer's part of the priorities now is neither `expected` nor `value`; `details.current` holds it. |
+| 200    |                      | `{ priorities, previous }`: the writer's part of the priorities now and before.               |
 
 The priorities now are the ones set here once the `engine_priority_policy` row exists: the order by
 `project_priorities.position`, a project without a row after them in the known order, each
