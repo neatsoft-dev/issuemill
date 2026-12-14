@@ -450,7 +450,7 @@ const releaseRow = pick(``, {
 /** Records `decisions` as one tick at `when`, which may lie outside the fixtures' day. */
 const decidedAt = (sql: postgres.Sql, when: Date, ...decisions: Parameters<typeof pick>[1][]) =>
   sql.begin((tx) =>
-    insertDecisions(tx, uuidV7(), decisions.map((row) => pick(`${SHOP}#1`, row)), when)
+    insertDecisions(tx, uuidV7(), decisions.map((row) => pick(`${SHOP}#1`, row)), when, new Set())
   )
 
 /** Mirrors the PR `n` of shop, merged at `mergedAt` when it is given. */

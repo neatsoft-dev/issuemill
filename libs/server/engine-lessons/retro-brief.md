@@ -17,13 +17,13 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `issuemill-engine-*` unit) and
 `journalctl --user -u issuemill-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
 limiting the output with `-n` and `--since`. The dispatcher logs one short `dispatcher: tick` line
-per pass, with a count per decision kind only. Why an item did or did not start is in the table
+per pass, with a count per decision kind only; `tick_passes` keeps each pass's duration, counts
+and stop reason. Why an item started, waited or was dropped is in the table
 `tick_decisions` (`issue`, `at`, `kind`, `reason`; kind 2 skipped, 3 waiting, 4 dropped, 5
 stopped, 14 start, 15 continue, 16 plan), never in the journal: read it there with
-`WHERE issue = '<owner/repo#n>'` and a `LIMIT`. A waiting item's kind 2 row names what it waits
-on (`it waits in the new queue on …`), or says it waits until its issue changes because it names
-nothing; its `queue_items` row holds the same: the waits in `waits_on`, or, with none, that note
-before the run's summary in `reason`.
+`WHERE issue = '<owner/repo#n>'` and a `LIMIT`; it keeps 30 days. A live project's skipped item
+(kind 2) is no row: its `queue_items` row says what it waits on, the waits in `waits_on`, or, with
+none, that it waits until its issue changes, before the run's summary in `reason`.
 
 {{deployed}} The start folder is a deployed copy with no git history, so `git` cannot read it
 and is refused: judge whether a merged fix is live by that commit.

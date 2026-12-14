@@ -260,7 +260,7 @@ export interface Decision {
   plan?: PlanStart
   /**
    * A `skipped` row for a plan the starter would refuse; not stored, the tick writes it only once
-   * per project and reason (`unrecordedRefusals`).
+   * per project and reason while the row is kept (`unrecordedRefusals`).
    */
   refusal?: true
   /** Why a `start` decision's run is a follow-up run; not stored, the starter records it. */

@@ -362,7 +362,8 @@ Any other database error still fails the whole pass, which starts nothing.
    `it waits in the new queue until its issue changes: it names nothing it waits on`, since
    `requeueWaiting` then queues it again only after its issue is updated. A lead run that ends
    `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It takes no slot and counts in no total, so the pass ends as it
-   would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)).
+   would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)); a
+   live project's is no row ([what a pass writes](#what-a-pass-writes)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
    in the order of [the ranking](#the-ranking)), then gets one row:
    - `skipped`, checked before everything else and any GitHub read: its project has no row in
@@ -475,6 +476,22 @@ Any other database error still fails the whole pass, which starts nothing.
    continue, as step 3 decides them. A pass that would start no queued item then ends with a
    `stopped` row too, `<n> queued item(s) held for the focus: <why>` when the lower limits kept
    items back; a gate-sweep row does not count as a start.
+
+### What a pass writes
+
+The pass writes its decisions to `tick_decisions` in one INSERT, all at the pass's start, except a
+live project's `skipped` decisions: about 99% of every pass and read by nothing, they are no row.
+A planning refusal stays a row, read to write each refusal once
+([below](#planning-runs-on-a-live-project)), and so does every skipped decision of a shadow
+project, which the parity and shadow reports read. The pass's output still lists every decision,
+and the dispatcher reads them all ([Trouble pushes](#trouble-pushes)).
+
+Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHub reads), its
+`duration_ms` up to that write, its decisions counted by kind (`counts`, keyed by the
+`tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
+`stopped` row, else its stop or load hold, `NULL` when it ran to the end. Then it deletes the rows
+of `tick_decisions`, `tick_passes` and `tick_load_holds` older than 30 days. A dry run rolls back,
+so it keeps neither.
 
 ### Condition wakes
 
@@ -1816,7 +1833,8 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
-| `tick_decisions`  | One row per decision (kind 1–16), all rows of a tick sharing `tick_id`                 |
+| `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](#what-a-pass-writes)) |
+| `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at` and `repo_id`, its repository's GitHub id ([Renamed repositories](#renamed-repositories)); a project without a row is in shadow mode |
@@ -1836,12 +1854,12 @@ A queued item of a project set to `shadow = false` gets `start`, and its parked 
 ### Parked runs on a live project
 
 A parked run of a stopped project
-([engine-projects.md](engine-projects.md#stop-a-project)) stays parked: a `skipped` row says
+([engine-projects.md](engine-projects.md#stop-a-project)) stays parked: a `skipped` decision says
 `its project is stopped: <reason>`, nothing is read and nothing is recorded, so it continues once
 the stop is cleared.
 
 Before a parked run of a live project is decided, the tick reads its issue's state
-(`gh api repos/<repo>/issues/<n>`). A closed issue ends the run for good: a `skipped` row says
+(`gh api repos/<repo>/issues/<n>`). A closed issue ends the run for good: a `skipped` decision says
 "is closed, so the run ends", and a kind-3 event in `tick_parked_events` keeps it from coming back,
 even when the issue is reopened. A 404 or 410 counts as a lasting refusal; any other failed read
 waits for the next pass.
@@ -1850,7 +1868,7 @@ A refusal that lasts (a model the engine does not know, a folder outside `srv/co
 issue reference, an issue not by `ENGINE_OWNER`, or an issue that is gone) is recorded as a kind-2 event.
 Two of them, with the old engine's `refused` events, give the run up. A refusal that can clear by
 itself (another run in the folder or on the issue, an author `gh` could not read) is only a
-`skipped` row and counts for nothing.
+`skipped` decision and counts for nothing.
 
 A run that may go gets `continue`, and takes a slot under the same group limit, ceiling and per-project
 limits as a `start`. After the commit, the starter reads the run again from its own `engine_runs`
@@ -1863,7 +1881,7 @@ refused row or a start that throws keeps it.
 A continuation that parks again with a handoff is continued under the same rules: the tick and the
 starter read it from its `runs` row, which a kind-1 event names as a continuation. A chain holds at
 most two continuations, counted back through both engines' `continued` links (the old
-`MAX_CONTINUATIONS`). The run that parks after the second gets a `skipped` row that says its chain
+`MAX_CONTINUATIONS`). The run that parks after the second gets a `skipped` decision that says its chain
 holds 2 continuations, the limit, and on a live project a kind-4 event keeps it from coming back.
 
 ### Planning runs on a live project
@@ -1874,9 +1892,9 @@ ceiling and per-project limits as a `start`. Its repository must be a plain `own
 candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first
 focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
-once per project and reason: a pass whose refusal a `skipped` row already holds writes none, so a
+once per project and reason while the row is kept (30 days): a pass whose refusal a `skipped` row already holds writes none, so a
 plan that fails on every pass does not bury the tick log. That lookup reads the partial index
-`tick_decisions_refusals`, so it stays fast though `tick_decisions` is never pruned. After the commit, the
+`tick_decisions_refusals`, so it stays fast. After the commit, the
 starter checks the same again, then claims the start in
 `tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
 within 12 hours cannot replace. The tick reads that row as the last planning input when it is newer

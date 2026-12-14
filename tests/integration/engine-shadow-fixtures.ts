@@ -51,6 +51,6 @@ export const pick = (issue: string, over: Partial<Decision> = {}): Decision => (
   ...over,
 })
 
-/** Records one tick at `time` of {@link DAY} with `decisions`. */
+/** Records one tick at `time` of {@link DAY} with `decisions`, every project in shadow mode. */
 export const tickAt = (sql: postgres.Sql, time: string, decisions: Decision[]) =>
-  sql.begin((tx) => insertDecisions(tx, uuidV7(), decisions, at(time)))
+  sql.begin((tx) => insertDecisions(tx, uuidV7(), decisions, at(time), new Set()))

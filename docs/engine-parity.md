@@ -271,7 +271,7 @@ The data section holds every view in memory, as `engine:compare` does
 decision rows, that day's held passes (`tick_load_holds`, kept for 30 days) and the old engine's
 holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`), and every release
 the mirror holds (`engine_releases`, without its recipe) with the first `reached failed` and `reached done` rows of each
-(`tick_decisions`), so that read grows with all releases ever made; the pushes read about 31 hours of pushes and ended runs (from the start of the
+(`tick_decisions`, kept for 30 days), so that read grows with all releases ever made; the pushes read about 31 hours of pushes and ended runs (from the start of the
 engine day before) and one day of events, asks and alert rows; red main reads about 48 hours of hold
 and release rows and one `engine_pr_stats` row per held PR; the daily report reads that day's old reports
 (one of 100 KB on 2026-11-17) and the report's facts for each window. The data section stays small: at most 10

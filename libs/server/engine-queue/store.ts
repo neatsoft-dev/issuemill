@@ -266,7 +266,7 @@ export async function expireClaims(
 
 /**
  * `decisions` without each refusal ({@link Decision.refusal}) whose project and reason a `skipped`
- * row already holds, so a plan the starter refuses on every pass is written once per reason. A
+ * row already holds, so a plan the starter refuses on every pass is written once per reason while its row is kept. A
  * refusal is rare, so its one lookup per pass costs little.
  */
 export async function unrecordedRefusals<T extends Pick<Decision, `project` | `reason`>>(
@@ -287,32 +287,81 @@ export async function unrecordedRefusals<T extends Pick<Decision, `project` | `r
   return kept
 }
 
-/** Adds one tick's decisions, in order, all at `now`. */
+/**
+ * Adds the rows worth keeping of one tick's decisions, in order, all at `now`, in one INSERT. A
+ * `skipped` decision is a row only as a planning refusal ({@link unrecordedRefusals} reads it) or
+ * of a shadow project, not in `live` (the parity and shadow reports read those); a live project's
+ * skip, about every item of every pass, is no row.
+ */
 export async function insertDecisions(
   tx: postgres.TransactionSql,
   tickId: string,
   decisions: readonly Decision[],
   now: Date,
+  live: ReadonlySet<string>,
 ): Promise<void> {
-  for (const decision of decisions) {
-    await tx`
-      INSERT INTO tick_decisions (id, tick_id, at, project, issue, kind, reason, rank, waits_on)
-      VALUES (${uuidV7()}, ${tickId}, ${now}, ${decision.project}, ${decision.issue},
-        ${decision.kind}, ${decision.reason}, ${decision.rank}, ${tx.array(decision.waitsOn)})`
-  }
+  const kept = decisions.filter((decision) =>
+    decision.kind !== DecisionKind.Skipped || decision.refusal ||
+    (decision.project !== null && !live.has(decision.project))
+  )
+  if (kept.length === 0) return
+  await tx`INSERT INTO tick_decisions ${
+    tx(kept.map((decision) => ({
+      id: uuidV7(),
+      tick_id: tickId,
+      at: now,
+      project: decision.project,
+      issue: decision.issue,
+      kind: decision.kind,
+      reason: decision.reason,
+      rank: decision.rank,
+      waits_on: tx.array(decision.waitsOn),
+    })))
+  }`
 }
 
-/** How long a held pass's row is kept, as the old engine keeps its `load_holds`. */
-export const LOAD_HOLD_KEEP_MS = 30 * 86_400_000
+/**
+ * How long the tick keeps its decisions, summary rows and held passes, as the old engine keeps its
+ * `load_holds`.
+ */
+export const TICK_KEEP_MS = 30 * 86_400_000
 
-/** Records a held pass and deletes the rows older than {@link LOAD_HOLD_KEEP_MS}. */
+/** One pass's summary: its start and end, every decision it made and why it stopped or held. */
+export interface PassSummary {
+  tickId: string
+  startedAt: Date
+  endedAt: Date
+  decisions: readonly Pick<Decision, `kind`>[]
+  stop: string | null
+}
+
+/**
+ * Records a pass's summary row, its decisions counted by kind (the skipped ones too, though most
+ * are no row), and deletes the decisions and summary rows older than {@link TICK_KEEP_MS}.
+ */
+export async function recordPass(
+  tx: postgres.TransactionSql,
+  { tickId, startedAt, endedAt, decisions, stop }: PassSummary,
+): Promise<void> {
+  const before = new Date(startedAt.getTime() - TICK_KEEP_MS)
+  await tx`DELETE FROM tick_decisions WHERE at < ${before}`
+  await tx`DELETE FROM tick_passes WHERE started_at < ${before}`
+  const counts: Record<string, number> = {}
+  for (const { kind } of decisions) counts[kind] = (counts[kind] ?? 0) + 1
+  await tx`
+    INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, stop)
+    VALUES (${tickId}, ${startedAt}, ${endedAt.getTime() - startedAt.getTime()}, ${tx.json(counts)},
+      ${stop})`
+}
+
+/** Records a held pass and deletes the rows older than {@link TICK_KEEP_MS}. */
 export async function recordLoadHold(
   tx: postgres.TransactionSql,
   tickId: string,
   { hold, letThrough }: HeldPass,
   now: Date,
 ): Promise<void> {
-  await tx`DELETE FROM tick_load_holds WHERE at < ${new Date(now.getTime() - LOAD_HOLD_KEEP_MS)}`
+  await tx`DELETE FROM tick_load_holds WHERE at < ${new Date(now.getTime() - TICK_KEEP_MS)}`
   await tx`
     INSERT INTO tick_load_holds (tick_id, at, signal, value, lim, let_through)
     VALUES (${tickId}, ${now}, ${hold.signal}, ${hold.value}, ${hold.limit},

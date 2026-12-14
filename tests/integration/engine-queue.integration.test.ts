@@ -44,7 +44,7 @@ import {
   readBriefItem,
   saveRedStreaks,
 } from "@server/engine-queue/store.ts"
-import { STALE_NOTE, tick, UNREAD_PULLS } from "@server/engine-queue/tick.ts"
+import { STALE_NOTE, tick, type TickResult, UNREAD_PULLS } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
@@ -1293,8 +1293,10 @@ Deno.test(`a start takes its project's lead slot, so the next item waits for one
   await withSchema(async (sql) => {
     await liveShop(sql)
     await ownUsage(sql)
-    await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
-    const rows = (await decisions(sql)).filter((d) => d.issue !== null)
+    const result = await tick(
+      deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))),
+    )
+    const rows = (result?.decisions ?? []).filter((d) => d.issue !== null)
     expect(rows.map((d) => [d.kind, d.issue])).toEqual([
       [DecisionKind.Start, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SHOP}#2`],
@@ -1588,6 +1590,14 @@ async function aboutRun(sql: postgres.Sql, id: string) {
   ) => [d.kind, d.reason])
 }
 
+/**
+ * The decisions the passes returned about the parked run `id`, for a live project, whose `skipped`
+ * ones are no row.
+ */
+const returnedAbout = (passes: (TickResult | null)[], id: string) =>
+  passes.flatMap((pass) => pass?.decisions ?? []).filter((d) => d.reason.includes(id))
+    .map((d) => [d.kind, d.reason])
+
 const parkedEvents = (sql: postgres.Sql) =>
   sql`SELECT parked_id, kind, detail FROM tick_parked_events ORDER BY id`
 
@@ -1678,14 +1688,15 @@ Deno.test(`two lasting refusals give a live parked run up; an unreadable author 
     const unread = await parked(sql, { issue: `${SHOP}#8` })
     const fake = parkedOn(`stranger`)
     fake.restIssues.set(`${SHOP}#8`, { number: 8, state: `open`, repository_url: `x` })
-    for (let i = 0; i < 3; i++) await tick(deps(sql, fake))
+    const passes = []
+    for (let i = 0; i < 3; i++) passes.push(await tick(deps(sql, fake)))
     const refused = [DecisionKind.Skipped, `continue ${stranger}: ${SHOP}#7 is not by acme`]
-    expect(await aboutRun(sql, stranger)).toEqual([refused, refused])
+    expect(returnedAbout(passes, stranger)).toEqual([refused, refused])
     const waits = [
       DecisionKind.Skipped,
       `continue ${unread}: could not read the author of ${SHOP}#8`,
     ]
-    expect(await aboutRun(sql, unread)).toEqual([waits, waits, waits])
+    expect(returnedAbout(passes, unread)).toEqual([waits, waits, waits])
     const why = `${SHOP}#7 is not by acme`
     expect(await parkedEvents(sql)).toEqual([
       { parked_id: stranger, kind: 2, detail: why },
@@ -1699,9 +1710,11 @@ Deno.test(`a closed issue ends a live parked run, and reopening it does not brin
     await liveShop(sql, 5)
     await ownUsage(sql)
     const id = await parked(sql, { issue: `${SHOP}#7` })
-    await tick(deps(sql, parkedOn(`acme`, `closed`)))
-    await tick(deps(sql, parkedOn(`acme`)))
-    expect(await aboutRun(sql, id)).toEqual([
+    const passes = [
+      await tick(deps(sql, parkedOn(`acme`, `closed`))),
+      await tick(deps(sql, parkedOn(`acme`))),
+    ]
+    expect(returnedAbout(passes, id)).toEqual([
       [DecisionKind.Skipped, `continue ${id}: ${SHOP}#7 is closed, so the run ends`],
     ])
     expect(await parkedEvents(sql)).toEqual([{ parked_id: id, kind: 3, detail: `${SHOP}#7` }])
@@ -1760,10 +1773,12 @@ Deno.test(`a continuation that parks again is continued once more, and the next 
     expect(await readParked(sql, own)).toBe(null)
     const third = await ownParked(sql)
     expect(await claimParked(sql, second, third, NOW)).toBe(true)
-    await tick(deps(sql, parkedOn(`acme`)))
-    await tick(deps(sql, parkedOn(`acme`)))
+    const passes = [
+      await tick(deps(sql, parkedOn(`acme`))),
+      await tick(deps(sql, parkedOn(`acme`))),
+    ]
     const why = `its chain holds 2 continuations, the limit, so it stays parked`
-    expect(await aboutRun(sql, third)).toEqual([[
+    expect(returnedAbout(passes, third)).toEqual([[
       DecisionKind.Skipped,
       `continue ${third}: ${why}`,
     ]])
@@ -2221,6 +2236,94 @@ Deno.test(`a live project whose stop is cleared starts again`, async () => {
     ])
     await sql`DELETE FROM project_stops`
     expect(await tickRows(sql)).toEqual(STARTS)
+  })
+})
+
+const SKIPPED = DecisionKind.Skipped
+const passes = (sql: postgres.Sql) =>
+  sql`SELECT tick_id, started_at, duration_ms, counts, stop FROM tick_passes ORDER BY started_at`
+/** The tick's clock: `NOW` at the pass's start, `ms` later at every read after it. */
+function clock(ms: number): () => Date {
+  let reads = 0
+  return () => new Date(NOW.getTime() + (reads++ === 0 ? 0 : ms))
+}
+
+Deno.test(`a live project's skipped items are no rows, though the pass returns them`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const result = await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2))))
+    const returned = rowsOf(result?.decisions)
+    expect(returned.filter(([kind]) => kind === SKIPPED).map(([, issue]) => issue))
+      .toEqual([`${SHOP}#2`])
+    expect(rowsOf((await decisions(sql)) as never))
+      .toEqual(returned.filter(([kind]) => kind !== SKIPPED))
+  })
+})
+
+Deno.test(`a shadow project's skipped items stay rows for the parity and shadow reports`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const result = await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2))))
+    const returned = rowsOf(result?.decisions)
+    expect(returned.filter(([kind]) => kind === SKIPPED).map(([, issue]) => issue))
+      .toEqual([`${SHOP}#2`])
+    expect(rowsOf((await decisions(sql)) as never)).toEqual(returned)
+  })
+})
+
+Deno.test(`a pass writes one summary row: its start, duration and every kind it decided`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const fake = github(issue(1, [`p1-critical`]), issue(2))
+    const result = await tick({ ...deps(sql, fake), now: clock(1_500) })
+    const counts: Record<string, number> = {}
+    for (const { kind } of result!.decisions) counts[kind] = (counts[kind] ?? 0) + 1
+    expect(counts[SKIPPED]).toBe(1)
+    expect(await passes(sql)).toEqual([
+      { tick_id: result?.tickId, started_at: NOW, duration_ms: 1_500, counts, stop: null },
+    ])
+  })
+})
+
+Deno.test(`a stopped pass and a held pass keep their reason in their summary row`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await meta(sql, `paused`, `owner away`)
+    await tick(deps(sql, github(issue(1, [`p1-critical`]))))
+    expect(await passes(sql)).toMatchObject([
+      { duration_ms: 0, counts: { [DecisionKind.Stopped]: 1 }, stop: `paused: owner away` },
+    ])
+  })
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 5)
+    await planned(sql)
+    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(40, 9)))
+    expect(await passes(sql)).toMatchObject([{
+      counts: { [SKIPPED]: 1, [DecisionKind.Stopped]: 1 },
+      stop: `CI backlog 9 pending over 4`,
+    }])
+  })
+})
+
+Deno.test(`a pass deletes decisions and summary rows older than 30 days and keeps a 29-day-old one`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await meta(sql, `paused`, `owner away`)
+    const ago = (days: number) => new Date(NOW.getTime() - days * 86_400_000)
+    for (const days of [31, 29]) {
+      await sql`INSERT INTO tick_decisions (id, tick_id, at, project, issue, kind, reason, waits_on)
+        VALUES (${uuidV7()}, ${uuidV7()}, ${ago(days)}, 'shop', ${`${SHOP}#${days}`},
+          ${DecisionKind.WouldStart}, 'old', '{}')`
+      await sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts)
+        VALUES (${uuidV7()}, ${ago(days)}, 0, '{}')`
+    }
+    await tick(deps(sql, github()))
+    expect((await sql`SELECT at FROM tick_decisions WHERE reason = 'old'`).map((r) => r.at))
+      .toEqual([ago(29)])
+    expect((await passes(sql)).map((row) => row.started_at)).toEqual([ago(29), NOW])
   })
 })
 
@@ -2941,7 +3044,7 @@ Deno.test(`a live item whose PRs merged leaves merging in one pass`, async () =>
     }
     const result = await tick(deps(sql, fake))
     expect(result?.lines).toContain(`landed: ${SHOP}#1: its PRs merged: ${SHOP}#11`)
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+    expect(rowsOf(result?.decisions)).toEqual([
       [DecisionKind.Start, `${SHOP}#2`, AFTER_MERGE],
       [DecisionKind.Skipped, `${SHOP}#3`, `shop has 2 of 1 lead runs`],
       [DecisionKind.Skipped, `${SHOP}#5`, `shop has 2 of 1 lead runs`],
@@ -3032,7 +3135,7 @@ Deno.test(`a live merged release with a valid recipe is recorded once and takes 
       [DecisionKind.Skipped, `${SHOP}#1`, RELEASING],
       [DecisionKind.Start, `${SHOP}#2`, `next in the queue: p1`],
     ]
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual(pass)
+    expect(rowsOf(result?.decisions)).toEqual(pass)
     const [row] = await sql`SELECT status, reason, merges FROM queue_items
       WHERE issue = ${SHOP + `#1`}`
     expect([row.status, row.reason, row.merges]).toEqual([
@@ -3041,10 +3144,9 @@ Deno.test(`a live merged release with a valid recipe is recorded once and takes 
       null,
     ])
     // The next pass records nothing new and still holds the item, its issue closed.
-    await sql`DELETE FROM tick_decisions`
-    await tick(deps(sql, fake))
+    const next = await tick(deps(sql, fake))
     expect([...await releaseRows(sql)]).toEqual(expected)
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual(pass)
+    expect(rowsOf(next?.decisions)).toEqual(pass)
   })
 })
 
@@ -3065,9 +3167,9 @@ Deno.test(`a release stored again for a recorded PR keeps one row`, async () => 
 Deno.test(`a live merged release with no recipe goes to a lead with the reason`, async () => {
   await withSchema(async (sql) => {
     const fake = await mergedRelease(sql)
-    await tick(deps(sql, fake))
+    const result = await tick(deps(sql, fake))
     expect([...await releaseRows(sql)]).toEqual([])
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+    expect(rowsOf(result?.decisions)).toEqual([
       [DecisionKind.Start, `${SHOP}#1`, AFTER_MERGE],
       [DecisionKind.Skipped, `${SHOP}#2`, `shop has 1 of 1 lead runs`],
     ])
@@ -3098,8 +3200,8 @@ Deno.test(`a live item with an unfinished own release and a closed issue stays q
     // Issue 1 closed with its merge, so no plan holds it.
     const fake = github(P1(2), P1(5))
     fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), state: `CLOSED` })
-    await tick(deps(sql, fake))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])[0]).toEqual(
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)[0]).toEqual(
       [DecisionKind.Skipped, `${SHOP}#1`, RELEASING],
     )
     const [row] = await sql`SELECT status FROM queue_items WHERE issue = ${SHOP + `#1`}`

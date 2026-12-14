@@ -124,6 +124,7 @@ import {
   readReleaseSteps,
   recordLoadHold,
   recordParked,
+  recordPass,
   registeredProjects,
   saveBlockerStates,
   savePlan,
@@ -566,7 +567,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     const recorded = decisions.filter((decision) =>
       !(decision.issue && kept.has(decision.issue) && ROW_KINDS.includes(decision.kind))
     )
-    await insertDecisions(tx, tickId, recorded, now)
+    await insertDecisions(tx, tickId, recorded, now, live)
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     const own = liveMains(await readRedStreaks(tx), live)
@@ -591,6 +592,15 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       now,
       overlap,
     }
+    // A pass that ended on a full ceiling or with work held has a stopped row with its reason.
+    const ended = decisions.find((decision) => decision.kind === DecisionKind.Stopped)
+    await recordPass(tx, {
+      tickId,
+      startedAt: now,
+      endedAt: deps.now(),
+      decisions,
+      stop: ended?.reason ?? room.stop,
+    })
     const result = { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold, signals }
     if (dry) throw new DryPass(result)
     return result

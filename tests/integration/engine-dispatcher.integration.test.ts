@@ -1509,32 +1509,70 @@ Deno.test(`a relation an earlier planning run recorded is listed in the next pla
   })
 })
 
+/** A `skipped` planning decision on live shop: a refusal unless `refusal` is undefined. */
+const planningSkip = (reason: string) => ({
+  kind: DecisionKind.Skipped,
+  reason: `planning acme/shop: ${reason}`,
+  project: `shop` as string | null,
+  issue: null,
+  rank: null,
+  waitsOn: [],
+  refusal: true as true | undefined,
+})
+const LIVE_SHOP = new Set([`shop`])
+
 Deno.test(`a plan refused twice for the same reason writes one skipped row, a new reason one more`, async () => {
   await withSchema(async (sql) => {
-    const refusal = (reason: string) => ({
-      kind: DecisionKind.Skipped,
-      reason: `planning acme/shop: ${reason}`,
-      project: `shop`,
-      issue: null,
-      rank: null,
-      waitsOn: [],
-      refusal: true as const,
-    })
-    const room = { ...refusal(`no room`), refusal: undefined }
+    const room = { ...planningSkip(`no room`), refusal: undefined }
     for (const reason of [`its repository is odd`, `its repository is odd`, `a new reason`]) {
       await sql.begin(async (tx) => {
-        const kept = await unrecordedRefusals(tx, [refusal(reason), room])
-        await insertDecisions(tx, uuidV7(), kept, NOW)
+        const kept = await unrecordedRefusals(tx, [planningSkip(reason), room])
+        await insertDecisions(tx, uuidV7(), kept, NOW, LIVE_SHOP)
       })
     }
+    // The live project's other planning skip is no row.
     const rows = await sql`SELECT reason FROM tick_decisions ORDER BY id`
     expect(rows.map((row) => row.reason)).toEqual([
       `planning acme/shop: its repository is odd`,
-      `planning acme/shop: no room`,
-      `planning acme/shop: no room`,
       `planning acme/shop: a new reason`,
-      `planning acme/shop: no room`,
     ])
+  })
+})
+
+Deno.test(`a skipped decision of no project is no row unless it is a refusal`, async () => {
+  await withSchema(async (sql) => {
+    const none = { ...planningSkip(`no room`), project: null, refusal: undefined }
+    const refused = { ...planningSkip(`its repository is odd`), project: null }
+    await sql.begin((tx) => insertDecisions(tx, uuidV7(), [none, refused], NOW, LIVE_SHOP))
+    const rows = await sql`SELECT reason FROM tick_decisions ORDER BY id`
+    expect(rows.map((row) => row.reason)).toEqual([`planning acme/shop: its repository is odd`])
+  })
+})
+
+Deno.test(`every kind but skipped is a row of a live project, in order`, async () => {
+  await withSchema(async (sql) => {
+    const kinds = Object.values(DecisionKind).filter((kind) => typeof kind === `number`)
+      .filter((kind) => kind !== DecisionKind.Skipped)
+    const decisions = kinds.map((kind, rank) => ({
+      kind,
+      reason: `kind ${kind}`,
+      project: `shop`,
+      issue: `acme/shop#${kind}`,
+      rank,
+      waitsOn: [`acme/shop#99`],
+    }))
+    await sql.begin((tx) => insertDecisions(tx, uuidV7(), decisions, NOW, LIVE_SHOP))
+    const rows = await sql`SELECT kind, reason, project, issue, rank, waits_on, at
+      FROM tick_decisions ORDER BY id`
+    expect(rows.map((row) => ({ ...row }))).toEqual(decisions.map((d) => ({
+      kind: d.kind,
+      reason: d.reason,
+      project: d.project,
+      issue: d.issue,
+      rank: d.rank,
+      waits_on: d.waitsOn,
+      at: NOW,
+    })))
   })
 })
 

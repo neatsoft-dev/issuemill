@@ -57,7 +57,8 @@ Lead runs start from an empty environment and still use the keyring.
 
 A systemd user service runs the new engine's tick as soon as a lead slot frees, after a settings
 change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)). Each
-pass writes its decision rows to `tick_decisions`. A project in shadow mode, which every project is
+pass writes its decision rows to `tick_decisions`, but none for a live project's skipped items,
+and one summary row to `tick_passes` ([what a pass writes](engine-queue.md#what-a-pass-writes)). A project in shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where `claude` is.
@@ -75,10 +76,11 @@ systemctl --user restart issuemill-engine-dispatcher.service
 
 Check that it runs and read its passes, one short `dispatcher: tick` line each: the tick's id, a
 count per decision kind, the stop reasons, the load hold, the queue changes and the waiting read.
-Each decision and its reason is in the `tick_decisions` table, not the journal. A waiting item's
-`skipped` row (kind 2) names what it waits on, or says it waits until its issue changes because it
-names nothing; its `queue_items` row holds the same: the waits in `waits_on`, or, with none, that
-note before the run's summary in `reason`:
+Each decision and its reason is in the `tick_decisions` table for 30 days, not the journal, except a
+live project's `skipped` ones, which are no row. A waiting item's `queue_items` row names what it
+waits on: the waits in `waits_on`, or, with none, the note that it waits until its issue changes,
+before the run's summary in `reason`. A shadow project's waiting item also has a `skipped` row
+(kind 2) saying the same. Each pass's duration, counts and stop reason are in `tick_passes`:
 
 ```sh
 systemctl --user status issuemill-engine-dispatcher.service --no-pager

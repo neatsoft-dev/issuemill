@@ -2396,7 +2396,7 @@ CREATE TABLE queue_releases (
 );
 
 -- One row per decision of a tick: what it would start, skipped, found waiting or dropped, or why
--- it stopped.
+-- it stopped. A live project's skipped item is no row, except a planning refusal; kept 30 days.
 CREATE TABLE tick_decisions (
     id UUID PRIMARY KEY,
     -- Every row of one tick shares it.
@@ -3029,6 +3029,17 @@ CREATE TABLE tick_load_holds (
     value FLOAT8 NOT NULL,
     lim FLOAT8 NOT NULL,
     let_through JSONB
+);
+
+-- One row per tick pass (docs/engine-queue.md, "One pass"): its start, its duration in
+-- milliseconds, its decisions counted by kind (`{"2": 760}`, skipped ones included) and why it
+-- stopped or held, NULL when it ran to the end. The tick deletes rows older than 30 days.
+CREATE TABLE tick_passes (
+    tick_id UUID PRIMARY KEY,
+    started_at TIMESTAMPTZ(3) NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    counts JSONB NOT NULL,
+    stop TEXT
 );
 
 -- The red streaks the shadow tick has decided (docs/engine-queue.md). `issue` is the streak's fix
