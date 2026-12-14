@@ -133,6 +133,12 @@ a file.
 shares, so run it once. The hook picks one of three checks from the files the push changes against
 `origin/main`.
 
+Every check runs on CI's Deno, the version `DENO_VERSION` in `infra/envs/.env.example` pins, since
+another version formats some Markdown differently. On a host with another version the hook
+downloads the pinned one once into `${XDG_CACHE_HOME:-~/.cache}/deno-pinned/<version>/`, which
+every checkout shares, and says so. When that download fails, it says so and checks on the host's
+Deno; a red format or lint check may then come from the version difference.
+
 The full check runs when the push sets `FULL_CHECK=1` (`FULL_CHECK=1 git push`), changes
 `deno.lock` or any `deno.json` or `deno.jsonc`, changes a path git quotes, or has no history shared
 with `origin/main`. It runs `deno install --frozen` with CI's three

@@ -7,21 +7,44 @@
  * With `FAKE_DENO_RED` set, only that task (or `check`, the type check) fails instead, printing
  * `FAKE_DENO_RED_OUTPUT`, on
  * stderr for `lint:check` and on stdout for the others. The repository holds the real
- * `infra/scripts/heavy.sh`, pointed at a fake limiter that counts its slots.
+ * `infra/scripts/heavy.sh`, pointed at a fake limiter that counts its slots. The fake reports Deno
+ * `HOST_DENO`, and its `upgrade` writes a fake pinned binary into the push's XDG_CACHE_HOME.
  */
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 
 const HOOK = new URL(`../.githooks/pre-push`, import.meta.url)
 const HEAVY = new URL(`../infra/scripts/heavy.sh`, import.meta.url)
+/** The Deno version the fake `deno` reports, as on a host newer than the pinned 2.9.7. */
+const HOST_DENO = `2.9.9`
 
 // Never calls the real deno; the depth variable stops it from running itself. SLOT says whether
-// the call ran inside the fake limiter's slot.
+// the call ran inside the fake limiter's slot. `--version` answers HOST_DENO unlogged. `upgrade`
+// writes a pinned binary to its --output path, unless FAKE_DENO_UPGRADE_FAILS is set: a script
+// that runs this fake with FAKE_DENO_PINNED set, so its calls are logged as `pinned <version>: …`.
 const FAKE_DENO = `#!/bin/sh
+if [ "$1" = --version ]; then
+  version=$FAKE_DENO_PINNED
+  [ -n "$version" ] || version=${HOST_DENO}
+  echo "deno $version (stable, release, x86_64-unknown-linux-gnu)"
+  exit 0
+fi
 [ -n "$FAKE_DENO_DEPTH" ] && exit 99
 export FAKE_DENO_DEPTH=1
-printf '%s LANG=%s LC_ALL=%s GIT_DIR=%s SLOT=%s\\n' "$*" "$LANG" "$LC_ALL" "$GIT_DIR" \\
-  "$FAKE_HEAVY_SLOT" >> "$FAKE_DENO_LOG"
+pinned=
+[ -n "$FAKE_DENO_PINNED" ] && pinned="pinned $FAKE_DENO_PINNED: "
+printf '%s%s LANG=%s LC_ALL=%s GIT_DIR=%s SLOT=%s\\n' "$pinned" "$*" "$LANG" "$LC_ALL" \\
+  "$GIT_DIR" "$FAKE_HEAVY_SLOT" >> "$FAKE_DENO_LOG"
+if [ "$1" = upgrade ]; then
+  [ -n "$FAKE_DENO_UPGRADE_FAILS" ] && exit 1
+  while [ $# -gt 0 ]; do
+    case $1 in --version) version=$2 ;; --output) output=$2 ;; esac
+    shift
+  done
+  printf '#!/bin/sh\\nexport FAKE_DENO_PINNED=%s\\nexec %s "$@"\\n' "$version" "$0" > "$output"
+  chmod +x "$output"
+  exit 0
+fi
 if [ "$1" = install ]; then
   [ "$(grep -c '^install' "$FAKE_DENO_LOG")" -gt "$FAKE_DENO_INSTALL_FAILS" ]
   exit
@@ -119,6 +142,10 @@ interface Repo {
   slots(): Promise<number>
   /** The sha the bare remote holds for a branch, or `` when it has none. */
   remoteSha(branch: string): Promise<string>
+  /** The pushes' XDG_CACHE_HOME, where the hook keeps pinned Deno binaries. */
+  cache: string
+  /** Makes the fake `deno upgrade` fail from now on, as a failed download does. */
+  failUpgrade(): void
 }
 
 /** A work tree whose `main` is pushed to a bare remote, with the hook installed afterwards. */
@@ -144,6 +171,8 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     let red = { task: ``, output: `` }
     let limiterExit = ``
     let fullCheck = ``
+    let upgradeFails = ``
+    const cache = `${dir}/cache`
 
     const run = async (cwd: string, args: string[], checkStatus = 0, editDuringCheck = ``) => {
       const { code, stdout, stderr } = await new Deno.Command(`git`, {
@@ -173,6 +202,8 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           FAKE_HEAVY_LOG: heavyLog,
           FAKE_HEAVY_EXIT: limiterExit,
           FULL_CHECK: fullCheck,
+          XDG_CACHE_HOME: cache,
+          FAKE_DENO_UPGRADE_FAILS: upgradeFails,
         },
       }).output()
       const decoder = new TextDecoder()
@@ -230,6 +261,10 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           `--format=%(objectname)`,
           `refs/heads/${branch}`,
         ])).trim(),
+      cache,
+      failUpgrade: () => {
+        upgradeFails = `1`
+      },
     })
   } finally {
     await Deno.remove(dir, { recursive: true })
@@ -923,4 +958,83 @@ Deno.test(`a read-only marker folder never refuses the push`, () =>
     const push = await pushFiles(repo, [`deno.lock`])
     expect(push.code).toBe(0)
     expect(await repo.remoteSha(`feature`)).not.toBe(``)
+  }))
+
+/**
+ * Commits `infra/envs/.env.example` on main, holding `DENO_VERSION=<version>` among other lines
+ * when a version is given, and makes that commit origin/main.
+ */
+async function pinDeno(repo: Repo, version?: string) {
+  const pin = version ? `DENO_VERSION=${version}\n` : ``
+  await Deno.mkdir(`${repo.work}/infra/envs`, { recursive: true })
+  await Deno.writeTextFile(`${repo.work}/infra/envs/.env.example`, `A=1\n${pin}B=2\n`)
+  await repo.git([`add`, `.`])
+  await repo.git([`commit`, `-qm`, `pin`])
+  await repo.git([`update-ref`, `refs/remotes/origin/main`, `HEAD`])
+}
+
+/** The fake deno's `upgrade` calls, one line each. */
+const upgrades = async (repo: Repo) =>
+  (await repo.calls()).filter((line) => line.startsWith(`upgrade`))
+
+const PINNED_CHECK = `pinned 2.9.7: ${FORMAT_CHECK}`
+const ON_PINNED =
+  `pre-push: this host runs Deno 2.9.9; the repository pins 2.9.7 (DENO_VERSION), so the check runs on 2.9.7.`
+
+Deno.test(`a host Deno equal to DENO_VERSION downloads nothing and says nothing`, () =>
+  withRepo(async (repo) => {
+    await pinDeno(repo, HOST_DENO)
+    const push = await pushFiles(repo, [`notes.md`])
+    expect(push.code).toBe(0)
+    expect(await repo.calls()).toEqual([FORMAT_CHECK])
+    expect(push.output).not.toContain(`pre-push:`)
+  }))
+
+Deno.test(`a repository without DENO_VERSION runs the check on the host Deno`, () =>
+  withRepo(async (repo) => {
+    await pinDeno(repo)
+    const push = await pushFiles(repo, [`notes.md`])
+    expect(push.code).toBe(0)
+    expect(await repo.calls()).toEqual([FORMAT_CHECK])
+    expect(push.output).not.toContain(`pre-push:`)
+  }))
+
+Deno.test(`a host Deno other than DENO_VERSION downloads the pinned one and checks on it`, () =>
+  withRepo(async (repo) => {
+    await pinDeno(repo, `2.9.7`)
+    const push = await pushFiles(repo, [`notes.md`])
+    expect(push.code).toBe(0)
+    const [upgrade, ...rest] = await repo.calls()
+    expect(upgrade).toContain(
+      `upgrade --quiet --version 2.9.7 --output ${repo.cache}/deno-pinned/2.9.7/`,
+    )
+    expect(rest).toEqual([PINNED_CHECK])
+    expect(push.output).toContain(ON_PINNED)
+  }))
+
+Deno.test(`a pinned Deno already in the cache is used without a second download`, () =>
+  withRepo(async (repo) => {
+    await pinDeno(repo, `2.9.7`)
+    await pushFiles(repo, [`notes.md`])
+    await repo.git([`switch`, `-qc`, `again`])
+    await commitFiles(repo, [`more.md`])
+    const push = await repo.git([`push`, `origin`, `again`], 0)
+    expect(push.code).toBe(0)
+    expect(await upgrades(repo)).toHaveLength(1)
+    expect((await repo.calls()).slice(-1)).toEqual([PINNED_CHECK])
+    expect(push.output).toContain(ON_PINNED)
+  }))
+
+Deno.test(`a failed download of the pinned Deno checks on the host one and says why`, () =>
+  withRepo(async (repo) => {
+    await pinDeno(repo, `2.9.7`)
+    repo.failUpgrade()
+    const push = await pushFiles(repo, [`notes.md`])
+    expect(push.code).toBe(0)
+    expect(await upgrades(repo)).toHaveLength(1)
+    expect((await repo.calls()).slice(1)).toEqual([FORMAT_CHECK])
+    expect(push.output).toContain(
+      `pre-push: this host runs Deno 2.9.9; the repository pins 2.9.7 (DENO_VERSION), but its` +
+        ` download failed, so the check runs on 2.9.9.`,
+    )
   }))

@@ -8,7 +8,9 @@
 # - full: `FULL_CHECK=1` in the push's environment, a change to `deno.lock` or any `deno.json(c)`,
 #   a path git quotes, or no diff against origin/main. Runs the install, then each part of
 #   `deno task check:all` in turn, in one heavy.sh slot, and records the tree when it passes.
-# Every mode checks the working tree, not the pushed commit. Install: `deno task hooks:install`.
+# Every mode checks the working tree, not the pushed commit, on the Deno version DENO_VERSION in
+# infra/envs/.env.example pins, kept in ${XDG_CACHE_HOME:-~/.cache}/deno-pinned/<version>/.
+# Install: `deno task hooks:install`.
 # Git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
 
 # One empty file per tree that passed the full check, shared by every linked worktree.
@@ -92,6 +94,31 @@ unset $(git rev-parse --local-env-vars)
 
 # CI's locale: some tests format dates and numbers differently in another one.
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+
+# CI's Deno: another version formats some Markdown differently, so every mode runs on the version
+# DENO_VERSION in infra/envs/.env.example pins. A host with another one downloads it once into a
+# cache every checkout shares; the download goes to a temp name first, so a concurrent push never
+# runs half a binary. A failed download keeps the host's Deno and says so.
+want=$(sed -n 's/^DENO_VERSION=//p' infra/envs/.env.example 2>/dev/null)
+if [ -n "$want" ]; then
+  have=$(deno --version | sed -n '1s/^deno \([^ ]*\).*/\1/p')
+  if [ "$want" != "$have" ]; then
+    pinned=${XDG_CACHE_HOME:-$HOME/.cache}/deno-pinned/$want
+    differ="pre-push: this host runs Deno $have; the repository pins $want (DENO_VERSION)"
+    if [ -x "$pinned/deno" ] || {
+      mkdir -p "$pinned" &&
+        timeout 300 deno upgrade --quiet --version "$want" --output "$pinned/deno.$$" &&
+        mv "$pinned/deno.$$" "$pinned/deno"
+    }; then
+      export PATH="$pinned:$PATH"
+      echo "$differ, so the check runs on $want." >&2
+    else
+      rm -f "$pinned/deno.$$"
+      echo "$differ, but its download failed, so the check runs on $have." \
+        "A red format or lint check may come from that difference." >&2
+    fi
+  fi
+fi
 
 if [ "$needed" = format ]; then
   deno task fmt:check
