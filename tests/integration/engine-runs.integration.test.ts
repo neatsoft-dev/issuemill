@@ -60,7 +60,10 @@ import {
   ingestState,
   runEvents,
   saveIngest,
+  saveNote,
 } from "@server/engine-runs/store.ts"
+import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
+import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
@@ -2891,4 +2894,182 @@ Deno.test(`run pushes: the supervisor sends a push while claude still runs, and 
     expect(pushedWhileRunning).toBe(1)
     expect(w.pushed).toEqual([[push, id]])
   })
+})
+
+/** A `changed` no writer sends: the mark {@link Hints.fence} announces. */
+const FENCE = 999_999
+
+/** The `engine_change` hints of one test's schema (docs/engine-mirror.md, "Change notifications"). */
+interface Hints {
+  /**
+   * Announces a fence on the test's one connection and waits up to 5 s for it, so every hint that
+   * connection sent before has arrived. Answers how many hints, fences left out, arrived by then.
+   */
+  fence(): Promise<number>
+}
+
+/** Runs `body` while a listener of its own counts the hints of `sql`'s schema. */
+async function withHints(sql: postgres.Sql, body: (hints: Hints) => Promise<void>): Promise<void> {
+  const [{ schema }] = await sql`SELECT current_schema() AS schema`
+  const listener = postgres({
+    ...buildPostgresOptions(requireDbConnection()),
+    max: 1,
+    onnotice: () => {},
+  })
+  const heard: number[] = []
+  const fences = () => heard.filter((changed) => changed === FENCE).length
+  try {
+    // Only this schema's hints: integration files running in parallel announce on the same channel.
+    await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+      const hint = JSON.parse(payload)
+      if (hint.schema === schema) heard.push(hint.changed)
+    })
+    await body({
+      async fence() {
+        const want = fences() + 1
+        await announceEngineChange(sql, FENCE)
+        const deadline = Date.now() + 5000
+        while (fences() < want) {
+          if (Date.now() > deadline) throw new Error(`no engine_change fence within 5 s`)
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        return heard.filter((changed) => changed !== FENCE).length
+      },
+    })
+  } finally {
+    await listener.end({ timeout: 5 })
+  }
+}
+
+Deno.test(`finish announces an engine change after it settles the closed run`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const id = await started(w)
+      let atSettle = 0
+      w.settle.run = async () => {
+        atSettle = await hints.fence()
+      }
+      await finish(w.deps, id)
+      expect(w.settled).toHaveLength(1)
+      expect(await hints.fence()).toBeGreaterThan(atSettle)
+    })
+  )
+})
+
+Deno.test(`finish still announces an engine change after a settle that throws`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const id = await started(w)
+      let atSettle = 0
+      w.settle.run = async () => {
+        atSettle = await hints.fence()
+        throw new Error(`no database`)
+      }
+      const { body } = await finish(w.deps, id)
+      expect(body).toMatchObject({ success: true, output: { id, status: `failed` } })
+      expect(w.settled).toHaveLength(1)
+      expect(await hints.fence()).toBeGreaterThan(atSettle)
+    })
+  )
+})
+
+Deno.test(`a second finish announces no engine change`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const id = await started(w)
+      await finish(w.deps, id)
+      const before = await hints.fence()
+      await finish(w.deps, id)
+      expect(await hints.fence()).toBe(before)
+    })
+  )
+})
+
+Deno.test(`a gone unit's run closed as stopped announces an engine change after it is settled`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const id = await started(w)
+      w.boot.at = new Date(T0.getTime() + 30_000)
+      let atSettle = 0
+      w.settle.run = async () => {
+        atSettle = await hints.fence()
+      }
+      await goneAfterMinute(w, id)
+      expect(w.settled.map((run) => run.status)).toEqual([RunStatus.Stopped])
+      expect(await hints.fence()).toBeGreaterThan(atSettle)
+    })
+  )
+})
+
+Deno.test(`a started run announces one engine change, and a second lead refused on its issue none`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const before = await hints.fence()
+      await started(w, LEAD)
+      expect(await hints.fence()).toBe(before + 1)
+      expect((await start(w.deps, LEAD)).code).toBe(1)
+      expect(await hints.fence()).toBe(before + 1)
+    })
+  )
+})
+
+Deno.test(`a note on a run announces an engine change, a note on no run none`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const id = await started(w)
+      const before = await hints.fence()
+      expect(await saveNote(sql, id, `reading the issue`, w.deps.now())).toBe(true)
+      expect(await hints.fence()).toBe(before + 1)
+      expect(await saveNote(sql, uuidV7(), `lost`, w.deps.now())).toBe(false)
+      expect(await hints.fence()).toBe(before + 1)
+    })
+  )
+})
+
+Deno.test(`a read that moves a run's offset announces an engine change, a stale one none`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      const id = await started(w)
+      const { offset, estimate } = (await ingestState(sql, id))!
+      const step = {
+        from: offset,
+        to: offset + 1,
+        estimate,
+        tools: [],
+        activity: `listing files`,
+        outcome: null,
+        limits: null,
+        at: w.deps.now(),
+      }
+      const before = await hints.fence()
+      expect(await saveIngest(sql, id, step)).toBe(true)
+      expect(await hints.fence()).toBe(before + 1)
+      expect(await saveIngest(sql, id, step)).toBe(false)
+      expect(await hints.fence()).toBe(before + 1)
+    })
+  )
+})
+
+Deno.test(`a newer usage reading announces an engine change, an older one kept out none`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const resetsAt = new Date(T0.getTime() + 3_600_000)
+      const reading = (percent: number): UsageReading => ({
+        session: { percent, resetsAt },
+        weekly: null,
+      })
+      const before = await hints.fence()
+      await saveUsage(sql, `personal`, reading(10), T0)
+      expect(await hints.fence()).toBe(before + 1)
+      await saveUsage(sql, `personal`, reading(5), T0)
+      expect(await hints.fence()).toBe(before + 1)
+    })
+  )
 })

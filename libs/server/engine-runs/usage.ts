@@ -5,6 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 
 /** One window of a reading: percent used, and when it resets, `null` when the source says not. */
 export interface UsageWindow {
@@ -26,10 +27,11 @@ export interface UsageReading {
  * The event has no time of its own, so a late-read reading is told apart by its windows: within
  * one window usage only grows. A reading is older, and leaves the row untouched, when a window it
  * carries with a reset time resets before the stored one, or at the same time with a lower
- * percent. An equal reading is saved, so `read_at` stays fresh.
+ * percent. An equal reading is saved, so `read_at` stays fresh. A saved reading announces the change
+ * (`announceEngineChange`), at the commit when `sql` is a transaction; an older one announces nothing.
  */
 export async function saveUsage(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   account: string,
   reading: UsageReading,
   at: Date,
@@ -39,7 +41,7 @@ export async function saveUsage(
   const weeklyPercent = sql`${weekly?.percent ?? null}::int4`
   const sessionReset = sql`${session?.resetsAt ?? null}::timestamptz`
   const weeklyReset = sql`${weekly?.resetsAt ?? null}::timestamptz`
-  await sql`
+  const saved = await sql`
     INSERT INTO engine_usage AS u
       (account, session, weekly, session_resets_at, weekly_resets_at, read_at)
     VALUES (${account}, COALESCE(${sessionPercent}, 0), COALESCE(${weeklyPercent}, 0),
@@ -61,4 +63,5 @@ export async function saveUsage(
       OR excluded.weekly_resets_at IS NOT NULL AND u.weekly_resets_at IS NOT NULL AND (
         u.weekly_resets_at > excluded.weekly_resets_at OR
         (u.weekly_resets_at = excluded.weekly_resets_at AND u.weekly > excluded.weekly)))`
+  await announceEngineChange(sql, saved.count)
 }

@@ -184,8 +184,9 @@ so a project that moves shows on the next read.
 
 ## Live updates
 
-1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, and
-   an answer or Undo on "Needs you" send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
+1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, an
+   answer or Undo on "Needs you", and a run's start, note, read of its events, usage reading and
+   end ([engine-runs.md](engine-runs.md#units-and-state)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only

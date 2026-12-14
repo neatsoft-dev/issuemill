@@ -124,11 +124,18 @@ Deno.test(`a first turn about a run starts a read run on its data, links it and 
         if (JSON.parse(payload).schema === schema) notices.push(JSON.parse(payload))
       })
       expect(await chatPass(deps)).toEqual([`chat: started run ${turnId}`])
+      // A marker of its own, sent last, shows that no later hint was on its way.
+      await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL},
+        json_build_object('changed', 9, 'schema', current_schema())::text)`
       const deadline = Date.now() + 5000
-      while (notices.length === 0 && Date.now() < deadline) {
+      while (notices.length < 3 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
-      expect(notices).toEqual([{ changed: 1, schema }])
+      // The run's insert announces one, and the link to the turn one more.
+      expect(notices).toEqual([{ changed: 1, schema }, { changed: 1, schema }, {
+        changed: 9,
+        schema,
+      }])
     } finally {
       await listener.end({ timeout: 5 })
     }

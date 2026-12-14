@@ -544,6 +544,14 @@ In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the
 [transcript import](engine-import.md) fill.
 
+The writes an open page shows announce `engine_change` at their commit
+([engine-mirror.md](engine-mirror.md#change-notifications)): a run added, a note, a read of
+`events.jsonl` that moved its offset, a saved usage reading, and the run's end. `finish`, and the
+close of a run whose unit is gone, announce once more after the queue item is settled and the
+failure hold checked, so the page shows those too, also when one of them failed. A failed hint
+there is an error event of the run (`finish`) or a log line (a gone unit), and the run stays
+closed. A write that changed nothing announces nothing.
+
 ## One lead per issue
 
 `runs.issue` names the issue or pull request a run works on, as `owner/repo#n`. GitHub numbers both

@@ -52,10 +52,12 @@ function toRun(row: postgres.Row): Run {
 /**
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
- * A `finishing` run is marked so the load hold counts it while it runs (`runs.finishing`).
+ * A `finishing` run is marked so the load hold counts it while it runs (`runs.finishing`). An added
+ * run announces the change (`announceEngineChange`) at its commit.
  */
 export async function insertRun(sql: postgres.Sql, run: Run, finishing = false): Promise<boolean> {
-  const added = await sql`
+  return await sql.begin(async (tx) => {
+    const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
       allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
@@ -64,7 +66,9 @@ export async function insertRun(sql: postgres.Sql, run: Run, finishing = false):
       ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId},
       ${run.provider ?? Provider.Claude})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
-  return added.count === 1
+    await announceEngineChange(tx, added.count)
+    return added.count === 1
+  })
 }
 
 /** One run, or null. */
@@ -113,7 +117,8 @@ export async function saveIssueLink(
 
 /**
  * Records the note `text` of run `id` as an event and as the run's activity, each cut to its limit.
- * Answers false, and saves nothing, when no run has that id.
+ * A saved note announces the change (`announceEngineChange`) at its commit. Answers false, and
+ * saves and announces nothing, when no run has that id.
  */
 export async function saveNote(
   sql: postgres.Sql,
@@ -126,6 +131,7 @@ export async function saveNote(
     if (run.count !== 1) return false
     await tx`INSERT INTO run_events (id, run_id, at, kind, detail)
       VALUES (${uuidV7()}, ${id}, ${at}, ${RunEventKind.Note}, ${text.slice(0, DETAIL_MAX)})`
+    await announceEngineChange(tx, run.count)
     return true
   })
 }
@@ -183,7 +189,8 @@ export interface IngestStep {
 
 /**
  * Saves one read in one transaction: its tool events, the activity, the result event, the new
- * offset and estimate, and its usage reading as the run's account's (`saveUsage`). Answers false, and saves nothing, when the offset is no longer `step.from`.
+ * offset and estimate, and its usage reading as the run's account's (`saveUsage`). A saved read announces the change (`announceEngineChange`) at its commit. Answers
+ * false, and saves and announces nothing, when the offset is no longer `step.from`.
  */
 export async function saveIngest(
   sql: postgres.Sql,
@@ -198,6 +205,7 @@ export async function saveIngest(
       WHERE id = ${id} AND events_offset = ${step.from}
       RETURNING account`
     if (moved.count !== 1) return false
+    await announceEngineChange(tx, moved.count)
     if (step.limits) await saveUsage(tx, moved[0].account, step.limits, step.at)
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},

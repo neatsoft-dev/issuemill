@@ -14,6 +14,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink } from "@server/engine-asks/ask.ts"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
@@ -810,6 +811,15 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       pauseError = `the failure hold was not checked: ${(error as Error).message}`.slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, pauseError, deps.now())
     }
+    try {
+      // closeRun announced the end before the steps above wrote the queue item, the asks and the
+      // hold, so an open page reads again once they are in.
+      await announceEngineChange(deps.sql, 1)
+    } catch (error) {
+      // A missed hint only delays a page; the run stays closed, and the event says what failed.
+      const message = `the settled run was not announced: ${(error as Error).message}`
+      await addEvent(deps.sql, id, RunEventKind.Error, message.slice(0, 300), deps.now())
+    }
   }
   await deps.files.remove(paths.stopFlag).catch(() => {})
   const closed = STATUS_NAMES[(await getRun(deps.sql, id))!.status]
@@ -913,6 +923,12 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
         await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
       } catch (error) {
         logError(`run.failure_hold_failed`, run.id, error)
+      }
+      try {
+        // As in finish: once the queue item and the hold are written.
+        await announceEngineChange(deps.sql, 1)
+      } catch (error) {
+        logError(`run.announce_failed`, run.id, error)
       }
     }
   }

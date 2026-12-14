@@ -99,7 +99,7 @@ operator, and an open dashboard reads the overview again
 at least 1 is dropped.
 
 The [transcript import](engine-import.md) announces on the same channel, after a pass that changed
-rows.
+rows, and so do a run's writes ([engine-runs.md](engine-runs.md#units-and-state)).
 
 The channel is shared by everything connected to the same database, so a second instance on that
 database hears the same notifications.
