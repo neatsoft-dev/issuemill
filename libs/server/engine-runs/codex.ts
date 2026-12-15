@@ -11,6 +11,7 @@ import { AccountName } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
 import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { hookSettings } from "./claude-args.ts"
+import { callCost } from "./cost.ts"
 import type { RunFilesPort } from "./files.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
@@ -389,6 +390,21 @@ export async function readThreadId(files: RunFilesPort, events: string): Promise
 const newest = (names: string[], pattern: RegExp) =>
   names.filter((n) => pattern.test(n)).sort().reverse()
 
+/** The {@link SESSION_DAYS} newest `sessions/YYYY/MM/DD` folders under `codexHomeDir`. */
+async function sessionDays(files: AccountFilesPort, codexHomeDir: string): Promise<string[]> {
+  const root = `${codexHomeDir}/sessions`
+  const days: string[] = []
+  for (const year of newest(await files.list(root), /^\d{4}$/)) {
+    for (const month of newest(await files.list(`${root}/${year}`), /^\d{2}$/)) {
+      for (const day of newest(await files.list(`${root}/${year}/${month}`), /^\d{2}$/)) {
+        days.push(`${root}/${year}/${month}/${day}`)
+        if (days.length === SESSION_DAYS) return days
+      }
+    }
+  }
+  return days
+}
+
 /**
  * The session file of `threadId` under `codexHomeDir`: `sessions/YYYY/MM/DD/rollout-…-<id>.jsonl`,
  * searched in the {@link SESSION_DAYS} newest day folders, or `null`.
@@ -398,24 +414,180 @@ export async function findSessionFile(
   codexHomeDir: string,
   threadId: string,
 ): Promise<string | null> {
-  const root = `${codexHomeDir}/sessions`
-  const days: string[] = []
-  for (const year of newest(await files.list(root), /^\d{4}$/)) {
-    for (const month of newest(await files.list(`${root}/${year}`), /^\d{2}$/)) {
-      for (const day of newest(await files.list(`${root}/${year}/${month}`), /^\d{2}$/)) {
-        days.push(`${root}/${year}/${month}/${day}`)
-        if (days.length === SESSION_DAYS) break
-      }
-      if (days.length === SESSION_DAYS) break
-    }
-    if (days.length === SESSION_DAYS) break
-  }
-  for (const dir of days) {
+  for (const dir of await sessionDays(files, codexHomeDir)) {
     const name = (await files.list(dir))
       .find((entry) => entry.startsWith(`rollout-`) && entry.endsWith(`-${threadId}.jsonl`))
     if (name) return `${dir}/${name}`
   }
   return null
+}
+
+/**
+ * How many bytes of a rollout file's start are read for its first line, the `session_meta` that
+ * says which thread spawned it; a first line longer than this is no child's.
+ */
+export const ROLLOUT_HEAD_BYTES = 256 * 1024
+
+/** How many bytes of a child's rollout file are read at a time. */
+export const ROLLOUT_CHUNK_BYTES = 1024 * 1024
+
+/** The longest line of a child's rollout file that is parsed; a longer one is skipped unread. */
+export const ROLLOUT_LINE_MAX = 1024 * 1024
+
+/**
+ * A rollout's first line when a subagent wrote it: its thread and the thread that spawned it. Only
+ * the first line names the file's own thread: a forked child copies its parent's meta after it.
+ */
+const ChildMeta = type({
+  type: `'session_meta'`,
+  payload: {
+    id: `0 < string <= 64`,
+    source: { subagent: { thread_spawn: { parent_thread_id: `0 < string <= 64` } } },
+  },
+})
+
+/** The model the turns after a rollout's `turn_context` run on. */
+const TurnContext = type({ type: `'turn_context'`, payload: { model: `0 < string <= 128` } })
+
+const RolloutUsage = type({
+  "input_tokens?": tokens,
+  "cached_input_tokens?": tokens,
+  "output_tokens?": tokens,
+})
+
+/**
+ * A rollout's usage after a call: the thread's total so far and the last call's. `info` is null on
+ * an event that carries only the limits.
+ */
+const RolloutTokens = type({
+  type: `'event_msg'`,
+  payload: {
+    type: `'token_count'`,
+    info: type({ total_token_usage: RolloutUsage, last_token_usage: RolloutUsage }).or(`null`),
+  },
+})
+
+/**
+ * The thread that wrote rollout `path` and the one that spawned it, read from the file's first line
+ * within {@link ROLLOUT_HEAD_BYTES}; `null` for a file that is gone, unreadable, or not a child's.
+ */
+async function readChildMeta(
+  files: AccountFilesPort,
+  path: string,
+): Promise<{ id: string; parent: string } | null> {
+  const bytes = await files.readFrom(path, 0, ROLLOUT_HEAD_BYTES).catch(() => null)
+  if (!bytes) return null
+  const text = new TextDecoder().decode(bytes)
+  const end = text.indexOf(`\n`)
+  if (end < 0 && bytes.length === ROLLOUT_HEAD_BYTES) return null
+  const meta = ChildMeta(parse(end < 0 ? text : text.slice(0, end)))
+  if (meta instanceof type.errors) return null
+  return { id: meta.payload.id, parent: meta.payload.source.subagent.thread_spawn.parent_thread_id }
+}
+
+/**
+ * The lines of `path`, read {@link ROLLOUT_CHUNK_BYTES} at a time; a line over
+ * {@link ROLLOUT_LINE_MAX} is skipped, so memory stays within a chunk and a line.
+ */
+async function* rolloutLines(files: AccountFilesPort, path: string): AsyncGenerator<string> {
+  const size = await files.size(path)
+  if (size === null) return
+  const decoder = new TextDecoder()
+  let carry = ``
+  let skipping = false
+  for (let offset = 0; offset < size;) {
+    const bytes = await files.readFrom(path, offset, ROLLOUT_CHUNK_BYTES)
+    if (!bytes || bytes.length === 0) return
+    offset += bytes.length
+    const lines = (carry + decoder.decode(bytes, { stream: true })).split(`\n`)
+    carry = lines.pop()!
+    for (const line of lines) {
+      if (skipping) skipping = false
+      else if (line.length <= ROLLOUT_LINE_MAX) yield line
+    }
+    if (carry.length > ROLLOUT_LINE_MAX) {
+      carry = ``
+      skipping = true
+    }
+  }
+  const last = carry + decoder.decode()
+  if (!skipping && last.length <= ROLLOUT_LINE_MAX) yield last
+}
+
+/**
+ * The cost in micros of the calls in child rollout `path`, each priced alone with `callCost` (a
+ * long prompt's rate applies per call). A call is a `token_count` whose thread total differs from
+ * the one before it, priced from its last call's usage at the model of the latest `turn_context`,
+ * or `model` before one; an unpriced model counts 0.
+ */
+async function childMicros(files: AccountFilesPort, path: string, model: string): Promise<number> {
+  let micros = 0
+  let current = model
+  let previous = ``
+  for await (const line of rolloutLines(files, path)) {
+    // Most lines are messages and tool output: only these two kinds are worth parsing.
+    if (!line.includes(`"turn_context"`) && !line.includes(`"token_count"`)) continue
+    const value = parse(line)
+    const turn = TurnContext(value)
+    if (!(turn instanceof type.errors)) {
+      current = turn.payload.model
+      continue
+    }
+    const count = RolloutTokens(value)
+    if (count instanceof type.errors || !count.payload.info) continue
+    const total = JSON.stringify(count.payload.info.total_token_usage)
+    if (total === previous) continue
+    previous = total
+    const { input_tokens = 0, cached_input_tokens = 0, output_tokens = 0 } =
+      count.payload.info.last_token_usage
+    micros += callCost(current, {
+      input_tokens: Math.max(0, input_tokens - cached_input_tokens),
+      cache_read_input_tokens: cached_input_tokens,
+      output_tokens,
+    }) ?? 0
+  }
+  return micros
+}
+
+/**
+ * The cost in micros of the subagents Codex spawned itself during run `events`, which its stream
+ * never counts: each writes its own rollout under `codexHomeDir`'s {@link SESSION_DAYS} newest day
+ * folders. A child is a rollout whose first line names the run's thread, or another child, as the
+ * thread that spawned it; each thread counts once, never the run's own. `model` is the run's Codex
+ * model, which prices a child's calls until its `turn_context` names another. A child file that is
+ * gone or unreadable counts 0, and the others still count. 0 before the run's thread started.
+ */
+export async function readCodexChildCost(
+  files: { run: RunFilesPort; account: AccountFilesPort },
+  codexHomeDir: string,
+  events: string,
+  model: string,
+): Promise<number> {
+  const thread = await readThreadId(files.run, events)
+  if (!thread) return 0
+  const spawned = new Map<string, { id: string; path: string }[]>()
+  for (const dir of await sessionDays(files.account, codexHomeDir)) {
+    for (const name of await files.account.list(dir)) {
+      if (!name.startsWith(`rollout-`) || !name.endsWith(`.jsonl`)) continue
+      const meta = await readChildMeta(files.account, `${dir}/${name}`)
+      if (!meta) continue
+      const siblings = spawned.get(meta.parent) ?? []
+      siblings.push({ id: meta.id, path: `${dir}/${name}` })
+      spawned.set(meta.parent, siblings)
+    }
+  }
+  const seen = new Set([thread])
+  const queue = [thread]
+  let micros = 0
+  for (let parent = queue.shift(); parent !== undefined; parent = queue.shift()) {
+    for (const child of spawned.get(parent) ?? []) {
+      if (seen.has(child.id)) continue
+      seen.add(child.id)
+      queue.push(child.id)
+      micros += await childMicros(files.account, child.path, model).catch(() => 0)
+    }
+  }
+  return micros
 }
 
 const Window = type({

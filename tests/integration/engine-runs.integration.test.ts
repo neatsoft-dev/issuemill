@@ -2560,6 +2560,79 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
   })
 })
 
+/**
+ * A rollout of a subagent the run's thread spawned, with one call of `input` uncached tokens: Codex
+ * writes it under the account's `sessions` day folder, and the run's stream never counts it.
+ */
+const codexChildRollout = (input: number) => {
+  const usage = { input_tokens: input, cached_input_tokens: 0, output_tokens: 0 }
+  return [
+    JSON.stringify({
+      type: `session_meta`,
+      payload: {
+        id: `0199a214-0000-7000-8000-00000000c001`,
+        source: {
+          subagent: {
+            thread_spawn: { parent_thread_id: `0199a213-81c0-7800-8aa1-bbab2a035a53`, depth: 1 },
+          },
+        },
+      },
+    }),
+    JSON.stringify({
+      type: `event_msg`,
+      payload: { type: `token_count`, info: { total_token_usage: usage, last_token_usage: usage } },
+    }),
+  ].join(`\n`) + `\n`
+}
+
+Deno.test(`a Codex run's cost adds the calls of the subagents it spawned to its own`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.claude.run = (events) => {
+      w.files.append(events, codexLines(100_000, answerLine))
+      return 0
+    }
+    const id = await started(w, { ...CODEX_INPUT, model: `opus` })
+    await supervise(w.deps, id)
+    // 50,000 uncached input tokens of the child at $8 per million: $0.40.
+    w.deps.accountFiles = accountHost({
+      [`${CODEX_HOME}/sessions/2026/11/12/rollout-2026-11-12T10-00-00-child.jsonl`]:
+        codexChildRollout(50_000),
+    }).port
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    expect((await getRun(sql, id))!.costMicros).toBe(800_000 + 400_000)
+  })
+})
+
+Deno.test(`a Codex run whose subagents' files cannot be read records its own estimate and logs why`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.claude.run = (events) => {
+      w.files.append(events, codexLines(100_000, answerLine))
+      return 0
+    }
+    const id = await started(w, { ...CODEX_INPUT, model: `opus` })
+    await supervise(w.deps, id)
+    w.deps.accountFiles = {
+      ...accountHost({}).port,
+      list: () => Promise.reject(new Error(`the host's files are away`)),
+    }
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    expect((await getRun(sql, id))!.costMicros).toBe(800_000)
+    expect(w.logged).toContain(
+      `finish: the subagents' cost of ${id} was not read: the host's files are away`,
+    )
+  })
+})
+
 Deno.test(`a read run of a Codex project runs Claude Code on personal`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)

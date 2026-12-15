@@ -574,6 +574,20 @@ async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
 }
 
 /**
+ * The cost of the subagents `run`'s agent spawned itself (`Agent.readChildCost`), which its stream
+ * does not count; 0 for an agent with none or without a sign-in. Only `finish` reads it, once: a
+ * child's files can be large, so the supervisor's budget check each minute sees the parent alone.
+ */
+async function readChildCost(deps: EngineDeps, run: Run): Promise<number> {
+  const agent = agentOf(run)
+  if (!agent.readChildCost) return 0
+  const { signIn } = await deps.signIn(agent.provider, run.account ?? DEFAULT_ACCOUNT)
+  if (signIn === null) return 0
+  const files = { run: deps.files, account: deps.accountFiles }
+  return await agent.readChildCost(files, signIn, runFiles(deps.runsDir, run.id).events, run)
+}
+
+/**
  * Advises a lead run with a long deadline to hand off, once, {@link HANDOFF_AT_SEC} after its
  * launch, unless a stop or the wrap-up was asked already. The advice is the flag file's text and an
  * event, never a stop: a later graceful stop replaces the text. The flag comes first, because a
@@ -696,7 +710,8 @@ async function deniedOf(
 
 /**
  * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
- * or the estimate when no result came) and the end time. The call that closes the run then sends
+ * or the estimate when no result came or the CLI reports none, plus the cost of the subagents the
+ * stream does not count: {@link readChildCost}) and the end time. The call that closes the run then sends
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
  * run was refused, moves the queue item the run claimed, and holds the run's account for a while
@@ -749,7 +764,12 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     .catch(() => null)
   const status = finalStatus(systemd, result, stopped, shutdown, refusal !== null)
   const estimate = ingested?.estimate.micros ?? 0
-  const cost = run.result && agent.reportsCost ? run.costMicros : estimate || null
+  // A cost that cannot be read never keeps the run open: the estimate stands alone then.
+  const children = await readChildCost(deps, run).catch((error) => {
+    deps.log(`finish: the subagents' cost of ${id} was not read: ${(error as Error).message}`)
+    return 0
+  })
+  const cost = run.result && agent.reportsCost ? run.costMicros : estimate + children || null
   const pushes: PushOutcome[] = []
   const asks: string[] = []
   let askError: string | null = null

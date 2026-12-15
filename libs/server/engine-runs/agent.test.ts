@@ -42,6 +42,7 @@ Deno.test(`the Claude agent starts the same claude command line and writes no fi
   expect(claudeAgent.reportsCost).toBe(true)
   expect(claudeAgent.enforcesBudget).toBe(true)
   expect(claudeAgent.readLimits).toBeUndefined()
+  expect(claudeAgent.readChildCost).toBeUndefined()
 })
 
 Deno.test(`the Claude agent hands its token over in CLAUDE_CODE_OAUTH_TOKEN only`, () => {

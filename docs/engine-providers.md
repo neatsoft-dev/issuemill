@@ -101,8 +101,16 @@ on prose ends it failed with "the last message is no JSON answer".
 
 **Cost.** Codex reports no cost. Each `turn.completed` carries the thread's token use so far, which
 the engine prices at OpenAI's API list prices (`PRICES` in `cost.ts`; cached input at the cached
-price) as one call under the run's id. The run's cost is that estimate, as for a Claude run with no
-result event. A ChatGPT plan bills none of it: the number compares runs and feeds the cost alerts.
+price) as one call under the run's id. That covers the run's own thread only: a subagent Codex
+spawns itself writes its own rollout, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-….jsonl`, whose
+first line (`session_meta`) names the thread that spawned it in
+`source.subagent.thread_spawn.parent_thread_id`. When the run ends, `finish` searches the three
+newest day folders for the run thread's children and theirs, reads each child's file in 1 MiB
+chunks, skipping any line over 1 MiB, and prices each `token_count` whose thread total changed from
+its last call's usage, at the model of the child's latest `turn_context`, one call at a time. The
+run's cost is the estimate plus its children's, as for a Claude run with no result event. A child
+file that cannot be read adds nothing. The supervisor's budget check each minute sees the parent's
+estimate only. A ChatGPT plan bills none of it: the number compares runs and feeds the cost alerts.
 
 **Budget and turns.** Codex has no budget or turn limit. The supervisor stops a Codex run whose
 estimate passes its budget on its next minute, and it ends `budget`, unless it wrote its answer
@@ -122,8 +130,10 @@ shows.
 - Whether `-c hooks=…` with an inline table reaches `codex exec`, and whether its hooks run under
   `exec` at all. Without them a Codex run never sees the stop flag or the owner's messages: a
   graceful stop then waits out its grace period and becomes a stop at once.
-- Whether `turn.completed`'s usage is the thread's total or the turn's, and whether it counts a
-  subagent's tokens. The estimate assumes the total, as Codex's source has it.
+- Whether `turn.completed`'s usage is the thread's total or the turn's. The estimate assumes the
+  total, as Codex's source has it. Whether it leaves out a subagent's tokens: the engine assumes it
+  does, as the agy-vs-claude benchmark found, and adds the children's rollouts in `finish`; a
+  child's rollout counts its own calls from 0.
 - Whether `cached_input_tokens` is part of `input_tokens` and reasoning part of `output_tokens`, as
   in OpenAI's API usage; and how `cache_write_input_tokens` is billed (the estimate ignores it).
 - The exact words of the usage-limit error.

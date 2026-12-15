@@ -29,7 +29,9 @@ import { claudeArgs } from "./claude-args.ts"
 import type { Harness } from "./harness.ts"
 import {
   codexArgs,
+  codexModel,
   codexRunFiles,
+  readCodexChildCost,
   readCodexEvents,
   readCodexLimits,
   readCodexRefusal,
@@ -92,7 +94,7 @@ export interface Agent {
   readRefusal(lines: readonly string[], stderr?: readonly string[]): LimitRefusal | null
   /**
    * Whether the CLI reports the run's cost itself. When it does not, the run's cost is the
-   * engine's estimate from its calls.
+   * engine's estimate from its calls, plus {@link readChildCost} when the agent has one.
    */
   reportsCost: boolean
   /**
@@ -105,6 +107,12 @@ export interface Agent {
    * none: `signIn` is what {@link readSignIn} gave, `events` the run's stream file.
    */
   readLimits?(files: LimitFiles, signIn: string, events: string): Promise<UsageReading | null>
+  /**
+   * The cost in micros of the subagents the CLI spawned itself during `run`, which its stream does
+   * not count, for an agent whose subagents write their own files on the host: `signIn` is what
+   * {@link readSignIn} gave, `events` the run's stream file. `finish` adds it to the estimate.
+   */
+  readChildCost?(files: LimitFiles, signIn: string, events: string, run: Run): Promise<number>
 }
 
 /**
@@ -145,6 +153,8 @@ export const codexAgent: Agent = {
   reportsCost: false,
   enforcesBudget: false,
   readLimits: readCodexLimits,
+  readChildCost: (files, signIn, events, run) =>
+    readCodexChildCost(files, signIn, events, codexModel(run.model)),
 }
 
 /**

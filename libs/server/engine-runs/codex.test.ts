@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Provider, RunMode } from "@domain/engine"
+import type { AccountFilesPort } from "./account-token.ts"
 import { codexAgent } from "./agent.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import {
@@ -8,11 +9,15 @@ import {
   codexArgs,
   codexModel,
   findSessionFile,
+  readCodexChildCost,
   readCodexEvents,
   readCodexLimits,
   readCodexRefusal,
   readCodexSignIn,
   readTokenCount,
+  ROLLOUT_CHUNK_BYTES,
+  ROLLOUT_HEAD_BYTES,
+  ROLLOUT_LINE_MAX,
   SESSION_TAIL_BYTES,
   toml,
 } from "./codex.ts"
@@ -379,4 +384,268 @@ Deno.test(`a session file older than the newest three day folders is not searche
   })
   expect(await findSessionFile(port, `/codex`, THREAD)).toBeNull()
   expect(await findSessionFile(port, `/codex`, `other`)).toBeNull()
+})
+
+const CODEX_DIR = `${HOME}/.config/codex-work`
+const DAY = `${CODEX_DIR}/sessions/2026/12/12`
+const CHILD = `0199a214-0000-7000-8000-00000000c001`
+const GRANDCHILD = `0199a214-0000-7000-8000-00000000c002`
+const STRANGER = `0199a214-0000-7000-8000-00000000c003`
+
+/** A rollout file's first line: the `session_meta` of thread `id`, spawned by `parent` if any. */
+const meta = (id: string, parent?: string) =>
+  JSON.stringify({
+    type: `session_meta`,
+    payload: {
+      id,
+      source: parent
+        ? { subagent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } }
+        : `exec`,
+      base_instructions: { text: `You are Codex.` },
+    },
+  })
+
+/** Token counts of one call or a thread's total, as a rollout's `token_count` writes them. */
+const tokenUsage = (input: number, cached: number, output: number) => ({
+  input_tokens: input,
+  cached_input_tokens: cached,
+  cache_write_input_tokens: 0,
+  output_tokens: output,
+  reasoning_output_tokens: 0,
+  total_tokens: input + output,
+})
+type TokenUsage = ReturnType<typeof tokenUsage>
+
+/** A `token_count` event with the thread's `total` so far and the `last` call's usage. */
+const counted = (total: TokenUsage, last: TokenUsage) =>
+  JSON.stringify({
+    type: `event_msg`,
+    payload: {
+      type: `token_count`,
+      info: { total_token_usage: total, last_token_usage: last },
+      rate_limits: null,
+    },
+  })
+
+/** A rollout's `turn_context`, which names the model of the turns after it. */
+const context = (model: string) =>
+  JSON.stringify({ type: `turn_context`, payload: { model, cwd: `/repo` } })
+
+const rollout = (...lines: string[]) => `${lines.join(`\n`)}\n`
+
+/** One call's cost as the child reader prices it: cached input apart from the uncached. */
+const priced = (model: string, input: number, cached: number, output: number) =>
+  callCost(model, {
+    input_tokens: input - cached,
+    cache_read_input_tokens: cached,
+    output_tokens: output,
+  })!
+
+/** A child's rollout with the calls `calls`, each counted once, on the parent's model. */
+function childRollout(id: string, parent: string, calls: TokenUsage[]): string {
+  const total = tokenUsage(0, 0, 0)
+  const lines = [meta(id, parent)]
+  for (const call of calls) {
+    total.input_tokens += call.input_tokens
+    total.cached_input_tokens += call.cached_input_tokens
+    total.output_tokens += call.output_tokens
+    lines.push(counted({ ...total }, call))
+  }
+  return rollout(...lines)
+}
+
+/** The child cost of the run whose stream is `events` (the docs' sample), on gpt-6.3-astra. */
+function childCost(account: AccountFilesPort, events = SAMPLE) {
+  const run = fakeFiles()
+  run.append(`/runs/a/events.jsonl`, `${events.join(`\n`)}\n`)
+  return readCodexChildCost(
+    { run, account },
+    CODEX_DIR,
+    `/runs/a/events.jsonl`,
+    `gpt-6.3-astra`,
+  )
+}
+
+Deno.test(`a run whose stream started no thread has no child cost`, async () => {
+  const { port, reads } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: childRollout(CHILD, THREAD, [tokenUsage(1000, 0, 10)]),
+  })
+  expect(await childCost(port, [SAMPLE[1]])).toBe(0)
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a child spawned by the run's thread costs the sum of its calls, each priced alone`, async () => {
+  const first = tokenUsage(20_000, 15_000, 300)
+  const second = tokenUsage(30_000, 20_000, 500)
+  const { port } = host({
+    [`${DAY}/rollout-a-${THREAD}_${CHILD}.jsonl`]: childRollout(CHILD, THREAD, [first, second]),
+  })
+  const expected = priced(`gpt-6.3-astra`, 20_000, 15_000, 300) +
+    priced(`gpt-6.3-astra`, 30_000, 20_000, 500)
+  expect(expected).toBeGreaterThan(0)
+  expect(await childCost(port)).toBe(expected)
+})
+
+Deno.test(`a token count repeating the thread's last total is counted once`, async () => {
+  const call = tokenUsage(10_000, 0, 100)
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: rollout(
+      meta(CHILD, THREAD),
+      counted(call, call),
+      counted(call, call),
+    ),
+  })
+  expect(await childCost(port)).toBe(priced(`gpt-6.3-astra`, 10_000, 0, 100))
+})
+
+Deno.test(`a child's calls are priced at the model its turn context names`, async () => {
+  const call = tokenUsage(100_000, 0, 1000)
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: rollout(
+      meta(CHILD, THREAD),
+      context(`gpt-6.2-sol`),
+      counted(call, call),
+    ),
+  })
+  const sol = priced(`gpt-6.2-sol`, 100_000, 0, 1000)
+  expect(sol).not.toBe(priced(`gpt-6.3-astra`, 100_000, 0, 1000))
+  expect(await childCost(port)).toBe(sol)
+})
+
+Deno.test(`only a child's call over 272K prompt tokens on GPT-6.3 Astra takes the long-context rate`, async () => {
+  const long = tokenUsage(300_000, 0, 1000)
+  const short = tokenUsage(1000, 0, 1000)
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: childRollout(CHILD, THREAD, [long, short]),
+  })
+  const expected = priced(`gpt-6.3-astra`, 300_000, 0, 1000) +
+    priced(`gpt-6.3-astra`, 1000, 0, 1000)
+  // At the long-context rate the short call would cost twice its price.
+  expect(expected).toBe(4_860_000 + 48_000)
+  expect(await childCost(port)).toBe(expected)
+})
+
+Deno.test(`rollouts of another thread, the run's own and one naming the run only on its second line are not counted`, async () => {
+  const call = tokenUsage(10_000, 0, 100)
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: childRollout(CHILD, THREAD, [call]),
+    [`${DAY}/rollout-b-${STRANGER}.jsonl`]: childRollout(STRANGER, `0199a214-ffff`, [call]),
+    // The run's own rollout, even one that names its own thread as its parent.
+    [`${DAY}/rollout-c-${THREAD}.jsonl`]: childRollout(THREAD, THREAD, [call]),
+    // A child of another thread whose copied history holds the run's meta on its second line.
+    [`${DAY}/rollout-d-${GRANDCHILD}.jsonl`]: rollout(
+      meta(GRANDCHILD, STRANGER),
+      meta(`0199a214-eeee`, THREAD),
+      counted(call, call),
+    ),
+  })
+  expect(await childCost(port)).toBe(priced(`gpt-6.3-astra`, 10_000, 0, 100))
+})
+
+Deno.test(`a grandchild spawned by the run's child is counted, and a cycle ends`, async () => {
+  const call = tokenUsage(10_000, 0, 100)
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: childRollout(CHILD, THREAD, [call]),
+    [`${DAY}/rollout-b-${GRANDCHILD}.jsonl`]: childRollout(GRANDCHILD, CHILD, [call]),
+    // A second file of the child that names the grandchild as its parent: a cycle, read once.
+    [`${DAY}/rollout-c-${CHILD}.jsonl`]: childRollout(CHILD, GRANDCHILD, [call]),
+  })
+  expect(await childCost(port)).toBe(2 * priced(`gpt-6.3-astra`, 10_000, 0, 100))
+})
+
+Deno.test(`a child file gone or unreadable after its first line costs nothing, and the others still count`, async () => {
+  const call = tokenUsage(10_000, 0, 100)
+  const gone = `${DAY}/rollout-a-${STRANGER}.jsonl`
+  const broken = `${DAY}/rollout-b-${GRANDCHILD}.jsonl`
+  const missing = `${DAY}/rollout-c-0199a214-dddd.jsonl`
+  const { port } = host({
+    [`${DAY}/rollout-d-${CHILD}.jsonl`]: childRollout(CHILD, THREAD, [call]),
+    [gone]: childRollout(STRANGER, THREAD, [call]),
+    [broken]: childRollout(GRANDCHILD, THREAD, [call]),
+    [missing]: childRollout(`0199a214-dddd`, THREAD, [call]),
+  })
+  const heads = new Set<string>()
+  const flaky: AccountFilesPort = {
+    list: port.list,
+    size: (path) => path === gone && heads.has(path) ? Promise.resolve(null) : port.size(path),
+    readFrom(path, offset, length) {
+      if (path === missing) return Promise.resolve(null)
+      if (!heads.has(path)) {
+        heads.add(path)
+        return port.readFrom(path, offset, length)
+      }
+      if (path === gone) return Promise.resolve(null)
+      if (path === broken) return Promise.reject(new Error(`the disk is away`))
+      return port.readFrom(path, offset, length)
+    },
+  }
+  expect(await childCost(flaky)).toBe(priced(`gpt-6.3-astra`, 10_000, 0, 100))
+})
+
+Deno.test(`a token count with no usage info is ignored`, async () => {
+  const call = tokenUsage(10_000, 0, 100)
+  const limitsOnly = JSON.stringify({
+    type: `event_msg`,
+    payload: { type: `token_count`, info: null, rate_limits: null },
+  })
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: rollout(
+      meta(CHILD, THREAD),
+      limitsOnly,
+      counted(call, call),
+      limitsOnly,
+    ),
+  })
+  expect(await childCost(port)).toBe(priced(`gpt-6.3-astra`, 10_000, 0, 100))
+})
+
+Deno.test(`a rollout whose first line is no JSON, has no source or is longer than the head read is no child`, async () => {
+  const call = tokenUsage(10_000, 0, 100)
+  const child = childRollout(CHILD, THREAD, [call])
+  const { port } = host({
+    [`${DAY}/rollout-a-${CHILD}.jsonl`]: `{not json\n${child}`,
+    [`${DAY}/rollout-b-${CHILD}.jsonl`]: rollout(
+      JSON.stringify({ type: `session_meta`, payload: { id: CHILD } }),
+      counted(call, call),
+    ),
+    [`${DAY}/rollout-c-${CHILD}.jsonl`]: `${`x`.repeat(ROLLOUT_HEAD_BYTES)}\n${child}`,
+    [`${DAY}/rollout-d-${CHILD}.jsonl`]: rollout(
+      meta(CHILD, THREAD).replace(
+        `"base_instructions"`,
+        `"pad":"${`x`.repeat(ROLLOUT_HEAD_BYTES)}","base_instructions"`,
+      ),
+      counted(call, call),
+    ),
+  })
+  expect(await childCost(port)).toBe(0)
+})
+
+Deno.test(`a child's file is read in bounded chunks, and a line over the bound is skipped`, async () => {
+  const first = tokenUsage(10_000, 0, 100)
+  const second = tokenUsage(20_000, 0, 200)
+  const total = tokenUsage(30_000, 0, 300)
+  const path = `${DAY}/rollout-a-${CHILD}.jsonl`
+  const huge = counted(tokenUsage(1, 0, 1), tokenUsage(9_000_000, 0, 0))
+    .replace(`"rate_limits"`, `"pad":"${`x`.repeat(ROLLOUT_LINE_MAX)}","rate_limits"`)
+  const { port } = host({
+    [path]: rollout(
+      meta(CHILD, THREAD),
+      counted(first, first),
+      `{"type":"response_item","payload":{"output":"${`y`.repeat(ROLLOUT_CHUNK_BYTES)}"}}`,
+      huge,
+      counted(total, second),
+    ),
+  })
+  const lengths: number[] = []
+  const counting: AccountFilesPort = {
+    ...port,
+    readFrom(file, offset, length) {
+      if (file === path) lengths.push(length)
+      return port.readFrom(file, offset, length)
+    },
+  }
+  expect(await childCost(counting)).toBe(
+    priced(`gpt-6.3-astra`, 10_000, 0, 100) + priced(`gpt-6.3-astra`, 20_000, 0, 200),
+  )
+  expect(Math.max(...lengths)).toBeLessThanOrEqual(ROLLOUT_CHUNK_BYTES)
 })
