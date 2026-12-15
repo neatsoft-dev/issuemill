@@ -442,7 +442,9 @@ A run inside one long tool call sees the message only when that call ends. The r
 (`GET /api/engine/runs/:id`) lists them as `messages`, oldest first, each `{ id, text, sentAt,
 deliveredAt }`: `deliveredAt` is the earliest kind 13 row naming it, `null` until one exists; a
 run of the old engine has none. The page itself shows them from
-[spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512).
+[spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512). The dev route
+`POST /api/test/engine-new-run/deliver` records the kind 13 rows as the supervisor would, without
+the file, for `e2e/engine-run-message.e2e.ts`.
 
 ### Chat questions
 

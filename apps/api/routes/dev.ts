@@ -104,6 +104,10 @@ export interface DevRouteDeps {
  * open page learns it ended, and a send or a stop is refused with `RUN_ENDED`; it answers 404 for
  * a run that is not running. With `stopped: true` it ends the run as stopped by hand, as the
  * engine does once it carries out a Stop (the `/security` video, `media/security/recipe/`).
+ * `POST /engine-new-run/deliver` with `{ id }` delivers every message to that run not delivered
+ * yet, as the run's supervisor does every 5 seconds, minus the message file it writes for the run's
+ * hook, and announces the change, so an open page shows "Delivered" live; it answers
+ * `{ delivered }`, how many it delivered, 0 for a second call or a run with no message waiting.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
@@ -312,6 +316,30 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       if (changed === 0) return errorResponse(c, `not_found`, { message: "No such running run" })
       return c.json({ success: true })
+    })
+    // What the run's supervisor does (`deliverMessages`), minus the file: every message to the run
+    // not delivered yet is delivered now, and a hint.
+    .post("/engine-new-run/deliver", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineNewRunDeliverSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { id } = validation.data
+      const delivered = await deps.sql.begin(async (tx) => {
+        const pending = await tx<{ id: string }[]>`
+          SELECT m.id FROM run_events m
+          WHERE m.run_id = ${id} AND m.kind = ${RunEventKind.MessageRequest}
+            AND NOT EXISTS (
+              SELECT 1 FROM run_events d WHERE d.run_id = ${id}
+                AND d.kind = ${RunEventKind.MessageDelivered} AND d.detail = m.id::text)
+          ORDER BY m.id`
+        for (const message of pending) {
+          await tx`INSERT INTO run_events (id, run_id, at, kind, detail)
+            VALUES (${uuidV7()}, ${id}, NOW(), ${RunEventKind.MessageDelivered}, ${message.id})`
+        }
+        await announceEngineChange(tx, pending.length)
+        return pending.length
+      })
+      return c.json({ delivered })
     })
     // What a mirror pass does when a running run's last words change: rewrite the row and hint.
     .post("/engine-run/activity", async (c) => {
@@ -664,6 +692,9 @@ const engineNewRunSchema = type({ name: "0 < string <= 100" })
 
 /** The body of `POST /engine-new-run/end`. */
 const engineNewRunEndSchema = type({ id: "string.uuid", "stopped?": "boolean" })
+
+/** The body of `POST /engine-new-run/deliver`. */
+const engineNewRunDeliverSchema = type({ id: "string.uuid" })
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })

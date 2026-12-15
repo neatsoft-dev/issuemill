@@ -11,10 +11,11 @@ import arErrors from "../i18n/errors/ar.ts"
  * Messaging a running run from its page (spy4x/ringmaster#512): `m` opens the form with focus in
  * it, Ctrl+Enter sends, and the message shows in the timeline waiting for the run's next tool
  * call, with the form empty again. The open form passes axe-core and does not scroll sideways at
- * 390 and 360 px, in English and Arabic, light and dark. Delivery comes from the engine's hook,
- * which this stack does not run; `libs/ui/engine-run.test.tsx` shows a delivered message. On a page
- * that has not learned its run ended, a send's error offers Copy and a stop says the run had
- * ended, both in Arabic.
+ * 390 and 360 px, in English and Arabic, light and dark. This stack runs no engine, so a
+ * development route (`POST /api/test/engine-new-run/deliver`) stands in for the run's supervisor
+ * and its hook: the open page shows the message delivered without a reload, its form's live region
+ * says so, and a reload still shows it delivered. On a page that has not learned its run ended, a
+ * send's error offers Copy and a stop says the run had ended, both in Arabic.
  */
 
 const appBase = "http://app.localhost"
@@ -104,9 +105,23 @@ test.describe("messaging a run from its page", () => {
         await expect(entry.locator("[data-e2e=engine-run-message-status]"))
           .toHaveText("Waiting for its next tool call")
         await expect(input).toHaveValue("")
-        // The message is the API's, not only the page's: a fresh read still shows it.
+
+        // The run reaches a tool call: the page shows the delivery live and the form says so.
+        const status = entry.locator("[data-e2e=engine-run-message-status]")
+        const delivered = await request.post(`${appBase}/api/test/engine-new-run/deliver`, {
+          data: { id },
+        })
+        expect(delivered.ok(), await delivered.text()).toBe(true)
+        expect(await delivered.json()).toEqual({ delivered: 1 })
+        await expect(status).toHaveText(/^Delivered /)
+        await expect(page.locator("[data-e2e=engine-run-message-form] > p[aria-live]"))
+          .toHaveText("Message delivered.")
+
+        // The message and its delivery are the API's, not only the page's: a fresh read still
+        // shows both.
         await page.reload()
         await expect(entry).toContainText("Skip the docs step")
+        await expect(status).toHaveText(/^Delivered /)
       } finally {
         await context.close()
       }

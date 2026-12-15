@@ -67,11 +67,13 @@ interface Query {
 /**
  * Posts `body` to `path` (`/engine-run` by default) on a database that records every query instead of running it.
  * A fragment inside a query (`tx\`NOW()\``) shows in its parent's text, its values in the parent's.
+ * The awaited queries answer `answers` in order, then no rows.
  */
 async function postEngineRun(
   body: unknown,
   path = `/engine-run`,
-): Promise<{ status: number; queries: Query[] }> {
+  answers: unknown[][] = [],
+): Promise<{ status: number; queries: Query[]; answer: unknown }> {
   const queries: Query[] = []
   const fragment = (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })
   type Fragment = ReturnType<typeof fragment>
@@ -92,7 +94,7 @@ async function postEngineRun(
       then(resolve: (rows: unknown[]) => void) {
         const bound: unknown[] = []
         queries.push({ text: flatten(part, bound).replace(/\s+/g, ` `).trim(), values: bound })
-        resolve([])
+        resolve(answers.shift() ?? [])
       },
     })
   }, {
@@ -113,7 +115,7 @@ async function postEngineRun(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   })
-  return { status: response.status, queries }
+  return { status: response.status, queries, answer: await response.json().catch(() => null) }
 }
 
 /** The run row the route inserted, column by column, with each SQL expression's bound values. */
@@ -491,6 +493,56 @@ Deno.test("the new engine's run end route ends a run as stopped by hand when ask
   const { queries } = await postEngineRun({ id, stopped: true }, `/engine-new-run/end`)
   // RunStatus.Stopped, for that run, only while RunStatus.Running.
   expect(queries[0].values).toEqual([10, id, 1])
+})
+
+Deno.test("the new engine's run deliver route refuses outside development", async () => {
+  const response = await devRoute(true, false).request("/engine-new-run/deliver", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001" }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the new engine's run deliver route refuses a body without a run id", async () => {
+  for (const body of [{}, { id: "" }, { id: "run-1" }, { id: 7 }]) {
+    const { status, queries } = await postEngineRun(body, `/engine-new-run/deliver`)
+    expect(status).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the new engine's run deliver route delivers each waiting message of the run and hints", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  const messages = [`01a1cd00-0000-7000-8000-0000000000f1`, `01a1cd00-0000-7000-8000-0000000000f2`]
+  const { status, queries, answer } = await postEngineRun({ id }, `/engine-new-run/deliver`, [
+    messages.map((message) => ({ id: message })),
+  ])
+  expect(status).toBe(200)
+  expect(answer).toEqual({ delivered: 2 })
+  const [read, ...writes] = queries
+  // RunEventKind.MessageRequest of that run with no RunEventKind.MessageDelivered naming it.
+  expect(read.values).toEqual([id, 12, id, 13])
+  expect(writes.map((write) => write.text)).toEqual([
+    ...messages.map(() =>
+      `INSERT INTO run_events (id, run_id, at, kind, detail) VALUES ($1, $2, NOW(), $3, $4)`
+    ),
+    `SELECT pg_notify($1, json_build_object('changed', $2::int8, 'schema', current_schema())::text)`,
+  ])
+  // A delivery of each message, under an id of its own, as the run's supervisor records it.
+  expect(writes.slice(0, 2).map((write) => write.values.slice(1))).toEqual(
+    messages.map((message) => [id, 13, message]),
+  )
+  expect(writes[0].values[0]).not.toBe(writes[1].values[0])
+  expect(writes[2].values[1]).toBe(2)
+})
+
+Deno.test("the new engine's run deliver route delivers nothing and sends no hint when no message waits", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  const { status, queries, answer } = await postEngineRun({ id }, `/engine-new-run/deliver`)
+  expect(status).toBe(200)
+  expect(answer).toEqual({ delivered: 0 })
+  expect(queries.length).toBe(1)
 })
 
 Deno.test("the chat answer route refuses outside development", async () => {
