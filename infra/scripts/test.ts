@@ -392,7 +392,7 @@ export function groupOf(path: string): TestGroup | undefined {
 }
 
 /** Test files that tasks of their own run: `test:integration` and `test:files`. */
-const ELSEWHERE = [`tests/integration`, `tests/files`]
+export const ELSEWHERE = [`tests/integration`, `tests/files`]
 
 /** The files among `files` that no group tests and no other task runs. */
 export function ungrouped(files: string[]): string[] {

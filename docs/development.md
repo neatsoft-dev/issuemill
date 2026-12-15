@@ -139,37 +139,35 @@ downloads the pinned one once into `${XDG_CACHE_HOME:-~/.cache}/deno-pinned/<ver
 every checkout shares, and says so. When that download fails, it says so and checks on the host's
 Deno; a red format or lint check may then come from the version difference.
 
-The full check runs when the push sets `FULL_CHECK=1` (`FULL_CHECK=1 git push`), changes
-`deno.lock` or any `deno.json` or `deno.jsonc`, changes a path git quotes, or has no history shared
-with `origin/main`. It runs `deno install --frozen` with CI's three
-attempts, each killed after five minutes, and then each task `check:all` depends on, one after another, in CI's locale (`en_US.UTF-8`) on the
-working tree, all in one `heavy.sh` slot when the machine has one
-(above). It refuses the push when any fails, so a stale `deno.lock` stops here instead of in CI,
-and ends its output with the red tasks and their failure lines, such as a failed test's name.
-When no `heavy.sh` slot comes free within `HEAVY_MAX_WAIT`, it refuses the push with exit 75,
-names no task red, and asks you to push again later: the check did not run.
-`deno task check:all` runs those tasks in parallel and stops the rest when one fails, so its
-output may name no failure.
+The full check runs when the push sets `FULL_CHECK=1` (`FULL_CHECK=1 git push`), changes `deno.lock`
+or any `deno.json` or `deno.jsonc`, changes a path git quotes, or has no history shared with
+`origin/main`. It runs `deno install --frozen` with CI's three attempts, each killed after five
+minutes, and then each task `check:all` depends on, one after another, in CI's locale
+(`en_US.UTF-8`) on the working tree, all in one `heavy.sh` slot when the machine has one (above). It
+refuses the push when any fails, so a stale `deno.lock` stops here instead of in CI, and ends its
+output with the red tasks and their failure lines, such as a failed test's name. When no `heavy.sh`
+slot comes free within `HEAVY_MAX_WAIT`, it refuses the push with exit 75, names no task red, and
+asks you to push again later: the check did not run. `deno task check:all` runs those tasks in
+parallel and stops the rest when one fails, so its output may name no failure.
 
-The scoped check runs for any other code push, in seconds rather than the full check's minutes.
-It runs the same install, then `fmt:check`, `lint:check` and `only:check` on the whole
-repository, `deno check` of the changed `.ts` and `.tsx` files, and `deno task test` of each
-changed test file and of the `<name>.test.ts` or `<name>.test.tsx` next to each changed source
-file, deleted or not, in the same locale and on the working tree, without a `heavy.sh` slot. Test files under `tests/integration` and
-`tests/files` are left to their own tasks. A red part refuses the push the same way. Tests in other
-files that import a changed one run in CI on the pull request.
+The scoped check runs for any other code push, in seconds rather than the full check's minutes. It
+runs the same install, then `fmt:check`, `lint:check` and `only:check` on the whole repository,
+`deno check` of the changed `.ts` and `.tsx` files, and `deno task test` of each changed test file
+and of the `<name>.test.ts` or `<name>.test.tsx` next to each changed source file, deleted or not,
+in the same locale and on the working tree, without a `heavy.sh` slot. Test files under
+`tests/integration` and `tests/files` are left to their own tasks. A red part refuses the push the
+same way. Tests in other files that import a changed one run in CI on the pull request.
 
-A push that changes only internal Markdown runs `deno task fmt:check`
-instead: root `*.md`, any
+A push that changes only internal Markdown runs `deno task fmt:check` instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in
 `.woodpecker/ci.yml`. Other Markdown, such as a blog post, runs the scoped check because tests or
-the engine read it. `deno fmt` leaves out `docs/`, `infra/` except `infra/scripts/`, and `media/` except
-each video's `recipe/` folder, so the format check does not cover Markdown there. The hook skips a
-branch deletion, a branch with no change against `origin/main`, and a commit whose tree already passed the full check. It records such a tree only
-when the working tree matched the commit before and after the check, in `pre-push-passed/` inside
-the git directory, and a later green full check deletes records older than 14 days. A green scoped
-or format check records nothing. CI still runs
-`check` on every pull request.
+the engine read it. `deno fmt` leaves out `docs/`, `infra/` except `infra/scripts/`, and `media/`
+except each video's `recipe/` folder, so the format check does not cover Markdown there. The hook
+skips a branch deletion, a branch with no change against `origin/main`, and a commit whose tree
+already passed the full check. It records such a tree only when the working tree matched the commit
+before and after the check, in `pre-push-passed/` inside the git directory, and a later green full
+check deletes records older than 14 days. A green scoped or format check records nothing. CI still
+runs `check` on every pull request.
 
 Each app also has tasks of its own, in its `deno.json`. Run one from the root with
 `deno task --cwd apps/<app> <task>`. The website's `og` task draws its Open Graph cards, and its

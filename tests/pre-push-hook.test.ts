@@ -8,8 +8,10 @@
  * `FAKE_DENO_RED_OUTPUT`, on
  * stderr for `lint:check` and on stdout for the others. The repository holds the real
  * `infra/scripts/heavy.sh`, pointed at a fake limiter that counts its slots. The fake reports Deno
- * `HOST_DENO`, and its `upgrade` writes a fake pinned binary into the push's XDG_CACHE_HOME.
+ * `HOST_DENO`, and its `upgrade` writes a fake pinned binary into the push's XDG_CACHE_HOME. It
+ * also logs each call's arguments one by one, so a test sees how the hook split them.
  */
+import { ELSEWHERE } from "../infra/scripts/test.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 
@@ -35,6 +37,8 @@ pinned=
 [ -n "$FAKE_DENO_PINNED" ] && pinned="pinned $FAKE_DENO_PINNED: "
 printf '%s%s LANG=%s LC_ALL=%s GIT_DIR=%s SLOT=%s\\n' "$pinned" "$*" "$LANG" "$LC_ALL" \\
   "$GIT_DIR" "$FAKE_HEAVY_SLOT" >> "$FAKE_DENO_LOG"
+printf '<%s>' "$@" >> "$FAKE_DENO_ARGS_LOG"
+echo >> "$FAKE_DENO_ARGS_LOG"
 if [ "$1" = upgrade ]; then
   [ -n "$FAKE_DENO_UPGRADE_FAILS" ] && exit 1
   while [ $# -gt 0 ]; do
@@ -120,6 +124,8 @@ interface Repo {
   ): Promise<{ code: number; output: string }>
   /** The fake deno's calls other than `install`, one line each. */
   calls(): Promise<string[]>
+  /** The fake deno's calls, one line each, every argument in angle brackets: `<task><test>`. */
+  args(): Promise<string[]>
   /** The fake deno's `install` calls, one line each. */
   installs(): Promise<string[]>
   /** Makes the fake `deno install --frozen` fail from now on, as a stale `deno.lock` does. */
@@ -165,6 +171,8 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     await Deno.copyFile(HOOK, `${dir}/hooks/pre-push`)
     const log = `${dir}/deno.log`
     await Deno.writeTextFile(log, ``)
+    const argsLog = `${dir}/deno-args.log`
+    await Deno.writeTextFile(argsLog, ``)
     const heavyLog = `${dir}/heavy.log`
     await Deno.writeTextFile(heavyLog, ``)
     let installFails = 0
@@ -189,6 +197,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           GIT_COMMITTER_NAME: `Test`,
           GIT_COMMITTER_EMAIL: `test@example.com`,
           FAKE_DENO_LOG: log,
+          FAKE_DENO_ARGS_LOG: argsLog,
           FAKE_DENO_STATUS: String(checkStatus),
           FAKE_DENO_EDIT: editDuringCheck,
           FAKE_DENO_SCRATCH: `${dir}/scratch`,
@@ -233,6 +242,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
       git: (args, checkStatus, cwd = work, editDuringCheck) =>
         run(cwd, args, checkStatus, editDuringCheck),
       calls: async () => (await lines()).filter((line) => !line.startsWith(`install`)),
+      args: async () => (await Deno.readTextFile(argsLog)).split(`\n`).filter(Boolean),
       installs: async () => (await lines()).filter((line) => line.startsWith(`install`)),
       staleLock: () => {
         installFails = 1_000
@@ -720,6 +730,24 @@ Deno.test(`integration and file-store test files are type-checked but not run`, 
       ...SCOPED_CHECK,
       typeCheck(`tests/files/a.test.ts`, `tests/integration/b.integration.test.ts`),
     ])
+  }))
+
+// The hook keeps its own copy of ELSEWHERE: a folder added there alone makes `deno task test`
+// refuse a push with "No test group covers …".
+for (const root of ELSEWHERE) {
+  Deno.test(`a test file under ${root}, which ELSEWHERE in test.ts names, is not run`, () =>
+    withRepo(async (repo) => {
+      await pushFiles(repo, [`${root}/a.test.ts`])
+      expect(await repo.calls()).toEqual([...SCOPED_CHECK, typeCheck(`${root}/a.test.ts`)])
+    }))
+}
+
+Deno.test(`a path with a space reaches the type check and the test run as one argument`, () =>
+  withRepo(async (repo) => {
+    await pushFiles(repo, [`lib/my file.ts`, `lib/my file.test.ts`])
+    const args = await repo.args()
+    expect(args).toContain(`<check><--quiet><lib/my file.test.ts><lib/my file.ts>`)
+    expect(args).toContain(`<task><test><lib/my file.test.ts>`)
   }))
 
 for (const file of [`deno.lock`, `deno.jsonc`, `apps/api/deno.json`]) {
