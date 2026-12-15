@@ -292,9 +292,10 @@ Any other database error still fails the whole pass, which starts nothing.
    a live project's items whose stored merges landed leave merging ([Merges that
    landed](#merges-that-landed)). Next, the pass reads the state (and an issue's labels) of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
-   GraphQL call (at most 100, the blockers first by the lowest ranks; the rest count as open until
-   a later tick) and records it in `issue_links`, for each recorded link to that issue of either
-   kind and for each waiting item's own, so the report and the run page read it with no GitHub
+   GraphQL call per 100 issues (one call after another, the blockers first by the lowest ranks; a
+   call that fails adds one line and its issues count as open until a later tick) and records it
+   in `issue_links`, for each recorded link to that issue of either kind and for each waiting
+   item's own, so the report and the run page read it with no GitHub
    call of their own. Then each waiting item whose own issue is closed is dropped as `closed`, with
    what it waited on and its handoff: its repository's open issues were just read (fewer than
    1,000, so the list is whole) and do not hold it, no parked run stored merges for it, and GitHub,
@@ -367,8 +368,12 @@ Any other database error still fails the whole pass, which starts nothing.
    `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
 7. **Each item already `waiting`** in the shadow queue gets one `skipped` row before the walk below:
    `it waits in the new queue on <its waits_on>`, or, when its `waits_on` is empty,
-   `it waits in the new queue until its issue changes: it names nothing it waits on`, since
-   `requeueWaiting` then queues it again only after its issue is updated. A lead run that ends
+   `it waits in the new queue until its issue changes or for 24 hours: it names nothing it waits
+   on`, since `requeueWaiting` then queues it again after its issue is updated or 24 hours after
+   its row's last write (reason `it named nothing it waits on for 24 hours`). An item on a wait
+   cycle, where following the issues each waiting item waits on leads back to it, adds the
+   shortest one: `; a wait cycle holds it: a → b → a`, so a lead or the owner breaks it. A lead
+   run that ends
    `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It takes no slot and counts in no total, so the pass ends as it
    would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)); a
    live project's is no row ([what a pass writes](#what-a-pass-writes)).

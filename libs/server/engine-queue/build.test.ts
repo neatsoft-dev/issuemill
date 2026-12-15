@@ -13,6 +13,7 @@ import {
   requeueWaiting,
   type Rows,
   syncExclusive,
+  UNNAMED_WAIT_MS,
   waitOnBlockers,
 } from "./build.ts"
 import { ghCli, ISSUES_MAX } from "./github.ts"
@@ -203,6 +204,35 @@ const reasonOf = (waitsOn: string[], published: string[] = []) =>
     new Set(published),
     NOW,
   )
+/** {@link requeueReason} for a waiting row of `waitsOn` last written `ago` milliseconds before NOW. */
+const reasonAfter = (waitsOn: string[], ago: number | null) =>
+  requeueReason(
+    anyIssueClosed(ghCli(fakeGh().exec)),
+    item(`acme/seed#1`, {
+      status: QueueStatus.Waiting,
+      waitsOn,
+      updatedAt: ago === null ? null : new Date(NOW.getTime() - ago),
+    }),
+    new Map(),
+    new Set(),
+    NOW,
+  )
+
+Deno.test(`a waiting item that names nothing is queued again after 24 hours, not a minute before`, async () => {
+  expect(UNNAMED_WAIT_MS).toBe(24 * 60 * 60 * 1000)
+  expect(await reasonAfter([], UNNAMED_WAIT_MS))
+    .toBe(`it named nothing it waits on for 24 hours`)
+  expect(await reasonAfter([], UNNAMED_WAIT_MS - 60_000)).toBe(null)
+})
+
+Deno.test(`a waiting item that names nothing and was never written stays waiting`, async () => {
+  expect(await reasonAfter([], null)).toBe(null)
+})
+
+Deno.test(`a waiting item that names an open blocker stays waiting past 24 hours`, async () => {
+  expect(await reasonAfter([`acme/oko#9`], 2 * UNNAMED_WAIT_MS)).toBe(null)
+})
+
 const ARRIVED = `not before 2026-11-12`
 const VERSION = `jsr:@spy4x/platform@1.2.3`
 
@@ -498,9 +528,10 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
   expect(fake.calls.map((argv) => argv.slice(0, 3))).toEqual([[`gh`, `api`, `graphql`]])
 })
 
-Deno.test(`one GitHub call reads the states of every waiting item's blockers, at most the cap`, async () => {
+/** 150 waiting items, each on its own closed blocker, and a GitHub that counts the refs per call. */
+function manyBlockers() {
   const fake = fakeGh()
-  const count = BLOCKER_STATES_MAX + 20
+  const count = 150
   const rows = rowsOf(
     ...Array.from({ length: count }, (_, i) =>
       item(`acme/seed#${i + 1}`, {
@@ -512,14 +543,56 @@ Deno.test(`one GitHub call reads the states of every waiting item's blockers, at
   for (let n = 1; n <= count; n++) {
     fake.views.set(`acme/oko#${n}`, { ...fake.view(issue(n), `acme/oko`), state: `CLOSED` })
   }
-  const { states } = await refreshBlockers(rows, ghCli(fake.exec))
-  expect(fake.calls.length).toBe(1)
+  const real = ghCli(fake.exec)
+  const sizes: number[] = []
+  const github = {
+    blockerStates: (refs: readonly string[]) => {
+      sizes.push(refs.length)
+      return real.blockerStates(refs)
+    },
+  }
+  return { fake, rows, github, sizes, count }
+}
+
+Deno.test(`every waiting item's blockers are read each tick, at most the cap per GitHub call`, async () => {
+  const { rows, github, sizes, count } = manyBlockers()
+  const { states, lines } = await refreshBlockers(rows, github)
+  expect(lines).toEqual([])
+  expect(sizes).toEqual([BLOCKER_STATES_MAX, count - BLOCKER_STATES_MAX])
+  expect(states?.size).toBe(count)
+  expect(states?.get(`acme/oko#${count}`)?.open).toBe(false)
+  expect((await requeueWaiting(rows, states, [], new Set(), NOW)).length).toBe(count)
+})
+
+Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unread`, async () => {
+  const { fake, rows, github, count } = manyBlockers()
+  fake.failing.add(`acme/oko#${count}`)
+  const { states, lines } = await refreshBlockers(rows, github)
+  expect(lines).toEqual([`could not refresh blocker states: gh api graphql failed: HTTP 502`])
   expect(states?.size).toBe(BLOCKER_STATES_MAX)
-  // The lowest ranks are read first; the rest wait for a later tick.
-  expect(states?.get(`acme/oko#1`)?.open).toBe(false)
   expect(states?.has(`acme/oko#${count}`)).toBe(false)
-  const lines = await requeueWaiting(rows, states, [], new Set(), NOW)
-  expect(lines.length).toBe(BLOCKER_STATES_MAX)
+  // An unread blocker counts as open, so only the read items are queued again.
+  expect((await requeueWaiting(rows, states, [], new Set(), NOW)).length).toBe(BLOCKER_STATES_MAX)
+})
+
+Deno.test(`a blocker refresh whose every chunk fails has no states and one line per chunk`, async () => {
+  const { fake, rows, github, count } = manyBlockers()
+  fake.failing.add(`acme/oko#1`)
+  fake.failing.add(`acme/oko#${count}`)
+  const { states, lines } = await refreshBlockers(rows, github)
+  expect(states).toBe(null)
+  expect(lines).toEqual([
+    `could not refresh blocker states: gh api graphql failed: HTTP 502`,
+    `could not refresh blocker states: gh api graphql failed: HTTP 502`,
+  ])
+})
+
+Deno.test(`a blocker refresh with no blockers has empty states and calls GitHub for nothing`, async () => {
+  const fake = fakeGh()
+  const { states, lines } = await refreshBlockers(rowsOf(item(`acme/seed#1`)), ghCli(fake.exec))
+  expect(states?.size).toBe(0)
+  expect(lines).toEqual([])
+  expect(fake.calls).toEqual([])
 })
 
 Deno.test(`a failed blocker refresh logs one line and queues nothing again`, async () => {

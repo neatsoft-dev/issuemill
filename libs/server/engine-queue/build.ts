@@ -140,8 +140,16 @@ export const allIssuesClosed = (
 }
 
 /**
+ * How long a waiting row that names nothing it waits on (an empty `waitsOn`, such as a run that
+ * waited on a sentence or a pipelines need) waits before {@link requeueReason} queues it again,
+ * counted from the row's own last write: 24 hours (spy4x/issuemill#1254).
+ */
+export const UNNAMED_WAIT_MS = 24 * 60 * 60 * 1000
+
+/**
  * Why a waiting row would be queued again, or `null`: its issue's `updatedAt` in `updated`
- * ({@link updatedTimes}) is later than the row's own last write, or, in the order of its `waitsOn`,
+ * ({@link updatedTimes}) is later than the row's own last write, or it names nothing it waits on
+ * and that write is {@link UNNAMED_WAIT_MS} old at `now`, or, in the order of its `waitsOn`,
  * its start date has arrived at `now` while every JSR version it waits on is in `published`, or a
  * JSR version it waits on is in `published`; else, when it
  * waits on issues, what `issues` says of them ({@link anyIssueClosed} for the old engine's queue,
@@ -159,6 +167,13 @@ export async function requeueReason(
   // An unreadable `updatedAt` is NaN, which is never later: the row is not counted as changed.
   if (at !== undefined && row.updatedAt !== null && at > row.updatedAt.getTime()) {
     return `its issue changed`
+  }
+  // `updatedAt` is the row's last write, which a tick that keeps it waiting does not stamp.
+  if (
+    row.waitsOn.length === 0 && row.updatedAt !== null &&
+    now.getTime() - row.updatedAt.getTime() >= UNNAMED_WAIT_MS
+  ) {
+    return `it named nothing it waits on for 24 hours`
   }
   const versionsOut = row.waitsOn.some((ref) => JSR_REF.test(ref) && !published.has(ref))
   for (const ref of row.waitsOn) {
@@ -178,7 +193,7 @@ const issueRefs = (waitsOn: readonly string[]) =>
     !NOT_BEFORE_REF.test(ref) && !JSR_REF.test(ref) && !PIPELINES_REF.test(ref)
   )
 
-/** The most blockers {@link refreshBlockers} asks GitHub about in one tick. */
+/** The most blockers {@link refreshBlockers} asks GitHub about in one call. */
 export const BLOCKER_STATES_MAX = 100
 
 /** Blocker states by lower-cased `owner/repo#n`, as {@link GitHub.blockerStates} answers them. */
@@ -186,10 +201,10 @@ export type BlockerStates = ReadonlyMap<string, BlockerState>
 
 /**
  * The state of every issue a waiting item of `rows` waits on, then of each of `related` (the other
- * issues of recorded `related` links), read from GitHub in one call, at most
- * {@link BLOCKER_STATES_MAX} of them, the blockers first by the items' rank (the rest count as open
- * until a later tick). `null` and one line when the read fails, so nothing is recorded or queued
- * again on it.
+ * issues of recorded `related` links), every one each tick, read from GitHub one call after another
+ * in chunks of {@link BLOCKER_STATES_MAX}, the blockers first by the items' rank. A chunk whose read
+ * fails adds one line and leaves its refs out, which then count as open and keep what was recorded.
+ * `null` when every chunk failed, so nothing is recorded or queued again on it.
  */
 export async function refreshBlockers(
   rows: Rows,
@@ -201,15 +216,20 @@ export async function refreshBlockers(
     for (const ref of issueRefs(item.waitsOn)) refs.set(ref.toLowerCase(), ref)
   }
   for (const ref of related) if (!refs.has(ref.toLowerCase())) refs.set(ref.toLowerCase(), ref)
-  try {
-    const asked = [...refs.values()].slice(0, BLOCKER_STATES_MAX)
-    return { states: await github.blockerStates(asked), lines: [] }
-  } catch (error) {
-    return {
-      states: null,
-      lines: [`could not refresh blocker states: ${(error as Error).message.slice(0, 300)}`],
+  const asked = [...refs.values()]
+  const states = new Map<string, BlockerState>()
+  const lines: string[] = []
+  // At least one call, so no blockers answers the empty states GitHub gives, as before chunks.
+  const chunks = Math.max(1, Math.ceil(asked.length / BLOCKER_STATES_MAX))
+  for (let at = 0; at < chunks * BLOCKER_STATES_MAX; at += BLOCKER_STATES_MAX) {
+    try {
+      const chunk = await github.blockerStates(asked.slice(at, at + BLOCKER_STATES_MAX))
+      for (const [ref, state] of chunk) states.set(ref, state)
+    } catch (error) {
+      lines.push(`could not refresh blocker states: ${(error as Error).message.slice(0, 300)}`)
     }
   }
+  return { states: lines.length === chunks ? null : states, lines }
 }
 
 /** The waiting rows of `rows`, lowest rank first. */

@@ -5,6 +5,7 @@
  */
 import type { FollowUpCause } from "@domain/engine"
 import type { Candidate } from "./plan.ts"
+import { ISSUE_REF } from "./refs.ts"
 
 /** Where a queue item stands. */
 export enum QueueStatus {
@@ -131,13 +132,47 @@ export const WAITS_IN_QUEUE = `it waits in the new queue`
 
 /**
  * Why a waiting item is skipped: {@link WAITS_IN_QUEUE} and what it waits on, as stored, or, when
- * it names nothing, that it waits until its issue changes, as `requeueWaiting` (`build.ts`) then
- * queues it again only on a newer issue update.
+ * it names nothing, that it waits until its issue changes or for 24 hours, as `requeueWaiting`
+ * (`build.ts`) then queues it again. A `cycle` ({@link waitCycle}) is named after the waits.
  */
-export function waitsInQueue(waitsOn: readonly string[]): string {
-  return waitsOn.length > 0
+export function waitsInQueue(waitsOn: readonly string[], cycle?: readonly string[] | null): string {
+  const reason = waitsOn.length > 0
     ? `${WAITS_IN_QUEUE} on ${waitsOn.join(`, `)}`
-    : `${WAITS_IN_QUEUE} until its issue changes: it names nothing it waits on`
+    : `${WAITS_IN_QUEUE} until its issue changes or for 24 hours: it names nothing it waits on`
+  return cycle ? `${reason}; a wait cycle holds it: ${cycle.join(` → `)}` : reason
+}
+
+/**
+ * The shortest wait cycle from `issue` back to itself, each item named as its row stores it, or
+ * `null`. `waiting` holds the waiting rows only; an edge runs from a row to each `owner/repo#n` of
+ * its `waitsOn` that is itself one of them, in any letter case (no JSR version, start date or
+ * pipelines hold). Found breadth first, so a lead or the owner sees which wait to break.
+ */
+export function waitCycle(
+  waiting: readonly Pick<QueueItem, `issue` | `waitsOn`>[],
+  issue: string,
+): string[] | null {
+  const rows = new Map(waiting.map((row) => [row.issue.toLowerCase(), row]))
+  const start = issue.toLowerCase()
+  if (!rows.has(start)) return null
+  const from = new Map<string, string>()
+  const next = [start]
+  for (const at of next) {
+    for (const ref of rows.get(at)!.waitsOn) {
+      const to = ref.toLowerCase()
+      if (!ISSUE_REF.test(ref) || !rows.has(to)) continue
+      if (to === start) {
+        const path = [start]
+        for (let step = at; step !== start; step = from.get(step)!) path.unshift(step)
+        path.unshift(start)
+        return path.map((key) => rows.get(key)!.issue)
+      }
+      if (from.has(to)) continue
+      from.set(to, at)
+      next.push(to)
+    }
+  }
+  return null
 }
 
 /** Whether `reason` is a skip for a wait in the queue: bare, as old rows hold it, or named. */

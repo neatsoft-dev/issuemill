@@ -134,14 +134,14 @@ Deno.test(`a waiting run stores its waits, JSR versions included`, () => {
 Deno.test(`a waiting run that names nothing it waits on says so first, then its summary`, () => {
   expect(settle(RunStatus.Waiting, { ...ANSWER, waits_on: [] })).toMatchObject({
     status: QueueStatus.Waiting,
-    reason: `waits until its issue changes, its run named nothing it waits on: S`,
+    reason: `waits until its issue changes or for 24 hours, its run named nothing it waits on: S`,
     waitsOn: [],
   })
 })
 
 Deno.test(`a waiting run with no waits and no summary is named by its wait alone`, () => {
   expect(settle(RunStatus.Waiting, { handoff: `H` })?.reason).toBe(
-    `waits until its issue changes, its run named nothing it waits on`,
+    `waits until its issue changes or for 24 hours, its run named nothing it waits on`,
   )
 })
 

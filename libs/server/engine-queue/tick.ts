@@ -93,6 +93,7 @@ import {
   QueueStatus,
   RELEASING,
   UNBLOCK,
+  waitCycle,
   waitsInQueue,
   WATCHING,
 } from "./queue.ts"
@@ -810,9 +811,11 @@ async function pass(
   const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
   // Before the walk, whose own moves to `waiting` get a `waiting` row instead. An open watch is
   // named, because the old tick clears it when it wakes the item, whatever else the item waits on.
-  for (const item of rows.items.values()) {
-    if (item.status !== QueueStatus.Waiting) continue
-    const reason = watching.has(item.issue) ? WATCHING : waitsInQueue(item.waitsOn)
+  const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
+  for (const item of waiting) {
+    const reason = watching.has(item.issue)
+      ? WATCHING
+      : waitsInQueue(item.waitsOn, waitCycle(waiting, item.issue))
     decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
   }
   const byRank = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)

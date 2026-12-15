@@ -78,9 +78,11 @@ Check that it runs and read its passes, one short `dispatcher: tick` line each: 
 count per decision kind, the stop reasons, the load hold, the queue changes and the waiting read.
 Each decision and its reason is in the `tick_decisions` table for 30 days, not the journal, except a
 live project's `skipped` ones, which are no row. A waiting item's `queue_items` row names what it
-waits on: the waits in `waits_on`, or, with none, the note that it waits until its issue changes,
-before the run's summary in `reason`. A shadow project's waiting item also has a `skipped` row
-(kind 2) saying the same. Each pass's duration, counts and stop reason are in `tick_passes`:
+waits on: the waits in `waits_on`, or, with none, the note that it waits until its issue changes
+or for 24 hours, before the run's summary in `reason`. A shadow project's waiting item also has a
+`skipped` row (kind 2) saying the same and naming the wait cycle that holds it, if any; for a live
+project, `deno task engine:tick --dry-run` shows that reason. Each pass's duration, counts and stop
+reason are in `tick_passes`:
 
 ```sh
 systemctl --user status issuemill-engine-dispatcher.service --no-pager

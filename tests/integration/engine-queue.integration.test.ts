@@ -1086,7 +1086,7 @@ Deno.test(`a live project's frozen old wait no longer wakes its item`, async () 
   })
 })
 
-Deno.test(`a waiting item that names nothing it waits on is skipped until its issue changes`, async () => {
+Deno.test(`a waiting item that names nothing it waits on is skipped until its issue changes or for 24 hours`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql)
     await ownWaiting(sql, `${SHOP}#1`, [])
@@ -1095,8 +1095,25 @@ Deno.test(`a waiting item that names nothing it waits on is skipped until its is
       [
         DecisionKind.Skipped,
         `${SHOP}#1`,
-        `it waits in the new queue until its issue changes: it names nothing it waits on`,
+        `it waits in the new queue until its issue changes or for 24 hours: ` +
+        `it names nothing it waits on`,
       ],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
+  })
+})
+
+Deno.test(`waiting items on a wait cycle are skipped with the cycle in their reason`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    await ownWaiting(sql, `${SHOP}#1`, [`${SHOP}#2`])
+    await ownWaiting(sql, `${SHOP}#2`, [`${SHOP}#1`])
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1), P1(2))))
+    const cycle = (a: number, b: number) =>
+      `; a wait cycle holds it: ${SHOP}#${a} → ${SHOP}#${b} → ${SHOP}#${a}`
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `${waitsInQueue([`${SHOP}#2`])}${cycle(1, 2)}`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `${waitsInQueue([`${SHOP}#1`])}${cycle(2, 1)}`],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
   })

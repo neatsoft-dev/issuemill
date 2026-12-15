@@ -208,8 +208,9 @@ export function settlement(
     case RunStatus.Waiting: {
       const waitsOn = waitRefs(answer.waits_on, item.issue)
       if (waitsOn.length > 0) return row({ status: QueueStatus.Waiting, waitsOn })
-      // Only a newer issue update queues it again (`requeueReason`, `build.ts`), so say so first.
-      const wait = `waits until its issue changes, its run named nothing it waits on`
+      // A newer issue update or 24 hours queue it again (`requeueReason`, `build.ts`): say so first.
+      const wait =
+        `waits until its issue changes or for 24 hours, its run named nothing it waits on`
       return row({ status: QueueStatus.Waiting, reason: summary ? `${wait}: ${summary}` : wait })
     }
     case RunStatus.Stopped:
