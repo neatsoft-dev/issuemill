@@ -292,14 +292,33 @@ Deno.test(`a row dated in the future is read again and overwritten`, async () =>
   expect(state.rows.personal.readAt).toEqual(NOW)
 })
 
+/** Fails the ping of `neatsoft`, the account that sorts first, and answers every other one. */
+const neatsoftFails: AccountExec = (account) =>
+  Promise.resolve(account.account === `neatsoft` ? ran(``, 1) : ran(PING_OUTPUT))
+
 Deno.test(`one account's failed ping is logged by name and the other's reading is saved`, async () => {
+  const { state, refresh } = world({ accounts: [NEATSOFT, PERSONAL], run: neatsoftFails })
+  const { log } = await poll(refresh)
+  expect(log).toEqual([`${NOT_READ} neatsoft: claude failed with exit code 1`])
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`])
+  expect(Object.keys(state.rows)).toEqual([`personal`])
+})
+
+Deno.test(`a failed account alone is retried 1 minute later, while the other waits 6 minutes`, async () => {
   const { state, refresh } = world({
     accounts: [NEATSOFT, PERSONAL],
-    run: (account) => Promise.resolve(account.command ? ran(``, 1) : ran(PING_OUTPUT)),
+    rows: { neatsoft: { reading: WEEKLY, readAt: OLD } },
+    run: neatsoftFails,
   })
-  const { log } = await poll(refresh)
-  expect(log).toEqual([`${NOT_READ} personal: claude-as personal failed with exit code 1`])
-  expect(Object.keys(state.rows)).toEqual([`neatsoft`])
+  await poll(refresh)
+  // Both rows are made old, so only each account's own attempt decides when it is read again.
+  state.rows.personal = { reading: WEEKLY, readAt: OLD }
+  state.now = at(USAGE_RETRY_MS)
+  await poll(refresh)
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`, `neatsoft`])
+  state.now = at(USAGE_READ_EVERY_MS)
+  await poll(refresh)
+  expect(state.calls.slice(3).map(({ account }) => account)).toEqual([`neatsoft`, `personal`])
 })
 
 const OLD_ROW = { personal: { reading: WEEKLY, readAt: OLD } }
