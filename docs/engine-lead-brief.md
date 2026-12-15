@@ -53,6 +53,13 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   checkout in the `deno.json(c)` at the app's workspace root (a member's entry is ignored), with
   every pin of a linked package, in the root and each member, set to the checkout's version.
   Confirm the app loads the checkout; commit none of the entry, the pins or the lockfile change.
+  Before you file the child, read its dependency floors: each `npm:` and `jsr:` version in the
+  library's manifests on `main` that differs from the tag of the version the app pins. After
+  `git -C <library> fetch`, list them with `git -C <library> diff <that tag> origin/main --
+  deno.jsonc '*/deno.json' | grep -E '^[-+].*"(npm|jsr):'`. The child's body names each floor
+  and whether the app can take it. A floor it cannot take yet (a new major version of a package it
+  pins lower) names the issue that lifts it, and this issue gets
+  `agent-run link <issue> --blocked-by <that issue>` too.
 - **A new member of an exported `ts-libs` or `preact-components` type** that apps or the other
   library fill in (props, labels, formatters): it ships optional, with an English default for a
   label; a required one needs a major release. For a `ts-libs` type that `preact-components` passes
@@ -67,6 +74,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   conflict after review; the excluded labels are left out because a link would pull that later
   work ahead of the issue.
 - **Recording a blocker with `agent-run link`.** No later run pays to find it again.
+- **Dependency floors in a library child.** A release past the app's pin carries every floor the
+  library raised since that pin, and an app that cannot take one wakes on the release with nothing
+  to do: two such runs cost 40 minutes in one week
+  ([#1337](https://github.com/spy4x/issuemill/issues/1337)).
 - **A merged PR that references the issue.** A fix PR without a `Closes #n` line leaves its issue
   open.
 - **Neighbours and the second neighbour check.** The PR that collides is often opened after the

@@ -41,10 +41,10 @@ installation's rules define it. Why each rule below exists:
   `<!-- agent -->` with `Step of <owner/repo#n>`, link each to the step before it with
   `agent-run link <later> --blocked-by <earlier>`, and name them in `summary`.
 - A library change the issue needs (Seed, `ts-libs`, `preact-components`) is a child: its own
-  worktree and PR in the library (the `wave` skill), merged and released before the issue's PR uses
-  it. When the first step is a child, file it in the library's repository with this issue's labels
-  except `in-progress` (and its milestone when the library has one of that name), link this issue
-  `--blocked-by` it, build only the child and end `waiting`.
+  PR in the library (the `wave` skill), released before the issue's PR uses it. When the first
+  step is a child, file it in the library's repository with this issue's labels except
+  `in-progress` (and milestone, if the library has it), its body naming its dependency floors
+  ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
 - Before you file any issue, search the repository's open issues for one that changes the same
   source module, leaving out `manual`, `needs-decision`, `p4-low` and `p5-someday`, and link the new
   one to the newest match with `agent-run link <new> --blocked-by <open>`. Translation catalogs,
