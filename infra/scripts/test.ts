@@ -225,10 +225,10 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=docs`],
     paths: [`tests/docs-map.test.ts`],
   },
-  // infra/scripts' tests, with the reads its host scripts need.
+  // infra/scripts' tests, with the reads its host scripts need and the docs their tasks name.
   {
     flags: [
-      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd`,
+      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd,docs`,
       `--allow-write=tests`,
       `--allow-run=git`,
     ],

@@ -11,18 +11,13 @@ import { parse } from "@std/jsonc"
 
 const HOST_SHELL_LINE = `DB_HOST=127.0.0.1 DB_PORT=5442`
 
-/**
- * Answers the docs among `paths` that contain `text`. It asks git, which reads the working tree,
- * because the infra/scripts test group may not read `docs`.
- */
+/** Answers the docs among `paths` whose text contains `text`, read from disk, tracked or not. */
 async function docsContaining(text: string, paths: string[]): Promise<string[]> {
-  const { code, stdout } = await new Deno.Command(`git`, {
-    args: [`grep`, `-l`, `-F`, text, `--`, ...paths],
-    stdout: `piped`,
-  }).output()
-  // 1 means no match; anything else is git failing, which must not pass as "no doc says it".
-  if (code > 1) throw new Error(`git grep failed with ${code}`)
-  return new TextDecoder().decode(stdout).split(`\n`).filter(Boolean)
+  const matches = []
+  for (const path of paths) {
+    if ((await Deno.readTextFile(path)).includes(text)) matches.push(path)
+  }
+  return matches
 }
 
 Deno.test(`every engine task built from DB_HOST and DB_PORT names a doc that says to set them`, async () => {
@@ -41,4 +36,17 @@ Deno.test(`every engine task built from DB_HOST and DB_PORT names a doc that say
     }
   }
   expect(undocumented).toEqual([])
+})
+
+Deno.test(`a doc that git does not track yet still counts by its text`, async () => {
+  const dir = await Deno.makeTempDir({ dir: `tests`, prefix: `untracked-doc-` })
+  try {
+    const doc = `${dir}/new-doc.md`
+    await Deno.writeTextFile(doc, `Run it from a host shell: ${HOST_SHELL_LINE} deno task x\n`)
+    expect(await docsContaining(HOST_SHELL_LINE, [doc])).toEqual([doc])
+    await Deno.writeTextFile(doc, `Nothing about the host shell here.\n`)
+    expect(await docsContaining(HOST_SHELL_LINE, [doc])).toEqual([])
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
 })
