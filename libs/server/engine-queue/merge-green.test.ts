@@ -651,13 +651,14 @@ Deno.test(`a PR GitHub first calls UNKNOWN is read again and merges`, async () =
   expect(log).toEqual([`merge-green: acme/rostok#5 merged at aaaaaaa`])
 })
 
-Deno.test(`a PR GitHub still calls UNKNOWN on the second read is held`, async () => {
+Deno.test(`a PR GitHub still calls UNKNOWN on the second read, over GraphQL and REST, is held`, async () => {
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
   let waits = 0
   const { log, writes } = await run(
     [candidate()],
     (fake) => {
       fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+      fake.restMergeable.set(PR, null)
     },
     undefined,
     { ...fakes, wait: () => Promise.resolve(void waits++) },
@@ -665,6 +666,23 @@ Deno.test(`a PR GitHub still calls UNKNOWN on the second read is held`, async ()
   expect(waits).toBe(1)
   expect(writes).toEqual([])
   expect(log).toEqual([`merge-green: acme/rostok#5 held: GitHub says it is UNKNOWN`])
+})
+
+Deno.test(`a PR GraphQL calls UNKNOWN but REST calls mergeable merges with no wait`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  let waits = 0
+  const { log, writes } = await run(
+    [candidate()],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+      fake.restMergeable.set(PR, true)
+    },
+    undefined,
+    { ...fakes, wait: () => Promise.resolve(void waits++) },
+  )
+  expect(waits).toBe(0)
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([`merge-green: acme/rostok#5 merged at aaaaaaa`])
 })
 
 /** How many times the sweep read `ref`'s merge view. */
@@ -2547,6 +2565,24 @@ Deno.test(`a conflict in other files starts one conflict lead run naming them, c
   expect(again.merges.calls).toHaveLength(1)
   expect(again.log).toEqual([
     `merge-green: ${PR} held: a lead run already took its conflicting head aaaaaaa`,
+  ])
+})
+
+Deno.test(`a PR GraphQL calls UNKNOWN but REST calls unmergeable gets main merged in`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Nothing })
+  const { merges, log } = await run(
+    [candidate()],
+    (gh) => {
+      gh.mergeViews.set(PR, view({ mergeable: `UNKNOWN` }))
+      gh.restMergeable.set(PR, false)
+    },
+    undefined,
+    fakes,
+  )
+  expect(merges.calls).toHaveLength(1)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: GitHub says it is CONFLICTING, but origin/main is in its branch at ` +
+    `aaaaaaa already`,
   ])
 })
 

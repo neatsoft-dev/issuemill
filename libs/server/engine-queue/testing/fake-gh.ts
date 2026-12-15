@@ -244,6 +244,12 @@ export interface FakeGh {
    * `failing` fails the read, and `trigger <ref>` in `refused` makes the edit fail.
    */
   pullBodies: Map<string, string>
+  /**
+   * What `gh api repos/<repo>/pulls/<n> --jq .mergeable` prints by `owner/repo#n`: `null` when
+   * missing, as GitHub answers while it works mergeability out. A ref, or `mergeable <ref>`, in
+   * `failing` fails the read.
+   */
+  restMergeable: Map<string, boolean | null>
   /** The pull requests whose body an edit changed, in order. */
   triggered: string[]
   /**
@@ -309,6 +315,7 @@ export function fakeGh(): FakeGh {
     hooks: new Map(),
     redelivered: [],
     pullBodies: new Map(),
+    restMergeable: new Map(),
     triggered: [],
     statuses: [],
     view: (issue, repo = `spy4x/seed`) => ({
@@ -433,15 +440,23 @@ function pullAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult
     : done(stdout)
 }
 
-/** The answer to a body read or edit `triggerPipeline` sends, or `null` for any other call. */
+/**
+ * The answer to a body read or edit `triggerPipeline` sends, or to the REST mergeable read of
+ * `mergeView`, or `null` for any other call.
+ */
 function pullBodyAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   const edit = args[1] === `--method` && args[2] === `PATCH`
   const path = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec((edit ? args[3] : args[1]) ?? ``)
   if (args[0] !== `api` || !path) return null
   const ref = `${path[1]}#${path[2]}`
   if (!edit) {
-    if (args[2] !== `--jq` || args[3] !== PULL_BODY_JQ) return failed(`unknown filter`)
+    const mergeable = args[3] === `.mergeable`
+    if (args[2] !== `--jq` || (args[3] !== PULL_BODY_JQ && !mergeable)) {
+      return failed(`unknown filter`)
+    }
     if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    if (mergeable && fake.failing.has(`mergeable ${ref}`)) return failed(`HTTP 502`)
+    if (mergeable) return done(`${fake.restMergeable.get(ref) ?? null}\n`)
     return done(`${fake.pullBodies.get(ref) ?? ``}\n`)
   }
   if (args[4] !== `-f` || !args[5]?.startsWith(`body=`)) return failed(`HTTP 422`)

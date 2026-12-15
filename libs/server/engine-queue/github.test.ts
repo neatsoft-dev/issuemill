@@ -653,7 +653,7 @@ Deno.test(`an issue comment goes to the named repository with its body as one ar
   await expect(github.commentIssue(REF, `x`)).rejects.toThrow(`gh issue comment failed`)
 })
 
-Deno.test(`the fresh read of a pull request asks for every field the merge and its close-out read`, async () => {
+Deno.test(`the fresh read of a pull request asks for every field the merge and its close-out read, in one call when GitHub knows its mergeability`, async () => {
   const { fake, github } = setup()
   fake.mergeViews.set(REF, MERGE_VIEW)
   expect(await github.mergeView(REF)).toEqual(MERGE_VIEW)
@@ -668,6 +668,27 @@ Deno.test(`the fresh read of a pull request asks for every field the merge and i
     `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
     `baseRefName,headRefName,isCrossRepository,closingIssuesReferences`,
   ]])
+})
+
+Deno.test(`a fresh read GraphQL calls UNKNOWN takes REST's mergeable: true, false or null`, async () => {
+  const { fake, github } = setup()
+  fake.mergeViews.set(REF, { ...MERGE_VIEW, mergeable: `UNKNOWN` })
+  const answers = [[true, `MERGEABLE`], [false, `CONFLICTING`], [null, `UNKNOWN`]] as const
+  for (const [rest, mergeable] of answers) {
+    fake.restMergeable.set(REF, rest)
+    expect(await github.mergeView(REF)).toEqual({ ...MERGE_VIEW, mergeable })
+  }
+  expect(fake.calls[1]).toEqual([`gh`, `api`, `repos/acme/shop/pulls/3`, `--jq`, `.mergeable`])
+})
+
+Deno.test(`a fresh read stays UNKNOWN when the REST read of mergeable fails or prints another answer`, async () => {
+  const { fake, github } = setup()
+  fake.mergeViews.set(REF, { ...MERGE_VIEW, mergeable: `UNKNOWN` })
+  fake.failing.add(`mergeable ${REF}`)
+  expect((await github.mergeView(REF)).mergeable).toBe(`UNKNOWN`)
+  fake.failing.clear()
+  fake.raw.set(`api repos/acme/shop/pulls/3 --jq .mergeable`, `<html>rate limited</html>`)
+  expect((await github.mergeView(REF)).mergeable).toBe(`UNKNOWN`)
 })
 
 Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => {

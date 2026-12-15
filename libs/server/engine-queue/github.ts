@@ -207,6 +207,9 @@ export const MergeView = type({
 }).and(Closing)
 export type MergeView = typeof MergeView.infer
 
+/** GraphQL's `mergeable` for REST's answer; REST's `null`, still unknown, has none. */
+const REST_MERGEABLE = new Map([[`true`, `MERGEABLE`], [`false`, `CONFLICTING`]])
+
 /** One check as GitHub reports it: a check run (`status`, `conclusion`) or a commit status (`state`). */
 export interface CheckReport {
   status?: string | null
@@ -818,7 +821,11 @@ export interface GitHub {
    * both together). Throws when `gh` fails or answers another shape.
    */
   claimActivity(ref: string): Promise<ClaimActivity>
-  /** One pull request, `owner/repo#n`, as merge on green reads it. */
+  /**
+   * One pull request, `owner/repo#n`, as merge on green reads it. When GraphQL calls it `UNKNOWN`,
+   * its `mergeable` comes from the REST read instead, which knows sooner; a REST read that fails
+   * or still does not know leaves it `UNKNOWN`.
+   */
   mergeView(ref: string): Promise<MergeView>
   /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
   bumpView(ref: string): Promise<BumpView>
@@ -1394,9 +1401,15 @@ export function ghCli(exec: Exec): GitHub {
       }
       return activity
     },
-    mergeView(ref) {
+    async mergeView(ref) {
       const [repo, n] = parts(ref)
-      return gh([`pr`, `view`, n, `-R`, repo, `--json`, MERGE_PR_FIELDS], MergeView)
+      const view = await gh([`pr`, `view`, n, `-R`, repo, `--json`, MERGE_PR_FIELDS], MergeView)
+      if (view.mergeable !== `UNKNOWN`) return view
+      // GraphQL can stay UNKNOWN for hours while REST already knows (issue #1319).
+      const argv = [`gh`, `api`, `repos/${repo}/pulls/${n}`, `--jq`, `.mergeable`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      const rest = out.success ? REST_MERGEABLE.get(out.stdout.trim()) : undefined
+      return rest ? { ...view, mergeable: rest } : view
     },
     bumpView(ref) {
       const [repo, n] = parts(ref)
