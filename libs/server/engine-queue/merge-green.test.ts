@@ -32,6 +32,7 @@ import {
   TRIGGER_AFTER_MS,
   UNKNOWN_WAIT_MS,
   verdict,
+  WIP_TRIGGER_AFTER_MS,
 } from "./merge-green.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
@@ -1967,6 +1968,88 @@ Deno.test(`a stale status reposted as failure sends the next sweep down the red 
   expect(fakes.gh.statuses).toEqual([postOf(`failure`)])
   const next = await run([listed()], () => {}, undefined, fakes)
   expect(next.leads.causes).toEqual([`red-ci`])
+})
+
+// A head with only its wip check (docs/engine-queue.md, "A head with only its wip check").
+
+const WIP_MINUTES = WIP_TRIGGER_AFTER_MS / 60_000
+const WIP_HOLD = `merge-green: ${PR} held: only its wip check ran`
+const WIP_TRIGGERED = `${WIP_HOLD}; triggered a pipeline at aaaaaaa by editing the PR body`
+const GREEN_WIP = woodpecker(`wip`, 1, `SUCCESS`)
+const PENDING_WIP = woodpecker(`wip`, 1)
+
+Deno.test(`a non-WIP head with only its wip check for 10 minutes gets a pipeline triggered`, async () => {
+  const { fake, heads, leads, log } = await staleSweep(WIP_MINUTES, staleOn([GREEN_WIP], null))
+  expect(fake.triggered).toEqual([PR])
+  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Triggered}`]))
+  expect(heads.tallies.size).toBe(0)
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([WIP_TRIGGERED])
+})
+
+Deno.test(`a head with only its wip check for 9 minutes triggers nothing`, async () => {
+  const { fake, heads, log } = await staleSweep(WIP_MINUTES - 1, staleOn([GREEN_WIP], null))
+  expect(fake.triggered).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([WIP_HOLD])
+})
+
+Deno.test(`a head whose only wip check is still queued in Woodpecker gets a pipeline triggered`, async () => {
+  const { fake, ci, log } = await staleSweep(
+    WIP_MINUTES,
+    staleOn([PENDING_WIP], [[`wip`, `pending`]]),
+  )
+  expect(fake.triggered).toEqual([PR])
+  expect(ci.reads).toEqual([])
+  expect(log).toEqual([WIP_TRIGGERED])
+})
+
+Deno.test(`a pending ci check beside a wip check never gets a pipeline triggered`, async () => {
+  const { fake } = await staleSweep(
+    WIP_MINUTES,
+    staleOn([GREEN_WIP, PENDING_CI], [[`ci`, `running`]]),
+  )
+  expect(fake.triggered).toEqual([])
+})
+
+Deno.test(`a shadow PR with only its wip check triggers nothing`, async () => {
+  const { fake, heads } = await staleSweep(
+    WIP_MINUTES,
+    staleOn([GREEN_WIP], null),
+    candidate({ live: false }),
+  )
+  expect(fake.triggered).toEqual([])
+  expect(heads.rows.size).toBe(0)
+})
+
+Deno.test(`a wip-only head triggered once already starts the stuck lead run after 2 hours`, async () => {
+  const fakes = pendingFor(PAST_STUCK)
+  fakes.heads.rows.add(`${PR}@${HEAD}:${RedAct.Triggered}`)
+  const { fake, heads, leads } = await run(
+    [candidate()],
+    staleOn([GREEN_WIP], null),
+    undefined,
+    fakes,
+  )
+  expect(fake.triggered).toEqual([])
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(heads.rows.has(`${PR}@${HEAD}:${RedAct.Stuck}`)).toBe(true)
+})
+
+Deno.test(`a wip-only trigger GitHub refuses is one line, and a later sweep tries again`, async () => {
+  const first = await staleSweep(WIP_MINUTES, (gh, fakes) => {
+    staleOn([GREEN_WIP], null)(gh, fakes)
+    gh.refused.add(`trigger ${PR}`)
+  })
+  expect(first.fake.triggered).toEqual([])
+  expect(first.heads.rows.size).toBe(0)
+  expect(first.leads.started).toEqual([])
+  expect(first.log).toEqual([
+    `${WIP_HOLD}; could not trigger a pipeline at aaaaaaa: ` +
+    `gh api repos/${REPO}/pulls/5 failed (HTTP 422)`,
+  ])
+  const second = await staleSweep(WIP_MINUTES + 1, staleOn([GREEN_WIP], null))
+  expect(second.fake.triggered).toEqual([PR])
 })
 
 // A red pipeline (docs/engine-queue.md, "A red pipeline").

@@ -843,7 +843,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed; a `*/wip` check counts only when no other check exists | A red pipeline, below            |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
-| No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, below |
+| No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
@@ -974,6 +974,18 @@ and whose workflows run on that event, as this one's do. Each head is triggered 
 `ci_red_heads` row (act 10) is written before the edit, and an edit that fails gives the row back,
 so a later sweep tries again. A trigger gives the pending clock (act 7, below) back, so the stuck
 lead run's 2 hours count from it. A shadow PR only says it would trigger a pipeline.
+
+#### A head with only its wip check
+
+A PR whose title lost `[WIP]` while its wip pipeline still ran sometimes gets no pipeline at all:
+Woodpecker answers the title edit but starts nothing (spy4x/issuemill#1323), so only its
+`ci/woodpecker/pr/wip` check ever shows. Once checks have held a live head for that reason for 10
+minutes on the pending clock below (`WIP_TRIGGER_AFTER_MS`, `merge-green.ts`), merge on green
+triggers a pipeline by the same body edit as a head with no checks (`triggerPipeline`), once per
+head (act 10), before it looks for a stale status. A trigger gives the pending clock back and ends
+that sweep, so a stuck lead run comes only 2 hours after it; a head triggered once already, or one
+whose edit failed, goes on to the stale-status and stuck checks as before, and a failed edit is
+tried again by a later sweep. A shadow PR triggers nothing.
 
 #### A stale pending Woodpecker status
 

@@ -317,6 +317,9 @@ export function redChecks(all: Rollup): string[] | null {
   return red.length > 0 ? red.map((check) => check.targetUrl ?? check.detailsUrl ?? ``) : null
 }
 
+/** Why a head with only wip checks ({@link WIP_CHECK}) is held: see {@link WIP_TRIGGER_AFTER_MS}. */
+export const ONLY_WIP = `only its wip check ran`
+
 /** Why a head with no checks at all is held: its webhook may be lost ({@link wakeLostPipeline}). */
 const NO_CHECKS = `its head has no checks`
 
@@ -332,6 +335,13 @@ export const REDELIVER_AFTER_MS = 10 * 60 * 1000
  * minutes, time for a redelivery at {@link REDELIVER_AFTER_MS} to bring the checks first.
  */
 export const TRIGGER_AFTER_MS = 30 * 60 * 1000
+
+/**
+ * How long a head whose title has no `[WIP]` may show only its wip check ({@link ONLY_WIP}), counted
+ * on the pending clock, before the engine triggers its full pipeline ({@link triggerLost}): Woodpecker
+ * sometimes starts no pipeline for a title edit made while the wip pipeline still runs.
+ */
+export const WIP_TRIGGER_AFTER_MS = 10 * 60 * 1000
 
 /**
  * The pause before a second read of a PR GitHub calls `UNKNOWN`. GitHub works out mergeability
@@ -363,7 +373,7 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
     name: check.name ?? check.context ?? ``,
     green: GREEN.includes(checkState(check)),
   }))
-  if (checks.every(({ name }) => name.endsWith(WIP_CHECK))) return `only its wip check ran`
+  if (checks.every(({ name }) => name.endsWith(WIP_CHECK))) return ONLY_WIP
   const notGreen = checks.filter(({ green }) => !green).length
   if (notGreen > 0) return `${notGreen} check(s) are not green`
   const missing = rule.required.filter((required) =>
@@ -604,7 +614,7 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
   const waited = deps.now().getTime() - Date.parse(gate?.createdAt ?? ``)
   // No gate time reads as NaN, which never reaches the wait.
   if (!(waited >= REDELIVER_AFTER_MS)) return null
-  if (waited >= TRIGGER_AFTER_MS) return await triggerLost(pr, deps)
+  if (waited >= TRIGGER_AFTER_MS) return (await triggerLost(pr, deps)).note
   const head = pr.head.slice(0, 7)
   if (!pr.live) return `would redeliver its lost webhook at ${head}`
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Redelivered, pr.item)) {
@@ -623,25 +633,29 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
 }
 
 /**
- * What to add to the hold of `pr`, whose head has had no checks for {@link TRIGGER_AFTER_MS}: a
- * pipeline triggered by a body edit ({@link GitHub.triggerPipeline}), once per head
+ * What to add to the hold of `pr`, whose head has had no checks for {@link TRIGGER_AFTER_MS}, or
+ * only its wip check for {@link WIP_TRIGGER_AFTER_MS}, as `note`, and whether a pipeline was
+ * triggered, as `sent`: a pipeline triggered by a body edit ({@link GitHub.triggerPipeline}), once per head
  * ({@link RedAct.Triggered}), the row written first so no later sweep edits again. A trigger gives
  * the pending clock back, so a stuck lead run waits {@link MAX_PENDING_MS} from it; one that fails
  * gives its row back, so a later sweep tries again. A shadow PR only says what would happen.
  */
-async function triggerLost(pr: MergeCandidate, deps: MergeDeps) {
+async function triggerLost(
+  pr: MergeCandidate,
+  deps: MergeDeps,
+): Promise<{ note: string; sent: boolean }> {
   const head = pr.head.slice(0, 7)
-  if (!pr.live) return `would trigger a pipeline at ${head}`
+  if (!pr.live) return { note: `would trigger a pipeline at ${head}`, sent: false }
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Triggered, pr.item)) {
-    return `a pipeline was triggered once at ${head} already`
+    return { note: `a pipeline was triggered once at ${head} already`, sent: false }
   }
   const error = await deps.github.triggerPipeline(pr.pr, pr.head).then(() => null, messageOf)
   if (error !== null) {
     await deps.redHeads.release(pr.pr, pr.head, RedAct.Triggered)
-    return `could not trigger a pipeline at ${head}: ${error}`
+    return { note: `could not trigger a pipeline at ${head}: ${error}`, sent: false }
   }
   await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
-  return `triggered a pipeline at ${head} by editing the PR body`
+  return { note: `triggered a pipeline at ${head} by editing the PR body`, sent: true }
 }
 
 /**
@@ -833,8 +847,10 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
  * is reposted first ({@link repostStale}); a sweep that reposted one answers `line` with what it
  * posted, and starts no lead run. Otherwise a status whose pipeline Woodpecker still queues gives
  * the pending clock back and answers `line` with a note, whatever the wait: a lead run cannot move
- * a Woodpecker backlog, so the wait counts from when the pipeline runs. A shadow PR keeps no clock
- * and only answers `line`.
+ * a Woodpecker backlog, so the wait counts from when the pipeline runs. A head held for {@link ONLY_WIP}
+ * for {@link WIP_TRIGGER_AFTER_MS} gets its pipeline triggered first ({@link triggerLost}), and a
+ * sweep that triggered one answers `line` with that alone. A shadow PR keeps no clock and only
+ * answers `line`.
  */
 async function holdChecks(
   pr: MergeCandidate,
@@ -846,6 +862,12 @@ async function holdChecks(
   if (!pr.live) return line
   const { since } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
   const waited = deps.now().getTime() - since.getTime()
+  // Woodpecker can start no pipeline for a title edit made while the wip pipeline runs.
+  if (why === ONLY_WIP && waited >= WIP_TRIGGER_AFTER_MS) {
+    const trigger = await triggerLost(pr, deps)
+    line = `${line}; ${trigger.note}`
+    if (trigger.sent) return line
+  }
   const stale = waited >= STALE_STATUS_AFTER_MS
     ? await repostStale(pr, rollup, deps)
     : { reposted: false, queued: null, notes: [] }
