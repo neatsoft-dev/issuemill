@@ -90,8 +90,9 @@ export interface ClaimedItem {
   handoff: string | null
   attempts: number
   /**
-   * How the newest earlier lead run on the issue ended, parks skipped, so a park between two done
-   * runs does not hide the first; `null` when there is none.
+   * How the newest lead run on the issue that started before this one ended, skipping the
+   * {@link SKIPPED_ENDS}, so a park, a stop or a usage-limit refusal between two done runs does
+   * not hide the first; `null` when there is none.
    */
   previousEnd: RunStatus | null
 }
@@ -114,6 +115,17 @@ export interface Settlement {
 const filled = (text: string | null | undefined) => text?.trim() ? text : null
 
 const capped = (text: string | null) => text === null ? null : text.slice(0, TEXT_MAX)
+
+/**
+ * The run states the previous-end lookup skips: a run still running, and the ends that count no
+ * attempt and judge no work (a park, a stop, a refusal at the usage limit).
+ */
+const SKIPPED_ENDS: readonly RunStatus[] = [
+  RunStatus.Running,
+  RunStatus.Parked,
+  RunStatus.Stopped,
+  RunStatus.Limited,
+]
 
 /** The ends that count a failed attempt; with no answer, their unpushed work is rescued. */
 const FAILED_ENDS: readonly RunStatus[] = [
@@ -291,12 +303,15 @@ export async function settleRun(
 ): Promise<void> {
   if (run.mode === RunMode.Plan) return await applyPlan(deps, run)
   const { sql } = deps
-  // The previous end comes from the runs, not `last_run_status`, which a park overwrites.
+  // The previous end comes from the runs, not `last_run_status`, which a park overwrites. Only a
+  // run that started before this one counts, so a run settled late never reads a newer one. The
+  // index `runs_lead_by_issue` serves it.
   const [item] = await sql<ClaimedItem[]>`
     SELECT issue, handoff, attempts, (
       SELECT r.status FROM runs r
       WHERE r.mode = ${RunMode.Lead} AND lower(r.issue) = lower(queue_items.issue)
-        AND r.id <> ${run.id} AND r.status NOT IN (${RunStatus.Running}, ${RunStatus.Parked})
+        AND r.started_at < ${run.startedAt}
+        AND r.status <> ALL(${sql.array([...SKIPPED_ENDS])}::int[])
       ORDER BY r.started_at DESC LIMIT 1) AS "previousEnd"
     FROM queue_items WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
   if (!item) return

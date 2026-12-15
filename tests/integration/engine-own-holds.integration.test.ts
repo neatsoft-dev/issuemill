@@ -509,6 +509,8 @@ interface Earlier {
   status: RunStatus
   mode?: number
   ref?: string
+  /** Its start; by default {@link doneAfter} spaces the runs an hour apart, all before the done run. */
+  startedAt?: Date
 }
 
 /**
@@ -520,7 +522,7 @@ async function doneAfter(earlier: Earlier[], open = true) {
   let item: Record<string, unknown> = {}
   await withSchema(async (sql) => {
     for (const [i, run] of earlier.entries()) {
-      const startedAt = minutesAgo(600 - i * 60)
+      const startedAt = run.startedAt ?? minutesAgo(600 - i * 60)
       const endedAt = new Date(startedAt.getTime() + 30 * 60_000)
       await own(sql, run.ref ?? REF, { status: run.status, mode: run.mode, startedAt, endedAt })
     }
@@ -549,7 +551,7 @@ const DONE_TWICE = {
   reason: `done twice, issue still open: Done.`,
   attempts: 1,
 }
-const { Done, Parked, Failed } = RunStatus
+const { Done, Parked, Failed, Limited, Stopped } = RunStatus
 
 Deno.test(`a done run on an open issue with no earlier lead run queues it with no attempt`, async () => {
   expect(await doneAfter([])).toEqual(QUEUED)
@@ -595,4 +597,25 @@ Deno.test(`a done read or write run on the issue counts no attempt`, async () =>
 
 Deno.test(`a done lead run on the issue in other letter case counts a failed attempt`, async () => {
   expect(await doneAfter([{ status: Done, ref: `ACME/Shop#1` }])).toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on an open issue after done then limited counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Done }, { status: Limited }])).toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on an open issue after done then stopped counts a failed attempt`, async () => {
+  expect(await doneAfter([{ status: Done }, { status: Stopped }])).toEqual(DONE_TWICE)
+})
+
+Deno.test(`a done run on an open issue after only limited and stopped runs queues it with no attempt`, async () => {
+  expect(await doneAfter([{ status: Limited }, { status: Stopped }])).toEqual(QUEUED)
+})
+
+Deno.test(`a done run settled late ignores a done lead run that started after it`, async () => {
+  expect(await doneAfter([{ status: Done, startedAt: minutesAgo(5) }])).toEqual(QUEUED)
+})
+
+Deno.test(`a done run settled late reads the end before it, not a failed run that started after it`, async () => {
+  expect(await doneAfter([{ status: Done }, { status: Failed, startedAt: minutesAgo(5) }]))
+    .toEqual(DONE_TWICE)
 })

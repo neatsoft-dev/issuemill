@@ -1414,10 +1414,11 @@ again.
 
 When a run ends, `finish` or the sweep that closes a dead unit moves the item it claimed
 (`settle.ts`). H is the answer's `handoff`, S its `summary`, and "stored" the handoff already on the
-row; a blank text counts as none. The previous end is the status of the newest earlier lead run on
-the same issue, in any letter case, that is neither running nor parked, read from `runs`; none
-counts as not `done`. A park in between does not hide a done run, so done, parked, done on an open
-issue counts a failed attempt.
+row; a blank text counts as none. The previous end is the status of the newest lead run on the
+same issue, in any letter case, that started before this run and is not running, parked, stopped or
+refused at the usage limit, read from `runs`; none counts as not `done`. A park, a stop or a refusal
+in between does not hide a done run, so done, parked, done on an open issue counts a failed attempt,
+and a run settled late never reads a run that started after it.
 
 | The run ended                                    | Status                | Reason                                         | Handoff           |
 | ------------------------------------------------ | --------------------- | ---------------------------------------------- | ----------------- |
