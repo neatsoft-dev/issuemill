@@ -8,7 +8,8 @@ import { createGroup, openGroups } from "./fixtures/groups.ts"
 
 /**
  * Limits (`/limits`, spy4x/ringmaster#288 and spy4x/ringmaster-next#274): `g l` opens it, j and k
- * walk its controls, an arrow sets a project's lead limit with Undo and its row names who changed
+ * walk its controls, a group's daily limit typed into its field saves and survives a reload, an
+ * arrow sets a project's lead limit with Undo and its row names who changed
  * it, a limit changed elsewhere after the page loaded survives the page's stale step,
  * the engine pauses with a reason and resumes through dialogs, the lead ceiling steps with Undo, a
  * live switch asks before it changes, the load limits change from their dialog with Undo, and the page passes axe-core at 390 px without sideways
@@ -145,6 +146,33 @@ test.describe("the Limits page", () => {
       expect(ring.focusVisible, "the edit button matches :focus-visible after Escape").toBe(true)
       expect(ring.outline || ring.shadow, "the edit button draws a focus ring after Escape")
         .toBe(true)
+
+      // A new limit typed into the group's field saves on Enter and survives a reload; the old
+      // one, read from the page, goes back the same way (spy4x/issuemill#1013).
+      const groupSpent = page.locator("[data-e2e=limits-group-spent]")
+      const oldLimitText = (await groupLimitButton.textContent())?.trim() ?? ""
+      const oldSpentText = (await groupSpent.textContent())?.trim() ?? ""
+      const oldLimit = Number(oldLimitText.replace(/[$,]/g, ""))
+      expect(Number.isInteger(oldLimit), `the group limit "${oldLimitText}" is whole dollars`)
+        .toBe(true)
+      const newLimit = oldLimit === 37 ? 38 : 37
+      const setGroupLimit = async (value: string) => {
+        await groupLimitButton.focus()
+        await page.keyboard.press("Enter")
+        await expect(groupLimitField).toBeFocused()
+        await groupLimitField.fill(value)
+        await page.keyboard.press("Enter")
+        await expect(groupLimitField).toHaveCount(0)
+      }
+      await setGroupLimit(String(newLimit))
+      await expect(groupLimitButton).toHaveText(`$${newLimit}`)
+      await expect(groupSpent).toContainText(`of $${newLimit} spent today`)
+      await gotoApp(page, `/limits`, groupLimitButton, () => page.reload())
+      await expect(groupLimitButton).toHaveText(`$${newLimit}`)
+      await expect(groupSpent).toContainText(`of $${newLimit} spent today`)
+      await setGroupLimit(String(oldLimit))
+      await expect(groupLimitButton).toHaveText(oldLimitText)
+      await expect(groupSpent).toHaveText(oldSpentText)
       await firstStepper.focus()
 
       // An arrow sets the focused row's lead limit at once, with a toast that offers Undo.
