@@ -378,6 +378,44 @@ describe("ProjectAddScreen", () => {
     expect(focused()).toBe("project-add-account-neatsoft")
   })
 
+  it("says the host has no account when Try again reads none, with no error box", async () => {
+    const failed = {
+      accounts: null,
+      accountsFailure: "unreachable" as const,
+      onAccountsRetry: () => {},
+    }
+    await mount(<ProjectAddScreen {...pageProps([], failed)} />)
+    await click("[data-e2e=project-add-accounts-retry]")
+    await mount(<ProjectAddScreen {...pageProps([], { ...failed, accounts: [] })} />)
+    expect(document.querySelector("[data-e2e=project-add-accounts-error]")).toBeNull()
+    expect(document.querySelector("[data-e2e=project-add-account]")).toBeNull()
+    expect(document.body.textContent).toContain("No account of your groups has a sign-in")
+  })
+
+  it("keeps the error box and focus on Try again when it fails again, then moves to a chip", async () => {
+    const calls: unknown[][] = []
+    const failed = {
+      accounts: null,
+      accountsFailure: "unreachable" as const,
+      onAccountsRetry: () => void calls.push(["retry"]),
+    }
+    await mount(<ProjectAddScreen {...pageProps(calls, failed)} />)
+    // A person's click focuses the button first.
+    find<HTMLButtonElement>("[data-e2e=project-add-accounts-retry]").focus()
+    await click("[data-e2e=project-add-accounts-retry]")
+    await mount(
+      <ProjectAddScreen {...pageProps(calls, { ...failed, accountsFailure: "refused" })} />,
+    )
+    expect(find("[data-e2e=project-add-accounts-error]").textContent).toContain(
+      "the server refused to show them",
+    )
+    expect(focused()).toBe("project-add-accounts-retry")
+    // The failure did not use up Try again: the accounts that arrive later still take focus.
+    expect(calls).toEqual([["retry"]])
+    await mount(<ProjectAddScreen {...pageProps(calls, { ...failed, accounts: ["neatsoft"] })} />)
+    expect(focused()).toBe("project-add-account-neatsoft")
+  })
+
   it("leaves focus alone when the accounts arrive on the first read, with no Try again", async () => {
     await mount(<ProjectAddScreen {...pageProps([], { accounts: null })} />)
     find<HTMLInputElement>(NAME).focus()
