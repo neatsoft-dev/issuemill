@@ -273,9 +273,10 @@ Any other database error still fails the whole pass, which starts nothing.
    handoff, that the old engine's queue did not claim, not yet continued and refused fewer than
    twice, plus the new engine's own continuations that parked again. A run whose chain holds two
    continuations already stays parked with a `skipped` row. A full ceiling ends the pass with a
-   `stopped` row. A run the old engine would refuse (a
+   `stopped` row. A run whose project has no lead slot is `skipped` before anything is read from
+   GitHub. A run the old engine would refuse (a
    model it does not know, another writing run in its folder, another run on its issue, an issue
-   not by `ENGINE_OWNER`) or whose project has no lead slot is `skipped`; else `would_continue`, which
+   not by `ENGINE_OWNER`) is `skipped`; else `would_continue`, which
    takes a slot. On a live project the issue's state is read first, and a run that may go gets
    `continue` instead ("Parked runs on a live project" below). A continuation is never exclusive
    and never an unblock item. A ceiling that the
@@ -1931,6 +1932,9 @@ A parked run of a stopped project
 ([engine-projects.md](engine-projects.md#stop-a-project)) stays parked: a `skipped` decision says
 `its project is stopped: <reason>`, nothing is read and nothing is recorded, so it continues once
 the stop is cleared.
+
+A parked run whose project has no free lead slot is `skipped` with the reason it has no slot, and
+GitHub is not asked about it: its closed issue or lasting refusal is found once a slot is free.
 
 Before a parked run of a live project is decided, the tick reads its issue's state
 (`gh api repos/<repo>/issues/<n>`). A closed issue ends the run for good: a `skipped` decision says

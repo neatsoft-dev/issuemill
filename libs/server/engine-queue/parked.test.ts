@@ -159,7 +159,10 @@ Deno.test(`a refusal is a skipped row with the old reason and takes no slot`, as
 
 Deno.test(`a second parked run on the issue of a continuation is skipped and takes no slot`, async () => {
   const second = parked({ id: `second` })
-  const { rows, started } = await decide({ parked: [parked(), second] })
+  const { rows, started } = await decide({
+    parked: [parked(), second],
+    limits: new Map([[`shop`, 5]]),
+  })
   expect(rows.map((row) => [row.kind, row.reason])).toEqual([
     [DecisionKind.WouldContinue, `continue parked run ${ID}`],
     [DecisionKind.Skipped, `continue second: another run works on acme/shop#1`],
@@ -302,6 +305,24 @@ Deno.test(`a parked run of a stopped project stays parked, reads nothing and tak
   expect(gh.fake.calls).toEqual([])
 })
 
+Deno.test(`a parked run of a full live project is skipped without asking GitHub`, async () => {
+  const gh = github()
+  gh.fake.restIssues.get(`acme/shop#1`)!.state = `closed`
+  const lead = running({ issue: `acme/shop#9` })
+  const { rows, started, events } = await decide(
+    { parked: [parked({ id: `stranger`, issue: `acme/shop#2` }), parked()], running: [lead] },
+    LIVE,
+    gh,
+  )
+  expect(rows.map((row) => [row.kind, row.reason])).toEqual([
+    [DecisionKind.Skipped, `continue stranger: shop has 1 of 1 lead runs`],
+    [DecisionKind.Skipped, `continue ${ID}: shop has 1 of 1 lead runs`],
+  ])
+  expect(started).toEqual([])
+  expect(events).toEqual([])
+  expect(gh.fake.calls).toEqual([])
+})
+
 Deno.test(`a closed issue ends a live parked run with an event that says so`, async () => {
   const gh = github()
   gh.fake.restIssues.get(`acme/shop#1`)!.state = `closed`
@@ -344,7 +365,10 @@ Deno.test(`only a lasting refusal of a live parked run is recorded`, async () =>
   ])
   expect(unreadAuthor.events).toEqual([])
   const busy = await decide(
-    { parked: [parked()], running: [running({ mode: RunMode.Read, issue: `acme/shop#1` })] },
+    {
+      parked: [parked()],
+      running: [running({ mode: RunMode.Read, lead: false, issue: `acme/shop#1` })],
+    },
     LIVE,
   )
   expect(busy.rows.map((row) => row.reason)).toEqual([
