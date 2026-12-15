@@ -806,7 +806,9 @@ The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
 for a start. Then each PR is read fresh, with its
-repository's default branch, and the first row that applies decides:
+repository's default branch, and the first row that applies decides. Every PR is read before the
+pass merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
+minutes; a PR this read would merge is read again right before its merge, and that read decides:
 
 | Fresh read                                                                     | Result                                       |
 | ------------------------------------------------------------------------------ | -------------------------------------------- |

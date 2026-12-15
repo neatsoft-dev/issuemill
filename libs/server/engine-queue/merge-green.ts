@@ -928,16 +928,17 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
  * to {@link settleStuck}; any other failed merge only holds it. During the engine's failure pause
  * ({@link MergeCandidate.failurePause}) a red or conflicting PR is only held, and a stuck one finds
  * no room for a lead run. A shadow PR only says what it would do. A failure throws, for
- * {@link mergeGreen} to log. A first read GitHub calls `UNKNOWN` answers `null` instead, for
- * {@link mergeGreen} to read it again after its one wait; a `retry` read is never deferred.
+ * {@link mergeGreen} to log. A read `defer` lists answers that {@link Defer} instead of acting,
+ * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, or one that would
+ * merge, before any issue read.
  */
 async function settlePull(
   pr: MergeCandidate,
   deps: MergeDeps,
-  retry: boolean,
-): Promise<string[] | null> {
+  defer: readonly Defer[],
+): Promise<string[] | Defer> {
   const view = await deps.github.mergeView(pr.pr)
-  if (view.mergeable === `UNKNOWN` && !retry) return null
+  if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
   const main: MainRead = await deps.github.mainCommits(repoOf(pr.pr)).then(
     (commits) => ({ commits }),
     (error) => ({ error: messageOf(error) }),
@@ -966,6 +967,7 @@ async function settlePull(
     await deps.github.dropWip(pr.pr, decided.title)
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
+  if (defer.includes(Defer.Merge)) return Defer.Merge
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps.github, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
@@ -1041,8 +1043,11 @@ async function issuesHold(
  * still go. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs how many it left; the PR it is on finishes, since a merge cut half-way would skip its
- * close-out. A PR GitHub first calls `UNKNOWN` is read again after the others, all such PRs
- * behind one {@link UNKNOWN_WAIT_MS} wait, so each adds no wait of its own. Never throws.
+ * close-out. Every PR is read before the pass merges any, since a merge makes GitHub call the
+ * repository's other PRs `UNKNOWN` for minutes: a PR that would merge is read again after that
+ * first round, right before its merge, and a PR GitHub calls `UNKNOWN` is read again after the
+ * others, all such PRs behind one {@link UNKNOWN_WAIT_MS} wait, so each adds no wait of its own.
+ * Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
@@ -1063,17 +1068,31 @@ export async function mergeGreen(
   const refused = live.length > 0 ? await guard(deps) : null
   if (refused) deps.log(oneLine(`${SOURCE}: refused ${live.length} PR(s): ${refused}`))
   const settled = refused ? open.filter((pr) => !pr.live) : open
+  const merging: MergeCandidate[] = []
   const unknown: MergeCandidate[] = []
   for (const [index, pr] of settled.entries()) {
-    if (stopped(settled.length - index + unknown.length, deps)) return
-    if (!await settleOrLog(pr, deps, false)) unknown.push(pr)
+    if (stopped(settled.length - index + merging.length + unknown.length, deps)) return
+    const deferred = await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge])
+    if (deferred) (deferred === Defer.Merge ? merging : unknown).push(pr)
+  }
+  for (const [index, pr] of merging.entries()) {
+    if (stopped(merging.length - index + unknown.length, deps)) return
+    if (await settleOrLog(pr, deps, [Defer.Unknown])) unknown.push(pr)
   }
   if (unknown.length === 0 || stopped(unknown.length, deps)) return
   await deps.wait(UNKNOWN_WAIT_MS)
   for (const [index, pr] of unknown.entries()) {
     if (stopped(unknown.length - index, deps)) return
-    await settleOrLog(pr, deps, true)
+    await settleOrLog(pr, deps, [])
   }
+}
+
+/** Why {@link settlePull} answered without acting, for {@link mergeGreen} to read the PR again. */
+enum Defer {
+  /** GitHub called it `UNKNOWN`: read again after the pass's one {@link UNKNOWN_WAIT_MS} wait. */
+  Unknown = 1,
+  /** It would merge: read again once every PR of the pass was read, right before its merge. */
+  Merge = 2,
 }
 
 /** Whether `deps.signal` aborted; if so it logs the `left` PRs the next pass takes. */
@@ -1083,10 +1102,11 @@ function stopped(left: number, deps: MergeDeps): boolean {
   return true
 }
 
-/** {@link settlePull} with its lines, or its failure, logged; `null` when it deferred `pr`. */
-async function settleOrLog(pr: MergeCandidate, deps: MergeDeps, retry: boolean) {
+/** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */
+async function settleOrLog(pr: MergeCandidate, deps: MergeDeps, defer: readonly Defer[]) {
   const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
-  const lines = await settlePull(pr, deps, retry).catch(failed)
-  for (const line of lines ?? []) deps.log(oneLine(`${SOURCE}: ${line}`))
-  return lines
+  const lines = await settlePull(pr, deps, defer).catch(failed)
+  if (!Array.isArray(lines)) return lines
+  for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
+  return null
 }

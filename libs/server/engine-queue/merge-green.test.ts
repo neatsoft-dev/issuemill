@@ -462,8 +462,8 @@ Deno.test(`on a live red main the fix PR merges on green and another PR is held 
   })
   expect(writes).toEqual([mergeOf()])
   expect(log).toEqual([
-    `merge-green: ${PR} merged at aaaaaaa`,
     `merge-green: acme/rostok#6 held: main is red at ddddddd; fix issue ${fix}`,
+    `merge-green: ${PR} merged at aaaaaaa`,
   ])
 })
 
@@ -545,7 +545,7 @@ Deno.test(`a stop during one PR's merge lets that PR finish and settles no other
     `merge-green: acme/rostok#5 merged at aaaaaaa`,
     `merge-green: stopping, 1 PR(s) left for the next pass`,
   ])
-  expect(fake.calls.some((argv) => argv.includes(`6`))).toBe(false)
+  expect(mergeReads(fake, next)).toBe(1)
 })
 
 Deno.test(`a merge closes the narrowed issue the PR finished, and logs it after the merge`, async () => {
@@ -675,7 +675,7 @@ function mergeReads(fake: FakeGh, ref: string): number {
   ).length
 }
 
-for (const mergeable of [`MERGEABLE`, `CONFLICTING`, `SOMETHING_NEW`]) {
+for (const mergeable of [`CONFLICTING`, `SOMETHING_NEW`]) {
   Deno.test(`a PR GitHub calls ${mergeable} is read once, with no wait`, async () => {
     const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
     let waits = 0
@@ -719,7 +719,119 @@ Deno.test(`several PRs GitHub first calls UNKNOWN share one wait, after the othe
     `merge-green: acme/rostok#5 merged at aaaaaaa`,
     `merge-green: acme/rostok#7 merged at aaaaaaa`,
   ])
-  expect([PR, six, seven].map((ref) => mergeReads(fake, ref))).toEqual([2, 1, 2])
+  expect([PR, six, seven].map((ref) => mergeReads(fake, ref))).toEqual([2, 2, 2])
+})
+
+/** Makes `fake` call `then` with the merged PR's `owner/repo#n` after each `gh pr merge`. */
+function onMerge(fake: FakeGh, then: (merged: string) => void) {
+  const inner = fake.exec.bind(fake)
+  fake.exec = async (argv, options) => {
+    const out = await inner(argv, options)
+    if (argv[2] === `merge`) then(`${argv[5]}#${argv[3]}`)
+    return out
+  }
+}
+
+/** Makes `fake` answer `UNKNOWN` for every other PR read after a merge, as GitHub does. */
+const unknownAfterMerge = (fake: FakeGh) =>
+  onMerge(fake, (merged) => {
+    for (const [ref, read] of fake.mergeViews) {
+      if (ref !== merged) fake.mergeViews.set(ref, { ...read as object, mergeable: `UNKNOWN` })
+    }
+  })
+
+const mergesOf = (writes: string[][]) => writes.filter((argv) => argv[2] === `merge`)
+
+Deno.test(`a conflicting PR after a merge in the same pass still gets main merged in`, async () => {
+  const next = `acme/rostok#6`
+  const { merges, writes } = await run([candidate(), candidate({ pr: next })], (fake) => {
+    fake.mergeViews.set(next, view({ mergeable: `CONFLICTING` }))
+    unknownAfterMerge(fake)
+  })
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(merges.calls.map((call) => call.pr)).toEqual([next])
+})
+
+Deno.test(`a PR that would merge is read again right before its merge`, async () => {
+  let waits = 0
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const { fake, writes } = await run([candidate()], () => {}, undefined, {
+    ...fakes,
+    wait: () => Promise.resolve(void waits++),
+  })
+  expect(waits).toBe(0)
+  expect(writes).toEqual([mergeOf()])
+  expect(mergeReads(fake, PR)).toBe(2)
+})
+
+Deno.test(`a green PR an earlier merge made conflicting gets main merged in, not merged`, async () => {
+  const next = `acme/rostok#6`
+  const { fake, merges, writes } = await run([candidate(), candidate({ pr: next })], (fake) => {
+    fake.mergeViews.set(next, view())
+    onMerge(fake, () => void fake.mergeViews.set(next, view({ mergeable: `CONFLICTING` })))
+  })
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(merges.calls.map((call) => call.pr)).toEqual([next])
+  expect(mergeReads(fake, next)).toBe(2)
+})
+
+Deno.test(`a green PR an earlier merge made UNKNOWN merges after the one shared wait`, async () => {
+  const next = `acme/rostok#6`
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  const waits: number[] = []
+  const wait = (ms: number) => {
+    waits.push(ms)
+    fakes.gh.mergeViews.set(next, view())
+    return Promise.resolve()
+  }
+  const { fake, writes } = await run(
+    [candidate(), candidate({ pr: next })],
+    (fake) => {
+      fake.mergeViews.set(next, view())
+      unknownAfterMerge(fake)
+    },
+    undefined,
+    { ...fakes, wait },
+  )
+  expect(waits).toEqual([UNKNOWN_WAIT_MS])
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`), mergeOf(`6`)])
+  expect(mergeReads(fake, next)).toBe(3)
+})
+
+Deno.test(`a draft is held from its one read`, async () => {
+  const { fake, log, writes } = await run([candidate()], (fake) => {
+    fake.mergeViews.set(PR, view({ isDraft: true }))
+  })
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: acme/rostok#5 held: it is a draft`])
+  expect(mergeReads(fake, PR)).toBe(1)
+})
+
+Deno.test(`a stop during the merges counts the PRs left to merge and to read again`, async () => {
+  const stop = new AbortController()
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    signal: stop.signal,
+  }
+  const [six, seven] = [`acme/rostok#6`, `acme/rostok#7`]
+  const { log, writes } = await run(
+    [candidate(), candidate({ pr: six }), candidate({ pr: seven })],
+    (fake) => {
+      fake.mergeViews.set(six, view())
+      fake.mergeViews.set(seven, view({ mergeable: `UNKNOWN` }))
+      onMerge(fake, () => stop.abort())
+    },
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([mergeOf(`5`)])
+  expect(log).toEqual([
+    `merge-green: acme/rostok#5 merged at aaaaaaa`,
+    `merge-green: stopping, 2 PR(s) left for the next pass`,
+  ])
 })
 
 Deno.test(`a stop before the UNKNOWN re-read counts the deferred PRs as left`, async () => {
