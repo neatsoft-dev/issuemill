@@ -20,6 +20,7 @@ import {
   CEILING_ID,
   groupLimitEdit,
   leadLimitId,
+  LIMITS_COPY_ID,
   LIMITS_OFFLINE_ID,
   LimitsScreen,
   type LimitsScreenProps,
@@ -1522,10 +1523,10 @@ describe(`The Limits page's other states`, () => {
     expect(one(`limits-error`)).toBeNull()
   })
 
-  it(`says online that it shows the device's copy, with the time it was taken`, async () => {
+  it(`says online that it shows the device's copy of this page, with the time it was taken`, async () => {
     await mount({ readAt: COPY_AT })
     expect(text(`limits-copy`)).toBe(
-      `Not live: showing projects as of ${
+      `Not live: showing this page as of ${
         formats.time(COPY_AT)
       }. Live updates resume once the server answers.`,
     )
@@ -1546,8 +1547,108 @@ describe(`The Limits page's other states`, () => {
   it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
     await mount({ readAt: COPY_AT }, newCalls(), ARABIC)
     expect(text(`limits-copy`)).toBe(
-      ARABIC.t(`OfflineCopy.projects`, { time: formats.time(COPY_AT) }),
+      ARABIC.t(`OfflineCopy.page`, { time: formats.time(COPY_AT) }),
     )
+  })
+})
+
+describe(`The setting controls over a saved copy`, () => {
+  const ENGINE = {
+    pause: null,
+    ceiling: 4,
+    loadLimits: { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 },
+  }
+  const change = () => document.querySelector<HTMLButtonElement>(`[data-e2e="${LOAD_BUTTON}"]`)
+  /** Each setting control on the page, named for a failing assertion. */
+  const controls = (): [string, Element | null][] => [
+    [`pause`, pauseButton()],
+    [`ceiling`, ceiling()],
+    [`change`, change()],
+    ...[`shop`, `seed`].flatMap((name): [string, Element | null][] => [
+      [`${name} stepper`, stepper(name)],
+      [`${name} live`, liveSwitch(name)],
+    ]),
+  ]
+  const disabled = (element: Element | null) =>
+    element?.getAttribute(`aria-disabled`) === `true` || (element as HTMLButtonElement).disabled ===
+      true
+  const states = () =>
+    controls().map(([name, element]) => [
+      name,
+      disabled(element),
+      element?.getAttribute(`aria-describedby`) ?? null,
+    ])
+
+  it(`are live and described by nothing but their own message on the server's answer`, async () => {
+    await mount({ engine: ENGINE })
+    expect(states()).toEqual(controls().map(([name]) => [name, false, null]))
+    expect(editButton()).not.toBeNull()
+  })
+
+  it(`are disabled online over a copy and point at the copy's notice`, async () => {
+    const calls = await mount({ engine: ENGINE, readAt: COPY_AT })
+    expect(states()).toEqual(controls().map(([name]) => [name, true, LIMITS_COPY_ID]))
+    expect(document.getElementById(LIMITS_COPY_ID)?.textContent).toContain(`Not live`)
+    expect(editButton()).toBeNull()
+    await press(`ArrowUp`, ceiling())
+    await press(`ArrowUp`, stepper(`shop`))
+    expect(calls.ceilings).toEqual([])
+    expect(calls.limits).toEqual([])
+  })
+
+  it(`are disabled offline over a copy and point at the offline line`, async () => {
+    await mount({ engine: ENGINE, readAt: COPY_AT, online: false })
+    expect(states()).toEqual(controls().map(([name]) => [name, true, LIMITS_OFFLINE_ID]))
+  })
+
+  it(`are disabled offline with no copy and point at the offline line`, async () => {
+    await mount({ engine: ENGINE, online: false })
+    expect(states()).toEqual(controls().map(([name]) => [name, true, LIMITS_OFFLINE_ID]))
+  })
+
+  it(`disable an account's Assign to group the same way, so no menu opens empty`, async () => {
+    const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
+    const account = {
+      name: `fresh`,
+      signedIn: true,
+      projects: [],
+      usage: null,
+      hold: null,
+      group: null,
+    }
+    const assigned: string[] = []
+    const props = {
+      engine: ENGINE,
+      accounts: [account],
+      groups: [group],
+      onAssignAccount: (name: string) => assigned.push(name),
+    }
+    const assign = () => one(`limits-account-assign-fresh`)
+    const state = () => [disabled(assign()), assign()?.getAttribute(`aria-describedby`) ?? null]
+    for (
+      const [extra, expected] of [
+        [{}, [false, null]],
+        [{ readAt: COPY_AT }, [true, LIMITS_COPY_ID]],
+        [{ readAt: COPY_AT, online: false }, [true, LIMITS_OFFLINE_ID]],
+        [{ online: false }, [true, LIMITS_OFFLINE_ID]],
+      ] as const
+    ) {
+      await mount({ ...props, ...extra })
+      expect(state(), JSON.stringify(extra)).toEqual(expected)
+    }
+    await click(assign())
+    expect(all(`limits-account-assign-group`)).toEqual([])
+    expect(assigned).toEqual([])
+  })
+
+  it(`let an open load limits dialog save nothing once a copy is shown, and say why`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    await click(change())
+    await mount({ engine: ENGINE, readAt: COPY_AT }, calls)
+    expect(text(`limits-load-offline`)).toBe(LIMITS_TEXT.loadCopy)
+    await click(confirm())
+    await settle()
+    expect(calls.loads).toEqual([])
   })
 })
 

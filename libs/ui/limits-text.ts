@@ -201,6 +201,7 @@ export const LIMITS_TEXT = {
   loadWhole: (max: number) => `Enter a whole number from 0 to ${max}.`,
   loadNeverActs: `At or above the first limit, this never acts.`,
   loadOffline: `You're offline. Connect to save.`,
+  loadCopy: `Not live. Save once the server answers.`,
   loadSet: `Load limits set.`,
   loadAlready: `Load limits are already set.`,
   loadFailed: `Couldn't change the load limits. Check your connection, then try again.`,

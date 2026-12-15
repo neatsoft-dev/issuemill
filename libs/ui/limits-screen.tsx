@@ -82,6 +82,15 @@ export const groupLimitEdit = (id: string): string => `${GROUP_LIMIT_EDIT}${id}`
 /** The id of the offline line every control points at while offline. */
 export const LIMITS_OFFLINE_ID = `limits-offline`
 
+/** The id of the copy's notice every control points at while online over a saved copy. */
+export const LIMITS_COPY_ID = `limits-copy-notice`
+
+/**
+ * The page's props with why its setting controls are disabled: the id of the line that says so,
+ * offline the offline line, online over a saved copy the copy's notice; `null` while they work.
+ */
+type Locked = LimitsScreenProps & { lock: string | null }
+
 /** The id of a project's lead limit spinbutton, which focus returns to after its Undo. */
 export const leadLimitId = (name: string): string => `limits-lead-${encodeURIComponent(name)}`
 
@@ -227,6 +236,9 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
     { keys: `k`, handler: () => moveFocus(page.current, -1) },
   ], { enabled: singleKeys })
   const pending = projects === null && projectsFailure === null
+  // A change made from old numbers could stop or overspend runs, so a copy is read-only.
+  const lock = !online ? LIMITS_OFFLINE_ID : readAt === null ? null : LIMITS_COPY_ID
+  const locked: Locked = { ...props, lock }
   const readError = projectsFailure === null ? null : (
     <ReadError
       message={projectsFailure === `refused` ? T.projectsRefused : T.projectsError}
@@ -247,21 +259,26 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             {T.offline}
           </p>
         )}
-        {readAt === null
-          ? null
-          : <OfflineCopy page={OfflinePage.Projects} at={readAt} dataE2E="limits-copy" />}
+        {readAt === null ? null : (
+          <OfflineCopy
+            page={OfflinePage.Page}
+            at={readAt}
+            id={LIMITS_COPY_ID}
+            dataE2E="limits-copy"
+          />
+        )}
         {pending ? <Loading rows={4} /> : (
           <>
             <SettingGroup title={T.engineTitle} description={T.engineHelp} dataE2E="limits-engine">
               {engine !== null
-                ? <EngineList {...props} engine={engine} onOpen={setDialog} />
+                ? <EngineList {...locked} engine={engine} onOpen={setDialog} />
                 : readError ?? <Loading rows={2} />}
             </SettingGroup>
             {engine === null || engine.loadLimits
               ? (
                 <SettingGroup title={T.loadTitle} description={T.loadHelp} dataE2E="limits-load">
                   {engine?.loadLimits
-                    ? <LoadList {...props} limits={engine.loadLimits} onOpen={setDialog} />
+                    ? <LoadList {...locked} limits={engine.loadLimits} onOpen={setDialog} />
                     : readError ?? <Loading rows={1} />}
                 </SettingGroup>
               )
@@ -273,7 +290,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                   description={T.accountsHelp}
                   dataE2E="limits-accounts"
                 >
-                  <AccountList {...props} accounts={props.accounts} />
+                  <AccountList {...locked} accounts={props.accounts} />
                 </SettingGroup>
               )
               : null}
@@ -286,7 +303,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 >
                   <GroupLimitList
                     limits={props.groupLimits}
-                    online={online}
+                    online={lock === null}
                     onGroupLimit={props.onGroupLimit}
                   />
                 </SettingGroup>
@@ -296,8 +313,8 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
               {projects !== null
                 ? (
                   <>
-                    {readAt === null && online ? readError : null}
-                    <LeadList {...props} projects={projects} onOpen={setDialog} />
+                    {lock === null ? readError : null}
+                    <LeadList {...locked} projects={projects} onOpen={setDialog} />
                   </>
                 )
                 : readError ?? <Loading rows={3} />}
@@ -348,7 +365,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
           ? (
             <LoadDialog
               known={engine.loadLimits}
-              online={online}
+              lock={lock}
               onSave={props.onLoadLimits}
               onClose={() => setDialog(null)}
             />
@@ -507,8 +524,8 @@ function PauseDialog(
 
 /** "Pause · Running · [Pause…]" and "Lead ceiling · help · − Off +", each with its refusal. */
 function EngineList(
-  { engine, changes, online, pauseMessage, ceilingState, onCeiling, onOpen, now }:
-    & LimitsScreenProps
+  { engine, changes, lock, pauseMessage, ceilingState, onCeiling, onOpen, now }:
+    & Locked
     & { engine: LimitsEngine; onOpen: (dialog: LimitsDialog) => void },
 ): JSX.Element {
   const format = useFormat()
@@ -546,9 +563,9 @@ function EngineList(
           <Button
             variant="secondary"
             class={TAP}
-            disabled={!online}
+            disabled={lock !== null}
             onClick={() => onOpen({ kind: paused ? `resume` : `pause` })}
-            aria-describedby={describedBy(online, pauseMessage, `${PAUSE_BUTTON}-message`)}
+            aria-describedby={describedBy(lock, pauseMessage, `${PAUSE_BUTTON}-message`)}
             data-e2e={PAUSE_BUTTON}
           >
             {paused ? T.resume : T.pauseOpen}
@@ -578,9 +595,9 @@ function EngineList(
             onChange={onCeiling}
             max={MAX_LEAD_CEILING}
             zeroLabel={T.off}
-            disabled={!online}
+            disabled={lock !== null}
             label={T.ceilingLabel}
-            aria-describedby={describedBy(online, ceilingState.message, `${CEILING_ID}-message`)}
+            aria-describedby={describedBy(lock, ceilingState.message, `${CEILING_ID}-message`)}
           />
         }
         stack
@@ -636,10 +653,9 @@ export function ReadError(
   )
 }
 
-/** The ids a control points at: the offline line while offline, then its own message. */
-const describedBy = (online: boolean, message: string | null, messageId: string) =>
-  [online ? null : LIMITS_OFFLINE_ID, message ? messageId : null].filter(Boolean).join(` `) ||
-  undefined
+/** The ids a control points at: why it is disabled ({@link Locked}), then its own message. */
+const describedBy = (lock: string | null, message: string | null, messageId: string) =>
+  [lock, message ? messageId : null].filter(Boolean).join(` `) || undefined
 
 /** From this percent of its limit a group's row says what is left; display only, no queue reads it. */
 const NEAR_LIMIT_PERCENT = 80
@@ -852,8 +868,8 @@ export function AccountStatsLines(
  * tone: they stop nothing.
  */
 function AccountList(
-  { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, online }:
-    & LimitsScreenProps
+  { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, lock }:
+    & Locked
     & {
       accounts: readonly AccountUsage[]
     },
@@ -966,6 +982,22 @@ function AccountList(
                         {T.assignNoGroups}
                       </span>
                     )
+                    : lock !== null
+                    ? (
+                      // The menu's trigger cannot be disabled, and a menu of greyed items says
+                      // nothing about why: a disabled button points at the line that does.
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        class={TAP}
+                        disabled
+                        aria-label={T.assignGroupFor(account.name)}
+                        aria-describedby={lock}
+                        data-e2e={`limits-account-assign-${account.name}`}
+                      >
+                        {T.assignGroup}
+                      </Button>
+                    )
                     : (
                       <Dropdown
                         trigger={T.assignGroup}
@@ -977,7 +1009,6 @@ function AccountList(
                           <DropdownItem
                             key={group.id}
                             dataE2E={`limits-account-assign-group`}
-                            disabled={!online}
                             onClick={() => {
                               assigned.current = account.name
                               onAssignAccount(account.name, group.id)
@@ -1025,7 +1056,7 @@ function ProjectNames({ names }: { names: readonly string[] }): JSX.Element {
 
 /** One row per project, in the API's order, or how to add the first one. */
 function LeadList(
-  props: LimitsScreenProps & {
+  props: Locked & {
     projects: ProjectListRow[]
     onOpen: (dialog: LimitsDialog) => void
   },
@@ -1071,7 +1102,7 @@ function LeadRow(
   {
     project,
     changes,
-    online,
+    lock,
     leadLimitOf,
     onLeadLimit,
     liveMessageOf,
@@ -1079,7 +1110,7 @@ function LeadRow(
     projectHref,
     navigate,
   }:
-    & LimitsScreenProps
+    & Locked
     & { project: ProjectListRow; onOpen: (dialog: LimitsDialog) => void },
 ): JSX.Element {
   const format = useFormat()
@@ -1120,9 +1151,9 @@ function LeadRow(
               id={switchId}
               value={project.live}
               onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
-              disabled={!online}
+              disabled={lock !== null}
               ariaLabel={T.liveOf(name)}
-              aria-describedby={describedBy(online, liveMessage, `${switchId}-message`)}
+              aria-describedby={describedBy(lock, liveMessage, `${switchId}-message`)}
             />
             <span data-e2e="limits-live-label">{T.live}</span>
           </label>
@@ -1155,9 +1186,9 @@ function LeadRow(
           onChange={(next) => onLeadLimit(project.name, next)}
           max={LEAD_LIMIT_MAX}
           zeroLabel={T.off}
-          disabled={!online}
+          disabled={lock !== null}
           label={T.leadLimitOf(name)}
-          aria-describedby={describedBy(online, state.message, `${id}-message`)}
+          aria-describedby={describedBy(lock, state.message, `${id}-message`)}
         />
       }
       dataE2E="limits-row"
@@ -1220,12 +1251,12 @@ const asText = (limits: LoadLimits) =>
  * (neither off) gets a muted hint and still saves. While the save is on its way the fields are
  * disabled and the dialog cannot be cancelled. A refusal keeps the dialog open with the API's words
  * above the buttons, the typed values kept, or after a 409 the limits now, and focus on the first
- * field. Offline, Save sends nothing and says so.
+ * field. Offline or over a saved copy (`lock`, see {@link Locked}), Save sends nothing and says so.
  */
 function LoadDialog(
-  { known, online, onSave, onClose }: {
+  { known, lock, onSave, onClose }: {
     known: LoadLimits
-    online: boolean
+    lock: string | null
     onSave: (next: LoadLimits, base: LoadLimits) => Promise<LoadLimitsRefusal | null>
     onClose: () => void
   },
@@ -1249,7 +1280,7 @@ function LoadDialog(
   async function save() {
     if (busy) return
     setTried(true)
-    if (!online) return
+    if (lock !== null) return
     const bad = LOAD_FIELDS.find(({ key }) => parsed[key] === null)
     if (bad) {
       fields.current[bad.key]?.focus()
@@ -1355,11 +1386,13 @@ function LoadDialog(
           <p id={FINISH_HELP_ID} dir="auto" class="text-sm text-muted">{T.loadFinishHelp}</p>
           {field(4)}
         </fieldset>
-        {online ? null : (
-          <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
-            {T.loadOffline}
-          </p>
-        )}
+        {lock === null
+          ? null
+          : (
+            <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
+              {lock === LIMITS_OFFLINE_ID ? T.loadOffline : T.loadCopy}
+            </p>
+          )}
         <ErrorState
           message={message}
           class="mx-0 max-w-none text-start"
@@ -1375,7 +1408,7 @@ function LoadDialog(
  * text, who changed them last, and why an Undo was refused.
  */
 function LoadList(
-  { limits, changes, online, loadLimitsMessage = null, onOpen }: LimitsScreenProps & {
+  { limits, changes, lock, loadLimitsMessage = null, onOpen }: Locked & {
     limits: LoadLimits
     onOpen: (dialog: LimitsDialog) => void
   },
@@ -1413,10 +1446,10 @@ function LoadList(
           <Button
             variant="secondary"
             class={TAP}
-            disabled={!online}
+            disabled={lock !== null}
             onClick={() => onOpen({ kind: `load` })}
             aria-label={T.loadOpenLabel}
-            aria-describedby={describedBy(online, loadLimitsMessage, messageId)}
+            aria-describedby={describedBy(lock, loadLimitsMessage, messageId)}
             data-e2e={LOAD_BUTTON}
           >
             {T.loadOpen}

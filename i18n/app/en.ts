@@ -2282,6 +2282,8 @@ export default {
     "Not live: showing groups as of {time}. Live updates resume once the server answers.",
   "OfflineCopy.run":
     "Not live: showing this run as of {time}. Live updates resume once the server answers.",
+  "OfflineCopy.page":
+    "Not live: showing this page as of {time}. Live updates resume once the server answers.",
   "AnswerPanel.previous": "Previous ask",
   "AnswerPanel.next": "Next ask",
   "AnswerPanel.withKey": "{label} ({key})",

@@ -401,7 +401,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   return (
     <>
       {props.readAt
-        ? <OfflineCopy page={OfflinePage.Projects} at={props.readAt} dataE2E="project-copy" />
+        ? <OfflineCopy page={OfflinePage.Page} at={props.readAt} dataE2E="project-copy" />
         : failure !== null && online
         ? (
           <ReadError

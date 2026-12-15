@@ -165,20 +165,26 @@ export function PrioritiesScreen(props: PrioritiesScreenProps): JSX.Element {
         )}
       {readAt === null
         ? null
-        : <OfflineCopy page={OfflinePage.Projects} at={readAt} dataE2E="priorities-copy" />}
+        : <OfflineCopy page={OfflinePage.Page} at={readAt} dataE2E="priorities-copy" />}
       {props.conflict && unsaved > 0
         ? <Notice tone="warning" data-e2e="priorities-conflict">{T.conflict}</Notice>
         : null}
       {saved === null || draft === null
         ? (error !== null ? <ReadError message={error} onRetry={props.onRetry} /> : <Loading />)
-        : draft.order.length === 0
-        ? <Empty navigate={props.navigate} />
         : (
           <>
-            <PrioritiesForm {...props} saved={saved} draft={draft} />
-            {props.plans === undefined
-              ? null
-              : <Plans plans={props.plans} navigate={props.navigate} />}
+            {/* Over a list already shown, as Limits does: a copy's notice or offline says why. */}
+            {error !== null && readAt === null && online
+              ? <ReadError message={error} onRetry={props.onRetry} />
+              : null}
+            {draft.order.length === 0 ? <Empty navigate={props.navigate} /> : (
+              <>
+                <PrioritiesForm {...props} saved={saved} draft={draft} />
+                {props.plans === undefined
+                  ? null
+                  : <Plans plans={props.plans} navigate={props.navigate} />}
+              </>
+            )}
           </>
         )}
     </Stack>

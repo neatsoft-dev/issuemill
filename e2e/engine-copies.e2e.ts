@@ -180,6 +180,17 @@ test.describe("the engine's pages on the device", () => {
           }
         }
         await expect(page.locator(LIVE_LINE), `a copy is not live`).toHaveCount(0)
+
+        // Limits over its copy changes nothing: a change from old numbers could stop or overspend
+        // runs, and its notice names no list (spy4x/ringmaster#836).
+        await gotoApp(page, `/limits`, page.locator(`[data-e2e=limits-pause-status]`))
+        await expect(status(page)).toHaveText(`Online`)
+        await expect(page.locator(`[data-e2e=limits-copy]`))
+          .toContainText(/^Not live: showing this page as of /)
+        await expect(page.locator(`[data-e2e=limits-pause]`), `Pause…`).toBeDisabled()
+        await expect(page.locator(`[data-e2e=limits-load-change]`), `Change…`).toBeDisabled()
+        await expect(page.getByRole(`spinbutton`, { name: `Lead ceiling` }))
+          .toHaveAttribute(`aria-disabled`, `true`)
       } finally {
         await page.context().unroute(`**/api/engine/**`, badGateway)
       }

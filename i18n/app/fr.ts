@@ -2531,6 +2531,8 @@ export default {
     "Pas en direct : vous voyez les dépenses telles qu’elles étaient à {time}. Le direct reprend dès que le serveur répond.",
   "OfflineCopy.groups":
     "Pas en direct : vous voyez les groupes tels qu’ils étaient à {time}. Le direct reprend dès que le serveur répond.",
+  "OfflineCopy.page":
+    "Pas en direct : vous voyez cette page telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
   "OfflineCopy.run":
     "Pas en direct : vous voyez cette exécution telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
   "AnswerPanel.previous": "Demande précédente",

@@ -373,8 +373,26 @@ describe(`PrioritiesScreen`, () => {
   it(`says online that it shows the device's copy`, async () => {
     await show({ readAt: COPY_AT })
     expect($(`[data-e2e="priorities-copy"]`)?.textContent).toContain(
-      `Not live: showing projects as of `,
+      `Not live: showing this page as of `,
     )
+    expect(names()).toHaveLength(SAVED.order.length)
+  })
+
+  it(`shows the error with Try again over the list when a read fails online after a live one`, async () => {
+    let retries = 0
+    await show({ failure: `unreachable`, onRetry: () => retries++ })
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readError)
+    expect(names()).toHaveLength(SAVED.order.length)
+    await click($(`[data-e2e="priorities-read-error"] button`))
+    expect(retries).toBe(1)
+    await act(() => render(<Harness failure="refused" />, root!))
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readRefused)
+  })
+
+  it(`shows only the offline line over the list when a read fails offline`, async () => {
+    await show({ failure: `unreachable`, online: false })
+    expect(has(`[data-e2e="priorities-offline"]`)).toBe(true)
+    expect(has(`[data-e2e="priorities-read-error"]`)).toBe(false)
     expect(names()).toHaveLength(SAVED.order.length)
   })
 

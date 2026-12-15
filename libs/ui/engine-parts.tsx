@@ -32,6 +32,8 @@ export enum OfflinePage {
   Spend,
   Groups,
   Run,
+  /** A page that is neither a list nor a run, such as a project, Limits or Priorities. */
+  Page,
 }
 
 /**
@@ -44,20 +46,21 @@ const OFFLINE_KEYS: Record<OfflinePage, string> = {
   [OfflinePage.Spend]: `OfflineCopy.spend`,
   [OfflinePage.Groups]: `OfflineCopy.groups`,
   [OfflinePage.Run]: `OfflineCopy.run`,
+  [OfflinePage.Page]: `OfflineCopy.page`,
 }
 
 /**
  * The warning an engine page shows over its saved copy, taken at `at` (ISO): offline, or online
  * when the server did not answer, so the page never passes for live and never says "offline"
- * while the device is online.
+ * while the device is online. `id` lets a control it disables point at it.
  */
 export function OfflineCopy(
-  { page, at, dataE2E }: { page: OfflinePage; at: string; dataE2E: string },
+  { page, at, dataE2E, id }: { page: OfflinePage; at: string; dataE2E: string; id?: string },
 ): JSX.Element {
   const format = useFormat()
   const t = useAppText()
   return (
-    <Notice tone="warning" data-e2e={dataE2E}>
+    <Notice tone="warning" id={id} data-e2e={dataE2E}>
       {t.t(OFFLINE_KEYS[page], { time: unbroken(format.time(at)) })}
     </Notice>
   )

@@ -1166,7 +1166,7 @@ describe(`A project's other states`, () => {
   it(`says online that it shows the device's copy, with the time it was taken`, async () => {
     await mount({ readAt: COPY_AT })
     expect(text(`project-copy`)).toBe(
-      `Not live: showing projects as of ${
+      `Not live: showing this page as of ${
         formats.time(COPY_AT)
       }. Live updates resume once the server answers.`,
     )
@@ -1187,7 +1187,7 @@ describe(`A project's other states`, () => {
   it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
     await mount({ readAt: COPY_AT }, ARABIC)
     expect(text(`project-copy`)).toBe(
-      ARABIC.t(`OfflineCopy.projects`, { time: formats.time(COPY_AT) }),
+      ARABIC.t(`OfflineCopy.page`, { time: formats.time(COPY_AT) }),
     )
   })
 })

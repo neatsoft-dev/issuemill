@@ -66,6 +66,17 @@ const shortTargets = (page: Page) =>
       .map((element) => element.getAttribute(`aria-label`) ?? element.textContent?.trim() ?? ``)
   )
 
+/**
+ * The height of the − and + beside every stepper in `<main>`, in whole pixels, so a spec can say
+ * both that there are some and that none is under 44 px.
+ */
+const stepButtonHeights = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(`main [role=spinbutton]`)]
+      .flatMap((spin) => [...spin.parentElement!.querySelectorAll(`button`)])
+      .map((button) => Math.round(button.getBoundingClientRect().height))
+  )
+
 /** Presses a key on the page itself, with nothing focused, as a person who clicked the page. */
 async function press(page: Page, key: string): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -236,6 +247,11 @@ test.describe("the Limits page", () => {
       await page.setViewportSize({ width: 390, height: 2400 })
       await page.reload()
       await expect(firstStepper).toHaveText("2")
+      // The ceiling's and both projects' − and +, named before the general checks below.
+      const steps = await stepButtonHeights(page)
+      expect(steps.length, `step buttons found at 390 px`).toBeGreaterThanOrEqual(6)
+      expect(steps.filter((height) => height < 44), `step buttons under 44 px at 390 px`)
+        .toEqual([])
       expect(await violationsInMain(page), `Limits at 390 px`).toEqual([])
       expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
       expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])

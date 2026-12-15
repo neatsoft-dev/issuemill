@@ -52,9 +52,9 @@ the section says "No planning run has finished yet."; an older server's read, wh
 With no project the page offers "Add project". Before the first read it shows the loading
 skeleton, and a failed read (or a read from an older server, which carries no priorities) shows
 "Couldn't load the priorities." with Try again; a refusal (401, 403 or 404) says "The server
-refused to show the priorities." instead. When the server cannot be reached and the device has a
-copy, the page shows it and warns, online too, that it is one, with its time ("Not live: showing
-projects as of 14:00. …").
+refused to show the priorities." instead, above the list when one is already shown and the device
+is online. When the server cannot be reached and the device has a copy, the page shows it and
+warns, online too, that it is one, with its time ("Not live: showing this page as of 14:00. …").
 
 ## The draft
 

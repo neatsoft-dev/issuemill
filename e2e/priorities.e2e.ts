@@ -78,6 +78,20 @@ const shortTargets = (page: Page) =>
       .map((element) => element.getAttribute(`aria-label`) ?? element.textContent?.trim() ?? ``)
   )
 
+/**
+ * The height of each icon-only button, the − and + beside every stepper and each Move button, in
+ * whole pixels, so a spec can say both that there are some and that none is under 44 px.
+ */
+const iconButtonHeights = (page: Page) =>
+  page.evaluate(() =>
+    [
+      ...[...document.querySelectorAll(`main [role=spinbutton]`)].flatMap((spin) => [
+        ...spin.parentElement!.querySelectorAll(`button`),
+      ]),
+      ...document.querySelectorAll(`main button[aria-label^="Move "]`),
+    ].map((button) => Math.round(button.getBoundingClientRect().height))
+  )
+
 /** The page's project names, first first. */
 const names = (page: Page) => page.locator(`[data-e2e=priorities-name]`).allTextContents()
 
@@ -175,6 +189,12 @@ test.describe(`the Priorities page`, () => {
       await expect(wait).toHaveAttribute(`aria-valuenow`, `6`)
       await expect(page.locator(`[data-e2e=priorities-wait-hint]`)).toContainText(`6 hours`)
 
+      // Each weight's and the wait's − and +, and the Move buttons: two rows give at least 2 × 2
+      // step buttons, the wait 2 more, and 2 Move buttons. Named before the general checks below.
+      const icons = await iconButtonHeights(page)
+      expect(icons.length, `icon buttons found at 390 px`).toBeGreaterThanOrEqual(8)
+      expect(icons.filter((height) => height < 44), `icon buttons under 44 px at 390 px`)
+        .toEqual([])
       expect(await violationsInMain(page)).toEqual([])
       expect(await overflow(page)).toBeLessThanOrEqual(0)
       expect(await shortTargets(page)).toEqual([])

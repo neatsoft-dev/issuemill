@@ -2048,6 +2048,7 @@ export default {
   "OfflineCopy.spend": "未实时更新：显示的是截至{time}的支出。服务器响应后会恢复实时更新。",
   "OfflineCopy.groups": "未实时更新：显示的是截至{time}的群组。服务器响应后会恢复实时更新。",
   "OfflineCopy.run": "未实时更新：显示的是这次运行截至{time}的状态。服务器响应后会恢复实时更新。",
+  "OfflineCopy.page": "未实时更新：显示的是此页面截至{time}的状态。服务器响应后会恢复实时更新。",
   "AnswerPanel.previous": "上一项",
   "AnswerPanel.next": "下一项",
   "AnswerPanel.withKey": "{label}（{key}）",

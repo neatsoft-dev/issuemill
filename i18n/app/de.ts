@@ -2413,6 +2413,8 @@ export default {
     "Nicht live: Du siehst den Stand der Gruppen von {time}. Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.run":
     "Nicht live: Du siehst den Stand dieses Laufs von {time}. Sobald der Server antwortet, geht es live weiter.",
+  "OfflineCopy.page":
+    "Nicht live: Du siehst den Stand dieser Seite von {time}. Sobald der Server antwortet, geht es live weiter.",
   "AnswerPanel.previous": "Vorherige Anfrage",
   "AnswerPanel.next": "Nächste Anfrage",
   "AnswerPanel.withKey": "{label} ({key})",

@@ -2473,6 +2473,8 @@ export default {
     "No está en vivo: ves los grupos tal como estaban a las {time}. Las actualizaciones en vivo vuelven cuando el servidor responda.",
   "OfflineCopy.run":
     "No está en vivo: ves esta ejecución tal como estaba a las {time}. Las actualizaciones en vivo vuelven cuando el servidor responda.",
+  "OfflineCopy.page":
+    "No está en vivo: ves esta página tal como estaba a las {time}. Las actualizaciones en vivo vuelven cuando el servidor responda.",
   "AnswerPanel.previous": "Petición anterior",
   "AnswerPanel.next": "Siguiente petición",
   "AnswerPanel.withKey": "{label} ({key})",
