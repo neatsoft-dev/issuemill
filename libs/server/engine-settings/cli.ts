@@ -2,9 +2,10 @@
  * `deno task engine:settings` (docs/homelab-engine-jobs.md, "Read and change the settings"):
  *
  * - no arguments reads every engine setting the Limits and Priorities pages show;
- * - `set <name> <value> [--project <name or repo>] [--group <name>] [--until <time>]` changes one
- *   setting through its setter in this folder, as the owner, with the value it has just read as
- *   `expected` (`live`, `checks`, `merge-without-ci` and `merge-on-green` take none);
+ * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
+ *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
+ *   value it has just read as `expected` (`live`, `checks`, `merge-without-ci`, `merge-on-green`
+ *   and `command` take none);
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
  *
@@ -18,7 +19,9 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import {
+  ACCOUNT_COMMAND_MAX,
   AccountBody,
+  AccountCommand,
   accountOf,
   CeilingBody,
   EngineError,
@@ -48,6 +51,11 @@ import {
   type SetAccountOutcome,
   setProjectAccount,
 } from "./account.ts"
+import {
+  type AccountCommandChange,
+  readAccountCommands,
+  setAccountCommand,
+} from "./account-command.ts"
 import type { ProjectActor } from "./add-project.ts"
 import {
   createGroup,
@@ -117,6 +125,8 @@ export interface EngineSettings {
   priorities: Priorities
   /** The accounts the host has a sign-in for. */
   signedIn: string[]
+  /** The command that starts Claude Code as each account that has one (`set command`). */
+  commands: { account: string; command: string }[]
   usage: UsageReading[]
   projects: ProjectSettings[]
   groups: GroupSettings[]
@@ -175,6 +185,12 @@ export interface SettingsStore {
     expected: string,
     actor: ProjectActor,
   ): Promise<SetAccountOutcome>
+  /** Sets `account`'s command, or clears it with `null`. */
+  setAccountCommand(
+    account: string,
+    value: string | null,
+    actor: ProjectActor,
+  ): Promise<AccountCommandChange>
   setGroupLimit(
     group: string,
     value: number,
@@ -211,6 +227,7 @@ export type SettingsAction =
       value: string
       project: string | null
       group: string | null
+      account: string | null
       until: string | null
     }
   }
@@ -219,7 +236,8 @@ export type SettingsAction =
   | { refused: string }
 
 const USAGE = `usage: engine:settings [set <name> <value> [--project <name>] [--group <name>] ` +
-  `[--until <time>] | group create <name> | group move-account <account> <group>]`
+  `[--account <name>] [--until <time>] | group create <name> | ` +
+  `group move-account <account> <group>]`
 
 /**
  * Reads the arguments: none is a read, `set` a change, `group` a group command. Flags take the
@@ -239,7 +257,7 @@ export function settingsAction(args: readonly string[]): SettingsAction {
   const flags: Record<string, string> = {}
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]
-    if (arg === `--project` || arg === `--group` || arg === `--until`) {
+    if ([`--project`, `--group`, `--account`, `--until`].includes(arg)) {
       const value = args[++i]
       if (value === undefined) return { refused: `${arg} takes a value` }
       flags[arg.slice(2)] = value
@@ -254,6 +272,7 @@ export function settingsAction(args: readonly string[]): SettingsAction {
       value: rest.join(` `),
       project: flags.project ?? null,
       group: flags.group ?? null,
+      account: flags.account ?? null,
       until: flags.until ?? null,
     },
   }
@@ -268,6 +287,8 @@ interface SetInput {
   project: string
   /** The group, for a per-group setting. */
   group: GroupSettings | null
+  /** The account's name, for a per-account setting. */
+  account: string
   until: string | null
   actor: ProjectActor
   now: Date
@@ -278,6 +299,8 @@ interface Setting {
   perProject: boolean
   /** Whether it takes `--group <name>`, which it then needs. */
   perGroup?: boolean
+  /** Whether it takes `--account <name>`, which it then needs. */
+  perAccount?: boolean
   set(input: SetInput): Promise<unknown>
 }
 
@@ -501,6 +524,16 @@ export const SETTINGS: Record<string, Setting> = {
       }
     },
   },
+  command: {
+    perProject: false,
+    perAccount: true,
+    set({ store, state, value, account, actor }) {
+      if (!state.signedIn.includes(account)) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
+      const command = value === `off` ? null : AccountCommand(value)
+      if (command instanceof type.errors) throw new Refusal(BAD_COMMAND)
+      return store.setAccountCommand(account, command, actor)
+    },
+  },
   "group-limit": {
     perProject: false,
     perGroup: true,
@@ -515,6 +548,13 @@ export const SETTINGS: Record<string, Setting> = {
     },
   },
 }
+
+/** A refusal of the command line alone, which the API has no code for. */
+class Refusal extends Error {}
+
+/** Why a command is refused. */
+export const BAD_COMMAND = `write a command of 1 to ${ACCOUNT_COMMAND_MAX} characters with no ` +
+  `control character, such as "claude-as personal", or off to start plain claude; nothing was saved`
 
 /** The live group of `state` called `name` (or with that id), or why there is none to pick. */
 function findGroup(state: EngineSettings, name: string): GroupSettings | string {
@@ -582,7 +622,7 @@ export async function main(
   }
   if (`create` in action) return await create(deps, action.create)
   if (`move` in action) return await move(deps, action.move.account, action.move.group, now)
-  const { name, value, project, group, until } = action.set
+  const { name, value, project, group, account, until } = action.set
   if (name === `budget`) return fail(NO_BUDGET)
   const setting = Object.hasOwn(SETTINGS, name) ? SETTINGS[name] : undefined
   if (!setting) {
@@ -592,6 +632,8 @@ export async function main(
   if (!setting.perProject && project !== null) return fail(`${name} takes no --project`)
   if (setting.perGroup && group === null) return fail(`${name} needs --group <name>`)
   if (!setting.perGroup && group !== null) return fail(`${name} takes no --group`)
+  if (setting.perAccount && account === null) return fail(`${name} needs --account <name>`)
+  if (!setting.perAccount && account !== null) return fail(`${name} takes no --account`)
   if (until !== null && name !== `pause`) return fail(`only pause takes --until`)
   const userId = await deps.store.owner()
   if (userId === null) return fail(NO_OWNER)
@@ -612,6 +654,7 @@ export async function main(
       value,
       project: found?.name ?? ``,
       group: chosen,
+      account: account ?? ``,
       until,
       actor: { userId, requestId: uuidV7() },
       now,
@@ -619,6 +662,7 @@ export async function main(
     return { code: 0, body: { success: true, output: change } }
   } catch (error) {
     if (error instanceof EngineError) return fail(`${name}: ${error.message}`, error.code)
+    if (error instanceof Refusal) return fail(`${name}: ${error.message}`)
     throw error
   }
 }
@@ -689,6 +733,10 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
         loadLimits: await readLoadLimits(sql),
         priorities: await readPriorities(sql, now),
         signedIn: await readOfferedAccounts(sql),
+        commands: [...await readAccountCommands(sql)].map(([account, command]) => ({
+          account,
+          command,
+        })),
         usage: await readUsage(sql, now),
         projects: await readProjects(sql),
         groups: (await readGroupSummaries(sql, now)).map(({ todayMicros, ...group }) => ({
@@ -713,6 +761,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setProjectAccount: (project, value, expected, actor) =>
       // The command line runs on the host as the owner, who sees every group.
       setProjectAccount(sql, project, value, expected, actor, null),
+    setAccountCommand: (account, value, actor) => setAccountCommand(sql, account, value, actor),
     setGroupLimit: (group, value, expected, actor, now) =>
       setGroupLimit(sql, group, value, expected, actor, null, now),
     createGroup: (name, ownerId, requestId) => createGroup(sql, name, ownerId, requestId),

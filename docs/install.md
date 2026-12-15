@@ -118,10 +118,11 @@ mkdir -p ~/.config/claude-personal
 
 Do this yourself: the token is your subscription's sign-in. Keep the file readable by you alone.
 
-The default login is used for one thing: the dispatcher reads the weekly usage of `personal` with
-`claude -p /usage`, which a setup token cannot answer. It is optional. Without a default login
-(`claude`, then `/login`), the Limits page shows no weekly usage and the dispatcher logs
-`usage not refreshed` every few minutes; runs are not affected.
+The dispatcher reads each account's usage with a one-turn ping on that token, so no default login
+(`claude /login`) is needed. To ping through a wrapper that signs itself in, such as `claude-as`,
+set the account's command once the engine runs:
+`deno task engine:settings set command "claude-as personal" --account personal`
+([homelab-engine-jobs.md](homelab-engine-jobs.md#read-and-change-the-settings)).
 
 ## 7. Give it a GitHub token
 

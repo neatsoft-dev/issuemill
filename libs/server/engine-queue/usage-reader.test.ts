@@ -3,48 +3,40 @@ import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type OfferedAccount, Provider } from "@domain/engine"
+import type { UsageReading } from "@server/engine-runs/usage.ts"
 import { dispatch } from "./dispatcher.ts"
-import type { Exec } from "./github.ts"
 import {
+  type AccountExec,
   accountsRecorder,
-  parseWeekly,
-  readWeekly,
-  TOKEN_USAGE_OUTPUT,
+  PING_ARGS,
+  readAccountUsage,
   USAGE_READ_EVERY_MS,
   USAGE_READ_TIMEOUT_MS,
   USAGE_RETRIES,
   USAGE_RETRY_MS,
+  type UsageAccount,
   usagePoll,
   usageRefresher,
 } from "./usage-reader.ts"
 
-const OUTPUT = `You are currently using your subscription to power your Claude Code usage
+/** The `rate_limit_event` line `claude-as personal` printed on 2026-12-15 (Claude Code 2.1.346). */
+const RATE_LIMIT_EVENT =
+  `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797361200,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.21,"resetsAt":1797361200,"status":"allowed"}}}}`
+/** The ping's stream around that event: its start, the answer and the result. */
+const PING_OUTPUT = [
+  `{"type":"system","subtype":"init","model":"claude-haiku-4-5"}`,
+  RATE_LIMIT_EVENT,
+  `{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"OK"}]}}`,
+  `{"type":"result","subtype":"success","total_cost_usd":0.001}`,
+  ``,
+].join(`\n`)
+const WEEKLY_RESETS_AT = new Date(1797361200 * 1000)
+const WEEKLY: UsageReading = { session: null, weekly: { percent: 21, resetsAt: WEEKLY_RESETS_AT } }
 
-Current session: 19% used · resets Nov 19, 12:50pm (Asia/Ho_Chi_Minh)
-Current week (all models): 61% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)
-Current week (Fable): 6% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)
+const PERSONAL: UsageAccount = { account: `personal`, command: [`claude-as`, `personal`] }
+const NEATSOFT: UsageAccount = { account: `neatsoft`, command: null }
 
-What's contributing to your usage?
-`
-/** Real output of 2026-11-26, with no 5-hour window open and a warning line first. */
-const OUTPUT_WITHOUT_SESSION =
-  `Warning: Code Mode (experimental) isn't available: for now it only works in the terminal, with claude -p, and in Agent SDK apps, and not in cloud, remote, or prewarmed sessions. Starting with the ordinary tools.
-You are currently using your subscription to power your Claude Code usage
-
-Current week (all models): 2% used · resets Dec 2, 2am (Asia/Ho_Chi_Minh)
-Current week (Fable): 0% used · resets Dec 2, 2am (Asia/Ho_Chi_Minh)
-
-What's contributing to your usage?
-Approximate · sessions on this machine only · shares overlap
-
-Last 24h · 5094 requests · 23 sessions
-  40%  Start fresh when you switch tasks · run /clear
-`
-const SESSION = `Current session: 19% used · resets Nov 19, 12:50pm (Asia/Ho_Chi_Minh)`
-const WEEKLY = `Current week (all models): 61% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)`
-const FABLE = `Current week (Fable): 6% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)`
-
-const NOW = new Date(`2026-11-19T05:00:00.000Z`)
+const NOW = new Date(`2026-12-15T05:00:00.000Z`)
 const ago = (ms: number) => new Date(NOW.getTime() - ms)
 const OLD = ago(60 * 60_000)
 const NOT_READ = `dispatcher: usage not refreshed:`
@@ -58,10 +50,10 @@ const ran = (stdout: string, code = 0, stderr = ``): RunCommandResult => ({
 })
 
 /**
- * A read killed by its timeout: `AbortSignal.timeout` is stubbed to fire at once, and the run
+ * A ping killed by its timeout: `AbortSignal.timeout` is stubbed to fire at once, and the run
  * waits for that signal and resolves as `runCommand` does after an abort.
  */
-const timedOut: Exec = (_argv, { signal }) =>
+const timedOut: AccountExec = (_account, _argv, { signal }) =>
   new Promise((resolve) =>
     signal.addEventListener(`abort`, () => resolve({ ...ran(``, 143), signal: `SIGTERM` }))
   )
@@ -80,41 +72,40 @@ async function withInstantTimeout(body: () => Promise<void>) {
   }
 }
 
+type Row = { reading: UsageReading; readAt: Date }
+
 interface World {
-  /** The accounts of the live projects; `personal` alone by default, none for no live project. */
-  accounts?: string[]
-  /** `personal`'s stored weekly reading. */
-  row?: { weekly: number; readAt: Date } | null
-  run?: Exec
+  /** The Claude accounts of the live projects; `personal` alone by default. */
+  accounts?: UsageAccount[]
+  /** The stored readings by account. */
+  rows?: Record<string, Row>
+  run?: AccountExec
   failSave?: boolean
   failLive?: boolean
 }
 
-/** A refresher on an in-memory store of `personal`'s one row, with a clock the test moves. */
-function world({ accounts = [`personal`], row = null, run, failSave, failLive }: World = {}) {
+/** A refresher on an in-memory store of readings by account, with a clock the test moves. */
+function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: World = {}) {
   const state = {
     now: NOW,
     accounts,
-    row,
-    calls: [] as string[][],
-    /** The option names of each call: a token would be an `env` among them. */
-    options: [] as string[][],
+    rows: { ...rows },
+    calls: [] as { account: string; argv: string[] }[],
     saves: 0,
   }
   const refresh = usageRefresher({
-    run: (argv, options) => {
-      state.calls.push(argv)
-      state.options.push(Object.keys(options))
-      return run ? run(argv, options) : Promise.resolve(ran(OUTPUT))
+    run: (account, argv, options) => {
+      state.calls.push({ account: account.account, argv })
+      return run ? run(account, argv, options) : Promise.resolve(ran(PING_OUTPUT))
     },
     store: {
       accounts: () =>
         failLive ? Promise.reject(new Error(`database is away`)) : Promise.resolve(state.accounts),
-      readAt: () => Promise.resolve(state.row?.readAt ?? null),
-      save: (weekly, readAt) => {
+      readAt: (account) => Promise.resolve(state.rows[account]?.readAt ?? null),
+      save: (account, reading, readAt) => {
         if (failSave) return Promise.reject(new Error(`database is away`))
         state.saves++
-        state.row = { weekly, readAt }
+        state.rows[account] = { reading, readAt }
         return Promise.resolve()
       },
     },
@@ -145,51 +136,23 @@ async function poll(refresh: () => Promise<void>) {
   return { log, polled }
 }
 
-Deno.test(`the real output parses to its all-models weekly usage`, () => {
-  expect(parseWeekly(OUTPUT)).toBe(61)
+const read = (stdout: string, code = 0, stderr = ``) =>
+  readAccountUsage(() => Promise.resolve(ran(stdout, code, stderr)), PERSONAL)
+
+Deno.test(`a real ping's rate_limit_event reads as the weekly percent with its reset`, async () => {
+  expect(await read(PING_OUTPUT)).toEqual({ success: true, output: WEEKLY })
 })
 
-Deno.test(`the Fable line is never taken as the weekly usage`, () => {
-  expect(parseWeekly(`${FABLE}\n${SESSION}\n${WEEKLY}`)).toBe(61)
-  expect(parseWeekly(`${SESSION}\n${FABLE}`)).toBeNull()
+Deno.test(`a ping that shows the five-hour window too reads the session as well`, async () => {
+  const both =
+    `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.4,"resetsAt":1797300000},"seven_day":{"utilization":0.21,"resetsAt":1797361200}}}}`
+  expect(await read(both)).toEqual({
+    success: true,
+    output: { ...WEEKLY, session: { percent: 40, resetsAt: new Date(1797300000 * 1000) } },
+  })
 })
 
-Deno.test(`real output without a session line, after a warning line, reads its week`, () => {
-  expect(parseWeekly(OUTPUT_WITHOUT_SESSION)).toBe(2)
-})
-
-Deno.test(`the real output of a setup token, a cost summary without limits, is no reading`, () => {
-  expect(parseWeekly(TOKEN_USAGE_OUTPUT)).toBeNull()
-})
-
-Deno.test(`a percent of four digits, or the phrase mid-line, is no reading`, () => {
-  expect(parseWeekly(`Current week (all models): 1000% used`)).toBeNull()
-  expect(parseWeekly(`See Current week (all models): 7% used`)).toBeNull()
-})
-
-Deno.test(`a line without the resets tail still parses`, () => {
-  expect(parseWeekly(`Current week (all models): 7% used`)).toBe(7)
-})
-
-Deno.test(`a live project of a token-only account spawns no read, ever`, async () => {
-  const { state, refresh } = world({ accounts: [`neatsoft`] })
-  await refresh()
-  state.now = new Date(NOW.getTime() + 10 * USAGE_READ_EVERY_MS)
-  await refresh()
-  expect(state.calls).toEqual([])
-  expect(state.saves).toBe(0)
-})
-
-Deno.test(`only personal is read when live projects run on it and on other accounts`, async () => {
-  const { state, refresh } = world({ accounts: [`client`, `neatsoft`, `personal`] })
-  await refresh()
-  expect(state.calls).toHaveLength(1)
-  // The signal is its one option: no `env`, so no account's token replaces the default login.
-  expect(state.options).toEqual([[`signal`]])
-  expect(state.row).toEqual({ weekly: 61, readAt: NOW })
-})
-
-Deno.test(`a read runs exactly the usage command under a 60-second timeout, with no token`, async () => {
+Deno.test(`a ping runs the account's command with the one-turn haiku arguments, under a 60-second timeout`, async () => {
   const timeouts: number[] = []
   const signal = new AbortController().signal
   const timeout = stub(AbortSignal, `timeout`, (ms: number) => {
@@ -197,37 +160,61 @@ Deno.test(`a read runs exactly the usage command under a 60-second timeout, with
     return signal
   })
   try {
-    const seen: { argv: string[]; options: object }[] = []
-    const weekly = await readWeekly((argv, options) => {
-      seen.push({ argv, options })
-      return Promise.resolve(ran(OUTPUT))
-    })
-    expect(weekly).toEqual({ success: true, output: 61 })
-    // The signal is the only option: no `env`, so the default login reads the usage.
-    expect(seen).toEqual([{
-      argv: [`claude`, `-p`, `/usage`, `--no-session-persistence`],
-      options: { signal },
-    }])
-    expect(timeouts).toEqual([USAGE_READ_TIMEOUT_MS])
+    const seen: { account: UsageAccount; argv: string[]; options: object }[] = []
+    const run: AccountExec = (account, argv, options) => {
+      seen.push({ account, argv, options })
+      return Promise.resolve(ran(PING_OUTPUT))
+    }
+    await readAccountUsage(run, PERSONAL)
+    await readAccountUsage(run, NEATSOFT)
+    const ping = [
+      `-p`,
+      `Reply with OK.`,
+      `--model`,
+      `haiku`,
+      `--output-format`,
+      `stream-json`,
+      `--verbose`,
+      `--no-session-persistence`,
+      `--max-turns`,
+      `1`,
+    ]
+    expect(PING_ARGS).toEqual(ping)
+    expect(seen).toEqual([
+      { account: PERSONAL, argv: [`claude-as`, `personal`, ...ping], options: { signal } },
+      // No command: plain `claude`, which the host starts with the account's token.
+      { account: NEATSOFT, argv: [`claude`, ...ping], options: { signal } },
+    ])
+    expect(timeouts).toEqual([USAGE_READ_TIMEOUT_MS, USAGE_READ_TIMEOUT_MS])
     expect(USAGE_READ_TIMEOUT_MS).toBe(60_000)
   } finally {
     timeout.restore()
   }
 })
 
-Deno.test(`a failed exit is no reading, whatever the command printed`, async () => {
-  expect(await readWeekly(() => Promise.resolve(ran(OUTPUT, 1)))).toEqual({
+Deno.test(`a ping with no weekly window is no reading, even with a session window`, async () => {
+  const sessionOnly =
+    `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.4,"resetsAt":1797300000}}}}`
+  for (const stdout of [`{"type":"result","subtype":"success"}\n`, sessionOnly, `not json`]) {
+    expect(await read(stdout)).toEqual({
+      success: false,
+      error: `claude-as personal printed no weekly usage`,
+    })
+  }
+})
+
+Deno.test(`a failed exit is no reading, whatever the ping printed`, async () => {
+  expect(await read(PING_OUTPUT, 1)).toEqual({
     success: false,
-    error: `claude -p /usage failed with exit code 1`,
+    error: `claude-as personal failed with exit code 1`,
   })
 })
 
 Deno.test(`a failed exit names only its last non-empty stderr line, cut to 200 characters`, async () => {
   const long = `x`.repeat(250)
-  const read = await readWeekly(() => Promise.resolve(ran(``, 2, `first\n  ${long}  \n\n`)))
-  expect(read).toEqual({
+  expect(await read(``, 2, `first\n  ${long}  \n\n`)).toEqual({
     success: false,
-    error: `claude -p /usage failed with exit code 2: ${`x`.repeat(200)}`,
+    error: `claude-as personal failed with exit code 2: ${`x`.repeat(200)}`,
   })
 })
 
@@ -237,6 +224,19 @@ Deno.test(`usage is read every 6 minutes, and a failed read is retried after 1 m
   expect(USAGE_RETRIES).toBe(3)
 })
 
+Deno.test(`every Claude account of a live project is read through its own command and saved`, async () => {
+  const { state, refresh } = world({ accounts: [NEATSOFT, PERSONAL] })
+  await refresh()
+  expect(state.calls.map(({ account, argv }) => [account, argv[0]])).toEqual([
+    [`neatsoft`, `claude`],
+    [`personal`, `claude-as`],
+  ])
+  expect(state.rows).toEqual({
+    neatsoft: { reading: WEEKLY, readAt: NOW },
+    personal: { reading: WEEKLY, readAt: NOW },
+  })
+})
+
 Deno.test(`with no live project nothing is read or written`, async () => {
   const { state, refresh } = world({ accounts: [] })
   await refresh()
@@ -244,100 +244,89 @@ Deno.test(`with no live project nothing is read or written`, async () => {
   expect(state.saves).toBe(0)
 })
 
+Deno.test(`a reading younger than 6 minutes, such as a run's, spares that account alone`, async () => {
+  const { state, refresh } = world({
+    accounts: [NEATSOFT, PERSONAL],
+    rows: { personal: { reading: WEEKLY, readAt: ago(USAGE_READ_EVERY_MS - 1) } },
+  })
+  await refresh()
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`])
+  expect(state.saves).toBe(1)
+})
+
 Deno.test(`a second refresh under 6 minutes after a read makes no call`, async () => {
   const { state, refresh } = world()
   await refresh()
-  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS - 1)
+  state.now = at(USAGE_READ_EVERY_MS - 1)
   // The stored row is made old, so only the remembered attempt can hold this call back.
-  state.row = { weekly: 2, readAt: OLD }
+  state.rows.personal = { reading: WEEKLY, readAt: OLD }
   await refresh()
   expect(state.calls.length).toBe(1)
-})
-
-Deno.test(`a refresh 59 seconds after a failed attempt makes no call`, async () => {
-  const { state, refresh } = world({
-    row: { weekly: 2, readAt: OLD },
-    run: () => Promise.resolve(ran(``, 1)),
-  })
-  await poll(refresh)
-  state.now = at(59_000)
-  const { log } = await poll(refresh)
-  expect(state.calls.length).toBe(1)
-  expect(log).toEqual([])
-})
-
-Deno.test(`a reading younger than 6 minutes, such as a run's, spares the call`, async () => {
-  const { state, refresh } = world({ row: { weekly: 2, readAt: ago(USAGE_READ_EVERY_MS - 1) } })
-  await refresh()
-  expect(state.calls).toEqual([])
-  expect(state.saves).toBe(0)
 })
 
 Deno.test(`a first read with no row stores the reading, dated after the read ends`, async () => {
-  const later = new Date(NOW.getTime() + 5_000)
+  const later = at(5_000)
   const { state, refresh } = world({
     run: () => {
       state.now = later
-      return Promise.resolve(ran(OUTPUT))
+      return Promise.resolve(ran(PING_OUTPUT))
     },
   })
   await refresh()
-  expect(state.calls.length).toBe(1)
-  expect(state.row).toEqual({ weekly: 61, readAt: later })
+  expect(state.rows).toEqual({ personal: { reading: WEEKLY, readAt: later } })
 })
 
 Deno.test(`exactly 6 minutes after the last attempt, a 6-minute-old row is read again`, async () => {
   const { state, refresh } = world()
   await refresh()
-  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
+  state.now = at(USAGE_READ_EVERY_MS)
   await refresh()
   expect(state.calls.length).toBe(2)
-  expect(state.saves).toBe(2)
-  expect(state.row).toEqual({ weekly: 61, readAt: state.now })
+  expect(state.rows.personal.readAt).toEqual(state.now)
 })
 
 Deno.test(`a row dated in the future is read again and overwritten`, async () => {
-  const { state, refresh } = world({ row: { weekly: 2, readAt: new Date(NOW.getTime() + 60_000) } })
+  const { state, refresh } = world({ rows: { personal: { reading: WEEKLY, readAt: at(60_000) } } })
   await refresh()
   expect(state.calls.length).toBe(1)
-  expect(state.row).toEqual({ weekly: 61, readAt: NOW })
+  expect(state.rows.personal.readAt).toEqual(NOW)
 })
 
-const FAILED_READS: [string, Exec, string][] = [
+Deno.test(`one account's failed ping is logged by name and the other's reading is saved`, async () => {
+  const { state, refresh } = world({
+    accounts: [NEATSOFT, PERSONAL],
+    run: (account) => Promise.resolve(account.command ? ran(``, 1) : ran(PING_OUTPUT)),
+  })
+  const { log } = await poll(refresh)
+  expect(log).toEqual([`${NOT_READ} personal: claude-as personal failed with exit code 1`])
+  expect(Object.keys(state.rows)).toEqual([`neatsoft`])
+})
+
+const OLD_ROW = { personal: { reading: WEEKLY, readAt: OLD } }
+
+const FAILED_READS: [string, AccountExec, string][] = [
   [
-    `the cost summary alone, as a signed-out default login prints it`,
-    () => Promise.resolve(ran(TOKEN_USAGE_OUTPUT)),
-    `claude -p /usage printed only the cost summary: the host's default login has ended, ` +
-    `so sign in again with \`claude /login\``,
-  ],
-  [
-    `output with neither a weekly line nor the cost summary`,
-    () => Promise.resolve(ran(`You are currently using your subscription\n`)),
-    `claude -p /usage printed no weekly line`,
+    `a stream with no weekly window`,
+    () => Promise.resolve(ran(`{"type":"result"}\n`)),
+    `claude-as personal printed no weekly usage`,
   ],
   [
     `exit 1 with stderr`,
-    () => Promise.resolve(ran(OUTPUT, 1, `Error: one\n  Error: not logged in  \n`)),
-    `claude -p /usage failed with exit code 1: Error: not logged in`,
+    () => Promise.resolve(ran(PING_OUTPUT, 1, `Error: one\n  Error: not logged in  \n`)),
+    `claude-as personal failed with exit code 1: Error: not logged in`,
   ],
-  [
-    `a non-zero exit with empty stderr`,
-    () => Promise.resolve(ran(``, 3)),
-    `claude -p /usage failed with exit code 3`,
-  ],
-  [`a timeout`, timedOut, `claude -p /usage timed out after 60 s`],
-  [`a read that throws`, () => Promise.reject(new Error(`spawn failed`)), `spawn failed`],
+  [`a timeout`, timedOut, `claude-as personal timed out after 60 s`],
+  [`a ping that throws`, () => Promise.reject(new Error(`no sign-in`)), `no sign-in`],
 ]
 
 for (const [name, run, reason] of FAILED_READS) {
-  Deno.test(`${name} keeps the old row, is logged with its reason and retries 1 minute later`, async () => {
+  Deno.test(`${name} keeps the old row, is logged with the account and its reason, and retries 1 minute later`, async () => {
     await withInstantTimeout(async () => {
-      const old = { weekly: 2, readAt: OLD }
-      const { state, refresh } = world({ row: old, run })
+      const { state, refresh } = world({ rows: OLD_ROW, run })
       const { log, polled } = await poll(refresh)
-      expect(log).toEqual([`${NOT_READ} ${reason}`])
+      expect(log).toEqual([`${NOT_READ} personal: ${reason}`])
       expect(polled).toBe(true)
-      expect(state.row).toEqual(old)
+      expect(state.rows).toEqual(OLD_ROW)
       state.now = at(USAGE_RETRY_MS - 1)
       await poll(refresh)
       expect(state.calls.length).toBe(1)
@@ -349,10 +338,7 @@ for (const [name, run, reason] of FAILED_READS) {
 }
 
 Deno.test(`after 3 retries fail the next read waits 6 minutes, then the retries start again`, async () => {
-  const { state, refresh } = world({
-    row: { weekly: 2, readAt: OLD },
-    run: () => Promise.resolve(ran(``, 1)),
-  })
+  const { state, refresh } = world({ rows: OLD_ROW, run: () => Promise.resolve(ran(``, 1)) })
   for (const minute of [0, 1, 2, 3]) {
     state.now = at(minute * USAGE_RETRY_MS)
     await poll(refresh)
@@ -374,20 +360,20 @@ Deno.test(`after 3 retries fail the next read waits 6 minutes, then the retries 
 })
 
 Deno.test(`a success resets the failure count: failure, failure, success, failure retries 1 minute later`, async () => {
-  const results = [ran(``, 1), ran(``, 1), ran(OUTPUT), ran(``, 1)]
+  const results = [ran(``, 1), ran(``, 1), ran(PING_OUTPUT), ran(``, 1)]
   const { state, refresh } = world({
-    row: { weekly: 2, readAt: OLD },
-    run: () => Promise.resolve(results.shift() ?? ran(OUTPUT)),
+    rows: OLD_ROW,
+    run: () => Promise.resolve(results.shift() ?? ran(PING_OUTPUT)),
   })
   for (const ms of [0, USAGE_RETRY_MS, 2 * USAGE_RETRY_MS]) {
     state.now = at(ms)
     await poll(refresh)
   }
-  expect(state.row).toEqual({ weekly: 61, readAt: at(2 * USAGE_RETRY_MS) })
+  expect(state.rows.personal).toEqual({ reading: WEEKLY, readAt: at(2 * USAGE_RETRY_MS) })
   const last = 2 * USAGE_RETRY_MS + USAGE_READ_EVERY_MS
   state.now = at(last)
   const { log } = await poll(refresh)
-  expect(log).toEqual([`${NOT_READ} claude -p /usage failed with exit code 1`])
+  expect(log).toEqual([`${NOT_READ} personal: claude-as personal failed with exit code 1`])
   state.now = at(last + USAGE_RETRY_MS - 1)
   await poll(refresh)
   expect(state.calls.length).toBe(4)
@@ -399,7 +385,7 @@ Deno.test(`a success resets the failure count: failure, failure, success, failur
 Deno.test(`Postgres failing before the read is logged, costs no call and the poll goes on`, async () => {
   const { state, refresh } = world({ failLive: true })
   const { log, polled } = await poll(refresh)
-  expect(log).toEqual([`dispatcher: usage not refreshed: database is away`])
+  expect(log).toEqual([`${NOT_READ} database is away`])
   expect(polled).toBe(true)
   expect(state.calls).toEqual([])
 })
@@ -407,7 +393,7 @@ Deno.test(`Postgres failing before the read is logged, costs no call and the pol
 Deno.test(`Postgres failing on the write is logged and the read is retried 1 minute later`, async () => {
   const { state, refresh } = world({ failSave: true })
   const { log, polled } = await poll(refresh)
-  expect(log).toEqual([`dispatcher: usage not refreshed: database is away`])
+  expect(log).toEqual([`${NOT_READ} personal: database is away`])
   expect(polled).toBe(true)
   state.now = at(USAGE_RETRY_MS - 1)
   await poll(refresh)

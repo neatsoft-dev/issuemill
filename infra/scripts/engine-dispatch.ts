@@ -73,14 +73,14 @@ import {
 } from "../../libs/server/engine-queue/store.ts"
 import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import {
+  type AccountExec,
   accountsRecorder,
   saveAccounts,
   usagePoll,
   usageRefresher,
   usageStore,
 } from "../../libs/server/engine-queue/usage-reader.ts"
-import type { Exec } from "../../libs/server/engine-queue/github.ts"
-import { offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
+import { claudeAgent, offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/state.ts"
@@ -101,12 +101,30 @@ import {
 import { hostCiReads, hostConditionReads, hostSignals, hostTagPipeline } from "./engine-tick.ts"
 
 /**
- * How the usage read runs `claude` on this host: with only the engine's kept variables of `env`
- * ({@link keptEnv}: `PATH` finds `claude`, `HOME` its default login) and nothing inherited, so an
- * `ANTHROPIC_API_KEY` the dispatcher holds never wins over that login.
+ * How the usage ping runs on this host: with only the engine's kept variables of `env`
+ * ({@link keptEnv}: `PATH` finds the command, `HOME` its sign-in files) and nothing inherited, so
+ * an `ANTHROPIC_API_KEY` the dispatcher holds never reaches it. An account with a command, such as
+ * `claude-as personal`, signs itself in; one without gets its own sign-in from its files under
+ * `HOME`, as a run does, and the ping rejects with the cause when it has none.
  */
-export const usageRun = (env: EnvReader): Exec => (argv, { signal }) =>
-  runCommand(argv, { signal, env: keptEnv(env), spawn: clearEnvSpawner })
+export const usageRun = (env: EnvReader): AccountExec => async (account, argv, { signal }) => {
+  let signIn: Record<string, string> = {}
+  if (account.command === null) {
+    const home = env.get(`HOME`)
+    const read = home
+      ? await claudeAgent.readSignIn(hostAccountFiles, home, account.account)
+      : { signIn: null, cause: `HOME is not set` }
+    if (read.signIn === null) {
+      throw new Error(`no sign-in${`cause` in read ? `: ${read.cause}` : ``}`)
+    }
+    signIn = claudeAgent.signInEnv(read.signIn)
+  }
+  return await runCommand(argv, {
+    signal,
+    env: { ...keptEnv(env), ...signIn },
+    spawn: clearEnvSpawner,
+  })
+}
 
 /** How long the read of the old engine's state may take. */
 const GUARD_TIMEOUT_MS = 10_000
@@ -262,7 +280,6 @@ export async function main(signal: AbortSignal): Promise<number> {
       now: () => new Date(),
     })
     const refresh = usageRefresher({
-      // No token: the read goes through the default login, which a setup token cannot replace.
       run: usageRun(processEnv),
       store: usageStore(sql),
       now: () => new Date(),

@@ -20,6 +20,7 @@ const settings = (): EngineSettings => ({
     waitHours: 6,
   },
   signedIn: [`personal`, `work`],
+  commands: [{ account: `personal`, command: `claude-as personal` }],
   usage: [{
     account: `personal`,
     session: 40,
@@ -84,6 +85,10 @@ function fakeStore(options: { owner?: number | null; limitNow?: number } = {}) {
     setProjectStop: record(`setProjectStop`),
     setLeadLimit: record(`setLeadLimit`),
     setProjectAccount: record(`setProjectAccount`),
+    setAccountCommand: (...args: unknown[]) => {
+      calls.push({ name: `setAccountCommand`, args })
+      return Promise.resolve({ set: `setAccountCommand` })
+    },
     setGroupLimit: (group: string, value: number, expected: number, ...rest: unknown[]) => {
       calls.push({ name: `setGroupLimit`, args: [group, value, expected, ...rest] })
       const current = options.limitNow ?? expected
@@ -346,4 +351,48 @@ Deno.test(`a group command with a missing word, no owner, or an unknown account 
   const unknown = await run(`group move-account nobody Personal`, store)
   expect(unknown.code).toBe(1)
   expect((unknown.body as { error: string }).error).toContain(`unknown account "nobody"`)
+})
+
+Deno.test(`command sets a signed-in account's command, its words joined by single spaces, as the owner`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  const outcome = await main([`set`, `command`, `claude-as`, `work`, `--account`, `work`], {
+    store,
+    now: () => NOW,
+  })
+  expect(outcome).toEqual({
+    code: 0,
+    body: { success: true, output: { set: `setAccountCommand` } },
+  })
+  const [account, value, actor] = calls[0].args as [string, string, { userId: number }]
+  expect([calls.length, account, value, actor.userId]).toEqual([1, `work`, `claude-as work`, 7])
+})
+
+Deno.test(`command off clears an account's command, so it starts as plain claude again`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set command off --account personal`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([[`personal`, null]])
+})
+
+Deno.test(`a command with a control character, of an account not signed in, or without --account exits 1 unwritten`, async () => {
+  const cases: [string[], string][] = [
+    [[`set`, `command`, `claude\u0000`, `--account`, `work`], `command: `],
+    [[`set`, `command`, `claude-as\twork`, `--account`, `work`], `command: `],
+    [[`set`, `command`, `  `, `--account`, `work`], `command: `],
+    [[`set`, `command`, `x`.repeat(201), `--account`, `work`], `command: `],
+    [[`set`, `command`, `claude-as`, `--account`, `nobody`], `no sign-in on this machine`],
+    [[`set`, `command`, `claude-as`, `--account`, `Bad!`], `no sign-in on this machine`],
+    [[`set`, `command`, `claude-as`], `command needs --account`],
+    [
+      [`set`, `command`, `claude-as`, `--account`, `work`, `--project`, `seed`],
+      `takes no --project`,
+    ],
+    [[`set`, `ceiling`, `2`, `--account`, `work`], `ceiling takes no --account`],
+  ]
+  for (const [args, error] of cases) {
+    const { store, calls } = fakeStore()
+    const outcome = await main(args, { store, now: () => NOW })
+    expect(outcome.code).toBe(1)
+    expect((outcome.body as { error: string }).error).toContain(error)
+    expect(calls).toEqual([])
+  }
 })

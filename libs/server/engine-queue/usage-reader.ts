@@ -1,18 +1,24 @@
 /**
- * The fallback writer of `engine_usage` for {@link USAGE_ACCOUNT}, and the writer of
- * `engine_accounts`, the accounts the host has a sign-in for. Every account's reading comes from
- * its runs' `rate_limit_event` (`saveIngest`, docs/engine-queue.md, "Accounts"); while no run of
- * {@link USAGE_ACCOUNT} reported lately, the dispatcher reads its weekly usage with
- * `claude -p /usage` through the host's default login, with no token. The tick never does.
+ * The fallback writer of `engine_usage`, and the writer of `engine_accounts`, the accounts the host
+ * has a sign-in for. Every account's reading comes from its runs' `rate_limit_event` (`saveIngest`,
+ * docs/engine-queue.md, "Accounts"); while no run of a Claude account in use reported lately, the
+ * dispatcher pings that account through its command ({@link PING_ARGS}) and takes the same event
+ * from the ping's stream. The tick never does.
  *
  * @module
  */
 import type postgres from "postgres"
-import type { Exec } from "./github.ts"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { liveProjects } from "./store.ts"
-import { accountOf, type OfferedAccount, USAGE_ACCOUNT } from "@domain/engine"
-import { readProjectAccounts, saveOfferedAccounts } from "@server/engine-settings/account.ts"
-import { saveUsage } from "@server/engine-runs/usage.ts"
+import { accountOf, commandArgv, type OfferedAccount, Provider } from "@domain/engine"
+import {
+  readAccountProviders,
+  readProjectAccounts,
+  saveOfferedAccounts,
+} from "@server/engine-settings/account.ts"
+import { readAccountCommands } from "@server/engine-settings/account-command.ts"
+import { readEvents } from "@server/engine-runs/stream.ts"
+import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 
 /** How often usage is read, as the old engine reads it. */
 export const USAGE_READ_EVERY_MS = 6 * 60_000
@@ -23,136 +29,170 @@ export const USAGE_RETRY_MS = 60_000
 /** How many retries in a row a failed attempt gets before one {@link USAGE_READ_EVERY_MS} wait. */
 export const USAGE_RETRIES = 3
 
-const USAGE_COMMAND = [`claude`, `-p`, `/usage`, `--no-session-persistence`]
-const WEEKLY_LINE = /^Current week \(all models\): (\d{1,3})% used/m
-const COST_LINE = /^Estimated cost: /m
-
 /**
- * The weekly usage in percent in the output of `claude -p /usage`, or `null` without the line.
- * Its session line is not read: Claude Code 2.1.331 prints none, and the runs report the session.
+ * The arguments of the ping after the account's command: one cheap turn whose `stream-json`
+ * output carries the account's `rate_limit_event`. `claude -p /usage` cannot be the read: with a
+ * setup token it prints only the cost summary, since such a token lacks the `user:profile` scope
+ * (checked on 2026-12-15 with Claude Code 2.1.346).
  */
-export function parseWeekly(text: string): number | null {
-  const weekly = WEEKLY_LINE.exec(text)
-  return weekly ? Number(weekly[1]) : null
+export const PING_ARGS = [
+  `-p`,
+  `Reply with OK.`,
+  `--model`,
+  `haiku`,
+  `--output-format`,
+  `stream-json`,
+  `--verbose`,
+  `--no-session-persistence`,
+  `--max-turns`,
+  `1`,
+]
+
+/** A Claude account the refresher reads, with its command split into words; `null` is none. */
+export interface UsageAccount {
+  account: string
+  command: string[] | null
 }
 
 /**
- * What `claude -p /usage` printed on 2026-11-27 with an account's setup token
- * (`claude setup-token`, as `claude-as <profile> --setup` stores it) in `CLAUDE_CODE_OAUTH_TOKEN`:
- * the cost summary and no limits, because such a token lacks the `user:profile` scope the usage
- * read needs. So only the default login is read this way. Stderr is left out. The default login
- * prints the same once it has ended (`loginEnded` in `~/.claude/.credentials.json`, seen on
- * 2026-12-11 with Claude Code 2.1.341 to 2.1.345), so {@link readWeekly} names that cause.
+ * Runs `argv` as `account`. With a command the child signs itself in; without one the host hands
+ * it the account's token. Rejects when there is no sign-in to hand over.
  */
-export const TOKEN_USAGE_OUTPUT = `Estimated cost:        $0.0000
-Total duration (API):  0s
-Total duration (wall): 5s
-Total code changes:    0 lines added, 0 lines removed
-Usage:                 0 input, 0 output, 0 cache read, 0 cache write
-`
+export type AccountExec = (
+  account: UsageAccount,
+  argv: string[],
+  options: { signal: AbortSignal },
+) => Promise<RunCommandResult>
 
-/** A weekly usage in percent, or why the read gave none, worded for the dispatcher's log. */
-export type WeeklyRead = { success: true; output: number } | { success: false; error: string }
+/** An account's reading, or why the ping gave none, worded for the dispatcher's log. */
+export type UsageRead = { success: true; output: UsageReading } | { success: false; error: string }
 
 /**
- * Reads the weekly usage through `run` with the host's default login, so `run` adds no token to
- * the child's environment. A failure says which of three it was: the timeout fired, the command
- * exited non-zero or never started (with its last stderr line), it printed only the cost summary
- * ({@link TOKEN_USAGE_OUTPUT}: the default login has ended), or it printed no weekly line.
+ * Pings `account` through its command, plain `claude` without one, and reads its weekly usage
+ * (and its session, when the event has that window) from the stream's last `rate_limit_event`. A
+ * failure says which it was: the timeout fired, the command exited non-zero (with its last stderr
+ * line), or the stream had no weekly window.
  */
-export async function readWeekly(run: Exec): Promise<WeeklyRead> {
+export async function readAccountUsage(
+  run: AccountExec,
+  account: UsageAccount,
+): Promise<UsageRead> {
+  const command = account.command ?? [`claude`]
+  const name = command.join(` `)
   const signal = AbortSignal.timeout(USAGE_READ_TIMEOUT_MS)
-  const result = await run(USAGE_COMMAND, { signal })
-  const command = `claude -p /usage`
+  const result = await run(account, [...command, ...PING_ARGS], { signal })
   if (signal.aborted) {
-    return { success: false, error: `${command} timed out after ${USAGE_READ_TIMEOUT_MS / 1000} s` }
+    return { success: false, error: `${name} timed out after ${USAGE_READ_TIMEOUT_MS / 1000} s` }
   }
   if (!result.success) {
     const line = result.stderr.split(`\n`).map((text) => text.trim()).filter(Boolean).at(-1)
     const tail = line ? `: ${line.slice(0, 200)}` : ``
-    return { success: false, error: `${command} failed with exit code ${result.code}${tail}` }
+    return { success: false, error: `${name} failed with exit code ${result.code}${tail}` }
   }
-  const weekly = parseWeekly(result.stdout)
-  if (weekly !== null) return { success: true, output: weekly }
-  const error = COST_LINE.test(result.stdout)
-    ? `${command} printed only the cost summary: the host's default login has ended, ` +
-      `so sign in again with \`claude /login\``
-    : `${command} printed no weekly line`
-  return { success: false, error }
+  const limits = readEvents(result.stdout.split(`\n`)).limits
+  if (limits?.weekly) return { success: true, output: limits }
+  return { success: false, error: `${name} printed no weekly usage` }
 }
 
 /** What the refresher needs from the database. */
 export interface UsageStore {
-  /** The accounts of the live projects, each once; none while every project is shadow. */
-  accounts(): Promise<string[]>
-  /** When the stored reading of {@link USAGE_ACCOUNT} was taken, by a run or here, or `null`. */
-  readAt(): Promise<Date | null>
-  /** Stores `weekly` as {@link USAGE_ACCOUNT}'s weekly usage, keeping its session (`saveUsage`). */
-  save(weekly: number, readAt: Date): Promise<void>
+  /** The Claude accounts of the live projects, each once with its command, in name order. */
+  accounts(): Promise<UsageAccount[]>
+  /** When `account`'s stored reading was taken, by a run or here, or `null`. */
+  readAt(account: string): Promise<Date | null>
+  /** Stores `reading` as `account`'s (`saveUsage`, which keeps a window the reading lacks). */
+  save(account: string, reading: UsageReading, readAt: Date): Promise<void>
 }
 
 /** The {@link UsageStore} on `sql`. */
 export function usageStore(sql: postgres.Sql): UsageStore {
   return {
     accounts: async () => {
-      const [live, accounts] = await Promise.all([liveProjects(sql), readProjectAccounts(sql)])
-      const used = [...live].map((project) => accountOf(accounts, project))
-      return [...new Set(used.filter((account) => account !== null))].sort()
+      const [live, accounts, providers, commands] = await Promise.all([
+        liveProjects(sql),
+        readProjectAccounts(sql),
+        readAccountProviders(sql),
+        readAccountCommands(sql),
+      ])
+      const used = new Set([...live].map((project) => accountOf(accounts, project)))
+      // Only accounts signed in to Claude Code: another agent's usage comes from its own files.
+      return [...used].filter((account) => account !== null)
+        .filter((account) => providers.get(account) === Provider.Claude).sort()
+        .map((account) => {
+          const command = commands.get(account)
+          return { account, command: command === undefined ? null : commandArgv(command) }
+        })
     },
-    readAt: async () => {
+    readAt: async (account) => {
       const [row] = await sql<{ read_at: Date }[]>`
-        SELECT read_at FROM engine_usage WHERE account = ${USAGE_ACCOUNT}`
+        SELECT read_at FROM engine_usage WHERE account = ${account}`
       return row?.read_at ?? null
     },
-    save: (weekly, readAt) =>
-      saveUsage(sql, USAGE_ACCOUNT, {
-        session: null,
-        weekly: { percent: weekly, resetsAt: null },
-      }, readAt),
+    save: (account, reading, readAt) => saveUsage(sql, account, reading, readAt),
   }
 }
 
 /** What {@link usageRefresher} runs on. */
 export interface UsageRefresherDeps {
-  /** Runs the read with the host's default login: no account's token in the child's environment. */
-  run: Exec
+  run: AccountExec
   store: UsageStore
   now(): Date
 }
 
 /**
- * A function to call on every poll. While a live project runs on {@link USAGE_ACCOUNT} and no
- * reading of it is younger than {@link USAGE_READ_EVERY_MS} (a run's or this one's), it reads that
- * account's weekly usage through the default login and stores it. The next attempt waits
- * {@link USAGE_READ_EVERY_MS} after a success, {@link USAGE_RETRY_MS} after a failed read or save,
- * and {@link USAGE_READ_EVERY_MS} once after every {@link USAGE_RETRIES} retries in a row failed,
- * then the retries start again; a success resets that count. A time ahead of the clock counts as old. Rejects when the read or the
- * database fails, with the reason {@link readWeekly} gives, and then stores nothing new;
- * the old reading stays and goes stale, which holds no project: `accountStop` in stops.ts checks
- * only the sign-in and a refusal hold. No
- * other account is ever read here: its setup token prints only the cost summary
- * ({@link TOKEN_USAGE_OUTPUT}), so its reading comes from its runs alone.
+ * A function to call on every poll. For each Claude account a live project runs on with no reading
+ * younger than {@link USAGE_READ_EVERY_MS} (a run's or this one's), it pings the account
+ * ({@link readAccountUsage}) and stores the reading; the accounts are pinged at once. Per account,
+ * the next attempt waits {@link USAGE_READ_EVERY_MS} after a success, {@link USAGE_RETRY_MS} after a
+ * failed read or save, and {@link USAGE_READ_EVERY_MS} once after every {@link USAGE_RETRIES}
+ * retries in a row failed, then the retries start again; a success resets that count. A time ahead
+ * of the clock counts as old. Rejects when the database fails, or after every ping ended when any
+ * failed, naming each failed account and its reason; that account keeps its old reading, which
+ * goes stale and holds no project: `accountStop` in stops.ts checks only the sign-in and a
+ * refusal hold.
  */
 export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
-  let lastAttempt: Date | null = null
-  let failures = 0
+  const attempts = new Map<string, { at: Date; failures: number }>()
   const recent = (at: Date, ms: number) => {
     const age = deps.now().getTime() - at.getTime()
     return age >= 0 && age < ms
   }
-  return async () => {
-    const wait = failures % (USAGE_RETRIES + 1) === 0 ? USAGE_READ_EVERY_MS : USAGE_RETRY_MS
-    if (lastAttempt && recent(lastAttempt, wait)) return
-    if (!(await deps.store.accounts()).includes(USAGE_ACCOUNT)) return
-    const readAt = await deps.store.readAt()
-    if (readAt && recent(readAt, USAGE_READ_EVERY_MS)) return
-    lastAttempt = deps.now()
+  const due = async ({ account }: UsageAccount) => {
+    const last = attempts.get(account)
+    if (last) {
+      const wait = last.failures % (USAGE_RETRIES + 1) === 0 ? USAGE_READ_EVERY_MS : USAGE_RETRY_MS
+      if (recent(last.at, wait)) return false
+    }
+    const readAt = await deps.store.readAt(account)
+    return !(readAt && recent(readAt, USAGE_READ_EVERY_MS))
+  }
+  const refresh = async (account: UsageAccount) => {
     // Counted as failed until the save is done, so a throw anywhere below counts.
-    failures++
-    const read = await readWeekly(deps.run)
-    if (!read.success) throw new Error(read.error)
-    await deps.store.save(read.output, deps.now())
-    failures = 0
+    const at = deps.now()
+    attempts.set(account.account, {
+      at,
+      failures: (attempts.get(account.account)?.failures ?? 0) + 1,
+    })
+    try {
+      const read = await readAccountUsage(deps.run, account)
+      if (!read.success) throw new Error(read.error)
+      await deps.store.save(account.account, read.output, deps.now())
+      attempts.set(account.account, { at, failures: 0 })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`${account.account}: ${reason}`)
+    }
+  }
+  return async () => {
+    const accounts: UsageAccount[] = []
+    for (const account of await deps.store.accounts()) {
+      if (await due(account)) accounts.push(account)
+    }
+    const results = await Promise.allSettled(accounts.map(refresh))
+    const reasons = results.flatMap((result) =>
+      result.status === `rejected` ? [(result.reason as Error).message] : []
+    )
+    if (reasons.length > 0) throw new Error(reasons.join(`; `))
   }
 }
 

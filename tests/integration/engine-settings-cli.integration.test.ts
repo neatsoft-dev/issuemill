@@ -7,6 +7,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/cli.ts"
+import { usageStore } from "@server/engine-queue/usage-reader.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -216,5 +217,41 @@ Deno.test(`engine:settings set group-limit sets a group's daily limit once and t
     expect(await count(sql, `group.limit_set`)).toBe(1)
     const read = output<{ groups: { limitUsd: number }[] }>(await run(sql, ``))
     expect(read.groups.map((group) => group.limitUsd)).toEqual([200])
+  })
+})
+
+Deno.test(`engine:settings set command stores an account's command once, the read and the usage read show it, and off clears it`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    const id = output<{ group: { id: string } }>(await run(sql, `group create Personal`)).group.id
+    await sql`
+      INSERT INTO engine_accounts (account, provider) VALUES ('neatsoft', 1), ('personal', 1),
+        ('codex', 2)`
+    await sql`
+      INSERT INTO account_groups (account, group_id, updated_by) VALUES
+        ('neatsoft', ${id}, ${owner}), ('personal', ${id}, ${owner}), ('codex', ${id}, ${owner})`
+    await sql`
+      INSERT INTO project_accounts (project, account, group_id, updated_by) VALUES
+        ('shop', 'neatsoft', ${id}, ${owner}), ('seed', 'personal', ${id}, ${owner}),
+        ('site', 'codex', ${id}, ${owner}), ('idle', 'personal', ${id}, ${owner})`
+    await sql`
+      INSERT INTO queue_projects (project, shadow, updated_at) VALUES
+        ('shop', false, now()), ('seed', false, now()), ('site', false, now()),
+        ('idle', true, now())`
+
+    output(await run(sql, `set command claude-as personal --account personal`))
+    output(await run(sql, `set command claude-as personal --account personal`))
+    expect(await count(sql, `account.command_set`)).toBe(1)
+    const read = output<{ commands: unknown }>(await run(sql, ``))
+    expect(read.commands).toEqual([{ account: `personal`, command: `claude-as personal` }])
+    // Only the Claude accounts of live projects, each with its command split into words.
+    expect(await usageStore(sql).accounts()).toEqual([
+      { account: `neatsoft`, command: null },
+      { account: `personal`, command: [`claude-as`, `personal`] },
+    ])
+
+    output(await run(sql, `set command off --account personal`))
+    expect(await sql`SELECT account FROM account_commands`).toEqual([])
+    expect(await count(sql, `account.command_set`)).toBe(2)
   })
 })

@@ -15,6 +15,10 @@ CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 `engine_accounts.provider` records each account's agent, and `runs.provider` each run's; both
 default to Claude Code.
 
+A Claude Code account may also have a command, such as `claude-as personal`, set with
+`engine:settings set command`: the dispatcher's usage ping starts it instead of `claude`
+([engine-queue.md](engine-queue.md#accounts)). Runs still start `claude` with the sign-in above.
+
 ## Which accounts are offered
 
 The dispatcher lists every agent's sign-ins on each poll (`offeredAccounts`). A name signed in under

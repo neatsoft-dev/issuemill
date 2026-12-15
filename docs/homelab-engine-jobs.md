@@ -547,6 +547,18 @@ These take `--project <name or owner/repo>` too:
 Limits. There is no `off`: a limit of 0 starts nothing of the group's projects
 ([Daily dollar limits](engine-budget.md)). It is the only dollar limit.
 
+`command` takes `--account <name>` instead: the command the dispatcher's usage ping starts for a
+signed-in Claude account, such as `claude-as personal`, at most 200 characters with no control
+characters; `off` clears it, and the ping then starts plain `claude` with the account's sign-in
+([engine-queue.md](engine-queue.md#accounts)). It is split on spaces, never run by a shell. It
+is set only here, never from the app, so no web session can choose what runs on the host. A set
+writes an `account.command_set` audit row; a set to the value it holds writes nothing. The read
+lists the commands as `commands`.
+
+```sh
+deno task engine:settings set command "claude-as personal" --account personal
+```
+
 ### Groups
 
 Each Claude account belongs to one group, and each project runs on an account of its own group

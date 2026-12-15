@@ -483,17 +483,26 @@ async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<s
 }
 
 /**
- * A refresher on `sql` at `now` whose read prints 50% of the session, which it must not take, and
- * `weekly`% of the week.
+ * A refresher on `sql` at `now` whose ping prints a weekly-only `rate_limit_event` (the shape of
+ * `WEEKLY_ONLY_LINE`): `weekly`% of the week, resetting at `resetsAt`.
  */
-const refresherAt = (sql: postgres.Sql, weekly: number, now = NOW) =>
+const refresherAt = (sql: postgres.Sql, weekly: number, now = NOW, resetsAt = WEEKLY_RESETS_AT) =>
   usageRefresher({
     run: () =>
       Promise.resolve({
         success: true,
         code: 0,
         stderr: ``,
-        stdout: `Current session: 50% used\nCurrent week (all models): ${weekly}% used\n`,
+        stdout: `${
+          JSON.stringify({
+            type: `rate_limit_event`,
+            rate_limit_info: {
+              unifiedWindows: {
+                seven_day: { utilization: weekly / 100, resetsAt: resetsAt.getTime() / 1000 },
+              },
+            },
+          })
+        }\n`,
       }),
     store: usageStore(sql),
     now: () => now,
@@ -543,6 +552,8 @@ Deno.test(`a run's reading is stored, and a live tick starts at 99% of the sessi
 Deno.test(`the weekly fallback keeps a run's session until its window resets`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    // Only an account signed in to Claude Code on the host is pinged.
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
     await runReported(sql, `personal`, 0.92, new Date(NOW.getTime() - USAGE_READ_EVERY_MS))
     await refresherAt(sql, 40)()
     const usage = () =>
@@ -554,14 +565,15 @@ Deno.test(`the weekly fallback keeps a run's session until its window resets`, a
       weekly_resets_at: WEEKLY_RESETS_AT,
       read_at: NOW,
     }])
-    // After both windows reset, the fallback knows no session and no reset time.
+    // After both windows reset, the weekly-only ping knows no session: it reads 0.
     const after = new Date(WEEKLY_RESETS_AT.getTime() + 1)
-    await refresherAt(sql, 3, after)()
+    const nextWeek = new Date(WEEKLY_RESETS_AT.getTime() + 7 * 24 * 3_600_000)
+    await refresherAt(sql, 3, after, nextWeek)()
     expect(await usage()).toEqual([{
       session: 0,
       weekly: 3,
       session_resets_at: null,
-      weekly_resets_at: null,
+      weekly_resets_at: nextWeek,
       read_at: after,
     }])
   })
@@ -570,6 +582,7 @@ Deno.test(`the weekly fallback keeps a run's session until its window resets`, a
 Deno.test(`a later reading replaces the one row, also one dated in the future`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
     await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
       VALUES ('personal', 1, 2, ${new Date(NOW.getTime() + 60_000)})`
     await refresherAt(sql, 30)()

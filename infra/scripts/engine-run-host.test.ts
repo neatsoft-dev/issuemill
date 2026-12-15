@@ -77,15 +77,40 @@ Deno.test(`a clean-env child sees only the variables it is given, no inherited A
   })
 })
 
-Deno.test(`the usage read's child keeps PATH and gets no API key from the dispatcher`, async () => {
+Deno.test(`a usage ping through an account's command gets HOME and PATH, no token and no API key`, async () => {
   const env = {
     get: (name: string) =>
-      ({ PATH: `/usr/bin:/bin`, ANTHROPIC_API_KEY: `sk-from-the-dispatcher` })[name],
+      ({ HOME: `/home/owner`, PATH: `/usr/bin:/bin`, ANTHROPIC_API_KEY: `sk-from-the-dispatcher` })[
+        name
+      ],
   }
   await withApiKey(async () => {
-    const result = await usageRun(env)([ENV_BIN], { signal: AbortSignal.timeout(10_000) })
+    const account = { account: `personal`, command: [ENV_BIN] }
+    const result = await usageRun(env)(account, [ENV_BIN], { signal: AbortSignal.timeout(10_000) })
     expect(result.success).toBe(true)
-    expect(names(result.stdout)).toEqual([`PATH`])
-    expect(result.stdout.trim()).toBe(`PATH=/usr/bin:/bin`)
+    expect(names(result.stdout).sort()).toEqual([`HOME`, `PATH`])
+  })
+})
+
+Deno.test(`a usage ping of an account without a command gets its token from its token file`, async () => {
+  await inTempDir(async (home) => {
+    await Deno.mkdir(join(home, `.config/claude-neatsoft`), { recursive: true })
+    await Deno.writeTextFile(join(home, `.config/claude-neatsoft/token`), `fake-setup-token\n`)
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin:/bin` })[name] }
+    const result = await usageRun(env)({ account: `neatsoft`, command: null }, [ENV_BIN], {
+      signal: AbortSignal.timeout(10_000),
+    })
+    expect(names(result.stdout).sort()).toEqual([`CLAUDE_CODE_OAUTH_TOKEN`, `HOME`, `PATH`])
+    expect(result.stdout).toContain(`CLAUDE_CODE_OAUTH_TOKEN=fake-setup-token\n`)
+  })
+})
+
+Deno.test(`a usage ping of an account with neither a command nor a sign-in rejects with the cause`, async () => {
+  await inTempDir(async (home) => {
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin:/bin` })[name] }
+    const ping = usageRun(env)({ account: `neatsoft`, command: null }, [ENV_BIN], {
+      signal: AbortSignal.timeout(10_000),
+    })
+    await expect(ping).rejects.toThrow(`no sign-in: neither token nor api-key`)
   })
 })

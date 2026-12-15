@@ -642,28 +642,29 @@ starts`), a waiting one never runs, and the dispatcher exits once the chain in h
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
-read below still runs. Then, while a live project runs on `personal` and no reading of it is younger
-than 6 minutes (a run's or its own), it reads that account's weekly usage with
-`claude -p /usage --no-session-persistence`, killed after 60 seconds, with no token: the read goes
-through the host's default `claude` login, which is assumed to be `personal`
-([Accounts](#accounts)). Its child gets only the variables a run keeps (`PATH`, `HOME`, `USER`,
+read below still runs. Then, for each Claude account a live project runs on with no reading younger
+than 6 minutes (a run's or its own), it pings that account through its command
+([Accounts](#accounts)), all such accounts at once:
+`<command> -p "Reply with OK." --model haiku --output-format stream-json --verbose
+--no-session-persistence --max-turns 1`, killed after 60 seconds. It takes the last
+`rate_limit_event` of the ping's stream, the event a run reports, with the run's parser: the
+weekly window, and the session window when the event has one. An event with no weekly window is a
+failed read. Its child gets only the variables a run keeps (`PATH`, `HOME`, `USER`,
 `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`), so an `ANTHROPIC_API_KEY` in the dispatcher's
-environment never wins over that login (`usageRun` in `engine-dispatch.ts`). It takes the line starting `Current week (all models): N% used` and
-ignores the rest, the session line too (Claude Code 2.1.331 prints none). No weekly line is a
-failed read. After a success it waits 6 minutes; after a failed read or write it tries again
-1 minute later, up to 3 times; when those 3 retries fail too, it waits 6 minutes once, then the
-retries start again, until a success resets the count. A failed read or write keeps the stored reading, never skips the poll and is
-one `dispatcher: usage not refreshed: <reason>` line, where the reason is one of these:
+environment never reaches it; an account without a command gets its own sign-in too, from its
+files, as a run does (`usageRun` in `engine-dispatch.ts`). Per account, after a success it waits 6
+minutes; after a failed read or write it tries again 1 minute later, up to 3 times; when those 3
+retries fail too, it waits 6 minutes once, then the retries start again, until a success resets
+the count. A failed read or write keeps that account's stored reading, never skips the poll or
+another account's read, and is one `dispatcher: usage not refreshed: <account>: <reason>` line
+(several failed accounts share the line, split by `; `), where the reason is one of these:
 
-- `claude -p /usage timed out after 60 s`: the read was killed.
-- `claude -p /usage failed with exit code <n>: <last stderr line>`: it exited non-zero or never
-  started; the stderr part, at most 200 characters, is left out when stderr is empty.
-- ``claude -p /usage printed only the cost summary: the host's default login has ended, so sign in
-  again with `claude /login` ``: it exited 0 with only the cost summary
-  (`TOKEN_USAGE_OUTPUT`), which is what the default login prints once it has ended. The owner
-  signs in again; no code change helps.
-- `claude -p /usage printed no weekly line`: it exited 0 with neither the weekly line nor the cost
-  summary, so the output's shape changed and the parser needs the new line.
+- `<command> timed out after 60 s`: the ping was killed.
+- `<command> failed with exit code <n>: <last stderr line>`: it exited non-zero or never started;
+  the stderr part, at most 200 characters, is left out when stderr is empty.
+- `<command> printed no weekly usage`: it exited 0 with no `rate_limit_event` holding a weekly
+  window, so the stream's shape changed and the parser needs a look.
+- `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
 - The error message of a start or a database write that threw.
 
 Then it records whether pushes are on and sends the test pushes the API recorded
@@ -725,15 +726,19 @@ while its reset time is still ahead, and reads 0 with no reset time after. The e
 time, so an older reading read late cannot overwrite a newer one: a reading whose window resets
 before the stored one, or at the same time with a lower percent, leaves the row as it is.
 
-`personal` also has a weekly fallback ([When a pass runs](#when-a-pass-runs)): its
-`claude -p /usage` read through the host's default login, which is assumed to be the `personal`
-account, since the read's child gets no `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. It writes the
-weekly usage and keeps the session the same way. The other accounts' tokens come from
-`claude-as <profile> --setup`, which stores a `claude setup-token` token. Such a token lacks the
-`user:profile` scope that reading limits needs: with it, `claude -p /usage` prints only the cost
-summary (`TOKEN_USAGE_OUTPUT` in `usage-reader.ts`), so no `/usage` read is ever started for
-them. Such an account has no reading before its first run reports one, or 15 minutes after its
-last, and the Limits page then says no recent run reported its usage. The readings are
+Every Claude account of a live project also has a fallback ([When a pass runs](#when-a-pass-runs)):
+a one-turn ping that reports the same event, written the same way. It runs through the account's
+command, set on the host with
+`deno task engine:settings set command "claude-as personal" --account personal` (`off` clears it;
+[homelab-engine-jobs.md](homelab-engine-jobs.md#read-and-change-the-settings)). The command is
+split on spaces into a program and its arguments, never run by a shell, and the dispatcher may
+start only `claude` and `claude-as` (its `--allow-run`). Such a command signs itself in, so the
+ping hands it no sign-in. An account without one is pinged as plain `claude` with its own sign-in
+in `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as its runs are. `claude -p /usage` cannot
+be the read: an account's `claude-as <profile> --setup` token lacks the `user:profile` scope that
+command needs, and it prints only the cost summary. Runs themselves still start plain `claude` with the account's sign-in, whatever its
+command. An account with no reading, or one older than 15 minutes, shows on the Limits page as
+having no recent usage report. The readings are
 information for the Limits page, they tell a refusal with no reset which window refused
 ([above](#a-refusal-at-the-usage-limit)), and their weekly percent and reset set an account's
 weekly pace in [the ranking](#the-ranking).

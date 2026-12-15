@@ -21,13 +21,22 @@ export const AccountName = type(/^[a-z0-9][a-z0-9-]{0,39}$/)
  */
 export const DEFAULT_ACCOUNT = `personal`
 
+/** The longest command a Claude account may have, in characters. */
+export const ACCOUNT_COMMAND_MAX = 200
+
 /**
- * The one account whose usage is also read without a run: its weekly usage, through the host's
- * default `claude` login with no token, which is assumed to be `personal`. A setup token cannot
- * read limits, so the other accounts' usage comes only from their runs (docs/engine-queue.md,
- * "Accounts").
+ * The command that starts Claude Code as an account, such as `claude-as personal`
+ * (docs/engine-queue.md, "Accounts"): 1 to {@link ACCOUNT_COMMAND_MAX} characters with something
+ * besides spaces, and no control character. It is split on spaces into the program and its
+ * arguments ({@link commandArgv}), never run by a shell.
  */
-export const USAGE_ACCOUNT = DEFAULT_ACCOUNT
+export const AccountCommand = type(`string <= ${ACCOUNT_COMMAND_MAX}`).narrow((text, ctx) =>
+  (text.trim() !== `` && !/\p{Cc}/u.test(text)) ||
+  ctx.mustBe(`a command of printable characters`)
+)
+
+/** The program and arguments of an {@link AccountCommand}: its words between spaces. */
+export const commandArgv = (command: string): string[] => command.split(` `).filter(Boolean)
 
 /**
  * The account `project` runs on, given the set ones by project, or `null` when it has none: such a
@@ -110,6 +119,9 @@ export function inScope(scope: GroupScope | null, group: string | null): boolean
 
 /** The audit kind of an account assigned or moved to a group; details `{ account, old, new }`. */
 export const ACCOUNT_GROUP_SET_EVENT = `account.group_set`
+
+/** The audit kind of an account's command set or cleared; details `{ account, old, new }`. */
+export const ACCOUNT_COMMAND_SET_EVENT = `account.command_set`
 
 /**
  * The audit kind of a project moved to a group; details `{ project, old, new, oldAccount,

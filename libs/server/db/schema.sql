@@ -2968,6 +2968,18 @@ CREATE TABLE engine_accounts (
         CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3)
 );
 
+-- The command that starts Claude Code as an account, such as `claude-as personal`; an account
+-- without a row is started as plain `claude` with its token.
+CREATE TABLE account_commands (
+    account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    -- Split on spaces into the program and its arguments, never run by a shell.
+    command TEXT NOT NULL CHECK (
+        char_length(command) <= 200 AND btrim(command) <> '' AND command !~ '[[:cntrl:]]'
+    ),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The last hold of each account: no run of it starts before `until`. `failures_wait_ms` NULL: a
 -- limit refusal's hold; set: a hold after two failed lead runs, of that many milliseconds.
 CREATE TABLE engine_account_holds (
