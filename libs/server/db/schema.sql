@@ -1843,6 +1843,10 @@ CREATE TABLE engine_tool_calls (
 );
 
 CREATE INDEX engine_tool_calls_by_session ON engine_tool_calls (session_id);
+CREATE INDEX engine_tool_calls_ci_waits ON engine_tool_calls (started_at)
+  WHERE name = 'Bash' AND input ILIKE ANY (ARRAY['%gh pr checks%', '%gh run watch%', '%--watch%', '%woodpecker%']);
+CREATE INDEX engine_tool_calls_timed ON engine_tool_calls (started_at)
+  INCLUDE (duration_ms, session_id) WHERE duration_ms IS NOT NULL;
 
 CREATE TABLE engine_transcript_files (
     path TEXT PRIMARY KEY,

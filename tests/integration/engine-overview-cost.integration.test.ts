@@ -12,6 +12,9 @@ import { dailySeries, readDaily, readDailyIn } from "@server/engine-overview/dai
 import { localDays } from "@server/engine-overview/days.ts"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { readRunStats } from "@server/engine-overview/runs.ts"
+import { readCiWaitsIn } from "@server/engine-overview/time-lost.ts"
+import { readSlowStepsIn, type StepRecord, toSlowStep } from "@server/engine-overview/slow-steps.ts"
+import { acrossSpan } from "@server/engine-overview/since.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
@@ -359,5 +362,81 @@ Deno.test(`the stall and run stats reads touch only the sessions they answer for
     // The 50 sessions' 5,000 tool calls, read for the CI wait and again for resumes, and their
     // subagents; `v_sessions` sums all 300,000 tool calls first.
     expect(stats.rows).toBeLessThan(15_000)
+  })
+})
+
+/**
+ * 3,000 sessions with 100 old tool calls each, 40 days back: 300,000 timed calls, every other one
+ * a Bash CI wait. Each session also has one call in the last 7 days, of a distinct duration, every
+ * tenth a CI wait followed by an API call: 3,000 recent calls, 300 of them waits.
+ */
+async function seedToolCalls(sql: postgres.Sql) {
+  await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+    SELECT 's' || n, 's' || n, false, 'p' FROM generate_series(0, 2999) n`
+  await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, ended_at,
+      duration_ms)
+    SELECT 'c' || n || '-' || i, 's' || n, CASE WHEN i % 2 = 0 THEN 'Bash' ELSE 'Read' END,
+      CASE WHEN i % 2 = 0 THEN '{"command":"gh pr checks 1 --watch"}' ELSE '{"file_path":"a"}' END,
+      ${ANCIENT}::timestamptz - make_interval(mins => i), ${ANCIENT}, 1000 + i * 1000
+    FROM generate_series(0, 2999) n, generate_series(1, 100) i`
+  await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, ended_at,
+      duration_ms)
+    SELECT 'r' || n, 's' || n, CASE WHEN n % 10 = 0 THEN 'Bash' ELSE 'Read' END,
+      CASE WHEN n % 10 = 0 THEN '{"command":"gh run watch 7"}' ELSE '{"file_path":"a"}' END,
+      ${RECENT}::timestamptz - make_interval(secs => n), ${RECENT}::timestamptz - make_interval(secs => n),
+      1000 + n * 7
+    FROM generate_series(0, 2999) n`
+  await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+      output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
+    SELECT 'a' || n, 's' || n, ${RECENT}, 'opus', 1, 1, 0, 0, 0, 100 + n
+    FROM generate_series(0, 2999, 10) n`
+}
+
+Deno.test(`the CI-wait and slow-step reads touch only their span's tool calls and give their views' figures`, async () => {
+  await withSchema(async (sql) => {
+    await seedToolCalls(sql)
+    await sql`ANALYZE`
+    const read = <T>(body: (tx: postgres.Sql) => Promise<T>) =>
+      rowsRead(sql, async (tx) => {
+        // A parallel scan's workers count their rows apart from this transaction's statistics.
+        await tx`SET LOCAL max_parallel_workers_per_gather = 0`
+        await tx`SET LOCAL track_functions = 'pl'`
+        const result = await body(tx)
+        await tx`SELECT pg_stat_force_next_flush()`
+        const [{ rounds }] = await tx<{ rounds: number }[]>`
+          SELECT COALESCE(SUM(calls), 0)::float8 AS rounds FROM pg_stat_xact_user_functions
+          WHERE schemaname = current_schema() AND funcname = 'engine_round'`
+        return { result, rounds }
+      })
+    const span = acrossSpan(NOW)
+    // Both reads before the views: a connection's statistics not yet sent count in its next
+    // transaction's figures, and a view reads every tool call.
+    const ci = await read((tx) => readCiWaitsIn(tx, span))
+    const steps = await read((tx) => readSlowStepsIn(tx, span, []))
+    const [view] = await sql<{ waits: number; sec: number; micros: string }[]>`
+      SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
+        SUM(ROUND(cost_usd * 1e6)::int8)::int8 AS micros
+      FROM v_ci_waits WHERE at >= ${span.since}`
+    const { sec, ...counts } = ci.result.result
+    expect(counts).toEqual({ waits: 300, micros: Number(view.micros) })
+    expect(view.waits).toBe(300)
+    // A sum of doubles depends on the order Postgres adds the rows in.
+    expect(sec).toBeCloseTo(view.sec, 6)
+    // The 300 recent waits by the partial index, each with its session and its next API call:
+    // 1,804 rows measured. Filtering the commands' JSON alone reads all 303,000 tool calls.
+    expect(ci.rows).toBeLessThan(3_000)
+    const viewSteps = await sql<StepRecord[]>`
+      SELECT left(tool, 100) AS tool, project, run_id::text AS "runId",
+        run_issue AS "runIssue", sec::float8 AS sec, is_error AS "isError"
+      FROM v_slow_steps WHERE at >= ${span.since}
+      ORDER BY sec DESC, at DESC, session_id LIMIT 5`
+    expect(steps.result.result).toEqual(viewSteps.map((row) => toSlowStep(row, [])))
+    expect(steps.result.result.map((step) => step.sec)).toEqual([22, 22, 22, 22, 22])
+    // The 3,000 recent calls by the timed index, twice, and the 3,000 sessions twice: about
+    // 12,000 rows. `v_slow_steps` reads all 303,000 tool calls.
+    expect(steps.rows).toBeLessThan(20_000)
+    // The calls within a second of the fifth longest (the 1,000 ms margin, 7 ms apart): about
+    // 150. Rounding every recent call's seconds would take 3,000.
+    expect(steps.result.rounds).toBeLessThan(300)
   })
 })

@@ -1,25 +1,34 @@
 /**
- * The overview's stall and run-stats reads give the rows `v_stalls` and `v_sessions` give, while
- * they read only the sessions they need (spy4x/issuemill#875). Each case runs alone on emptied
- * tables of one schema. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are
- * missing rather than skipping.
+ * The overview's bounded reads give the rows their views give: stalls and run stats
+ * (`v_stalls`, `v_sessions`) while they read only the sessions they need (spy4x/issuemill#875),
+ * and the CI waits and slowest steps (`v_ci_waits`, `v_slow_steps`) while they read only the tool
+ * calls of their span (spy4x/issuemill#1258). Each case runs alone on emptied tables of one schema.
+ * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
+ * skipping.
  */
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { readRunStats } from "@server/engine-overview/runs.ts"
+import { type CiWaits, readCiWaitsIn } from "@server/engine-overview/time-lost.ts"
+import { readSlowStepsIn, type StepRecord, toSlowStep } from "@server/engine-overview/slow-steps.ts"
+import type { Span } from "@server/engine-overview/since.ts"
 import { withEngineSchema } from "./engine-shadow-fixtures.ts"
 
 const SINCE = new Date(`2026-11-29T05:00:00.000Z`)
 /** `seconds` after {@link SINCE}, before it when negative. */
 const after = (seconds: number) => new Date(SINCE.getTime() + seconds * 1000)
 const RUN = `00000000-0000-7000-8000-000000000001`
+/** The span of the CI-wait and slow-step cases: one day from {@link SINCE}. */
+const SPAN: Span = { since: SINCE, until: after(24 * 60 * 60) }
 
-/** Empties the tables the two reads look at. */
+/** Empties the tables the reads look at. */
 async function clear(sql: postgres.Sql) {
   await sql`DELETE FROM engine_messages`
   await sql`DELETE FROM engine_tool_calls`
+  await sql`DELETE FROM engine_api_calls`
   await sql`DELETE FROM engine_sessions`
   await sql`DELETE FROM engine_runs`
 }
@@ -206,6 +215,337 @@ Deno.test(`the bounded run stats read gives v_sessions' review rounds and CI wai
           : null
         expect(readStats).toEqual(viewStats)
         expect(readStats).toEqual(row.stats)
+      })
+    }
+  })
+})
+
+/** A plain session `id` of project `p`, ended `endedAt` seconds after {@link SINCE} when given. */
+async function plainSession(
+  sql: postgres.Sql,
+  id: string,
+  { endedAt = null, transcript = id }: { endedAt?: number | null; transcript?: string } = {},
+) {
+  await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project, ended_at)
+    VALUES (${id}, ${transcript}, false, 'p', ${endedAt === null ? null : after(endedAt)})`
+}
+
+interface Call {
+  session: string
+  /** `Bash` unless told. */
+  name?: string
+  command: string
+  /** Seconds after {@link SINCE}. */
+  at: number
+  durationMs: number | null
+  /** Seconds after {@link SINCE}; `at` plus the duration unless told. */
+  endedAt?: number | null
+  isError?: boolean | null
+}
+
+/** Stores one tool call. */
+async function toolCall(sql: postgres.Sql, call: Call) {
+  const endedAt = call.endedAt !== undefined
+    ? call.endedAt
+    : call.durationMs === null
+    ? null
+    : call.at + call.durationMs / 1000
+  await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, ended_at,
+      duration_ms, is_error)
+    VALUES (${uuidV7()}, ${call.session}, ${call.name ?? `Bash`},
+      ${JSON.stringify({ command: call.command })}, ${after(call.at)},
+      ${endedAt === null ? null : after(endedAt)}, ${call.durationMs}, ${call.isError ?? null})`
+}
+
+/** Stores one API call of `session` at `at` seconds after {@link SINCE}. */
+async function apiCall(sql: postgres.Sql, session: string, at: number, costMicros: number | null) {
+  await sql`INSERT INTO engine_api_calls (message_id, session_id, at, model, input_tokens,
+      output_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_micros)
+    VALUES (${uuidV7()}, ${session}, ${after(at)}, 'opus', 1, 1, 0, 0, 0, ${costMicros})`
+}
+
+const S1 = `session-1`
+const S2 = `session-2`
+const S3 = `session-3`
+
+interface CiCase {
+  name: string
+  seed: (sql: postgres.Sql) => Promise<void>
+  ci: CiWaits
+}
+
+const NONE: CiWaits = { waits: 0, sec: null, micros: null }
+
+/**
+ * `actual` is `expected`, its seconds to a millionth: a sum of doubles depends on the order
+ * Postgres adds the rows in, which no query here fixes.
+ */
+function expectWaits(actual: CiWaits, expected: CiWaits) {
+  expect({ ...actual, sec: null }).toEqual({ ...expected, sec: null })
+  if (expected.sec === null) expect(actual.sec).toBeNull()
+  else expect(actual.sec).toBeCloseTo(expected.sec, 6)
+}
+
+const CI_CASES: CiCase[] = [
+  {
+    name: `each of the four CI patterns in a Bash command inside the span counts`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await toolCall(sql, { session: S1, command: `gh pr checks 12`, at: 10, durationMs: 1000 })
+      await toolCall(sql, { session: S1, command: `gh run watch 5`, at: 20, durationMs: 2000 })
+      await toolCall(sql, {
+        session: S1,
+        command: `deno task e2e --watch`,
+        at: 30,
+        durationMs: 4000,
+      })
+      await toolCall(sql, {
+        session: S1,
+        command: `curl https://woodpecker.example.com`,
+        at: 40,
+        durationMs: 8250,
+      })
+    },
+    ci: { waits: 4, sec: 15.3, micros: 0 },
+  },
+  {
+    name: `a non-matching Bash command and a matching command in another tool count nothing`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await toolCall(sql, { session: S1, command: `deno task check`, at: 10, durationMs: 1000 })
+      await toolCall(sql, {
+        session: S1,
+        name: `Read`,
+        command: `gh pr checks 12`,
+        at: 20,
+        durationMs: 1000,
+      })
+    },
+    ci: NONE,
+  },
+  {
+    name: `a wait started before since or at until counts nothing`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await toolCall(sql, { session: S1, command: `gh pr checks 1`, at: -1, durationMs: 5000 })
+      await toolCall(sql, {
+        session: S1,
+        command: `gh pr checks 2`,
+        at: 24 * 60 * 60,
+        durationMs: 5000,
+      })
+    },
+    ci: NONE,
+  },
+  {
+    name: `a wait with no duration counts the time to its session's end`,
+    seed: async (sql) => {
+      await plainSession(sql, S1, { endedAt: 130 })
+      await toolCall(sql, { session: S1, command: `gh pr checks 1`, at: 100, durationMs: null })
+    },
+    ci: { waits: 1, sec: 30, micros: 0 },
+  },
+  {
+    name: `a wait of 0 ms or less counts nothing`,
+    seed: async (sql) => {
+      await plainSession(sql, S1, { endedAt: 50 })
+      await toolCall(sql, { session: S1, command: `gh pr checks 1`, at: 10, durationMs: 0 })
+      await toolCall(sql, { session: S1, command: `gh pr checks 2`, at: 100, durationMs: null })
+    },
+    ci: NONE,
+  },
+  {
+    name: `a wait costs its session's next API call, 0 with none, nothing with a null cost`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await plainSession(sql, S2)
+      await plainSession(sql, S3)
+      // S1: the call before the wait ends and the later of two after it are not its next call.
+      await toolCall(sql, { session: S1, command: `gh pr checks 1`, at: 10, durationMs: 5000 })
+      await apiCall(sql, S1, 12, 777)
+      await apiCall(sql, S1, 15, 1234)
+      await apiCall(sql, S1, 20, 9999)
+      await toolCall(sql, { session: S2, command: `gh pr checks 2`, at: 10, durationMs: 5000 })
+      await apiCall(sql, S2, 5, 888)
+      await toolCall(sql, { session: S3, command: `gh pr checks 3`, at: 10, durationMs: 5000 })
+      await apiCall(sql, S3, 16, null)
+    },
+    ci: { waits: 3, sec: 15, micros: 1234 },
+  },
+  {
+    name: `a wait whose session row is missing counts nothing`,
+    seed: async (sql) => {
+      await toolCall(sql, { session: S1, command: `gh pr checks 1`, at: 10, durationMs: 5000 })
+    },
+    ci: NONE,
+  },
+  { name: `no waits at all count 0 with null sums`, seed: async () => {}, ci: NONE },
+]
+
+Deno.test(`the bounded CI-wait read gives v_ci_waits' count, seconds and cost in a span`, async (t) => {
+  await withEngineSchema(async (sql) => {
+    for (const row of CI_CASES) {
+      await t.step(row.name, async () => {
+        await clear(sql)
+        await row.seed(sql)
+        const [view] = await sql<(Omit<CiWaits, `micros`> & { micros: string | null })[]>`
+          SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
+            SUM(ROUND(cost_usd * 1e6)::int8)::int8 AS micros
+          FROM v_ci_waits WHERE at >= ${SPAN.since} AND at < ${SPAN.until}`
+        const read = await readCiWaitsIn(sql, SPAN)
+        expectWaits(read, { ...view, micros: view.micros === null ? null : Number(view.micros) })
+        expectWaits(read, row.ci)
+      })
+    }
+  })
+})
+
+/** The slowest steps `v_slow_steps` gives in {@link SPAN}, read as the card read them before. */
+async function viewSlowSteps(sql: postgres.Sql) {
+  const rows = await sql<StepRecord[]>`
+    SELECT left(tool, 100) AS tool, project, run_id::text AS "runId",
+      run_issue AS "runIssue", sec::float8 AS sec, is_error AS "isError"
+    FROM v_slow_steps WHERE at >= ${SPAN.since} AND at < ${SPAN.until}
+    ORDER BY sec DESC, at DESC, session_id LIMIT 5`
+  return rows.map((row) => toSlowStep(row, []))
+}
+
+/** Tool calls of `session` named by their durations in ms, `at` 10 s apart from 100 s on. */
+async function timed(sql: postgres.Sql, session: string, durations: (number | null)[]) {
+  for (const [i, durationMs] of durations.entries()) {
+    await toolCall(sql, {
+      session,
+      name: `T${durationMs}`,
+      command: `sleep`,
+      at: 100 + i * 10,
+      durationMs,
+    })
+  }
+}
+
+interface SlowCase {
+  name: string
+  seed: (sql: postgres.Sql) => Promise<void>
+  /** The steps listed, as `tool sec run failed`. */
+  steps: string[]
+}
+
+const SLOW_CASES: SlowCase[] = [
+  {
+    name: `the top five by rounded seconds, ties by the later start and then the session`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await plainSession(sql, S2)
+      await timed(sql, S1, [9000, 500, 7000, 6000, 700, 3000])
+      // 7,040 ms rounds to 7 s like S1's 7,000 ms, and starts later; S2's 6,000 ms starts with
+      // S1's, and S1 sorts first.
+      await toolCall(sql, { session: S1, name: `Later`, command: `x`, at: 500, durationMs: 7040 })
+      await toolCall(sql, { session: S2, name: `Twin`, command: `x`, at: 130, durationMs: 6000 })
+    },
+    steps: [
+      `T9000 9 own session false`,
+      `Later 7 own session false`,
+      `T7000 7 own session false`,
+      `T6000 6 own session false`,
+      `Twin 6 own session false`,
+    ],
+  },
+  {
+    name: `1,150 ms then 1,050 ms tie at 1.1 s in fifth place and the later one is listed`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await timed(sql, S1, [5000, 4000, 3000, 2000, 1150, 1050])
+    },
+    steps: [
+      `T5000 5 own session false`,
+      `T4000 4 own session false`,
+      `T3000 3 own session false`,
+      `T2000 2 own session false`,
+      `T1050 1.1 own session false`,
+    ],
+  },
+  {
+    name: `fewer than five calls are all listed`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await timed(sql, S1, [1000, 3000])
+    },
+    steps: [`T3000 3 own session false`, `T1000 1 own session false`],
+  },
+  {
+    name: `a call with no duration or outside the span is not listed`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await timed(sql, S1, [null, 1000])
+      await toolCall(sql, { session: S1, name: `Early`, command: `x`, at: -1, durationMs: 9000 })
+      await toolCall(sql, {
+        session: S1,
+        name: `Late`,
+        command: `x`,
+        at: 24 * 60 * 60,
+        durationMs: 9000,
+      })
+    },
+    steps: [`T1000 1 own session false`],
+  },
+  {
+    name: `a call whose session row is missing is not listed and does not raise the bound`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      await timed(sql, S1, [9000, 8000, 7000, 6000, 1000])
+      await toolCall(sql, { session: S2, name: `Lost`, command: `x`, at: 50, durationMs: 100000 })
+    },
+    steps: [
+      `T9000 9 own session false`,
+      `T8000 8 own session false`,
+      `T7000 7 own session false`,
+      `T6000 6 own session false`,
+      `T1000 1 own session false`,
+    ],
+  },
+  {
+    name: `a session with a run names it and one without is an own session`,
+    seed: async (sql) => {
+      await plainSession(sql, S1, { transcript: RUN })
+      await plainSession(sql, S2)
+      await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+          budget_micros, max_turns, allow, started_at, status)
+        VALUES (${RUN}::uuid, 'lead', 3, 'opus', 'medium', '/home/me', 'acme/x#42', 600,
+          1000000, 10, '[]', ${SINCE}, 'done')`
+      await timed(sql, S1, [2000])
+      await toolCall(sql, { session: S2, name: `Own`, command: `x`, at: 10, durationMs: 1000 })
+    },
+    steps: [`T2000 2 run #42 false`, `Own 1 own session false`],
+  },
+  {
+    name: `an error is a failed step, and a call with no error flag is not`,
+    seed: async (sql) => {
+      await plainSession(sql, S1)
+      for (const [i, isError] of [true, false, null].entries()) {
+        await toolCall(sql, {
+          session: S1,
+          name: `E${isError}`,
+          command: `x`,
+          at: i,
+          durationMs: 3000 - i * 1000,
+          isError,
+        })
+      }
+    },
+    steps: [`Etrue 3 own session true`, `Efalse 2 own session false`, `Enull 1 own session false`],
+  },
+]
+
+Deno.test(`the bounded slow-step read gives v_slow_steps' five slowest calls in a span`, async (t) => {
+  await withEngineSchema(async (sql) => {
+    for (const row of SLOW_CASES) {
+      await t.step(row.name, async () => {
+        await clear(sql)
+        await row.seed(sql)
+        const read = await readSlowStepsIn(sql, SPAN, [])
+        expect(read).toEqual(await viewSlowSteps(sql))
+        expect(read.map((step) => `${step.tool} ${step.sec} ${step.run} ${step.failed}`))
+          .toEqual(row.steps)
       })
     }
   })

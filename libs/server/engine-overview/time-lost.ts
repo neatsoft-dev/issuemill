@@ -89,10 +89,41 @@ export async function readTimeLostIn(sql: postgres.Sql, span: Span): Promise<Tim
     FROM engine_lessons WHERE status = 'open' AND at >= ${span.since}
       AND ${before(sql, `at`, span.until)} AND minutes > 0
     ORDER BY minutes DESC, at, id`
-  // Each wait's `cost_usd` rounds back to its micros, summed as an exact `int8`.
+  return timeLostRows(lessons, await readCiWaitsIn(sql, span))
+}
+
+/**
+ * The CI waits that started in `span`, summed as `v_ci_waits` sums them (spy4x/issuemill#1258).
+ * The view filters every Bash call's command as JSON, one per session of all time (about 1.5 s
+ * live); this read is the view's own query bounded to the span. Its raw-text pre-filter is the
+ * predicate of the partial index `engine_tool_calls_ci_waits`, written out because the planner
+ * uses that index only when the query repeats it. The pre-filter drops a call the view counts
+ * only when a pattern appears in the command but not in the stored JSON text, which needs a
+ * letter written as a `\u` escape; Claude Code never writes ASCII letters that way. The view's
+ * join to `v_session_kind` is left out: its `kind` is not read here, and that view has exactly one
+ * row per `engine_sessions` row (left joins on primary keys), so the join drops nothing.
+ */
+export async function readCiWaitsIn(sql: postgres.Sql, span: Span): Promise<CiWaits> {
+  // Each wait's cost in dollars, as the view gives it, rounds back to its micros, summed as an
+  // exact `int8`.
   const [ci] = await sql<(Omit<CiWaits, `micros`> & { micros: string | null })[]>`
-    SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
-      SUM(ROUND(cost_usd * 1e6)::int8)::int8 AS micros
-    FROM v_ci_waits WHERE at >= ${span.since} AND ${before(sql, `at`, span.until)}`
-  return timeLostRows(lessons, { ...ci, micros: ci.micros === null ? null : Number(ci.micros) })
+    WITH waits AS (
+      SELECT COALESCE(t.duration_ms::FLOAT8,
+          (engine_julianday(s.ended_at) - engine_julianday(t.started_at)) * 86400000) AS ms,
+        (SELECT a.message_id FROM engine_api_calls a
+          WHERE a.session_id = t.session_id AND a.at >= t.ended_at
+          ORDER BY a.at LIMIT 1) AS next_call
+      FROM engine_tool_calls t JOIN engine_sessions s ON s.id = t.session_id
+      WHERE t.started_at >= ${span.since} AND ${before(sql, `t.started_at`, span.until)}
+        AND t.name = 'Bash'
+        AND t.input ILIKE ANY (ARRAY[
+          '%gh pr checks%', '%gh run watch%', '%--watch%', '%woodpecker%'])
+        AND (t.input::json ->> 'command') ILIKE ANY (ARRAY[
+          '%gh pr checks%', '%gh run watch%', '%--watch%', '%woodpecker%']))
+    SELECT COUNT(*)::int4 AS waits, SUM(engine_round(w.ms / 1000, 1))::float8 AS sec,
+      SUM(ROUND(CASE WHEN w.next_call IS NULL THEN 0
+        ELSE a.cost_micros::FLOAT8 / 1e6 END * 1e6)::int8)::int8 AS micros
+    FROM waits w LEFT JOIN engine_api_calls a ON a.message_id = w.next_call
+    WHERE w.ms > 0`
+  return { ...ci, micros: ci.micros === null ? null : Number(ci.micros) }
 }
