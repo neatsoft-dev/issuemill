@@ -827,7 +827,10 @@ export interface GitHub {
    * or still does not know leaves it `UNKNOWN`.
    */
   mergeView(ref: string): Promise<MergeView>
-  /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
+  /**
+   * One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). An open one
+   * GraphQL calls `UNKNOWN` takes REST's `mergeable`, as {@link GitHub.mergeView} does.
+   */
   bumpView(ref: string): Promise<BumpView>
   /**
    * The paths the pull request `ref` changes, at most 100 (`gh pr view --json files` lists no
@@ -1013,6 +1016,17 @@ export function ghCli(exec: Exec): GitHub {
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
     if (out.success) return
     throw new Error(`gh ${args.slice(0, 2).join(` `)} failed: ${out.stderr.trim().slice(0, 300)}`)
+  }
+  /**
+   * A pull request's `mergeable`: GraphQL's `graphql` unless it is `UNKNOWN`, which can last hours
+   * while REST already knows (issue #1319). Then REST's `true` is `MERGEABLE`, `false`
+   * `CONFLICTING`, and a failed read or any other answer keeps `UNKNOWN`.
+   */
+  const restMergeable = async (repo: string, n: string, graphql: string): Promise<string> => {
+    if (graphql !== `UNKNOWN`) return graphql
+    const argv = [`gh`, `api`, `repos/${repo}/pulls/${n}`, `--jq`, `.mergeable`]
+    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    return (out.success && REST_MERGEABLE.get(out.stdout.trim())) || graphql
   }
   const repoName = async (repo: string): Promise<string> => {
     const [checked] = parts(`${repo}#1`)
@@ -1404,16 +1418,14 @@ export function ghCli(exec: Exec): GitHub {
     async mergeView(ref) {
       const [repo, n] = parts(ref)
       const view = await gh([`pr`, `view`, n, `-R`, repo, `--json`, MERGE_PR_FIELDS], MergeView)
-      if (view.mergeable !== `UNKNOWN`) return view
-      // GraphQL can stay UNKNOWN for hours while REST already knows (issue #1319).
-      const argv = [`gh`, `api`, `repos/${repo}/pulls/${n}`, `--jq`, `.mergeable`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      const rest = out.success ? REST_MERGEABLE.get(out.stdout.trim()) : undefined
-      return rest ? { ...view, mergeable: rest } : view
+      return { ...view, mergeable: await restMergeable(repo, n, view.mergeable) }
     },
-    bumpView(ref) {
+    async bumpView(ref) {
       const [repo, n] = parts(ref)
-      return gh([`pr`, `view`, n, `-R`, repo, `--json`, BUMP_PR_FIELDS], BumpView)
+      const view = await gh([`pr`, `view`, n, `-R`, repo, `--json`, BUMP_PR_FIELDS], BumpView)
+      // A merged or closed bump PR never merges again, so its UNKNOWN costs no REST read.
+      if (view.state !== `OPEN`) return view
+      return { ...view, mergeable: await restMergeable(repo, n, view.mergeable) }
     },
     async pullFiles(ref) {
       try {

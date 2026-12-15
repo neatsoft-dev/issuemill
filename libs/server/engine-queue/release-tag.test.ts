@@ -394,6 +394,15 @@ Deno.test(`a bump PR whose checks are unfinished, missing or required and not gr
     expect(r.merges()).toEqual([])
   }))
 
+Deno.test(`a bump PR GraphQL calls UNKNOWN but REST calls mergeable is merged`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view({ mergeable: `UNKNOWN` }))
+    r.gh.restMergeable.set(PR, true)
+    r.gh.squashes.set(PR, r.squash)
+    await r.merge()
+    expect(r.merges().length).toBe(1)
+  }))
+
 Deno.test(`a bump PR with no checks merges when its project allows merging without CI`, () =>
   withRig(async (r) => {
     r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))

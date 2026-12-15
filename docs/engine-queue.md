@@ -1224,7 +1224,8 @@ being in the stage it was read in. The bump PR is read with
 `gh pr view --json state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
 and its checks as merge on green reads them (the project's required checks included); no gate comment is
 needed, since the tick made the PR, and main's state does not hold it, since the recipe's checks
-run on the merged commit.
+run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`, as
+merge on green's read does; a merged or closed one asks no REST read.
 
 | `bump-pr`, the PR                                     | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |

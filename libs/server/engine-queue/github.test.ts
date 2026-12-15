@@ -744,6 +744,24 @@ Deno.test(`a bump PR's read asks for its state, head, checks and merge commit`, 
   expect((await github.bumpView(REF)).mergeCommit).toBeNull()
 })
 
+Deno.test(`an open bump PR GraphQL calls UNKNOWN takes REST's mergeable; a merged one asks no REST`, async () => {
+  const { fake, github } = setup()
+  const open = { ...BUMP_VIEW, state: `OPEN`, mergeCommit: null }
+  fake.bumpViews.set(REF, open)
+  const answers = [[true, `MERGEABLE`], [false, `CONFLICTING`], [null, `UNKNOWN`]] as const
+  for (const [rest, mergeable] of answers) {
+    fake.restMergeable.set(REF, rest)
+    expect(await github.bumpView(REF)).toEqual({ ...open, mergeable })
+  }
+  expect(fake.calls[1]).toEqual([`gh`, `api`, `repos/acme/shop/pulls/3`, `--jq`, `.mergeable`])
+  fake.failing.add(`mergeable ${REF}`)
+  expect((await github.bumpView(REF)).mergeable).toBe(`UNKNOWN`)
+  fake.calls.length = 0
+  fake.bumpViews.set(REF, BUMP_VIEW)
+  expect(await github.bumpView(REF)).toEqual(BUMP_VIEW)
+  expect(fake.calls.length).toBe(1)
+})
+
 Deno.test(`a bump PR's read of the wrong shape or a failed one throws`, async () => {
   const { fake, github } = setup()
   await expect(github.bumpView(REF)).rejects.toThrow(`gh pr view failed`)
