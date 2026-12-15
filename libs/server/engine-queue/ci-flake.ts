@@ -4,7 +4,9 @@
  * restart can cure. A deterministic step (lint, format, type check, secrets scan) or a log that
  * proves a real failure goes to a lead run; only a log that ends on a passing fault (a dropped
  * connection, a failed name lookup, a timeout, a registry error, a Lighthouse performance score)
- * or whose failing tests only missed a clock, in files the PR does not change, is restarted.
+ * or whose failing tests only missed a clock, in files the PR does not change, is restarted. So is
+ * a browser log whose failing tests all ran past Playwright's test timeout inside axe-core's
+ * `AxeBuilder.analyze`, when the PR changes no UI file and none of their spec files.
  *
  * Log text and step names come from a build, so they are untrusted: every pattern here is linear,
  * every line, count and name is cut to a fixed size, and whatever a reason quotes is JSON-quoted
@@ -30,6 +32,11 @@ export interface LogReading {
   tests: string[]
   /** For a `timing` fault only: the failing tests' files, `./` dropped, as untrusted text. */
   files?: string[]
+  /**
+   * For an axe-analyze `timeout` fault only ({@link axeTimeoutSpecs}): the timed-out tests' spec
+   * files, as untrusted text.
+   */
+  specs?: string[]
 }
 
 /** The newest log lines read, and the characters kept of each. */
@@ -72,6 +79,14 @@ const DIFF_LINE = /^([-+]) {3}(.*)$/
 const TIME_WORD = /retry|after|second|ttl|expire|remain|elapsed|wait/i
 const PLAYWRIGHT_TEST = /\[[\w -]+\] › (.+)$/
 const TEST_LOCATION = /:\d+:\d+ › /g
+/** The header of a section in Playwright's list of failures: `1) [chromium] › <file>:33:7 › …`. */
+const PLAYWRIGHT_SECTION = /^\d{1,6}\) \[[\w -]+\] › /
+const PLAYWRIGHT_TIMEOUT = /Test timeout of \d{1,9}ms exceeded/
+const AXE_ANALYZE = `at AxeBuilder.analyze (`
+/** Leading `./` and `../` segments of a spec file's path. */
+const RELATIVE = /^(?:\.\.?\/)+/
+/** A changed file that draws what a person sees, so it can slow an axe-core check down. */
+const UI_FILE = /\.(?:tsx|jsx|css|html|svg|vue|svelte)$/i
 
 /** The signatures of each passing fault; the first that matches names it. */
 const FAULTS: [CiFault, RegExp][] = [
@@ -252,6 +267,61 @@ function clockMissFiles(lines: readonly string[], tests: readonly string[]): str
   return missed ? [...new Set(sections.map((section) => section.file))] : null
 }
 
+/** One section of Playwright's list of failures: its test's title and spec file, and its lines. */
+interface PlaywrightSection {
+  title: string
+  spec: string
+  body: string[]
+}
+
+/**
+ * The sections of Playwright's list of failures, each up to the next header or an `N failed`
+ * summary. A spec file is the text after the header's last `file:` (Deno's module address in the
+ * path Playwright prints), its leading `./` and `../` dropped.
+ */
+function playwrightSections(lines: readonly string[]): PlaywrightSection[] {
+  const sections: PlaywrightSection[] = []
+  let inBlock = false
+  for (const line of lines) {
+    const text = line.replace(LINE_PREFIX, ``)
+    if (PLAYWRIGHT_SECTION.test(text)) {
+      const test = PLAYWRIGHT_TEST.exec(text)?.[1] ?? ``
+      const at = test.search(TEST_LOCATION)
+      const path = at < 0 ? test : test.slice(0, at)
+      const module = path.lastIndexOf(`file:`)
+      const file = module < 0 ? path : path.slice(module + `file:`.length)
+      sections.push({
+        title: playwrightTitle(text) ?? ``,
+        spec: file.replace(RELATIVE, ``).slice(0, MAX_FILE),
+        body: [],
+      })
+      inBlock = true
+    } else if (PLAYWRIGHT_FAILED.test(line)) inBlock = false
+    else if (inBlock) sections.at(-1)?.body.push(text.trim())
+  }
+  return sections
+}
+
+/**
+ * The spec files of the failing tests when every one of them ran past Playwright's test timeout
+ * inside axe-core's `AxeBuilder.analyze`, as on a loaded CI host: each test Playwright's `N failed`
+ * summary names has a section in its list of failures, every section holds a `Test timeout` line
+ * and an `AxeBuilder.analyze` stack frame, and no line besides the summary shows a real failure.
+ * `null` for anything else.
+ */
+function axeTimeoutSpecs(lines: readonly string[], tests: readonly string[]): string[] | null {
+  const sections = playwrightSections(lines)
+  if (sections.length === 0 || tests.length === 0) return null
+  const titles = new Set(sections.map((section) => section.title))
+  if (!tests.every((test) => titles.has(test))) return null
+  if (lines.some((line) => isRealFailure(line) && !PLAYWRIGHT_FAILED.test(line))) return null
+  const timedOut = sections.every((section) =>
+    section.body.some((line) => PLAYWRIGHT_TIMEOUT.test(line)) &&
+    section.body.some((line) => line.startsWith(AXE_ANALYZE))
+  )
+  return timedOut ? [...new Set(sections.map((section) => section.spec))] : null
+}
+
 /**
  * Whether `tail` ends on a deadline that fired with none of the project's code on the stack, as
  * when a smoke or e2e step waits for a server to boot under load: its last uncaught error is a
@@ -272,7 +342,10 @@ function denoTimeout(tail: readonly string[]): boolean {
 
 /**
  * Judges a failed step by its log. A log whose failing tests only missed a clock
- * ({@link clockMissFiles}) is a `timing` fault. Otherwise a real failure anywhere in the newest
+ * ({@link clockMissFiles}) is a `timing` fault, and one whose failing tests all ran past
+ * Playwright's test timeout inside axe-core ({@link axeTimeoutSpecs}) a `timeout` fault with their
+ * spec files; both run before the real-failure check, since their summaries count as one. Otherwise
+ * a real failure anywhere in the newest
  * {@link MAX_LINES} lines wins, and a passing fault counts only in the last {@link TAIL} non-empty
  * lines, since the fatal error comes last and retried noise before it proves nothing. An uncaught
  * `TimeoutError` with only Deno's own frames there ({@link denoTimeout}) is a `timeout` fault.
@@ -284,6 +357,8 @@ export function classifyLog(lines: readonly string[]): LogReading {
   const tests = failingTests(clean)
   const files = clockMissFiles(clean, tests)
   if (files) return { fault: `timing`, tests, files }
+  const specs = axeTimeoutSpecs(clean, tests)
+  if (specs) return { fault: `timeout`, tests, specs }
   if (clean.some(isRealFailure)) return { fault: null, tests }
   const tail = clean.filter(Boolean).slice(-TAIL)
   const fault = FAULTS.find(([, signature]) => tail.some((line) => signature.test(line)))
@@ -453,28 +528,57 @@ export function actionsRun(url: string, repo: string): string | null {
 }
 
 /**
- * Why a clock miss in the test files `files` is not restarted, or `null` when the PR changes none
- * of them. `prFiles` answers the PR's changed files; a failed read, or a list of
- * {@link MAX_PR_FILES} that may be cut, counts as changing them. A file matches a changed path
- * equal to it or ending it, so an absolute path in the log still matches.
+ * Whether the PR's `changed` files are unknown: a failed read, or a list of {@link MAX_PR_FILES}
+ * that may be cut.
  */
-async function clockMissInPr(
-  files: readonly string[],
-  prFiles: () => Promise<readonly string[] | null>,
-): Promise<string | null> {
-  const changed = await prFiles().catch(() => null)
-  if (!changed || changed.length >= MAX_PR_FILES) {
+const unread = (changed: readonly string[] | null): changed is null =>
+  !changed || changed.length >= MAX_PR_FILES
+
+/**
+ * The changed path `file` from a log is, when one is equal to it or ends it, so an absolute path in
+ * the log still matches.
+ */
+const changedPath = (file: string, changed: readonly string[]) =>
+  changed.find((path) => file === path || file.endsWith(`/${path}`))
+
+/**
+ * Why a clock miss in the test files `files` is not restarted, or `null` when the PR changes none
+ * of them. Unknown `changed` files ({@link unread}) count as changing them.
+ */
+function clockMissInPr(files: readonly string[], changed: readonly string[] | null): string | null {
+  if (unread(changed)) {
     return `its tests missed a clock bound, but the PR's changed files could not be read in ` +
       `full, so it was not restarted`
   }
-  const hit = files.find((file) =>
-    changed.some((path) => file === path || file.endsWith(`/${path}`))
-  )
+  const hit = files.find((file) => changedPath(file, changed) !== undefined)
   return hit === undefined
     ? null
     : `its test file ${
       quote(hit, MAX_FILE)
     } missed a clock bound, but the PR changes that file, so it was not restarted`
+}
+
+/**
+ * Why an axe-core check that ran past its test timeout in the spec files `specs` is not restarted,
+ * or `null` when the PR changes no {@link UI_FILE} and none of them: such a change can make the page
+ * itself too slow to check. Unknown `changed` files ({@link unread}) count as changing them.
+ */
+function axeTimeoutInPr(
+  specs: readonly string[],
+  changed: readonly string[] | null,
+): string | null {
+  const why = `an axe-core check ran past its test timeout`
+  if (unread(changed)) {
+    return `${why}, but the PR's changed files could not be read in full, so it was not restarted`
+  }
+  const ui = changed.find((path) => UI_FILE.test(path))
+  if (ui !== undefined) {
+    return `${why}, but the PR changes the UI file ${quote(ui, MAX_FILE)}, so it was not restarted`
+  }
+  const spec = specs.map((file) => changedPath(file, changed)).find((path) => path !== undefined)
+  return spec === undefined
+    ? null
+    : `${why} in ${quote(spec, MAX_FILE)}, but the PR changes that file, so it was not restarted`
 }
 
 /**
@@ -488,7 +592,9 @@ async function clockMissInPr(
  * without a log read, and any log that shows no passing fault, whose failing tests the reason
  * quotes. Only when every log ends on a passing fault is it a restart. A `timing` fault also needs
  * the PR's changed files, read once through `prFiles` (by default unreadable), to leave every
- * missed test's file alone ({@link clockMissInPr}); otherwise a lead run. A pipeline that ran into its
+ * missed test's file alone ({@link clockMissInPr}); otherwise a lead run. An axe-analyze `timeout`
+ * fault likewise needs the PR to change no UI file and none of its spec files
+ * ({@link axeTimeoutInPr}); with both faults, the files are read once. A pipeline that ran into its
  * time limit ({@link timedOut}) goes to a lead run at once, without a log read or a restart, since
  * a restart would use another full CI slot. A pipeline that was canceled with no failed step
  * ({@link canceledRun}) needs no log read: a person, an agent, a newer push or the CI server
@@ -540,6 +646,7 @@ export async function judgeRed(
   const faults: CiFault[] = []
   const tests = new Set<string>()
   const clockFiles = new Set<string>()
+  const axeSpecs = new Set<string>()
   let passing = true
   for (const { ref, steps } of reads) {
     for (const step of steps) {
@@ -549,10 +656,13 @@ export async function judgeRed(
       else passing = false
       for (const test of reading.tests) tests.add(quote(test, MAX_TEST_NAME))
       for (const file of reading.files ?? []) clockFiles.add(file)
+      for (const spec of reading.specs ?? []) axeSpecs.add(spec)
     }
   }
-  if (passing && clockFiles.size > 0) {
-    const why = await clockMissInPr([...clockFiles], prFiles)
+  if (passing && (clockFiles.size > 0 || axeSpecs.size > 0)) {
+    const changed = await prFiles().catch(() => null)
+    const why = (clockFiles.size > 0 ? clockMissInPr([...clockFiles], changed) : null) ??
+      (axeSpecs.size > 0 ? axeTimeoutInPr([...axeSpecs], changed) : null)
     if (why) return lead(why)
   }
   if (passing) {

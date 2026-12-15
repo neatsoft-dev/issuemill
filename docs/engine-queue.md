@@ -1009,6 +1009,7 @@ pipeline, its failed steps are read, service containers left out:
 | Every failed step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`  | A lead run, no log read                |
 | A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
+| An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
@@ -1023,7 +1024,13 @@ block missed a time bound (`Expected 1910.45 to be lower than 1000`, a bound of 
 fraction) or read a countdown one second late (`retryAfter: "59"` for `"60"`, a multiple of 60 or
 a line naming a time), and Deno's summary counts no other failure, such as a test file that
 failed to load. It is restarted only when the PR changes none of those tests' files, read with
-`gh pr view --json files`. A canceled pipeline is no failure of the code: a person, an agent, a
+`gh pr view --json files`. A browser test whose axe-core check runs past Playwright's test timeout
+on a loaded CI host is a timeout too, an axe-analyze timeout: every failing test in Playwright's
+list of failures has a `Test timeout of …ms exceeded` line and a stack frame
+`at AxeBuilder.analyze (`, and the log shows no other real failure. It is restarted only when the
+PR changes no UI file (a path ending in `.tsx`, `.jsx`, `.css`, `.html`, `.svg`, `.vue` or
+`.svelte`, which could make the page itself too slow to check) and none of those tests' spec files;
+a pipeline with a clock miss and an axe-analyze timeout reads the PR's files once. A canceled pipeline is no failure of the code: a person, an agent, a
 newer push or the CI server itself (as when its agent dies) stopped it. Woodpecker 3.21 ends a
 pipeline that hits its time limit the same way as a
 cancel: `killed`, its running step `killed` with error `Canceled`. So the engine reads the

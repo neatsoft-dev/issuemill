@@ -14,6 +14,7 @@ import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
 import actionsRed from "./testing/ci/actions-red.json" with { type: "json" }
 import circleRed from "./testing/ci/circleci-red.json" with { type: "json" }
 import aptDns from "./testing/ci/apt-dns-log.json" with { type: "json" }
+import axeTimeout from "./testing/ci/axe-timeout-log.json" with { type: "json" }
 import bootTimeout from "./testing/ci/boot-timeout-log.json" with { type: "json" }
 import retryAfter from "./testing/ci/retry-after-log.json" with { type: "json" }
 
@@ -186,6 +187,74 @@ for (
     expect(classifyLog(lines).fault).toBeNull()
   })
 }
+
+// axe-core's analyze past Playwright's test timeout.
+
+const AXE = axeTimeout.lines
+const AXE_TITLE = `/ar/compare has no accessibility violations in the dark theme at 1440 px`
+const AXE_SPEC = `/woodpecker/src/github.com/spy4x/issuemill/e2e/mpa/compare.mpa.ts`
+/** The recorded log with `lines` put in before Playwright's `1 failed` summary. */
+const beforeSummary = (lines: string[]) => {
+  const at = AXE.indexOf(`  1 failed`)
+  return [...AXE.slice(0, at), ...lines, ...AXE.slice(at)]
+}
+
+Deno.test(`the recorded axe analyze past the test timeout is a timeout fault naming its spec`, () => {
+  expect(classifyLog(AXE)).toEqual({ fault: `timeout`, tests: [AXE_TITLE], specs: [AXE_SPEC] })
+})
+
+Deno.test(`a test timeout outside axe's analyze is no passing fault`, () => {
+  const lines = AXE.map((line) =>
+    line.includes(`at AxeBuilder.analyze (`)
+      ? `        at /woodpecker/src/e2e/mpa/compare.mpa.ts:38:5 locator.click`
+      : line
+  )
+  expect(classifyLog(lines)).toEqual({ fault: null, tests: [AXE_TITLE] })
+})
+
+Deno.test(`an axe analyze error without a test timeout is no passing fault`, () => {
+  const lines = AXE.filter((line) => !line.includes(`Test timeout`))
+  expect(classifyLog(lines).fault).toBeNull()
+})
+
+Deno.test(`a real axe violation is no passing fault`, () => {
+  const lines = [
+    `  1) [chromium] › e2e/notes.e2e.ts:20:3 › notes has no accessibility violations`,
+    `    Error: expect(received).toEqual(expected) // deep equality`,
+    `    - Expected  -  1`,
+    `    + Received  + 12`,
+    `    -   Array []`,
+    `    +   Array [`,
+    `    +     Object { "id": "color-contrast" },`,
+    `        at /woodpecker/src/e2e/notes.e2e.ts:25:5`,
+    `  1 failed`,
+    `    [chromium] › e2e/notes.e2e.ts:20:3 › notes has no accessibility violations`,
+  ]
+  expect(classifyLog(lines).fault).toBeNull()
+})
+
+Deno.test(`an axe timeout beside another failed test is no passing fault`, () => {
+  const other = `[chromium] › e2e/mpa/site.mpa.ts:5:1 › the menu opens`
+  const lines = beforeSummary([
+    `  2) ${other}`,
+    `    Error: expect(locator).toBeVisible() failed`,
+    `        at /woodpecker/src/e2e/mpa/site.mpa.ts:7:3`,
+  ]).map((line) => line === `  1 failed` ? `  2 failed` : line)
+  lines.splice(lines.indexOf(`  2 failed`) + 1, 0, `    ${other}`)
+  expect(classifyLog(lines)).toEqual({ fault: null, tests: [`the menu opens`, AXE_TITLE] })
+})
+
+Deno.test(`an axe timeout beside a failed Deno test or type check is no passing fault`, () => {
+  for (const real of [`error: Test failed`, `Type checking failed`]) {
+    expect(classifyLog([...AXE, real]).fault).toBeNull()
+    expect(classifyLog([real, ...AXE]).fault).toBeNull()
+  }
+})
+
+Deno.test(`an axe timeout beside a failing test with no error section is no passing fault`, () => {
+  const lines = [...AXE.slice(0, -1), `    [chromium] › e2e/x.e2e.ts:1:1 › no section`, AXE.at(-1)!]
+  expect(classifyLog(lines)).toEqual({ fault: null, tests: [AXE_TITLE, `no section`] })
+})
 
 // Name resolution.
 
@@ -612,6 +681,65 @@ Deno.test(`a runtimes smoke step red only on a boot TimeoutError is restarted`, 
     pipelines: [REF],
     faults: [`timeout`],
   })
+})
+
+/** A browser step red on the recorded axe timeout, and a read of the PR's files answering `files`. */
+function axeRed(files: readonly string[] | null) {
+  const { ci, reads, prFiles } = clockMiss(files)
+  ci.pipelines.set(`3/41`, pipelineOf([[`browser`, `failure`, 7]]))
+  ci.logs.set(`3/41/7`, AXE)
+  return { ci, reads, prFiles }
+}
+
+Deno.test(`an axe timeout in a PR that changes no UI file nor its spec is restarted`, async () => {
+  const { ci, reads, prFiles } = axeRed([`libs/server/x.ts`])
+  expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`timeout`],
+  })
+  expect(reads).toHaveLength(1)
+})
+
+Deno.test(`an axe timeout in a PR that changes a UI file goes to a lead naming it`, async () => {
+  for (const file of [`apps/spa/page.tsx`, `x.css`]) {
+    const { ci, prFiles } = axeRed([`libs/server/x.ts`, file])
+    expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+      kind: RedKind.Lead,
+      reason: `an axe-core check ran past its test timeout, but the PR changes the UI file ` +
+        `"${file}", so it was not restarted`,
+    })
+  }
+})
+
+Deno.test(`an axe timeout in a PR that changes its spec goes to a lead naming it`, async () => {
+  const { ci, prFiles } = axeRed([`libs/server/x.ts`, `e2e/mpa/compare.mpa.ts`])
+  expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+    kind: RedKind.Lead,
+    reason: `an axe-core check ran past its test timeout in "e2e/mpa/compare.mpa.ts", but the ` +
+      `PR changes that file, so it was not restarted`,
+  })
+})
+
+Deno.test(`an axe timeout whose PR files cannot be read in full goes to a lead`, async () => {
+  const reason = `an axe-core check ran past its test timeout, but the PR's changed files could ` +
+    `not be read in full, so it was not restarted`
+  for (const files of [null, Array.from({ length: 100 }, (_, i) => `src/${i}.ts`)]) {
+    const { ci, prFiles } = axeRed(files)
+    expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({ kind: RedKind.Lead, reason })
+  }
+})
+
+Deno.test(`a clock miss beside an axe timeout reads the PR's files once`, async () => {
+  const { ci, reads, prFiles } = clockMiss([`src/a.ts`])
+  ci.pipelines.set(`3/41`, pipelineOf([[`integration`, `failure`, 7], [`browser`, `failure`, 8]]))
+  ci.logs.set(`3/41/8`, AXE)
+  expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`timing`, `timeout`],
+  })
+  expect(reads).toHaveLength(1)
 })
 
 for (
