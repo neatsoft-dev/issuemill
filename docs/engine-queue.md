@@ -167,11 +167,15 @@ decisions ([below](#answered-decisions)).
 The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
 
-The transaction reads the queue as it was when the pass began. Another process can change a row
-the pass then writes: a lead run that ends settles its row (`settle.ts`) and links its blockers, and
-a planning run that ends re-ranks the queue. The pass then drops only its own write of that row,
-leaves the row as the other process wrote it, keeps everything else it decided, and the next pass
-reads the row again:
+The transaction reads the queue as it was when the pass began. Another process can change or delete
+a row the pass then writes: a lead run that ends settles its row (`settle.ts`) and links its
+blockers, and a planning run that ends re-ranks the queue. The pass then drops only its own write
+of that row, leaves the row as the other process wrote it, keeps everything else it decided, and
+the next pass reads the row again. The final save of each changed queue row also checks the row's
+version, its `updated_at`: it writes the row only when that is still what the pass read, or the
+pass's own start time, which every earlier write of the same pass stamps. It never inserts again a
+row another process deleted, and an item new to the pass loses to a row another process made for
+the same issue. What the pass logs:
 
 - a queue row it saves, lands after a merge or a release, or clears of a settled watch: the line
   `kept <item> as it changed during the pass`. A merge it did not land records no release. The

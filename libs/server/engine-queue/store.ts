@@ -128,16 +128,44 @@ export async function unlessChanged<T>(
 /** The line of a pass that left `issue`'s row as a later writer changed it ({@link unlessChanged}). */
 export const keptLine = (issue: string) => `kept ${issue} as it changed during the pass`
 
-/** {@link saveItem} through {@link unlessChanged}. Answers whether the row was saved. */
+/**
+ * The pass's final save of `item`, as of `now`, the pass's start: the columns of
+ * {@link saveItem}, written only while the row is the version the pass read. A row the pass read is
+ * updated only when its `updated_at` is still `item.updatedAt`, or `now`, which every write of the
+ * same pass stamps (carry-over, landed merges, releases and watches; carry-over may also replace
+ * `item.updatedAt` with the old queue's time). A row another writer changed or deleted since stays
+ * as that writer left it, and is never inserted again. An item new to the pass (`updatedAt` is
+ * `null`) updates the row the pass itself inserted at `now`, else inserts one; a row another writer
+ * made for that issue wins. Runs through {@link unlessChanged}, as a REPEATABLE READ pass refuses a
+ * write to a row committed after its first read. Answers whether the row was saved.
+ */
 export async function saveUnlessChanged(
   tx: postgres.TransactionSql,
   item: QueueItem,
   now: Date,
   clearHandoff = false,
 ): Promise<boolean> {
+  const claimed = item.status === QueueStatus.Claimed
+  const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff)
   return await unlessChanged(tx, async (inner) => {
-    await saveItem(inner, item, now, clearHandoff)
-    return true
+    const updated = await inner`
+      UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
+        status = CASE WHEN ${claimed}::boolean THEN status ELSE ${item.status}::int2 END,
+        reason = ${item.reason}, waits_on = ${inner.array(item.waitsOn)},
+        exclusive = ${item.exclusive},
+        handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
+        watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
+      WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})`
+    if (updated.count > 0) return true
+    if (item.updatedAt !== null) return false
+    const inserted = await inner`
+      INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
+        exclusive, planned_at, updated_at)
+      VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
+        ${item.rank}, ${item.status}, ${item.reason}, ${inner.array(item.waitsOn)},
+        ${item.exclusive}, ${now}, ${now})
+      ON CONFLICT (issue) DO NOTHING`
+    return inserted.count > 0
   }) ?? false
 }
 

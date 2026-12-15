@@ -36,6 +36,7 @@ import {
   readItems,
   redHeads,
   saveItem,
+  saveUnlessChanged,
   unlessChanged,
   unrecordedRefusals,
 } from "@server/engine-queue/store.ts"
@@ -1964,14 +1965,106 @@ Deno.test(`a pass leaves a lease expiry to the next pass when the claim changes 
   })
 })
 
+Deno.test(`a pass leaves a row deleted when another process deletes it during the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    // `Fix it` is not the title GitHub has, so the pass saves the row.
+    await queueRow(sql, QueueStatus.Queued)
+    const deleted = (other: postgres.Sql) => other`DELETE FROM queue_items WHERE issue = ${ISSUE}`
+    const log = await passWith(sql, writtenDuringPass(sql, deleted))
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    expect([...await sql`SELECT issue FROM queue_items WHERE issue = ${ISSUE}`]).toEqual([])
+  })
+})
+
+/** A time after {@link NOW}: the start of a later pass, or another writer's write. */
+const later = (ms: number) => new Date(NOW.getTime() + ms)
+
+/** `ISSUE`'s row as the next pass reads it, in a transaction of its own. */
+const readIssue = (sql: postgres.Sql) =>
+  sql.begin(async (tx) => (await readItems(tx))[0]) as Promise<QueueItem>
+
+/** Saves `item` at `now` in a READ COMMITTED transaction; answers whether it was saved. */
+const saveAt = (sql: postgres.Sql, item: QueueItem, now: Date) =>
+  sql.begin((tx) => saveUnlessChanged(tx, item, now)) as Promise<boolean>
+
+/** `ISSUE`'s row's title and version. */
+async function titleOf(sql: postgres.Sql) {
+  const [row] = await sql`SELECT title, updated_at FROM queue_items WHERE issue = ${ISSUE}`
+  return { ...row }
+}
+
+Deno.test(`saving a row unchanged since the pass read it writes it at the pass's time`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const item = await readIssue(sql)
+    expect(await saveAt(sql, { ...item, title: `Ours` }, later(2000))).toBe(true)
+    expect(await titleOf(sql)).toEqual({ title: `Ours`, updated_at: later(2000) })
+  })
+})
+
+Deno.test(`saving a row the pass itself wrote earlier in the pass writes it`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const item = await readIssue(sql)
+    await sql.begin(async (tx) => {
+      // An earlier write of the same pass, as carry-over or a landed merge makes, stamps its time.
+      await tx`UPDATE queue_items SET rank = 2, updated_at = ${later(2000)} WHERE issue = ${ISSUE}`
+      expect(await saveUnlessChanged(tx, { ...item, title: `Ours` }, later(2000))).toBe(true)
+    })
+    expect(await titleOf(sql)).toEqual({ title: `Ours`, updated_at: later(2000) })
+  })
+})
+
+Deno.test(`a save outside repeatable read keeps the values of a writer that changed the row after the read`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const item = await readIssue(sql)
+    await sql`UPDATE queue_items SET title = 'Theirs', updated_at = ${later(1000)}
+      WHERE issue = ${ISSUE}`
+    expect(await saveAt(sql, { ...item, title: `Ours` }, later(2000))).toBe(false)
+    expect(await titleOf(sql)).toEqual({ title: `Theirs`, updated_at: later(1000) })
+  })
+})
+
+Deno.test(`a save outside repeatable read never inserts again a row another writer deleted after the read`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const item = await readIssue(sql)
+    await sql`DELETE FROM queue_items WHERE issue = ${ISSUE}`
+    expect(await saveAt(sql, { ...item, title: `Ours` }, later(2000))).toBe(false)
+    expect([...await sql`SELECT issue FROM queue_items`]).toEqual([])
+  })
+})
+
+Deno.test(`saving an item new to the pass inserts its row when the issue has none`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const item = await readIssue(sql)
+    await sql`DELETE FROM queue_items`
+    const fresh = { ...item, id: uuidV7(), title: `Ours`, updatedAt: null }
+    expect(await saveAt(sql, fresh, later(2000))).toBe(true)
+    expect(await titleOf(sql)).toEqual({ title: `Ours`, updated_at: later(2000) })
+  })
+})
+
+Deno.test(`saving an item new to the pass keeps the row another writer made for that issue`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const item = await readIssue(sql)
+    const fresh = { ...item, id: uuidV7(), title: `Ours`, updatedAt: null }
+    expect(await saveAt(sql, fresh, later(2000))).toBe(false)
+    expect(await titleOf(sql)).toEqual({ title: `Fix it`, updated_at: NOW })
+  })
+})
+
 Deno.test(`saving a claimed row keeps its claim and writes its other fields`, async () => {
   await withSchema(async (sql) => {
     const runId = uuidV7()
     await queueRow(sql, QueueStatus.Claimed, runId, AFTER_LEASE)
-    await sql.begin(async (tx) => {
-      const [item] = await readItems(tx)
-      await saveItem(tx, { ...item, title: `New title` }, NOW)
-    })
+    const item = await readIssue(sql)
+    expect(await saveAt(sql, { ...item, title: `New title` }, NOW)).toBe(true)
     expect(await claimOf(sql)).toMatchObject({
       status: QueueStatus.Claimed,
       run_id: runId,
