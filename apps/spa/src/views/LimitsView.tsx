@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
-import { canOpenAdmin } from "@domain/identity"
+import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import {
   CEILING_ID,
   groupLimitEdit,
@@ -12,6 +12,7 @@ import {
 import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { engineProjectsStore as projectsStore } from "../state/engine-projects.ts"
+import { enginePushesStore as pushesStore } from "../state/engine-pushes.ts"
 import { createGroupLimits, groupLimitHttp } from "../state/group-limit-actions.ts"
 import {
   createLimitsPage,
@@ -46,15 +47,20 @@ const openGroupLimits = () =>
 /**
  * Wires `/limits` to the projects list (each lead limit, live switch and its runs going, and the
  * engine's own pause, lead ceiling and load limits, each group's daily limit, and who changed each
- * setting last), read while the page is open and again on every hint that the mirror changed. The
+ * setting last), read while the page is open and again on every hint that the mirror changed. For
+ * an administrator it reads the push state too, on the same hints, and offers a test push
+ * ({@link pushesStore}); an operator's page has no Pushes group and never reads it. The
  * page's savers are its own, made when it opens and disposed when it closes
  * ({@link createLimitsPage} and {@link createGroupLimits}). A person below operator goes to the
  * app's home.
  */
 export function LimitsView() {
   const [, navigate] = useLocation()
-  const operator = canOpenAdmin(sessionState.value.user?.role)
+  const role = sessionState.value.user?.role
+  const operator = canOpenAdmin(role)
+  const admin = canSteerEngine(role)
   useEffect(() => operator ? projectsStore.open() : undefined, [operator])
+  useEffect(() => admin ? pushesStore.open() : undefined, [admin])
   useEffect(() => network.watch(), [])
   const page = useMemo(openLimitsPage, [])
   const groupLimitSaver = useMemo(openGroupLimits, [])
@@ -107,6 +113,16 @@ export function LimitsView() {
       loadLimitsMessage={page.loadLimitsMessage.value}
       liveMessageOf={(name) => page.liveMessage(name).value}
       onLive={(name, live) => page.changeLive(name, live)}
+      pushes={admin
+        ? {
+          status: pushesStore.status.value,
+          failure: pushesStore.failure.value,
+          onRetry: () => void pushesStore.refresh(),
+          onTest: () => void pushesStore.sendTestPush(),
+          testPending: pushesStore.testPending.value,
+          testMessage: pushesStore.testMessage.value,
+        }
+        : undefined}
       online={network.online.value}
       projectHref={projectPath}
       navigate={navigate}

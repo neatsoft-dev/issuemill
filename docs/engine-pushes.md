@@ -154,6 +154,10 @@ for administrators only, its role read live (403 `ENGINE_ADMIN_ONLY` for an oper
 server. A state change, a new request and an outcome each send an engine change hint, so an open
 page reads it again.
 
+**The page.** The [Limits page](limits-page.md) shows an administrator this state in its Pushes
+group, and its "Send a test push" button sends `engine.push.test` while pushes are on, with the
+latest request's outcome under it.
+
 ## Next
 
 - [Engine asks](engine-asks.md): the decisions that send a push.

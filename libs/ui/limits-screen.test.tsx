@@ -11,7 +11,14 @@ import { render } from "preact"
 // The development checks the SPA loads (`apps/spa/src/main.tsx`), such as a key used twice.
 import "preact/debug"
 import { act } from "preact/test-utils"
-import { type LoadLimits, type ProjectListRow, Provider, type SettingChanges } from "@domain/engine"
+import {
+  type EnginePushState,
+  type LoadLimits,
+  type ProjectListRow,
+  Provider,
+  type SettingChanges,
+  type TestPushRequest,
+} from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
@@ -31,6 +38,7 @@ import {
   PAUSE_BUTTON,
   pauseEndAt,
 } from "./limits-screen.tsx"
+import { type LimitsPushes, PUSH_TEST_BUTTON } from "./limits-pushes.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
 import { LIMITS_TEXT } from "./limits-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
@@ -1973,5 +1981,219 @@ describe(`The load hold`, () => {
     expect(focused()).toBe(nameOf(editButton()))
     await press(`k`)
     expect(focused()).toBe(nameOf(change()))
+  })
+})
+
+describe(`The Pushes group`, () => {
+  const ON: EnginePushState = {
+    on: true,
+    host: `ntfy.example.com`,
+    topic: `owner-alerts`,
+    live: true,
+    reason: null,
+    recordedAt: `2026-12-15T10:00:00.000Z`,
+  }
+  const OFF: EnginePushState = {
+    on: false,
+    host: null,
+    topic: null,
+    live: false,
+    reason: `ENGINE_NTFY_TOPIC is not set`,
+    recordedAt: `2026-12-15T10:00:00.000Z`,
+  }
+  const REQUEST: TestPushRequest = {
+    id: `01a1cd00-0000-7000-8000-000000000001`,
+    requestedAt: `2026-12-15T10:01:00.000Z`,
+    doneAt: null,
+    sent: null,
+    detail: null,
+  }
+
+  interface PushCalls {
+    retried: number
+    tests: number
+  }
+
+  /** Renders the page with a Pushes group of `pushes` over a pushes-on default. */
+  async function mountPushes(
+    pushes: Partial<LimitsPushes> = {},
+    props: Partial<LimitsScreenProps> = {},
+  ): Promise<PushCalls> {
+    const calls = { retried: 0, tests: 0 }
+    await mount({
+      pushes: {
+        status: { state: ON, test: null },
+        failure: null,
+        onRetry: () => calls.retried++,
+        onTest: () => calls.tests++,
+        testPending: false,
+        testMessage: null,
+        ...pushes,
+      },
+      ...props,
+    })
+    return calls
+  }
+
+  const testButton = () =>
+    document.querySelector<HTMLButtonElement>(`[data-e2e="${PUSH_TEST_BUTTON}"]`)
+  const outcome = () => one(`limits-pushes-outcome`)
+
+  it(`is not drawn without its props, as for an operator`, async () => {
+    await mount()
+    expect(one(`limits-pushes`)).toBeNull()
+    expect(testButton()).toBeNull()
+  })
+
+  it(`comes right after the engine group`, async () => {
+    await mountPushes()
+    const groups = [...document.querySelectorAll(`section[data-e2e]`)].map((section) =>
+      section.getAttribute(`data-e2e`)
+    )
+    expect(groups.indexOf(`limits-pushes`)).toBe(groups.indexOf(`limits-engine`) + 1)
+    expect(text(`limits-pushes`)).toContain(`Pushes`)
+  })
+
+  it(`shows the skeleton while the read is on its way`, async () => {
+    await mountPushes({ status: null })
+    expect(document.querySelector(`[data-e2e="limits-pushes"] [data-e2e="limits-loading"]`))
+      .not.toBeNull()
+    expect(testButton()).toBeNull()
+  })
+
+  it(`says the read failed with Try again, and the refusal in its own words`, async () => {
+    const calls = await mountPushes({ status: null, failure: `unreachable` })
+    expect(text(`limits-pushes`)).toContain(`Couldn't read whether pushes are on.`)
+    await click(
+      document.querySelector(`[data-e2e="limits-pushes"] [data-e2e="limits-error"] button`),
+    )
+    expect(calls.retried).toBe(1)
+    await mountPushes({ status: null, failure: `refused` })
+    expect(text(`limits-pushes`)).toContain(`Only an administrator can see pushes.`)
+  })
+
+  it(`says the engine has not checked pushes yet, with no test button`, async () => {
+    await mountPushes({ status: { state: null, test: null } })
+    expect(text(`limits-pushes-status`)).toBe(`The engine has not checked pushes yet.`)
+    expect(testButton()).toBeNull()
+  })
+
+  it(`says why pushes are off and how to set them up, with no test button`, async () => {
+    await mountPushes({ status: { state: OFF, test: null } })
+    expect(text(`limits-pushes-status`)).toBe(
+      `Pushes are off: ENGINE_NTFY_TOPIC is not set Set ENGINE_NTFY_URL and ENGINE_NTFY_TOPIC in infra/envs/.env.`,
+    )
+    expect(testButton()).toBeNull()
+  })
+
+  it(`names the host and topic left to right when on, with a quiet, finger-sized test button`, async () => {
+    const calls = await mountPushes()
+    expect(text(`limits-pushes-status`)).toBe(`Pushes go to ntfy.example.com/owner-alerts`)
+    const target = one(`limits-pushes-target`)
+    expect(target?.getAttribute(`dir`)).toBe(`ltr`)
+    expect(target?.className.split(` `)).toContain(`wrap-anywhere`)
+    expect(one(`limits-pushes-test-topic`)).toBeNull()
+    const button = testButton()
+    expect(button?.textContent).toBe(`Send a test push`)
+    expect(button?.className.split(` `)).toEqual(
+      expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
+    )
+    expect(button?.disabled).toBe(false)
+    await click(button)
+    expect(calls.tests).toBe(1)
+  })
+
+  it(`says a topic that is not the live one is the test topic`, async () => {
+    await mountPushes({ status: { state: { ...ON, live: false }, test: null } })
+    expect(text(`limits-pushes-test-topic`)).toBe(`This is a test topic, not the live one.`)
+    expect(testButton()).not.toBeNull()
+  })
+
+  it(`wraps a long host and a 63-character topic in their own line`, async () => {
+    const topic = `t`.repeat(63)
+    const host = `${`very-long-subdomain-`.repeat(5)}ntfy.example.com:8443`
+    await mountPushes({ status: { state: { ...ON, host, topic }, test: null } })
+    expect(text(`limits-pushes-target`)).toBe(`${host}/${topic}`)
+    expect(one(`limits-pushes-target`)?.className.split(` `)).toContain(`wrap-anywhere`)
+  })
+
+  it(`shows no outcome before any test push, in a polite live region`, async () => {
+    await mountPushes()
+    expect(outcome()?.getAttribute(`aria-live`)).toBe(`polite`)
+    expect(text(`limits-pushes-outcome`)).toBe(``)
+  })
+
+  it(`says it waits for the engine while the request waits, and the button stays usable`, async () => {
+    const calls = await mountPushes({ status: { state: ON, test: REQUEST } })
+    expect(text(`limits-pushes-outcome`)).toBe(`Waiting for the engine to send it…`)
+    expect(outcome()?.getAttribute(`aria-live`)).toBe(`polite`)
+    await click(testButton())
+    expect(calls.tests).toBe(1)
+  })
+
+  it(`says the engine took it but recorded no outcome`, async () => {
+    const test = { ...REQUEST, doneAt: `2026-12-15T10:01:15.000Z` }
+    await mountPushes({ status: { state: ON, test } })
+    expect(text(`limits-pushes-outcome`)).toBe(`The engine took it but recorded no outcome.`)
+  })
+
+  it(`says when a test push was sent`, async () => {
+    const doneAt = `2026-12-15T10:01:15.000Z`
+    const test = { ...REQUEST, doneAt, sent: true, detail: `sent to ENGINE_NTFY_TOPIC` }
+    await mountPushes({ status: { state: ON, test } })
+    expect(text(`limits-pushes-outcome`)).toMatch(/^Sent \S/)
+    expect(outcome()?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(doneAt)
+  })
+
+  it(`says why a test push was not sent`, async () => {
+    const test = {
+      ...REQUEST,
+      doneAt: `2026-12-15T10:01:15.000Z`,
+      sent: false,
+      detail: `ENGINE_NTFY_TOPIC is not set`,
+    }
+    await mountPushes({ status: { state: OFF, test } })
+    expect(text(`limits-pushes-outcome`)).toBe(`Not sent: ENGINE_NTFY_TOPIC is not set`)
+  })
+
+  it(`shows the button busy while the ask is on its way`, async () => {
+    const calls = await mountPushes({ testPending: true })
+    const button = testButton()
+    expect(button?.getAttribute(`aria-busy`)).toBe(`true`)
+    await click(button)
+    expect(calls.tests).toBe(0)
+  })
+
+  it(`shows why the ask was refused under the button, tied to it`, async () => {
+    const message = `Only an administrator can steer the engine.`
+    await mountPushes({ testMessage: message })
+    expect(text(`limits-pushes-message`)).toBe(message)
+    expect(testButton()?.getAttribute(`aria-describedby`)).toBe(`${PUSH_TEST_BUTTON}-message`)
+  })
+
+  it(`disables the button offline or over a saved copy, pointing at the line that says why`, async () => {
+    for (
+      const [props, lock] of [
+        [{ online: false }, LIMITS_OFFLINE_ID],
+        [{ readAt: COPY_AT }, LIMITS_COPY_ID],
+      ] as const
+    ) {
+      const calls = await mountPushes({}, props)
+      expect(testButton()?.disabled).toBe(true)
+      expect(testButton()?.getAttribute(`aria-describedby`)).toBe(lock)
+      await click(testButton())
+      expect(calls.tests).toBe(0)
+    }
+  })
+
+  it(`is one j and k stop, after the ceiling`, async () => {
+    await mountPushes()
+    await press(`j`)
+    await press(`j`)
+    expect(focused()).toBe(nameOf(ceiling()))
+    await press(`j`)
+    expect(focused()).toBe(nameOf(testButton()))
+    await press(`k`)
+    expect(focused()).toBe(nameOf(ceiling()))
   })
 })

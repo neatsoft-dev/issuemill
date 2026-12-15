@@ -31,6 +31,7 @@ import { engineRunStore } from "./state/engine-run.ts"
 import { engineChatStore } from "./state/engine-chat.ts"
 import { engineRunsStore } from "./state/engine-runs.ts"
 import { allGroupsStore, engineProjectsStore } from "./state/engine-projects.ts"
+import { enginePushesStore } from "./state/engine-pushes.ts"
 import { engineSpendStore } from "./state/engine-spend.ts"
 import { digestsStore, digestStore } from "./state/engine-digests.ts"
 import { emailStore } from "./state/email.ts"
@@ -381,6 +382,8 @@ export function App() {
       engineProjectsStore.reset()
       allGroupsStore.reset()
       engineSpendStore.reset()
+      // The push topic is enough to subscribe on a public ntfy server: dropped with the session.
+      enginePushesStore.reset()
       // The digests hold agent text only the operator may read: dropped with the session.
       digestsStore.reset()
       digestStore.reset()
@@ -414,6 +417,7 @@ export function App() {
             engineProjectsStore.refresh(),
             allGroupsStore.refresh(),
             engineSpendStore.refresh(),
+            enginePushesStore.refresh(),
           ]).then(() => {}),
       },
     }

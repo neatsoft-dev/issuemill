@@ -1,7 +1,9 @@
 /**
  * Limits (spy4x/ringmaster-prototype#288): what the lead may spend and run, set from one page. The engine
  * comes first (spy4x/ringmaster#274): its pause, which a dialog confirms with a reason, and
- * the lead ceiling, a stepper. Then the load hold's five limits, read only, with one button that
+ * the lead ceiling, a stepper. For an administrator, Pushes follows: whether the engine's pushes
+ * are on and where they go, with "Send a test push" while they are (spy4x/issuemill#905,
+ * `limits-pushes.tsx`). Then the load hold's five limits, read only, with one button that
  * opens a form dialog for them (spy4x/ringmaster#337). Then each account with its agent, its own
  * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster#358, #365).
  * Then each group's daily limit, an inline field that saves once on Enter or blur; then one row per
@@ -55,6 +57,7 @@ import { centsMicros, usd } from "./engine-overview-text.ts"
 import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
+import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { useAppText } from "./i18n.ts"
 import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
@@ -199,6 +202,8 @@ export interface LimitsScreenProps {
    * which keep the field open, or `null` once it landed.
    */
   onGroupLimit?: (group: string, next: number) => Promise<string | null>
+  /** Whether the engine's pushes are on, and its test push; absent, no Pushes group shows. */
+  pushes?: LimitsPushes
 }
 
 /**
@@ -275,6 +280,28 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 ? <EngineList {...locked} engine={engine} onOpen={setDialog} />
                 : readError ?? <Loading rows={2} />}
             </SettingGroup>
+            {props.pushes
+              ? (
+                <SettingGroup
+                  title={T.pushesTitle}
+                  description={T.pushesHelp}
+                  dataE2E="limits-pushes"
+                >
+                  {props.pushes.status !== null
+                    ? <PushesList {...props.pushes} status={props.pushes.status} lock={lock} />
+                    : props.pushes.failure !== null
+                    ? (
+                      <ReadError
+                        message={props.pushes.failure === `refused`
+                          ? T.pushesRefused
+                          : T.pushesError}
+                        onRetry={props.pushes.onRetry}
+                      />
+                    )
+                    : <Loading rows={1} label={T.pushesLoading} />}
+                </SettingGroup>
+              )
+              : null}
             {engine === null || engine.loadLimits
               ? (
                 <SettingGroup title={T.loadTitle} description={T.loadHelp} dataE2E="limits-load">
@@ -610,7 +637,7 @@ function EngineList(
 
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
- * the ceiling's stepper, the load limits' Change button, each group limit's edit button, then each
+ * the ceiling's stepper, "Send a test push", the load limits' Change button, each group limit's edit button, then each
  * project's stepper. The live switches
  * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
@@ -618,7 +645,7 @@ function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   if (!page) return
   const controls = [
     ...page.querySelectorAll<HTMLElement>(
-      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
+      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${PUSH_TEST_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
     ),
   ]
   if (controls.length === 0) return

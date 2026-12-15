@@ -401,6 +401,15 @@ test.describe("the Limits page", () => {
       await expect(live).not.toBeChecked()
       expect((await engineNow(page, name)).live).toBe(false)
 
+      // Pushes, for this administrator: no dispatcher runs in the e2e stack, so the engine never
+      // recorded the push state, and there is no test push to send.
+      const pushes = page.locator("[data-e2e=limits-pushes]")
+      await expect(pushes.getByRole("heading", { name: "Pushes" })).toBeVisible()
+      await expect(page.locator("[data-e2e=limits-pushes-status]")).toHaveText(
+        "The engine has not checked pushes yet.",
+      )
+      await expect(pushes.getByRole("button", { name: "Send a test push" })).toHaveCount(0)
+
       expect(await violationsInMain(page), `Limits' engine group at 390 px`).toEqual([])
       expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
       expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])

@@ -151,7 +151,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Daily digest pages](digest-pages.md): where `/digests` and a digest's page are, what they show,
   and why only the operator may read them.
 - [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its read costs.
-- [Limits](limits-page.md): what `/limits` sets, the load hold, each group's daily limit and each project's lead limit,
+- [Limits](limits-page.md): what `/limits` sets, whether pushes are on, the load hold, each group's daily limit and each project's lead limit,
   its keys, and what a conflict shows.
 - [All groups](all-groups-page.md): what `/limits/groups` shows of every group at once, what
   counts as held, and its keys.

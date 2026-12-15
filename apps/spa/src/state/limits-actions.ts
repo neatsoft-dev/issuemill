@@ -99,7 +99,7 @@ export const LIMITS_LEAD_TOAST = `limits-lead-limit`
 export const LIMITS_ENGINE_TOAST = `limits-engine`
 
 /** The words of a refusal: the API's own, or `fallback` when it gave none or never answered. */
-const refusalWords = (cause: unknown, fallback: string): string =>
+export const refusalWords = (cause: unknown, fallback: string): string =>
   cause instanceof RealtimeRequestError && cause.message ? cause.message : fallback
 
 /** The pause a `PAUSE_CHANGED` refusal names (`details.current`), or `undefined` for any other. */

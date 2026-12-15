@@ -56,7 +56,9 @@ The engine tells you about real trouble with an [ntfy](https://ntfy.sh) push. Se
 deno task engine:push --title "Test" "Pushes work"
 ```
 
-Without them no push goes out, and this command says why. The rest:
+Without them no push goes out, and this command says why. An administrator can also open the
+Limits page: its Pushes group says whether pushes are on and why not, and its "Send a test push"
+button asks the engine for one. The rest:
 [docs/engine-pushes.md](docs/engine-pushes.md).
 
 ## Contributing
