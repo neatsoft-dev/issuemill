@@ -1050,6 +1050,37 @@ Deno.test(`a gate-passed head with no checks past the wait gets its lost webhook
   expect(second.log).toEqual([`${LOST_HELD}; its webhook was redelivered once at aaaaaaa already`])
 })
 
+// The rules t_2026_12_14_204056_queue_projects_live_required_checks.sql gives the owner's live
+// projects, as tests/integration/engine-safe-first-night.integration.test.ts reads them back.
+const SEED_RULE: CheckRule = { required: [CI, BROWSER], withoutCi: false, merging: true }
+const DOTFILES_RULE: CheckRule = {
+  required: [`ci/woodpecker/pr/woodpecker`],
+  withoutCi: false,
+  merging: true,
+}
+
+for (const [name, checks] of [[`seed`, SEED_RULE], [`dotfiles`, DOTFILES_RULE]] as const) {
+  Deno.test(`a no-checks head past the wait on ${name}'s migrated rule gets its webhook redelivered`, async () => {
+    const hooks = [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]
+    const { fake, log } = await run([candidate({ checks })], lostSetup(hooks))
+    expect(fake.redelivered).toEqual([LOST])
+    expect(log).toEqual([
+      `${LOST_HELD}; redelivered its lost webhook at aaaaaaa (delivery ${LOST})`,
+    ])
+  })
+}
+
+Deno.test(`a no-checks head past the wait on a project the migration did not list is held with no redelivery`, async () => {
+  const hooks = [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]
+  const { fake, log } = await run(
+    [candidate({ item: `acme/shop#1`, checks: MERGING })],
+    lostSetup(hooks),
+  )
+  expect(fake.redelivered).toEqual([])
+  expect(hookCalls(fake)).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: ${NO_CI}`])
+})
+
 Deno.test(`without a Woodpecker a head with no checks reads no webhook and redelivers nothing`, async () => {
   setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
   try {

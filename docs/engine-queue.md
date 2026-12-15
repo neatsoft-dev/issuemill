@@ -887,7 +887,12 @@ settings CLI or `engine.project.checks` ([engine-projects.md](engine-projects.md
 Every check on the head must be green, listed or not; the list adds that each named check exists,
 so a check that never started does not slip through. The `ringmaster` project lists
 `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`, set by the migration that added the
-columns; every other project starts with an empty list and merging without CI off.
+columns. A later migration (`t_2026_12_14_204056`, spy4x/issuemill#799) gives the owner's other
+live projects the checks their Woodpecker CI reports: `ci/woodpecker/pr/ci` and
+`ci/woodpecker/pr/ci-browser`, or `ci/woodpecker/pr/woodpecker` where the workflow file is
+`woodpecker.yml` or the repository has a one-file `.woodpecker.yml` config. It skips a row that
+already lists a check or allows merging without CI. Every other project starts with an empty list
+and merging without CI off.
 
 | Head's checks | Required list | Without CI | Result                                                          |
 | ------------- | ------------- | ---------- | --------------------------------------------------------------- |

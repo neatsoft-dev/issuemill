@@ -26,14 +26,19 @@ const MIGRATION = `t_2026_12_03_220223_queue_projects_merge_on_green.sql`
 /** The person the settings are set as: user 1, the owner of the first group a test makes. */
 const ACTOR = { userId: 1, requestId: null }
 
+/** The migration that gives the owner's live projects their checks (spy4x/issuemill#799). */
+const CHECKS_MIGRATION = `t_2026_12_14_204056_queue_projects_live_required_checks.sql`
+
 /**
  * Runs `body` on a fresh schema with every migration applied, or those before {@link MIGRATION}
- * when `before`: `sql` as the scripts connect, `app` as the API does (camel).
+ * when `before` is true, or those before the migration `before` names: `sql` as the scripts
+ * connect, `app` as the API does (camel).
  */
 async function withSchema(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  before = false,
+  before: boolean | string = false,
 ): Promise<void> {
+  const stop = before === true ? MIGRATION : before
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
   const schema = `engine_first_night_test_${uuidV7().replaceAll(`-`, ``)}`
@@ -43,7 +48,8 @@ async function withSchema(
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     const names = migrationNames()
-    await applyMigrations(sql, before ? names.slice(0, names.indexOf(MIGRATION)) : names)
+    if (stop && !names.includes(stop)) throw new Error(`no migration ${stop}`)
+    await applyMigrations(sql, stop ? names.slice(0, names.indexOf(stop)) : names)
     await body(sql, app)
   } finally {
     await app.end({ timeout: 5 })
@@ -210,4 +216,66 @@ Deno.test(`the migration leaves merging off on a database with no project yet`, 
     expect(rows.every((row) => !row.merging)).toBe(true)
     expect(await readCeiling(sql)).toBe(0)
   }, true)
+})
+
+const [CI, BROWSER, WOODPECKER] = [
+  `ci/woodpecker/pr/ci`,
+  `ci/woodpecker/pr/ci-browser`,
+  `ci/woodpecker/pr/woodpecker`,
+]
+
+Deno.test(`the checks migration gives the owner's live projects their CI's checks and keeps what the owner set`, async () => {
+  await withSchema(async (sql, app) => {
+    // The rows spy4x/ringmaster#644 and #645 left: merging on, no check listed but ringmaster's.
+    await sql`UPDATE queue_projects SET merge_on_green = TRUE WHERE project = 'ringmaster'`
+    await sql`INSERT INTO queue_projects
+        (project, updated_at, merge_on_green, required_checks, merge_without_ci)
+      VALUES ('seed', now(), TRUE, '{}', FALSE), ('dotfiles', now(), TRUE, '{}', FALSE),
+        ('ts-libs', now(), TRUE, '{x}', FALSE), ('preact-components', now(), TRUE, '{}', TRUE),
+        ('rostok', now(), TRUE, '{}', FALSE), ('shop', now(), TRUE, '{}', FALSE),
+        ('antonshubin.com', now(), TRUE, '{}', FALSE),
+        ('caldav-mcp', now(), TRUE, '{}', FALSE),
+        ('ringmaster-prototype', now(), TRUE, '{}', FALSE)`
+
+    await applyMigrations(sql, [CHECKS_MIGRATION])
+
+    const rule = (required: string[], withoutCi = false) => ({ required, withoutCi, merging: true })
+    const after = Object.fromEntries(
+      await Promise.all(
+        [
+          `seed`,
+          `dotfiles`,
+          `ringmaster`,
+          `ts-libs`,
+          `preact-components`,
+          `rostok`,
+          `shop`,
+          `antonshubin.com`,
+          `caldav-mcp`,
+          `ringmaster-prototype`,
+        ].map(async (name) => [name, await readProjectChecks(app, name)]),
+      ),
+    )
+    expect(after).toEqual({
+      seed: rule([CI, BROWSER]),
+      dotfiles: rule([WOODPECKER]),
+      ringmaster: rule([CI, BROWSER]),
+      "ts-libs": rule([`x`]),
+      "preact-components": rule([], true),
+      rostok: rule([WOODPECKER]),
+      shop: rule([]),
+      "antonshubin.com": rule([WOODPECKER]),
+      "caldav-mcp": rule([WOODPECKER]),
+      "ringmaster-prototype": rule([WOODPECKER]),
+    })
+  }, CHECKS_MIGRATION)
+})
+
+Deno.test(`the checks migration adds no project row to a fresh database`, async () => {
+  await withSchema(async (sql) => {
+    const projects = () => sql`SELECT project, required_checks FROM queue_projects ORDER BY project`
+    const before = await projects()
+    await applyMigrations(sql, [CHECKS_MIGRATION])
+    expect(await projects()).toEqual(before)
+  }, CHECKS_MIGRATION)
 })
