@@ -1779,8 +1779,9 @@ applied, and an Undo that commits while a pass runs fails that pass, as for a de
 A live project whose own lead runs keep ending with nothing started is held, as in the old engine
 (`idle-hold.ts`). When a run that claimed a queue item ends `waiting` or `blocked` and its item
 settles, the project's last 3 ended lead runs (any of its issues, newest first) that started after
-its stored hold are read. All 3 `waiting` or `blocked` with no PR in the answer → the project is
-held 6 hours from now in `project_idle_holds`, and one push goes out:
+its stored hold are read. All 3 `waiting` or `blocked` with no PR in the answer, all 3 started
+within the last 6 hours, and no lead run of the project still running → the project is held 6
+hours from now in `project_idle_holds`, and one push goes out:
 `<project>: nothing the lead can start`, naming the 3 issues and the hold's end. Only runs started
 after the stored hold count, so a run settled again, or one that ends while the hold lasts, sends
 nothing; two ends at once take one lock. Resuming the engine (`engine.pause.set` to `null`, even

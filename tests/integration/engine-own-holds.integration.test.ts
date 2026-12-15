@@ -379,6 +379,29 @@ Deno.test(`idle ends that started before the last hold's end do not count`, asyn
   })
 })
 
+Deno.test(`three idle ends beside an older running lead run hold nothing`, async () => {
+  await withSchema(async (sql) => {
+    const until = minutesAgo(120)
+    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${until})`
+    await own(sql, `${SHOP}#7`, { status: RunStatus.Running, startedAt: minutesAgo(600) })
+    const { sent, push } = pushes()
+    for (const n of [1, 2, 3]) await idleEnd(sql, push, n)
+    expect(await holds(sql)).toEqual([{ project: `shop`, until }])
+    expect(sent).toEqual([])
+  })
+})
+
+Deno.test(`three idle ends, the oldest started over six hours ago, hold nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { sent, push } = pushes()
+    await idleEnd(sql, push, 1, { startedAt: minutesAgo(7 * 60), endedAt: minutesAgo(6 * 60) })
+    await idleEnd(sql, push, 2)
+    await idleEnd(sql, push, 3)
+    expect(await holds(sql)).toEqual([])
+    expect(sent).toEqual([])
+  })
+})
+
 Deno.test(`a held live project's item is skipped with the hold's end`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
