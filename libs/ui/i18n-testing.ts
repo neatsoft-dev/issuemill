@@ -91,10 +91,10 @@ const DATA_PLACES = `script, style, time, [translate="no"]`
 
 /**
  * A time zone's label, `Berlin, Europe · GMT+1` or `St. John’s, America · GMT-3:30`: a place and an
- * offset, data and not a message.
+ * offset, data and not a message. A no-break space comes before the dot, as `zoneLabel` writes it.
  */
 export const ZONE_LABEL =
-  /(?:(?:St\. )?[\p{L}'’ _-]+, )*(?:St\. )?[\p{L}'’ _-]+ · GMT(?:[+−-]\d{1,2}(?::\d\d)?)?/gu
+  /(?:(?:St\. )?[\p{L}'’ _-]+, )*(?:St\. )?[\p{L}'’ _-]+\u00a0· GMT(?:[+−-]\d{1,2}(?::\d\d)?)?/gu
 
 /**
  * The English words a person reads under `root` outside the pseudo-language's marks: its text and
