@@ -25,7 +25,11 @@ Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy
 linked units and restarts the dispatcher and the chat starter when each runs, so a changed unit or new engine code needs no
 step by hand. A unit names no folder of its own: `%Y` is the real folder of its linked file, the
 installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
-from wherever the installation is. Install a job by hand once, or after a deploy that brings a new unit. Each command is
+from wherever the installation is. An engine unit runs its command through
+`infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
+`DB_HOST_PORT`, where Compose publishes Postgres on this host (`127.0.0.1:<DB_PORT>` when empty),
+since the file's own `DB_HOST` and `DB_PORT` name the Compose network. A value of another shape
+stops the unit with a line that names the variable. Install a job by hand once, or after a deploy that brings a new unit. Each command is
 safe to run again.
 
 ## GitHub sign-in after a reboot

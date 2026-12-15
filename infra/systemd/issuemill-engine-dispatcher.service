@@ -17,10 +17,10 @@ OnFailure=issuemill-engine-dispatcher-failed.service
 [Service]
 Type=simple
 # The database credentials come from infra/envs/.env, which `deno task engine:dispatch` loads;
-# these win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host.
+# engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT, where this host reaches
+# Postgres, over the file's own, which name the Compose network.
 # The usage read and a run's unit use this PATH, and `claude` is in %h/.local/bin.
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
-Environment=DB_HOST=127.0.0.1 DB_PORT=5442
 # gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
 # keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub
 # sign-in after a reboot"). `-`: without the file gh falls back to the keyring, and the check
@@ -29,7 +29,7 @@ EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 # %Y is this file's real folder, the installation's infra/systemd. `--env-file` hands the task's
 # own command ENGINE_ACCOUNTS_FILE, for its read permission.
-ExecStart=%h/.deno/bin/deno task --env-file=%Y/../envs/.env --config=%Y/../../deno.jsonc engine:dispatch
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --env-file=%Y/../envs/.env --config=%Y/../../deno.jsonc engine:dispatch
 Restart=on-failure
 RestartSec=30s
 # An auto-restart skips the failed state, so a crash starts OnFailure= only past the start limit
@@ -43,7 +43,7 @@ WatchdogSec=30min
 NotifyAccess=all
 # SIGKILL, not the default SIGABRT: an abort leaves a core dump that holds the environment.
 WatchdogSignal=SIGKILL
-ExecStopPost=-/bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher pinged its watchdog neither from a poll nor from a pass for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
+ExecStopPost=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher pinged its watchdog neither from a poll nor from a pass for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
 # SIGTERM ends the pass before its next phase; the phase in hand, such as a merge, still finishes.
 TimeoutStopSec=5min
 # A stop sends SIGTERM to `deno task` alone, which hands it to the dispatcher once. The default

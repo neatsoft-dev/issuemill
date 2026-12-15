@@ -29,3 +29,21 @@ Deno.test(`every engine unit finds the installation from its own file, so any in
     expect({ name, loose }).toEqual({ name, loose: [] })
   }
 })
+
+/** The prefix that sets DB_HOST and DB_PORT from the installation's env file. */
+const DB_ENV = `/bin/sh %Y/../scripts/engine-db-env.sh `
+
+Deno.test(`every engine command reaches the database the installation's env file names, never a fixed one`, async () => {
+  const units = (await services()).filter(({ name }) => name.startsWith(`issuemill-engine-`))
+  expect(units.length).toBeGreaterThan(0)
+  for (const { name, text } of units) {
+    const lines = text.split(`\n`).filter((line) => !line.startsWith(`#`))
+    const fixed = lines.filter((line) => /^Environment=.*\bDB_(HOST|PORT)=/.test(line))
+    // A pass or a push that loads the env file needs the host's Postgres address, not Compose's.
+    const direct = lines.filter((line) =>
+      /^Exec\w+=/.test(line) && /deno task |engine-update-failed\.sh failed/.test(line) &&
+      !line.replace(/^Exec\w+=-?/, ``).startsWith(DB_ENV)
+    )
+    expect({ name, fixed, direct }).toEqual({ name, fixed: [], direct: [] })
+  }
+})

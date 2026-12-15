@@ -69,6 +69,7 @@ echo issuemill | deno task init
 | `ENGINE_TOOLING_REPOS`        | empty, or your `owner/repo` repositories of tooling fixes, comma-separated         |
 | `ENGINE_TIME_ZONE`            | your IANA zone, such as `Europe/Berlin`; UTC when empty                            |
 | `ENGINE_WOODPECKER_URL`       | empty, or your Woodpecker CI's https origin, such as `https://ci.example.com`      |
+| `ENGINE_SQLITE_PATH`          | empty, unless an old engine runs here: its SQLite file, an absolute path           |
 
 Every engine setting is explained in [engine-runs.md](engine-runs.md#the-installation).
 
@@ -197,8 +198,8 @@ systemctl --user enable --now issuemill-engine-dispatcher.service
 ```
 
 Check: `journalctl --user -u issuemill-engine-mirror -n 5` shows
-`"msg":"engine-mirror checkouts","checkouts":1`. A fresh installation has no old engine, so the
-line before it says `engine-mirror skipped`. Through `su` or `sudo`, set
+`"msg":"engine-mirror checkouts","checkouts":1`. A fresh installation has no old engine and
+leaves `ENGINE_SQLITE_PATH` empty, so the line before it says `engine-mirror skipped`. Through `su` or `sudo`, set
 `XDG_RUNTIME_DIR=/run/user/$(id -u)` first, or `systemctl --user` cannot reach your session.
 
 ## 10. Put the account in a group

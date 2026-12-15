@@ -121,11 +121,12 @@ Deno.test(`the dispatcher's loop beats the watchdog only under one, and its pass
 })
 
 /**
- * The command that appends the hosts of `ENGINE_NTFY_URL` and `ENGINE_WOODPECKER_URL` to the
- * engine tasks' network permission (`engine-net-hosts.ts`), with the env file the task itself reads.
+ * The command that appends the hosts of the ntfy server (`ENGINE_NTFY_URL`, or the account tokens
+ * file's `NTFY_URL`) and of `ENGINE_WOODPECKER_URL` to the engine tasks' network permission
+ * (`engine-net-hosts.ts`), with the env file the task itself reads.
  */
 const NET_HOSTS =
-  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`
+  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`
 
 /**
  * The command that appends `ENGINE_ACCOUNTS_FILE` to the engine tasks' read permission
@@ -153,12 +154,12 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes to the owner's ntfy server and to the host of ENGINE_NTFY_URL, reach the host of ENGINE_WOODPECKER_URL, ping its watchdog, remove a dead run's containers, and reach nothing else`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes to the ntfy server the installation names, reach the host of ENGINE_WOODPECKER_URL, ping its watchdog, remove a dead run's containers, and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT,jsr.io,ntfy-cloud.antonshubin.com<net-hosts>`,
+    `-N=$DB_HOST:$DB_PORT,jsr.io<net-hosts>`,
     `-R=./infra/envs/.env.accounts<read-paths>,$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying`,
     `-W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,claude-as,gitleaks,docker`,

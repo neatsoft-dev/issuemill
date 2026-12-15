@@ -138,7 +138,19 @@ Deno.test(`the dispatcher's extra host is that of a valid ENGINE_NTFY_URL, and o
     [`ntfy.example.org`, null],
     [`https://a.example.org,b.example.org`, null],
   ]
-  for (const [url, host] of cases) expect(ntfyHost(envOf({ ENGINE_NTFY_URL: url }))).toBe(host)
+  for (const [url, host] of cases) {
+    expect(ntfyHost(envOf({ ENGINE_NTFY_URL: url }), null)).toBe(host)
+  }
+})
+
+Deno.test(`without ENGINE_NTFY_URL the dispatcher's extra host is that of the account tokens file's NTFY_URL, as pushTarget sends there`, () => {
+  expect(ntfyHost(envOf({}), `NTFY_URL='https://ntfy.example.net:8443'\n`))
+    .toBe(`ntfy.example.net:8443`)
+  expect(ntfyHost(envOf({}), `NTFY_URL=https://a.example.net,b.example.net\n`)).toBe(null)
+  expect(ntfyHost(envOf({}), null)).toBe(null)
+  // An invalid ENGINE_NTFY_URL refuses every push, so it never falls back to the file.
+  expect(ntfyHost(envOf({ ENGINE_NTFY_URL: `nope` }), `NTFY_URL=https://ntfy.example.net\n`))
+    .toBe(null)
 })
 
 Deno.test(`pushes are live only when ENGINE_PUSHES_LIVE is true`, () => {

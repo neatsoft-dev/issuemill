@@ -22,7 +22,7 @@ Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks and no oth
   const flags = flagsOf(config.tasks[`engine:tick`].command)
   expect(flags).toEqual(flagsOf(PERMISSIONS.join(` `)))
   expect(flags).toContain(
-    `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts)`,
+    `-N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`,
   )
   // The accounts file comes from the env file too, so a hand run reads the one it names.
   expect(flags).toContain(

@@ -15,10 +15,9 @@
  * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its
  * bump PR is closed or its version is on JSR (`release-stop.ts`), and
  * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) and
- * each test push asked for before it goes to the ntfy server: the host of `ENGINE_NTFY_URL`, which
- * the task appends to its network permission
- * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`), or else `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the
- * owner's accounts file. It reads the deploy
+ * each test push asked for before it goes to the ntfy server: `ENGINE_NTFY_URL`, or else the
+ * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
+ * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`). It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
  * watchdog it runs `systemd-notify` once a poll and every 10 minutes of a pass, for the pass's
  * first 2 hours ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass,

@@ -100,12 +100,15 @@ export function pushTarget(env: EnvReader, accounts: string | null): TargetResul
 }
 
 /**
- * The host of a valid `ENGINE_NTFY_URL`, with its port when it names one, for the dispatcher's
- * network permission; `null` when the URL is unset, invalid, or its host holds anything but
- * letters, digits, dots and dashes, so it cannot widen the permission past one host.
+ * The host of the ntfy server {@link pushTarget} sends to, with its port when it names one, for
+ * the dispatcher's network permission: `ENGINE_NTFY_URL`, or when it is unset, the `NTFY_URL` of
+ * `accounts`, the account tokens file's text (`null` when it could not be read). `null` when that
+ * URL is missing, invalid, or its host holds anything but letters, digits, dots and dashes, so it
+ * cannot widen the permission past one host.
  */
-export function ntfyHost(env: EnvReader): string | null {
-  const url = Url(env.get(`ENGINE_NTFY_URL`)?.trim() ?? ``)
+export function ntfyHost(env: EnvReader, accounts: string | null): string | null {
+  const own = env.get(`ENGINE_NTFY_URL`)?.trim()
+  const url = Url((own || (accounts === null ? `` : accountValues(accounts).NTFY_URL)) ?? ``)
   if (url instanceof type.errors) return null
   try {
     const host = new URL(url).host

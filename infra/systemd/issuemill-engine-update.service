@@ -20,8 +20,8 @@ Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=ENGINE_UPDATE_CHECKOUT=%h/.local/share/issuemill/checkout
 Environment=ENGINE_UPDATE_STATE=%h/.local/state/issuemill/engine-update.json
 # The pass, and engine:push for its pushes, run from the installation and read its
-# infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
-Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+# infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network, not this host;
+# engine-db-env.sh sets them from its DB_HOST_PORT, where this host reaches Postgres.
 # gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
 # keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub
 # sign-in after a reboot"). `-`: without the file gh falls back to the keyring, and the check
@@ -29,7 +29,7 @@ Environment=DB_HOST=127.0.0.1 DB_PORT=5442
 EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 # %Y is this file's real folder, the installation's infra/systemd.
-ExecStart=%h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:update
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:update
 # 3: the pass ran, failed, printed its JSON line and handles its own push (REPORTED_FAILURE in
 # engine-update.ts). Every load failure of deno exits 1 and fails the unit.
 SuccessExitStatus=3

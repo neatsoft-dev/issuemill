@@ -1,28 +1,74 @@
 import { expect } from "@std/expect"
-import { netHosts } from "./engine-net-hosts.ts"
+import { netHosts, readNetHosts } from "./engine-net-hosts.ts"
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 
+/** An account tokens file whose ntfy server is `url`, among lines the engine never reads. */
+const accounts = (url: string) =>
+  `GH_TOKEN=secret\nNTFY_URL=${url}\nNTFY_TOPIC=real\nNTFY_TOKEN=tk_secret\n`
+
+/** A read of the account tokens file that fails the test if it is made. */
+const unread = () => Promise.reject(new Error(`the account tokens file was read`))
+
 Deno.test(`the ntfy and Woodpecker hosts are appended, each with its port`, () => {
-  expect(netHosts(env({
-    ENGINE_NTFY_URL: `https://ntfy.example.com`,
-    ENGINE_WOODPECKER_URL: `https://ci.example.com:8443/`,
-  }))).toBe(`,ntfy.example.com,ci.example.com:8443`)
+  expect(netHosts(
+    env({
+      ENGINE_NTFY_URL: `https://ntfy.example.com`,
+      ENGINE_WOODPECKER_URL: `https://ci.example.com:8443/`,
+    }),
+    null,
+  )).toBe(`,ntfy.example.com,ci.example.com:8443`)
 })
 
 Deno.test(`an unset or invalid address adds no host`, () => {
-  expect(netHosts(env({}))).toBe(``)
-  expect(netHosts(env({ ENGINE_WOODPECKER_URL: `https://ci.example.com` }))).toBe(`,ci.example.com`)
-  expect(netHosts(env({
-    ENGINE_NTFY_URL: `not a url`,
-    ENGINE_WOODPECKER_URL: `http://ci.example.com`,
-  }))).toBe(``)
-  expect(netHosts(env({ ENGINE_WOODPECKER_URL: `https://ci.example.com,evil.example` }))).toBe(``)
+  expect(netHosts(env({}), null)).toBe(``)
+  expect(netHosts(env({ ENGINE_WOODPECKER_URL: `https://ci.example.com` }), null))
+    .toBe(`,ci.example.com`)
+  expect(netHosts(
+    env({ ENGINE_NTFY_URL: `not a url`, ENGINE_WOODPECKER_URL: `http://ci.example.com` }),
+    accounts(`https://ntfy.example.org`),
+  )).toBe(``)
+  expect(netHosts(env({ ENGINE_WOODPECKER_URL: `https://ci.example.com,evil.example` }), null))
+    .toBe(``)
 })
 
 Deno.test(`one host named by both addresses is appended once`, () => {
-  expect(netHosts(env({
-    ENGINE_NTFY_URL: `https://example.com/ntfy`,
-    ENGINE_WOODPECKER_URL: `https://example.com`,
-  }))).toBe(`,example.com`)
+  expect(netHosts(
+    env({
+      ENGINE_NTFY_URL: `https://example.com/ntfy`,
+      ENGINE_WOODPECKER_URL: `https://example.com`,
+    }),
+    null,
+  )).toBe(`,example.com`)
+  expect(netHosts(
+    env({ ENGINE_WOODPECKER_URL: `https://example.com` }),
+    accounts(`https://example.com/ntfy`),
+  )).toBe(`,example.com`)
+})
+
+Deno.test(`with ENGINE_NTFY_URL set, its host is appended and the account tokens file is never read`, async () => {
+  let reads = 0
+  const read = () => {
+    reads++
+    return unread()
+  }
+  expect(await readNetHosts(env({ ENGINE_NTFY_URL: `https://ntfy.example.com` }), read))
+    .toBe(`,ntfy.example.com`)
+  expect(reads).toBe(0)
+})
+
+Deno.test(`without ENGINE_NTFY_URL, the host of the account tokens file's NTFY_URL is appended, where the pushes go`, async () => {
+  const read = () => Promise.resolve(accounts(`"https://ntfy.example.org"`))
+  expect(await readNetHosts(env({ ENGINE_NTFY_URL: ` ` }), read)).toBe(`,ntfy.example.org`)
+})
+
+Deno.test(`without ENGINE_NTFY_URL, an account tokens file that is missing, unreadable, without NTFY_URL or with a bad host adds nothing`, async () => {
+  const cases: (() => Promise<string>)[] = [
+    () => Promise.reject(new Deno.errors.NotFound(`gone`)),
+    () => Promise.reject(new Deno.errors.PermissionDenied(`no`)),
+    () => Promise.resolve(`NTFY_TOPIC=real\n`),
+    () => Promise.resolve(accounts(`https://a.example.org,b.example.org`)),
+    () => Promise.resolve(accounts(`ntfy.example.org`)),
+  ]
+  for (const read of cases) expect(await readNetHosts(env({}), read)).toBe(``)
 })

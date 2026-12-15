@@ -125,6 +125,29 @@ Deno.test("an installation with no old engine file skips the copy, records the c
   }
 })
 
+Deno.test("an installation that names no old engine file skips the copy, records the checkouts and exits with 0", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    await Deno.mkdir(`${dir}/code/shop/.git`, { recursive: true })
+    await Deno.writeTextFile(
+      `${dir}/code/shop/.git/config`,
+      `[remote "origin"]\n\turl = git@github.com:acme/shop.git\n`,
+    )
+    // Unset, and empty as infra/envs/.env.example leaves it.
+    for (const path of [undefined, ` `]) {
+      const settings: Record<string, string | undefined> = {
+        ENGINE_SQLITE_PATH: path,
+        ENGINE_CODE_ROOT: `${dir}/code`,
+      }
+      const values: unknown[][] = []
+      expect(await pass({ get: (name) => settings[name] }, recordingPostgres(values))).toBe(0)
+      expect(values.flat()).toContainEqual([`shop`])
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
 Deno.test("a run without DB_HOST exits with 1", async () => {
   expect(await main({ get: () => undefined })).toBe(1)
 })

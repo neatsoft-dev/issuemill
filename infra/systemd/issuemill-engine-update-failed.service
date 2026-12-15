@@ -12,7 +12,7 @@ Description=Issuemill (next): push that the engine update cannot run
 Type=oneshot
 # sh and its tools, deno, and gitleaks for engine:push.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
-# engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network; these win.
-Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-ExecStart=-/bin/sh %Y/../scripts/engine-update-failed.sh failed
+# engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network;
+# engine-db-env.sh sets them from its DB_HOST_PORT, where this host reaches Postgres.
+ExecStart=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh %Y/../scripts/engine-update-failed.sh failed
 TimeoutStartSec=2min

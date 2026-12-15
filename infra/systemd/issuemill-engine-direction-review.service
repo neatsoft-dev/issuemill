@@ -10,11 +10,11 @@ After=network-online.target
 [Service]
 Type=oneshot
 # The database credentials come from infra/envs/.env, which `deno task engine:direction-review`
-# loads; these win over the file's DB_HOST and DB_PORT, which name the Compose network, not this
-# host. The run's unit gets this PATH, and `claude` is in %h/.local/bin.
+# loads; engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT, where this host reaches
+# Postgres, over the file's own, which name the Compose network. The run's unit gets this PATH,
+# and `claude` is in %h/.local/bin.
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
-Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-ExecStart=%h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:direction-review
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:direction-review
 # Long enough for the memory checkout's fetch and the start of each run's unit, not for the runs.
 TimeoutStartSec=15min
 Nice=10

@@ -72,8 +72,8 @@ export async function mirrorCheckouts(
 
 /**
  * One pass, then the checkouts; answers the exit code: 1 when either failed. An installation with
- * no old engine has no file at `ENGINE_SQLITE_PATH`: the copy is skipped, saying so, and the
- * checkouts are still recorded, since "Add project" needs them.
+ * no old engine leaves `ENGINE_SQLITE_PATH` empty or has no file there: the copy is skipped, saying
+ * so, and the checkouts are still recorded, since "Add project" needs them.
  */
 export async function pass(
   env: EnvReader,
@@ -82,11 +82,14 @@ export async function pass(
 ): Promise<number> {
   let source: DatabaseSync | undefined
   try {
-    const path = engineSqlitePath(env)
-    if (!(await files.exists(path))) {
-      console.log(
-        JSON.stringify({ msg: `engine-mirror skipped`, reason: `no old engine at ${path}` }),
-      )
+    const path = env.get(`ENGINE_SQLITE_PATH`)?.trim() ?? ``
+    const skip = path === ``
+      ? `ENGINE_SQLITE_PATH is empty`
+      : await files.exists(path)
+      ? null
+      : `no old engine at ${path}`
+    if (skip) {
+      console.log(JSON.stringify({ msg: `engine-mirror skipped`, reason: skip }))
       return await mirrorCheckouts(env, sql, files) ? 0 : 1
     }
     source = openEngineSqlite(path)

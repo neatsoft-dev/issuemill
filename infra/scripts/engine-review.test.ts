@@ -30,7 +30,7 @@ Deno.test(`the review unit only starts the runs, with claude and deno on its PAT
   expect(unit).toMatch(/^TimeoutStartSec=30min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:%h\/\.deno\/bin:/m)
   expect(unit).toMatch(
-    /^ExecStart=%h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:review$/m,
+    /^ExecStart=\/bin\/sh %Y\/\.\.\/scripts\/engine-db-env\.sh %h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:review$/m,
   )
 })
 

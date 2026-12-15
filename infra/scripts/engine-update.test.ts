@@ -1349,7 +1349,10 @@ Deno.test(`a reported failure succeeds the update unit, and only a pass that can
   const [failed] = values(unit, `OnFailure`)
   const handler = await Deno.readTextFile(`infra/systemd/${failed}`)
   // `-`: a handler that fails never fails its own unit.
-  expect(values(handler, `ExecStart`)).toEqual([`-${HANDLER} failed`])
+  // engine-db-env.sh: the handler writes to the database the installation's env file names.
+  expect(values(handler, `ExecStart`)).toEqual([
+    `-/bin/sh %Y/../scripts/engine-db-env.sh ${HANDLER} failed`,
+  ])
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, unknown>
   }
