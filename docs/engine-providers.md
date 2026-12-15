@@ -87,7 +87,7 @@ So, for now, a Codex account suits a trial write run, not regular work.
 
 | Run's model           | Codex model     |
 | --------------------- | --------------- |
-| `opus`, `sonnet`      | `gpt-6.2-sol`   |
+| `opus`, `sonnet`      | `gpt-6.3-astra` |
 | `haiku`               | `gpt-6.1-terra` |
 | a name starting `gpt-` | itself          |
 
@@ -156,9 +156,11 @@ a slug such as `gemini-4-carbon-high`, which carries its own.
 The brief comes on standard input as one stream-json `user` message, a single line
 `{"event":"user","message":{"role":"user","content":"<brief>"}}` (`agyStdin` in `agy.ts`). Since
 `agy` 1.5.27, `-p` takes the prompt as its value, and an argument holds at most 128 KiB; the
-stream-json input keeps longer briefs working. `opus` runs on `gemini-4-carbon-high`, `sonnet` on
+stream-json input keeps longer briefs working. `opus` runs on `gemini-4-neon-medium`, `sonnet` on
 `gemini-4-neon-high`, `haiku` on `gemini-4-hydrogen-medium`, and a name starting `gemini-` runs as
-it is. The run's environment adds `ENGINE_AGY_HOOK` (its hook script) and
+it is. `opus` gets Neon, not the pro tier Carbon, because a blind benchmark found Neon 4.2x
+cheaper with better quality ([#1287](https://github.com/spy4x/issuemill/issues/1287));
+a run that names `gemini-4-carbon-high` still gets Carbon. The run's environment adds `ENGINE_AGY_HOOK` (its hook script) and
 `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 
 **Guards.** The same as for Codex: the gh shim comes first on the run's `PATH`, and the two guards

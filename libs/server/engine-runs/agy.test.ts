@@ -29,7 +29,10 @@ import { ANSWER, RUN } from "./testing/sample.ts"
 
 const PATHS = { dir: `/runs/x`, stopFlag: `/runs/x/stop`, messages: `/runs/x/messages` }
 const WRITE_RUN = { ...RUN, mode: RunMode.Write, model: `opus`, effort: `high` }
-const PRO = `gemini-4-carbon-high`
+/** The model the `opus` tier runs on. */
+const OPUS = `gemini-4-neon-medium`
+/** A model a run names itself, priced as it is: the stream tests read their costs at it. */
+const CARBON = `gemini-4-carbon-high`
 
 Deno.test(`agyArgs starts agy headless with the answer schema and permissions skipped`, () => {
   const args = agyArgs(WRITE_RUN, PATHS)
@@ -42,7 +45,7 @@ Deno.test(`agyArgs starts agy headless with the answer schema and permissions sk
     `--json-schema`,
     JSON.stringify(RESULT_JSON_SCHEMA),
     `--model`,
-    PRO,
+    OPUS,
     `--dangerously-skip-permissions`,
   ])
   expect(JSON.parse(args[6]).type).toBe(`object`)
@@ -76,8 +79,9 @@ Deno.test(`agyArgs refuses a read run and a resumed run`, () => {
 })
 
 Deno.test(`agyModel maps Claude tiers to Gemini and passes a gemini name through`, () => {
-  expect(agyModel(`opus`)).toBe(PRO)
-  expect(agyModel(`claude-opus-5-5`)).toBe(PRO)
+  expect(agyModel(`opus`)).toBe(OPUS)
+  expect(agyModel(`claude-opus-5-5`)).toBe(OPUS)
+  expect(agyModel(CARBON)).toBe(CARBON)
   expect(agyModel(`sonnet`)).toBe(`gemini-4-neon-high`)
   expect(agyModel(`claude-sonnet-5-5`)).toBe(`gemini-4-neon-high`)
   expect(agyModel(`haiku`)).toBe(`gemini-4-hydrogen-medium`)
@@ -97,14 +101,14 @@ Deno.test(`agyUsage keeps the input as agy reports it, without the cache reads`,
 })
 
 Deno.test(`readAgyEvents reads the recorded transcript's activity, calls and outcome`, () => {
-  const facts = readAgyEvents(AGY_TRANSCRIPT, PRO)
+  const facts = readAgyEvents(AGY_TRANSCRIPT, CARBON)
   expect(facts.activity).toBe(`Git rebase ...`)
   expect(facts.tools).toEqual([])
   expect(facts.limits).toBeNull()
   expect(facts.calls.map((call) => call.id)).toEqual([`c3b66b04-...:3`, `c3b66b04-...:4`])
   expect(facts.calls[0]).toEqual({
     id: `c3b66b04-...:3`,
-    model: PRO,
+    model: CARBON,
     usage: { input_tokens: 10302, output_tokens: 582, cache_read_input_tokens: 8113 },
   })
   // No schema in the recorded run, so no answer: it ends failed, with its cost kept. 10,418
@@ -113,8 +117,8 @@ Deno.test(`readAgyEvents reads the recorded transcript's activity, calls and out
 })
 
 Deno.test(`readAgyEvents never counts the result's running total as a call`, () => {
-  const facts = readAgyEvents(AGY_TRANSCRIPT, PRO)
-  const steps = facts.calls.reduce((sum, call) => sum + (callCost(PRO, call.usage) ?? 0), 0)
+  const facts = readAgyEvents(AGY_TRANSCRIPT, CARBON)
+  const steps = facts.calls.reduce((sum, call) => sum + (callCost(CARBON, call.usage) ?? 0), 0)
   expect(facts.calls).toHaveLength(2)
   // The two step calls sum to the result's total, give or take one micro of rounding each.
   expect(Math.abs(steps - (facts.outcome?.costMicros ?? 0))).toBeLessThanOrEqual(1)
@@ -144,7 +148,7 @@ Deno.test(`readAgyEvents keeps the last words, cut to their limit`, () => {
 })
 
 Deno.test(`readAgyEvents takes the structured output of a successful result as the answer`, () => {
-  const facts = readAgyEvents([agyResultLine(`SUCCESS`, ANSWER)], PRO)
+  const facts = readAgyEvents([agyResultLine(`SUCCESS`, ANSWER)], CARBON)
   expect(facts.outcome?.result).toEqual({ ...ANSWER, subtype: `success` })
   expect(facts.outcome?.turns).toBe(2)
   // 1M uncached input, 500k cache reads and 100k output at Carbon's rates: $4 + $0.10 + $2.
@@ -171,7 +175,9 @@ Deno.test(`readAgyEvents notes an answer that does not match the schema`, () => 
 Deno.test(`readAgyEvents prices at the init line's model, and leaves an unknown model unpriced`, () => {
   // Hydrogen: 1M input at $1.50, 500k cache reads at $0.075 and 100k output at $7.50.
   const init = JSON.stringify({ event: `init`, init: { model: `gemini-4-hydrogen-medium` } })
-  expect(readAgyEvents([init, agyResultLine(`SUCCESS`)], PRO).outcome?.costMicros).toBe(2_287_500)
+  expect(readAgyEvents([init, agyResultLine(`SUCCESS`)], CARBON).outcome?.costMicros).toBe(
+    2_287_500,
+  )
   expect(readAgyEvents([agyResultLine(`SUCCESS`)], `gemini-4-neon-high`).outcome?.costMicros)
     .toBe(4_575_000)
   expect(readAgyEvents([agyResultLine(`SUCCESS`)], `gemini-unknown`).outcome?.costMicros)
@@ -184,20 +190,20 @@ const initLine = (model: string) => JSON.stringify({ event: `init`, init: { mode
 const [STEP_A, STEP_B] = AGY_TRANSCRIPT.filter((line) => line.includes(`"usage"`))
 
 Deno.test(`readAgyEvents prices a later batch at the init model an earlier batch named`, () => {
-  const first = readAgyEvents([initLine(HYDROGEN), STEP_A], PRO)
-  const second = readAgyEvents([STEP_B, agyResultLine(`SUCCESS`)], PRO, first.state)
+  const first = readAgyEvents([initLine(HYDROGEN), STEP_A], CARBON)
+  const second = readAgyEvents([STEP_B, agyResultLine(`SUCCESS`)], CARBON, first.state)
   expect(second.calls[0].model).toBe(HYDROGEN)
   expect(second.outcome?.costMicros).toBe(2_287_500)
 })
 
 Deno.test(`readAgyEvents prices at the run's model while no batch named one`, () => {
-  const first = readAgyEvents([STEP_A], PRO)
-  expect(readAgyEvents([STEP_B], PRO, first.state).calls[0].model).toBe(PRO)
+  const first = readAgyEvents([STEP_A], CARBON)
+  expect(readAgyEvents([STEP_B], CARBON, first.state).calls[0].model).toBe(CARBON)
 })
 
 Deno.test(`readAgyEvents prices at a later batch's init model over an earlier one`, () => {
-  const first = readAgyEvents([initLine(`gemini-4-neon-high`)], PRO)
-  const second = readAgyEvents([initLine(HYDROGEN), STEP_A], PRO, first.state)
+  const first = readAgyEvents([initLine(`gemini-4-neon-high`)], CARBON)
+  const second = readAgyEvents([initLine(HYDROGEN), STEP_A], CARBON, first.state)
   expect(second.calls[0].model).toBe(HYDROGEN)
 })
 

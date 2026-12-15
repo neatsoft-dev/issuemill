@@ -70,6 +70,18 @@ Deno.test(`cache writes and a long Haiku prompt use their own rates`, () => {
   expect(callMicros(`claude-haiku-5-5`, { input_tokens: 100_000 })).toBe(10_000)
 })
 
+Deno.test(`GPT-6.3 Astra has its own price, and its long-context rates over 272K`, () => {
+  const call = (input: number) => ({
+    input_tokens: input,
+    output_tokens: 100_000,
+    cache_read_input_tokens: 100_000,
+  })
+  // A 272,000-token prompt (input plus cache reads): 172K x $8 + 100K x $40 + 100K x $0.40.
+  expect(callMicros(`gpt-6.3-astra`, call(172_000))).toBe(5_416_000)
+  // One token more: 172,001 x $16 + 100K x $60 + 100K x $0.80.
+  expect(callMicros(`gpt-6.3-astra`, call(172_001))).toBe(8_832_016)
+})
+
 Deno.test(`a call costs what the old engine stored, rounded after summing dollars`, () => {
   // Summing micro-dollars first gives 154,410 for this call; the old engine stored 154,409.
   expect(callCost(`claude-opus-5`, {

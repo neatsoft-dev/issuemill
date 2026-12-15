@@ -19,12 +19,12 @@ import type { UsageReading, UsageWindow } from "./usage.ts"
 
 /**
  * The Codex model each Claude tier runs as; a model named `gpt-…` passes through as it is, and any
- * other name runs as the `sonnet` tier's. The default as of 2026-12-01: GPT-6.2 Sol is what
- * OpenAI recommends for everyday coding, GPT-6.1 Terra the cheaper one.
+ * other name runs as the `sonnet` tier's. The default as of 2026-12-15: GPT-6.3 Astra is the model
+ * the owner's rules name for leads and implementers, GPT-6.1 Terra the cheaper one.
  */
 export const CODEX_MODELS = {
-  opus: `gpt-6.2-sol`,
-  sonnet: `gpt-6.2-sol`,
+  opus: `gpt-6.3-astra`,
+  sonnet: `gpt-6.3-astra`,
   haiku: `gpt-6.1-terra`,
 } as const
 

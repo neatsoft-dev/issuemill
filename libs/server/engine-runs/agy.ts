@@ -18,12 +18,13 @@ import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 
 /**
- * The Antigravity model a Claude tier runs on. A default, chosen by the engine, not the owner:
- * Carbon, the pro tier priced like Opus 5.5, for `opus`; Neon, one step under it, for `sonnet`;
- * Hydrogen, the cheapest, for `haiku`. A `gemini-` name passes through unchanged.
+ * The Antigravity model a Claude tier runs on. Neon at medium effort for `opus`, since a blind
+ * benchmark found it 4.2x cheaper than Carbon, the pro tier, with better quality (issue #1287);
+ * Neon at high for `sonnet`; Hydrogen, the cheapest, for `haiku`. A
+ * `gemini-` name passes through unchanged, so a run that asks for `gemini-4-carbon-high` gets Carbon.
  */
 export const AGY_MODELS: Record<string, string> = {
-  opus: `gemini-4-carbon-high`,
+  opus: `gemini-4-neon-medium`,
   sonnet: `gemini-4-neon-high`,
   haiku: `gemini-4-hydrogen-medium`,
 }

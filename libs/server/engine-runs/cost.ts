@@ -38,6 +38,13 @@ export const PRICES: Record<string, Price> = {
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.10 },
   // OpenAI's API list prices as of 2026-12-01, for a Codex run's estimate (docs/engine-providers.md):
   // a ChatGPT plan bills none of it, as a Claude plan bills none of Claude's.
+  // GPT-6.3 Astra's, checked 2026-12-15: its long-context rates apply over 272K prompt tokens.
+  "gpt-6.3-astra": {
+    input: 8,
+    output: 40,
+    cacheRead: 0.40,
+    longPrompt: { over: 272_000, input: 16, output: 60, cacheRead: 0.80 },
+  },
   "gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.40 },
   "gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.10 },
   "gpt-6.1-sol": { input: 2, output: 10, cacheRead: 0.10 },

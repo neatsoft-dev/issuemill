@@ -2501,7 +2501,7 @@ async function codexWorld(sql: postgres.Sql): Promise<World> {
   return w
 }
 
-/** Codex's stream of a turn that costs `input` uncached tokens on gpt-6.2-sol, then `last`. */
+/** Codex's stream of a turn that costs `input` uncached tokens on gpt-6.3-astra, then `last`. */
 const codexLines = (input: number, last: string) =>
   [
     JSON.stringify({ type: `thread.started`, thread_id: `0199a213-81c0-7800-8aa1-bbab2a035a53` }),
@@ -2523,7 +2523,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     const w = await codexWorld(sql)
     w.env.set(`OPENAI_API_KEY`, `fake-openai-key`)
     w.env.set(`SOME_NEW_SECRET`, `fake-new-secret`)
-    // 100,000 uncached input tokens at $2 per million: $0.20.
+    // 100,000 uncached input tokens at $8 per million: $0.80.
     w.claude.run = (events) => {
       w.files.append(events, codexLines(100_000, answerLine))
       return 0
@@ -2532,7 +2532,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     expect((await getRun(sql, id))!.provider).toBe(Provider.Codex)
     expect((await supervise(w.deps, id)).code).toBe(0)
     const argv = w.execs[0]
-    expect(argv.slice(7, 12)).toEqual([`codex`, `exec`, `--json`, `-m`, `gpt-6.2-sol`])
+    expect(argv.slice(7, 12)).toEqual([`codex`, `exec`, `--json`, `-m`, `gpt-6.3-astra`])
     const [schema] = codexRunFiles(runFiles(RUNS_DIR, id).dir)
     expect(w.files.text(schema.path)).toBe(schema.text)
     expect(w.childEnvs[0].CODEX_HOME).toBe(CODEX_HOME)
@@ -2553,7 +2553,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
       output: { id, status: `done` },
     })
     const run = (await getRun(sql, id))!
-    expect(run.costMicros).toBe(200_000)
+    expect(run.costMicros).toBe(800_000)
     expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
     const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
     expect(tools.map((event) => event.detail)).toEqual([`Shell`])
@@ -2586,11 +2586,11 @@ Deno.test(`the supervisor stops a Codex run whose estimate passes its budget, an
     const w = await codexWorld(sql)
     const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
     const run = (await getRun(sql, id))!
-    // The thread's 40,000 tokens so far: $0.08, under the $0.10 budget; then 60,000: $0.12.
-    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(40_000, ``))
+    // The thread's 10,000 tokens so far: $0.08, under the $0.10 budget; then 15,000: $0.12.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(10_000, ``))
     await watchOnce(w.deps, run)
     expect(w.runner.stopped).toEqual([])
-    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(60_000, ``))
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(15_000, ``))
     await watchOnce(w.deps, run)
     await watchOnce(w.deps, run)
     expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
@@ -2612,7 +2612,8 @@ Deno.test(`the supervisor still stops a Codex run over its budget when its usage
     const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
     const run = (await getRun(sql, id))!
     w.deps.signIn = unreadable
-    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(60_000, ``))
+    // 15,000 tokens: $0.12, over the $0.10 budget.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(15_000, ``))
     await watchOnce(w.deps, run)
     expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
     const stopped = (await runEvents(sql, id)).find((event) => event.kind === RunEventKind.Stop)
@@ -2639,8 +2640,8 @@ Deno.test(`a Codex run that wrote its answer before the supervisor's budget stop
     const w = await codexWorld(sql)
     const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
     const run = (await getRun(sql, id))!
-    // The answer, then the turn's 60,000 tokens: $0.12, over the $0.10 budget.
-    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(60_000, answerLine))
+    // The answer, then the turn's 15,000 tokens: $0.12, over the $0.10 budget.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(15_000, answerLine))
     await watchOnce(w.deps, run)
     expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
     w.env.set(`SERVICE_RESULT`, `success`)
@@ -2832,8 +2833,8 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
     const w = await agyWorld(sql)
     w.env.set(`GEMINI_API_KEY`, `fake-gemini-key`)
     w.claude.run = (events) => {
-      // One step of 10,302 uncached, 8,113 cached and 582 output tokens on gemini-4-carbon:
-      // $0.0544706.
+      // One step of 10,302 uncached, 8,113 cached and 582 output tokens on gemini-4-neon, $3, $0.15
+      // and $15 per million: $0.030906 + $0.00121695 + $0.00873 = $0.04085295.
       const lines = [
         AGY_TRANSCRIPT[0],
         AGY_TRANSCRIPT[2],
@@ -2856,7 +2857,7 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
     ])
     expect(argv).not.toContain(`-p`)
     expect(argv).toContain(`--dangerously-skip-permissions`)
-    expect(argv).toContain(`gemini-4-carbon-high`)
+    expect(argv).toContain(`gemini-4-neon-medium`)
     const hook = `${runFiles(RUNS_DIR, id).dir}/agy-hook.sh`
     expect(w.files.text(hook)).toContain(runFiles(RUNS_DIR, id).stopFlag)
     expect(w.childEnvs[0].ENGINE_AGY_HOOK).toBe(hook)
@@ -2868,7 +2869,7 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
       output: { id, status: `done` },
     })
     const run = (await getRun(sql, id))!
-    expect(run.costMicros).toBe(54_471)
+    expect(run.costMicros).toBe(40_853)
     expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
     const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
     expect(tools.map((event) => event.detail)).toEqual([`run_command`])

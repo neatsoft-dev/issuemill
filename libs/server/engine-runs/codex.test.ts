@@ -163,7 +163,7 @@ Deno.test(`the command line runs codex exec with the run's model, effort, schema
     `exec`,
     `--json`,
     `-m`,
-    `gpt-6.2-sol`,
+    `gpt-6.3-astra`,
     `-c`,
     `model_reasoning_effort="xhigh"`,
   ])
@@ -258,12 +258,12 @@ Deno.test(`a null Codex writes for an optional field is dropped before the answe
 Deno.test(`each Claude tier runs as its Codex model, and a gpt- model as itself`, () => {
   expect([`opus`, `sonnet`, `haiku`, `claude-haiku-5-5`, `gpt-5.4`, `other`].map(codexModel))
     .toEqual([
-      `gpt-6.2-sol`,
-      `gpt-6.2-sol`,
+      `gpt-6.3-astra`,
+      `gpt-6.3-astra`,
       `gpt-6.1-terra`,
       `gpt-6.1-terra`,
       `gpt-5.4`,
-      `gpt-6.2-sol`,
+      `gpt-6.3-astra`,
     ])
 })
 
