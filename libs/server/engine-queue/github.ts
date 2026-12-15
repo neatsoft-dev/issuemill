@@ -285,6 +285,38 @@ export const TITLED_FIELDS = `number,title,author`
 /** An open issue as {@link GitHub.openIssueByTitle}'s search gives it. */
 const Titled = type({ number: `number.integer > 0`, title: `string`, author: Login })
 
+/** An open issue or a merged PR as {@link GitHub.openIssueTexts} and the PR list give it. */
+const Texted = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  "body?": `string | null`,
+  author: Login,
+  "mergedAt?": Time.or(`null`),
+  "mergeCommit?": type({ oid: `string` }).or(`null`),
+})
+
+/** An issue or a PR with its text, as untrusted input, for the red-main filer to compare. */
+export interface Texted {
+  number: number
+  title: string
+  body: string
+  /** The author's login, `null` for a deleted account. */
+  author: string | null
+  /** When a PR merged; `null` for an issue. */
+  mergedAt: string | null
+  /** The commit a PR merged as on its base branch; `null` for an issue or when GitHub names none. */
+  mergeCommit: string | null
+}
+
+const texted = (item: typeof Texted.infer): Texted => ({
+  number: item.number,
+  title: item.title,
+  body: item.body ?? ``,
+  author: item.author?.login ?? null,
+  mergedAt: item.mergedAt ?? null,
+  mergeCommit: item.mergeCommit?.oid ?? null,
+})
+
 /**
  * The newest commits of a repository's default branch, their combined check states and their first
  * 100 checks of either kind: commit statuses (Woodpecker, CircleCI's statuses) and check runs
@@ -827,6 +859,16 @@ export interface GitHub {
    * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Throws when `gh` fails.
    */
   openIssueByTitle(repo: string, prefix: string, author: string): Promise<string | null>
+  /**
+   * The newest 100 open issues of `repo` with their text, any author, without the rate-limited
+   * search API; the caller filters. Throws when `gh` fails.
+   */
+  openIssueTexts(repo: string): Promise<Texted[]>
+  /**
+   * The newest 50 merged PRs of `repo` with their text and merge time, any author, without the
+   * search API; the caller filters. Throws when `gh` fails.
+   */
+  mergedPullTexts(repo: string): Promise<Texted[]>
   /**
    * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, it is
    * opened again without any, so a repository missing a label still gets its issue. Throws when
@@ -1457,6 +1499,21 @@ export function ghCli(exec: Exec): GitHub {
         .filter((issue) => issue.title.startsWith(prefix) && issue.author?.login === author)
         .sort((a, b) => b.number - a.number)[0]
       return hit ? `${checked}#${hit.number}` : null
+    },
+    async openIssueTexts(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--limit`, `100`]
+      return (await gh([...list, `--json`, `number,title,body,author`], Texted.array()))
+        .map(texted)
+    },
+    async mergedPullTexts(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`pr`, `list`, `-R`, checked, `--state`, `merged`, `--limit`, `50`]
+      return (await gh(
+        [...list, `--json`, `number,title,body,author,mergedAt,mergeCommit`],
+        Texted.array(),
+      ))
+        .map(texted)
     },
     async createIssue(repo, title, body, labels) {
       const [checked] = parts(`${repo}#1`)

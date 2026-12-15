@@ -6,7 +6,9 @@
  * Merge on green holds every PR of a repository with a row, except the fix issue's
  * (`merge-green.ts`). {@link livePlan} decides, {@link liveRedMains} acts. Every step is safe to
  * repeat: the row is claimed first, an open fix issue is adopted before one is filed, and the push
- * is recorded on the row. Outcomes are log lines; nothing throws out of a pass.
+ * is recorded on the row. A red main only on CI load ({@link loadOnly}) and one whose failing
+ * tests the owner's open issue or just-merged PR names ({@link namingIssue}, {@link namingPull})
+ * file no issue. Outcomes are log lines; nothing throws out of a pass.
  *
  * @module
  */
@@ -14,7 +16,18 @@ import type postgres from "postgres"
 import { install } from "@server/engine-settings/install.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
-import type { GitHub, IssueState, MainCommit } from "./github.ts"
+import { DEFAULT_CI_PENDING } from "@domain/engine"
+import {
+  type CiFault,
+  type CiPipelines,
+  classifyLog,
+  type LogReading,
+  MAX_TESTS,
+  pipelineRef,
+  redSteps,
+} from "./ci-flake.ts"
+import type { GitHub, IssueState, MainCommit, Texted } from "./github.ts"
+import type { LoadSignals } from "./load-hold.ts"
 import {
   canceled,
   deciding,
@@ -24,7 +37,7 @@ import {
   RED_CHECK,
   UNFINISHED,
 } from "./merge-green.ts"
-import { readOwnPause, readOwnProjects } from "./own-settings.ts"
+import { readOwnLoadLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { type RedMain, redMainTitle } from "./red-main.ts"
 import { liveProjects } from "./store.ts"
 import { pipelineUrl } from "./wakes.ts"
@@ -52,6 +65,11 @@ export interface RedRead {
   commit: string
   /** The oldest commit of the red run the deciding commit ends, newest first. */
   firstRed: string
+  /**
+   * The commits of main newer than the deciding one, newest first. The red pipeline ran with every
+   * older commit in, so only a merge among these can be its fix.
+   */
+  newer: string[]
   /** The failed Woodpecker push pipeline's number on the installation's server, else 0. */
   pipeline: number
   /** The failed check's address: the Woodpecker push pipeline's first, or `null`. */
@@ -123,7 +141,8 @@ export function readMain(main: MainRead): MainCall {
     .map((c) => c.context)
   const woodpecker = url ? pipelineUrl().exec(url) : null
   const pipeline = woodpecker ? Number(woodpecker[2]) : 0
-  return { kind: `red`, red: { commit: commit.oid, firstRed, pipeline, url, failed } }
+  const newer = commits.slice(0, at).map((c) => c.oid)
+  return { kind: `red`, red: { commit: commit.oid, firstRed, newer, pipeline, url, failed } }
 }
 
 /** The state of a row's fix issue: GitHub's, `none` without one, `unknown` when unread. */
@@ -165,6 +184,88 @@ export function livePlan(call: MainCall, row: LiveRedRow | null, fix: FixState):
   }
 }
 
+/** The faults CI load causes: a step out of time, a missed Lighthouse score, a missed clock. */
+export const LOAD_FAULTS: readonly CiFault[] = [`timeout`, `lighthouse`, `timing`]
+
+/** The most failing tests compared with issues and PRs; more files a fix issue. */
+export const MAX_FIX_TESTS = 10
+
+/** How long a merged PR naming every failing test holds the filer back. */
+export const FIXED_WITHIN_MS = 24 * 60 * 60 * 1000
+
+/** One log reading per failed step of a red main's pipeline, or `null` when any was not read. */
+export type Readings = LogReading[] | null
+
+/**
+ * The load faults of `readings` when the CI backlog is over its limit (0 is off) and every failed
+ * step ended on one, so the red main is load, not a bug; else `null`. An unread backlog or log,
+ * or no failed step, is `null`. Pure.
+ */
+export function loadOnly(
+  readings: Readings,
+  backlog: number | null,
+  limit: number,
+): CiFault[] | null {
+  if (limit <= 0 || backlog === null || backlog <= limit) return null
+  if (!readings || readings.length === 0) return null
+  const faults = readings.map((reading) => reading.fault)
+  if (!faults.every((fault) => fault !== null && LOAD_FAULTS.includes(fault))) return null
+  return [...new Set(faults as CiFault[])]
+}
+
+/**
+ * The failing tests `readings` name, as untrusted text, when every failed step names at least one
+ * and fewer than {@link MAX_TESTS}, and they are at most {@link MAX_FIX_TESTS} in all; else none,
+ * so the filer files. A reading keeps only {@link MAX_TESTS} names, so a step naming that many may
+ * have failed more. Pure.
+ */
+export function failingTestsOf(readings: Readings): string[] {
+  const unknown = (reading: LogReading) =>
+    reading.tests.length === 0 || reading.tests.length >= MAX_TESTS
+  if (!readings || readings.some(unknown)) return []
+  const tests = [...new Set(readings.flatMap((reading) => reading.tests))]
+  return tests.length > MAX_FIX_TESTS ? [] : tests
+}
+
+/** Whether `item`'s title or body holds every one of `tests`, case-sensitive. */
+const namesAll = (tests: readonly string[], item: Texted) =>
+  tests.every((test) => item.title.includes(test) || item.body.includes(test))
+
+/**
+ * The newest of `issues` that `owner` opened and that names every one of `tests`, or `null`; none
+ * without tests. Another author's issue never counts, so nobody else can silence the filer. Pure.
+ */
+export function namingIssue(
+  tests: readonly string[],
+  issues: readonly Texted[],
+  owner: string,
+): Texted | null {
+  if (tests.length === 0) return null
+  return issues.filter((issue) => issue.author === owner && namesAll(tests, issue))
+    .sort((a, b) => b.number - a.number)[0] ?? null
+}
+
+/**
+ * The first of `pulls` that `owner` opened, that merged within {@link FIXED_WITHIN_MS} of `now` as
+ * one of the `newer` commits of main and that names every one of `tests`, or `null`; none without
+ * tests. The red pipeline ran with every older commit in, so the PR that broke a test, whose body
+ * may name it, never counts. Pure.
+ */
+export function namingPull(
+  tests: readonly string[],
+  pulls: readonly Texted[],
+  owner: string,
+  now: number,
+  newer: readonly string[],
+): Texted | null {
+  if (tests.length === 0) return null
+  return pulls.find((pull) =>
+    pull.author === owner && pull.mergeCommit !== null && newer.includes(pull.mergeCommit) &&
+    pull.mergedAt !== null &&
+    now - Date.parse(pull.mergedAt) <= FIXED_WITHIN_MS && namesAll(tests, pull)
+  ) ?? null
+}
+
 /** The engine's own red mains, in `tick_red_mains`. */
 export interface RedStore {
   read(repo: string): Promise<LiveRedRow | null>
@@ -202,7 +303,13 @@ export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
 export interface LiveRedDeps {
   github: Pick<
     GitHub,
-    `mainCommits` | `issueState` | `openIssueByTitle` | `createIssue` | `closeIssue`
+    | `mainCommits`
+    | `issueState`
+    | `openIssueByTitle`
+    | `openIssueTexts`
+    | `mergedPullTexts`
+    | `createIssue`
+    | `closeIssue`
   >
   store: RedStore
   push: Pusher
@@ -210,15 +317,28 @@ export interface LiveRedDeps {
   paused(): Promise<string | null>
   /** The repositories of the live projects, `owner/repo`. */
   repos(): Promise<string[]>
+  /** The failed pipeline's reads; `null` reads no log, so every red main files. */
+  ci: Pick<CiPipelines, `pipeline` | `stepLog`> | null
+  /** The CI workflows waiting for an agent, `null` when unread. */
+  ciPending(): Promise<number | null>
+  /** The CI backlog limit of the load hold, 0 when off. */
+  ciLimit(): Promise<number>
+  /** Now, in epoch milliseconds. */
+  now(): number
   log(line: string): void
 }
 
-/** The deps on this host's Postgres, through `github` and `push`. */
+/**
+ * The deps on this host's Postgres, through `github` and `push`. Without `ci` no log is read and
+ * without `signals` the CI backlog is unread, so both skips stay off and every red main files.
+ */
 export function hostLiveRedDeps(
   sql: postgres.Sql,
   github: LiveRedDeps[`github`],
   push: Pusher,
   log: (line: string) => void,
+  ci: LiveRedDeps[`ci`] = null,
+  signals: Pick<LoadSignals, `ciPending`> | null = null,
 ): LiveRedDeps {
   return {
     github,
@@ -229,7 +349,35 @@ export function hostLiveRedDeps(
       const live = await liveProjects(sql)
       return (await readOwnProjects(sql)).filter((p) => live.has(p.name)).map((p) => p.repo)
     },
+    ci,
+    ciPending: () => signals ? signals.ciPending() : Promise.resolve(null),
+    ciLimit: async () => (await readOwnLoadLimits(sql))?.ci ?? DEFAULT_CI_PENDING,
+    now: () => Date.now(),
     log,
+  }
+}
+
+/**
+ * One {@link classifyLog} reading per failed step of `red`'s Woodpecker push pipeline, or `null`
+ * without `ci`, for another CI, or when the pipeline, a step's id or a step's log is unread or no
+ * step failed. Never throws.
+ */
+async function readFailed(red: RedRead, ci: LiveRedDeps[`ci`]): Promise<Readings> {
+  const ref = ci && red.url ? pipelineRef(red.url) : null
+  if (!ci || !ref) return null
+  try {
+    const pipeline = await ci.pipeline(ref)
+    const steps = pipeline ? redSteps(pipeline) : []
+    if (steps.length === 0) return null
+    const readings: LogReading[] = []
+    for (const { id } of steps) {
+      const lines = id === undefined ? null : await ci.stepLog(ref, id)
+      if (!lines) return null
+      readings.push(classifyLog(lines))
+    }
+    return readings
+  } catch {
+    return null
   }
 }
 
@@ -281,12 +429,58 @@ Read the failed steps' logs, fix the cause in a pull request for this issue, and
 `
 }
 
-/** The fix issue of `red`: an open one the owner opened is adopted, else one is filed. */
-async function fileFix(repo: string, red: RedRead, github: LiveRedDeps[`github`]) {
-  const open = await github.openIssueByTitle(repo, FIX_TITLE, install().owner)
-  if (open) return { issue: open, adopted: true }
+/** What {@link fileFix} did: the fix issue, `null` for a fixing PR, and its log line. */
+interface Filed {
+  issue: string | null
+  line: string
+}
+
+/**
+ * The fix issue of `red`: an open `Red main:` issue the owner opened is adopted; else, with failing
+ * `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
+ * all merged in the last 24 hours as a commit newer than the red one files nothing; else one is filed. A failed issue or PR list
+ * files, with a log line.
+ */
+async function fileFix(
+  repo: string,
+  red: RedRead,
+  tests: readonly string[],
+  deps: LiveRedDeps,
+  log: (line: string) => void,
+): Promise<Filed> {
+  const { github } = deps
+  const owner = install().owner
+  const open = await github.openIssueByTitle(repo, FIX_TITLE, owner)
+  if (open) return { issue: open, line: `adopted fix issue ${open} for main of ${repo}` }
+  if (tests.length > 0) {
+    const issues = await github.openIssueTexts(repo).catch((error) => {
+      log(`open issues of ${repo} not read, filing: ${messageOf(error)}`)
+      return null
+    })
+    const named = issues && namingIssue(tests, issues, owner)
+    if (named) {
+      const issue = `${repo}#${named.number}`
+      return {
+        issue,
+        line: `adopted fix issue ${issue} naming the failing tests of main of ${repo}`,
+      }
+    }
+    const pulls = issues && await github.mergedPullTexts(repo).catch((error) => {
+      log(`merged PRs of ${repo} not read, filing: ${messageOf(error)}`)
+      return null
+    })
+    const pull = pulls && namingPull(tests, pulls, owner, deps.now(), red.newer)
+    if (pull) {
+      const merged = new Date(Date.parse(pull.mergedAt!)).toISOString()
+      return {
+        issue: null,
+        line: `no fix issue for main of ${repo}: ${repo}#${pull.number}, merged ${merged}, ` +
+          `names the failing tests; read again next pass`,
+      }
+    }
+  }
   const issue = await github.createIssue(repo, fixTitle(red), fixBody(repo, red), FIX_LABELS)
-  return { issue, adopted: false }
+  return { issue, line: `filed fix issue ${issue} for main of ${repo}` }
 }
 
 /** Reads, decides and acts on one repository. A failure throws, for {@link liveRedMains}. */
@@ -324,22 +518,35 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   }
   if (plan.act !== LiveAct.Red || call.kind !== `red`) return
   const { red } = call
+  const readings = plan.claim || plan.file ? await readFailed(red, deps.ci) : null
   if (plan.claim) {
+    const limit = await deps.ciLimit().catch(() => 0)
+    const backlog = limit > 0 ? await deps.ciPending().catch(() => null) : null
+    const faults = loadOnly(readings, backlog, limit)
+    if (faults) {
+      return log(
+        `main of ${repo} red at ${short(red.commit)} only on load faults (${
+          faults.join(`, `)
+        }) with CI backlog ${backlog} over ${limit}; read again next pass`,
+      )
+    }
     await deps.store.claim({ repo, pipeline: red.pipeline, issue: null })
     log(`main of ${repo} is red at ${short(red.commit)} (${pipelineText(red)}); merges held`)
   }
   let issue = plan.file ? null : row?.issue ?? null
+  let fixing = false
   if (plan.file) {
     try {
-      const filed = await fileFix(repo, red, deps.github)
-      await deps.store.setIssue(repo, filed.issue)
+      const filed = await fileFix(repo, red, failingTestsOf(readings), deps, log)
+      if (filed.issue) await deps.store.setIssue(repo, filed.issue)
       issue = filed.issue
-      log(`${filed.adopted ? `adopted` : `filed`} fix issue ${issue} for main of ${repo}`)
+      fixing = filed.issue === null
+      log(filed.line)
     } catch (error) {
       log(`fix issue for main of ${repo} not filed: ${messageOf(error)}`)
     }
   }
-  if (!plan.push) return
+  if (!plan.push || fixing) return
   const body = `main of ${repo} is red at ${short(red.commit)}: ${pipelineText(red)}; ` +
     (issue ? `fix issue ${issue}` : `no fix issue yet`)
   const sent = await deps.push({ kind: PushKind.Urgent, title: redMainTitle(repo), body }, null)

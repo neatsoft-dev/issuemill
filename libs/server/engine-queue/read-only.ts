@@ -43,6 +43,8 @@ export const GITHUB_READS = [
   `mainFile`,
   `stepIssues`,
   `openIssueByTitle`,
+  `openIssueTexts`,
+  `mergedPullTexts`,
   `pendingChecks`,
   `issueClosure`,
   `closingPulls`,

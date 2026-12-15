@@ -47,7 +47,7 @@ const MAX_ENCODED_LINE = MAX_LINE * 4
 /** The non-empty lines at the end of a log where a passing fault counts. */
 const TAIL = 50
 /** The most failing tests a reason names, and the characters kept of each name. */
-const MAX_TESTS = 10
+export const MAX_TESTS = 10
 const MAX_TEST_NAME = 160
 /** The characters kept of a step name in a reason. */
 const MAX_STEP_NAME = 80
@@ -460,7 +460,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
  * A pipeline's failed steps. Service containers (Postgres, Valkey) end `killed` on a normal
  * teardown, so they never count.
  */
-function redSteps(pipeline: Pipeline): Step[] {
+export function redSteps(pipeline: Pipeline): Step[] {
   return (pipeline.workflows ?? []).flatMap((workflow) => workflow.children ?? [])
     .filter((step) => step.type !== `service` && RED.includes(step.state))
 }

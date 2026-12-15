@@ -1255,6 +1255,77 @@ Deno.test(`named pulls throw when gh prints no answer`, async () => {
   await expect(github.namedPulls([`acme/seed#2`])).rejects.toThrow(`HTTP 502`)
 })
 
+Deno.test(`open issue texts list the newest 100 open issues of any author without a search`, async () => {
+  const { fake, github } = setup()
+  const named = Object.assign(issue(4), { body: `fixes the spec` })
+  const deleted = Object.assign(issue(6), { body: null, author: null })
+  fake.issues.set(`acme/shop`, [
+    named,
+    deleted,
+    Object.assign(issue(7), { author: { login: `x` } }),
+  ])
+  expect(await github.openIssueTexts(`acme/shop`)).toEqual([
+    {
+      number: 4,
+      title: `Issue 4`,
+      body: `fixes the spec`,
+      author: `acme`,
+      mergedAt: null,
+      mergeCommit: null,
+    },
+    { number: 6, title: `Issue 6`, body: ``, author: null, mergedAt: null, mergeCommit: null },
+    { number: 7, title: `Issue 7`, body: ``, author: `x`, mergedAt: null, mergeCommit: null },
+  ])
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `issue`,
+    `list`,
+    `-R`,
+    `acme/shop`,
+    `--state`,
+    `open`,
+    `--limit`,
+    `100`,
+    `--json`,
+    `number,title,body,author`,
+  ])
+  fake.failing.add(`acme/shop`)
+  await expect(github.openIssueTexts(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
+})
+
+Deno.test(`merged pull texts list the newest 50 merged PRs with their merge time and commit`, async () => {
+  const { fake, github } = setup()
+  const pull = (number: number, mergedAt: unknown, mergeCommit: unknown = { oid: `f00d` }) => ({
+    number,
+    title: `fix: spec ${number}`,
+    body: `names a spec`,
+    author: { login: `acme` },
+    mergedAt,
+    mergeCommit,
+  })
+  fake.pulls.set(`acme/shop`, [pull(9, `2026-12-15T10:00:00Z`), pull(8, null, null)])
+  const text = { title: `fix: spec 9`, body: `names a spec`, author: `acme` }
+  expect(await github.mergedPullTexts(`acme/shop`)).toEqual([
+    { number: 9, ...text, mergedAt: `2026-12-15T10:00:00Z`, mergeCommit: `f00d` },
+    { number: 8, ...text, title: `fix: spec 8`, mergedAt: null, mergeCommit: null },
+  ])
+  expect(fake.calls[0].slice(1, 9)).toEqual([
+    `pr`,
+    `list`,
+    `-R`,
+    `acme/shop`,
+    `--state`,
+    `merged`,
+    `--limit`,
+    `50`,
+  ])
+  expect(fake.calls[0].at(-1)).toBe(`number,title,body,author,mergedAt,mergeCommit`)
+  for (const bad of [pull(9, `not a time`), pull(9, null, `f00d`)]) {
+    fake.pulls.set(`acme/shop`, [bad])
+    await expect(github.mergedPullTexts(`acme/shop`)).rejects.toThrow(`unexpected shape`)
+  }
+})
+
 Deno.test(`claim activity lists an issue's comments and the pull requests that reference it`, async () => {
   const { fake, github } = setup()
   const commits = (...dates: string[]) => ({

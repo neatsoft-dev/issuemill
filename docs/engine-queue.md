@@ -1310,6 +1310,9 @@ a live project nothing reads `engine_red_mains`.
 | Main                   | Row in `tick_red_mains`                 | Result                                                          |
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------- |
 | Red                    | None                                    | Row claimed, fix issue adopted or filed, one urgent push        |
+| Red, only on load      | None, CI backlog over its limit         | Nothing, one line; read again next pass                         |
+| Red, spec being fixed  | None, or no fix issue                   | The owner's open issue naming the failing tests adopted         |
+| Red, spec just fixed   | None, or no fix issue                   | Row claimed, no issue filed and no push, one line               |
 | Red                    | Fix issue open                          | Nothing                                                         |
 | Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed; no second push                      |
 | Red                    | Its push did not go out                 | The push is tried again                                         |
@@ -1331,6 +1334,33 @@ row without one, and the next pass tries again. On a green main the fix issue is
 row goes, so a failed close or a crash between the two leaves the row, and the next pass closes the
 issue or finds it closed or gone. The kept row holds no merge: merge on green reads main itself
 and lets every PR through once it is green. Every outcome is one `red-main:` line.
+
+Two kinds of red main have nothing for a lead run to fix, so they file no issue. Only a red main
+that starts a streak or needs a fix issue reads its failed Woodpecker push pipeline, once a pass:
+each failed step but the service containers, and each step's log, judged as merge on green judges
+a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for another CI,
+or when the pipeline or any failed step's log cannot be read, both skips stay off and the red main
+files as the table's first row says.
+
+- **Only CI load.** A red main with no row yet, while the CI backlog (`ci-pending`) is over the
+  load hold's `ci` limit (4 without a row in `engine_load_limits`; 0 turns the skip off), whose
+  every failed step ended on a step timeout, a missed Lighthouse score or a missed clock bound,
+  claims no row, files nothing and sends no push. It logs one line naming the faults, the backlog
+  and the limit, and the next pass reads it again. An unread backlog files. A row already there
+  is never undone, and no row means merge on green does not hold merges for it.
+- **A spec already being fixed.** When no open `Red main:` issue is adopted and every failed step's
+  log names at least one failing test and fewer than 10 (a log reading keeps only 10 names, so a
+  step naming 10 may have failed more), at most 10 in all, the step reads the newest 100 open
+  issues and, only when none fits, the newest 50 merged PRs of the repository (`gh issue list`
+  and `gh pr list`, not the rate-limited search). The owner's newest open issue whose title or
+  body holds every failing test's name, exactly and case-sensitive, is adopted as the fix issue;
+  else the owner's PR that holds them all, merged in the last 24 hours as a commit of main newer
+  than the red one, keeps the row claimed with no fix issue and no push, and each pass checks
+  again until the 24 hours are over or that commit's own checks decide main. The red pipeline
+  ran with every older commit in, so the PR that broke a test, whose body may name it, never
+  counts. An
+  issue or PR by anyone else never counts, so nobody else can silence the filer. A list that
+  cannot be read files, with one line.
 
 ### Trouble pushes
 

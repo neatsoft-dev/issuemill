@@ -337,7 +337,7 @@ export async function startingPass(
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
   if (stopped(`the red mains`)) return
-  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
+  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log, ci, deps.signals))
   if (stopped(`the tick`)) return
   const { line, decisions, toMerge, room, focus, hold, signals } = await runTick({
     ...deps,

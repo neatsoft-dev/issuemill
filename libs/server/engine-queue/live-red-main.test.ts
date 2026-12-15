@@ -2,10 +2,17 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import { ghCli, type MainCommit } from "./github.ts"
+import { classifyLog, type LogReading, MAX_TESTS, type Pipeline } from "./ci-flake.ts"
+import type { Texted } from "./github.ts"
 import {
+  failingTestsOf,
   FIX_LABELS,
+  type LiveRedDeps,
   liveRedMains,
   type LiveRedRow,
+  loadOnly,
+  namingIssue,
+  namingPull,
   readMain,
   type RedStore,
 } from "./live-red-main.ts"
@@ -73,7 +80,14 @@ interface Setup {
 function setup(
   main: MainCommit[] | null,
   rows: LiveRedRow[] = [],
-  over: { paused?: string | null; push?: PushOutcome } = {},
+  over: {
+    paused?: string | null
+    push?: PushOutcome
+    ci?: LiveRedDeps[`ci`]
+    pending?: number | null
+    limit?: number
+    github?: Partial<LiveRedDeps[`github`]>
+  } = {},
 ): Setup {
   const fake = fakeGh()
   fake.issues.set(REPO, [])
@@ -88,8 +102,12 @@ function setup(
     log,
     pass: () =>
       liveRedMains({
-        github: ghCli(fake.exec),
+        github: { ...ghCli(fake.exec), ...over.github },
         store,
+        ci: over.ci ?? null,
+        ciPending: () => Promise.resolve(over.pending ?? null),
+        ciLimit: () => Promise.resolve(over.limit ?? 4),
+        now: () => NOW,
         push(push) {
           pushes.push(push)
           return Promise.resolve(over.push ?? { sent: true, detail: `sent to the test topic` })
@@ -126,11 +144,17 @@ Deno.test(`a red main names its failed push pipeline, the first red commit and f
     red: {
       commit: RED_SHA,
       firstRed: OLDER_RED,
+      newer: [],
       pipeline: 1203,
       url: PIPELINE,
       failed: [`ci/woodpecker/push/ci`],
     },
   })
+})
+
+Deno.test(`a red main lists the commits of main newer than the deciding one, newest first`, () => {
+  const call = readMain({ commits: [RUNNING, { ...RUNNING, oid: `f`.repeat(40) }, ...RED_MAIN] })
+  expect(call.kind === `red` && call.red.newer).toEqual([RUNNING.oid, `f`.repeat(40)])
 })
 
 Deno.test(`a newer commit still running leaves the decision to the newest finished one`, () => {
@@ -206,7 +230,14 @@ Deno.test(`a main red on GitHub Actions is red at the failed job, with no pipeli
   }
   expect(readMain({ commits: [red, greenCommit()] })).toEqual({
     kind: `red`,
-    red: { commit: RED_SHA, firstRed: RED_SHA, pipeline: 0, url: ACTIONS_JOB, failed: [`test`] },
+    red: {
+      commit: RED_SHA,
+      firstRed: RED_SHA,
+      newer: [],
+      pipeline: 0,
+      url: ACTIONS_JOB,
+      failed: [`test`],
+    },
   })
 })
 
@@ -234,6 +265,7 @@ Deno.test(`an error on the newest commit of main, a pipeline that failed to star
   expect(call.kind === `red` && call.red).toEqual({
     commit: CANCELED_SHA,
     firstRed: CANCELED_SHA,
+    newer: [],
     pipeline: 1203,
     url: PIPELINE,
     failed: [`ci/woodpecker/push/ci`],
@@ -540,4 +572,297 @@ Deno.test(`an unread fix issue on a red main files nothing this pass`, async () 
   expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#40` }))
   expect(writes(s.fake)).toEqual([])
   expect(s.log[0]).toContain(`state of ${REPO}#40 not read`)
+})
+
+const reading = (fault: LogReading[`fault`], tests: string[] = []): LogReading => ({ fault, tests })
+
+Deno.test(`a red main only on step timeouts with the CI backlog over its limit is load`, () => {
+  expect(loadOnly([reading(`timeout`), reading(`timeout`)], 5, 4)).toEqual([`timeout`])
+})
+
+Deno.test(`a red main only on step timeouts with the CI backlog at or under its limit is no load`, () => {
+  expect(loadOnly([reading(`timeout`)], 3, 4)).toBeNull()
+  expect(loadOnly([reading(`timeout`)], 4, 4)).toBeNull()
+})
+
+Deno.test(`a red main only on Lighthouse scores or missed clocks over the backlog limit is load`, () => {
+  expect(loadOnly([reading(`lighthouse`)], 5, 4)).toEqual([`lighthouse`])
+  expect(loadOnly([reading(`timing`), reading(`timeout`)], 5, 4)).toEqual([`timing`, `timeout`])
+})
+
+Deno.test(`a timeout beside a real failure, or a network fault, is no load`, () => {
+  expect(loadOnly([reading(`timeout`), reading(null, [`a spec`])], 5, 4)).toBeNull()
+  expect(loadOnly([reading(`network`)], 5, 4)).toBeNull()
+  expect(loadOnly([reading(`registry`)], 5, 4)).toBeNull()
+})
+
+Deno.test(`an unread backlog, a backlog limit that is off, or unread logs are no load`, () => {
+  expect(loadOnly([reading(`timeout`)], null, 4)).toBeNull()
+  expect(loadOnly([reading(`timeout`)], 99, 0)).toBeNull()
+  expect(loadOnly(null, 5, 4)).toBeNull()
+  expect(loadOnly([], 5, 4)).toBeNull()
+})
+
+Deno.test(`the failing tests are every step's, once each, only when every step names one`, () => {
+  expect(failingTestsOf([reading(null, [`a`, `b`]), reading(`timeout`, [`b`])])).toEqual([`a`, `b`])
+  expect(failingTestsOf([reading(null, [`a`]), reading(null)])).toEqual([])
+  expect(failingTestsOf([reading(null)])).toEqual([])
+  expect(failingTestsOf(null)).toEqual([])
+  const eleven = Array.from({ length: 11 }, (_, i) => `test ${i}`)
+  expect(failingTestsOf([reading(null, eleven.slice(0, 6)), reading(null, eleven.slice(6))]))
+    .toEqual([])
+})
+
+Deno.test(`a step whose log names as many tests as a reading keeps finds no failing test`, () => {
+  const names = Array.from({ length: MAX_TESTS }, (_, i) => `test ${i}`)
+  expect(failingTestsOf([reading(null, names.slice(1))])).toEqual(names.slice(1))
+  expect(failingTestsOf([reading(null, names)])).toEqual([])
+})
+
+const NOW = Date.parse(`2026-12-15T12:00:00Z`)
+const HOUR = 60 * 60 * 1000
+const texted = (number: number, over: Partial<Texted> = {}): Texted => ({
+  number,
+  title: `Fix the flaky spec`,
+  body: `It fails in \`orders > keeps the total\` and \`cart > empties\`.`,
+  author: `acme`,
+  mergedAt: null,
+  mergeCommit: null,
+  ...over,
+})
+const TESTS = [`orders > keeps the total`, `cart > empties`]
+/** A commit of main newer than the red one, and a PR the owner merged as it an hour ago. */
+const NEWER = `f`.repeat(40)
+const fixPull = (number: number, over: Partial<Texted> = {}) =>
+  texted(number, { mergedAt: new Date(NOW - HOUR).toISOString(), mergeCommit: NEWER, ...over })
+
+Deno.test(`the owner's newest open issue naming every failing test is the fix issue`, () => {
+  const issues = [texted(3), texted(9), texted(5), texted(12, { body: `orders > keeps the total` })]
+  expect(namingIssue(TESTS, issues, `acme`)?.number).toBe(9)
+  expect(
+    namingIssue([`cart > empties`], [texted(4, { title: `cart > empties`, body: `` })], `acme`),
+  )
+    .toEqual(texted(4, { title: `cart > empties`, body: `` }))
+})
+
+Deno.test(`an open issue by anyone but the owner never counts as the fix issue`, () => {
+  expect(namingIssue(TESTS, [texted(9, { author: `stranger` })], `acme`)).toBeNull()
+  expect(namingIssue(TESTS, [texted(9, { author: null })], `acme`)).toBeNull()
+})
+
+Deno.test(`a failing test no issue names, a case change or no failing test finds no fix issue`, () => {
+  expect(namingIssue([...TESTS, `other`], [texted(9)], `acme`)).toBeNull()
+  expect(namingIssue([`Cart > empties`], [texted(9)], `acme`)).toBeNull()
+  expect(namingIssue([], [texted(9)], `acme`)).toBeNull()
+})
+
+Deno.test(`the largest lists GitHub answers are compared in full with the longest test names`, () => {
+  const names = Array.from({ length: 10 }, (_, i) => `${i}`.padStart(2000, `t`))
+  const full = (number: number, tail: string) =>
+    texted(number, { title: `x`, body: `${`b`.repeat(65_536 - tail.length)}${tail}` })
+  const issues = Array.from({ length: 99 }, (_, i) => full(i + 1, names.slice(1).join(``)))
+  expect(namingIssue(names, issues, `acme`)).toBeNull()
+  const last = full(100, names.join(``))
+  expect(namingIssue(names, [...issues, last], `acme`)).toBe(last)
+  const asPull = ({ number, title, body }: Texted) => fixPull(number, { title, body })
+  const pulls = issues.slice(0, 49).map(asPull)
+  expect(namingPull(names, pulls, `acme`, NOW, [NEWER])).toBeNull()
+  expect(namingPull(names, [...pulls, asPull(last)], `acme`, NOW, [NEWER])?.number).toBe(100)
+})
+
+Deno.test(`the owner's PR naming every failing test merged 2 hours ago after the red commit holds the filer`, () => {
+  const mergedAt = new Date(NOW - 2 * HOUR).toISOString()
+  expect(namingPull(TESTS, [fixPull(30, { mergedAt })], `acme`, NOW, [NEWER])?.number).toBe(30)
+})
+
+Deno.test(`the owner's PR merged 30 hours ago no longer holds the filer`, () => {
+  const mergedAt = new Date(NOW - 30 * HOUR).toISOString()
+  expect(namingPull(TESTS, [fixPull(30, { mergedAt })], `acme`, NOW, [NEWER])).toBeNull()
+})
+
+Deno.test(`a PR by anyone but the owner, or naming only some failing tests, never holds the filer`, () => {
+  expect(namingPull(TESTS, [fixPull(30, { author: `stranger` })], `acme`, NOW, [NEWER]))
+    .toBeNull()
+  expect(namingPull([...TESTS, `other`], [fixPull(30)], `acme`, NOW, [NEWER])).toBeNull()
+  expect(namingPull([], [fixPull(30)], `acme`, NOW, [NEWER])).toBeNull()
+})
+
+Deno.test(`a PR merged as the red commit, before it, or with no known merge commit never holds the filer`, () => {
+  for (const mergeCommit of [RED_SHA, OLDER_RED, `9`.repeat(40), null]) {
+    expect(namingPull(TESTS, [fixPull(30, { mergeCommit })], `acme`, NOW, [NEWER])).toBeNull()
+  }
+  expect(namingPull(TESTS, [fixPull(30)], `acme`, NOW, [])).toBeNull()
+})
+
+const TIMEOUT_LOG = [`step did not finish within 900 s`]
+const failLog = (...tests: string[]) => [`FAILURES`, ...tests.map((t) => `${t} => ./a.test.ts:3:1`)]
+
+/** A Woodpecker with one failed step per log, `null` for an unreadable log, and their reads. */
+function fakeCi(logs: (string[] | null)[], readable = true) {
+  const reads: string[] = []
+  const pipeline: Pipeline = {
+    status: `failure`,
+    workflows: [{
+      name: `ci`,
+      state: `failure`,
+      children: [
+        { id: 99, name: `postgres`, state: `killed`, type: `service` },
+        ...logs.map((_, i) => ({ id: i + 1, name: `step ${i + 1}`, state: `failure` })),
+      ],
+    }],
+  }
+  const ci: NonNullable<LiveRedDeps[`ci`]> = {
+    pipeline(ref) {
+      reads.push(`pipeline ${ref.id}/${ref.number}`)
+      return Promise.resolve(readable ? pipeline : null)
+    },
+    stepLog(_, step) {
+      reads.push(`log ${step}`)
+      return Promise.resolve(logs[step - 1] ?? null)
+    },
+  }
+  return { ci, reads }
+}
+
+Deno.test(`a new red main only on timeouts under CI load claims, files and pushes nothing`, async () => {
+  const { ci, reads } = fakeCi([TIMEOUT_LOG, TIMEOUT_LOG])
+  const s = setup(RED_MAIN, [], { ci, pending: 5, limit: 4 })
+  await s.pass()
+  expect(s.store.rows.size).toBe(0)
+  expect(writes(s.fake)).toEqual([])
+  expect(s.pushes).toEqual([])
+  expect(reads).toEqual([`pipeline 19/1203`, `log 1`, `log 2`])
+  expect(s.log).toEqual([
+    `red-main: main of ${REPO} red at aaaaaaa only on load faults (timeout) with CI backlog 5 over 4; read again next pass`,
+  ])
+})
+
+Deno.test(`a new red main only on timeouts with the CI backlog under its limit still files`, async () => {
+  const s = setup(RED_MAIN, [], { ci: fakeCi([TIMEOUT_LOG]).ci, pending: 3, limit: 4 })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1`, pushed: true }))
+  expect(writes(s.fake).length).toBe(1)
+  expect(s.pushes.length).toBe(1)
+})
+
+Deno.test(`a new red main under load whose pipeline or log cannot be read files as before`, async () => {
+  for (const { ci } of [fakeCi([TIMEOUT_LOG], false), fakeCi([TIMEOUT_LOG, null]), fakeCi([])]) {
+    const s = setup(RED_MAIN, [], { ci, pending: 5, limit: 4 })
+    await s.pass()
+    expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+    expect(s.pushes.length).toBe(1)
+  }
+  const other = fakeCi([TIMEOUT_LOG])
+  const actions = `https://github.com/${REPO}/actions/runs/7/job/8`
+  const s = setup([redCommit(RED_SHA, actions)], [], { ci: other.ci, pending: 5, limit: 4 })
+  await s.pass()
+  expect(other.reads).toEqual([])
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+})
+
+Deno.test(`a recorded red streak with no fix issue files one under load, the load check off`, async () => {
+  const s = setup(RED_MAIN, [row()], { ci: fakeCi([TIMEOUT_LOG]).ci, pending: 5, limit: 4 })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`a red main whose failing tests the owner's open issue names adopts it, filing none`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: {
+      openIssueTexts: () => Promise.resolve([texted(77, { author: `stranger` }), texted(70)]),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#70`, pushed: true }))
+  expect(writes(s.fake)).toEqual([])
+  expect(s.log).toContainEqual(
+    `red-main: adopted fix issue ${REPO}#70 naming the failing tests of main of ${REPO}`,
+  )
+  expect(s.pushes[0].body).toContain(`fix issue ${REPO}#70`)
+})
+
+Deno.test(`a red main whose failing tests only an outsider's issue names files its own`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: {
+      openIssueTexts: () => Promise.resolve([texted(77, { author: `stranger` })]),
+      mergedPullTexts: () => Promise.resolve([]),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`a red main whose failing tests the owner's PR merged 2 hours ago names files and pushes nothing`, async () => {
+  const mergedAt = new Date(NOW - 2 * HOUR).toISOString()
+  const s = setup([{ ...RUNNING, oid: NEWER }, ...RED_MAIN], [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: {
+      openIssueTexts: () => Promise.resolve([]),
+      mergedPullTexts: () => Promise.resolve([fixPull(31, { mergedAt })]),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: null, pushed: false }))
+  expect(writes(s.fake)).toEqual([])
+  expect(s.pushes).toEqual([])
+  expect(s.log).toContainEqual(
+    `red-main: no fix issue for main of ${REPO}: ${REPO}#31, merged 2026-12-15T10:00:00.000Z, names the failing tests; read again next pass`,
+  )
+})
+
+Deno.test(`a red main whose failing tests only the PR merged as the red commit names files its fix issue`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: {
+      openIssueTexts: () => Promise.resolve([]),
+      mergedPullTexts: () => Promise.resolve([fixPull(31, { mergeCommit: RED_SHA })]),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1`, pushed: true }))
+  expect(writes(s.fake).length).toBe(1)
+  expect(s.pushes.length).toBe(1)
+})
+
+Deno.test(`a red main with more failing tests in one step than a log reading names files though an issue names those shown`, async () => {
+  const twelve = Array.from({ length: 12 }, (_, i) => `spec ${i + 1} > fails`)
+  const shown = classifyLog(failLog(...twelve)).tests
+  expect(shown.length).toBe(MAX_TESTS)
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...twelve)]).ci,
+    github: {
+      openIssueTexts: () => Promise.resolve([texted(70, { body: shown.join(`\n`) })]),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1`, pushed: true }))
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`a red main whose open issue list cannot be read files its fix issue`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: { openIssueTexts: () => Promise.reject(new Error(`HTTP 502`)) },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(s.log).toContainEqual(`red-main: open issues of ${REPO} not read, filing: HTTP 502`)
+  expect(s.pushes.length).toBe(1)
+})
+
+Deno.test(`a red main whose merged PR list cannot be read files its fix issue`, async () => {
+  const s = setup(RED_MAIN, [], {
+    ci: fakeCi([failLog(...TESTS)]).ci,
+    github: {
+      openIssueTexts: () => Promise.resolve([]),
+      mergedPullTexts: () => Promise.reject(new Error(`HTTP 502`)),
+    },
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(s.log).toContainEqual(`red-main: merged PRs of ${REPO} not read, filing: HTTP 502`)
 })
