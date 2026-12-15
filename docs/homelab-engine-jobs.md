@@ -638,6 +638,31 @@ moves the folders back and enables the same units under `ringmaster-next`. The
 repository keeps its new name, which GitHub redirects from the old one, unless
 `--rename-repo-back` is passed too. On a machine never cut over it changes nothing.
 
+## Move the checkout
+
+`deno task engine:checkout-move` (`infra/scripts/engine-checkout-move.ts`) moves the main checkout
+`~/sync/code/ringmaster` to `~/sync/code/issuemill` and `~/sync/code/worktrees/ringmaster` to
+`~/sync/code/worktrees/issuemill` (in `ENGINE_CODE_ROOT`, which it requires), and leaves a link at each
+old path, so the deployed code that still names `ringmaster` keeps working. It records the active
+dispatcher, chat starter and timers in `~/.local/state/issuemill/checkout-move.json` and stops
+them, waits up to 4 hours until no process works in an old folder and no engine update runs, moves
+both folders, repairs the moved worktrees, points origin at `spy4x/issuemill`, starts the recorded
+units again and sends a push. A pair it cannot judge (both names real, neither there, a link with
+no folder) refuses the run before anything stops. The deadline starts the units again and sends
+an urgent push. A rerun after a kill finishes the job; a rerun after success only checks the
+worktrees and origin.
+
+Start it detached from the deployed app, so it outlives the session that starts it:
+
+```sh
+systemd-run --user --unit=issuemill-checkout-move -p RuntimeMaxSec=5h \
+  -p EnvironmentFile="$HOME/.config/issuemill/github.env" --setenv=HOME="$HOME" \
+  --setenv=ENGINE_CODE_ROOT="$HOME/sync/code" \
+  --setenv=PATH="$HOME/.local/bin:$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin" \
+  --working-directory="$HOME/apps/issuemill" "$HOME/.deno/bin/deno" task engine:checkout-move
+journalctl --user -u issuemill-checkout-move -f
+```
+
 ## Next
 
 - [Engine queue](engine-queue.md): what each dispatcher pass decides.

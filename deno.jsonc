@@ -242,6 +242,10 @@
       "command": "deno run --no-prompt -E -R=$HOME/apps/issuemill,$HOME/.local/state/issuemill -W=$HOME/.local/state/issuemill --allow-run=systemctl,gh,git,deno,stat,mv,ln,unlink ./infra/scripts/engine-cutover.ts",
       "description": "Moves the live engine from ringmaster-next to Issuemill, or back with --rollback; started once by hand from a clone (docs/homelab-engine-jobs.md, \"Cutover to Issuemill\")"
     },
+    "engine:checkout-move": {
+      "command": "deno run --no-prompt -E=HOME,ENGINE_CODE_ROOT -R=$HOME/.local/state/issuemill -W=$HOME/.local/state/issuemill --allow-run=systemctl,stat,find,mv,ln,git,deno ./infra/scripts/engine-checkout-move.ts",
+      "description": "Moves the main checkout and its worktrees from ringmaster to issuemill in the code root, links the old paths, and restarts the engine; started once by hand (docs/homelab-engine-jobs.md, \"Move the checkout\")"
+    },
     "engine:chat": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-chat.ts",
       "description": "Runs the chat starter until stopped: every 5 seconds a read run answers each unanswered chat question, at most two at once; --once runs one pass (docs/engine-runs.md)"
