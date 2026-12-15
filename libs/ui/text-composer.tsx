@@ -38,7 +38,9 @@ export interface TextComposerProps {
   empty: string
   /**
    * The most characters the text takes, counted after the trim. From 90 % of it the count shows,
-   * and at it the live region says "Limit reached." once.
+   * and at it the live region says "Limit reached." once. The text area's native limit counts the
+   * raw text, so the browser never takes a text the server refuses; at the limit it refuses extra
+   * whitespace around the text, which the server would trim.
    */
   max: number
   /** What the polite live region says now, such as "Message sent."; left out, nothing. */

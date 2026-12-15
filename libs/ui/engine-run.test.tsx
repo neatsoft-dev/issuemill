@@ -14,6 +14,7 @@ import { createFormatters } from "@spy4x/time/format"
 import {
   type EngineRunPage,
   MODE_NAMES,
+  RUN_MESSAGE_MAX,
   RUN_STATUSES,
   type RunMessage,
   RunMode,
@@ -1164,6 +1165,47 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(live()?.textContent).toBe(`Message sent.`)
     await rerender(root, { run: { ...STOPPABLE, messages: [MESSAGE] }, ...props })
     expect(live()?.textContent).toBe(`Message delivered.`)
+  })
+
+  it(`never says "Message sent." in the form's live region after a failed send`, async () => {
+    const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
+    const live = () => document.querySelector(`[data-e2e="engine-run-message-form"] [aria-live]`)
+    const root = await mount({ run: STOPPABLE, ...props, messaging: true })
+    await rerender(root, {
+      run: STOPPABLE,
+      ...props,
+      messaging: false,
+      messageError: `The run ended.`,
+    })
+    expect(live()?.textContent).toBe(``)
+  })
+
+  it(`leaves focus on the error, not the field, when a send ends with an error`, async () => {
+    const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
+    const root = await mount({ run: STOPPABLE, ...props, messaging: true })
+    // The disabled form lost focus while the text was on its way.
+    field()!.blur()
+    await rerender(root, {
+      run: STOPPABLE,
+      ...props,
+      messaging: false,
+      messageError: `The run ended.`,
+    })
+    expect(document.activeElement === field()).toBe(false)
+    expect(button(`engine-run-message-error`).contains(document.activeElement)).toBe(true)
+  })
+
+  it(`gives the field the message limit as its native maxlength`, async () => {
+    const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
+    await mount({ run: STOPPABLE, ...props })
+    expect(field()!.maxLength).toBe(RUN_MESSAGE_MAX)
+  })
+
+  it(`keeps the native limit at the message limit when whitespace surrounds the text`, async () => {
+    // A limit grown by the whitespace would let text typed after it pass the server's limit.
+    const { props } = messageCalls({ messageOpen: true, messageDraft: `  Hold on \n` })
+    await mount({ run: STOPPABLE, ...props })
+    expect(field()!.maxLength).toBe(RUN_MESSAGE_MAX)
   })
 })
 

@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { describe, it } from "@std/testing/bdd"
+import { beforeEach, describe, it } from "@std/testing/bdd"
 import type { EngineRunPage } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { MessageFailure } from "../state/run-message.ts"
@@ -40,6 +40,12 @@ describe(`stopFor`, () => {
 
 describe(`sendMessage`, () => {
   const ID = `01a1cd00-0000-7000-8000-00000000000a`
+
+  // The draft and the error are the module's signals, so each test starts from their first values.
+  beforeEach(() => {
+    messageDraft.value = ``
+    messageError.value = null
+  })
 
   it(`clears the draft and reads the run again once the message is sent`, async () => {
     messageDraft.value = `Skip the docs step`
