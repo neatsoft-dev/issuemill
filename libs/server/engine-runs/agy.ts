@@ -14,6 +14,7 @@ import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { quoted } from "./claude-args.ts"
 import { type Call, callCost, type Usage } from "./cost.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
+import { type LineFiles, readLines } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 
@@ -289,6 +290,86 @@ export async function readAgySignIn(
   const settings = await files.readFrom(agySettingsFile(home), 0, SETTINGS_MAX_BYTES + 1)
   if (settings && (settings.length > SETTINGS_MAX_BYTES || namesProvider(settings))) return null
   return agyFolder(home, account)
+}
+
+/** The transcript Antigravity writes for conversation `id`, a subagent's among them. */
+export const agyTranscriptFile = (home: string, id: string): string =>
+  `${home}/.gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript.jsonl`
+
+/** The home folder of a sign-in folder `<home>/.config/agy-<name>`, else nothing. */
+const SIGN_IN_FOLDER = /^(\/.*)\/\.config\/agy-[^/]+$/
+
+/**
+ * A finished `invoke_subagent` step: each child it started names its conversation. A child's
+ * `log_uri` is never read, so a path never comes from the stream.
+ */
+const SubagentStep = type({
+  event: `'step_update'`,
+  step_update: {
+    state: `'DONE'`,
+    step_type: `'subagent'`,
+    subagent_info: { subagents: type({ "conversation_id?": `string <= 200` }).array() },
+  },
+})
+
+/** A child's id that is safe in a path: a UUID holds only hex digits and dashes. */
+const ConversationId = type(`string.uuid`)
+
+/** A model call in a transcript, with the model it ran on when the line names one. */
+const PlannerResponse = AgyUsage.and({ type: `'PLANNER_RESPONSE'`, "model?": `0 < string <= 200` })
+
+/** The distinct children the finished subagent steps of stream `events` name, in order. */
+async function readChildIds(files: LineFiles, events: string): Promise<string[]> {
+  const ids = new Set<string>()
+  for await (const line of readLines(files, events)) {
+    if (!line.includes(`"subagent_info"`)) continue
+    const step = SubagentStep(parse(line))
+    if (step instanceof type.errors) continue
+    for (const { conversation_id: id } of step.step_update.subagent_info.subagents) {
+      if (!(ConversationId(id) instanceof type.errors)) ids.add(id!)
+    }
+  }
+  return [...ids]
+}
+
+/**
+ * The cost in micros of transcript `path`'s model calls, each priced alone (a long prompt's rate
+ * applies per call) at the model its line names, else `model`; an unpriced model counts 0.
+ */
+async function transcriptMicros(files: LineFiles, path: string, model: string): Promise<number> {
+  let micros = 0
+  for await (const line of readLines(files, path)) {
+    // Most lines are messages and tool output: only model calls carry tokens.
+    if (!line.includes(`"PLANNER_RESPONSE"`)) continue
+    const call = PlannerResponse(parse(line))
+    if (call instanceof type.errors) continue
+    micros += callCost(call.model ?? model, agyUsage(call)) ?? 0
+  }
+  return micros
+}
+
+/**
+ * The cost in micros of the subagents run `events` invoked, which its stream leaves out: each
+ * child writes its own transcript ({@link agyTranscriptFile}) under the home of `signIn`, the
+ * account's `~/.config/agy-<name>` folder. A child is a conversation a finished subagent step of
+ * the stream names, counted once; its own children are not, as the stream never names them. `model`
+ * is the run's `agy` model, which prices a call whose line names none. A child whose transcript is
+ * gone or unreadable counts 0, and the others still count. 0 for a sign-in of another shape.
+ */
+export async function readAgyChildCost(
+  files: { run: LineFiles; account: LineFiles },
+  signIn: string,
+  events: string,
+  model: string,
+): Promise<number> {
+  const home = SIGN_IN_FOLDER.exec(signIn)?.[1]
+  if (!home) return 0
+  let micros = 0
+  for (const id of await readChildIds(files.run, events)) {
+    micros += await transcriptMicros(files.account, agyTranscriptFile(home, id), model)
+      .catch(() => 0)
+  }
+  return micros
 }
 
 /** The run's hook script, which {@link agyRunFiles} writes into its folder. */

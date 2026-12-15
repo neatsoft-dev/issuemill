@@ -22,6 +22,11 @@ Deno.test(`a run starts its own provider's agent, Claude Code when it names none
   expect(agentFor(Provider.Antigravity)).toBe(agyAgent)
 })
 
+Deno.test(`Codex and Antigravity read their subagents' cost, which their streams leave out`, () => {
+  expect(codexAgent.readChildCost).toBeDefined()
+  expect(agyAgent.readChildCost).toBeDefined()
+})
+
 Deno.test(`a provider number with no agent is refused, naming the number`, () => {
   expect(() => agentFor(9 as Provider)).toThrow(`no coding agent for provider 9`)
 })

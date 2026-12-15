@@ -205,6 +205,17 @@ prices (`PRICES` in `cost.ts`) for the model the stream's `init` line names, or 
 before one is seen. The `result` line holds the answer (`structured_output`). The
 plan bills none of the estimate.
 
+**Cost.** The stream counts the run's own steps only: a subagent the run invokes appears as a
+`subagent` step, whose `DONE` update names each child's `conversation_id`, and the child's calls
+are written to its own transcript, `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+When the run ends, `finish` reads the run's stream for those ids (only a UUID is taken; the step's
+`log_uri` is never read), then reads each child's transcript in 1 MiB chunks, skipping any line
+over 1 MiB, and prices each `PLANNER_RESPONSE` line as one call at the model it names, or the run's
+model. Each child counts once. A child's own subagents are not counted: the run's stream never
+names them, and none of the 281 subagents seen on the engine's host had started one. The run's cost
+is the estimate plus its children's. A transcript that cannot be read adds nothing. The
+supervisor's budget check each minute sees the parent's steps alone.
+
 **Budget, turns and limits.** As for Codex, the supervisor stops a run whose estimate passes its
 budget, and turns are not enforced. Antigravity never reports its limits. A run refused at the
 quota (an `AGY_ERROR` line on stderr, or a failed `result`, that names a quota, a usage or rate

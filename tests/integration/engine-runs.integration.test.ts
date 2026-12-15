@@ -71,7 +71,7 @@ import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
 import { codexRunFiles } from "@server/engine-runs/codex.ts"
 import { codexAgent } from "@server/engine-runs/agent.ts"
 import type { StreamState } from "@server/engine-runs/stream.ts"
-import { agyStdin } from "@server/engine-runs/agy.ts"
+import { agyStdin, agyTranscriptFile } from "@server/engine-runs/agy.ts"
 import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
@@ -86,7 +86,10 @@ import {
 } from "@server/engine-runs/testing/sample.ts"
 import { LIMIT_REFUSAL_EVENTS } from "@server/engine-runs/testing/limit-refusal.ts"
 import {
+  AGY_CHILD_ID,
+  AGY_CHILD_TRANSCRIPT,
   AGY_QUOTA_ERROR,
+  AGY_SUBAGENT_DONE,
   AGY_TOOL_STEP,
   AGY_TRANSCRIPT,
   agyResultLine,
@@ -2946,6 +2949,35 @@ Deno.test(`a write run on the Antigravity account runs agy with its hook and end
     expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
     const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
     expect(tools.map((event) => event.detail)).toEqual([`run_command`])
+  })
+})
+
+Deno.test(`an Antigravity run's cost adds the calls of the subagents it invoked to its own`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    w.claude.run = (events) => {
+      const lines = [
+        AGY_TRANSCRIPT[0],
+        AGY_TRANSCRIPT[2],
+        AGY_SUBAGENT_DONE,
+        agyResultLine(`SUCCESS`, ANSWER),
+      ]
+      w.files.append(events, `${lines.join(`\n`)}\n`)
+      return 0
+    }
+    const id = await started(w, { ...AGY_INPUT, model: `opus` })
+    await supervise(w.deps, id)
+    // The child's two calls on gemini-4-hydrogen at $1.50, $0.075 cached and $7.50 per million:
+    // 21,879 in and 185 out, $0.034206; 2,298 in, 19,822 cached and 11 out, $0.005016.
+    w.deps.accountFiles = accountHost({
+      [agyTranscriptFile(`/home/owner`, AGY_CHILD_ID)]: `${AGY_CHILD_TRANSCRIPT.join(`\n`)}\n`,
+    }).port
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    expect((await getRun(sql, id))!.costMicros).toBe(40_853 + 34_206 + 5_016)
   })
 })
 

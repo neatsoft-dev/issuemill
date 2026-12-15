@@ -2,8 +2,9 @@
  * Antigravity CLI (`agy --output-format stream-json`) output for the adapter's tests.
  *
  * {@link AGY_TRANSCRIPT} and {@link AGY_TOOL_STEP} are recorded: copied from the headless doc
- * (https://antigravity.google/docs/cli/headless/), ids shortened by the doc itself. Everything else
- * here is built, not recorded: no `agy` run exists on the engine's host yet. A module rather than a
+ * (https://antigravity.google/docs/cli/headless/), ids shortened by the doc itself. The subagent
+ * lines and {@link AGY_CHILD_TRANSCRIPT} are recorded from an `agy` run on the host, outside the
+ * engine. Everything else here is built, not recorded: no engine run has used `agy` yet. A module rather than a
  * `.jsonl` file, so the tests that use it need no read grant.
  *
  * @module
@@ -53,6 +54,33 @@ export function agyResultLine(status: string, structuredOutput?: unknown): strin
  */
 export const AGY_QUOTA_ERROR =
   `AGY_ERROR: {"canonical_status":"RESOURCE_EXHAUSTED","code":429,"retryable":false,"error_id":"0193d2f0-7c1a-7b3e-9a10-5c2f4e8b1d22","message":"You have reached the usage limit for your plan. Your quota refreshes in 3h12m."}`
+
+/** The conversation of the subagent in {@link AGY_SUBAGENT_DONE}. */
+export const AGY_CHILD_ID = `d7553c2a-95d1-43a7-8de6-d89705f1a4a1`
+
+/**
+ * Recorded from `agy` 1.5.31 on the host, asked to invoke one subagent: the subagent step as it
+ * starts, before the child has a conversation. Paths are rewritten to `/home/owner`.
+ */
+export const AGY_SUBAGENT_ACTIVE =
+  `{"event":"step_update","step_update":{"conversation_id":"ff2ba2c0-ad4b-4d97-b064-4969bdb2862f","step_index":3,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"self","role":"Ping Responder","initial_prompt":"Reply with the single word PONG."}]}}}`
+
+/** Recorded with {@link AGY_SUBAGENT_ACTIVE}: the same step done, naming the child's conversation. */
+export const AGY_SUBAGENT_DONE =
+  `{"event":"step_update","step_update":{"conversation_id":"ff2ba2c0-ad4b-4d97-b064-4969bdb2862f","step_index":3,"state":"DONE","step_type":"subagent","tool_name":"invoke_subagent","duration_seconds":1.670192475,"subagent_info":{"subagents":[{"type_name":"self","role":"Ping Responder","initial_prompt":"Reply with the single word PONG.","conversation_id":"d7553c2a-95d1-43a7-8de6-d89705f1a4a1","log_uri":"file:///home/owner/.gemini/antigravity-cli/brain/d7553c2a-95d1-43a7-8de6-d89705f1a4a1/.system_generated/logs/transcript.jsonl","workspace_uris":["file:///home/owner/project"]}]}}}`
+
+/**
+ * Recorded with {@link AGY_SUBAGENT_DONE}: the child's `transcript.jsonl`. The two system
+ * messages' content is replaced by a placeholder; the rest is as written. Its usage is on the two
+ * `PLANNER_RESPONSE` lines.
+ */
+export const AGY_CHILD_TRANSCRIPT: readonly string[] = [
+  `{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-15T12:30:39Z","content":"(system prompt)"}`,
+  `{"step_index":1,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-15T12:30:39Z","content":"(system message)"}`,
+  `{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T12:30:39Z","model":"gemini-4-hydrogen-medium","input_tokens":21879,"cache_read_tokens":0,"output_tokens":185,"tool_calls":[{"name":"send_message","args":{"Message":"\\"PONG\\"","Recipient":"\\"ff2ba2c0-ad4b-4d97-b064-4969bdb2862f\\""}}]}`,
+  `{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-15T12:30:42Z","content":"Created At: 2026-12-15T19:30:42+07:00\\nCompleted At: 2026-12-15T19:30:42+07:00\\nMessage sent to \\"ff2ba2c0-ad4b-4d97-b064-4969bdb2862f\\"."}`,
+  `{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T12:30:42Z","model":"gemini-4-hydrogen-medium","input_tokens":2298,"cache_read_tokens":19822,"output_tokens":11,"content":"Sent PONG."}`,
+]
 
 /** Built, in the same guessed shape: a model API failure that is no quota refusal. */
 export const AGY_UNAVAILABLE_ERROR =

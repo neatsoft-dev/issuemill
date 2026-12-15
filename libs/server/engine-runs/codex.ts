@@ -14,6 +14,7 @@ import { hookSettings } from "./claude-args.ts"
 import { callCost } from "./cost.ts"
 import type { RunFilesPort } from "./files.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
+import { readLines } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState, TOOL_DETAIL_MAX } from "./stream.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
@@ -428,12 +429,6 @@ export async function findSessionFile(
  */
 export const ROLLOUT_HEAD_BYTES = 256 * 1024
 
-/** How many bytes of a child's rollout file are read at a time. */
-export const ROLLOUT_CHUNK_BYTES = 1024 * 1024
-
-/** The longest line of a child's rollout file that is parsed; a longer one is skipped unread. */
-export const ROLLOUT_LINE_MAX = 1024 * 1024
-
 /**
  * A rollout's first line when a subagent wrote it: its thread and the thread that spawned it. Only
  * the first line names the file's own thread: a forked child copies its parent's meta after it.
@@ -486,37 +481,8 @@ async function readChildMeta(
 }
 
 /**
- * The lines of `path`, read {@link ROLLOUT_CHUNK_BYTES} at a time; a line over
- * {@link ROLLOUT_LINE_MAX} is skipped, so memory stays within a chunk and a line.
- */
-async function* rolloutLines(files: AccountFilesPort, path: string): AsyncGenerator<string> {
-  const size = await files.size(path)
-  if (size === null) return
-  const decoder = new TextDecoder()
-  let carry = ``
-  let skipping = false
-  for (let offset = 0; offset < size;) {
-    const bytes = await files.readFrom(path, offset, ROLLOUT_CHUNK_BYTES)
-    if (!bytes || bytes.length === 0) return
-    offset += bytes.length
-    const lines = (carry + decoder.decode(bytes, { stream: true })).split(`\n`)
-    carry = lines.pop()!
-    for (const line of lines) {
-      if (skipping) skipping = false
-      else if (line.length <= ROLLOUT_LINE_MAX) yield line
-    }
-    if (carry.length > ROLLOUT_LINE_MAX) {
-      carry = ``
-      skipping = true
-    }
-  }
-  const last = carry + decoder.decode()
-  if (!skipping && last.length <= ROLLOUT_LINE_MAX) yield last
-}
-
-/**
- * The cost in micros of the calls in child rollout `path`, each priced alone with `callCost` (a
- * long prompt's rate applies per call). A call is a `token_count` whose thread total differs from
+ * The cost in micros of the calls in child rollout `path`, read with the bounded `readLines`, each
+ * priced alone with `callCost` (a long prompt's rate applies per call). A call is a `token_count` whose thread total differs from
  * the one before it, priced from its last call's usage at the model of the latest `turn_context`,
  * or `model` before one; an unpriced model counts 0.
  */
@@ -524,7 +490,7 @@ async function childMicros(files: AccountFilesPort, path: string, model: string)
   let micros = 0
   let current = model
   let previous = ``
-  for await (const line of rolloutLines(files, path)) {
+  for await (const line of readLines(files, path)) {
     // Most lines are messages and tool output: only these two kinds are worth parsing.
     if (!line.includes(`"turn_context"`) && !line.includes(`"token_count"`)) continue
     const value = parse(line)

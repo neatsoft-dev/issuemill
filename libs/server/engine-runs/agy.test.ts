@@ -6,20 +6,29 @@ import {
   agyHookScript,
   agyModel,
   agyStdin,
+  agyTranscriptFile,
   agyUsage,
+  readAgyChildCost,
   readAgyEvents,
   readAgyRefusal,
   readAgySignIn,
 } from "./agy.ts"
+import type { AccountFilesPort } from "./account-token.ts"
 import { agyAgent } from "./agent.ts"
 import { callCost } from "./cost.ts"
+import { LINE_MAX } from "./lines.ts"
+import { fakeFiles } from "./testing/fake-files.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { finalStatus } from "./final-status.ts"
 import { RunStatus } from "./run.ts"
 import { accountHost } from "./testing/account-host.ts"
 import { ACTIVITY_MAX } from "./stream.ts"
 import {
+  AGY_CHILD_ID,
+  AGY_CHILD_TRANSCRIPT,
   AGY_QUOTA_ERROR,
+  AGY_SUBAGENT_ACTIVE,
+  AGY_SUBAGENT_DONE,
   AGY_TOOL_STEP,
   AGY_TRANSCRIPT,
   AGY_UNAVAILABLE_ERROR,
@@ -285,4 +294,150 @@ Deno.test(`an Antigravity run gets its hook script, its path and no sign-in vari
   ])
   expect(agyAgent.reportsCost).toBe(false)
   expect(agyAgent.enforcesBudget).toBe(false)
+})
+
+const SIGN_IN = `${HOME}/.config/agy-google`
+const EVENTS = `/runs/a/events.jsonl`
+/** A second child, built: a version 7 id. */
+const OTHER_CHILD = `0193d2f0-7c1a-7b3e-9a10-5c2f4e8b1d24`
+
+/** One call's micros at `model`, with `input` uncached and `cached` read tokens. */
+const priced = (model: string, input: number, cached: number, output: number) =>
+  callCost(model, { input_tokens: input, cache_read_input_tokens: cached, output_tokens: output })!
+
+/** The recorded child's two calls, each priced alone at Hydrogen. */
+const RECORDED_CHILD = priced(HYDROGEN, 21_879, 0, 185) + priced(HYDROGEN, 2_298, 19_822, 11)
+
+/** The recorded finished subagent step, naming the children `ids` instead. */
+function doneStep(...ids: string[]): string {
+  const line = JSON.parse(AGY_SUBAGENT_DONE)
+  const [first] = line.step_update.subagent_info.subagents
+  line.step_update.subagent_info.subagents = ids.map((id) => ({ ...first, conversation_id: id }))
+  return JSON.stringify(line)
+}
+
+/** A built `PLANNER_RESPONSE` transcript line in the recorded shape, without `model` when null. */
+function planner(model: string | null, input: number, cached: number, output: number): string {
+  return JSON.stringify({
+    source: `MODEL`,
+    type: `PLANNER_RESPONSE`,
+    ...(model === null ? {} : { model }),
+    input_tokens: input,
+    cache_read_tokens: cached,
+    output_tokens: output,
+  })
+}
+
+const transcriptText = (lines: readonly string[]) => `${lines.join(`\n`)}\n`
+
+/** The child cost of a run on the `opus` tier (Neon) whose stream is `events`. */
+function childCost(account: AccountFilesPort, events: readonly string[], signIn = SIGN_IN) {
+  const run = fakeFiles()
+  run.append(EVENTS, transcriptText(events))
+  return readAgyChildCost({ run, account }, signIn, EVENTS, OPUS)
+}
+
+Deno.test(`a run that invoked no subagent has no child cost and reads no account file`, async () => {
+  const { port, reads } = accountHost({})
+  expect(await childCost(port, AGY_TRANSCRIPT)).toBe(0)
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a finished subagent costs its transcript's calls, each priced at the model it names`, async () => {
+  const path = agyTranscriptFile(HOME, AGY_CHILD_ID)
+  expect(path).toBe(
+    `${HOME}/.gemini/antigravity-cli/brain/${AGY_CHILD_ID}/.system_generated/logs/transcript.jsonl`,
+  )
+  const { port } = accountHost({ [path]: transcriptText(AGY_CHILD_TRANSCRIPT) })
+  const events = [AGY_TRANSCRIPT[0], AGY_SUBAGENT_ACTIVE, AGY_SUBAGENT_DONE, AGY_TRANSCRIPT[4]]
+  expect(await childCost(port, events)).toBe(RECORDED_CHILD)
+})
+
+Deno.test(`a subagent step still active names no child and costs nothing`, async () => {
+  const { port, reads } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText(AGY_CHILD_TRANSCRIPT),
+  })
+  expect(await childCost(port, [AGY_SUBAGENT_ACTIVE])).toBe(0)
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a child named by two finished steps is counted once`, async () => {
+  const { port } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText(AGY_CHILD_TRANSCRIPT),
+  })
+  expect(await childCost(port, [AGY_SUBAGENT_DONE, doneStep(AGY_CHILD_ID)])).toBe(RECORDED_CHILD)
+})
+
+Deno.test(`a child whose transcript is gone costs nothing`, async () => {
+  const { port } = accountHost({})
+  expect(await childCost(port, [AGY_SUBAGENT_DONE])).toBe(0)
+})
+
+Deno.test(`a child whose transcript read throws costs nothing, and another child still counts`, async () => {
+  const broken = agyTranscriptFile(HOME, AGY_CHILD_ID)
+  const { port } = accountHost({
+    [agyTranscriptFile(HOME, OTHER_CHILD)]: transcriptText(AGY_CHILD_TRANSCRIPT),
+  })
+  const failing: AccountFilesPort = {
+    ...port,
+    size: (path) => path === broken ? Promise.reject(new Error(`gone`)) : port.size(path),
+  }
+  expect(await childCost(failing, [doneStep(AGY_CHILD_ID, OTHER_CHILD)])).toBe(RECORDED_CHILD)
+})
+
+Deno.test(`a conversation id that is no UUID is ignored, so no file outside the brain folder is read`, async () => {
+  // The path the id would build, kept unresolved: the fake host serves it, as a disk would resolve
+  // it to `antigravity-cli/x`.
+  const outside = agyTranscriptFile(HOME, `../../x`)
+  const { port, reads } = accountHost({ [outside]: transcriptText(AGY_CHILD_TRANSCRIPT) })
+  expect(await childCost(port, [doneStep(`../../x`)])).toBe(0)
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a child's call that names no model is priced at the run's model`, async () => {
+  const { port } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText([planner(null, 10_000, 5_000, 100)]),
+  })
+  expect(await childCost(port, [AGY_SUBAGENT_DONE])).toBe(priced(OPUS, 10_000, 5_000, 100))
+})
+
+Deno.test(`a child's calls are priced one at a time, so two of 150K prompt tokens on Gemini 3.1 Pro keep the base rate`, async () => {
+  const pro = `gemini-3.1-pro`
+  const { port } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText([
+      planner(pro, 150_000, 0, 100),
+      planner(pro, 150_000, 0, 100),
+    ]),
+  })
+  expect(await childCost(port, [AGY_SUBAGENT_DONE])).toBe(2 * priced(pro, 150_000, 0, 100))
+})
+
+Deno.test(`a transcript line over the reader's bound is skipped, and the rest counts`, async () => {
+  const huge = planner(HYDROGEN, 9_000_000, 0, 0).replace(`{`, `{"pad":"${`x`.repeat(LINE_MAX)}",`)
+  const { port } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText([huge, ...AGY_CHILD_TRANSCRIPT]),
+  })
+  expect(await childCost(port, [AGY_SUBAGENT_DONE])).toBe(RECORDED_CHILD)
+})
+
+Deno.test(`a sign-in that is no agy- folder has no child cost`, async () => {
+  const { port, reads } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText(AGY_CHILD_TRANSCRIPT),
+  })
+  expect(await childCost(port, [AGY_SUBAGENT_DONE], `${HOME}/.config/codex-work`)).toBe(0)
+  expect(await childCost(port, [AGY_SUBAGENT_DONE], `agy-google`)).toBe(0)
+  expect(reads).toEqual([])
+})
+
+Deno.test(`the Antigravity agent reads the children at the run's own agy model`, async () => {
+  const { port } = accountHost({
+    [agyTranscriptFile(HOME, AGY_CHILD_ID)]: transcriptText([planner(null, 10_000, 0, 100)]),
+  })
+  const run = fakeFiles()
+  run.append(EVENTS, transcriptText([AGY_SUBAGENT_DONE]))
+  const cost = await agyAgent.readChildCost!({ run, account: port }, SIGN_IN, EVENTS, {
+    ...WRITE_RUN,
+    model: `haiku`,
+  })
+  expect(cost).toBe(priced(HYDROGEN, 10_000, 0, 100))
 })

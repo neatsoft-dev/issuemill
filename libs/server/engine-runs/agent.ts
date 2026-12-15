@@ -21,6 +21,7 @@ import {
   agyRunEnv,
   agyRunFiles,
   agyStdin,
+  readAgyChildCost,
   readAgyEvents,
   readAgyRefusal,
   readAgySignIn,
@@ -176,6 +177,8 @@ export const agyAgent: Agent = {
   readRefusal: readAgyRefusal,
   reportsCost: false,
   enforcesBudget: false,
+  readChildCost: (files, signIn, events, run) =>
+    readAgyChildCost(files, signIn, events, agyModel(run.model)),
 }
 
 /** Every agent, by provider. */

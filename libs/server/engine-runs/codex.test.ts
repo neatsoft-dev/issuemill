@@ -15,13 +15,12 @@ import {
   readCodexRefusal,
   readCodexSignIn,
   readTokenCount,
-  ROLLOUT_CHUNK_BYTES,
   ROLLOUT_HEAD_BYTES,
-  ROLLOUT_LINE_MAX,
   SESSION_TAIL_BYTES,
   toml,
 } from "./codex.ts"
 import { callCost } from "./cost.ts"
+import { LINE_CHUNK_BYTES, LINE_MAX } from "./lines.ts"
 import { childEnv, GH_SHIM_DIR } from "./lifecycle.ts"
 import { accountHost as host } from "./testing/account-host.ts"
 import { fakeFiles } from "./testing/fake-files.ts"
@@ -626,12 +625,12 @@ Deno.test(`a child's file is read in bounded chunks, and a line over the bound i
   const total = tokenUsage(30_000, 0, 300)
   const path = `${DAY}/rollout-a-${CHILD}.jsonl`
   const huge = counted(tokenUsage(1, 0, 1), tokenUsage(9_000_000, 0, 0))
-    .replace(`"rate_limits"`, `"pad":"${`x`.repeat(ROLLOUT_LINE_MAX)}","rate_limits"`)
+    .replace(`"rate_limits"`, `"pad":"${`x`.repeat(LINE_MAX)}","rate_limits"`)
   const { port } = host({
     [path]: rollout(
       meta(CHILD, THREAD),
       counted(first, first),
-      `{"type":"response_item","payload":{"output":"${`y`.repeat(ROLLOUT_CHUNK_BYTES)}"}}`,
+      `{"type":"response_item","payload":{"output":"${`y`.repeat(LINE_CHUNK_BYTES)}"}}`,
       huge,
       counted(total, second),
     ),
@@ -647,5 +646,5 @@ Deno.test(`a child's file is read in bounded chunks, and a line over the bound i
   expect(await childCost(counting)).toBe(
     priced(`gpt-6.3-astra`, 10_000, 0, 100) + priced(`gpt-6.3-astra`, 20_000, 0, 200),
   )
-  expect(Math.max(...lengths)).toBeLessThanOrEqual(ROLLOUT_CHUNK_BYTES)
+  expect(Math.max(...lengths)).toBeLessThanOrEqual(LINE_CHUNK_BYTES)
 })
