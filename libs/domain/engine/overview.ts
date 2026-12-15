@@ -45,7 +45,7 @@ export interface EngineOverview {
    * the overview of all projects.
    */
   leadLimit: number | null
-  /** The Claude account the project runs on, as its page shows it; `null` on the overview. */
+  /** The account the project runs on, as its page shows it; `null` on the overview. */
   account: ProjectAccount | null
   /**
    * Whether the project's daily review is on (docs/engine-review.md), as its page shows it; `null`
@@ -63,7 +63,7 @@ export interface EngineOverview {
   acrossProjects: EngineAcrossProjects | null
 }
 
-/** A project's Claude account and group on its page, and the accounts it may move to. */
+/** A project's account and group on its page, and the accounts it may move to. */
 export interface ProjectAccount {
   /** The account it runs on; `null` when it has none, so it belongs to no group and runs nothing. */
   name: string | null
@@ -281,7 +281,7 @@ export interface ProjectListRow {
   spend7Micros: number
   /** Whether the new engine starts its runs: a `queue_projects` row set off shadow mode. */
   live: boolean
-  /** The Claude account its runs sign in as; `null` when it has none and runs nothing. */
+  /** The account its runs sign in as; `null` when it has none and runs nothing. */
   account: string | null
   /** The group it belongs to; `null` for none. */
   group: GroupRef | null
@@ -498,13 +498,13 @@ export interface BannerFacts {
   /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
   todayMicros: number
   /**
-   * The sum of the daily limits of the groups that own a Claude account, in whole dollars: the most
+   * The sum of the daily limits of the groups that own an account, in whole dollars: the most
    * the engine may spend today across them all. Each group stops at its own limit; nothing stops at
    * this sum.
    */
   limitsUsd: number
   /**
-   * The groups held for the rest of the engine's day: each owns a Claude account and has spent its
+   * The groups held for the rest of the engine's day: each owns an account and has spent its
    * daily limit, above 0, by name. Engine-wide, even on a project's page.
    */
   held: GroupLimit[]

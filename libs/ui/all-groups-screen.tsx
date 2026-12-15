@@ -1,6 +1,6 @@
 /**
  * All groups (spy4x/ringmaster#442): one glance across every group the person sees, read only. The
- * subtitle says how many Claude accounts are held, or that nothing is. Then one section per group in
+ * subtitle says how many accounts are held, or that nothing is. Then one section per group in
  * the API's order: its spend today against its daily limit and any group hold, once, then one row
  * per account by name with any account hold and its today and 7-day lines. An administrator also
  * gets "No group" last. A whole row is one link that opens Limits with that group chosen; `j` and

@@ -547,7 +547,7 @@ describe(`The accounts`, () => {
         usage: { session: 100, weekly: 60, readAt: READ_AT },
         hold: {
           until,
-          reason: `Anthropic refused a run of personal at its usage limit`,
+          reason: `A run of personal hit its usage limit`,
           failures: false,
         },
       }],

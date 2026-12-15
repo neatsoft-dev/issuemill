@@ -1,4 +1,4 @@
-/** A project's Claude account on its page, against fake API answers. */
+/** A project's account on its page, against fake API answers. */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"

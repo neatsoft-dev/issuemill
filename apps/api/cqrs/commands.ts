@@ -249,14 +249,14 @@ export class EngineProjectReviewCommand
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator sets the Claude account a project runs on (docs/engine-projects.md). */
+/** An administrator sets the account a project runs on (docs/engine-projects.md). */
 export class EngineProjectAccountCommand
   implements Command<EngineWritePayload, ProjectAccountChange> {
   __resultType?: ProjectAccountChange
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator assigns a Claude account to a group or moves it (docs/engine-projects.md). */
+/** An administrator assigns an account to a group or moves it (docs/engine-projects.md). */
 export class EngineAccountGroupCommand implements Command<EngineWritePayload, AccountGroupChange> {
   __resultType?: AccountGroupChange
   constructor(public data: EngineWritePayload) {}

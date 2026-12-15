@@ -2515,7 +2515,7 @@ export default {
     "A utilisé tous ses tours et a été arrêtée. Compte comme une tentative échouée.",
   "RunStatus.stoppedLine": "Arrêtée à la main. L’issue est retournée dans la file.",
   "RunStatus.limitedLine":
-    "Anthropic l’a refusée à la limite d’utilisation du compte. Le compte attend la réinitialisation. Ne compte pas comme une tentative échouée.",
+    "Refusée à la limite d’utilisation du compte. Le compte attend la réinitialisation. Ne compte pas comme une tentative échouée.",
   "RunName.read": "Exécution de lecture",
   "RunName.write": "Exécution d’écriture",
   "RunName.lead": "Exécution du lead",

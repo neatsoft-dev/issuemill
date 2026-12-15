@@ -108,10 +108,10 @@ The daily retro, in this order:
      owner sets it, since failing leads hold their account instead
      ([engine-pause.md](engine-pause.md#a-failing-account-is-held)). A pause whose `until` has
      passed has ended, and the mirror's pause is not read;
-   - the group of the Claude account the retro runs on reached its daily limit today, with the
+   - the group of the account the retro runs on reached its daily limit today, with the
      retro's own earlier runs counted for that group ([Daily dollar limits](engine-budget.md));
    - a run named `retro` started in the last 20 hours, running or ended, unless it failed or
-     Anthropic refused it at the usage limit: `retro: one already ran at <time>`, so the timer's
+     its provider refused it at the usage limit: `retro: one already ran at <time>`, so the timer's
      catch-up after a boot (`Persistent=true`) or a second start by hand does not run it twice,
      while a retro that did no work does not cost the next day's.
 3. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, with `{{database}}` the

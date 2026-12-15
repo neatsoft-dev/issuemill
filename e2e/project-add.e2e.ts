@@ -30,7 +30,7 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
 
 /**
  * Records a checkout of `acme/<name>` on the host, as the mirror's pass would, and a sign-in for
- * a Claude account named after it, as the dispatcher records one when it finds its token file, in
+ * an account named after it, as the dispatcher records one when it finds its token file, in
  * the group of the admin `email`. Each spec's own account keeps another spec's group out of it.
  * Answers the account.
  */

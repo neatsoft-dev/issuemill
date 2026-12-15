@@ -30,7 +30,7 @@ import {
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
- * Groups own Claude accounts and projects (docs/engine-projects.md, "Groups"), on a real Postgres:
+ * Groups own accounts and projects (docs/engine-projects.md, "Groups"), on a real Postgres:
  * the migration that gives every existing account and project the owner's group, the database's
  * refusal of a project on another group's account, the commands' refusals, and that a person sees
  * and changes only their own groups' projects. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`

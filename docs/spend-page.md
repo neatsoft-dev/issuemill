@@ -27,8 +27,8 @@ From the top:
    asks for the current month without naming its days, so the engine picks it in its zone and the
    page reads once. Its name follows the app's locale, as the page's dates do.
 2. **The figures, as of now, whatever the month.** "Spent today", "$42 of $300": the lead's runs
-   that started on today's engine day against the sum of the daily limits of the groups that own a
-   Claude account, a run of the new engine at its cost or, without one, at its estimate. Under the
+   that started on today's engine day against the sum of the daily limits of the groups that own an
+   account, a run of the new engine at its cost or, without one, at its estimate. Under the
    bar, "Group limits $300" names that sum, read only; Now draws the same three lines. Nothing
    stops at the sum: each group stops at its own limit ([Daily dollar limits](engine-budget.md)).
    So the bar stays neutral past the sum, with no "over", and turns red only while a group is

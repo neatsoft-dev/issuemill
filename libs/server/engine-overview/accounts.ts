@@ -13,7 +13,7 @@ import { type GroupScope, inScope, readAccountGroups } from "@server/engine-sett
 import { accountStats, readAccountRuns } from "./account-stats.ts"
 
 /**
- * Every Claude account that a project of `names` runs on, that the host has a sign-in for or that
+ * Every account that a project of `names` runs on, that the host has a sign-in for or that
  * a group owns, by name, that `scope` sees (`null`: all), each with its group, its projects in the
  * order of `names` and its usage reading at `now`, shown as information. A reading 15 minutes old
  * or more, or dated ahead ({@link ownUsage}), is none, so the page never shows an old reading as

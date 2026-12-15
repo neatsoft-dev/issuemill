@@ -112,7 +112,7 @@ export interface Run {
    */
   noTools?: boolean
   /**
-   * The Claude account it signs in as (`runs.account`): its project's, `personal` for a run of no
+   * The account it signs in as (`runs.account`): its project's, `personal` for a run of no
    * project. `start` sets it; a run read back always has it.
    */
   account?: string

@@ -535,7 +535,7 @@ export function createEngineProjectAccountHandler(
 }
 
 /**
- * `engine.account.group`: assigns a Claude account to a group, or moves it to another, with an
+ * `engine.account.group`: assigns an account to a group, or moves it to another, with an
  * `AccountGroupBody` `{ account, group, expected }` and answers the `AccountGroupChange`. A payload
  * that is no `AccountGroupBody` is `GROUP_INVALID`; an account neither on the host nor in a group,
  * a group that is not live, or a group (target or current) the writer is not a member of, is

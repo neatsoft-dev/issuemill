@@ -19,7 +19,7 @@ export interface AccountHold {
 export const NO_FOCUS = `no registered project has a lead limit above 0; set one on the dashboard`
 
 /**
- * Why nothing of Claude account `account` starts in a pass with a live project at `now`, or
+ * Why nothing of account `account` starts in a pass with a live project at `now`, or
  * `null`, in this order: the host has no sign-in for it (`signedIn` false); `hold` still ahead,
  * after a limit refusal (docs/engine-queue.md, "A refusal at the usage limit") or two failed lead
  * runs (docs/engine-pause.md, "A failing account is held"), each with its own text. Its usage

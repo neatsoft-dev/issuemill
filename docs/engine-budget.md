@@ -1,6 +1,6 @@
 # Daily dollar limits
 
-Each group's daily limit is the only dollar limit of the engine. Each Claude account has a group
+Each group's daily limit is the only dollar limit of the engine. Each account has a group
 of its own, so the limit caps the work done on one account. There is no engine-wide daily budget:
 one group's spend never stops another group.
 
@@ -40,7 +40,7 @@ run's group is the group of its project (`projectOf` of its issue and folder) no
 moved to another group mid-day takes its earlier spend with it: the new group counts it, the old
 one no longer does. A new engine's run
 of no project, such as the daily retro or a run in the code folder itself, counts for the group of
-the Claude account it ran on, so no run escapes every limit. An old engine's run of no project
+the account it ran on, so no run escapes every limit. An old engine's run of no project
 counts for none: its table names no account.
 
 A group at or over its limit starts no new run until the next day: each of its projects records
@@ -63,7 +63,7 @@ Limits says nothing runs in it until a limit is set. The code is `setGroupLimit`
 
 ## A fresh installation
 
-An installation with no Claude account in any group yet starts carefully. When the first account
+An installation with no account in any group yet starts carefully. When the first account
 joins a group (`engine:settings group move-account`, or `engine.account.group` from Limits), the
 same transaction gives that group a daily limit of $10 unless it has one, and sets the lead
 ceiling to one lead run at a time unless one is set ([Set the lead ceiling](engine-projects.md#set-the-lead-ceiling)).
@@ -76,7 +76,7 @@ that runs keeps its limits and ceiling. The code is `firstRunDefaults` in
 ## What the pages show
 
 Now, a project's page, Spend and the daily report show today's spend against the sum of the daily
-limits of the live groups that own a Claude account (`readLimitsSum`). The sum is a scale for the
+limits of the live groups that own an account (`readLimitsSum`). The sum is a scale for the
 bar and the chart's line only: nothing stops at it. The bar on Now, Spend and the admin overview
 turns red only while a group is held by its own limit, and Now raises one alarm per held group,
 counted in the rail's badge ([engine-overview.md](engine-overview.md)).

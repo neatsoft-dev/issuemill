@@ -2433,7 +2433,7 @@ export default {
   "RunStatus.turnsLine": "Usou todos os turnos e foi parada. Conta como tentativa com falha.",
   "RunStatus.stoppedLine": "Parada manualmente. A issue voltou para a fila.",
   "RunStatus.limitedLine":
-    "A Anthropic recusou a execução no limite de uso da conta. A conta aguarda a renovação. Não conta como tentativa com falha.",
+    "Recusada no limite de uso da conta. A conta aguarda a renovação. Não conta como tentativa com falha.",
   "RunName.read": "Execução de leitura",
   "RunName.write": "Execução de escrita",
   "RunName.lead": "Execução do lead",

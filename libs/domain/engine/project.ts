@@ -61,7 +61,7 @@ export const ProjectName = type(/^[\w.-]{1,100}$/)
 export const RepositoryName = type(/^[A-Za-z0-9_][\w.-]{0,99}$/)
 
 /**
- * The payload of `engine.project.add`: the repository name and the Claude account its runs sign in
+ * The payload of `engine.project.add`: the repository name and the account its runs sign in
  * as (`account.ts`). Any other key is refused.
  */
 export const AddProjectBody = type({ "+": `reject`, name: RepositoryName, account: AccountName })

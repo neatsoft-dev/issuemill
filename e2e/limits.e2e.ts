@@ -243,7 +243,7 @@ test.describe("the Limits page", () => {
       expect(projects.find((row) => row.name === first)?.leadLimit).toBe(2)
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size), now
-      // that the Claude accounts group lists every account of the admin's group and its projects.
+      // that the accounts section lists every account of the admin's group and its projects.
       await page.setViewportSize({ width: 390, height: 2400 })
       await page.reload()
       await expect(firstStepper).toHaveText("2")

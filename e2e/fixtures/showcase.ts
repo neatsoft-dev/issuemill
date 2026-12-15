@@ -69,7 +69,7 @@ export const PARKED_QUESTION = `Should money left in a budget roll over to the n
 export const PARKED_ANSWER =
   `Yes, roll it over, but cap it at one month's budget. Show the carried amount on its own line.`
 
-/** The Claude accounts of the operator's group, with the projects that run on each. */
+/** The accounts of the operator's group, with the projects that run on each. */
 export const SHOWCASE_ACCOUNTS = [
   {
     name: `main`,

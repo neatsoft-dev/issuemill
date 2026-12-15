@@ -1,5 +1,5 @@
 /**
- * Groups own Claude accounts and projects (docs/engine-projects.md, "Groups"): `account_groups`
+ * Groups own accounts and projects (docs/engine-projects.md, "Groups"): `account_groups`
  * says which group each account belongs to, and `project_accounts` each project's account and
  * group, whose pair the database ties to `account_groups`. This module is the one place that
  * reads a project's, an account's or a run's group and the groups a person may see, so per-group
@@ -461,7 +461,7 @@ async function readLimitsByGroup(sql: postgres.Sql): Promise<Map<string, number>
 }
 
 /**
- * The sum of the daily limits of the live groups that own a Claude account, in whole dollars: what
+ * The sum of the daily limits of the live groups that own an account, in whole dollars: what
  * Now and Spend show today's spend against. Nothing stops at it; each group stops at its own.
  */
 export async function readLimitsSum(sql: postgres.Sql): Promise<number> {
@@ -473,7 +473,7 @@ export async function readLimitsSum(sql: postgres.Sql): Promise<number> {
 }
 
 /**
- * Those of `groups` that own a Claude account, in their order, each with its daily limit and its
+ * Those of `groups` that own an account, in their order, each with its daily limit and its
  * projects' spend on `now`'s day. A group with no account runs nothing, so it has no limit to show.
  */
 export async function readGroupLimits(
@@ -496,7 +496,7 @@ export async function readGroupLimits(
 }
 
 /**
- * The live groups that own a Claude account and are held at `now`: a daily limit above 0 that
+ * The live groups that own an account and are held at `now`: a daily limit above 0 that
  * their projects' spend today has reached ({@link reachedLimit}), by name. A limit of 0 holds too,
  * but Limits already shows it as never set, so it is not here; nor is a group with no account,
  * which runs nothing.
@@ -541,7 +541,7 @@ export async function readGroupHolds(sql: postgres.Sql, now: Date): Promise<Map<
 }
 
 /**
- * Why nothing that signs in as Claude account `account` starts at `now` (`groupLimitStop`, or
+ * Why nothing that signs in as account `account` starts at `now` (`groupLimitStop`, or
  * `deletedGroupStop` when its group is deleted), or `null`: its group's spend today has not
  * reached that group's daily limit, or it is in no group. A run of no project, such as the retro,
  * is held by it.

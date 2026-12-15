@@ -2395,7 +2395,7 @@ export default {
   "RunStatus.turnsLine": "Hat alle Züge verbraucht und wurde gestoppt. Zählt als Fehlversuch.",
   "RunStatus.stoppedLine": "Von Hand gestoppt. Das Issue ist zurück in der Warteschlange.",
   "RunStatus.limitedLine":
-    "Anthropic hat ihn am Nutzungslimit des Kontos abgelehnt. Das Konto wartet auf das Zurücksetzen. Kein Fehlversuch.",
+    "Am Nutzungslimit des Kontos abgelehnt. Das Konto wartet auf das Zurücksetzen. Kein Fehlversuch.",
   "RunName.read": "Leselauf",
   "RunName.write": "Schreiblauf",
   "RunName.lead": "Lead-Lauf",

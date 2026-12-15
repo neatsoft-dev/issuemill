@@ -2455,7 +2455,7 @@ export default {
   "RunStatus.turnsLine": "Usó todos sus turnos y se detuvo. Cuenta como intento fallido.",
   "RunStatus.stoppedLine": "Detenida a mano. El issue volvió a la cola.",
   "RunStatus.limitedLine":
-    "Anthropic la rechazó por el límite de uso de la cuenta. La cuenta espera al reinicio. No cuenta como intento fallido.",
+    "Rechazada por el límite de uso de la cuenta. La cuenta espera al reinicio. No cuenta como intento fallido.",
   "RunName.read": "Ejecución de lectura",
   "RunName.write": "Ejecución de escritura",
   "RunName.lead": "Ejecución del lead",

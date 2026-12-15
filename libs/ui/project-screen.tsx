@@ -2,7 +2,7 @@
  * A project's page (spy4x/ringmaster-prototype#287): how loaded the project is, and how many runs the lead may
  * start there. Under the header come the lead limit, a stepper that applies at once, the runs going
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
- * Under it the Claude account the project's runs sign in as, picked from the host's sign-ins, and
+ * Under it the account the project's runs sign in as, picked from the host's sign-ins, and
  * the daily review's switch.
  * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
  * More actions menu, asks first. Its words are the `app` catalog's `Project.*` keys; money and
@@ -143,7 +143,7 @@ export interface ProjectScreenProps {
   onLeadLimit: (next: number) => void
   /** The project's account while the page changes it; absent before the page wires it. */
   account?: AccountState
-  /** Sets the project's Claude account to `next`, at once. */
+  /** Sets the project's account to `next`, at once. */
   onAccount?: (next: string) => void
   /** Puts a project of no group on `account` of `group`, at once; it joins that group. */
   onGroup?: (group: string, account: string) => void
@@ -637,7 +637,7 @@ function Review(
 }
 
 /**
- * The account control laid out like the lead limit's: "Claude account" on the left, the chips on
+ * The account control laid out like the lead limit's: "Account" on the left, the chips on
  * the right, which wrap under it on a phone. The chips' fieldset keeps its own legend for screen
  * readers, so the visible label is hidden from them rather than read twice.
  */
@@ -652,7 +652,7 @@ function AccountRow({ children }: { children: ComponentChildren }): JSX.Element 
 }
 
 /**
- * The Claude account the project's runs sign in as: one chip per account of the project's group
+ * The account the project's runs sign in as: one chip per account of the project's group
  * the host has a sign-in for, plus the project's own when it has none, applied at once like the
  * lead limit, and the group under them. An account with no sign-in, or one outside the project's
  * group, says in the danger tone that no run starts. A project of no group says so and offers

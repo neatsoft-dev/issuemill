@@ -43,7 +43,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
 
 /**
  * Every project with a page ({@link readProjectNames}), in its order, with its runs going now, its
- * lead limit (`v_lead_limits`: this instance's, else the mirrored one, else 0), its Claude account
+ * lead limit (`v_lead_limits`: this instance's, else the mirrored one, else 0), its account
  * and group (`null` for none), its `queued` queue items ({@link queueRows}), its unanswered "Needs you" rows as
  * {@link readWaiting} gives them to Now, and its sessions' spend since 7 × 24 hours before `now`,
  * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of

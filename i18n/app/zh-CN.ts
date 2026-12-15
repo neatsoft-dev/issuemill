@@ -2034,8 +2034,7 @@ export default {
   "RunStatus.budgetLine": "达到花费上限，已被停止。算作一次失败尝试。",
   "RunStatus.turnsLine": "用完了所有轮次，已被停止。算作一次失败尝试。",
   "RunStatus.stoppedLine": "已手动停止。议题已回到队列。",
-  "RunStatus.limitedLine":
-    "因账号达到用量上限被 Anthropic 拒绝。账号正在等待额度重置。不算失败尝试。",
+  "RunStatus.limitedLine": "因账号达到用量上限被拒绝。账号正在等待额度重置。不算失败尝试。",
   "RunName.read": "读取运行",
   "RunName.write": "写入运行",
   "RunName.lead": "lead 运行",

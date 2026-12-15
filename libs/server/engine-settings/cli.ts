@@ -91,7 +91,7 @@ export interface ProjectSettings {
   /** Why the project is stopped; `null` when it is not. */
   stop: string | null
   leadLimit: number
-  /** Its Claude account; `null` when it has none, so it belongs to no group and runs nothing. */
+  /** Its account; `null` when it has none, so it belongs to no group and runs nothing. */
   account: string | null
 }
 

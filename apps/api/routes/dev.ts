@@ -132,7 +132,7 @@ export interface DevRouteDeps {
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `<owner>/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
- * a sign-in for that Claude account in `engine_accounts`, as the dispatcher does when it finds the
+ * a sign-in for that account in `engine_accounts`, as the dispatcher does when it finds the
  * account's token file, and announces the change. With `login` too, an account in no group yet
  * goes to that user's oldest group they own, as an administrator assigns it on Limits. It answers
  * `{ success }`.

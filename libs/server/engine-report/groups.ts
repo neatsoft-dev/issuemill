@@ -24,7 +24,7 @@ import type { DoneItem, GroupSection } from "./digest.ts"
 export interface WindowRun {
   issue: string | null
   cwd: string
-  /** The Claude account a new-engine run signed in as; `null` for a mirrored run. */
+  /** The account a new-engine run signed in as; `null` for a mirrored run. */
   account: string | null
   /** In millionths of a dollar; `null` when unknown. */
   costMicros: number | null

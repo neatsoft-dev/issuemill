@@ -47,7 +47,7 @@ every app language; durations stay English until #539):
 3. **Alarms**, each with one action. First each group held by its daily limit, by name: "NeatSoft
    reached its $200 daily limit", "Its runs already going finish; its projects start nothing new
    until midnight on the engine's clock.", with **Open Limits**. The held groups (`banner.held`,
-   `readHeldGroups`) are the live groups that own a Claude account, with a limit above 0 that
+   `readHeldGroups`) are the live groups that own an account, with a limit above 0 that
    today's spend has reached; engine-wide, on a project's page too. A limit of 0 holds its group
    as well, but Limits already says it is not set, so it raises no alarm. Then a run that failed in the last 24 hours (**Open run**), whose second
    line says what happened and what the system did: the failure counts as an attempt, and the

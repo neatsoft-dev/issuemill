@@ -31,7 +31,7 @@ by name.
 | Running        | "2 of 3 running": runs going now against its lead limit. A limit of 0 reads "Lead limit Off", or "1 running · lead limit Off" while a run still goes. |
 | Queued         | Its queue items with status `queued`, those waiting for a free lead slot. Claimed items run already (Running counts them), waiting ones wait on other issues, parked ones were set aside, and blocked ones are in Needs you, so none of those count here. |
 | Needs you      | Its unanswered "Needs you" rows, counted as Now counts them: open asks and blocked items, an answered row left out. |
-| Account        | The Claude account its runs sign in as, with "no sign-in" when the host has none for it ([Set the account](engine-projects.md#set-the-account)). |
+| Account        | The account its runs sign in as, with "no sign-in" when the host has none for it ([Set the account](engine-projects.md#set-the-account)). |
 | Spend · 7 days | What its sessions cost since exactly 7 × 24 hours ago, read as "Spend by project, 7 days" on Now reads it: by the session's folder, its worktrees and subfolders included. |
 
 A 0 in Queued, Needs you or Spend is left out rather than written, so the facts that matter stand

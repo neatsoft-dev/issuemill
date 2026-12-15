@@ -1,5 +1,5 @@
 /**
- * The Claude account each project runs on (docs/engine-projects.md, "Set the account"): stored in
+ * The account each project runs on (docs/engine-projects.md, "Set the account"): stored in
  * this instance's own `project_accounts`, together with the project's group; a project without a
  * row belongs to no group and runs nothing. The account must be one of that group's
  * ("Groups", `./groups.ts`). The accounts on offer are `engine_accounts`, the profiles whose token

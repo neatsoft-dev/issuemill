@@ -32,7 +32,7 @@ Deno.test(`a refusal's hold stops the account until it ends`, () => {
   const until = new Date(NOW.getTime() + 3_600_000)
   const hold = { until, failures: false }
   expect(accountStop(`neatsoft`, true, hold, NOW)).toBe(
-    `Anthropic refused a run of neatsoft at its usage limit; it waits until ${until.toISOString()}`,
+    `A run of neatsoft hit its usage limit; it waits until ${until.toISOString()}`,
   )
   expect(accountStop(`neatsoft`, true, hold, until)).toBe(null)
   expect(accountStop(`neatsoft`, false, hold, NOW)).toBe(`No sign-in for account neatsoft`)

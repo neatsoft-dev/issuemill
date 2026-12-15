@@ -175,7 +175,7 @@ export function ordered<T extends Candidate>(
 /**
  * Each focus repository's plan, in the order listed: its {@link buildPlan}, ordered by its planning
  * run's stored order (`orders`, repository → refs), and no issue twice across repositories. Each
- * tooling group goes with the first focus repository on the same Claude account (`accounts`,
+ * tooling group goes with the first focus repository on the same account (`accounts`,
  * repository → account; repositories with none, as in the mirror's shadow plan, count as one),
  * so a planning run, which signs in as its project's account, reads and orders only issues of its
  * own account; a group whose account has no focus repository is planned nowhere. A lead run signs in as its issue's own repository's

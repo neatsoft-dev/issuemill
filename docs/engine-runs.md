@@ -146,7 +146,7 @@ run").
 
 ## Accounts
 
-A run signs in as its project's Claude account ([engine-projects.md](engine-projects.md#set-the-account)),
+A run signs in as its project's account ([engine-projects.md](engine-projects.md#set-the-account)),
 `personal` for a run of no project, and records it in `runs.account`. `start` refuses a run of a
 project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),

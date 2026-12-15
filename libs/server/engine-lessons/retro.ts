@@ -122,8 +122,8 @@ export interface RetroDeps {
    */
   groupHold(cwd: string): Promise<string | null>
   /**
-   * When the newest run named {@link RETRO_NAME} started, or null. A retro that failed or that
-   * Anthropic refused at the usage limit does not count: it did no work, so the next one may start.
+   * When the newest run named {@link RETRO_NAME} started, or null. A retro that failed or that its
+   * provider refused at the usage limit does not count: it did no work, so the next one may start.
    */
   lastRetro(): Promise<Date | null>
   /** Every open lesson kind, most minutes first. */

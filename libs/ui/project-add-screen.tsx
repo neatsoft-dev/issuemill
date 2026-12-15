@@ -60,7 +60,7 @@ export interface ProjectAddScreenProps {
 /**
  * `/projects/new`: registers a repository of the owner's as a project, at lead limit 0. One field,
  * the repository name, checked as it is typed; refusals are tied to the field and take focus there.
- * Then the Claude account its runs sign in as, one chip per account the host has a sign-in for;
+ * Then the account its runs sign in as, one chip per account the host has a sign-in for;
  * none is picked for the owner unless the host has only one. A refusal for the account shows under
  * the chips until a chip is picked; once the accounts arrive after Try again, focus goes to a chip.
  */

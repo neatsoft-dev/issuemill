@@ -187,7 +187,7 @@ export interface LimitsScreenProps {
   singleKeys?: boolean
   /** Who changed each setting last, from the projects read; absent or `null`, no line shows. */
   changes?: SettingChanges | null
-  /** Every Claude account with its projects and last usage reading; none hides the group. */
+  /** Every account with its projects and last usage reading; none hides the group. */
   accounts?: readonly AccountUsage[]
   /** The groups an account of no group may be assigned to; absent, none is offered. */
   groups?: readonly GroupRef[]

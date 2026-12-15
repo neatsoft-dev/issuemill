@@ -169,7 +169,7 @@ report is untouched either way.
 
 A systemd user timer runs the new engine's retro at 00:05 every day
 ([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and, unless a
-stop holds (the old engine may run, the engine's own pause, the group of its Claude account reached its daily limit, or a retro
+stop holds (the old engine may run, the engine's own pause, the group of its account reached its daily limit, or a retro
 that did not fail or hit the usage limit started in the last 20 hours), starts one read-only retro run in a unit of its own, with a one-hour
 deadline. The job itself only starts the run, so its unit allows 2 minutes.
 
@@ -561,7 +561,7 @@ deno task engine:settings set command "claude-as personal" --account personal
 
 ### Groups
 
-Each Claude account belongs to one group, and each project runs on an account of its own group
+Each account belongs to one group, and each project runs on an account of its own group
 ([Engine projects](engine-projects.md), "Groups"). Two commands shape them, as the owner, with no
 second factor: the command runs on the host with database access, like every setting here.
 

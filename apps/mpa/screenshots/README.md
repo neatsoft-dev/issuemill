@@ -51,7 +51,7 @@ preact-components, pursekin and ringmaster) and invented issues.
 - Adds 16 runs through the development routes (`/api/test/engine-run` and its notes): two running,
   the others done, parked, blocked, failed or out of time, one with a report, the reviewer's
   verdicts and a merged pull request. Runs of the last day are placed inside today's engine day, so
-  Now's spend is today's at any hour. It adds the two Claude accounts with their usage readings,
+  Now's spend is today's at any hour. It adds the two accounts with their usage readings,
   two questions for "Needs you" and a morning digest, then sets the projects, lead limits,
   priorities and the group's daily limit through the panel's own operations.
 - Spend adds up imported Claude Code sessions, which no development route writes, so the capturing

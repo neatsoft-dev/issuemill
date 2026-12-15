@@ -3,7 +3,7 @@
 Issuemill runs AI coding agents (Claude Code) on your GitHub issues, on your own Linux machine.
 It picks the next issue by priority, starts a lead run that opens a PR for it, has a second agent
 review every change against written rules, and caps the spend with a daily limit per group of
-Claude accounts. A realtime panel shows what runs, what waits on you and what it cost.
+accounts. A realtime panel shows what runs, what waits on you and what it cost.
 
 It is for a developer who owns their repositories and wants agents working through the backlog
 while they watch, steer and merge. One person signs in: sign-up is closed.

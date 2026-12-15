@@ -13,7 +13,7 @@ has seen.
 
 | Where                                  | What                                                                       |
 | -------------------------------------- | -------------------------------------------------------------------------- |
-| SPA, `/projects/new`                   | The page: the repository name and the Claude account its runs sign in as.  |
+| SPA, `/projects/new`                   | The page: the repository name and the account its runs sign in as.  |
 | [Projects](projects-page.md)           | "Add project", its primary action; `c` opens it too.                       |
 | Command palette                        | "Add project", also found by `register`, `new project` and `repo`.         |
 | `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                           |
@@ -104,8 +104,8 @@ the mirrored limits, so the shadow tick keeps comparing with the old engine hone
 
 ## Set the account
 
-Each project runs on one Claude account: a profile name such as `personal`, `neatsoft` or a
-client's, lowercase letters, digits and dashes, up to 40. Its sign-in is the token file
+Each project runs on one account: a profile name such as `personal`, `neatsoft` or a client's,
+lowercase letters, digits and dashes, up to 40. A Claude Code account's sign-in is the token file
 `~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
 (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
 `~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). Only the name is
@@ -152,7 +152,7 @@ now keep the account they started on (`runs.account`); the next one signs in as 
 
 ## Groups
 
-A group owns its Claude accounts and its projects, so a client's work runs only on that client's
+A group owns its accounts and its projects, so a client's work runs only on that client's
 accounts (spy4x/ringmaster#375). An account belongs to at most one group, in
 `account_groups`; the dispatcher never writes there, so an account it finds with no row belongs to
 no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.

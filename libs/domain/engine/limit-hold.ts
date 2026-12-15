@@ -1,5 +1,5 @@
 /**
- * The hold on a Claude account after Anthropic refused one of its runs at the usage limit
+ * The hold on an account after its agent's provider refused one of its runs at the usage limit
  * (spy4x/ringmaster#365): only that account waits, until the reset the refusal names
  * (docs/engine-queue.md, "A refusal at the usage limit"). Pure.
  *
@@ -64,7 +64,7 @@ const capped = (until: Date, now: Date): Date =>
 
 /** Why an account's projects wait while a limit refusal holds it, ISO `until`. */
 export const limitHold = (account: string, until: string): string =>
-  `Anthropic refused a run of ${account} at its usage limit; it waits until ${until}`
+  `A run of ${account} hit its usage limit; it waits until ${until}`
 
 /**
  * Why an account's projects wait after two of its lead runs failed in a row (spy4x/issuemill#937),

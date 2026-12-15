@@ -197,18 +197,18 @@ export interface Inputs {
    */
   stops: Map<string, string>
   /**
-   * The Claude account of each project that has one set (`project_accounts`); any other belongs to
+   * The account of each project that has one set (`project_accounts`); any other belongs to
    * no group and is in `stops`. The new engine's own setting, so the mirror gives none.
    */
   accounts: Map<string, string>
   /**
-   * The Claude account of each registered project's repository, `owner/repo` → account: what
+   * The account of each registered project's repository, `owner/repo` → account: what
    * keeps another account's tooling issues out of a plan (`projectPlans`). A repository of no
    * project is `personal`. The new engine's own setting, so the mirror gives none.
    */
   repoAccounts: Map<string, string>
   /**
-   * Why each held Claude account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
+   * Why each held account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
    * the host, or a refusal at its usage limit not yet reset. Only a pass with a live project reads
    * them; an account with no entry is free.
    */

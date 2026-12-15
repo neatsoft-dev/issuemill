@@ -23,7 +23,7 @@ export interface EngineSpend {
   empty: boolean
   /** What the lead's runs that started on today's engine day cost, in micros (millionths of a dollar). */
   todayMicros: number
-  /** The sum of the daily limits of the groups that own a Claude account, in whole dollars. */
+  /** The sum of the daily limits of the groups that own an account, in whole dollars. */
   limitsUsd: number
   /** The groups held by their daily limit, as `BannerFacts.held`. */
   held: GroupLimit[]

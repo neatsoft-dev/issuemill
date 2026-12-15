@@ -73,7 +73,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   time, "Not sent: <why>", or "The engine took it but recorded no outcome.". A second press while
   one waits answers the same request, so one push goes out. A refusal shows the API's words under
   the button. Offline or over a saved copy the button is disabled like the page's other controls.
-- **Group limits**: the chosen group's row, when it owns a Claude account (a group with none runs
+- **Group limits**: the chosen group's row, when it owns an account (a group with none runs
   nothing, so it is not listed), with today's spend against its limit ("$12.50 of $50 spent today")
   and an edit button that opens a field of whole dollars from 0 to 1000 (`engine.group.limit`, [A
   group's daily limit](engine-budget.md#a-groups-daily-limit)). Enter saves, Escape cancels, and

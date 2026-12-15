@@ -328,7 +328,7 @@ Any other database error still fails the whole pass, which starts nothing.
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
    `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
-   join only the plan of the first focus repository on the same Claude account, so they rank in
+   join only the plan of the first focus repository on the same account, so they rank in
    that plan and a planning run, which signs in as its project's account, never reads or orders
    another account's issues. A repository's account is that of the project whose repository it
    is; repositories with none (the shadow plan, which reads no accounts) count as one account.

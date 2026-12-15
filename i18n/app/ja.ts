@@ -2212,7 +2212,7 @@ export default {
   "RunStatus.turnsLine": "ターンをすべて使い切ったため停止しました。失敗した試行として数えます。",
   "RunStatus.stoppedLine": "手動で停止しました。Issue はキューに戻りました。",
   "RunStatus.limitedLine":
-    "アカウントの使用上限により Anthropic に拒否されました。アカウントはリセットを待っています。失敗した試行には数えません。",
+    "アカウントの使用上限により拒否されました。アカウントはリセットを待っています。失敗した試行には数えません。",
   "RunName.read": "読み取り実行",
   "RunName.write": "書き込み実行",
   "RunName.lead": "リードの実行",

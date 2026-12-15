@@ -2264,7 +2264,7 @@ export default {
   "RunStatus.turnsLine": "Used all its turns and was stopped. Counts as a failed attempt.",
   "RunStatus.stoppedLine": "Stopped by hand. The issue went back to the queue.",
   "RunStatus.limitedLine":
-    "Anthropic refused it at the account's usage limit. The account waits for the reset. Not a failed attempt.",
+    "Refused at the account's usage limit. The account waits for the reset. Not a failed attempt.",
   "RunName.read": "Read run",
   "RunName.write": "Write run",
   "RunName.lead": "Lead run",
