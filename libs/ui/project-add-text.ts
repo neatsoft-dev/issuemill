@@ -15,7 +15,6 @@ export const PROJECT_ADD_TEXT = {
   account: `Account`,
   accountHint: `Its runs sign in as this account, and count against its limits.`,
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
-  accountInGroup: (account: string, group: string) => `${account} · ${group}`,
   accountsLoading: `Reading the accounts on this machine…`,
   // None says "Try again": the button under it does.
   accountsRefused: `The accounts on this machine were not read: the server refused to show them.`,

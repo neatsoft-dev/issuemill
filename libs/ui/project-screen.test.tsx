@@ -17,6 +17,7 @@ import type {
   RunningRun,
   WaitingRow,
 } from "@domain/engine"
+import { Provider } from "@domain/engine"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
@@ -440,6 +441,38 @@ describe(`The account`, () => {
     }
   })
 
+  it(`names each account's agent after its name, and the name alone when the agent is unknown`, async () => {
+    await mount({
+      overview: overview({
+        account: {
+          name: `client`,
+          signedIn: true,
+          offered: [`chatgpt`, `google`, `personal`],
+          agents: {
+            chatgpt: Provider.Codex,
+            google: Provider.Antigravity,
+            personal: Provider.Claude,
+          },
+          group: GROUP,
+          deletedGroup: null,
+          problem: null,
+          groups: [],
+        },
+      }),
+    })
+    const label = (name: string) =>
+      radio(name)?.closest(`label`)?.textContent?.replace(/\s+/g, ` `).trim()
+    expect([`chatgpt`, `google`, `personal`, `client`].map(label)).toEqual([
+      `chatgpt · Codex`,
+      `google · Antigravity`,
+      `personal · Claude Code`,
+      `client`,
+    ])
+    // Each part sits in its own isolate, so an Arabic page keeps the dot between the two.
+    const parts = [...radio(`chatgpt`)!.closest(`label`)!.querySelectorAll(`bdi`)]
+    expect(parts.map((part) => part.textContent)).toEqual([`chatgpt`, `Codex`])
+  })
+
   it(`reports a pick at once`, async () => {
     const calls = await mount()
     await click(radio(`neatsoft`))
@@ -527,6 +560,22 @@ describe(`The account`, () => {
       `No group you belong to has an account with a sign-in. Assign one on Limits first.`,
     )
     expect(apply()).toBeNull()
+  })
+
+  it(`names each no-group chip's agent between its account and its group, when known`, async () => {
+    await mount({
+      overview: ungrouped({
+        groups: [
+          { ...GROUP, accounts: [`personal`], agents: { personal: Provider.Codex } },
+          { ...OTHER, accounts: [`client`] },
+        ],
+      }),
+    })
+    const label = (name: string) => chip(name)?.closest(`label`)?.textContent?.trim()
+    expect([label(`personal`), label(`client`)]).toEqual([
+      `personal · Codex · Personal`,
+      `client · Client`,
+    ])
   })
 
   it(`keeps the no-group words for a project that never had a group`, async () => {

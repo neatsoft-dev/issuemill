@@ -79,7 +79,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   shadow mode?"; Cancel leaves it as it was. A landed switch toasts "<project> is live." or
   "<project> is in shadow mode."
 - **Accounts**: one read-only row per account with a sign-in or a project. A signed-in account's
-  row first names its agent (Claude Code, Codex or Antigravity). Then come its
+  row first names its agent: "Agent: Codex" (Claude Code, Codex or Antigravity). Then come its
   session and weekly usage and when it was read, its projects, and a danger line when it has no
   sign-in, which holds its projects. The usage is information: no percentage holds anything, and
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or

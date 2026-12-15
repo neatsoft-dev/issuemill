@@ -365,9 +365,25 @@ describe(`The accounts`, () => {
     const agents = [...document.querySelectorAll(`[data-e2e="limits-account-row"]`)].map((row) =>
       row.querySelector(`[data-e2e="limits-account-agent"]`)?.textContent ?? null
     )
-    expect(agents).toEqual([`Claude Code`, `Codex`, `Antigravity`, null])
+    expect(agents).toEqual([`Agent: Claude Code`, `Agent: Codex`, `Agent: Antigravity`, null])
     expect(document.body.textContent).toContain(`Accounts`)
     expect(document.body.textContent).not.toContain(`Claude accounts`)
+  })
+
+  it(`says an account's projects wait when the account hits its usage limit`, async () => {
+    await mount({
+      accounts: [{
+        name: `personal`,
+        signedIn: true,
+        group: null,
+        projects: [],
+        usage: null,
+        hold: null,
+      }],
+    })
+    const body = document.body.textContent ?? ``
+    expect(body).toContain(`When an account hits its usage limit, its projects start nothing new`)
+    expect(body).not.toContain(`When an agent refuses an account`)
   })
 
   it(`says only that an account with no sign-in and no usage read starts nothing`, async () => {

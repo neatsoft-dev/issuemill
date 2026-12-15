@@ -68,6 +68,7 @@ export function ProjectAddView() {
   const groupOf = Object.fromEntries(
     groups.flatMap((group) => group.accounts.map((name) => [name, group.name])),
   )
+  const agents = Object.fromEntries(groups.flatMap((group) => Object.entries(group.agents ?? {})))
   const accounts = read ? Object.keys(groupOf).sort() : null
   const account = picked || (accounts?.length === 1 ? accounts[0] : ``)
 
@@ -112,6 +113,7 @@ export function ProjectAddView() {
       onValueChange={change}
       accounts={accounts}
       groupOf={groupOf}
+      agents={agents}
       accountsFailure={read ? null : engineProjectsStore.failure.value}
       onAccountsRetry={() => void engineProjectsStore.refresh()}
       account={account}

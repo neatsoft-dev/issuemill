@@ -67,6 +67,7 @@ import {
   WaitingLine,
   waitingTarget,
 } from "./engine-rows.tsx"
+import { AccountLabel } from "./account-label.tsx"
 import { useAppText } from "./i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
@@ -733,7 +734,13 @@ function Account(
             onChange={(next) => setPicked(next)}
             options={choices.map((item) => ({
               value: item.value,
-              label: <bdi translate={false}>{`${item.name} · ${item.group.name}`}</bdi>,
+              label: (
+                <AccountLabel
+                  name={item.name}
+                  agent={item.group.agents?.[item.name]}
+                  group={item.group.name}
+                />
+              ),
               disabled: inert || pending !== null,
               inputAttributes: {
                 "aria-describedby": described,
@@ -808,7 +815,7 @@ function Account(
           onChange={(next) => onAccount?.(next)}
           options={names.map((name) => ({
             value: name,
-            label: <bdi translate={false}>{name}</bdi>,
+            label: <AccountLabel name={name} agent={account.agents?.[name]} />,
             disabled: !online || onAccount === undefined,
             inputAttributes: {
               "aria-describedby": described,

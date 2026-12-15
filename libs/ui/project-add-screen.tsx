@@ -9,6 +9,8 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import type { Provider } from "@domain/engine"
+import { AccountLabel } from "./account-label.tsx"
 import { ReadFailure } from "./engine-parts.tsx"
 import { FORM_WIDTH } from "./tag-editor-screen.tsx"
 import {
@@ -35,6 +37,8 @@ export interface ProjectAddScreenProps {
   onAccountsRetry?: () => void
   /** Each offered account's group by name; an account absent shows no group. */
   groupOf?: Readonly<Record<string, string>>
+  /** Each offered account's coding agent by name; an account absent shows none. */
+  agents?: Readonly<Record<string, Provider>>
   /** The account picked, or `` for none yet. */
   account?: string
   onAccountChange?: (account: string) => void
@@ -62,8 +66,8 @@ export interface ProjectAddScreenProps {
  */
 export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
   const { value, onValueChange, error, refusals, pending, offline = false, onAdd, navigate } = props
-  const { accounts = null, accountsFailure = null, account = ``, onAccountChange, groupOf = {} } =
-    props
+  const { accounts = null, accountsFailure = null, account = ``, onAccountChange } = props
+  const { groupOf = {}, agents = {} } = props
   const box = useRef<HTMLDivElement>(null)
   const chips = (accounts?.length ?? 0) > 0
   // The refusal a chip was picked after: its account error goes at once, and the next refusal,
@@ -158,9 +162,11 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                     options={accounts.map((name) => ({
                       value: name,
                       label: (
-                        <bdi translate={false}>
-                          {groupOf[name] ? TEXT.accountInGroup(name, groupOf[name]) : name}
-                        </bdi>
+                        <AccountLabel
+                          name={name}
+                          agent={agents[name]}
+                          group={groupOf[name]}
+                        />
                       ),
                       inputAttributes: {
                         "aria-describedby": accountError

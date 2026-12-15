@@ -3,6 +3,7 @@ import type { WaitingAnswer } from "./answer.ts"
 import type { GroupLimit } from "./budget.ts"
 import type { LoadLimits } from "./load-limits.ts"
 import type { Priorities } from "./priorities.ts"
+import type { Provider } from "./provider.ts"
 import type { RunMode } from "./run-mode.ts"
 
 /**
@@ -80,6 +81,8 @@ export interface ProjectAccount {
    * takes. Empty when it belongs to no group.
    */
   offered: string[]
+  /** The coding agent of each of `offered`, by name; absent from an older server. */
+  agents?: Record<string, Provider>
   /**
    * Why no run of it starts because of its account or group, as the supervisor refuses it; `null`
    * when they agree. The sign-in is `signedIn`'s.

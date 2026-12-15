@@ -88,6 +88,8 @@ export interface GroupRef {
 /** A group the person is a member of, with its accounts the host has a sign-in for, by name. */
 export interface GroupChoice extends GroupRef {
   accounts: string[]
+  /** The coding agent of each of `accounts`, by name; absent from an older server. */
+  agents?: Record<string, Provider>
 }
 
 /**

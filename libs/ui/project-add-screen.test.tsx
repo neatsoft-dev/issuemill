@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
+import { Provider } from "@domain/engine"
 import { ProjectAddScreen, type ProjectAddScreenProps } from "./project-add-screen.tsx"
 import { projectAddedMessage } from "./project-add-text.ts"
 
@@ -188,6 +189,36 @@ describe("ProjectAddScreen", () => {
     expect(document.body.textContent).toContain(
       "The project joins the account's group, and is offered only that group's accounts.",
     )
+  })
+
+  it("names each account's agent before its group, and leaves it out when unknown", async () => {
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], {
+          accounts: ["chatgpt", "google", "old", "personal"],
+          agents: {
+            chatgpt: Provider.Codex,
+            google: Provider.Antigravity,
+            personal: Provider.Claude,
+          },
+          groupOf: { chatgpt: "Work", google: "Work", old: "Work", personal: "Home" },
+          account: "",
+          onAccountChange: () => {},
+        })}
+      />,
+    )
+    const labels = [...document.querySelectorAll("input[name=account]")]
+      .map((chip) => chip.closest("label")?.textContent?.replace(/\s+/g, " ").trim())
+    expect(labels).toEqual([
+      "chatgpt · Codex · Work",
+      "google · Antigravity · Work",
+      "old · Work",
+      "personal · Claude Code · Home",
+    ])
+    // Each part sits in its own isolate, so an Arabic page keeps each dot between two parts.
+    const parts = [...document.querySelector("input[value=chatgpt]")!.closest("label")!
+      .querySelectorAll("bdi")]
+    expect(parts.map((part) => part.textContent)).toEqual(["chatgpt", "Codex", "Work"])
   })
 
   it("says how to sign in when the host has no account", async () => {

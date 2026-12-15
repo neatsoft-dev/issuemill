@@ -13,6 +13,7 @@ import {
   MAX_PRESSURE_PERCENT,
   Provider,
 } from "@domain/engine"
+import { AGENT_NAMES } from "./account-label.tsx"
 
 /** A lead limit or ceiling of 0, as the stepper shows it. */
 const OFF = `Off`
@@ -105,13 +106,9 @@ export const LIMITS_TEXT = {
     `Couldn't change the group's daily limit. Check your connection, then try again.`,
   accountsTitle: `Accounts`,
   accountsHelp:
-    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When an agent refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
-  /** The coding agent an account is signed in to, as the row names it. */
-  accountAgent: {
-    [Provider.Claude]: `Claude Code`,
-    [Provider.Codex]: `Codex`,
-    [Provider.Antigravity]: `Antigravity`,
-  } as Record<Provider, string>,
+    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When an account hits its usage limit, its projects start nothing new until the time its row shows; the others go on.`,
+  /** The coding agent an account is signed in to, as the row names it: "Agent: Codex". */
+  accountAgent: (provider: Provider) => `Agent: ${AGENT_NAMES[provider]}`,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,
   accountNotRead: `No recent run reported its usage.`,
   /** "Behind pace: 62% of the week left", before " · resets in 30 hours". */

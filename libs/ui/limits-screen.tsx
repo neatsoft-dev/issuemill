@@ -886,7 +886,7 @@ function AccountList(
                     ? null
                     : (
                       <span class="text-xs text-muted" data-e2e="limits-account-agent">
-                        {T.accountAgent[account.provider]}
+                        {T.accountAgent(account.provider)}
                       </span>
                     )}
                   {usage === null

@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { Provider } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
@@ -194,6 +195,28 @@ async function twoGroups(sql: postgres.Sql) {
   await joinEngineGroup(sql, admin)
   return { admin, mine: await engineGroup(sql), other }
 }
+
+Deno.test(`a group's accounts and a project's offered accounts carry each one's agent`, async () => {
+  await withSchema(async (sql, app) => {
+    await sql`INSERT INTO engine_accounts (account, provider)
+      VALUES ('neatsoft', ${Provider.Claude}), ('chatgpt', ${Provider.Codex})`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'acme/shop')`
+    await accountInGroup(sql, `neatsoft`)
+    await accountInGroup(sql, `chatgpt`)
+    await onAccount(sql, `shop`, `neatsoft`)
+    const agents = { chatgpt: Provider.Codex, neatsoft: Provider.Claude }
+    expect(await readGroupChoices(app, null)).toEqual([
+      {
+        id: await engineGroup(sql),
+        name: `Engine tests`,
+        accounts: [`chatgpt`, `neatsoft`],
+        agents,
+      },
+    ])
+    const account = (await readEngineProject(app, NOW, `shop`))?.account
+    expect([account?.offered, account?.agents]).toEqual([[`chatgpt`, `neatsoft`], agents])
+  })
+})
 
 /** What a refused call answered: its status and its code, reasoned or not. */
 async function refusal(answer: { status: number; json(): Promise<unknown> }) {
@@ -460,7 +483,12 @@ Deno.test(`a person sees and changes only their own groups' accounts and project
     ).toEqual({ status: 404, code: `GROUP_NOT_FOUND` })
     const scope = await readGroupScope(app, admin, UserRole.ADMIN)
     expect(await readGroupChoices(app, scope)).toEqual([
-      { id: mine, name: `Engine tests`, accounts: [`neatsoft`] },
+      {
+        id: mine,
+        name: `Engine tests`,
+        accounts: [`neatsoft`],
+        agents: { neatsoft: Provider.Claude },
+      },
     ])
     // A member who is no administrator sees no unassigned account and changes nothing.
     const member = await person(sql, UserRole.VIEWER)

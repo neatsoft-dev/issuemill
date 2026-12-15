@@ -28,6 +28,7 @@ import {
   OTHER,
   PROJECT_GROUP_SET_EVENT,
   type ProjectGroupChange,
+  type Provider,
   reachedLimit,
   WORKSPACE,
 } from "@domain/engine"
@@ -196,8 +197,8 @@ export async function readRunGroup(sql: postgres.Sql, run: RunOwner): Promise<st
 }
 
 /**
- * The live groups `scope` sees, by name, each with its accounts the host has a sign-in for: where
- * an account or a project may move, and what Add project offers.
+ * The live groups `scope` sees, by name, each with its accounts the host has a sign-in for and
+ * each account's coding agent: where an account or a project may move, and what Add project offers.
  */
 export async function readGroupChoices(
   sql: postgres.Sql,
@@ -209,13 +210,17 @@ export async function readGroupChoices(
        AND (id = ANY(${sql.array([...scope?.groups ?? []])}::uuid[]) OR ${scope === null})
        AND (${scope !== null} OR id IN (SELECT group_id FROM account_groups))
      ORDER BY name, id`
-  const accounts = await sql<{ account: string; group: string }[]>`
-    SELECT a.account, a.group_id AS "group" FROM account_groups a
+  const accounts = await sql<{ account: string; group: string; provider: Provider }[]>`
+    SELECT a.account, a.group_id AS "group", e.provider FROM account_groups a
       JOIN engine_accounts e ON e.account = a.account ORDER BY a.account`
-  return groups.map((group) => ({
-    ...group,
-    accounts: accounts.filter((row) => row.group === group.id).map((row) => row.account),
-  }))
+  return groups.map((group) => {
+    const own = accounts.filter((row) => row.group === group.id)
+    return {
+      ...group,
+      accounts: own.map((row) => row.account),
+      agents: Object.fromEntries(own.map((row) => [row.account, row.provider])),
+    }
+  })
 }
 
 /**

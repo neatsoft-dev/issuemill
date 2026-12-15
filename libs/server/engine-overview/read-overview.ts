@@ -132,14 +132,15 @@ async function readAccount(
   const own = (await readProjectGroups(db)).get(project) ?? null
   const signedIn = await readOfferedAccounts(db)
   const groups = await readGroupChoices(db, scope)
-  const offered = groups.find((group) => group.id === own?.group.id)?.accounts ?? []
+  const choice = groups.find((group) => group.id === own?.group.id)
   const { problem } = await readRunAccount(db, project)
   return {
     name: own?.account ?? null,
     signedIn: own !== null && signedIn.includes(own.account),
     group: own?.group ?? null,
     deletedGroup: (await readProjectBinding(db, project))?.deletedGroup ?? null,
-    offered,
+    offered: choice?.accounts ?? [],
+    agents: choice?.agents ?? {},
     problem,
     groups,
   }

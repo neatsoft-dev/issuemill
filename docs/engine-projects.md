@@ -115,7 +115,9 @@ row belongs to no group and runs nothing, never on another account. How a run us
 
 The accounts on offer are the ones of the project's group whose sign-in the dispatcher last
 found, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
-The project's page names the group and shows the account as chips, one per account on offer, and applies a pick at once with a toast and
+The project's page names the group and shows the account as chips, one per account on offer, each
+with its agent after its name ("work · Codex"; Add project adds the group: "work · Codex ·
+Personal"), so a move to another account never changes the agent unseen. It applies a pick at once with a toast and
 Undo; the chips stay focusable while it saves, and a pick made then is ignored. Add project asks for
 one, picks it for you only when the host has one, and says so with Try again when the accounts could
 not be read; once they arrive after Try again, focus goes to the checked chip or the first one. Its
