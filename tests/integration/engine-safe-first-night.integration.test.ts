@@ -280,6 +280,34 @@ Deno.test(`the checks migration adds no project row to a fresh database`, async 
   }, CHECKS_MIGRATION)
 })
 
+/** The migration that adds each project's required checks and lists this repository's two. */
+const REQUIRED_CHECKS_MIGRATION = `t_2026_12_03_161224_queue_projects_required_checks.sql`
+
+Deno.test(`the required checks migration gives ringmaster its two checks, keeps its row, and gives another project none`, async () => {
+  await withSchema(async (sql) => {
+    const at = `2026-12-01T00:00:00Z`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('ringmaster', FALSE, ${at}), ('rostok', TRUE, ${at})`
+
+    await applyMigrations(sql, [REQUIRED_CHECKS_MIGRATION])
+
+    const rows = await sql`
+      SELECT project, shadow, updated_at = ${at}::timestamptz AS kept,
+        required_checks AS checks, merge_without_ci AS "withoutCi"
+        FROM queue_projects ORDER BY project`
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      {
+        project: `ringmaster`,
+        shadow: false,
+        kept: true,
+        checks: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
+        withoutCi: false,
+      },
+      { project: `rostok`, shadow: true, kept: true, checks: [], withoutCi: false },
+    ])
+  }, REQUIRED_CHECKS_MIGRATION)
+})
+
 /** The migration that drops the owner's `ringmaster` row unless it is registered (#873). */
 const UNREGISTERED_MIGRATION = `t_2026_12_15_230001_queue_projects_drop_unregistered_ringmaster.sql`
 

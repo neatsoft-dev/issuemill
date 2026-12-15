@@ -321,24 +321,48 @@ const texted = (item: typeof Texted.infer): Texted => ({
 })
 
 /**
+ * What a page of a commit's checks reads: each check of either kind, commit statuses (Woodpecker,
+ * CircleCI's statuses) and check runs (GitHub Actions, CircleCI's GitHub App), and whether more
+ * follow.
+ */
+const CONTEXT_FIELDS = `nodes {
+          __typename
+          ... on StatusContext { context state targetUrl }
+          ... on CheckRun { name status conclusion detailsUrl }
+        }
+        pageInfo { hasNextPage endCursor }`
+
+/**
  * The newest commits of a repository's default branch, their combined check states and their first
- * 100 checks of either kind: commit statuses (Woodpecker, CircleCI's statuses) and check runs
- * (GitHub Actions, CircleCI's GitHub App).
+ * 100 checks; {@link CONTEXTS_QUERY} reads the rest of a commit with more.
  */
 export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { target { ... on Commit {
       history(first: 20) { nodes { oid statusCheckRollup {
         state
-        contexts(first: 100) { nodes {
-          __typename
-          ... on StatusContext { context state targetUrl }
-          ... on CheckRun { name status conclusion detailsUrl }
-        } }
+        contexts(first: 100) { ${CONTEXT_FIELDS} }
       } } }
     } } }
   }
 }`
+
+/** The next 100 checks of one commit, after the cursor `after`. */
+const CONTEXTS_QUERY =
+  `query($owner: String!, $name: String!, $oid: GitObjectID!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) { ... on Commit { statusCheckRollup {
+      contexts(first: 100, after: $after) { ${CONTEXT_FIELDS} }
+    } } }
+  }
+}`
+
+/**
+ * The most pages of 100 checks read of one main commit: 10, so 1,000 checks. A commit with more,
+ * or a GitHub answer that claims endless pages, throws instead of reading on, so merge on green
+ * holds every PR on a main it cannot read.
+ */
+export const MAX_CONTEXT_PAGES = 10
 
 /**
  * The newest 100 cross-references of an issue: each pull request that mentions it, with whether
@@ -473,6 +497,23 @@ export interface ClaimActivity {
   pulls: { open: boolean; author: string | null; committedAt: string | null }[]
 }
 
+/**
+ * One page of a commit's checks ({@link CONTEXT_FIELDS}); an answer without `pageInfo`, as older
+ * recorded ones, has no more.
+ */
+const Contexts = type({
+  nodes: type({
+    "context?": `string`,
+    "state?": `string`,
+    "targetUrl?": `string | null`,
+    "name?": `string`,
+    "status?": `string`,
+    "conclusion?": `string | null`,
+    "detailsUrl?": `string | null`,
+  }).array(),
+  "pageInfo?": { hasNextPage: `boolean`, endCursor: `string | null` },
+})
+
 /** What {@link MAIN_QUERY} answers. */
 const MainHistory = type({
   data: {
@@ -482,26 +523,18 @@ const MainHistory = type({
           history: {
             nodes: type({
               oid: `string`,
-              statusCheckRollup: type({
-                state: `string`,
-                "contexts?": {
-                  nodes: type({
-                    "context?": `string`,
-                    "state?": `string`,
-                    "targetUrl?": `string | null`,
-                    "name?": `string`,
-                    "status?": `string`,
-                    "conclusion?": `string | null`,
-                    "detailsUrl?": `string | null`,
-                  }).array(),
-                },
-              }).or(`null`),
+              statusCheckRollup: type({ state: `string`, "contexts?": Contexts }).or(`null`),
             }).array(),
           },
         },
       },
     },
   },
+})
+
+/** What {@link CONTEXTS_QUERY} answers. */
+const MoreContexts = type({
+  data: { repository: { object: { statusCheckRollup: { contexts: Contexts } } } },
 })
 
 /**
@@ -516,8 +549,8 @@ export interface StatusContext {
 }
 
 /**
- * One commit of a default branch; `state` is `null` when it has no checks. `contexts` are its
- * first 100 checks, commit statuses and check runs alike.
+ * One commit of a default branch; `state` is `null` when it has no checks. `contexts` are all its
+ * checks, up to {@link MAX_CONTEXT_PAGES} pages of 100, commit statuses and check runs alike.
  */
 export interface MainCommit {
   oid: string
@@ -837,7 +870,10 @@ export interface GitHub {
    * more), or `null` when they cannot be read; never throws.
    */
   pullFiles(ref: string): Promise<string[] | null>
-  /** The newest 20 commits of `repo`'s default branch, newest first. */
+  /**
+   * The newest 20 commits of `repo`'s default branch, newest first, each with all its checks;
+   * throws past {@link MAX_CONTEXT_PAGES} pages of one commit's checks.
+   */
   mainCommits(repo: string): Promise<MainCommit[]>
   /**
    * The raw text of the file at `path` on `repo`'s default branch, or `null` when GitHub answers
@@ -1451,16 +1487,50 @@ export function ghCli(exec: Exec): GitHub {
         ],
         MainHistory,
       )
-      return data.repository.defaultBranchRef.target.history.nodes.map((commit) => ({
-        oid: commit.oid,
-        state: commit.statusCheckRollup?.state ?? null,
-        contexts: (commit.statusCheckRollup?.contexts?.nodes ?? []).flatMap((node) => {
-          const context = node.context ?? node.name
-          const state = checkState(node)
-          const targetUrl = node.targetUrl ?? node.detailsUrl ?? null
-          return context && state ? [{ context, state, targetUrl }] : []
-        }),
-      }))
+      const commits: MainCommit[] = []
+      for (const commit of data.repository.defaultBranchRef.target.history.nodes) {
+        const first = commit.statusCheckRollup?.contexts
+        const nodes = first ? [...first.nodes] : []
+        let page = first?.pageInfo
+        for (let read = 1; page?.hasNextPage; read++) {
+          const at = `main commit ${commit.oid.slice(0, 7)}`
+          if (read >= MAX_CONTEXT_PAGES) {
+            throw new Error(`${at} has more than ${MAX_CONTEXT_PAGES * 100} checks`)
+          }
+          if (!page.endCursor) throw new Error(`${at} claims more checks but gives no cursor`)
+          const { data: more } = await gh(
+            [
+              `api`,
+              `graphql`,
+              `-f`,
+              `query=${CONTEXTS_QUERY}`,
+              `-f`,
+              `owner=${owner}`,
+              `-f`,
+              `name=${name}`,
+              `-f`,
+              `oid=${commit.oid}`,
+              `-f`,
+              `after=${page.endCursor}`,
+            ],
+            MoreContexts,
+          )
+          const { contexts } = more.repository.object.statusCheckRollup
+          nodes.push(...contexts.nodes)
+          page = contexts.pageInfo
+        }
+        commits.push({
+          oid: commit.oid,
+          state: commit.statusCheckRollup?.state ?? null,
+          contexts: nodes.flatMap((node) => {
+            const context = node.context ?? node.name
+            const state = checkState(node)
+            const targetUrl = node.targetUrl ?? node.detailsUrl ?? null
+            return context && state ? [{ context, state, targetUrl }] : []
+          }),
+        })
+      }
+      return commits
     },
     async mainFile(repo, path) {
       const [checked] = parts(`${repo}#1`)

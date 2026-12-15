@@ -1,6 +1,13 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { ghCli, PENDING_PULLS_MAX, PULL_BODY_JQ, REPO_IDENTITY_JQ } from "./github.ts"
+import {
+  ghCli,
+  type MainCommit,
+  MAX_CONTEXT_PAGES,
+  PENDING_PULLS_MAX,
+  PULL_BODY_JQ,
+  REPO_IDENTITY_JQ,
+} from "./github.ts"
 import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -1470,4 +1477,74 @@ Deno.test(`claim activity throws when gh fails or answers another shape`, async 
   await expect(github.claimActivity(REF)).rejects.toThrow()
   fake.failing.add(REF)
   await expect(github.claimActivity(REF)).rejects.toThrow(`HTTP 502`)
+})
+
+/** `n` green commit statuses, as a main commit's checks. */
+const greenChecks = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ context: `ci/${i}`, state: `SUCCESS`, targetUrl: null }))
+
+/** The main commit `a` with `checks`, failing as a whole. */
+const mainWith = (checks: MainCommit[`contexts`]): MainCommit[] => [
+  { oid: `a`, state: `FAILURE`, contexts: checks },
+]
+
+Deno.test(`a main commit with 100 checks is read in one call`, async () => {
+  const { fake, github } = setup()
+  fake.mainCommits.set(`acme/shop`, mainWith(greenChecks(100)))
+  expect((await github.mainCommits(`acme/shop`))[0].contexts).toHaveLength(100)
+  expect(fake.calls).toHaveLength(1)
+  expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(
+    `pageInfo { hasNextPage endCursor }`,
+  )
+})
+
+Deno.test(`a main commit with 150 checks comes back with all 150, the rest read by its oid`, async () => {
+  const { fake, github } = setup()
+  const checks = [...greenChecks(149), {
+    context: `ci/last`,
+    state: `FAILURE`,
+    targetUrl: `https://ci.example.com/1`,
+  }]
+  fake.mainCommits.set(`acme/shop`, mainWith(checks))
+  expect(await github.mainCommits(`acme/shop`)).toEqual(mainWith(checks))
+  expect(fake.calls).toHaveLength(2)
+  expect(fake.calls[1]).toContain(`oid=a`)
+  expect(fake.calls[1]).toContain(`after=100`)
+  expect(fake.calls[1]).toContain(`owner=acme`)
+  expect(fake.calls[1]).toContain(`name=shop`)
+})
+
+Deno.test(`a main commit with more checks than ${MAX_CONTEXT_PAGES} pages hold throws after its last page`, async () => {
+  const { fake, github } = setup()
+  fake.mainCommits.set(`acme/shop`, mainWith(greenChecks(MAX_CONTEXT_PAGES * 100 + 1)))
+  await expect(github.mainCommits(`acme/shop`)).rejects.toThrow(
+    `main commit a has more than ${MAX_CONTEXT_PAGES * 100} checks`,
+  )
+  expect(fake.calls).toHaveLength(MAX_CONTEXT_PAGES)
+  expect(MAX_CONTEXT_PAGES).toBe(10)
+})
+
+Deno.test(`a failed read of a main commit's further checks throws`, async () => {
+  const { fake, github } = setup()
+  fake.mainCommits.set(`acme/shop`, mainWith(greenChecks(150)))
+  fake.failing.add(`a`)
+  await expect(github.mainCommits(`acme/shop`)).rejects.toThrow(`gh api graphql failed`)
+})
+
+Deno.test(`a main commit that claims more checks but gives no cursor throws`, async () => {
+  const { fake, github } = setup()
+  // The first read only learns the query argument, which the raw answer is keyed by.
+  fake.mainCommits.set(`acme/shop`, [])
+  await github.mainCommits(`acme/shop`)
+  const contexts = { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } }
+  const nodes = [{ oid: `a`, statusCheckRollup: { state: `FAILURE`, contexts } }]
+  fake.raw.set(
+    `api graphql -f ${fake.calls[0][4]}`,
+    JSON.stringify({
+      data: { repository: { defaultBranchRef: { target: { history: { nodes } } } } },
+    }),
+  )
+  await expect(github.mainCommits(`acme/shop`)).rejects.toThrow(
+    `main commit a claims more checks but gives no cursor`,
+  )
 })

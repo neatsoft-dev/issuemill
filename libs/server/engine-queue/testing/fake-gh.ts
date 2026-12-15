@@ -148,7 +148,10 @@ export interface FakeGh {
    * `gh issue view --json url` answers one with its pull request URL, as `gh` does.
    */
   closing: Map<string, unknown[]>
-  /** The default branch's commits by repository, newest first; a missing one fails. */
+  /**
+   * The default branch's commits by repository, newest first; a missing one fails. A commit's
+   * checks come 100 at a time, the rest by its oid; an oid in `failing` fails that read.
+   */
   mainCommits: Map<string, MainCommit[]>
   /**
    * The default branch's files by `owner/repo:path`, as `gh api .../contents/<path>` prints them
@@ -268,6 +271,15 @@ const failed = (stderr: string): RunCommandResult => ({
   code: 1,
   stdout: ``,
   stderr,
+})
+
+/**
+ * One page of a commit's checks from `offset` on, 100 at a time as GitHub's; its cursor is the
+ * next offset.
+ */
+const contextPage = <T>(contexts: readonly T[], offset: number) => ({
+  nodes: contexts.slice(offset, offset + 100),
+  pageInfo: { hasNextPage: contexts.length > offset + 100, endCursor: `${offset + 100}` },
 })
 
 /** A fake `gh` with nothing in it. */
@@ -685,9 +697,17 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)
+    if (args[3]?.includes(`object(oid:`)) {
+      const oid = args.find((arg) => arg.startsWith(`oid=`))?.slice(`oid=`.length) ?? ``
+      const after = Number(args.find((arg) => arg.startsWith(`after=`))?.slice(`after=`.length))
+      const found = commits.find((commit) => commit.oid === oid)
+      if (!found || fake.failing.has(oid)) return failed(`HTTP 502`)
+      const statusCheckRollup = { contexts: contextPage(found.contexts, after) }
+      return json({ data: { repository: { object: { statusCheckRollup } } } })
+    }
     const nodes = commits.map(({ oid, state, contexts }) => ({
       oid,
-      statusCheckRollup: state === null ? null : { state, contexts: { nodes: contexts } },
+      statusCheckRollup: state === null ? null : { state, contexts: contextPage(contexts, 0) },
     }))
     const target = { history: { nodes } }
     return json({ data: { repository: { defaultBranchRef: { target } } } })

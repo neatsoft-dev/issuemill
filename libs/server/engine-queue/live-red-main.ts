@@ -33,6 +33,7 @@ import {
   deciding,
   MAIN_GREEN,
   type MainRead,
+  plainLink,
   RED,
   RED_CHECK,
   UNFINISHED,
@@ -83,15 +84,6 @@ export type MainCall =
   | { kind: `green`; commit: string; url: string | null }
   | { kind: `red`; red: RedRead }
   | { kind: `unknown`; why: string }
-
-/**
- * A check's address from GitHub, only when it is a plain `https` link of at most 300 characters,
- * since it goes into an issue body a lead run reads; else `null`.
- */
-const plainLink = (url: string | null): string | null =>
-  url && url.length <= 300 && /^https:\/\/[\w.-]+(?::\d+)?\/[\w./%?=&+#~:@-]*$/.test(url)
-    ? url
-    : null
 
 /**
  * The address of the check of `commit` that `pick` keeps: a Woodpecker push pipeline's on the

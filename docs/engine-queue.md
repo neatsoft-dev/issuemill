@@ -846,7 +846,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
-| Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
+| Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
@@ -1024,7 +1024,9 @@ A gate-passed PR whose checks all finished with one failed is judged by where it
   table below.
 - **Anything else**, CircleCI or a mix of CIs: a lead run, since the engine cannot restart it.
 
-A lead run's reason names the failed checks' links, so it reads their logs first. For a Woodpecker
+A lead run's reason names the failed checks' links, so it reads their logs first: up to five plain
+`https` links of at most 300 characters each, or GitHub's checks tab when no link is plain, since
+a link comes from GitHub and a lead run reads it. For a Woodpecker
 pipeline, its failed steps are read, service containers left out:
 
 | What the pipelines show                                                              | Result                                 |

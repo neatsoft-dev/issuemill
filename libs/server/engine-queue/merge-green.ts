@@ -139,12 +139,22 @@ export const MAX_PENDING_MS = 2 * 60 * 60 * 1000
 export const STALE_STATUS_AFTER_MS = 10 * 60 * 1000
 
 /**
+ * A check's address from GitHub, only when it is a plain `https` link of at most 300 characters,
+ * since it goes into an issue body or a reason a lead run reads; else `null`.
+ */
+export const plainLink = (url: string | null): string | null =>
+  url && url.length <= 300 && /^https:\/\/[\w.-]+(?::\d+)?\/[\w./%?=&+#~:@-]*$/.test(url)
+    ? url
+    : null
+
+/**
  * What a lead run on a red head is told first: where the failed checks' logs are. The addresses
- * come from GitHub, so each is JSON-quoted and cut ({@link quote}); none at all names GitHub's
- * checks tab.
+ * come from GitHub, so only plain links ({@link plainLink}) are kept, each JSON-quoted
+ * ({@link quote}); none left names GitHub's checks tab.
  */
 export function readLog(urls: readonly string[]): string {
-  const links = [...new Set(urls.filter(Boolean))].slice(0, 5).map((url) => quote(url, 300))
+  const plain = urls.flatMap((url) => plainLink(url) ?? [])
+  const links = [...new Set(plain)].slice(0, 5).map((url) => quote(url, 300))
   const where = links.length > 0 ? links.join(`, `) : `the PR's checks tab on GitHub`
   return `. Read the failed check's log (${where}) before you change anything.`
 }
