@@ -94,6 +94,12 @@ const FAULTS: [CiFault, RegExp][] = [
   [`lighthouse`, LIGHTHOUSE_PERFORMANCE],
 ]
 
+/** Deno's last words on an uncaught error, and on one that is a fired `AbortSignal.timeout`. */
+const UNCAUGHT = /(?:^|[\s\]])error: Uncaught\b/
+const UNCAUGHT_TIMEOUT = /(?:^|[\s\]])error: Uncaught (?:\(in promise\) )?TimeoutError\b/
+/** A stack frame inside Deno itself (`ext:`, `node:`), with or without a function name. */
+const DENO_FRAME = /^at (?:.* \()?(?:ext|node):[^\s()]+\)?$/
+
 /** Text a rerun would print again: a failed test, a type error, a closed port, a wrong package sum. */
 const REAL_FAILURE_TEXT =
   /error: Test failed|Type checking failed|[Cc]onnection refused|while looking for matching|Tarball checksum did not match|Integrity check failed/
@@ -247,10 +253,29 @@ function clockMissFiles(lines: readonly string[], tests: readonly string[]): str
 }
 
 /**
+ * Whether `tail` ends on a deadline that fired with none of the project's code on the stack, as
+ * when a smoke or e2e step waits for a server to boot under load: its last uncaught error is a
+ * `TimeoutError` whose stack frames, one at least, all lie inside Deno. A frame of the project's
+ * own code may be a real hang, so it proves nothing.
+ */
+function denoTimeout(tail: readonly string[]): boolean {
+  const at = tail.findLastIndex((line) => UNCAUGHT.test(line))
+  if (at < 0 || !UNCAUGHT_TIMEOUT.test(tail[at])) return false
+  const frames: string[] = []
+  for (const line of tail.slice(at + 1)) {
+    const text = line.replace(LINE_PREFIX, ``)
+    if (!text.startsWith(`at `)) break
+    frames.push(text)
+  }
+  return frames.length > 0 && frames.every((frame) => DENO_FRAME.test(frame))
+}
+
+/**
  * Judges a failed step by its log. A log whose failing tests only missed a clock
  * ({@link clockMissFiles}) is a `timing` fault. Otherwise a real failure anywhere in the newest
  * {@link MAX_LINES} lines wins, and a passing fault counts only in the last {@link TAIL} non-empty
- * lines, since the fatal error comes last and retried noise before it proves nothing.
+ * lines, since the fatal error comes last and retried noise before it proves nothing. An uncaught
+ * `TimeoutError` with only Deno's own frames there ({@link denoTimeout}) is a `timeout` fault.
  */
 export function classifyLog(lines: readonly string[]): LogReading {
   const clean = lines.slice(-MAX_LINES).map((line) =>
@@ -262,7 +287,7 @@ export function classifyLog(lines: readonly string[]): LogReading {
   if (clean.some(isRealFailure)) return { fault: null, tests }
   const tail = clean.filter(Boolean).slice(-TAIL)
   const fault = FAULTS.find(([, signature]) => tail.some((line) => signature.test(line)))
-  return { fault: fault?.[0] ?? null, tests }
+  return { fault: fault?.[0] ?? (denoTimeout(tail) ? `timeout` : null), tests }
 }
 
 /** Woodpecker step states that count as failed. */

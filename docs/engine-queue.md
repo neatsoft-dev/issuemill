@@ -1009,7 +1009,10 @@ pipeline, its failed steps are read, service containers left out:
 
 A passing fault is a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
 a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
-refused connection or a wrong package checksum anywhere in the log is a real failure and wins. One
+refused connection or a wrong package checksum anywhere in the log is a real failure and wins. An
+uncaught `TimeoutError` whose stack frames all lie inside Deno (`ext:`), as when a smoke or e2e
+step's server misses its boot deadline under load, is a timeout too; one frame of the project's
+own code makes it a real failure. One
 kind of failed test is a passing fault too, a clock miss: every failing test in Deno's `ERRORS`
 block missed a time bound (`Expected 1910.45 to be lower than 1000`, a bound of 100 or more or a
 fraction) or read a countdown one second late (`retryAfter: "59"` for `"60"`, a multiple of 60 or

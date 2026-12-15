@@ -1,0 +1,16 @@
+{
+  "source": "Woodpecker step log, decoded: spy4x/issuemill pipeline 3650, step runtimes (the Deno API did not answer before its boot deadline)",
+  "recordedAt": "2026-12-15",
+  "lines": [
+    "⚠️  \u001b[0m\u001b[36mdeno bundle\u001b[0m is experimental and subject to changes",
+    "\u001b[0m\u001b[32mBundled\u001b[0m 20 modules in 295ms",
+    "  \u001b[0m\u001b[36mdist/start.js\u001b[0m \u001b[0m\u001b[38;5;245m144.45KB\u001b[0m",
+    "== deno",
+    "api stopped",
+    "\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Uncaught (in promise) TimeoutError: The operation was aborted due to timeout",
+    "    \u001b[0m\u001b[2m\u001b[38;5;245mat \u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mObject.<anonymous>\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m (\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mext:deno_web/03_abort_signal.js\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m1\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m1760\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m)\u001b[0m",
+    "    \u001b[0m\u001b[2m\u001b[38;5;245mat \u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mlistOnTimeout\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m (\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mext:core/02_timers.js\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m307\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m17\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m)\u001b[0m",
+    "    \u001b[0m\u001b[2m\u001b[38;5;245mat \u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mObject.processTimers\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m (\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mext:core/02_timers.js\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m250\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m7\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m)\u001b[0m",
+    "    \u001b[0m\u001b[2m\u001b[38;5;245mat \u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m__processTimers\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m (\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245mext:core/01_core.js\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m448\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m:\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m21\u001b[0m\u001b[0m\u001b[2m\u001b[38;5;245m)\u001b[0m"
+  ]
+}

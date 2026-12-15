@@ -14,6 +14,7 @@ import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
 import actionsRed from "./testing/ci/actions-red.json" with { type: "json" }
 import circleRed from "./testing/ci/circleci-red.json" with { type: "json" }
 import aptDns from "./testing/ci/apt-dns-log.json" with { type: "json" }
+import bootTimeout from "./testing/ci/boot-timeout-log.json" with { type: "json" }
 import retryAfter from "./testing/ci/retry-after-log.json" with { type: "json" }
 
 const URL = pipelineUrl(41)
@@ -134,6 +135,57 @@ Deno.test(`the failing tests under Playwright's summary are named by their title
   const lines = [`  2 failed`, `    [chromium] › e2e/notes.e2e.ts:12:3 › notes › adds a note`]
   expect(classifyLog(lines).tests).toEqual([`notes › adds a note`])
 })
+
+// An uncaught TimeoutError: a server that did not answer before a boot deadline.
+
+const UNCAUGHT =
+  `error: Uncaught (in promise) TimeoutError: The operation was aborted due to timeout`
+const DENO_FRAMES = [
+  `    at Object.<anonymous> (ext:deno_web/03_abort_signal.js:1:1760)`,
+  `    at listOnTimeout (ext:core/02_timers.js:307:17)`,
+]
+
+Deno.test(`the recorded boot TimeoutError with only Deno's own frames is a timeout fault`, () => {
+  expect(classifyLog(bootTimeout.lines)).toEqual({ fault: `timeout`, tests: [] })
+})
+
+Deno.test(`an uncaught TimeoutError's fault holds with a prefix, without "in promise", or a line after it`, () => {
+  expect(classifyLog([`[e2e:local] ${UNCAUGHT}`, ...DENO_FRAMES, `[e2e:local] cleaning up`]).fault)
+    .toBe(`timeout`)
+  const plain = `error: Uncaught TimeoutError: Signal timed out.`
+  expect(classifyLog([plain, ...DENO_FRAMES]).fault).toBe(`timeout`)
+})
+
+for (
+  const [name, lines] of [
+    [`a frame of the project's own code`, [
+      UNCAUGHT,
+      `    at waitForApi (file:///woodpecker/src/infra/scripts/runtimes.ts:40:11)`,
+      ...DENO_FRAMES,
+    ]],
+    [`no stack frame at all`, [UNCAUGHT]],
+    [`another uncaught error`, [
+      `error: Uncaught (in promise) TypeError: x is not a function`,
+      ...DENO_FRAMES,
+    ]],
+    [`another uncaught error after it`, [
+      UNCAUGHT,
+      ...DENO_FRAMES,
+      `error: Uncaught (in promise) TypeError: x is not a function`,
+      ...DENO_FRAMES,
+    ]],
+    [`a failed test elsewhere in the log`, [`error: Test failed`, UNCAUGHT, ...DENO_FRAMES]],
+    [`an uncaught TimeoutError far above the end`, [
+      UNCAUGHT,
+      ...DENO_FRAMES,
+      ...Array(60).fill(`still going`),
+    ]],
+  ] as [string, string[]][]
+) {
+  Deno.test(`an uncaught TimeoutError with ${name} is no passing fault`, () => {
+    expect(classifyLog(lines).fault).toBeNull()
+  })
+}
 
 // Name resolution.
 
@@ -550,6 +602,16 @@ Deno.test(`a network fault is restarted without reading the PR's files`, async (
   ci.logs.set(`3/41/7`, aptDns.lines)
   expect((await judgeRed(ci, REPO, [URL], prFiles)).kind).toBe(RedKind.Restart)
   expect(reads).toEqual([])
+})
+
+Deno.test(`a runtimes smoke step red only on a boot TimeoutError is restarted`, async () => {
+  const { ci, prFiles } = clockMiss([])
+  ci.logs.set(`3/41/7`, bootTimeout.lines)
+  expect(await judgeRed(ci, REPO, [URL], prFiles)).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`timeout`],
+  })
 })
 
 for (
