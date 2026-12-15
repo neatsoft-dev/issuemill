@@ -107,6 +107,18 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   scoped check of the changed files.
 - **The decision list in the PR body.** A review rejected for an untested case costs a fix round
   and a second review as long as the first.
+- **Edge cases, callers and reuse in the brief.** In a 10-task blind benchmark of implementers,
+  Hydrogen cost about half of Neon per task and lost mainly on an edge case nobody had briefed it
+  on; a cheaper model builds it right the first time when the lead names the edge cases, the
+  callers and what to reuse ([#1331](https://github.com/spy4x/issuemill/issues/1331)).
+- **The smallest diff.** In the same benchmark, Carbon's 299-line diffs cost it 4.2x Neon's price
+  and a lower quality score; every extra line is read by a reviewer and kept forever.
+- **The implementer trial, until 2026-12-22.** `sonnet` in Claude Code and Hydrogen (`flash`) in
+  Antigravity implement for one week, and each arm's statistics, kept apart, decide whether it
+  stays; the memory repository's `experiments/hydrogen-sonnet-trial/` collects and compares them.
+  `preact-components`, security work and `implementer-xhigh` keep the strong tier, because a
+  defect there costs more than the saving. Blind judges of one vendor favoured their own vendor's
+  work 7–3 and 6–4, so a reviewer from another vendor catches what a same-vendor one forgives.
 - **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
   unblocks or lacks its decision file.
 - **Checking each claim and stale wording.** A false sentence or stale wording blocks a review as
@@ -119,7 +131,7 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Foreground subagents.** The run ends when the lead's last reply does; `SendMessage` to a
   finished subagent resumes it in the background, and the run parks before its result lands. The
   headless rule (`HEADLESS_RULE` in `libs/server/engine-runs/claude-args.ts`) tells every run so,
-  so the brief only names it.
+  so the brief need not repeat it.
 - **Merging `origin/main` before each review round.** Main moves while the implementer works, and a
   conflict found after the gate costs a fix round and a second review. A file never opened before
   `git add -A` is committed with its conflict markers, and a textual union of a translation
@@ -153,6 +165,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Choices the lead makes.** A run that ends `blocked` on a choice costs another run's start-up
   and waits for the owner's answer, while a wrong pick costs one revert after the owner overrules
   it on the issue.
+- **The handoff after two compactions.** A later tick resumes the issue from it first, so the
+  next run starts where this one stopped instead of reading everything again.
 - **90 minutes.** A run that long rarely finishes and burns its budget at the deadline.
 - **The decision file in a worktree of the memory repository.** The main checkout can hold the
   owner's uncommitted changes, and a file left there is in no commit and blocks its fast-forward.
@@ -166,4 +180,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **`decision`.** The owner gets one push, and the answer comes back in the next run's handoff.
 - **`needs_owner` and `injection`** land on the dashboard's "Waiting on you" card, where the owner
   marks a `needs_owner` action done.
-- **`watch`.** The tick reads each entry every tick.
+- **`watch`.** The tick reads each entry every tick. Its `after` holds what to do once the
+  pipeline passes: check what it published, deploy, close the issue.
+- **An `after-merge` task in `after`.** The close-out runs only `git merge --ff-only` in the
+  main checkout, never a repository's `after-merge` task, so a task that must run goes in
+  `after`.
+- **`summary` without PR numbers or review status.** The owner reads the daily digest on a
+  phone, where a PR number or a review state says nothing about what changed.

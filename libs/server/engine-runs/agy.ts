@@ -21,12 +21,13 @@ import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 /**
  * The Antigravity model a Claude tier runs on. Neon at medium effort for `opus`, since a blind
  * benchmark found it 4.2x cheaper than Carbon, the pro tier, with better quality (issue #1287);
- * Neon at high for `sonnet`; Hydrogen, the cheapest, for `haiku`. A
- * `gemini-` name passes through unchanged, so a run that asks for `gemini-4-carbon-high` gets Carbon.
+ * Hydrogen, the cheapest, at medium for `sonnet` and `haiku`: `sonnet` is the implementer tier of
+ * the 2026-12-15..2026-12-22 implementer trial (issue #1331). A `gemini-` name passes through
+ * unchanged, so a run that asks for `gemini-4-carbon-high` gets Carbon.
  */
 export const AGY_MODELS: Record<string, string> = {
   opus: `gemini-4-neon-medium`,
-  sonnet: `gemini-4-neon-high`,
+  sonnet: `gemini-4-hydrogen-medium`,
   haiku: `gemini-4-hydrogen-medium`,
 }
 

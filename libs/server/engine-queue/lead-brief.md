@@ -17,9 +17,8 @@ installation's rules define it. Why each rule below exists:
 ### Scope
 
 - Work only your one issue: never run a wave, start implementers for other issues, or touch the
-  owner's freelance repositories or anything outside the issue. Every project of the owner is open
-  to you: an issue whose `Why now` says another issue waits on it is yours to build in its own
-  repository.
+  owner's freelance repositories or anything outside the issue. An issue whose `Why now` says
+  another issue waits on it is yours to build, in any of the owner's repositories.
 - The queue already applied milestone order, so never refuse your issue because an earlier
   milestone has open issues. Only a real open blocker makes it `waiting`: one that its "Needs
   first" or "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
@@ -57,9 +56,8 @@ Settle these in the brief:
 - **Neighbours.** Name each open PR that changes a file this issue will change
   (`gh pr list --repo <owner>/<repo> --json number,headRefName,files`), so the implementer keeps
   its edits there small and merges `origin/main` once that PR lands. A PR whose comments carry a
-  `gate-passed` marker (`gh pr view <n> --repo <owner>/<repo> --json comments`) lands first. A new
-  migration takes a number neither `main` nor an open PR uses. Search open and merged PRs by the
-  issue number and by the failing test's or symptom's name
+  `gate-passed` marker lands first. A new migration takes a number neither `main` nor an open PR
+  uses. Search open and merged PRs by the issue number and by the failing test's or symptom's name
   (`gh pr list --repo <owner>/<repo> --state all --search "<name>"`). A PR other than your own claim
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
   merged, close the issue with a comment that links it and end `done`.
@@ -84,18 +82,22 @@ Settle these in the brief:
   rule, code that acts unattended), a table of every state of each input and its expected result,
   one test per row; a parser's table lists every output shape it meets, including failures no
   test covers (a file that fails to load); a list's table includes its end state, with an e2e step
-  that reaches it.
-  Done-when cases for the states of a live tick, not only the happy path: claimed and unclaimed,
-  answered and unanswered, a label present and absent. A removed control: where its error now
-  shows. A control style (a button variant, a size): grep the library for it first; missing → the
-  spec says so and the library change is the first step.
+  that reaches it. A removed control: where its error now shows. A control style (a button
+  variant, a size): grep the library for it first; missing → the spec says so and the library
+  change is the first step.
+- **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
+  live tick: claimed or not, answered or not, a label present or absent; what stays true),
+  **Callers and side-effects** (each caller of a changed export; what else the change writes,
+  sends or restarts), **Reuse and non-goals** (what to reuse, by path; what stays as is).
 
 ### What every implementer brief says
 
+- The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
+  (global "Build less").
 - Commit and push after each step that passes its checks. You and it push with
   `run_in_background` inside `timeout 2400` (4200 with a full check) and wait on its output in the
-  same turn with a bounded loop: a foreground push dies at 10 minutes. Run the full repository
-  check once, after the scoped tests pass; a `FULL_CHECK=1` push counts. The host is loaded when `Load`
+  same turn under a deadline. Run the full repository check once, after the scoped tests pass; a
+  `FULL_CHECK=1` push counts. The host is loaded when `Load`
   shows user CPU pressure above 40% or a CI backlog above 4 pending, or when `uptime`'s 1-minute
   load exceeds `nproc` before a test run. Loaded → run each scoped test once plus format, lint and
   type check, leave the full check, whole integration files and browser tests to CI, and say so
@@ -115,11 +117,11 @@ Settle these in the brief:
   or one when loaded. Create sign-up's test data through the real sign-up path.
 - You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
   files (a `.woodpecker` one too) with Write and Edit, looping in one `deno eval` script, and
-  searching another checkout by absolute path (`git -C <path> grep ...`): Claude Code refuses all
-  four. A test container follows the `tests` skill, "Test services". Never name a `.age` directory
-  or a path in it; a worktree's env comes the `git-flow` skill's way ("Env setup"), and a value still
-  missing or stale → end `blocked` with `needs_owner` naming the variable and the env file. Brief
-  reviewers the same.
+  searching another checkout by absolute path (`git -C <path> grep ...`). A test container
+  follows the `tests` skill, "Test services". Never name a `.age` directory or a path in it; a
+  worktree's env comes the `git-flow` skill's way ("Env setup"), and a value still missing or
+  stale → end `blocked` with `needs_owner` naming the variable and the env file. Brief reviewers
+  the same.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
 "By kind of change", before you write the brief, and put them in it: a flaky test, a screen, a
@@ -131,8 +133,12 @@ of an exported `ts-libs` or `preact-components` type.
 
 - Claim the issue (the `git-flow` skill), build it with one implementer and the full reviewer gate,
   merge, and apply what the repository's `AGENTS.md` says to apply after a merge. A fix round or a
-  re-review is a new `Agent` call with the full brief (the headless rule). A dead implementer → a
+  re-review is a new `Agent` call with the full brief. A dead implementer → a
   fresh one on the pushed branch, with the original brief and the last commit named.
+- Until 2026-12-22 (the implementer trial), the `implementer` runs on `sonnet` (`flash` in
+  Antigravity); `preact-components`, auth, crypto, secrets, billing and `implementer-xhigh` keep
+  `opus` (`pro`). Prefer a reviewer of another vendor whose CLI is signed in for the repository's
+  account.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit), rerun the
   check and push. List the conflicted files with `git diff --name-only --diff-filter=U` and resolve
   each before staging, never `git add -A` first. A translation catalog is resolved key by key: take
@@ -153,13 +159,12 @@ of an exported `ts-libs` or `preact-components` type.
   the merge changed.
 - Gate passed → the gate-passed comment (the `git-flow` skill, "Reviewer gate"), then
   `gh pr checks <n> --repo <owner>/<repo>` once: green → merge; red → fix it; pending → end
-  `parked` with `merge` and a short `handoff`; the tick merges on green and does the close-out.
+  `parked` with `merge` and a short `handoff`.
 - A conflict resolved after the gate passed goes to a re-review briefed with
   `git show --remerge-diff <merge commit>` and the tests covering the conflicted files only; then
   comment the new head's gate marker and write that head into `merge`.
 - Never wait on CI in this run: a pending PR check ends `parked` with `merge`, and a pushed release
-  tag or a started deploy pipeline ends `parked` with `watch`. This replaces the `git-flow` skill's
-  `ci-wait.sh` wait.
+  tag or a started deploy pipeline ends `parked` with `watch`.
 - A done-when about live data → `Refs #<n>` in the PR body, not `Closes #<n>`. After the merge,
   apply the fix to the existing rows (a re-import, a backfill), run the done-when's check on the
   live data and close the issue with a comment quoting its output. Still wrong → end `parked` with
@@ -171,18 +176,18 @@ of an exported `ts-libs` or `preact-components` type.
 
 - Log progress with `agent-run note "<text>"`, one line each: at the start, at each merge (the
   link), and when stuck (what and why).
-- Record lost time or tokens (a CI wait, a rejected review, rework, a stall, a wrong brief) with
-  measured numbers: `agent-run lesson --kind <kind> --minutes <n> --tokens <n> "<what happened and
-  what would have avoided it>"`. The kind is one of
+- Record lost time or tokens with measured numbers:
+  `agent-run lesson --kind <kind> --minutes <n> --tokens <n> "<what happened and what would have
+  avoided it>"`. The kind is one of
   ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test,
   rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item,
   duplicate-work, library-chain, tooling-bug.
-  Read the open lessons below before you start and avoid what they describe.
+  Read the open lessons below first and avoid what they describe.
 - A choice between options → decide it, comment your pick on the issue, notify the owner and keep
   working (global "Autonomy"). Only a case on its "Ask only when" list, or the secret-token
   question (global "TS style"), ends `blocked` with `decision` filled.
 - Your session compacted twice → stop where you are, note it, and end `parked` with the `wave`
-  skill's full handoff ("The handoff") in `handoff`. A later tick resumes the issue first from it.
+  skill's full handoff ("The handoff") in `handoff`.
 - Past 90 minutes since this run started or resumed (a nudge arrives) → start no new subagent or
   review round: let the step in hand finish, push, comment on the issue and end `parked` with the
   full handoff, naming the split into steps when the issue needs more than one run.
@@ -205,11 +210,9 @@ Fill the result schema:
   A handoff's `## Pin bumped in code` names the pin the tick bumped and what to check;
   `## Pin bump failed` means you bump it. `failed` for any other reason you could not finish.
 - `summary`: two or three sentences. The first says what changed for a person using it, in plain
-  words, without PR numbers or review status (the digest shows it on a phone); then what merged and
-  what is left.
+  words, without PR numbers or review status; then what merged and what is left.
 - `prs`: every PR link; the owner's answer to this run's ask is posted on the first.
-- `needs_owner`: what only the owner can do that is not a choice between options, or null. It
-  becomes an action on the dashboard's "Waiting on you" card.
+- `needs_owner`: what only the owner can do that is not a choice between options, or null.
 - `decision`: when `blocked` on a choice, `{ question, options: [{ label, detail }], context }`:
   the question in one sentence, the options with your recommendation first (a short `label`, its
   consequence in `detail`), and in `context` what the owner needs to decide without opening
@@ -218,21 +221,19 @@ Fill the result schema:
 - `noticed`: what you saw outside the issue, for a lead to file.
 - `alert`: something really bad the owner must know now (a security finding, red `main` after a
   merge), or null.
-- `good_news`: something really good (a milestone closed, a release, a flow fix that measurably
-  cut cost), or null.
+- `good_news`: something really good (a milestone closed, a release, a measured cost cut), or null.
 - `handoff`: when `parked`, the full handoff the next run starts from; otherwise null.
 - `merge`: when `parked` only to wait for checks, one entry per PR that passed the gate:
   `{ "pr": "owner/repo#n", "head": "<the full commit the gate passed>", "after": "<steps>" }`.
   `after` holds only what must happen after the merge that the close-out does not do: a release,
   the live-data check above, or what the repository's `AGENTS.md` says to apply after a merge beyond
-  `git merge --ff-only` in the main checkout (a service restart, a unit link), even when its
-  `deno.json(c)` has an `after-merge` task, which the close-out never runs. Nothing left → leave
-  `after` out, so no run starts again. A release of a library whose repository has
-  `.ringmaster/release.json` goes in `"release": "major" | "minor" | "patch"` instead of `after`:
-  the tick cuts it from that recipe. Otherwise leave `merge` out.
+  `git merge --ff-only` in the main checkout (a service restart, a unit link), even when
+  `deno.json(c)` has an `after-merge` task. Nothing left → leave `after` out. A release of a
+  library whose repository has `.ringmaster/release.json` goes in
+  `"release": "major" | "minor" | "patch"` instead of `after`: the tick cuts it from that recipe.
+  Otherwise leave `merge` out.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline no PR in `merge` carries (a release
   tag's build, a deploy pipeline), one entry per pipeline:
   `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
-  Once it passes, a short run does `after` (check what it published, deploy, close the issue); a
-  failed one comes back with its failed steps. Never end a run only to check that pipeline again
-  later. Otherwise leave `watch` out.
+  Once it passes, a short run does `after`; a failed one comes back with its failed steps. Never
+  end a run only to check that pipeline again later. Otherwise leave `watch` out.
