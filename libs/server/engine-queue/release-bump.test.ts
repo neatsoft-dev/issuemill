@@ -25,6 +25,24 @@ import { fakeGh } from "./testing/fake-gh.ts"
 const REPO = `acme/preact-components`
 const ISSUE = `acme/ringmaster-next#9`
 const SHA = `a`.repeat(40)
+/** The merged pull request that asked for the release. */
+const SOURCE = `${REPO}#5`
+/** The merge commit of {@link SOURCE}: the fix the release ships. */
+const FIX = `f`.repeat(40)
+/** The compare of the tag of JSR's default latest, `1.4.2`, with {@link FIX}. */
+const COMPARE = `${REPO}:v1.4.2...${FIX}`
+
+/** {@link SOURCE} as `gh pr view` answers it, merged at {@link FIX}. */
+const SOURCE_VIEW = {
+  state: `MERGED`,
+  headRefOid: `e`.repeat(40),
+  author: { login: `acme` },
+  title: `fix: a bug`,
+  isDraft: false,
+  mergeable: `UNKNOWN`,
+  statusCheckRollup: [],
+  mergeCommit: { oid: FIX },
+}
 
 /** The options `git` needs for a commit on any machine. */
 const IDENTITY = [
@@ -50,6 +68,7 @@ const release = (over: Partial<QueuedRelease> = {}): QueuedRelease => ({
   id: `0193a1b2-0000-7000-8000-000000000001`,
   repo: REPO,
   issue: ISSUE,
+  source: SOURCE,
   level: `patch`,
   recipe: {
     bump: [`deno`, `task`, `release:bump`, `{version}`],
@@ -93,6 +112,9 @@ async function rig() {
   await git(main, `remote`, `add`, `origin`, bare)
   await git(main, `push`, `-q`, `origin`, `main`)
   const gh = fakeGh()
+  // By default the fix is newer than the latest published version, so the bump opens.
+  gh.bumpViews.set(SOURCE, SOURCE_VIEW)
+  gh.compares.set(COMPARE, `ahead`)
   const state = {
     log: [] as string[],
     saved: {} as Record<string, string>,
@@ -124,6 +146,7 @@ async function rig() {
       version: save(`version`),
       head: save(`head`),
       opened: save(`opened`),
+      published: save(`published`),
       retry: async (id, _stage, error, attempts) =>
         await save(`error`)(id, error) && await save(`attempts`)(id, attempts),
       fail: (id, _stage, error) => save(`failed`)(id, error),
@@ -264,6 +287,108 @@ Deno.test(`a saved version is used without asking JSR`, async () => {
     expect(r.state.log.some((line) => line.startsWith(`fetch`))).toBe(false)
     expect(r.state.saved.version).toBeUndefined()
     expect(await r.tip(`release/v3.0.0`)).toMatch(/^[0-9a-f]{40}$/)
+    // The published check ran on the pass that saved the version, so this one reads no GitHub.
+    expect(r.gh.calls.filter((call) => call[1] === `api` || call[2] === `view`)).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release whose fix the latest published version holds settles done with no bump, push or PR`, async () => {
+  const r = await rig()
+  try {
+    r.gh.compares.set(COMPARE, `behind`)
+    expect(await r.open()).toEqual([
+      `release of ${REPO}: ${SOURCE} already shipped in 1.4.2, settled done without a bump`,
+    ])
+    expect(r.state.saved).toEqual({ published: `1.4.2` })
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    expect(r.gh.createdPulls).toEqual([])
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    r.state.saved = {}
+    r.gh.compares.set(COMPARE, `identical`)
+    await r.open()
+    expect(r.state.saved).toEqual({ published: `1.4.2` })
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release whose fix is newer than the latest published version opens its bump as before`, async () => {
+  const r = await rig()
+  try {
+    for (const status of [`ahead`, `diverged`]) {
+      r.gh.compares.set(COMPARE, status)
+      const version = status === `ahead` ? `1.4.3` : `1.5.0`
+      expect(await r.open({ level: status === `ahead` ? `patch` : `minor` })).toEqual([
+        `release of ${REPO} ${version}: opened ${REPO}#${status === `ahead` ? 1 : 2}`,
+      ])
+      expect(r.state.saved.version).toBe(version)
+      expect(r.state.saved.published).toBeUndefined()
+    }
+    expect(r.gh.calls).toContainEqual([
+      `gh`,
+      `api`,
+      `repos/${REPO}/compare/v1.4.2...${FIX}`,
+      `--jq`,
+      `.status`,
+    ])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a latest version whose tag GitHub does not have, or a source with no merge commit, opens the bump`, async () => {
+  const r = await rig()
+  try {
+    r.gh.compares.clear()
+    expect(await r.open()).toEqual([`release of ${REPO} 1.4.3: opened ${REPO}#1`])
+    r.gh.bumpViews.set(SOURCE, { ...SOURCE_VIEW, mergeCommit: null })
+    r.gh.calls.length = 0
+    expect(await r.open({ level: `minor` })).toEqual([
+      `release of ${REPO} 1.5.0: opened ${REPO}#2`,
+    ])
+    expect(r.gh.calls.some((call) => String(call[2]).includes(`/compare/`))).toBe(false)
+    expect(r.state.saved.published).toBeUndefined()
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a source merge commit or a compare GitHub cannot read waits on the release's clock and runs no git`, async () => {
+  const r = await rig()
+  try {
+    r.gh.failing.add(SOURCE)
+    expect(await r.open()).toEqual([
+      `release of ${REPO} waits: could not read the merge commit of ${SOURCE}`,
+    ])
+    expect(r.state.saved).toEqual({ clock: `` })
+    r.state.saved = {}
+    r.gh.failing.delete(SOURCE)
+    r.gh.failing.add(COMPARE)
+    expect(await r.open()).toEqual([
+      `release of ${REPO} waits: could not compare v1.4.2 with the merge commit of ${SOURCE}`,
+    ])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    r.state.saved = {}
+    const why = `could not compare v1.4.2 with the merge commit of ${SOURCE} after 2 hours`
+    expect(await r.open({ since: before(PENDING_MS) })).toEqual([
+      `release of ${REPO} failed at queued: ${why}`,
+    ])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a published release that left queued meanwhile settles nothing`, async () => {
+  const r = await rig()
+  try {
+    r.gh.compares.set(COMPARE, `behind`)
+    r.state.queued = false
+    expect(await r.open()).toEqual([`release of ${REPO} left queued meanwhile, so no bump opens`])
+    expect(r.state.log.filter((line) => line.startsWith(`save`))).toEqual([`save published 1.4.2`])
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
   } finally {
     await r.cleanup()
   }

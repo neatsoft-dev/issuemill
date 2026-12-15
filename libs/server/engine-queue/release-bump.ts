@@ -4,8 +4,10 @@
  * version from JSR's latest of the recipe's first package plus its level, the recipe's `bump` runs
  * in the scratch worktree of `scratch-tree.ts` at `origin/main`, its change is committed as
  * `chore: release <version>`, pushed to `release/v<version>` and opened as a pull request; the row
- * then moves to `bump-pr`. It runs in the dispatcher after the tick commits, so neither the bump
- * nor the push holds a transaction open.
+ * then moves to `bump-pr`. Before it saves a version, it asks GitHub whether the tag of JSR's
+ * latest already contains the merge commit of the row's `source`; if so the row settles `done` at
+ * that version with no bump, push or pull request. It runs in the dispatcher after the tick
+ * commits, so neither the bump nor the push holds a transaction open.
  *
  * Each part is saved as soon as it is done, so a rerun never repeats it: the version first, then
  * the pushed head, before any pull request call. A rerun adopts a pushed branch whose tip is the
@@ -75,6 +77,8 @@ export type Level = `patch` | `minor` | `major`
 /** A `queued` release, as {@link queuedToOpen} reads it. */
 export interface QueuedRelease extends StoppableRelease {
   issue: string
+  /** The merged pull request that asked for the release, `owner/repo#n`. */
+  source: string
   level: Level
   recipe: Recipe
   version: string | null
@@ -93,12 +97,17 @@ export interface BumpSaves extends StopSaves {
    * cleared.
    */
   opened(id: string, pr: string, head: string): Promise<boolean>
+  /**
+   * The release's fix already shipped in the published `version`: the row moves to `done` with no
+   * bump, `since` now, `attempts` 0, its error cleared.
+   */
+  published(id: string, version: string): Promise<boolean>
 }
 
 /** What a bump needs from the host. */
 export interface BumpPorts {
   scratch: ScratchPorts
-  github: Pick<GitHub, `pullsOnBranch` | `createPull`>
+  github: Pick<GitHub, `bumpView` | `tagContains` | `pullsOnBranch` | `createPull`>
   fetch: (input: string, init: RequestInit) => Promise<Response>
   saves: BumpSaves
   now: () => Date
@@ -146,7 +155,7 @@ export async function queuedToOpen(sql: postgres.Sql): Promise<QueuedRelease[]> 
   const live = await liveProjects(sql)
   const holding = [...IN_FLIGHT, `failed`]
   const rows = await sql<QueuedRelease[]>`
-    SELECT id, repo, issue, level, recipe, version, head, attempts, since FROM queue_releases r
+    SELECT id, repo, issue, source, level, recipe, version, head, attempts, since FROM queue_releases r
      WHERE stage = 'queued' AND NOT EXISTS (
        SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(holding)})
      ORDER BY repo, created_at, id`
@@ -179,6 +188,12 @@ export function sqlBumpSaves(sql: postgres.Sql, now: () => Date): BumpSaves {
         await sql`UPDATE queue_releases SET stage = 'bump-pr', pr = ${pr}, head = ${head},
             bump = ${sql.json({ pr, head })}, error = NULL, attempts = 0, since = ${now()},
             updated_at = ${now()}
+          WHERE id = ${id} AND stage = 'queued'`,
+      ),
+    published: async (id, version) =>
+      changed(
+        await sql`UPDATE queue_releases SET stage = 'done', version = ${version}, error = NULL,
+            attempts = 0, since = ${now()}, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'queued'`,
       ),
   }
@@ -255,9 +270,36 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
 }
 
 /**
- * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, and answers
- * what happened, in lines. Never throws: a JSR or pull request list it cannot read is a wait, which
- * fails the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version
+ * Whether the published version `latest` already holds `r`'s fix: whether GitHub's tag of `latest`
+ * (the recipe's `tag`) contains the merge commit of `r.source`. A source with no merge commit or a
+ * tag GitHub does not have answers `false`, since neither changes on a later pass; a read that
+ * fails answers why, for a wait, since the next pass may read it.
+ */
+async function shippedIn(
+  github: BumpPorts[`github`],
+  r: QueuedRelease,
+  latest: string,
+): Promise<boolean | string> {
+  let commit
+  try {
+    commit = (await github.bumpView(r.source)).mergeCommit?.oid
+  } catch {
+    return `could not read the merge commit of ${r.source}`
+  }
+  if (!commit) return false
+  const tag = r.recipe.tag.replaceAll(`{version}`, latest)
+  try {
+    return await github.tagContains(r.repo, tag, commit) === true
+  } catch {
+    return `could not compare ${tag} with the merge commit of ${r.source}`
+  }
+}
+
+/**
+ * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, or to `done`
+ * when the latest published version already holds its fix ({@link shippedIn}), and answers what
+ * happened, in lines. Never throws: a JSR, merge commit, compare or pull request list it cannot
+ * read is a wait, which fails the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version
  * fails it at once, and a stop at any other step is retried, up to `MAX_ATTEMPTS` times
  * (`release-stop.ts`).
  */
@@ -277,6 +319,16 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
       if (!latest) {
         const why = `JSR gives no latest version of ${name}`
         return await wait(why, `release of ${r.repo} waits: ${why}`)
+      }
+      const shipped = await shippedIn(github, r, latest)
+      if (typeof shipped === `string`) {
+        return await wait(shipped, `release of ${r.repo} waits: ${shipped}`)
+      }
+      if (shipped) {
+        if (!await saves.published(r.id, latest)) return moved
+        return [
+          `release of ${r.repo}: ${r.source} already shipped in ${latest}, settled done without a bump`,
+        ]
       }
       version = nextVersion(latest, r.level)
       if (!await saves.version(r.id, version)) return moved

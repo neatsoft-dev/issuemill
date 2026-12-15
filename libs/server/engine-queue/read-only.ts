@@ -50,6 +50,7 @@ export const GITHUB_READS = [
   `closingPulls`,
   `issueWithMarker`,
   `pullsOnBranch`,
+  `tagContains`,
 ] as const satisfies readonly (keyof GitHub)[]
 
 /** Every method of {@link GitHub} that changes something on GitHub. */

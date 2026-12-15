@@ -615,6 +615,43 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
   expect(landedReason(row)).toBe(RELEASE_STOPPED)
 })
 
+/** A release settled `done` with no bump, since its version had already shipped the change. */
+const shipped = (over: Partial<CutRelease> = {}) =>
+  cut({ version: `1.4.2`, pr: null, tag: null, ...over })
+
+Deno.test(`a release that had already shipped the change is named so in the release done section`, async () => {
+  const { row } = await settle({
+    releases: [shipped({ after: `bump the pins of shop` }), cut({ repo: `spy4x/ts-libs` })],
+  })
+  expect(row.reason).toBe(AFTER_MERGE)
+  expect(row.handoff).toContain(
+    `## Release done\n\n- spy4x/preact-components 1.4.2 already shipped this change, so the ` +
+      `tick released nothing; now: bump the pins of shop\n\n- The tick released spy4x/ts-libs`,
+  )
+  const stopped = await settle({ releases: [shipped(), cut({ stage: `failed` })] })
+  expect(stopped.row.handoff).toContain(
+    `- spy4x/preact-components 1.4.2 already shipped this change, so the tick released ` +
+      `nothing; nothing after it\n\n- spy4x/preact-components (failed)`,
+  )
+})
+
+Deno.test(`an item with a release that had already shipped the change ends done on a closed issue and names it on an open one`, async () => {
+  const closed = await settle({ releases: [shipped()], issue: `closed` })
+  expect(closed.row.status).toBe(QueueStatus.Done)
+  expect(closed.row.reason).toBe(`its release spy4x/preact-components 1.4.2 is out`)
+  const open = await settle({
+    releases: [shipped(), cut({ repo: `spy4x/ts-libs` })],
+    issue: `open`,
+  })
+  expect(open.row.reason).toBe(ISSUE_STILL_OPEN)
+  expect(open.row.handoff).toContain(
+    `## Release done, issue open\n\n${ISSUE} is still open after its releases:\n\n` +
+      `- spy4x/preact-components 1.4.2 already shipped this change, so the tick released ` +
+      `nothing; nothing after it\n\n- The tick released spy4x/ts-libs 1.4.3 in code`,
+  )
+  expect(open.row.handoff).not.toContain(`in code, but`)
+})
+
 Deno.test(`an item whose every release was resolved goes to a lead too`, async () => {
   const { row } = await settle({ releases: [cut({ stage: `resolved` })], issue: `closed` })
   expect(row.reason).toBe(RELEASE_STOPPED)

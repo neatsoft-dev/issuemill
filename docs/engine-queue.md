@@ -1122,7 +1122,8 @@ is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entr
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While a live project's release is not `done`, `failed` or `resolved`, step 7 skips its
 item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
-The dispatcher then opens the release's bump PR ("The release's bump PR" below), merges it and
+The dispatcher then opens the release's bump PR ("The release's bump PR" below; a release whose
+fix the latest published version already holds settles `done` there with none), merges it and
 pushes its tag ("The release's merge and tag"), then follows the tag's build and JSR to `done`
 and comments on the issue ("The release's build and publish"). Once every release of the item has
 ended (`done`, `failed` or `resolved`), the tick settles the item or hands it to a lead, as that
@@ -1156,6 +1157,7 @@ every save only while the row is still `queued`, so a rerun never repeats it:
 | The row                                              | What the pass does                                                                        |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | No `version`                                         | Reads `latest` of the recipe's first `jsr` package from `https://jsr.io/<name>/meta.json`, adds the level and saves it; unreadable → `release of <repo> waits: …`, a wait |
+| No `version`, the tag of `latest` contains the fix   | Before saving a version, reads the merge commit of `source` (`gh pr view`) and asks GitHub whether the recipe's `tag` of `latest` contains it (`gh api repos/<repo>/compare/<tag>...<commit>`: `identical` or `behind`). If so: `stage = 'done'`, `version = latest`, `error` cleared, `attempts = 0`, `since` now, and `release of <repo>: <source> already shipped in <latest>, settled done without a bump`; no bump, push or PR. A source with no merge commit or a tag GitHub does not have opens the bump as before, since a later pass would read the same; a read that fails is a wait |
 | No `head`, no `release/v<version>` on origin         | In a scratch worktree at `origin/main`: the recipe's `bump` with `{version}` filled (argv, under `timeout 600s`), `git add -A`, a commit `chore: release <version>`, a push that is never forced; saves the commit as `head` |
 | No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push                 |
 | No `head`, the branch holds another commit           | Fails: the tick never overwrites a branch it did not push                                 |
@@ -1283,9 +1285,9 @@ queued with that reason.
 
 | The item's releases                                   | The item                                                                                 |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| All `done`, one with `after`                          | Queued first: `its PRs merged; steps after the merge are left`, a merge run, with a `## Release done` section: `- The tick released <repo> <version> in code (<bump PR URL>, tag <tag>); now: <after>` per release (`nothing after it` for one without) |
+| All `done`, one with `after`                          | Queued first: `its PRs merged; steps after the merge are left`, a merge run, with a `## Release done` section: `- The tick released <repo> <version> in code (<bump PR URL>, tag <tag>); now: <after>` per release (`nothing after it` for one without), or `- <repo> <version> already shipped this change, so the tick released nothing; …` for one settled with no bump PR |
 | All `done`, no `after`, the issue closed or gone      | `done`: `its release <repo> <version> is out`                                            |
-| All `done`, no `after`, the issue open                | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open` |
+| All `done`, no `after`, the issue open                | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open`, which lists each release's `done` line when one was settled with no bump PR |
 | All `done`, the issue state cannot be read            | Untouched, one `landed: <issue> stays releasing: …` line                                 |
 | All ended, one `failed` or `resolved`                 | Queued first: `its release stopped; a lead finishes it`, a merge run, with a `## Release in code stopped` section: the way out, then `- <repo> (<stage>): <error>. State: version <v or not chosen>, branch <release/v… or none>, bump PR <URL or none>, tag <tag or not made>, after it: <after or nothing>.` per stopped release and the `done` line per done one |
 | One not ended among them                              | Untouched                                                                                |

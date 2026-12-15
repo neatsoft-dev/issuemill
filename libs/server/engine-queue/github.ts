@@ -911,6 +911,13 @@ export interface GitHub {
    */
   pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
   /**
+   * Whether the tag `tag` of `repo` contains the commit `commit`, by GitHub's compare of the two:
+   * `true` when the tag is at the commit or past it, `false` when the commit is newer or on
+   * another line, `null` when GitHub has no such tag (404 or 410). Throws on a malformed `repo`,
+   * `tag` or `commit` before any `gh` call, on any other failure and on any other status.
+   */
+  tagContains(repo: string, tag: string, commit: string): Promise<boolean | null>
+  /**
    * Opens a pull request of `repo`'s branch `head` into `base` and answers it as `owner/repo#n`.
    * Throws on a malformed `repo` or branch before any `gh` call, and when `gh` fails or prints no
    * pull request address.
@@ -1660,6 +1667,26 @@ export function ghCli(exec: Exec): GitHub {
       )
       return found.filter((pull) => !pull.isCrossRepository)
         .map(({ number, headRefOid }) => ({ number, headRefOid }))
+    },
+    async tagContains(repo, tag, commit) {
+      const [checked] = parts(`${repo}#1`)
+      // `#` would end the API path, so the compare would read the tag alone.
+      if (!safeBranch(tag) || tag.includes(`#`)) {
+        throw new Error(`${tag.slice(0, 120)} is no tag name`)
+      }
+      if (!/^[0-9a-f]{40}$/.test(commit)) {
+        throw new Error(`${commit.slice(0, 40)} is no commit sha`)
+      }
+      const argv = [`gh`, `api`, `repos/${checked}/compare/${tag}...${commit}`, `--jq`, `.status`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (!out.success) {
+        if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
+        throw new Error(`gh api compare failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      const status = out.stdout.trim()
+      if (status === `identical` || status === `behind`) return true
+      if (status === `ahead` || status === `diverged`) return false
+      throw new Error(`gh api compare answered ${status.slice(0, 40)}`)
     },
     async createPull(repo, base, head, title, body) {
       const [checked] = parts(`${repo}#1`)

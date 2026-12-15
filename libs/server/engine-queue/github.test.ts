@@ -1125,6 +1125,62 @@ Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leavin
   )
 })
 
+Deno.test(`tagContains is true when the tag is at or past the commit, false when the commit is newer, and null when the tag does not exist`, async () => {
+  const { fake, github } = setup()
+  const commit = `b`.repeat(40)
+  for (
+    const [status, contained] of [
+      [`identical`, true],
+      [`behind`, true],
+      [`ahead`, false],
+      [`diverged`, false],
+    ] as const
+  ) {
+    fake.compares.set(`acme/shop:v1.2.3...${commit}`, status)
+    expect(await github.tagContains(`acme/shop`, `v1.2.3`, commit)).toBe(contained)
+  }
+  expect(fake.calls.at(-1)).toEqual([
+    `gh`,
+    `api`,
+    `repos/acme/shop/compare/v1.2.3...${commit}`,
+    `--jq`,
+    `.status`,
+  ])
+  expect(await github.tagContains(`acme/shop`, `v0.0.0`, commit)).toBeNull()
+  const gone = ghCli(() =>
+    Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 410: Gone` })
+  )
+  expect(await gone.tagContains(`acme/shop`, `v1.2.3`, commit)).toBeNull()
+})
+
+Deno.test(`tagContains throws on another failure or an unknown status`, async () => {
+  const { fake, github } = setup()
+  const commit = `b`.repeat(40)
+  fake.compares.set(`acme/shop:v1.2.3...${commit}`, `sideways`)
+  await expect(github.tagContains(`acme/shop`, `v1.2.3`, commit)).rejects.toThrow(
+    `gh api compare answered sideways`,
+  )
+  fake.failing.add(`acme/shop:v1.2.3...${commit}`)
+  await expect(github.tagContains(`acme/shop`, `v1.2.3`, commit)).rejects.toThrow(
+    `gh api compare failed: HTTP 502`,
+  )
+})
+
+Deno.test(`tagContains refuses a malformed repository, tag or commit before any gh call`, async () => {
+  const { fake, github } = setup()
+  const commit = `b`.repeat(40)
+  await expect(github.tagContains(`acme/..`, `v1.2.3`, commit)).rejects.toThrow(`no owner/repo#n`)
+  for (const tag of [`--jq=x`, `v1..2`, `v1#2`, `a b`]) {
+    await expect(github.tagContains(`acme/shop`, tag, commit)).rejects.toThrow(`is no tag name`)
+  }
+  for (const sha of [`b`.repeat(39), `B`.repeat(40), `main`]) {
+    await expect(github.tagContains(`acme/shop`, `v1.2.3`, sha)).rejects.toThrow(
+      `is no commit sha`,
+    )
+  }
+  expect(fake.calls).toEqual([])
+})
+
 Deno.test(`pullsOnBranch refuses a malformed repository or branch before any gh call`, async () => {
   const { fake, github } = setup()
   await expect(github.pullsOnBranch(`..`, `release/v1.2.3`)).rejects.toThrow(`no owner/repo#n`)

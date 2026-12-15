@@ -291,9 +291,15 @@ export interface CutRelease {
 /** The stages that end a release. */
 const ENDED = [`done`, `failed`, `resolved`]
 
-/** The line of the `## Release done` section for the `done` release `r`. */
+/**
+ * The line of the `## Release done` section for the `done` release `r`. One with no bump PR was
+ * settled because its version, the latest published, already shipped the change
+ * (`release-bump.ts`).
+ */
 const cutLine = (r: CutRelease) =>
-  `- The tick released ${r.repo} ${r.version} in code (${pullUrl(r.pr ?? ``)}, tag ${r.tag}); ` +
+  (r.pr === null
+    ? `- ${r.repo} ${r.version} already shipped this change, so the tick released nothing; `
+    : `- The tick released ${r.repo} ${r.version} in code (${pullUrl(r.pr)}, tag ${r.tag}); `) +
   (r.after ? `now: ${r.after}` : `nothing after it`)
 
 /**
@@ -347,9 +353,12 @@ export async function releasedLanding(
       : `its releases ${all} are out`
     return { status: QueueStatus.Done, reason, handoff: null }
   }
+  // A release settled with no bump released nothing in code, so each release gets its own line.
   const section = [
     `## Release done, issue open`,
-    `The tick released ${all} in code, but ${item.issue} is still open.`,
+    ...releases.every((r) => r.pr !== null)
+      ? [`The tick released ${all} in code, but ${item.issue} is still open.`]
+      : [`${item.issue} is still open after its releases:`, ...releases.map(cutLine)],
   ].join(`\n\n`)
   return { status: QueueStatus.Queued, reason: ISSUE_STILL_OPEN, handoff: section }
 }

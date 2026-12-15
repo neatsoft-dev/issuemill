@@ -156,6 +156,12 @@ export interface FakeGh {
    */
   mainFiles: Map<string, string>
   /**
+   * The status `gh api repos/<repo>/compare/<base>...<head> --jq .status` prints, by
+   * `owner/repo:base...head`, such as `behind`; a missing one fails with a 404, one whose key is
+   * in `failing` with a 502.
+   */
+  compares: Map<string, string>
+  /**
    * What `gh issue list --search` finds by repository, as `STEP_HIT_FIELDS` asks for it; a
    * repository not here makes the search fail.
    */
@@ -284,6 +290,7 @@ export function fakeGh(): FakeGh {
     closing: new Map(),
     mainCommits: new Map(),
     mainFiles: new Map(),
+    compares: new Map(),
     stepHits: new Map(),
     refused: new Set(),
     mergeErrors: new Map(),
@@ -730,6 +737,13 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (fake.failing.has(contents[1])) return failed(`HTTP 502: Bad Gateway`)
     const file = fake.mainFiles.get(`${contents[1]}:${contents[2]}`)
     return file === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(file)
+  }
+  const compare = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)$/.exec(path)
+  if (compare && args[2] === `--jq` && args[3] === `.status`) {
+    const key = `${compare[1]}:${compare[2]}`
+    if (fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
+    const status = fake.compares.get(key)
+    return status === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(`${status}\n`)
   }
   const rest = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path)
   if (rest) {

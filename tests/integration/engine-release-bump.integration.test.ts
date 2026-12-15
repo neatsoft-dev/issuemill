@@ -55,6 +55,11 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   }
 }
 
+/** The number of the last source PR {@link release} recorded; each release gets the next one. */
+let sources = 0
+/** The merge commit of every source PR. */
+const FIX = `f`.repeat(40)
+
 /**
  * Records a release of `repo` in `stage`, made `minutes` after {@link NOW}, for an issue of the
  * live project `ringmaster-next` unless `issue` says otherwise; answers its id.
@@ -68,9 +73,12 @@ async function release(
 ): Promise<string> {
   const id = uuidV7()
   const at = new Date(NOW.getTime() + minutes * 60_000)
+  sources += 1
   await sql`INSERT INTO queue_releases
       (id, source, repo, issue, level, recipe, stage, created_at, updated_at)
-    VALUES (${id}, ${`${repo}#${id}`}, ${repo}, ${issue}, 'minor', ${sql.json(RECIPE)}, ${stage},
+    VALUES (${id}, ${`${repo}#${sources}`}, ${repo}, ${issue}, 'minor', ${
+    sql.json(RECIPE)
+  }, ${stage},
       ${at}, ${at})`
   return id
 }
@@ -90,9 +98,11 @@ const FILES: ScratchFiles = {
 
 /**
  * A pass's bumper with a scripted git: no release branch on origin, the bump changes a file, the
- * commit is {@link HEAD}. Records every command; JSR answers `1.4.2`.
+ * commit is {@link HEAD}. Records every command; JSR answers `1.4.2`. Before each pass, every
+ * recorded source PR `gh` does not know yet is merged at {@link FIX}, which the tag of `1.4.2`
+ * holds when `shipped` is true and lacks otherwise.
  */
-function bumper(sql: postgres.Sql, gh: FakeGh) {
+function bumper(sql: postgres.Sql, gh: FakeGh, shipped = false) {
   const calls: string[][] = []
   const run: ScratchRun = (argv) => {
     calls.push(argv)
@@ -109,7 +119,25 @@ function bumper(sql: postgres.Sql, gh: FakeGh) {
       return Promise.resolve(new Response(`{"latest":"1.4.2"}`))
     },
   }, () => NOW)
-  return { bumps, calls, fetches }
+  const merged = async () => {
+    for (const { source, repo } of await sql`SELECT source, repo FROM queue_releases`) {
+      if (gh.bumpViews.has(source)) continue
+      gh.bumpViews.set(source, { ...SOURCE_VIEW, mergeCommit: { oid: FIX } })
+      gh.compares.set(`${repo}:v1.4.2...${FIX}`, shipped ? `behind` : `ahead`)
+    }
+  }
+  return { bumps: async () => (await merged(), await bumps()), calls, fetches }
+}
+
+/** A source PR as `gh pr view` answers it. */
+const SOURCE_VIEW = {
+  state: `MERGED`,
+  headRefOid: `e`.repeat(40),
+  author: { login: `acme` },
+  title: `fix: a bug`,
+  isDraft: false,
+  mergeable: `UNKNOWN`,
+  statusCheckRollup: [],
 }
 
 const row = async (sql: postgres.Sql, id: string) =>
@@ -239,6 +267,30 @@ Deno.test(`one pass opens exactly one bump PR with the next version and moves th
   })
 })
 
+Deno.test(`a release whose fix the latest published version holds settles done with that version and no bump`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    await sql`UPDATE queue_releases SET error = 'x', attempts = 2 WHERE id = ${id}`
+    const gh = fakeGh()
+    const { bumps, calls } = bumper(sql, gh, true)
+    expect(await bumps()).toEqual([
+      `release of ${UI}: ${UI}#${sources} already shipped in 1.4.2, settled done without a bump`,
+    ])
+    expect(await row(sql, id)).toEqual({
+      stage: `done`,
+      version: `1.4.2`,
+      pr: null,
+      head: null,
+      bump: null,
+      error: null,
+      attempts: 0,
+    })
+    expect((await sql`SELECT since, updated_at FROM queue_releases WHERE id = ${id}`)[0])
+      .toEqual({ since: NOW, updated_at: NOW })
+    expect([calls, gh.createdPulls]).toEqual([[], []])
+  })
+})
+
 Deno.test(`a rerun after a crash between the push and the PR opens one PR and bumps nothing again`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, UI, `queued`)
@@ -281,6 +333,7 @@ Deno.test(`a save to a release that left queued changes nothing`, async () => {
     expect(await saves.version(id, `9.9.9`)).toBe(false)
     expect(await saves.head(id, HEAD)).toBe(false)
     expect(await saves.opened(id, `${UI}#5`, HEAD)).toBe(false)
+    expect(await saves.published(id, `9.9.9`)).toBe(false)
     expect(await saves.retry(id, `queued`, `x`, 1)).toBe(false)
     expect(await saves.fail(id, `queued`, `x`)).toBe(false)
     expect(await saves.clock(id, `queued`)).toBe(false)
