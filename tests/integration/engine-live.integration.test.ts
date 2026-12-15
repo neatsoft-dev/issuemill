@@ -191,15 +191,11 @@ const checks = (name: unknown, required: unknown, withoutCi: unknown) => ({
   withoutCi,
 })
 
-Deno.test(`the migration keeps this repository's two Woodpecker checks, in shadow mode`, async () => {
+// A fresh database registers no `ringmaster`, so the migrations leave it no checks rule
+// (spy4x/issuemill#873); engine-safe-first-night covers an installation that registers it.
+Deno.test(`a fresh database lists no project's checks rule and no live project`, async () => {
   await withWorld(async (world) => {
-    expect(await checkRules(world.sql)).toEqual(
-      new Map([[`ringmaster`, {
-        required: [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`],
-        withoutCi: false,
-        merging: false,
-      }]]),
-    )
+    expect(await checkRules(world.sql)).toEqual(new Map())
     expect([...await liveProjects(world.sql)]).toEqual([])
   })
 })

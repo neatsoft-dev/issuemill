@@ -82,6 +82,9 @@ async function withSchema(
  * count once.
  */
 async function seed(sql: postgres.Sql, others: number) {
+  // Registered, as on the live installation, so a later migration keeps its queue row (#873).
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('ringmaster', 'spy4x/ringmaster', now(), 1) ON CONFLICT (name) DO NOTHING`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('ringmaster', false, now())
     ON CONFLICT (project) DO UPDATE SET shadow = false`

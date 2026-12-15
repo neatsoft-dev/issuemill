@@ -279,3 +279,45 @@ Deno.test(`the checks migration adds no project row to a fresh database`, async 
     expect(await projects()).toEqual(before)
   }, CHECKS_MIGRATION)
 })
+
+/** The migration that drops the owner's `ringmaster` row unless it is registered (#873). */
+const UNREGISTERED_MIGRATION = `t_2026_12_15_230001_queue_projects_drop_unregistered_ringmaster.sql`
+
+const queueRows = (sql: postgres.Sql) =>
+  sql`SELECT project, required_checks FROM queue_projects ORDER BY project`
+
+Deno.test(`a fresh database has no ringmaster queue row and no checks for it`, async () => {
+  await withSchema(async (sql) => {
+    expect(await queueRows(sql)).toEqual([])
+  })
+})
+
+Deno.test(`the migration keeps ringmaster's row and checks when engine_projects registers it`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('ringmaster', 'spy4x/ringmaster', now(), 1)`
+    await applyMigrations(sql, [UNREGISTERED_MIGRATION])
+    expect(await queueRows(sql)).toEqual([
+      { project: `ringmaster`, required_checks: [CI, BROWSER] },
+    ])
+  }, UNREGISTERED_MIGRATION)
+})
+
+Deno.test(`the migration keeps ringmaster's row and checks when projects_added registers it`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('ringmaster', 'spy4x/ringmaster')`
+    await applyMigrations(sql, [UNREGISTERED_MIGRATION])
+    expect(await queueRows(sql)).toEqual([
+      { project: `ringmaster`, required_checks: [CI, BROWSER] },
+    ])
+  }, UNREGISTERED_MIGRATION)
+})
+
+Deno.test(`the migration drops only the unregistered ringmaster row, leaving another project's`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, updated_at, required_checks)
+      VALUES ('seed', now(), ${[CI]})`
+    await applyMigrations(sql, [UNREGISTERED_MIGRATION])
+    expect(await queueRows(sql)).toEqual([{ project: `seed`, required_checks: [CI] }])
+  }, UNREGISTERED_MIGRATION)
+})

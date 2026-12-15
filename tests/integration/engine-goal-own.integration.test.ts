@@ -88,7 +88,8 @@ async function session(
       ${NOON}, ${NOON})`
 }
 
-// The migrations give `ringmaster` a row of its own (its required checks), so this one upserts.
+// A fresh database has no project row (spy4x/issuemill#873); this upserts so that a row already
+// there, as on a running installation, takes the shadow flag instead of failing the insert.
 const project = (sql: postgres.Sql, name: string, shadow: boolean) =>
   sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${name}, ${shadow}, now())
     ON CONFLICT (project) DO UPDATE SET shadow = EXCLUDED.shadow`
