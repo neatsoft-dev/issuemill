@@ -111,6 +111,6 @@ hands.
 | ------------------------------------------------ | -------------------------------------------------------- |
 | `libs/ui/priorities-screen.tsx`                  | The screen: props in, callbacks out.                     |
 | `libs/ui/priorities-draft.ts`                    | The draft's pure functions: moves, weights, the count, the "was" marks, the carry onto a 409's priorities, the value a save sends. Tested in `priorities-draft.test.ts`. |
-| `libs/ui/priorities-text.ts`                     | The page's words, English only, as Limits'.              |
+| `i18n/app/en.ts`                                 | The page's words, the `Priorities.*` keys, translated in the other catalogs of `i18n/app/`. |
 | `apps/spa/src/state/priorities-actions.ts`       | The page's state: the saved priorities, the draft and its edits, the save, Undo, the 409. |
 | `apps/spa/src/views/PrioritiesView.tsx`          | The wiring: the projects read, the operator guard, `UnsavedGuard`. |

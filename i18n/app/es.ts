@@ -2980,4 +2980,73 @@ export default {
   },
   "Project.stopAgain":
     "Para volver a intentarlo, abre Más acciones y elige Detener todas las ejecuciones.",
+  "Priorities.title": "Prioridades",
+  "Priorities.subtitle": "Quién recibe la próxima ejecución libre, del primero al último.",
+  "Priorities.help":
+    "El interruptor activa «Foco de hoy», que termina a medianoche según el reloj del motor. En el modo reparto, un peso mayor recibe más ejecuciones libres; un proyecto con peso 0 solo se ejecuta cuando ningún otro tiene trabajo, salvo que tenga activado «Foco de hoy».",
+  "Priorities.was": "antes {position}",
+  "Priorities.weightWas": "antes peso {weight}",
+  "Priorities.weight": "Peso",
+  "Priorities.weightLabel": "Peso: {name}",
+  "Priorities.sharing": "Reparto",
+  "Priorities.mode": "Modo de reparto",
+  "Priorities.modeShare": "Reparto",
+  "Priorities.modeStrict": "Estricto",
+  "Priorities.shareHint":
+    "Las ejecuciones libres se reparten por peso según las últimas 24 horas. Si hay empate, decide el orden.",
+  "Priorities.strictHint":
+    "Las ejecuciones libres siguen el orden. Un proyecto con peso 0 sigue esperando a los demás, salvo que tenga activado «Foco de hoy».",
+  "Priorities.wait": "Espera máxima",
+  "Priorities.waitHint": {
+    "one":
+      "Pasa primero un proyecto con peso mayor que 0, trabajo pendiente, nada en ejecución y ninguna ejecución iniciada en {count} hora.",
+    "many":
+      "Pasa primero un proyecto con peso mayor que 0, trabajo pendiente, nada en ejecución y ninguna ejecución iniciada en {count} de horas.",
+    "other":
+      "Pasa primero un proyecto con peso mayor que 0, trabajo pendiente, nada en ejecución y ninguna ejecución iniciada en {count} horas.",
+  },
+  "Priorities.waitOff": "Desactivada",
+  "Priorities.waitOffHint":
+    "Desactivada. Ningún proyecto pasa primero por llevar tiempo esperando.",
+  "Priorities.focus": "Foco de hoy: {name}",
+  "Priorities.moveUp": "Subir {name}",
+  "Priorities.moveDown": "Bajar {name}",
+  "Priorities.unsaved": {
+    "one": "{count} cambio sin guardar",
+    "many": "{count} de cambios sin guardar",
+    "other": "{count} cambios sin guardar",
+  },
+  "Priorities.discard": "Descartar",
+  "Priorities.save": "Guardar",
+  "Priorities.saving": "Guardando…",
+  "Priorities.conflict":
+    "Alguien más cambió las prioridades mientras las editabas. Tus cambios se mantienen: guarda de nuevo para reemplazar los suyos, o descarta los tuyos para quedarte con los suyos.",
+  "Priorities.saveFailed":
+    "No se pudieron guardar las prioridades. Revisa tu conexión y vuelve a intentarlo.",
+  "Priorities.saved": "Prioridades guardadas.",
+  "Priorities.savedBody": "{name} recibe la próxima ejecución libre.",
+  "Priorities.already": "Las prioridades ya estaban así.",
+  "Priorities.alreadyBody": "No cambió nada.",
+  "Priorities.emptyTitle": "Aún no hay proyectos.",
+  "Priorities.emptyBody": "Añade un proyecto y luego ordénalo aquí.",
+  "Priorities.readError":
+    "No se pudieron cargar las prioridades. Revisa tu conexión y vuelve a intentarlo.",
+  "Priorities.readRefused":
+    "El servidor se negó a mostrar las prioridades. Vuelve a iniciar sesión o inténtalo más tarde.",
+  "Priorities.loading": "Cargando las prioridades",
+  "Priorities.offline": "Estás sin conexión. Conéctate para guardar.",
+  "Priorities.leaveMessage": "Tus cambios no están guardados. Si sales ahora, los perderás.",
+  "Priorities.plansTitle": "Orden de planificación",
+  "Priorities.plansHelp":
+    "El orden que dio a sus issues la ejecución de planificación más reciente de cada repositorio.",
+  "Priorities.plansNone": "Todavía no ha terminado ninguna ejecución de planificación.",
+  "Priorities.planIssues": {
+    "one": "{count} issue",
+    "many": "{count} de issues",
+    "other": "{count} issues",
+  },
+  "Priorities.openRun": "Abrir la ejecución",
+  "Priorities.limitsLabel": "Prioridades",
+  "Priorities.limitsValue": "Qué proyecto recibe la próxima ejecución libre",
+  "Priorities.limitsLink": "Editar prioridades",
 } satisfies Catalog

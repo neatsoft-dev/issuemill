@@ -56,7 +56,7 @@ import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
-import { PRIORITIES_TEXT as P } from "./priorities-text.ts"
+import { useAppText } from "./i18n.ts"
 import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
@@ -230,6 +230,7 @@ function ChangedLine(
 export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
   const { projects, projectsFailure, engine, online, readAt = null, singleKeys = true } = props
   const page = useRef<HTMLDivElement>(null)
+  const t = useAppText()
   const [dialog, setDialog] = useState<LimitsDialog | null>(null)
   useHotkeys([
     { keys: `j`, handler: () => moveFocus(page.current, 1) },
@@ -337,15 +338,15 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             dataE2E="limits-all-groups"
           />
           <SettingRow
-            label={P.limitsLabel}
-            value={P.limitsValue}
+            label={t.t(`Priorities.limitsLabel`)}
+            value={t.t(`Priorities.limitsValue`)}
             action={
               <Link
                 class={`${ROW_LINK} ${TAP} inline-flex items-center`}
                 href={RINGMASTER_PATHS.priorities}
                 navigate={props.navigate}
               >
-                {P.limitsLink}
+                {t.t(`Priorities.limitsLink`)}
               </Link>
             }
             dataE2E="limits-priorities"

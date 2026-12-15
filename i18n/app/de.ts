@@ -2887,4 +2887,69 @@ export default {
   },
   "Project.stopAgain":
     "Um es noch einmal zu versuchen, öffne „Weitere Aktionen“ und wähle „Alle Läufe stoppen“.",
+  "Priorities.title": "Prioritäten",
+  "Priorities.subtitle": "Wer den nächsten freien Lauf bekommt, vom ersten bis zum letzten.",
+  "Priorities.help":
+    "Der Schalter schaltet „Heute im Fokus“ ein; das endet um Mitternacht nach der Uhr der Engine. Im Modus „Anteile“ bekommt ein höheres Gewicht mehr freie Läufe; ein Projekt mit Gewicht 0 läuft nur, wenn kein anderes Projekt Arbeit hat – es sei denn, „Heute im Fokus“ ist dafür an.",
+  "Priorities.was": "war {position}",
+  "Priorities.weightWas": "Gewicht war {weight}",
+  "Priorities.weight": "Gewicht",
+  "Priorities.weightLabel": "Gewicht: {name}",
+  "Priorities.sharing": "Verteilung",
+  "Priorities.mode": "Verteilungsmodus",
+  "Priorities.modeShare": "Anteile",
+  "Priorities.modeStrict": "Strikt",
+  "Priorities.shareHint":
+    "Freie Läufe werden nach Gewicht über die letzten 24 Stunden verteilt. Bei Gleichstand entscheidet die Reihenfolge.",
+  "Priorities.strictHint":
+    "Freie Läufe gehen nach der Reihenfolge. Ein Projekt mit Gewicht 0 wartet trotzdem auf die anderen, es sei denn, „Heute im Fokus“ ist dafür an.",
+  "Priorities.wait": "Längste Wartezeit",
+  "Priorities.waitHint": {
+    "one":
+      "Ein Projekt mit Gewicht über 0, wartender Arbeit, ohne laufenden Lauf und ohne neuen Lauf seit {count} Stunde kommt zuerst.",
+    "other":
+      "Ein Projekt mit Gewicht über 0, wartender Arbeit, ohne laufenden Lauf und ohne neuen Lauf seit {count} Stunden kommt zuerst.",
+  },
+  "Priorities.waitOff": "Aus",
+  "Priorities.waitOffHint": "Aus. Kein Projekt kommt wegen Wartens zuerst.",
+  "Priorities.focus": "Heute im Fokus: {name}",
+  "Priorities.moveUp": "{name} nach oben schieben",
+  "Priorities.moveDown": "{name} nach unten schieben",
+  "Priorities.unsaved": {
+    "one": "{count} ungespeicherte Änderung",
+    "other": "{count} ungespeicherte Änderungen",
+  },
+  "Priorities.discard": "Verwerfen",
+  "Priorities.save": "Speichern",
+  "Priorities.saving": "Wird gespeichert …",
+  "Priorities.conflict":
+    "Jemand anderes hat die Prioritäten geändert, während du sie bearbeitet hast. Deine Änderungen bleiben erhalten: Speichere noch einmal, um die anderen zu ersetzen, oder verwirf deine, um die anderen zu übernehmen.",
+  "Priorities.saveFailed":
+    "Die Prioritäten konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Priorities.saved": "Prioritäten gespeichert.",
+  "Priorities.savedBody": "{name} bekommt den nächsten freien Lauf.",
+  "Priorities.already": "Die Prioritäten sind schon so eingestellt.",
+  "Priorities.alreadyBody": "Es hat sich nichts geändert.",
+  "Priorities.emptyTitle": "Noch keine Projekte.",
+  "Priorities.emptyBody": "Füge ein Projekt hinzu und lege dann hier seinen Platz fest.",
+  "Priorities.readError":
+    "Die Prioritäten konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
+  "Priorities.readRefused":
+    "Der Server hat sich geweigert, die Prioritäten anzuzeigen. Melde dich erneut an oder versuche es später noch einmal.",
+  "Priorities.loading": "Prioritäten werden geladen …",
+  "Priorities.offline": "Du bist offline. Verbinde dich, um zu speichern.",
+  "Priorities.leaveMessage":
+    "Deine Änderungen sind nicht gespeichert. Wenn du jetzt gehst, sind sie weg.",
+  "Priorities.plansTitle": "Reihenfolge aus der Planung",
+  "Priorities.plansHelp":
+    "Die Reihenfolge, die der neueste Planungslauf jedes Repositorys seinen Issues gegeben hat.",
+  "Priorities.plansNone": "Noch ist kein Planungslauf fertig.",
+  "Priorities.planIssues": {
+    "one": "{count} Issue",
+    "other": "{count} Issues",
+  },
+  "Priorities.openRun": "Lauf öffnen",
+  "Priorities.limitsLabel": "Prioritäten",
+  "Priorities.limitsValue": "Welches Projekt den nächsten freien Lauf bekommt",
+  "Priorities.limitsLink": "Prioritäten bearbeiten",
 } satisfies Catalog

@@ -2660,4 +2660,63 @@ export default {
   },
   "Project.stopAgain":
     "もう一度試すには、「その他の操作」を開いて「すべての実行を停止」を選んでください。",
+  "Priorities.title": "優先順位",
+  "Priorities.subtitle": "次の空き実行をどのプロジェクトが受け取るか、先頭から順に並べます。",
+  "Priorities.help":
+    "スイッチで「今日のフォーカス」をオンにできます。これはエンジンの時計で深夜0時に終わります。シェアモードでは、重みが大きいほど空き実行を多く受け取ります。重み0のプロジェクトは、ほかのプロジェクトに作業がないときだけ実行されます（「今日のフォーカス」がオンの場合を除きます）。",
+  "Priorities.was": "以前は{position}",
+  "Priorities.weightWas": "以前の重みは{weight}",
+  "Priorities.weight": "重み",
+  "Priorities.weightLabel": "重み：{name}",
+  "Priorities.sharing": "配分",
+  "Priorities.mode": "配分モード",
+  "Priorities.modeShare": "シェア",
+  "Priorities.modeStrict": "厳密",
+  "Priorities.shareHint":
+    "空き実行は、直近24時間の実績をもとに重みに応じて配分されます。同じ場合は順番で決まります。",
+  "Priorities.strictHint":
+    "空き実行は順番どおりに進みます。重み0のプロジェクトは、「今日のフォーカス」がオンでない限り、ほかのプロジェクトを待ちます。",
+  "Priorities.wait": "最長待ち時間",
+  "Priorities.waitHint": {
+    "other":
+      "重みが0より大きく、待っている作業があり、実行中のものがなく、{count}時間新しい実行が始まっていないプロジェクトが先に進みます。",
+  },
+  "Priorities.waitOff": "オフ",
+  "Priorities.waitOffHint": "オフ。待ち時間を理由に先に進むプロジェクトはありません。",
+  "Priorities.focus": "今日のフォーカス：{name}",
+  "Priorities.moveUp": "{name}を上へ移動",
+  "Priorities.moveDown": "{name}を下へ移動",
+  "Priorities.unsaved": {
+    "other": "未保存の変更 {count}件",
+  },
+  "Priorities.discard": "破棄",
+  "Priorities.save": "保存",
+  "Priorities.saving": "保存しています…",
+  "Priorities.conflict":
+    "編集中にほかの人が優先順位を変更しました。編集した内容は残っています。もう一度保存すると相手の変更を置き換え、破棄すると相手の変更を採用します。",
+  "Priorities.saveFailed":
+    "優先順位を保存できませんでした。接続を確認してから、もう一度お試しください。",
+  "Priorities.saved": "優先順位を保存しました。",
+  "Priorities.savedBody": "次の空き実行は{name}が受け取ります。",
+  "Priorities.already": "優先順位はすでにこの設定です。",
+  "Priorities.alreadyBody": "変更はありません。",
+  "Priorities.emptyTitle": "まだプロジェクトがありません。",
+  "Priorities.emptyBody": "プロジェクトを追加してから、ここで順番を決めてください。",
+  "Priorities.readError":
+    "優先順位を読み込めませんでした。接続を確認してから、もう一度お試しください。",
+  "Priorities.readRefused":
+    "サーバーが優先順位の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
+  "Priorities.loading": "優先順位を読み込み中",
+  "Priorities.offline": "オフラインです。保存するには接続してください。",
+  "Priorities.leaveMessage": "変更が保存されていません。いま移動すると、変更は失われます。",
+  "Priorities.plansTitle": "計画の順番",
+  "Priorities.plansHelp": "各リポジトリの最新の計画の実行が、Issueに付けた順番です。",
+  "Priorities.plansNone": "完了した計画の実行はまだありません。",
+  "Priorities.planIssues": {
+    "other": "Issue {count}件",
+  },
+  "Priorities.openRun": "実行を開く",
+  "Priorities.limitsLabel": "優先順位",
+  "Priorities.limitsValue": "次の空き実行を受け取るプロジェクト",
+  "Priorities.limitsLink": "優先順位を編集",
 } satisfies Catalog

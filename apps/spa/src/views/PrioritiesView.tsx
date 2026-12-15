@@ -4,7 +4,7 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
 import { canOpenAdmin } from "@domain/identity"
 import { PrioritiesScreen } from "@ui/priorities-screen.tsx"
-import { PRIORITIES_TEXT } from "@ui/priorities-text.ts"
+import { useAppText } from "@ui/i18n.ts"
 import { SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineProjectsStore as projectsStore } from "../state/engine-projects.ts"
 import { createPrioritiesPage, PRIORITIES_TOAST } from "../state/priorities-actions.ts"
@@ -32,6 +32,7 @@ const openPrioritiesPage = () =>
  */
 export function PrioritiesView() {
   const [, navigate] = useLocation()
+  const t = useAppText()
   const operator = canOpenAdmin(sessionState.value.user?.role)
   useEffect(() => operator ? projectsStore.open() : undefined, [operator])
   useEffect(() => network.watch(), [])
@@ -73,7 +74,7 @@ export function PrioritiesView() {
         when={page.unsaved.value > 0}
         owns={(url) => isSpaPath(url.pathname)}
         navigate={navigate}
-        labels={{ message: PRIORITIES_TEXT.leaveMessage }}
+        labels={{ message: t.t(`Priorities.leaveMessage`) }}
         onDiscard={page.discard}
       />
     </>

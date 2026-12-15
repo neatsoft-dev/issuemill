@@ -2956,4 +2956,72 @@ export default {
     "other": "Essas execuções continuam rodando.",
   },
   "Project.stopAgain": "Para tentar de novo, abra Mais ações e escolha Parar todas as execuções.",
+  "Priorities.title": "Prioridades",
+  "Priorities.subtitle": "Quem recebe a próxima execução livre, do primeiro ao último.",
+  "Priorities.help":
+    "O botão liga o “Foco de hoje”, que termina à meia-noite no relógio do motor. No modo divisão, um peso maior recebe mais execuções livres; um projeto com peso 0 só roda quando nenhum outro projeto tem trabalho, a menos que o “Foco de hoje” esteja ligado para ele.",
+  "Priorities.was": "antes {position}",
+  "Priorities.weightWas": "peso antes {weight}",
+  "Priorities.weight": "Peso",
+  "Priorities.weightLabel": "Peso: {name}",
+  "Priorities.sharing": "Divisão",
+  "Priorities.mode": "Modo de divisão",
+  "Priorities.modeShare": "Divisão",
+  "Priorities.modeStrict": "Estrito",
+  "Priorities.shareHint":
+    "As execuções livres são divididas por peso nas últimas 24 horas. Em caso de empate, vale a ordem.",
+  "Priorities.strictHint":
+    "As execuções livres seguem a ordem. Um projeto com peso 0 ainda espera os outros, a menos que o “Foco de hoje” esteja ligado para ele.",
+  "Priorities.wait": "Espera máxima",
+  "Priorities.waitHint": {
+    "one":
+      "Vai primeiro um projeto com peso acima de 0, trabalho esperando, nada rodando e nenhuma execução iniciada em {count} hora.",
+    "many":
+      "Vai primeiro um projeto com peso acima de 0, trabalho esperando, nada rodando e nenhuma execução iniciada em {count} de horas.",
+    "other":
+      "Vai primeiro um projeto com peso acima de 0, trabalho esperando, nada rodando e nenhuma execução iniciada em {count} horas.",
+  },
+  "Priorities.waitOff": "Desligada",
+  "Priorities.waitOffHint": "Desligada. Nenhum projeto vai primeiro por estar esperando.",
+  "Priorities.focus": "Foco de hoje: {name}",
+  "Priorities.moveUp": "Mover {name} para cima",
+  "Priorities.moveDown": "Mover {name} para baixo",
+  "Priorities.unsaved": {
+    "one": "{count} alteração não salva",
+    "many": "{count} de alterações não salvas",
+    "other": "{count} alterações não salvas",
+  },
+  "Priorities.discard": "Descartar",
+  "Priorities.save": "Salvar",
+  "Priorities.saving": "Salvando…",
+  "Priorities.conflict":
+    "Outra pessoa alterou as prioridades enquanto você editava. Suas alterações continuam aqui: salve de novo para substituir as dela, ou descarte as suas para ficar com as dela.",
+  "Priorities.saveFailed":
+    "Não foi possível salvar as prioridades. Verifique sua conexão e tente de novo.",
+  "Priorities.saved": "Prioridades salvas.",
+  "Priorities.savedBody": "{name} recebe a próxima execução livre.",
+  "Priorities.already": "As prioridades já estão assim.",
+  "Priorities.alreadyBody": "Nada mudou.",
+  "Priorities.emptyTitle": "Nenhum projeto ainda.",
+  "Priorities.emptyBody": "Adicione um projeto e depois defina a posição dele aqui.",
+  "Priorities.readError":
+    "Não foi possível carregar as prioridades. Verifique sua conexão e tente de novo.",
+  "Priorities.readRefused":
+    "O servidor se recusou a mostrar as prioridades. Entre de novo ou tente mais tarde.",
+  "Priorities.loading": "Carregando as prioridades",
+  "Priorities.offline": "Você está offline. Conecte-se para salvar.",
+  "Priorities.leaveMessage": "Suas alterações não foram salvas. Se você sair agora, vai perdê-las.",
+  "Priorities.plansTitle": "Ordem do planejamento",
+  "Priorities.plansHelp":
+    "A ordem que a execução de planejamento mais recente de cada repositório deu às suas issues.",
+  "Priorities.plansNone": "Nenhuma execução de planejamento terminou ainda.",
+  "Priorities.planIssues": {
+    "one": "{count} issue",
+    "many": "{count} de issues",
+    "other": "{count} issues",
+  },
+  "Priorities.openRun": "Abrir a execução",
+  "Priorities.limitsLabel": "Prioridades",
+  "Priorities.limitsValue": "Qual projeto recebe a próxima execução livre",
+  "Priorities.limitsLink": "Editar prioridades",
 } satisfies Catalog

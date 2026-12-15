@@ -30,7 +30,7 @@ import {
   unsavedChanges,
   weightDraft,
 } from "@ui/priorities-draft.ts"
-import { PRIORITIES_TEXT as T } from "@ui/priorities-text.ts"
+import { appText } from "../i18n.ts"
 import { callCommand } from "../modules.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import type { LimitsToast } from "./limits-actions.ts"
@@ -184,7 +184,7 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
       } else {
         message.value = cause instanceof RealtimeRequestError && cause.message
           ? cause.message
-          : T.saveFailed
+          : appText(`Priorities.saveFailed`)
       }
       return null
     } finally {
@@ -197,8 +197,8 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     if (samePriorities(change.previous, change.priorities)) {
       ports.toast({
         id: PRIORITIES_TOAST,
-        title: T.already,
-        body: T.alreadyBody,
+        title: appText(`Priorities.already`),
+        body: appText(`Priorities.alreadyBody`),
         dataE2E: `priorities-toast`,
       })
       return
@@ -206,11 +206,13 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     const { previous, priorities } = change
     ports.toast({
       id: PRIORITIES_TOAST,
-      title: T.saved,
-      body: priorities.order.length > 0 ? T.savedBody(projectLabel(priorities.order[0])) : ``,
+      title: appText(`Priorities.saved`),
+      body: priorities.order.length > 0
+        ? appText(`Priorities.savedBody`, { name: projectLabel(priorities.order[0]) })
+        : ``,
       dataE2E: `priorities-toast`,
       action: {
-        label: T.undo,
+        label: appText(`UndoToast.undo`),
         dataE2E: `priorities-undo`,
         onAction: () => void undo(previous, priorities),
       },

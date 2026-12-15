@@ -20,7 +20,16 @@ import {
   WAIT_ID,
   weightId,
 } from "./priorities-screen.tsx"
-import { PRIORITIES_TEXT as T } from "./priorities-text.ts"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import app from "@i18n/app/en.ts"
+import appRu from "@i18n/app/ru.ts"
+
+/** The `app` catalog in Russian, as the SPA reads it for a person who chose Russian. */
+const RU = createTranslator({ language: `ru`, catalogs: [{ source: app, translation: appRu }] })
+
+const READ_ERROR = `Couldn't load the priorities.`
+const READ_REFUSED = `The server refused to show the priorities.`
 
 /** When the device's copy shown in the copy states was taken. */
 const COPY_AT = `2026-11-29T07:00:00.000Z`
@@ -347,21 +356,21 @@ describe(`PrioritiesScreen`, () => {
     await act(() =>
       render(<Harness draft={null} failure="unreachable" onRetry={() => retries++} />, root!)
     )
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readError)
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).not.toContain(T.readRefused)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(READ_ERROR)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).not.toContain(READ_REFUSED)
     await click($(`[data-e2e="priorities-read-error"] button`))
     expect(retries).toBe(1)
   })
 
   it(`says the server refused, never to check the connection, when the read was refused`, async () => {
     await show({ draft: null, failure: `refused` })
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readRefused)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(READ_REFUSED)
     expect(document.body.textContent).not.toContain(`Check your connection`)
   })
 
   it(`says it cannot load the priorities from an older server that carries none`, async () => {
     await show({ draft: null, unsupported: true })
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readError)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(READ_ERROR)
   })
 
   it(`shows the server's answer with no notice and no error`, async () => {
@@ -381,12 +390,12 @@ describe(`PrioritiesScreen`, () => {
   it(`shows the error with Try again over the list when a read fails online after a live one`, async () => {
     let retries = 0
     await show({ failure: `unreachable`, onRetry: () => retries++ })
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readError)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(READ_ERROR)
     expect(names()).toHaveLength(SAVED.order.length)
     await click($(`[data-e2e="priorities-read-error"] button`))
     expect(retries).toBe(1)
     await act(() => render(<Harness failure="refused" />, root!))
-    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(T.readRefused)
+    expect($(`[data-e2e="priorities-read-error"]`)?.textContent).toContain(READ_REFUSED)
   })
 
   it(`shows only the offline line over the list when a read fails offline`, async () => {
@@ -414,8 +423,10 @@ describe(`PrioritiesScreen`, () => {
 
   it(`says no planning run has finished when there are none`, async () => {
     await show({ plans: [] })
-    expect($(`[data-e2e="priorities-plans"] h2`)?.textContent).toBe(T.plansTitle)
-    expect($(`[data-e2e="priorities-plans"]`)?.textContent).toContain(T.plansNone)
+    expect($(`[data-e2e="priorities-plans"] h2`)?.textContent).toBe(`Planning order`)
+    expect($(`[data-e2e="priorities-plans"]`)?.textContent).toContain(
+      `No planning run has finished yet.`,
+    )
     expect(has(`[data-e2e="priorities-plan"]`)).toBe(false)
   })
 
@@ -457,7 +468,7 @@ describe(`PrioritiesScreen`, () => {
       [`acme/shop#1`, `https://github.com/acme/shop/issues/1`],
     ])
     const run = [...plans[0].querySelectorAll<HTMLElement>(`a`)]
-      .find((link) => link.textContent === T.openRun)
+      .find((link) => link.textContent === `Open the run`)
     expect(run?.getAttribute(`href`)).toBe(`/runs/01a1cc62-8ac8-75b4-ba95-0229c4530fc3`)
     await click(plans[0].querySelector(`summary`))
     expect(plans[0].hasAttribute(`open`)).toBe(true)
@@ -471,5 +482,42 @@ describe(`PrioritiesScreen`, () => {
     await act(() => render(<Harness key="later" saved={later} />, root!))
     expect(names()).toEqual([`shop`, `seed`, `ringmaster-next`])
     expect(footer()).toBe(false)
+  })
+})
+
+describe(`PrioritiesScreen in Russian`, () => {
+  /** The screen inside the app's translator for Russian; any prop overridden. */
+  async function showRu(props: Partial<PrioritiesScreenProps> & { saved?: Priorities } = {}) {
+    root = document.createElement(`div`)
+    document.body.append(root)
+    await act(() =>
+      render(
+        <I18nContext.Provider value={RU}>
+          <Harness {...props} />
+        </I18nContext.Provider>,
+        root!,
+      )
+    )
+  }
+
+  it(`shows the title, a row's switch name and the plans' heading in Russian`, async () => {
+    await showRu({ plans: [] })
+    expect($(`[data-e2e="page-title"]`)?.textContent).toBe(`Приоритеты`)
+    expect(byId(focusId(`seed`))?.getAttribute(`aria-label`)).toBe(`Фокус на сегодня: seed`)
+    expect($(`[data-e2e="priorities-plans"] h2`)?.textContent).toBe(`Порядок из планирования`)
+  })
+
+  it(`words one unsaved change in the singular and five in the plural`, async () => {
+    await showRu({ unsaved: 1 })
+    expect(unsaved()).toBe(`1 несохранённое изменение`)
+    await act(() =>
+      render(
+        <I18nContext.Provider value={RU}>
+          <Harness unsaved={5} />
+        </I18nContext.Provider>,
+        root!,
+      )
+    )
+    expect(unsaved()).toBe(`5 несохранённых изменений`)
   })
 })

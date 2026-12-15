@@ -3045,4 +3045,73 @@ export default {
   },
   "Project.stopAgain":
     "Pour réessayer, ouvrez Plus d’actions et choisissez Arrêter toutes les exécutions.",
+  "Priorities.title": "Priorités",
+  "Priorities.subtitle": "Qui reçoit la prochaine exécution libre, du premier au dernier.",
+  "Priorities.help":
+    "L’interrupteur active « Focus du jour », qui prend fin à minuit, à l’horloge du moteur. En mode partage, un poids plus élevé reçoit davantage d’exécutions libres ; un projet de poids 0 ne s’exécute que si aucun autre projet n’a de travail, sauf si « Focus du jour » est activé pour lui.",
+  "Priorities.was": "avant {position}",
+  "Priorities.weightWas": "poids avant {weight}",
+  "Priorities.weight": "Poids",
+  "Priorities.weightLabel": "Poids : {name}",
+  "Priorities.sharing": "Partage",
+  "Priorities.mode": "Mode de partage",
+  "Priorities.modeShare": "Partage",
+  "Priorities.modeStrict": "Strict",
+  "Priorities.shareHint":
+    "Les exécutions libres sont réparties selon le poids sur les dernières 24 heures. À égalité, l’ordre décide.",
+  "Priorities.strictHint":
+    "Les exécutions libres suivent l’ordre. Un projet de poids 0 attend quand même les autres, sauf si « Focus du jour » est activé pour lui.",
+  "Priorities.wait": "Attente maximale",
+  "Priorities.waitHint": {
+    "one":
+      "Un projet de poids supérieur à 0, avec du travail en attente, rien en cours et aucune exécution lancée depuis {count} heure passe en premier.",
+    "many":
+      "Un projet de poids supérieur à 0, avec du travail en attente, rien en cours et aucune exécution lancée depuis {count} d’heures passe en premier.",
+    "other":
+      "Un projet de poids supérieur à 0, avec du travail en attente, rien en cours et aucune exécution lancée depuis {count} heures passe en premier.",
+  },
+  "Priorities.waitOff": "Désactivée",
+  "Priorities.waitOffHint": "Désactivée. Aucun projet ne passe en premier parce qu’il attend.",
+  "Priorities.focus": "Focus du jour : {name}",
+  "Priorities.moveUp": "Monter {name}",
+  "Priorities.moveDown": "Descendre {name}",
+  "Priorities.unsaved": {
+    "one": "{count} modification non enregistrée",
+    "many": "{count} de modifications non enregistrées",
+    "other": "{count} modifications non enregistrées",
+  },
+  "Priorities.discard": "Abandonner",
+  "Priorities.save": "Enregistrer",
+  "Priorities.saving": "Enregistrement…",
+  "Priorities.conflict":
+    "Quelqu’un d’autre a modifié les priorités pendant que vous les éditiez. Vos modifications sont conservées : enregistrez à nouveau pour remplacer les siennes, ou abandonnez les vôtres pour garder les siennes.",
+  "Priorities.saveFailed":
+    "Impossible d’enregistrer les priorités. Vérifiez votre connexion, puis réessayez.",
+  "Priorities.saved": "Priorités enregistrées.",
+  "Priorities.savedBody": "{name} reçoit la prochaine exécution libre.",
+  "Priorities.already": "Les priorités sont déjà ainsi.",
+  "Priorities.alreadyBody": "Rien n’a changé.",
+  "Priorities.emptyTitle": "Aucun projet pour l’instant.",
+  "Priorities.emptyBody": "Ajoutez un projet, puis classez-le ici.",
+  "Priorities.readError":
+    "Impossible de charger les priorités. Vérifiez votre connexion, puis réessayez.",
+  "Priorities.readRefused":
+    "Le serveur a refusé d’afficher les priorités. Reconnectez-vous, ou réessayez plus tard.",
+  "Priorities.loading": "Chargement des priorités",
+  "Priorities.offline": "Vous êtes hors ligne. Connectez-vous pour enregistrer.",
+  "Priorities.leaveMessage":
+    "Vos modifications ne sont pas enregistrées. Si vous partez maintenant, vous les perdrez.",
+  "Priorities.plansTitle": "Ordre de planification",
+  "Priorities.plansHelp":
+    "L’ordre que la dernière exécution de planification de chaque dépôt a donné à ses issues.",
+  "Priorities.plansNone": "Aucune exécution de planification n’est encore terminée.",
+  "Priorities.planIssues": {
+    "one": "{count} issue",
+    "many": "{count} d’issues",
+    "other": "{count} issues",
+  },
+  "Priorities.openRun": "Ouvrir l’exécution",
+  "Priorities.limitsLabel": "Priorités",
+  "Priorities.limitsValue": "Quel projet reçoit la prochaine exécution libre",
+  "Priorities.limitsLink": "Modifier les priorités",
 } satisfies Catalog
