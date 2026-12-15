@@ -46,7 +46,7 @@ BUILT FOR RUNNING WITHOUT YOU            safeguards before output
 ▒ a reviewer sent a change back   ▒      each block: one cropped screen with
 A reviewer before every merge            one highlight, two sentences, one link
 ▒ a day stopped at its limit      ▒
-Daily limits per Claude account
+Daily limits per account
 ▒ weekly pace                     ▒
 A weekly quota that lasts the week
 ▒ Needs you                       ▒
@@ -109,7 +109,7 @@ footer: groups stacked, email form, languages, theme, Owner sign in
  BUILT FOR RUNNING WITHOUT YOU                                                    grid, 4 columns
  ▒ reviewer verdict ▒     ▒ limit reached ▒      ▒ weekly pace ▒        ▒ Needs you ▒
  A reviewer before        Daily limits per       A weekly quota that    Needs you
- every merge              Claude account         lasts the week
+ every merge              account                lasts the week
  two sentences. Security → two sentences. Read →  two sentences. Read →  two sentences. Read →
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  FROM ISSUE TO MERGED CHANGE
@@ -164,7 +164,7 @@ footer: groups stacked, email form, languages, theme, Owner sign in
 **Built for running without you**
 
 - **A reviewer before every merge.** The agent that wrote the change never approves it. A separate reviewer checks it against your written rules, and a fix round gets a fresh review.
-- **Daily limits per Claude account.** You set a dollar limit for each account. Once the day's runs have spent it, no new run starts; a run already going finishes.
+- **Daily limits per account.** You set a dollar limit for each account. Once the day's runs have spent it, no new run starts; a run already going finishes.
 - **A weekly quota that lasts the week.** Issuemill ranks work by how fast each account is using its weekly quota, so one busy Monday does not leave you with nothing on Thursday.
 - **Needs you.** A run that needs a decision parks and waits. You answer in the panel, and your answer goes back into the issue's next run.
 
@@ -406,7 +406,7 @@ The "what you pay Anthropic" figure is two plain cards for now; it moves to the 
 | daily limit | budget, cap | The product calls it a limit; "budget" is the removed feature |
 | weekly quota | weekly limit, usage cap | Anthropic's allowance, kept apart from your dollar limit |
 | weekly pace | throttling | It ranks work; it stops nothing |
-| Claude account | key, token, credentials | Never suggest Issuemill holds a login |
+| account        | key, token, credentials | Never suggest Issuemill holds a login |
 | Now, Limits, Runs, Spend | dashboard | The screens' real names |
 | Needs you | inbox, approvals | One name for the panel and the push |
 | parks, parked | paused, stuck | A parked run continues from its handoff |

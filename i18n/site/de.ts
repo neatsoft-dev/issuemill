@@ -354,7 +354,7 @@ export default {
     "Der Höchstbetrag in Dollar, den die Agenten an einem Tag verbrauchen dürfen. Ist er erreicht, startet an diesem Tag kein neuer Lauf; ein laufender Lauf wird noch fertig.",
   "Glossary.paceName": "Wochentempo",
   "Glossary.paceText":
-    "Wie schnell ein Claude-Konto sein Wochenkontingent verbraucht. Die Arbeit wird so priorisiert, dass das Kontingent bis zum Wochenreset reicht; das Tempo stoppt nichts.",
+    "Wie schnell ein Konto sein Wochenkontingent verbraucht. Die Arbeit wird so priorisiert, dass das Kontingent bis zum Wochenreset reicht; das Tempo stoppt nichts.",
   "Glossary.hostingTitle": "Wo es läuft",
   "Glossary.serverName": "Server",
   "Glossary.serverText":
@@ -469,7 +469,7 @@ export default {
   "Security.stopSpend":
     "<b>Eine Ausgabengrenze pro Lauf.</b> Claude Code stoppt einen Lead-Lauf, sobald er 100 $ ausgegeben hat.",
   "Security.stopLimit":
-    "<b>Tageslimits.</b> Jedes Claude-Konto hat ein <limit>Tageslimit</limit> in Dollar. Ist es erreicht, startet auf diesem Konto bis zum nächsten Tag kein neuer Lauf; ein Lauf, der schon läuft, wird fertig. Ein neues Konto startet bei 0 $, also läuft nichts, bis du ein Limit festlegst.",
+    "<b>Tageslimits.</b> Jedes Konto hat ein <limit>Tageslimit</limit> in Dollar. Ist es erreicht, startet auf diesem Konto bis zum nächsten Tag kein neuer Lauf; ein Lauf, der schon läuft, wird fertig. Ein neues Konto startet bei 0 $, also läuft nichts, bis du ein Limit festlegst.",
   "Security.stopPause":
     "<b>Pause.</b> Die Seite „Limits“ pausiert neue Läufe, bis zu einem Zeitpunkt deiner Wahl oder bis du sie fortsetzt. {site} pausiert sich auch selbst für eine Weile, wenn zwei Lead-Läufe hintereinander fehlschlagen, versucht es dann erneut und sagt dir Bescheid, wenn sie weiter fehlschlagen.",
   "Security.stopNow":
@@ -523,7 +523,7 @@ export default {
   "Dev.short4":
     "Ein Reviewer-Agent muss jede Änderung freigeben, und gemergt wird nur, wenn jeder GitHub-Check grün ist.",
   "Dev.short5":
-    "Jedes Claude-Konto hat ein Tageslimit in Dollar. Das Wochentempo ordnet die Arbeit und stoppt nichts.",
+    "Jedes Konto hat ein Tageslimit in Dollar. Das Wochentempo ordnet die Arbeit und stoppt nichts.",
   "Dev.queueTitle": "Wie die Queue das nächste Issue wählt",
   "Dev.queueOrder":
     "Die Queue liest die offenen GitHub-Issues, die du selbst eröffnet hast, und nie ein Issue, das jemand anderes geschrieben hat. Issues mit dem Label <code>p1-critical</code> kommen zuerst. Dann kommt der Meilenstein, der als Erstes fällig ist, und Tooling-Fixes mit dem Label <code>p1-tooling</code> warten, bis seine Arbeit erledigt ist. Ohne Meilenstein nimmt sie das Backlog.",
@@ -561,7 +561,7 @@ export default {
   "Dev.reviewMain": "Solange der Main-Branch rot ist, mergt es nichts außer dem Fix dafür.",
   "Dev.limitsTitle": "Tageslimits und Wochentempo",
   "Dev.limitsDaily":
-    "Jedes Claude-Konto hat ein Tageslimit in Dollar, festgelegt auf der Seite „Limits“. Sobald die Ausgaben des Tages es erreichen, startet auf diesem Konto bis zum nächsten Tag kein neuer Lauf. Ein Lauf, der schon läuft, wird fertig.",
+    "Jedes Konto hat ein Tageslimit in Dollar, festgelegt auf der Seite „Limits“. Sobald die Ausgaben des Tages es erreichen, startet auf diesem Konto bis zum nächsten Tag kein neuer Lauf. Ein Lauf, der schon läuft, wird fertig.",
   "Dev.limitsSpend":
     "Die Ausgaben zählen die Kosten jedes Laufs zu API-Preisen, oder ihre Schätzung, solange er läuft. Ein neues Konto startet mit einem Limit von 0, also läuft darauf nichts, bis du eines festlegst.",
   "Dev.limitsPace":
@@ -686,7 +686,7 @@ export default {
   "CmpClaude.adds2":
     "Ein separater <reviewer>Reviewer-Agent</reviewer> muss jede Änderung freigeben, und nichts wird gemergt, solange deine CI rot ist.",
   "CmpClaude.adds3":
-    "Ein Dollar-Limit pro Tag für jedes Claude-Konto stoppt neue Läufe, sobald es aufgebraucht ist; ein bereits gestarteter Lauf wird noch fertig.",
+    "Ein Dollar-Limit pro Tag für jedes Konto stoppt neue Läufe, sobald es aufgebraucht ist; ein bereits gestarteter Lauf wird noch fertig.",
   "CmpClaude.adds4":
     "Ein Lauf, der eine Entscheidung braucht, die nur du treffen kannst, hält an und wartet auf deine Antwort, und der nächste Lauf macht dort weiter.",
   "CmpClaude.pickTitle": "Wann Claude Code allein die bessere Wahl ist",
@@ -739,7 +739,7 @@ export default {
   "CmpHosted.devinVpc": "Enterprise-Kunden können es in ihrer eigenen privaten Cloud betreiben.",
   "CmpHosted.ownTitle": "Was sich ändert, wenn es auf deinem Server läuft",
   "CmpHosted.own1":
-    "{site} läuft auf deinem Server, angemeldet mit deinem eigenen Claude-Konto, und dieser Login verlässt den Server nie. Jeder Lauf hat eine Frist und Grenzen für Speicher und Prozesse, ein Reviewer prüft ihn, und gemergt wird nur, wenn deine CI grün ist.",
+    "{site} läuft auf deinem Server, angemeldet mit deinen eigenen Agenten-Konten, und diese Logins verlassen den Server nie. Jeder Lauf hat eine Frist und Grenzen für Speicher und Prozesse, ein Reviewer prüft ihn, und gemergt wird nur, wenn deine CI grün ist.",
   "CmpHosted.own2":
     "Die Software ist kostenlos unter <agpl>AGPL-3.0</agpl> und <selfhosted>selbst gehostet</selfhosted>. Du bezahlst Anthropic für das Abo und deinen Hoster für den Server, direkt.",
   "CmpHosted.pickTitle": "Wann ein gehosteter Agent die bessere Wahl ist",
@@ -829,7 +829,7 @@ export default {
   "Hiw.reviewerLink": "So wird eine Änderung geprüft",
   "Hiw.limitsTitle": "Limits und Tempo: was die Agenten ausgeben dürfen",
   "Hiw.limitsText":
-    "Du legst für jedes Claude-Konto ein <limit>Tageslimit</limit> in Dollar fest. Ist es erreicht, startet an diesem Tag kein neuer Lauf, und ein Lauf, der schon läuft, wird fertig. Das <pace>Wochentempo</pace> ordnet die Arbeit so, dass das Wochenkontingent des Kontos reicht, bis es zurückgesetzt wird.",
+    "Du legst für jedes Konto ein <limit>Tageslimit</limit> in Dollar fest. Ist es erreicht, startet an diesem Tag kein neuer Lauf, und ein Lauf, der schon läuft, wird fertig. Das <pace>Wochentempo</pace> ordnet die Arbeit so, dass das Wochenkontingent des Kontos reicht, bis es zurückgesetzt wird.",
   "Hiw.limitsLink": "So funktionieren Limits",
   "Hiw.needsYouTitle": "Braucht dich: wenn nur du entscheiden kannst",
   "Hiw.needsYouText":
@@ -878,7 +878,7 @@ export default {
   "HiwQueue.decides1":
     "Innerhalb eines Projekts kommt kritische Arbeit zuerst. Dann kommen die Issues des Meilensteins, der am frühesten fällig ist, dann der Rest des Backlogs, in der Reihenfolge, die ein Planungslauf zuletzt festgelegt hat. Fixes an den Werkzeugen, die die Agenten nutzen, warten, solange der Meilenstein noch Arbeit hat, außer der Meilenstein braucht sie.",
   "HiwQueue.decides2":
-    "Zwischen Projekten geht eines, das länger gewartet hat als die festgelegte Höchstwartezeit, zuerst, dann das als „Heute im Fokus“ markierte. Danach kommt im Anteilsmodus das Projekt mit den wenigsten Laufstunden für sein Gewicht; liegen zwei nah beieinander, entscheidet das <pace>Wochentempo</pace> ihrer Claude-Konten. Im strikten Modus entscheidet die Reihenfolge, die du festgelegt hast.",
+    "Zwischen Projekten geht eines, das länger gewartet hat als die festgelegte Höchstwartezeit, zuerst, dann das als „Heute im Fokus“ markierte. Danach kommt im Anteilsmodus das Projekt mit den wenigsten Laufstunden für sein Gewicht; liegen zwei nah beieinander, entscheidet das <pace>Wochentempo</pace> ihrer Konten. Im strikten Modus entscheidet die Reihenfolge, die du festgelegt hast.",
   "HiwQueue.decides3":
     "Ein Issue, das GitHub als blockiert durch ein anderes offenes Issue anzeigt, wartet. Sobald jeder Blocker geschlossen ist, kommt es von selbst wieder in die Warteschlange.",
   "HiwQueue.notTitle": "Was es nicht tut",
@@ -944,7 +944,7 @@ export default {
   "HiwLimits.crumb": "Limits und Tempo",
   "HiwLimits.h1": "Wie du deckelst, was die Agenten ausgeben",
   "HiwLimits.lead":
-    "Du legst für jedes Claude-Konto ein <limit>Tageslimit</limit> in Dollar fest. Ist es erreicht, startet an diesem Tag kein neuer <run>Lauf</run>; ein Lauf, der schon gestartet ist, wird fertig.",
+    "Du legst für jedes Konto ein <limit>Tageslimit</limit> in Dollar fest. Ist es erreicht, startet an diesem Tag kein neuer <run>Lauf</run>; ein Lauf, der schon gestartet ist, wird fertig.",
   "HiwLimits.seeTitle": "Was du siehst",
   "HiwLimits.see1":
     "Die Seite „Limits“ zeigt für jedes Konto die heutigen Ausgaben im Vergleich zum Tageslimit und eine Zeile zu seinem <pace>Wochentempo</pace>, etwa „Hinter dem Tempo: 62 % der Woche übrig · Reset in 30 Stunden“.",
@@ -971,7 +971,7 @@ export default {
   "HiwLimits.video3":
     "Du klickst auf den Betrag, tippst 60 und drückst Enter. Ab dann bleibt die Warteschlange von selbst unter 60 $ pro Tag.",
   "HiwLimits.video4":
-    "Jedes Claude-Konto zeigt sein Wochentempo. Ein Konto, das hinter dem Tempo liegt, hat noch Kontingent übrig, also kommt seine Arbeit bei sonst gleichen Aufgaben zuerst dran. Die Nutzung eines Kontos holt die Woche ein, und seine Zeile wechselt zu „On pace“. Das Tempo ordnet nur die Arbeit; es stoppt nie einen Lauf.",
+    "Jedes Konto zeigt sein Wochentempo. Ein Konto, das hinter dem Tempo liegt, hat noch Kontingent übrig, also kommt seine Arbeit bei sonst gleichen Aufgaben zuerst dran. Die Nutzung eines Kontos holt die Woche ein, und seine Zeile wechselt zu „On pace“. Das Tempo ordnet nur die Arbeit; es stoppt nie einen Lauf.",
   "HiwLimits.video5":
     "„Spend“: wie viele Änderungen pro 100 $ gemergt wurden und was jeder Tag gekostet hat, unter der Linie des 60-$-Limits. Du legst die Obergrenze einmal fest, und die Warteschlange bleibt von selbst darunter.",
   "HiwLimits.video6": "Eine Schlusskarte: „antonshubin.com“.",

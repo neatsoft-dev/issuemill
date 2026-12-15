@@ -335,7 +335,7 @@ export default {
     "The most money, in dollars, the agents may use in one day. Once it is reached, no new run starts that day; a run already going finishes.",
   "Glossary.paceName": "Weekly pace",
   "Glossary.paceText":
-    "How fast a Claude account uses its weekly allowance. Work is ranked so the allowance lasts until the week resets; pace stops nothing.",
+    "How fast an account uses its weekly allowance. Work is ranked so the allowance lasts until the week resets; pace stops nothing.",
   "Glossary.hostingTitle": "Where it runs",
   "Glossary.serverName": "Server",
   "Glossary.serverText":
@@ -445,7 +445,7 @@ export default {
   "Security.stopSpend":
     "<b>A spending cap per run.</b> Claude Code stops a lead run once it has spent $100.",
   "Security.stopLimit":
-    "<b>Daily limits.</b> Each Claude account has a <limit>daily limit</limit> in dollars. Once it is reached, no new run starts on that account until the next day; a run already going finishes. A new account starts at $0, so nothing runs until you set a limit.",
+    "<b>Daily limits.</b> Each account has a <limit>daily limit</limit> in dollars. Once it is reached, no new run starts on that account until the next day; a run already going finishes. A new account starts at $0, so nothing runs until you set a limit.",
   "Security.stopPause":
     "<b>Pause.</b> The Limits page pauses new runs, until a time you pick or until you resume. {site} also pauses itself for a while when two lead runs in a row fail, then tries again, and tells you if they keep failing.",
   "Security.stopNow":
@@ -496,7 +496,7 @@ export default {
   "Dev.short4":
     "A reviewer agent must pass each change, and it merges only when every GitHub check is green.",
   "Dev.short5":
-    "Each Claude account has a daily limit in dollars. Weekly pace ranks the work and stops nothing.",
+    "Each account has a daily limit in dollars. Weekly pace ranks the work and stops nothing.",
   "Dev.queueTitle": "How the queue picks the next issue",
   "Dev.queueOrder":
     "The queue reads the open GitHub issues you opened yourself, and never an issue someone else wrote. Issues labelled <code>p1-critical</code> go first. Then comes the milestone that is due first, and tooling fixes labelled <code>p1-tooling</code> wait until its work is done. With no milestone, it takes the backlog.",
@@ -534,7 +534,7 @@ export default {
   "Dev.reviewMain": "While the main branch is red, it merges nothing except the fix for it.",
   "Dev.limitsTitle": "Daily limits and weekly pace",
   "Dev.limitsDaily":
-    "Each Claude account has a daily limit in dollars, set on the Limits page. Once the day's spend reaches it, no new run starts on that account until the next day. A run already going finishes.",
+    "Each account has a daily limit in dollars, set on the Limits page. Once the day's spend reaches it, no new run starts on that account until the next day. A run already going finishes.",
   "Dev.limitsSpend":
     "Spend counts each run's cost at API prices, or its estimate while it runs. A new account starts at a limit of 0, so nothing runs on it until you set one.",
   "Dev.limitsPace":
@@ -657,7 +657,7 @@ export default {
   "CmpClaude.adds2":
     "A separate <reviewer>reviewer agent</reviewer> must pass each change, and nothing merges while your CI is red.",
   "CmpClaude.adds3":
-    "A dollar limit per day for each Claude account stops new runs once it is spent; a run already started finishes.",
+    "A dollar limit per day for each account stops new runs once it is spent; a run already started finishes.",
   "CmpClaude.adds4":
     "A run that needs a decision only you can make stops and waits for your answer, and the next run picks it up.",
   "CmpClaude.pickTitle": "When Claude Code on its own is the better pick",
@@ -707,7 +707,7 @@ export default {
   "CmpHosted.devinVpc": "Enterprise customers can run it in their own private cloud.",
   "CmpHosted.ownTitle": "What changes when it runs on your server",
   "CmpHosted.own1":
-    "{site} runs on your server, signed in to your own Claude account, and that login never leaves the server. Each run has a deadline and caps on memory and processes, a reviewer checks it, and it merges only when your CI is green.",
+    "{site} runs on your server, signed in to your own agent accounts, and those logins never leave the server. Each run has a deadline and caps on memory and processes, a reviewer checks it, and it merges only when your CI is green.",
   "CmpHosted.own2":
     "The software is free under <agpl>AGPL-3.0</agpl> and <selfhosted>self-hosted</selfhosted>. You pay Anthropic for the subscription and your host for the server, directly.",
   "CmpHosted.pickTitle": "When a hosted agent is the better pick",
@@ -794,7 +794,7 @@ export default {
   "Hiw.reviewerLink": "How a change gets checked",
   "Hiw.limitsTitle": "Limits and pace: what the agents may spend",
   "Hiw.limitsText":
-    "You set a <limit>daily limit</limit> in dollars for each Claude account. Once it is reached, no new run starts that day, and a run already going finishes. The <pace>weekly pace</pace> ranks the work so the account's weekly allowance lasts until it resets.",
+    "You set a <limit>daily limit</limit> in dollars for each account. Once it is reached, no new run starts that day, and a run already going finishes. The <pace>weekly pace</pace> ranks the work so the account's weekly allowance lasts until it resets.",
   "Hiw.limitsLink": "How limits work",
   "Hiw.needsYouTitle": "Needs you: when only you can decide",
   "Hiw.needsYouText":
@@ -842,7 +842,7 @@ export default {
   "HiwQueue.decides1":
     "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use wait while the milestone still has work, unless the milestone needs them.",
   "HiwQueue.decides2":
-    "Between projects, one that has waited past the longest wait you set goes first, then the one marked Focus today. Next, in share mode, comes the project that has had the fewest run hours for its weight, and when two are close, the <pace>weekly pace</pace> of their Claude accounts decides. In strict mode, the order you set decides.",
+    "Between projects, one that has waited past the longest wait you set goes first, then the one marked Focus today. Next, in share mode, comes the project that has had the fewest run hours for its weight, and when two are close, the <pace>weekly pace</pace> of their accounts decides. In strict mode, the order you set decides.",
   "HiwQueue.decides3":
     "An issue that GitHub shows as blocked by another open issue waits. Once every blocker is closed, it joins the queue again on its own.",
   "HiwQueue.notTitle": "What it does not do",
@@ -905,7 +905,7 @@ export default {
   "HiwLimits.crumb": "Limits and pace",
   "HiwLimits.h1": "How you cap what the agents spend",
   "HiwLimits.lead":
-    "You set a <limit>daily limit</limit> in dollars for each Claude account. Once it is reached, no new <run>run</run> starts that day; a run already started finishes.",
+    "You set a <limit>daily limit</limit> in dollars for each account. Once it is reached, no new <run>run</run> starts that day; a run already started finishes.",
   "HiwLimits.seeTitle": "What you see",
   "HiwLimits.see1":
     'The Limits page shows each account\'s spend today against its daily limit, and a line for its <pace>weekly pace</pace>, such as "Behind pace: 62% of the week left · resets in 30 hours".',
@@ -931,7 +931,7 @@ export default {
   "HiwLimits.video3":
     "You click the amount, type 60 and press Enter. From then on, the queue stays under $60 a day by itself.",
   "HiwLimits.video4":
-    "Each Claude account shows its weekly pace. An account behind pace has quota to spare, so its work ranks first among equals. One account's use catches up with the week, and its line turns to “On pace”. Pace only ranks the work; it never stops a run.",
+    "Each account shows its weekly pace. An account behind pace has quota to spare, so its work ranks first among equals. One account's use catches up with the week, and its line turns to “On pace”. Pace only ranks the work; it never stops a run.",
   "HiwLimits.video5":
     "Spend: how many changes merged for each $100, and what each day cost, under the $60 limit line. You set the ceiling once, and the queue stays under it by itself.",
   "HiwLimits.video6": "An end card: “antonshubin.com”.",

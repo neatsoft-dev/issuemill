@@ -350,7 +350,7 @@ export default {
     "O máximo de dinheiro, em dólares, que os agentes podem gastar em um dia. Quando ele é atingido, nenhuma execução nova começa naquele dia; uma execução que já está em andamento termina.",
   "Glossary.paceName": "Ritmo semanal",
   "Glossary.paceText":
-    "A velocidade com que uma conta do Claude gasta sua cota semanal. O trabalho é ordenado para que a cota dure até a semana reiniciar; o ritmo não interrompe nada.",
+    "A velocidade com que uma conta gasta sua cota semanal. O trabalho é ordenado para que a cota dure até a semana reiniciar; o ritmo não interrompe nada.",
   "Glossary.hostingTitle": "Onde roda",
   "Glossary.serverName": "Servidor",
   "Glossary.serverText":
@@ -461,7 +461,7 @@ export default {
   "Security.stopSpend":
     "<b>Um teto de gasto por execução.</b> O Claude Code interrompe uma execução lead assim que ela gasta US$ 100.",
   "Security.stopLimit":
-    "<b>Limites diários.</b> Cada conta do Claude tem um <limit>limite diário</limit> em dólares. Quando ele é atingido, nenhuma execução nova começa nessa conta até o dia seguinte; uma execução que já está rodando termina. Uma conta nova começa em US$ 0, então nada roda até você definir um limite.",
+    "<b>Limites diários.</b> Cada conta tem um <limit>limite diário</limit> em dólares. Quando ele é atingido, nenhuma execução nova começa nessa conta até o dia seguinte; uma execução que já está rodando termina. Uma conta nova começa em US$ 0, então nada roda até você definir um limite.",
   "Security.stopPause":
     "<b>Pausa.</b> A página Limites pausa novas execuções, até um horário que você escolhe ou até você retomar. O {site} também se pausa sozinho por um tempo quando duas execuções lead seguidas falham, depois tenta de novo e avisa você se elas continuarem falhando.",
   "Security.stopNow":
@@ -514,7 +514,7 @@ export default {
   "Dev.short4":
     "Um agente revisor precisa aprovar cada mudança, e ela só recebe merge quando todas as verificações do GitHub estão verdes.",
   "Dev.short5":
-    "Cada conta do Claude tem um limite diário em dólares. O ritmo semanal ordena o trabalho e não interrompe nada.",
+    "Cada conta tem um limite diário em dólares. O ritmo semanal ordena o trabalho e não interrompe nada.",
   "Dev.queueTitle": "Como a fila escolhe a próxima issue",
   "Dev.queueOrder":
     "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem a milestone com o prazo mais próximo, e as correções de ferramentas com o label <code>p1-tooling</code> esperam até o trabalho dela terminar. Sem milestone, ela pega o backlog.",
@@ -554,7 +554,7 @@ export default {
     "Enquanto a branch principal está vermelha, ele não faz merge de nada, exceto da correção dela.",
   "Dev.limitsTitle": "Limites diários e ritmo semanal",
   "Dev.limitsDaily":
-    "Cada conta do Claude tem um limite diário em dólares, definido na página Limites. Quando o gasto do dia chega nele, nenhuma execução nova começa nessa conta até o dia seguinte. Uma execução que já está rodando termina.",
+    "Cada conta tem um limite diário em dólares, definido na página Limites. Quando o gasto do dia chega nele, nenhuma execução nova começa nessa conta até o dia seguinte. Uma execução que já está rodando termina.",
   "Dev.limitsSpend":
     "O gasto conta o custo de cada execução a preços da API, ou a estimativa dele enquanto ela roda. Uma conta nova começa com limite 0, então nada roda nela até você definir um.",
   "Dev.limitsPace":
@@ -679,7 +679,7 @@ export default {
   "CmpClaude.adds2":
     "Um <reviewer>agente revisor</reviewer> separado precisa aprovar cada mudança, e nada recebe merge enquanto a sua CI estiver vermelha.",
   "CmpClaude.adds3":
-    "Um limite em dólares por dia para cada conta do Claude impede novas execuções quando é gasto; uma execução que já começou termina.",
+    "Um limite em dólares por dia para cada conta impede novas execuções quando é gasto; uma execução que já começou termina.",
   "CmpClaude.adds4":
     "Uma execução que precisa de uma decisão que só você pode tomar para e espera sua resposta, e a próxima execução continua dali.",
   "CmpClaude.pickTitle": "Quando só o Claude Code é a melhor escolha",
@@ -732,7 +732,7 @@ export default {
   "CmpHosted.devinVpc": "Clientes Enterprise podem rodá-lo na própria nuvem privada.",
   "CmpHosted.ownTitle": "O que muda quando ele roda no seu servidor",
   "CmpHosted.own1":
-    "O {site} roda no seu servidor, conectado à sua própria conta do Claude, e esse login nunca sai do servidor. Cada execução tem um prazo e limites de memória e de processos, um revisor a verifica, e ela só recebe merge quando a sua CI está verde.",
+    "O {site} roda no seu servidor, conectado à suas próprias contas de agentes, e esses logins nunca saem do servidor. Cada execução tem um prazo e limites de memória e de processos, um revisor a verifica, e ela só recebe merge quando a sua CI está verde.",
   "CmpHosted.own2":
     "O software é livre sob a <agpl>AGPL-3.0</agpl> e <selfhosted>auto-hospedado</selfhosted>. Você paga diretamente a Anthropic pela assinatura e sua hospedagem pelo servidor.",
   "CmpHosted.pickTitle": "Quando um agente hospedado é a melhor escolha",
@@ -823,7 +823,7 @@ export default {
   "Hiw.reviewerLink": "Como uma mudança é verificada",
   "Hiw.limitsTitle": "Limites e ritmo: o que os agentes podem gastar",
   "Hiw.limitsText":
-    "Você define um <limit>limite diário</limit> em dólares para cada conta do Claude. Quando ele é atingido, nenhuma execução nova começa naquele dia, e uma execução que já está em andamento termina. O <pace>ritmo semanal</pace> ordena o trabalho para que a cota semanal da conta dure até reiniciar.",
+    "Você define um <limit>limite diário</limit> em dólares para cada conta. Quando ele é atingido, nenhuma execução nova começa naquele dia, e uma execução que já está em andamento termina. O <pace>ritmo semanal</pace> ordena o trabalho para que a cota semanal da conta dure até reiniciar.",
   "Hiw.limitsLink": "Como os limites funcionam",
   "Hiw.needsYouTitle": "Precisa de você: quando só você pode decidir",
   "Hiw.needsYouText":
@@ -872,7 +872,7 @@ export default {
   "HiwQueue.decides1":
     "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues da milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam esperam enquanto a milestone ainda tem trabalho, a não ser que ela precise delas.",
   "HiwQueue.decides2":
-    "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu, depois o marcado como Foco de hoje. Em seguida, no modo de divisão, vem o projeto com menos horas de execução para o seu peso; quando dois estão próximos, o <pace>ritmo semanal</pace> das contas do Claude deles decide. No modo estrito, decide a ordem que você definiu.",
+    "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu, depois o marcado como Foco de hoje. Em seguida, no modo de divisão, vem o projeto com menos horas de execução para o seu peso; quando dois estão próximos, o <pace>ritmo semanal</pace> das contas deles decide. No modo estrito, decide a ordem que você definiu.",
   "HiwQueue.decides3":
     "Uma issue que o GitHub mostra como bloqueada por outra issue aberta espera. Quando todas as que a bloqueiam são fechadas, ela volta sozinha para a fila.",
   "HiwQueue.notTitle": "O que ele não faz",
@@ -937,7 +937,7 @@ export default {
   "HiwLimits.crumb": "Limites e ritmo",
   "HiwLimits.h1": "Como você limita o que os agentes gastam",
   "HiwLimits.lead":
-    "Você define um <limit>limite diário</limit> em dólares para cada conta do Claude. Quando ele é atingido, nenhuma <run>execução</run> nova começa naquele dia; uma execução que já começou termina.",
+    "Você define um <limit>limite diário</limit> em dólares para cada conta. Quando ele é atingido, nenhuma <run>execução</run> nova começa naquele dia; uma execução que já começou termina.",
   "HiwLimits.seeTitle": "O que você vê",
   "HiwLimits.see1":
     "A página Limites mostra o gasto de hoje de cada conta em relação ao limite diário dela, e uma linha com o <pace>ritmo semanal</pace>, como “Atrás do ritmo: 62% da semana restante · reinicia em 30 horas”.",
@@ -964,7 +964,7 @@ export default {
   "HiwLimits.video3":
     "Você clica no valor, digita 60 e aperta Enter. A partir daí, a fila fica abaixo de US$ 60 por dia sozinha.",
   "HiwLimits.video4":
-    "Cada conta do Claude mostra o seu ritmo semanal. Uma conta atrás do ritmo tem cota sobrando, então o trabalho dela vem primeiro entre tarefas equivalentes. O uso de uma das contas alcança a semana, e a linha dela passa para “On pace”. O ritmo só ordena o trabalho; ele nunca interrompe uma execução.",
+    "Cada conta mostra o seu ritmo semanal. Uma conta atrás do ritmo tem cota sobrando, então o trabalho dela vem primeiro entre tarefas equivalentes. O uso de uma das contas alcança a semana, e a linha dela passa para “On pace”. O ritmo só ordena o trabalho; ele nunca interrompe uma execução.",
   "HiwLimits.video5":
     "“Spend”: quantas mudanças receberam merge a cada US$ 100 e quanto custou cada dia, abaixo da linha do limite de US$ 60. Você define o teto uma vez, e a fila fica abaixo dele sozinha.",
   "HiwLimits.video6": "Um cartão final: “antonshubin.com”.",

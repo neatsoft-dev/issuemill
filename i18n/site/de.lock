@@ -52,7 +52,7 @@ Blog.topics	e22820fcf5cd90e3
 Blog.updated	5df6f8767b337d4e
 CmpClaude.adds1	65efd91f655d93e5
 CmpClaude.adds2	855de098cc170db6
-CmpClaude.adds3	07e83c4b0320e4e3
+CmpClaude.adds3	aaf1fc454048c886
 CmpClaude.adds4	27ae6dcf0ea5949b
 CmpClaude.addsText	efb7176bc8380813
 CmpClaude.addsTitle	9e79fb4fd325d613
@@ -133,7 +133,7 @@ CmpHosted.julesLimit	ae5d910f9645b00a
 CmpHosted.julesPublish	57bc8c088ca63881
 CmpHosted.julesWhere	330633767b70852f
 CmpHosted.lead	33b827cfe9b74663
-CmpHosted.own1	67c2a689694e2cdf
+CmpHosted.own1	de77cf7f65ae8e61
 CmpHosted.own2	8b60942c2870d031
 CmpHosted.ownTitle	7db31a0b1506d7c0
 CmpHosted.pick1	694c9cc83d614bc3
@@ -219,7 +219,7 @@ Dev.installNoForm	80f9711f93abd151
 Dev.installText	87eaaac6da8b8509
 Dev.installTitle	569ca49f4aaf7846
 Dev.lead	b575a2be5fa11c7c
-Dev.limitsDaily	7e5d3868803c5ec5
+Dev.limitsDaily	ec3e1924f31330ca
 Dev.limitsPace	6e7cef9cb8a8e97e
 Dev.limitsSpend	895249542e6e0c78
 Dev.limitsTitle	5774d440c4b509ed
@@ -254,7 +254,7 @@ Dev.short1	c409a3e9b2905856
 Dev.short2	dcc8047668463b89
 Dev.short3	a2f416d213d6e8c1
 Dev.short4	abe15106b2fbfe40
-Dev.short5	b5352fe8580d7521
+Dev.short5	2b9a83ba1b8b78f7
 Dev.stackLicence	8726aa9d61bd2600
 Dev.stackNeeds	4090d607d5edf03a
 Dev.stackText	8da2b724278325aa
@@ -298,7 +298,7 @@ Glossary.lead	0100fd7641beefcd
 Glossary.mergeName	8851aaa7d08ca1ae
 Glossary.mergeText	309ffba5038ee002
 Glossary.paceName	8764eb78ce335f8d
-Glossary.paceText	5eaf5f41e39b3068
+Glossary.paceText	c5ba3c44eb968ced
 Glossary.parkedName	5b6c4d95fe3ecedc
 Glossary.parkedText	4e7189c3619ee6f9
 Glossary.pullRequestName	f3dba6629c69d91b
@@ -329,7 +329,7 @@ Hiw.digestTitle	bdac453b3cf47bc6
 Hiw.h1	3856034a6c9956bb
 Hiw.lead	4f4b8a3ba947082e
 Hiw.limitsLink	1e33d6c5e7b05281
-Hiw.limitsText	dbefebe5a401e069
+Hiw.limitsText	6738c6d7656f5e2f
 Hiw.limitsTitle	58d5abce4559b816
 Hiw.needsYouLink	4e55dda7941fc8c1
 Hiw.needsYouText	437538df8eb8724b
@@ -387,7 +387,7 @@ HiwLimits.description	e3025b4d06e63ab3
 HiwLimits.example1	a20d623bfb20dc1a
 HiwLimits.exampleTitle	32c6128ecb9587bb
 HiwLimits.h1	aa5d44c8c917c25f
-HiwLimits.lead	e82f4f43cb4ba88e
+HiwLimits.lead	5e826f8ec07979c4
 HiwLimits.not1	c4824e2b9cea2e3d
 HiwLimits.notTitle	b3a53baf5dfd2607
 HiwLimits.see1	7d0ba587e89e6eec
@@ -397,7 +397,7 @@ HiwLimits.title	b3f0fc68b60c26de
 HiwLimits.video1	9466f1a64d7145c6
 HiwLimits.video2	2aa484fb0e750190
 HiwLimits.video3	f201419e8d67d8aa
-HiwLimits.video4	731ab0e7f491f02e
+HiwLimits.video4	11260602c2836df6
 HiwLimits.video5	039119bf877f6108
 HiwLimits.video6	6f5991e87e827f2d
 HiwLimits.videoTitle	55508ff9692f55f1
@@ -427,7 +427,7 @@ HiwNeedsYou.video5	6f5991e87e827f2d
 HiwNeedsYou.videoTitle	dad6f75d9e139507
 HiwQueue.crumb	0d95744a342b83f9
 HiwQueue.decides1	16e05218e7cf94c8
-HiwQueue.decides2	a85b9b72580afe1a
+HiwQueue.decides2	c6b81dd3f243793d
 HiwQueue.decides3	02b5a824849a87fb
 HiwQueue.decidesTitle	a0eaa837d711ab03
 HiwQueue.description	eeec586dc7194dce
@@ -738,7 +738,7 @@ Security.short3	d098df1428d8b16c
 Security.short4	8f05361adc46f047
 Security.short5	0d001f66e945f901
 Security.stopDeadline	162d6bd06a1bc23f
-Security.stopLimit	c6b8b3d9b9e6c44f
+Security.stopLimit	b2f0b7a153f87944
 Security.stopNow	d2c738cad0cfc928
 Security.stopPause	1d00ba6cec465266
 Security.stopSpend	3797cedba0d532c3

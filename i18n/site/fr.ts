@@ -356,7 +356,7 @@ export default {
     "La somme maximale, en dollars, que les agents peuvent dépenser en un jour. Une fois atteinte, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
   "Glossary.paceName": "Rythme hebdomadaire",
   "Glossary.paceText":
-    "La vitesse à laquelle un compte Claude consomme son quota de la semaine. Le travail est classé pour que le quota tienne jusqu’à sa remise à zéro ; le rythme n’arrête rien.",
+    "La vitesse à laquelle un compte consomme son quota de la semaine. Le travail est classé pour que le quota tienne jusqu’à sa remise à zéro ; le rythme n’arrête rien.",
   "Glossary.hostingTitle": "Où ça tourne",
   "Glossary.serverName": "Serveur",
   "Glossary.serverText":
@@ -470,7 +470,7 @@ export default {
   "Security.stopSpend":
     "<b>Un plafond de dépense par exécution.</b> Claude Code arrête une exécution lead dès qu’elle a dépensé 100 $.",
   "Security.stopLimit":
-    "<b>Plafonds quotidiens.</b> Chaque compte Claude a un <limit>plafond quotidien</limit> en dollars. Une fois qu’il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu’au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
+    "<b>Plafonds quotidiens.</b> Chaque compte a un <limit>plafond quotidien</limit> en dollars. Une fois qu’il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu’au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
   "Security.stopPause":
     "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu’à une heure que vous choisissez ou jusqu’à ce que vous repreniez. {site} se met aussi en pause tout seul un moment quand deux exécutions lead échouent d’affilée, puis réessaie, et vous prévient si elles continuent d’échouer.",
   "Security.stopNow":
@@ -524,7 +524,7 @@ export default {
   "Dev.short4":
     "Un agent relecteur doit valider chaque changement, et il n’est mergé que lorsque toutes les vérifications GitHub sont vertes.",
   "Dev.short5":
-    "Chaque compte Claude a un plafond quotidien en dollars. Le rythme hebdomadaire classe le travail et n’arrête rien.",
+    "Chaque compte a un plafond quotidien en dollars. Le rythme hebdomadaire classe le travail et n’arrête rien.",
   "Dev.queueTitle": "Comment la file choisit l’issue suivante",
   "Dev.queueOrder":
     "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu’un d’autre. Les issues avec le label <code>p1-critical</code> passent d’abord. Vient ensuite la milestone dont l’échéance arrive en premier, et les correctifs d’outillage avec le label <code>p1-tooling</code> attendent que son travail soit fini. Sans milestone, elle prend le backlog.",
@@ -564,7 +564,7 @@ export default {
     "Tant que la branche principale est rouge, il ne merge rien d’autre que son correctif.",
   "Dev.limitsTitle": "Plafonds quotidiens et rythme hebdomadaire",
   "Dev.limitsDaily":
-    "Chaque compte Claude a un plafond quotidien en dollars, réglé dans la page Limites. Une fois que la dépense du jour l’atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain. Une exécution déjà en cours va jusqu’au bout.",
+    "Chaque compte a un plafond quotidien en dollars, réglé dans la page Limites. Une fois que la dépense du jour l’atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain. Une exécution déjà en cours va jusqu’au bout.",
   "Dev.limitsSpend":
     "La dépense compte le coût de chaque exécution au prix de l’API, ou son estimation pendant qu’elle tourne. Un nouveau compte démarre avec un plafond de 0, donc rien n’y tourne tant que vous n’en fixez pas un.",
   "Dev.limitsPace":
@@ -689,7 +689,7 @@ export default {
   "CmpClaude.adds2":
     "Un <reviewer>agent relecteur</reviewer> distinct doit valider chaque changement, et rien n’est mergé tant que votre CI est au rouge.",
   "CmpClaude.adds3":
-    "Un plafond en dollars par jour pour chaque compte Claude arrête les nouvelles exécutions une fois dépensé ; une exécution déjà lancée va jusqu’au bout.",
+    "Un plafond en dollars par jour pour chaque compte arrête les nouvelles exécutions une fois dépensé ; une exécution déjà lancée va jusqu’au bout.",
   "CmpClaude.adds4":
     "Une exécution qui a besoin d’une décision que vous seul pouvez prendre s’arrête et attend votre réponse, et l’exécution suivante reprend.",
   "CmpClaude.pickTitle": "Quand Claude Code seul est le meilleur choix",
@@ -743,7 +743,7 @@ export default {
     "Les clients Enterprise peuvent le faire tourner dans leur propre cloud privé.",
   "CmpHosted.ownTitle": "Ce qui change quand il tourne sur votre serveur",
   "CmpHosted.own1":
-    "{site} tourne sur votre serveur, connecté à votre propre compte Claude, et cette connexion ne quitte jamais le serveur. Chaque exécution a une échéance et des plafonds de mémoire et de processus, un relecteur la vérifie, et elle n’est mergée que lorsque votre CI est au vert.",
+    "{site} tourne sur votre serveur, connecté à vos propres comptes d’agents, et ces connexions ne quittent jamais le serveur. Chaque exécution a une échéance et des plafonds de mémoire et de processus, un relecteur la vérifie, et elle n’est mergée que lorsque votre CI est au vert.",
   "CmpHosted.own2":
     "Le logiciel est libre sous <agpl>AGPL-3.0</agpl> et <selfhosted>auto-hébergé</selfhosted>. Vous payez directement Anthropic pour l’abonnement et votre hébergeur pour le serveur.",
   "CmpHosted.pickTitle": "Quand un agent hébergé est le meilleur choix",
@@ -835,7 +835,7 @@ export default {
   "Hiw.reviewerLink": "Comment un changement est vérifié",
   "Hiw.limitsTitle": "Plafonds et rythme : ce que les agents peuvent dépenser",
   "Hiw.limitsText":
-    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte Claude. Une fois atteint, aucune nouvelle exécution ne démarre ce jour-là, et une exécution déjà lancée va jusqu’au bout. Le <pace>rythme hebdomadaire</pace> classe le travail pour que le quota de la semaine du compte tienne jusqu’à sa remise à zéro.",
+    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte. Une fois atteint, aucune nouvelle exécution ne démarre ce jour-là, et une exécution déjà lancée va jusqu’au bout. Le <pace>rythme hebdomadaire</pace> classe le travail pour que le quota de la semaine du compte tienne jusqu’à sa remise à zéro.",
   "Hiw.limitsLink": "Comment marchent les plafonds",
   "Hiw.needsYouTitle": "Vous attend : quand vous seul pouvez décider",
   "Hiw.needsYouText":
@@ -884,7 +884,7 @@ export default {
   "HiwQueue.decides1":
     "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues de la milestone la plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents attendent tant que la milestone a du travail, sauf si elle en a besoin.",
   "HiwQueue.decides2":
-    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d’heures d’exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes Claude les départage. En mode strict, c’est l’ordre que vous avez fixé qui décide.",
+    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d’heures d’exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes les départage. En mode strict, c’est l’ordre que vous avez fixé qui décide.",
   "HiwQueue.decides3":
     "Une issue que GitHub affiche comme bloquée par une autre issue ouverte attend. Dès que tous ses bloqueurs sont fermés, elle revient seule dans la file.",
   "HiwQueue.notTitle": "Ce qu’il ne fait pas",
@@ -950,7 +950,7 @@ export default {
   "HiwLimits.crumb": "Plafonds et rythme",
   "HiwLimits.h1": "Comment vous plafonnez ce que dépensent les agents",
   "HiwLimits.lead":
-    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte Claude. Une fois atteint, aucune nouvelle <run>exécution</run> ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
+    "Vous fixez un <limit>plafond quotidien</limit> en dollars pour chaque compte. Une fois atteint, aucune nouvelle <run>exécution</run> ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
   "HiwLimits.seeTitle": "Ce que vous voyez",
   "HiwLimits.see1":
     "La page Limites montre, pour chaque compte, la dépense du jour face à son plafond quotidien, et une ligne pour son <pace>rythme hebdomadaire</pace>, par exemple « En retard sur le rythme : 62 % de la semaine restante · remise à zéro dans 30 heures ».",
@@ -977,7 +977,7 @@ export default {
   "HiwLimits.video3":
     "Vous cliquez sur le montant, tapez 60 et appuyez sur Enter. À partir de là, la file reste d’elle-même sous 60 $ par jour.",
   "HiwLimits.video4":
-    "Chaque compte Claude affiche son rythme hebdomadaire. Un compte en retard sur le rythme a du quota en réserve, donc à priorité égale, son travail passe en premier. L’usage d’un compte rattrape la semaine, et sa ligne passe à « On pace ». Le rythme ne fait que classer le travail ; il n’arrête jamais une exécution.",
+    "Chaque compte affiche son rythme hebdomadaire. Un compte en retard sur le rythme a du quota en réserve, donc à priorité égale, son travail passe en premier. L’usage d’un compte rattrape la semaine, et sa ligne passe à « On pace ». Le rythme ne fait que classer le travail ; il n’arrête jamais une exécution.",
   "HiwLimits.video5":
     "« Spend » : combien de changements ont été fusionnés pour chaque tranche de 100 $, et ce qu’a coûté chaque jour, sous la ligne du plafond de 60 $. Vous fixez le plafond une fois, et la file reste d’elle-même en dessous.",
   "HiwLimits.video6": "Un carton de fin : « antonshubin.com ».",
