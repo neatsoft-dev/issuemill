@@ -181,7 +181,8 @@ test.describe("keyboard shortcuts", () => {
       await expect(page).toHaveURL(`/`)
 
       for (const width of [390, 1440]) {
-        await page.setViewportSize({ width, height: 900 })
+        // On the wide screen every row of Now fits, so the dialog scrolls only while it is pinned.
+        await page.setViewportSize({ width, height: width === 1440 ? 1200 : 900 })
         await press(page, "?")
         const toggle = list.getByRole("switch", { name: "Single-key shortcuts" })
         await expect(toggle).toBeVisible()
@@ -232,6 +233,17 @@ test.describe("keyboard shortcuts", () => {
           return dialog.querySelector("footer")!.getBoundingClientRect().top - last.bottom
         })
         expect(gap, `width ${width}, opened off`).toBeGreaterThanOrEqual(0)
+        // Once the pointer moves off the switch, the dialog drops the pinned height; on the wide
+        // screen every row fits again without scrolling.
+        await page.mouse.move(0, 0)
+        await expect.poll(() => list.evaluate((dialog) => dialog.style.height)).toBe("")
+        if (width === 1440) {
+          const [scroll, client] = await list.evaluate((dialog) => [
+            dialog.scrollHeight,
+            dialog.clientHeight,
+          ])
+          expect(scroll, `width ${width}, pointer away`).toBeLessThanOrEqual(client)
+        }
         await page.keyboard.press("Escape")
         await expect(list).toBeHidden()
       }

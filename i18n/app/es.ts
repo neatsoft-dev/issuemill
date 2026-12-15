@@ -1744,7 +1744,8 @@ export default {
   "Shortcuts.close": "Cerrar un diálogo o un menú",
   "Shortcuts.switchLabel": "Atajos de una sola tecla",
   "Shortcuts.inFields": "Los atajos no funcionan mientras escribes en un campo.",
-  "Shortcuts.off": "Los atajos de una sola tecla están desactivados en este dispositivo.",
+  "Shortcuts.off":
+    "Los atajos de una sola tecla están desactivados en este dispositivo. La paleta de comandos (<palette>Ctrl K</palette>) sigue abriendo cualquier acción.",
   "Shortcuts.profile": "Perfil",
   "Shortcuts.dateRange": "Cambiar el rango de fechas",
   "Shortcuts.customise": "Personalizar el resumen",

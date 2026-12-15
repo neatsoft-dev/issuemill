@@ -1810,7 +1810,8 @@ export default {
   "Shortcuts.close": "Закрыть окно или меню",
   "Shortcuts.switchLabel": "Горячие клавиши из одной буквы",
   "Shortcuts.inFields": "Пока вы печатаете в поле, горячие клавиши не работают.",
-  "Shortcuts.off": "Горячие клавиши из одной буквы на этом устройстве выключены.",
+  "Shortcuts.off":
+    "Горячие клавиши из одной буквы на этом устройстве выключены. Палитра команд (<palette>Ctrl K</palette>) по-прежнему открывает любое действие.",
   "Shortcuts.profile": "Профиль",
   "Shortcuts.dateRange": "Сменить период",
   "Shortcuts.customise": "Настроить обзор",

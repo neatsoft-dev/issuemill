@@ -1854,7 +1854,8 @@ export default {
   "Shortcuts.close": "إغلاق نافذة حوار أو قائمة",
   "Shortcuts.switchLabel": "اختصارات المفتاح الواحد",
   "Shortcuts.inFields": "لا تعمل الاختصارات أثناء الكتابة في حقل.",
-  "Shortcuts.off": "اختصارات المفتاح الواحد متوقفة على هذا الجهاز.",
+  "Shortcuts.off":
+    "اختصارات المفتاح الواحد متوقفة على هذا الجهاز. لا تزال لوحة الأوامر (<palette>Ctrl K</palette>) تفتح أي إجراء.",
   "Shortcuts.profile": "الملف الشخصي",
   "Shortcuts.dateRange": "تغيير الفترة الزمنية",
   "Shortcuts.customise": "تخصيص النظرة العامة",

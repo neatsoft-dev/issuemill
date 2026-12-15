@@ -1414,7 +1414,8 @@ export default {
   "Shortcuts.close": "关闭对话框或菜单",
   "Shortcuts.switchLabel": "单键快捷键",
   "Shortcuts.inFields": "在输入框中打字时，快捷键不起作用。",
-  "Shortcuts.off": "这台设备上的单键快捷键已关闭。",
+  "Shortcuts.off":
+    "这台设备上的单键快捷键已关闭。命令面板（<palette>Ctrl K</palette>）仍可打开所有操作。",
   "Shortcuts.profile": "个人资料",
   "Shortcuts.dateRange": "更改日期范围",
   "Shortcuts.customise": "自定义概览",

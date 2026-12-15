@@ -1604,7 +1604,8 @@ export default {
   "Shortcuts.close": "Close a dialog or menu",
   "Shortcuts.switchLabel": "Single-key shortcuts",
   "Shortcuts.inFields": "Shortcuts don't work while you type in a field.",
-  "Shortcuts.off": "Single-key shortcuts are off on this device.",
+  "Shortcuts.off":
+    "Single-key shortcuts are off on this device. The command palette (<palette>Ctrl K</palette>) still opens every action.",
   "Shortcuts.profile": "Profile",
   "Shortcuts.dateRange": "Change date range",
   "Shortcuts.customise": "Customise overview",

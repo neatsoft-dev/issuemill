@@ -1794,7 +1794,8 @@ export default {
   "Shortcuts.close": "Fermer une boîte de dialogue ou un menu",
   "Shortcuts.switchLabel": "Raccourcis à une touche",
   "Shortcuts.inFields": "Les raccourcis ne fonctionnent pas pendant la saisie dans un champ.",
-  "Shortcuts.off": "Les raccourcis à une touche sont désactivés sur cet appareil.",
+  "Shortcuts.off":
+    "Les raccourcis à une touche sont désactivés sur cet appareil. La palette de commandes (<palette>Ctrl K</palette>) donne toujours accès à toutes les actions.",
   "Shortcuts.profile": "Profil",
   "Shortcuts.dateRange": "Changer de période",
   "Shortcuts.customise": "Personnaliser la vue d’ensemble",

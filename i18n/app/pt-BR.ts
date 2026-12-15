@@ -1731,7 +1731,8 @@ export default {
   "Shortcuts.close": "Fechar uma janela ou menu",
   "Shortcuts.switchLabel": "Atalhos de uma tecla",
   "Shortcuts.inFields": "Os atalhos não funcionam enquanto você digita em um campo.",
-  "Shortcuts.off": "Os atalhos de uma tecla estão desativados neste dispositivo.",
+  "Shortcuts.off":
+    "Os atalhos de uma tecla estão desativados neste dispositivo. A paleta de comandos (<palette>Ctrl K</palette>) continua abrindo qualquer ação.",
   "Shortcuts.profile": "Perfil",
   "Shortcuts.dateRange": "Mudar o período",
   "Shortcuts.customise": "Personalizar a visão geral",

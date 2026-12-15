@@ -1,6 +1,8 @@
 import type { JSX } from "preact"
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks"
+import { useCallback, useEffect, useLayoutEffect, useRef } from "preact/hooks"
 import { activeShortcuts } from "@spy4x/preact-ui/hotkeys"
+import { Rich } from "@spy4x/preact-ui/i18n"
+import { Kbd } from "@spy4x/preact-ui/kbd"
 import { ShortcutsDialog } from "@spy4x/preact-ui/shortcuts-dialog"
 import { ToggleField } from "@spy4x/preact-ui/toggle-field"
 import { useAppText } from "./i18n.ts"
@@ -78,37 +80,57 @@ export function ShortcutsList(
     group: t.t(row.group),
   }))
   // The switch drops or restores the rows above it, so it would jump away from the pointer. A press
-  // on the switch pins, until the dialog closes, the dialog's height (it is centred, so its top
-  // stays too) and the list's (the part above the footer, which then neither shrinks nor gives way
-  // to the footer). Rows that come back still grow the list, so the dialog scrolls by as much as
-  // the switch moved, and the switch stays where it was.
+  // on the switch pins the dialog's height (it is centred, so its top stays too) and the list's
+  // (the part above the footer, which then neither shrinks nor gives way to the footer) and the
+  // switch's row's, whose message below the switch shortens as the single keys come back:
+  // shrinking, it would cut the room the dialog may scroll by. Rows that come back still grow the
+  // list, so the dialog scrolls by as much as the switch moved, and the switch stays where it was.
+  // The pin is released once the pointer moves off the switch's row, on a window resize (a phone
+  // rotating) and when the dialog closes; a press from the keyboard keeps it until a resize or the
+  // close. A move, not `pointerleave`: Chromium fires that one when the rows shift under a still
+  // pointer, which would release the pin the moment it is needed.
   const pinned = useRef<
-    { dialog: HTMLDialogElement; list: HTMLElement; footer: HTMLElement; top: number } | null
+    { dialog: HTMLDialogElement; list: HTMLElement; switchRow: HTMLElement; top: number } | null
   >(null)
-  useEffect(() => {
-    if (open || !pinned.current) return
-    const { dialog, list } = pinned.current
+  const release = useCallback(() => {
+    if (!pinned.current) return
+    const { dialog, list, switchRow } = pinned.current
+    const view = dialog.ownerDocument.defaultView
+    view?.removeEventListener("resize", release)
+    view?.removeEventListener("pointermove", moveOff)
     dialog.style.removeProperty("height")
+    switchRow.style.removeProperty("min-height")
     list.style.removeProperty("min-height")
     list.style.removeProperty("flex-shrink")
     pinned.current = null
+  }, [])
+  const moveOff = useCallback((event: PointerEvent) => {
+    if (!pinned.current?.switchRow.contains(event.target as Node | null)) release()
+  }, [])
+  useEffect(() => release, [])
+  useEffect(() => {
+    if (!open) release()
   }, [open])
   useLayoutEffect(() => {
     const anchor = pinned.current
     if (!anchor) return
-    const top = anchor.footer.getBoundingClientRect().top
+    const top = anchor.switchRow.getBoundingClientRect().top
     anchor.dialog.scrollTop += top - anchor.top
-    anchor.top = anchor.footer.getBoundingClientRect().top
+    anchor.top = anchor.switchRow.getBoundingClientRect().top
   }, [singleKeys])
   const keepHeight = (event: JSX.TargetedMouseEvent<HTMLDivElement>) => {
-    const footer = event.currentTarget
-    const dialog = footer.closest("dialog")
-    const list = footer.closest("footer")?.previousElementSibling
+    const switchRow = event.currentTarget
+    const dialog = switchRow.closest("dialog")
+    const list = switchRow.closest("footer")?.previousElementSibling
     if (!dialog || !(list instanceof HTMLElement)) return
     dialog.style.height = `${dialog.offsetHeight}px`
     list.style.minHeight = `${list.offsetHeight}px`
     list.style.flexShrink = `0`
-    pinned.current = { dialog, list, footer, top: footer.getBoundingClientRect().top }
+    switchRow.style.minHeight = `${switchRow.offsetHeight}px`
+    pinned.current = { dialog, list, switchRow, top: switchRow.getBoundingClientRect().top }
+    const view = dialog.ownerDocument.defaultView
+    view?.addEventListener("resize", release)
+    view?.addEventListener("pointermove", moveOff)
   }
   return (
     <ShortcutsDialog
@@ -123,7 +145,12 @@ export function ShortcutsList(
             label={t.t(`Shortcuts.switchLabel`)}
             value={singleKeys}
             onToggle={onSingleKeys}
-            description={singleKeys ? t.t(`Shortcuts.inFields`) : t.t(`Shortcuts.off`)}
+            description={singleKeys ? t.t(`Shortcuts.inFields`) : (
+              <Rich
+                parts={t.parts(`Shortcuts.off`)}
+                tags={{ palette: () => <Kbd keys="mod+k" /> }}
+              />
+            )}
           />
         </div>
       }

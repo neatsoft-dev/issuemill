@@ -1553,7 +1553,8 @@ export default {
   "Shortcuts.close": "ダイアログやメニューを閉じる",
   "Shortcuts.switchLabel": "1キーショートカット",
   "Shortcuts.inFields": "入力欄で入力している間は、ショートカットは使えません。",
-  "Shortcuts.off": "このデバイスでは1キーショートカットがオフになっています。",
+  "Shortcuts.off":
+    "このデバイスでは1キーショートカットがオフになっています。コマンドパレット（<palette>Ctrl K</palette>）からは引き続きすべての操作を開けます。",
   "Shortcuts.profile": "プロフィール",
   "Shortcuts.dateRange": "期間を変更",
   "Shortcuts.customise": "概要をカスタマイズ",

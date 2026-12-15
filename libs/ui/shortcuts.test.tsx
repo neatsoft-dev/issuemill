@@ -4,6 +4,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { spy } from "@std/testing/mock"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
@@ -95,7 +96,7 @@ describe("the Keyboard shortcuts dialog", () => {
     expect(document.querySelector("dialog h2")?.textContent).toBe("Keyboard shortcuts")
   })
 
-  it("leaves out the single keys while they are off, and keeps Ctrl K, Escape and Ctrl Enter", async () => {
+  it("leaves out the single keys while they are off, keeps Ctrl K, Escape and Ctrl Enter, and points to the palette", async () => {
     await mount(false)
     expect(listed()).toEqual([
       "Open the command palette: Ctrl+K",
@@ -103,7 +104,7 @@ describe("the Keyboard shortcuts dialog", () => {
       "Change date range: Ctrl+Enter",
     ])
     expect(document.querySelector("[data-e2e=shortcuts-footer]")?.textContent).toContain(
-      "Single-key shortcuts are off on this device.",
+      "Single-key shortcuts are off on this device. The command palette (Ctrl+K) still opens every action.",
     )
   })
 
@@ -121,18 +122,107 @@ describe("the Keyboard shortcuts dialog", () => {
 })
 
 describe("the Keyboard shortcuts switch under the pointer", () => {
-  it("pins the dialog's and the list's height on a press, so the list never shrinks under the footer, and frees both once it closes", async () => {
+  /** The switch's row: the switch and the message below it. */
+  const ROW = "[data-e2e=shortcuts-footer]"
+
+  it("pins the dialog's, the list's and the switch row's height on a press, so the list never shrinks under the footer, and frees them once it closes", async () => {
     await mount(true)
     const dialog = document.querySelector<HTMLDialogElement>("dialog")!
     const list = document.querySelector("dialog > footer")!.previousElementSibling as HTMLElement
+    const row = document.querySelector<HTMLElement>(ROW)!
     expect(list.querySelector("dl")).not.toBeNull()
-    expect([dialog.style.height, list.style.minHeight, list.style.flexShrink]).toEqual(["", "", ""])
+    expect(freed(dialog, list, row)).toEqual(["", "", "", ""])
     await act(() => document.querySelector<HTMLButtonElement>("[role=switch]")!.click())
     expect(dialog.style.height).toMatch(/^\d+px$/)
     expect(list.style.minHeight).toMatch(/^\d+px$/)
     expect(list.style.flexShrink).toBe("0")
+    expect(row.style.minHeight).toMatch(/^\d+px$/)
     await mount(false, ROWS, false)
-    expect([dialog.style.height, list.style.minHeight, list.style.flexShrink]).toEqual(["", "", ""])
+    expect(freed(dialog, list, row)).toEqual(["", "", "", ""])
+  })
+
+  /** Presses the switch; returns the dialog and the list whose height the press pins. */
+  async function pin(): Promise<{ dialog: HTMLDialogElement; list: HTMLElement }> {
+    const dialog = document.querySelector<HTMLDialogElement>("dialog")!
+    const list = document.querySelector("dialog > footer")!.previousElementSibling as HTMLElement
+    await act(() => document.querySelector<HTMLButtonElement>("[role=switch]")!.click())
+    expect(dialog.style.height).toMatch(/^\d+px$/)
+    return { dialog, list }
+  }
+
+  /** The pinned styles of the dialog, the list and the switch's row; all empty once freed. */
+  function freed(
+    dialog: HTMLElement,
+    list: HTMLElement,
+    row = document.querySelector<HTMLElement>(ROW)!,
+  ): string[] {
+    return [dialog.style.height, list.style.minHeight, list.style.flexShrink, row.style.minHeight]
+  }
+  /** Fires `type` on the first element that matches `selector`, as the browser would. */
+  const fire = (selector: string, type: string) =>
+    void document.querySelector(selector)!
+      .dispatchEvent(new window.Event(type, { bubbles: true }) as unknown as Event)
+  /** The pointer moves over the dialog's title, off the switch's row. */
+  const moveOff = () => fire("dialog h2", "pointermove")
+  const resize = () => void window.dispatchEvent(new window.Event("resize"))
+
+  it("frees every pinned height once the pointer moves off the switch row", async () => {
+    await mount(true)
+    const { dialog, list } = await pin()
+    await act(() => moveOff())
+    expect(freed(dialog, list)).toEqual(["", "", "", ""])
+  })
+
+  it("keeps the pin while the pointer moves within the switch row, and when the rows shift under a still pointer", async () => {
+    await mount(true)
+    const { dialog, list } = await pin()
+    await act(() => fire(`${ROW} [role=switch]`, "pointermove"))
+    // Chromium fires pointerleave when the layout moves the row away from a pointer that stays put.
+    await act(() => fire(ROW, "pointerleave"))
+    expect(dialog.style.height).toMatch(/^\d+px$/)
+    expect(list.style.flexShrink).toBe("0")
+  })
+
+  it("frees the pinned height on a window resize, such as a phone rotating, and again after the next press", async () => {
+    await mount(true)
+    const { dialog, list } = await pin()
+    await act(() => resize())
+    expect(freed(dialog, list)).toEqual(["", "", "", ""])
+    await pin()
+    await act(() => resize())
+    expect(freed(dialog, list)).toEqual(["", "", "", ""])
+  })
+
+  it("changes nothing on a resize without a pin", async () => {
+    await mount(true)
+    const dialog = document.querySelector<HTMLDialogElement>("dialog")!
+    // Something else sets a height; only a pin of the dialog's own may be cleared.
+    dialog.style.height = "100px"
+    await act(() => resize())
+    expect(dialog.style.height).toBe("100px")
+  })
+
+  it("removes its resize and pointermove listeners once the pointer frees the pin and once it is unmounted while pinned", async () => {
+    const add = spy(window, "addEventListener")
+    const remove = spy(window, "removeEventListener")
+    /** The resize and pointermove listeners added, or removed, in order. */
+    const calls = (fn: typeof add | typeof remove) =>
+      fn.calls.filter((call) => ["resize", "pointermove"].includes(call.args[0]))
+        .map((call) => call.args.slice(0, 2))
+    try {
+      await mount(true)
+      await pin()
+      await act(() => moveOff())
+      expect(calls(add).length).toBe(2)
+      expect(calls(remove)).toEqual(calls(add))
+      await pin()
+      await act(() => render(null, root!))
+      expect(calls(add).length).toBe(4)
+      expect(calls(remove)).toEqual(calls(add))
+    } finally {
+      add.restore()
+      remove.restore()
+    }
   })
 
   it("scrolls the dialog by as much as the rows that come back push the switch down", async () => {

@@ -1699,7 +1699,8 @@ export default {
   "Shortcuts.close": "Dialog oder Menü schließen",
   "Shortcuts.switchLabel": "Kürzel mit einer Taste",
   "Shortcuts.inFields": "Kürzel funktionieren nicht, während du in ein Feld tippst.",
-  "Shortcuts.off": "Kürzel mit einer Taste sind auf diesem Gerät ausgeschaltet.",
+  "Shortcuts.off":
+    "Kürzel mit einer Taste sind auf diesem Gerät ausgeschaltet. Die Befehlspalette (<palette>Ctrl K</palette>) öffnet weiterhin jede Aktion.",
   "Shortcuts.profile": "Profil",
   "Shortcuts.dateRange": "Zeitraum ändern",
   "Shortcuts.customise": "Übersicht anpassen",
