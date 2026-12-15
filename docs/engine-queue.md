@@ -631,6 +631,15 @@ copies the old engine every 5 minutes, so a pass can come that much after the ol
 failed read is one `dispatcher: <error>` line, logged once until a read succeeds again (`dispatcher:
 signals readable again`) or the error changes.
 
+A pass ends once its starts are done. What it leaves, [merge on green](#merge-on-green), the
+release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
+can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
+chain that is due while another runs waits for it, and a newer pass's chain replaces the waiting
+one, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`), since
+the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed`
+line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
+starts`), a waiting one never runs, and the dispatcher exits once the chain in hand finishes.
+
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
 read below still runs. Then, while a live project runs on `personal` and no reading of it is younger
@@ -772,11 +781,14 @@ failure there is one log line and the pass goes on.
 
 ### Merge on green
 
-After its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
-(`merge-green.ts`). The merges walk every open PR of every live project and can take ten minutes,
-while a merge never frees a slot the tick already decided on, so the decided runs start first and
-do not wait for them (spy4x/ringmaster#1255). The merges use only the lead room the tick left after
-reserving its own starts, so a lead run merge on green starts takes no slot a decided start needs. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
+After its starts, a pass's merge chain ([When a pass runs](#when-a-pass-runs)) merges the
+gate-passed PRs its sweep found, without a lead run (`merge-green.ts`). The merges walk every open
+PR of every live project and can take ten minutes, while a merge never frees a slot the tick
+already decided on, so the decided runs start first, and the next pass, which may start more, does
+not wait for them either (spy4x/ringmaster#1255). The merges use only the lead room the tick left
+after reserving its own starts, so a lead run merge on green starts takes no slot a decided start
+needs; each merge that wants a lead run counts the runs running at that moment, read again, since
+a later pass may have started some, and an unreadable read holds the run. Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
 happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
 no running run holds its item, and the pass did not just decide to start a run on that item. An old
 failure pause the engine set itself, before it held only the failing account, is the exception to "not paused": a merge costs no budget, so a

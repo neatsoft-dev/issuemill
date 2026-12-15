@@ -379,6 +379,17 @@ export function readRunningRows(sql: postgres.Sql) {
     SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}`
 }
 
+/** A running row as the tick counts it: its project by `runProject`, a lead by `SLOT_MODES`. */
+export function runningRunOf(run: RunningRow): RunningRun {
+  return {
+    issue: run.issue,
+    project: runProject(run.project, run.issue, run.cwd),
+    lead: SLOT_MODES.includes(run.mode),
+    mode: run.mode,
+    cwd: run.cwd,
+  }
+}
+
 /**
  * Reads every input inside the tick's transaction, which is `REPEATABLE READ`, so a mirror pass
  * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
@@ -510,13 +521,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     orders,
     planInputs,
-    running: runs.map((run) => ({
-      issue: run.issue,
-      project: runProject(run.project, run.issue, run.cwd),
-      lead: SLOT_MODES.includes(run.mode),
-      mode: run.mode,
-      cwd: run.cwd,
-    })),
+    running: runs.map(runningRunOf),
     parked: parked.map((run) => ({ ...run })),
     claimed: claimed.map((row) => row.issue),
     taken: taken.map((row) => row.issue),

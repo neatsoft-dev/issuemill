@@ -7,7 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
-import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
+import { readSignals, startingPass as passUntilStarts } from "@server/engine-queue/dispatcher.ts"
 import { ghCli, MERGE_PR_FIELDS } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
 import { RedAct } from "@server/engine-queue/merge-green.ts"
@@ -78,6 +78,12 @@ import { onAccount } from "./engine-groups.ts"
  * tables and the queue's, with a fake `gh`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
  * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
+
+/** A pass, then its after part, as the dispatcher's merge chain runs it once the pass ends. */
+async function startingPass(...args: Parameters<typeof passUntilStarts>): Promise<void> {
+  const after = await passUntilStarts(...args)
+  await after?.()
+}
 
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const AFTER_LEASE = new Date(NOW.getTime() + LEAD_LEASE_MS)
@@ -2730,7 +2736,7 @@ async function stoppedPass(
   })
   let bumped = false
   const log: string[] = []
-  await startingPass(
+  const after = await passUntilStarts(
     { ...tickDeps(sql, NOW), github: ghCli(github) },
     {
       ...deps,
@@ -2750,8 +2756,10 @@ async function stoppedPass(
     },
     signal,
   )
+  const bumpedInPass: boolean = bumped
+  await after?.()
   const [{ rows }] = await sql<{ rows: number }[]>`SELECT count(*)::int AS rows FROM tick_decisions`
-  return { log, started, bumped, rows, closed: closed.length }
+  return { log, started, bumped, bumpedInPass, rows, closed: closed.length }
 }
 
 Deno.test(`a pass whose signal never aborts runs every phase, from the dead runs to the release steps`, async () => {
@@ -2762,6 +2770,8 @@ Deno.test(`a pass whose signal never aborts runs every phase, from the dead runs
     expect(pass.log.filter((line) => line.includes(`stopping`))).toEqual([])
     expect(pass.closed).toBe(1)
     expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
+    // The pass ends after its starts; its after part runs the release steps.
+    expect(pass.bumpedInPass).toBe(false)
     expect(pass.bumped).toBe(true)
     expect(pass.rows).toBeGreaterThan(0)
   })

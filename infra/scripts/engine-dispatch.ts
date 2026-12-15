@@ -288,7 +288,8 @@ export async function main(signal: AbortSignal): Promise<number> {
       read: () => readSignals(sql),
       pass: async () => {
         await sweep()
-        await startingPass(
+        // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
+        return await startingPass(
           tick,
           starter,
           console.log,

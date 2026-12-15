@@ -91,8 +91,10 @@ journalctl --user -u issuemill-engine-dispatcher.service -n 20 --no-pager
 
 To stop it, `systemctl --user disable --now issuemill-engine-dispatcher.service`. Its pass
 ends before the next phase: a merge or a start in hand finishes, a tick in hand reads no more from
-GitHub and keeps nothing it decided, and the worktree sweep stops between worktrees. The next pass
-does the rest. The old engine is untouched either way. A stop or a restart, such as the
+GitHub and keeps nothing it decided, and the worktree sweep stops between worktrees. The merge
+chain, which runs a pass's merges, release steps and pushes after the pass ends, starts no new
+chain, and the dispatcher exits once the chain in hand has finished its phase in hand. The next
+pass does the rest. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
 hands the dispatcher one SIGTERM.
 

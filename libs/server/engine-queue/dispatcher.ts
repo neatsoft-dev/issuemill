@@ -15,21 +15,21 @@ import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
-import { leadRoom, mergeGreen, NO_ROOM } from "./merge-green.ts"
+import { type LeadRoom, leadRoom, mergeGreen, NO_ROOM, type RoomState } from "./merge-green.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import {
   ceilingOf,
   readRunningRows,
   type RunningRow,
   type RunningRun,
-  runProject,
-  SLOT_MODES,
+  runningRunOf,
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
+import { anotherRunWorks } from "./queue.ts"
 import { liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { stoppingGitHub } from "./read-only.ts"
@@ -104,11 +104,7 @@ export function signalsOf(rows: SignalRows): Signals {
   const obeyed = rows.meta.filter((row) => !ignored.includes(row.key))
   const running: (RunningRun & { id: string })[] = rows.runs.map((run) => ({
     id: run.id,
-    issue: run.issue,
-    project: runProject(run.project, run.issue, run.cwd),
-    lead: SLOT_MODES.includes(run.mode),
-    mode: run.mode,
-    cwd: run.cwd,
+    ...runningRunOf(run),
   }))
   const leads = running.filter((run) => run.lead)
   const below = rows.projects.some((project) =>
@@ -193,8 +189,8 @@ export interface DispatcherDeps {
   pushes?(): Promise<void>
   /** This poll's signals; throws when the mirror cannot be read. */
   read(): Promise<Signals>
-  /** Run one pass to its end. */
-  pass(): Promise<void>
+  /** Run one pass to its end, and answer the after part it leaves for the merge chain, if any. */
+  pass(): Promise<AfterPass | null | void>
   now(): number
   /** Waits `ms`, or less when the loop's signal aborts. */
   sleep(ms: number): Promise<void>
@@ -225,7 +221,7 @@ function beatFailed(deps: DispatcherDeps, error: unknown): void {
  * Runs one pass, beating every {@link PASS_BEAT_EVERY_MS} while it runs, until it has run
  * {@link PASS_BEAT_LIMIT_MS}. The timer stops when the pass ends or throws.
  */
-async function beatingPass(deps: DispatcherDeps): Promise<void> {
+async function beatingPass(deps: DispatcherDeps): Promise<AfterPass | null | void> {
   const { beat, every } = deps
   if (!beat || !every) return await deps.pass()
   const started = deps.now()
@@ -234,22 +230,125 @@ async function beatingPass(deps: DispatcherDeps): Promise<void> {
     beat().catch((error) => beatFailed(deps, error))
   })
   try {
-    await deps.pass()
+    return await deps.pass()
   } finally {
     stop()
   }
 }
 
+/** What a pass leaves for after its starts: merge on green, the release steps and the pushes. */
+export type AfterPass = () => Promise<void>
+
+/** The single-flight chain the after parts run on ({@link afterChain}). */
+export interface AfterChain {
+  /** Runs `after` now when the chain is idle, else keeps it waiting for the one that runs. */
+  due(after: AfterPass): void
+  /** Resolves once no after part runs or waits. */
+  settled(): Promise<void>
+}
+
+/**
+ * Runs the after parts of passes one at a time. One due while another runs waits for it; a newer
+ * one replaces the waiting one, which never runs, with one logged line, since the newer tick read
+ * fresher candidates. A failed after part is logged and the next one still runs. Once `signal`
+ * aborts, no after part starts: one due then, or waiting then, is dropped with one logged line,
+ * and the one in hand finishes.
+ */
+export function afterChain(log: (text: string) => void, signal: AbortSignal): AfterChain {
+  let running: Promise<void> | null = null
+  let waiting: AfterPass | null = null
+  const drain = async (first: AfterPass) => {
+    for (let next: AfterPass | null = first; next;) {
+      try {
+        await next()
+      } catch (error) {
+        log(`dispatcher: merge chain failed: ${error instanceof Error ? error.message : error}`)
+      }
+      next = waiting
+      waiting = null
+      if (next && signal.aborted) {
+        log(`dispatcher: stopping, the waiting merge chain never runs`)
+        next = null
+      }
+    }
+    running = null
+  }
+  return {
+    due(after) {
+      if (signal.aborted) return log(`dispatcher: stopping, no merge chain starts`)
+      if (!running) {
+        running = drain(after)
+        return
+      }
+      if (waiting) log(`dispatcher: a waiting merge chain is dropped for a newer pass's`)
+      waiting = after
+    },
+    settled: () => running ?? Promise.resolve(),
+  }
+}
+
+/**
+ * The lead room of a merge chain, from the tick's `state`, that counts the runs running when each
+ * `why` asks, read by `read`, instead of the tick's snapshot: the next pass may have started runs
+ * since. A run on an item this pass started, or the chain took, counts once, as started. Any other
+ * running run on the item refuses it, as the tick's overlap check does. A failed read refuses the
+ * room.
+ */
+export function chainRoom(
+  state: RoomState,
+  read: () => Promise<readonly RunningRun[]>,
+): LeadRoom {
+  // `leadRoom` reads `inputs.running` at each `why`, so each one sees the runs read just before it.
+  const inputs = { ...state.inputs }
+  const room = leadRoom({ ...state, inputs })
+  const counted = new Set(state.started.map((slot) => slot.issue))
+  return {
+    async why(item) {
+      try {
+        const fresh = await read()
+        inputs.running = fresh.filter((run) => run.issue === null || !counted.has(run.issue))
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        return `the running runs could not be read: ${reason}`
+      }
+      // The tick's overlap check saw only its own snapshot, so a run started since is checked here.
+      const mine = item.toLowerCase()
+      if (inputs.running.some((run) => run.issue?.toLowerCase() === mine)) {
+        return anotherRunWorks(item)
+      }
+      return await room.why(item)
+    },
+    take(item) {
+      counted.add(item)
+      room.take(item)
+    },
+  }
+}
+
 /**
  * Poll and start passes until `signal` aborts, one pass at a time: the next poll waits for the
- * pass to end, and an abort during a pass stops the loop after it. Each poll first beats the
+ * pass to end, and an abort during a pass stops the loop after it. A pass ends after its starts and
+ * hands what it leaves, its merges, release steps and pushes, to the merge chain
+ * ({@link afterChain}), so the next pass and its tick can start while they run. Once `signal`
+ * aborts, the loop returns only after the after part in hand finishes. Each poll first beats the
  * watchdog, then refreshes the usage reading; a failed beat or refresh is logged and that poll goes
  * on, and an abort during the refresh ends the loop. Then it does the push work, whose failure is
- * logged too. A pass beats the watchdog while it runs ({@link beatingPass}). A failed pass is
- * logged and the loop goes on. A failed read is logged once, until a
- * read succeeds again, which logs `dispatcher: signals readable again`, or the error changes.
+ * logged too. A pass beats the watchdog while it runs ({@link beatingPass}); the chain needs no
+ * beat, since the polls go on beating. A failed pass is logged and the loop goes on. A failed read
+ * is logged once, until a read succeeds again, which logs `dispatcher: signals readable again`, or
+ * the error changes.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
+  const chain = afterChain(deps.log, signal)
+  try {
+    await polling(deps, signal, chain)
+  } finally {
+    await chain.settled()
+  }
+}
+
+/** The poll loop of {@link dispatch}, which hands each pass's after part to `chain`. */
+async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterChain) {
   let memo = START
   /** The message of the read failure last logged; undefined while reads succeed. */
   let readFailure: string | undefined
@@ -280,7 +379,10 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
     try {
       const next = decide(memo, signals, deps.now())
       memo = next.memo
-      if (next.pass) await beatingPass(deps)
+      if (next.pass) {
+        const after = await beatingPass(deps)
+        if (after) chain.due(after)
+      }
     } catch (error) {
       deps.log(`dispatcher: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -293,29 +395,16 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * logged and the pass goes on), then main of each live project (`live-red-main.ts`), whose urgent
  * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
  * `deps`, logged as one short line (`tickLine`, `cli.ts`), then, with the tick committed, the
- * lead runs it decided to start, and only then the gate-passed PRs it found ready to merge
- * (`merge-green.ts`), whose red pipelines go through `ci` and whose conflicts through `mergeMain`:
- * the merges walk every open PR and can take minutes, while a merge never frees a slot the tick
- * already decided on, so the starts do not wait for them (spy4x/ringmaster#1255). The briefs reuse
- * the load signals the tick read, so a pass reads each at most once. The merges take only the lead
- * room the tick left after reserving its own starts (`leadRoom`). Without `ci` no pipeline can be
- * read or restarted, so every red PR goes to a lead run; without `mergeMain` every conflicting PR
- * does.
- * Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
- * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, and the standstill
- * push of each group that started nothing for hours (`standstill.ts`), through `push`. Without
- * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
- * cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` merges and tags the
- * releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release that may
- * open one (`release-bump.ts`), outside the tick's transaction, since the checks, the bump and
- * their pushes take minutes; without it no release moves. Both release steps wait, with one logged
- * line, while any pause is in force or the start guard refuses ({@link releaseWait}): the old
- * engine may run or a deploy rewrites the live code.
+ * lead runs it decided to start. The briefs reuse the load signals the tick read, so a pass reads
+ * each at most once. The pass then ends and answers its after part ({@link afterPass}): the merges,
+ * the release steps and the pushes, which the dispatcher runs on its merge chain
+ * ({@link afterChain}), so the next pass need not wait for them. It answers `null` when it stopped
+ * before its starts.
  *
- * Once `signal` aborts (the unit's SIGTERM), the pass starts no further phase and logs one line
- * naming the phase it skipped. The phase it is in finishes: a tick refuses its GitHub reads
- * (`stoppingGitHub`) and keeps nothing it decided, the starts in hand go out, and the merge in
- * hand finishes and the merge wait ends early.
+ * Once `signal` aborts (the unit's SIGTERM), the pass, and its after part, start no further phase
+ * and log one line naming the phase skipped. The phase in hand finishes: a tick refuses its
+ * GitHub reads (`stoppingGitHub`) and keeps nothing it decided, the starts in hand go out, and the
+ * merge in hand finishes and the merge wait ends early.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -327,36 +416,82 @@ export async function startingPass(
   checkouts: CheckoutPorts | null = null,
   bumps: ReleaseBumps = NO_BUMPS,
   signal: AbortSignal = NEVER,
-): Promise<void> {
-  const stopped = (phase: string) => {
-    if (signal.aborted) log(`dispatcher: stopping, pass ends before ${phase}`)
-    return signal.aborted
-  }
-  if (stopped(`the dead runs`)) return
+): Promise<AfterPass | null> {
+  const stopped = stopping(signal, log)
+  if (stopped(`the dead runs`)) return null
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
-  if (stopped(`the red mains`)) return
+  if (stopped(`the red mains`)) return null
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log, ci, deps.signals))
-  if (stopped(`the tick`)) return
-  const { line, decisions, toMerge, room, focus, hold, signals } = await runTick({
-    ...deps,
-    github: stoppingGitHub(deps.github, signal),
-    signal,
-  })
-  log(`dispatcher: ${line}`)
+  if (stopped(`the tick`)) return null
+  const tick = await runTick({ ...deps, github: stoppingGitHub(deps.github, signal), signal })
+  log(`dispatcher: ${tick.line}`)
   // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
-  const starts = signals ? { ...starter, signals } : starter
-  if (stopped(`the starts`)) return
-  await startDecided(decisions, starts)
+  const starts = tick.signals ? { ...starter, signals: tick.signals } : starter
+  if (stopped(`the starts`)) return null
+  await startDecided(tick.decisions, starts)
+  return () =>
+    afterPass(tick, { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal })
+}
+
+/** Whether `signal` aborted, logging the phase a pass then skips. */
+function stopping(signal: AbortSignal, log: (text: string) => void) {
+  return (phase: string) => {
+    if (signal.aborted) log(`dispatcher: stopping, pass ends before ${phase}`)
+    return signal.aborted
+  }
+}
+
+/** What {@link afterPass} takes from {@link startingPass}'s arguments. */
+interface AfterDeps {
+  deps: TickDeps
+  starter: StarterDeps
+  /** The starter with the tick's load signals, for the leads the merges start. */
+  starts: StarterDeps
+  log: (text: string) => void
+  ci: CiPipelines
+  push: Pusher
+  mergeMain: MergeMain
+  checkouts: CheckoutPorts | null
+  bumps: ReleaseBumps
+  signal: AbortSignal
+}
+
+/**
+ * A pass's after part, from what its tick found: the gate-passed PRs ready to merge
+ * (`merge-green.ts`), whose red pipelines go through `ci` and whose conflicts through `mergeMain`.
+ * The merges walk every open PR and can take minutes, while a merge never frees a slot the tick
+ * already decided on, so the pass ends before them (spy4x/ringmaster#1255, spy4x/issuemill#1075).
+ * The merges take only the lead room the tick left after reserving its own starts, counted
+ * against the runs running when each merge asks ({@link chainRoom}), since the next pass may have
+ * started runs meanwhile. Without `ci` no pipeline can be read or restarted, so every red PR goes
+ * to a lead run; without `mergeMain` every conflicting PR does. Without `checkouts` a merge's
+ * close-out cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` merges and
+ * tags the releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release
+ * that may open one (`release-bump.ts`), outside the tick's transaction, since the checks, the
+ * bump and their pushes take minutes; without it no release moves. Both release steps wait, with
+ * one logged line, while any pause is in force or the start guard refuses ({@link releaseWait}):
+ * the old engine may run or a deploy rewrites the live code. Last, the trouble pushes
+ * (`trouble-pushes.ts`) and the milestone pushes (`milestone-pushes.ts`), from the focus the tick
+ * read and its queue rows, and the standstill push of each group that started nothing for hours
+ * (`standstill.ts`), through `push`. Without `push` no push goes out, and each pass tries it again.
+ */
+async function afterPass(
+  tick: Awaited<ReturnType<typeof runTick>>,
+  { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
+): Promise<void> {
+  const { decisions, toMerge, room, focus, hold } = tick
+  const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
+  const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
   await mergeGreen(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
     deployRefusal: () => starter.deployRefusal(),
     ci,
     redHeads: redHeads(deps.sql, deps.now),
-    room: room ? leadRoom(room) : NO_ROOM,
+    room: room ? chainRoom(room, running) : NO_ROOM,
     startLead: (item, cause) => startUnqueued(starts, item, cause),
     mergeMain,
     checkouts,

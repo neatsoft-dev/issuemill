@@ -1,6 +1,9 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
+  afterChain,
+  type AfterPass,
+  chainRoom,
   decide,
   dispatch,
   IDLE_PASS_MS,
@@ -15,6 +18,10 @@ import {
   START,
   WAITING_EVERY_MS,
 } from "./dispatcher.ts"
+import type { RoomState } from "./merge-green.ts"
+import { anotherRunWorks } from "./queue.ts"
+import { ceilingReached } from "./room.ts"
+import { inputs, running as runningRun } from "./testing/inputs.ts"
 import { RunMode } from "@domain/engine"
 
 const signals = (leads: string[], free = true, settings = `s`): Signals => ({
@@ -640,4 +647,197 @@ Deno.test(`a poll that starts no pass starts no timer`, async () => {
     seen: [`beat at 0min`],
     running: 0,
   })
+})
+
+/** An after part named `name` that logs its start and end and blocks until `release` is called. */
+function blocked(name: string, seen: string[]): { after: AfterPass; release: () => void } {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const after = async () => {
+    seen.push(`${name} starts`)
+    await promise
+    seen.push(`${name} ends`)
+  }
+  return { after, release: () => resolve() }
+}
+
+/** An after part that only logs that it ran. */
+const ran = (name: string, seen: string[]): AfterPass => () => {
+  seen.push(`${name} runs`)
+  return Promise.resolve()
+}
+
+/** Lets every pending promise settle. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+Deno.test(`an idle merge chain runs an after part at once and due returns before it ends`, async () => {
+  const seen: string[] = []
+  const merges = blocked(`merges 1`, seen)
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal)
+  chain.due(merges.after)
+  seen.push(`due returned`)
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([`merges 1 starts`, `due returned`, `merges 1 ends`])
+})
+
+Deno.test(`an after part due while the chain runs waits and runs after it`, async () => {
+  const seen: string[] = []
+  const merges = blocked(`merges 1`, seen)
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal)
+  chain.due(merges.after)
+  chain.due(ran(`merges 2`, seen))
+  await settle()
+  expect(seen).toEqual([`merges 1 starts`])
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([`merges 1 starts`, `merges 1 ends`, `merges 2 runs`])
+})
+
+Deno.test(`a newer after part replaces the waiting one, which never runs, with one log line`, async () => {
+  const seen: string[] = []
+  const merges = blocked(`merges 1`, seen)
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal)
+  chain.due(merges.after)
+  chain.due(ran(`merges 2`, seen))
+  chain.due(ran(`merges 3`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges 1 starts`,
+    `dispatcher: a waiting merge chain is dropped for a newer pass's`,
+    `merges 1 ends`,
+    `merges 3 runs`,
+  ])
+})
+
+/**
+ * Runs the loop over `passes`, one per poll, every poll with new settings so each starts a pass;
+ * a pass gets the loop's abort. The loop aborts once every pass ran.
+ */
+function chainLoop(
+  passes: ((stop: () => void) => Promise<AfterPass | void>)[],
+  seen: string[],
+): Promise<void> {
+  const controller = new AbortController()
+  let polls = 0
+  let passed = 0
+  return dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], true, `settings ${++polls}`)),
+    pass: () => passes[passed++](() => controller.abort()),
+    now: () => polls * POLL_MS,
+    sleep: () => {
+      if (passed >= passes.length) controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+}
+
+Deno.test(`a pass ends after its starts, so the next pass's tick starts while the last pass's merges run`, async () => {
+  const seen: string[] = []
+  const merges = blocked(`merges 1`, seen)
+  await chainLoop([
+    () => {
+      seen.push(`tick 1`)
+      return Promise.resolve(merges.after)
+    },
+    () => {
+      seen.push(`tick 2`)
+      merges.release()
+      return Promise.resolve()
+    },
+  ], seen)
+  expect(seen).toEqual([`tick 1`, `merges 1 starts`, `tick 2`, `merges 1 ends`])
+})
+
+Deno.test(`an after part that throws is logged, and the loop and the next after part go on`, async () => {
+  const seen: string[] = []
+  await chainLoop([
+    () => Promise.resolve(() => Promise.reject(new Error(`gh is away`))),
+    () => Promise.resolve(ran(`merges 2`, seen)),
+  ], seen)
+  expect(seen).toContain(`dispatcher: merge chain failed: gh is away`)
+  expect(seen.indexOf(`dispatcher: merge chain failed: gh is away`))
+    .toBeLessThan(seen.indexOf(`merges 2 runs`))
+})
+
+Deno.test(`after an abort no chain starts, the waiting one is dropped, and dispatch waits for the running one`, async () => {
+  const seen: string[] = []
+  const merges = blocked(`merges 1`, seen)
+  let returned = false
+  const loop = chainLoop([
+    () => Promise.resolve(merges.after),
+    () => Promise.resolve(ran(`merges 2`, seen)),
+    (stop) => {
+      stop()
+      return Promise.resolve(ran(`merges 3`, seen))
+    },
+  ], seen).then(() => returned = true)
+  await settle()
+  expect(returned).toBe(false)
+  expect(seen).toEqual([`merges 1 starts`, `dispatcher: stopping, no merge chain starts`])
+  merges.release()
+  await loop
+  expect(seen).toEqual([
+    `merges 1 starts`,
+    `dispatcher: stopping, no merge chain starts`,
+    `merges 1 ends`,
+    `dispatcher: stopping, the waiting merge chain never runs`,
+  ])
+})
+
+/** A tick's room with acme/shop in focus, a ceiling of 2, a shop limit of 9 and no running run. */
+const tickRoom = (over: Partial<RoomState> = {}): RoomState => ({
+  stop: null,
+  headroom: null,
+  focus: new Set([`acme/shop`]),
+  items: [],
+  inputs: inputs({ ceiling: 2, limits: new Map([[`shop`, 9]]) }),
+  started: [],
+  now: new Date(0),
+  overlap: () => Promise.resolve(null),
+  ...over,
+})
+
+const leadOn = (issue: string) => runningRun({ issue })
+
+Deno.test(`a merge chain's room refuses when runs started after the tick fill the ceiling or the limit`, async () => {
+  const fresh = [leadOn(`acme/shop#1`), leadOn(`acme/shop#2`)]
+  const room = chainRoom(tickRoom(), () => Promise.resolve(fresh))
+  expect(await room.why(`acme/shop#5`)).toBe(ceilingReached(2, 2))
+  const limited = tickRoom({ inputs: inputs({ ceiling: null, limits: new Map([[`shop`, 1]]) }) })
+  const oneRuns = chainRoom(limited, () => Promise.resolve([leadOn(`acme/shop#1`)]))
+  expect(await oneRuns.why(`acme/shop#5`)).toBe(`shop has 1 of 1 lead runs`)
+})
+
+Deno.test(`a merge chain's room is free when the runs the tick saw ended`, async () => {
+  const seenByTick = inputs({
+    ceiling: 2,
+    limits: new Map([[`shop`, 9]]),
+    running: [leadOn(`acme/shop#1`), leadOn(`acme/shop#2`)],
+  })
+  const room = chainRoom(tickRoom({ inputs: seenByTick }), () => Promise.resolve([]))
+  expect(await room.why(`acme/shop#5`)).toBeNull()
+})
+
+Deno.test(`a merge chain's room refuses an item a run started after the tick works on`, async () => {
+  const room = chainRoom(tickRoom(), () => Promise.resolve([leadOn(`acme/shop#5`)]))
+  expect(await room.why(`acme/shop#5`)).toBe(anotherRunWorks(`acme/shop#5`))
+  expect(await room.why(`acme/shop#6`)).toBeNull()
+})
+
+Deno.test(`a merge chain's room refuses when the running runs cannot be read`, async () => {
+  const room = chainRoom(tickRoom(), () => Promise.reject(new Error(`database is away`)))
+  expect(await room.why(`acme/shop#5`)).toBe(`the running runs could not be read: database is away`)
+})
+
+Deno.test(`a merge chain's room counts a run the pass started or took once, not again as running`, async () => {
+  const started = [{ project: `shop`, issue: `acme/shop#1`, exclusive: false, source: `backlog` }]
+  let fresh = [leadOn(`acme/shop#1`)]
+  const room = chainRoom(tickRoom({ started }), () => Promise.resolve(fresh))
+  expect(await room.why(`acme/shop#5`)).toBeNull()
+  room.take(`acme/shop#5`)
+  fresh = [leadOn(`acme/shop#1`), leadOn(`acme/shop#5`)]
+  expect(await room.why(`acme/shop#6`)).toBe(ceilingReached(2, 2))
 })
