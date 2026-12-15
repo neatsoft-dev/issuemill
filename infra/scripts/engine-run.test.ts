@@ -5,6 +5,7 @@ import {
   bootTime,
   engineEnv,
   EVENTS_MAX_BYTES,
+  hostEngineDeps,
   PERMISSIONS,
   readEvents,
   runsDir,
@@ -30,6 +31,17 @@ Deno.test(`runs live under issuemill, never in the old instance's state`, () => 
   }
   expect(() => runsDir(env({ ENGINE_RUNS_DIR: `runs` }))).toThrow(`absolute`)
   expect(() => runsDir(env({}))).toThrow(`absolute`)
+})
+
+Deno.test(`a wrong ENGINE_HARNESS stops the engine's ports from being built, before any run`, () => {
+  // Building the ports never reaches Postgres, so a stand-in that throws on any use proves it.
+  const untouched = new Proxy({}, {
+    get: () => {
+      throw new Error(`Postgres was reached`)
+    },
+  }) as Parameters<typeof hostEngineDeps>[0]
+  expect(() => hostEngineDeps(untouched, env({ HOME: `/home/me`, ENGINE_HARNESS: `relative/dir` })))
+    .toThrow(`ENGINE_HARNESS must be shipped, machine or an absolute path`)
 })
 
 Deno.test(`a unit gets where Postgres is, never its login`, () => {

@@ -96,13 +96,30 @@ Deno.test("a code root that does not exist fails the checkouts and writes nothin
   }
 })
 
-Deno.test("an installation with no old engine file skips the copy and exits with 0", async () => {
+/** A Postgres stand-in that keeps the values of every statement in `values` and holds nothing. */
+function recordingPostgres(values: unknown[][]): postgres.Sql {
+  const tx = Object.assign((_query: TemplateStringsArray, ...args: unknown[]) => {
+    values.push(args)
+    return Promise.resolve(Object.assign([], { count: 0 }))
+  }, { array: (items: unknown[]) => items })
+  return { begin: (body: (tx: unknown) => unknown) => body(tx) } as unknown as postgres.Sql
+}
+
+Deno.test("an installation with no old engine file skips the copy, records the checkouts and exits with 0", async () => {
   const dir = await Deno.makeTempDir()
   try {
-    const env = {
-      get: (name: string) => name === `ENGINE_SQLITE_PATH` ? `${dir}/runs.sqlite` : undefined,
+    await Deno.mkdir(`${dir}/code/shop/.git`, { recursive: true })
+    await Deno.writeTextFile(
+      `${dir}/code/shop/.git/config`,
+      `[remote "origin"]\n\turl = git@github.com:acme/shop.git\n`,
+    )
+    const settings: Record<string, string> = {
+      ENGINE_SQLITE_PATH: `${dir}/runs.sqlite`,
+      ENGINE_CODE_ROOT: `${dir}/code`,
     }
-    expect(await pass(env, untouchedPostgres)).toBe(0)
+    const values: unknown[][] = []
+    expect(await pass({ get: (name) => settings[name] }, recordingPostgres(values))).toBe(0)
+    expect(values.flat()).toContainEqual([`shop`])
   } finally {
     await Deno.remove(dir, { recursive: true })
   }

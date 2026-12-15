@@ -155,6 +155,13 @@ export function loopDeps(
   }
 }
 
+/** The shipped lead brief, read capped, with this installation's paths and names filled in. */
+export async function readLeadBrief(): Promise<string> {
+  return fillInstall(new TextDecoder().decode(
+    await hostFiles.readText(fromFileUrl(LEAD_BRIEF_FILE), BRIEF_MAX_BYTES),
+  ))
+}
+
 /** This host's starter, on the run lifecycle `engine:run` uses. */
 function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): StarterDeps {
   const engine = hostEngineDeps(sql, processEnv)
@@ -163,10 +170,7 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
       oldEngineState((argv) => runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })),
     deployRefusal: () =>
       deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
-    leadBrief: async () =>
-      fillInstall(new TextDecoder().decode(
-        await hostFiles.readText(fromFileUrl(LEAD_BRIEF_FILE), BRIEF_MAX_BYTES),
-      )),
+    leadBrief: readLeadBrief,
     readItem: (issue) => readBriefItem(sql, issue),
     claim: (issue, runId, leaseUntil, now) => claimItem(sql, issue, runId, leaseUntil, now),
     giveBack: (runId) => giveBackItem(sql, runId, new Date()),

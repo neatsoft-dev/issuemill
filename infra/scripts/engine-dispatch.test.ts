@@ -1,10 +1,18 @@
+import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { FakeTime } from "@std/testing/time"
 import { fromFileUrl, relative } from "@std/path"
 import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/starter.ts"
 import { PERMISSIONS } from "./engine-tick.ts"
-import { BEAT_COMMAND, loopDeps, watchdogBeat } from "./engine-dispatch.ts"
+import {
+  INSTALL_DIR,
+  INSTALL_PLACE,
+  MEMORY_PLACE,
+  OWNER_PLACE,
+  WOODPECKER_PLACE,
+} from "../../libs/server/engine-runs/harness.ts"
+import { BEAT_COMMAND, loopDeps, readLeadBrief, watchdogBeat } from "./engine-dispatch.ts"
 
 const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
 
@@ -164,6 +172,14 @@ Deno.test(`the engine:dispatch task may read every brief the starter reads`, asy
   for (const file of [LEAD_BRIEF_FILE, PLAN_BRIEF_FILE]) {
     expect(reads).toContain(`./${relative(Deno.cwd(), fromFileUrl(file))}`)
   }
+})
+
+Deno.test(`the lead brief a run gets names this installation, with no placeholder left`, async () => {
+  const brief = await readLeadBrief()
+  // The placeholders left, never the whole brief, so a failure stays readable.
+  const places = [INSTALL_PLACE, OWNER_PLACE, MEMORY_PLACE, WOODPECKER_PLACE]
+  expect(places.filter((place) => brief.includes(place))).toEqual([])
+  expect(brief.includes(INSTALL_DIR)).toBe(true)
 })
 
 Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks, read the accounts files the env file names, write only the runs folder, and run no other program`, async () => {
