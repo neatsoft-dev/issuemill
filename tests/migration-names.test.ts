@@ -17,12 +17,14 @@
  * - A `pull_request` run compares with `refs/remotes/origin/<target>`, which its clone fetches, and
  *   where the branch forked from it. A new file must be named by the time and sort after the newest
  *   migration at the fork point. Only a file present at the fork point can be renamed or deleted: a
- *   file newer on the target is one the branch has not merged yet.
+ *   file newer on the target is one the branch has not merged yet. Its time may be up to an hour
+ *   past the clock, or past the newest migration when that one is named later, so a future-named
+ *   migration on the target never leaves a branch without a valid name (spy4x/issuemill#1296).
  * - A `pull_request_metadata` run (a title edit) checks name format only: its clone fetches no
  *   target branch, and the head's `pull_request` run made the comparison.
- * - Any other Woodpecker run compares with `HEAD^`, for renames and deletions only, and accepts a
- *   counter name too: a pull request that forked before this rule may still land one, and two
- *   pull requests land in either order.
+ * - Any other Woodpecker run compares with `HEAD^`, for renames and deletions and for a file its
+ *   commit adds with a time past the same limit, and accepts a counter name too: a pull request
+ *   that forked before this rule may still land one, and two pull requests land in either order.
  * - A local run, such as the pre-push hook, compares with `origin/main` like a pull request, or with
  *   `HEAD^` like a push when `HEAD` is `origin/main`.
  *
@@ -142,25 +144,47 @@ export function nameProblems(
       )
     }
   }
-  const newest = base?.branch && [...base.atForkPoint].sort().at(-1)!
+  const newest = base && [...base.atForkPoint].sort().at(-1)!
+  const newestTime = newest ? NAME.exec(newest) : null
+  // A newest migration named in the future would leave no valid name until its time came, so a
+  // new name may also carry a time up to the slack past it.
+  const latest = Math.max(now.getTime(), newestTime ? writtenAt(newestTime) : 0) + CLOCK_SLACK_MS
   for (const name of [...inTree].sort()) {
     const time = NAME.exec(name)
-    if (!base?.branch || base.onTip.includes(name)) {
+    if (!base || base.onTip.includes(name)) {
       if (!time && !COUNTER_NAME.test(name)) problems.push(`${name} ${BAD_NAME}`)
+    } else if (!base.branch) {
+      // A commit on the tip's line adds this file: a counter name may still land, a future one not.
+      if (!time && !COUNTER_NAME.test(name)) problems.push(`${name} ${BAD_NAME}`)
+      else if (time && writtenAt(time) > latest) {
+        problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
+      }
     } else if (COUNTER_NAME.test(name)) {
       problems.push(`${name} is named by the old counter: ${renameTo(name)}.`)
     } else if (!time) {
       problems.push(`${name} ${BAD_NAME}`)
-    } else if (writtenAt(time) > now.getTime() + CLOCK_SLACK_MS) {
+    } else if (writtenAt(time) > latest) {
       problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
     } else if (newest && name < newest) {
+      const rename = newestTime && writtenAt(newestTime) >= now.getTime()
+        ? renameAfter(name, writtenAt(newestTime))
+        : renameTo(name)
       problems.push(
         `${name} sorts before ${newest}, the newest migration where this branch forked from ` +
-          `${base.tip}: ${renameTo(name)}.`,
+          `${base.tip}: ${rename}.`,
       )
     }
   }
   return problems
+}
+
+/** How to rename `name` when the newest migration's time, `newest`, has not come yet. */
+function renameAfter(name: string, newest: number): string {
+  const stamp = new Date(newest + 1000).toISOString().replace(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}).*$/,
+    `t_$1_$2_$3_$4$5$6`,
+  )
+  return `rename it to ${stamp}_${words(name)}, the second after it`
 }
 
 /** The UTC time a `NAME` match carries, in milliseconds. */
@@ -170,8 +194,12 @@ function writtenAt([, year, month, day, hours, minutes, seconds]: RegExpExecArra
 
 /** How to rename `name` by the rule: the UTC time now, the same words. */
 function renameTo(name: string): string {
-  const words = name.replace(/^(t_\d{4}_\d{2}_\d{2}_\d{6}|\d{4}_\d{2}_\d{2}_\d{4})_/, ``)
-  return `rename it to t_YYYY_MM_DD_HHMMSS_${words}, the UTC time now`
+  return `rename it to t_YYYY_MM_DD_HHMMSS_${words(name)}, the UTC time now`
+}
+
+/** `name` without its time or counter. */
+function words(name: string): string {
+  return name.replace(/^(t_\d{4}_\d{2}_\d{2}_\d{6}|\d{4}_\d{2}_\d{2}_\d{4})_/, ``)
 }
 
 /** `nameProblems` for this run's base. `env` and `run` stand in for the process's in tests. */
@@ -298,6 +326,58 @@ Deno.test("a migration named by a time more than an hour ahead of the clock is r
   expect(nameProblems([A, soon], base, now)).toEqual([])
   expect(nameProblems([A, later], base, now)).toEqual([
     `${later} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
+    `the UTC time now.`,
+  ])
+})
+
+Deno.test("a branch whose base's newest migration is named in the future can still add one", () => {
+  const future = "t_2026_12_15_230000_runs_lead.sql"
+  const base = { tip: TARGET, onTip: [A, future], atForkPoint: [A, future], branch: true }
+  const now = new Date(`2026-12-15T10:00:00Z`)
+  const after = "t_2026_12_15_230001_probe.sql"
+  const hourAfter = "t_2026_12_16_000000_probe.sql"
+  const pastHour = "t_2026_12_16_000001_probe.sql"
+  const byClock = "t_2026_12_15_100000_probe.sql"
+  expect(nameProblems([A, future, after], base, now)).toEqual([])
+  expect(nameProblems([A, future, hourAfter], base, now)).toEqual([])
+  expect(nameProblems([A, future, pastHour], base, now)).toEqual([
+    `${pastHour} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
+    `the UTC time now.`,
+  ])
+  // The time now sorts before the newest, so the message names the first name after it.
+  expect(nameProblems([A, future, byClock], base, now)).toEqual([
+    `${byClock} sorts before ${future}, the newest migration where this branch forked from ` +
+    `${TARGET}: rename it to t_2026_12_15_230001_probe.sql, the second after it.`,
+  ])
+})
+
+Deno.test("a run on main refuses a new migration named by a time still to come", async () => {
+  const future = "t_2099_01_01_000000_probe.sql"
+  const refused = [
+    `${future} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
+    `the UTC time now.`,
+  ]
+  for (const event of PARENT_EVENTS) {
+    const env = { CI_PIPELINE_EVENT: event }
+    // The commit adds it: refused.
+    expect((await check([A, future], env, { "HEAD^": [A] })).problems).toEqual(refused)
+    // An earlier commit added it: this run does not refuse it again.
+    expect((await check([A, future, MORNING], env, { "HEAD^": [A, future] })).problems)
+      .toEqual([])
+  }
+  // A local run on origin/main itself checks the same way.
+  expect((await check([A, future], {}, { [TARGET]: [A], "HEAD^": [A] }, true)).problems)
+    .toEqual(refused)
+})
+
+Deno.test("a run on main takes a migration named just after a future newest one", () => {
+  const future = "t_2026_12_15_230000_runs_lead.sql"
+  const base = { tip: `HEAD^`, onTip: [A, future], atForkPoint: [A, future], branch: false }
+  const now = new Date(`2026-12-15T10:00:00Z`)
+  const pastHour = "t_2026_12_16_000001_probe.sql"
+  expect(nameProblems([A, future, "t_2026_12_15_230001_probe.sql"], base, now)).toEqual([])
+  expect(nameProblems([A, future, pastHour], base, now)).toEqual([
+    `${pastHour} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
     `the UTC time now.`,
   ])
 })

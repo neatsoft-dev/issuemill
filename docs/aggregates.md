@@ -72,7 +72,10 @@ empty database. A migration can depend only on one your branch has, which was wr
 the time of writing puts yours after it. `tests/migration-names.test.ts` holds the rest: a new file
 must be time-named, no more than an hour ahead of the clock, and sort after the newest migration
 where your branch forked from `main`. Two pull requests that cannot see each other's migrations
-pass in either merge order, with no rename.
+pass in either merge order, with no rename. When that newest migration is itself named in the
+future, a name up to an hour past it passes too, so name yours one second after it, as the test's
+message says. The push to `main` runs the test as well and refuses a migration its commit adds
+that is named more than an hour ahead of the clock, or of the newest migration before it.
 
 When you merge `main` into your branch and it brings a newer migration, the test fails until your
 file sorts after it: rename yours by the time now. A pull request that still adds a counter name is
