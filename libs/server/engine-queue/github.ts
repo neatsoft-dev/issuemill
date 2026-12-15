@@ -382,6 +382,62 @@ export type HistoryEntry =
   | { kind: `unlabeled`; at: string; label: string }
   | { kind: `comment`; at: string; author: string | null; body: string }
 
+/**
+ * The newest 100 comments and cross-references of an issue, as the stale claim check reads them
+ * (`stale.ts`): each pull request that mentions it, in any repository, with its state and newest
+ * commit. An issue that mentions it answers an empty `source`.
+ */
+const CLAIM_ACTIVITY_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(itemTypes: [CROSS_REFERENCED_EVENT, ISSUE_COMMENT], last: 100) {
+        nodes {
+          __typename
+          ... on IssueComment { createdAt body author { login } }
+          ... on CrossReferencedEvent { source {
+            ... on PullRequest { state author { login }
+              commits(last: 1) { nodes { commit { committedDate } } } }
+          } }
+        }
+      }
+    }
+  }
+}`
+
+/** What {@link CLAIM_ACTIVITY_QUERY} answers. */
+const ClaimActivityAnswer = type({
+  data: {
+    repository: {
+      issue: {
+        timelineItems: {
+          nodes: type({
+            __typename: `string`,
+            "createdAt?": `string`,
+            "body?": `string`,
+            "author?": type({ login: `string` }).or(`null`),
+            "source?": type({
+              "state?": `string`,
+              "author?": type({ login: `string` }).or(`null`),
+              "commits?": { nodes: type({ commit: { committedDate: `string` } }).array() },
+            }).or(`null`),
+          }).array(),
+        },
+      },
+    },
+  },
+})
+
+/** What keeps a claim on an issue live besides its label: its comments and the pull requests on it. */
+export interface ClaimActivity {
+  /** Its comments; `author` is `null` for a deleted account. */
+  comments: { at: string; author: string | null; body: string }[]
+  /**
+   * Each pull request that references it, in any repository, with its author's login (`null` for a
+   * deleted account) and its newest commit's time.
+   */
+  pulls: { open: boolean; author: string | null; committedAt: string | null }[]
+}
+
 /** What {@link MAIN_QUERY} answers. */
 const MainHistory = type({
   data: {
@@ -725,6 +781,11 @@ export interface GitHub {
    * "none".
    */
   labelHistory(ref: string): Promise<HistoryEntry[]>
+  /**
+   * The comments of the issue `ref` and the pull requests that reference it (the newest 100 of
+   * both together). Throws when `gh` fails or answers another shape.
+   */
+  claimActivity(ref: string): Promise<ClaimActivity>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
   /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
@@ -1248,6 +1309,41 @@ export function ghCli(exec: Exec): GitHub {
         }
         return []
       })
+    },
+    async claimActivity(ref) {
+      const [repo, n] = parts(ref)
+      const [owner, name] = repo.split(`/`)
+      const { data } = await gh(
+        [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${CLAIM_ACTIVITY_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+          `-F`,
+          `number=${n}`,
+        ],
+        ClaimActivityAnswer,
+      )
+      const activity: ClaimActivity = { comments: [], pulls: [] }
+      for (const { createdAt, body, author, source } of data.repository.issue.timelineItems.nodes) {
+        if (createdAt !== undefined && body !== undefined) {
+          activity.comments.push({ at: createdAt, author: author?.login ?? null, body })
+        }
+        // An issue source has no state.
+        if (source?.state) {
+          const committedAt = source.commits?.nodes[0]?.commit.committedDate ?? null
+          activity.pulls.push({
+            open: source.state === `OPEN`,
+            author: source.author?.login ?? null,
+            committedAt,
+          })
+        }
+      }
+      return activity
     },
     mergeView(ref) {
       const [repo, n] = parts(ref)

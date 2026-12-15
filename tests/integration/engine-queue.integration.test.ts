@@ -1462,6 +1462,7 @@ function readsOnly(fake: FakeGh): GitHub {
     `isOpen`,
     `openPullRequests`,
     `inProgressSince`,
+    `claimActivity`,
     `ownOpenPulls`,
     `gateView`,
     `closes`,

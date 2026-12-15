@@ -36,7 +36,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `<owner>/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `<owner>/dotfiles` and `spy4x/ringmaster`, blockers, stale claims (a claimed issue's comments and the pull requests that reference it), the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -319,8 +319,10 @@ Any other database error still fails the whole pass, which starts nothing.
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
-   new label and no commit on a pull request that works on it for 24 hours, and no running run
-   works on it), the old engine's queue claimed it, or its item in the new queue names a run. The plan is
+   new label, no commit on an open pull request of its repository that works on it, and no commit
+   on an open pull request the repository's owner opened that references it from any repository
+   (a commit dated in the future does not count), for 24 hours; no claim comment by the repository's owner, with "working on it" or a
+   session or run id, for 48 hours; and no running run works on it), the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
    `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues

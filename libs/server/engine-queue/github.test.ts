@@ -1254,3 +1254,54 @@ Deno.test(`named pulls throw when gh prints no answer`, async () => {
   fake.failing.add(`acme/seed#2`)
   await expect(github.namedPulls([`acme/seed#2`])).rejects.toThrow(`HTTP 502`)
 })
+
+Deno.test(`claim activity lists an issue's comments and the pull requests that reference it`, async () => {
+  const { fake, github } = setup()
+  const commits = (...dates: string[]) => ({
+    nodes: dates.map((committedDate) => ({ commit: { committedDate } })),
+  })
+  fake.activity.set(REF, [
+    {
+      __typename: `IssueComment`,
+      createdAt: `2026-12-01T00:00:00Z`,
+      body: `Working on it`,
+      author: { login: `acme` },
+    },
+    { __typename: `IssueComment`, createdAt: `2026-12-02T00:00:00Z`, body: `hi`, author: null },
+    {
+      __typename: `CrossReferencedEvent`,
+      source: {
+        state: `OPEN`,
+        author: { login: `acme` },
+        commits: commits(`2026-12-03T00:00:00Z`),
+      },
+    },
+    {
+      __typename: `CrossReferencedEvent`,
+      source: { state: `MERGED`, author: null, commits: commits() },
+    },
+    // An issue that mentions it answers an empty source.
+    { __typename: `CrossReferencedEvent`, source: {} },
+  ])
+  expect(await github.claimActivity(REF)).toEqual({
+    comments: [
+      { at: `2026-12-01T00:00:00Z`, author: `acme`, body: `Working on it` },
+      { at: `2026-12-02T00:00:00Z`, author: null, body: `hi` },
+    ],
+    pulls: [
+      { open: true, author: `acme`, committedAt: `2026-12-03T00:00:00Z` },
+      { open: false, author: null, committedAt: null },
+    ],
+  })
+  const query = fake.calls[0].find((arg) => arg.startsWith(`query=`))
+  expect(query).toContain(`itemTypes: [CROSS_REFERENCED_EVENT, ISSUE_COMMENT], last: 100`)
+  expect(query).toContain(`... on PullRequest { state author { login }`)
+})
+
+Deno.test(`claim activity throws when gh fails or answers another shape`, async () => {
+  const { fake, github } = setup()
+  fake.activity.set(REF, [{ __typename: `IssueComment`, createdAt: 5 }])
+  await expect(github.claimActivity(REF)).rejects.toThrow()
+  fake.failing.add(REF)
+  await expect(github.claimActivity(REF)).rejects.toThrow(`HTTP 502`)
+})

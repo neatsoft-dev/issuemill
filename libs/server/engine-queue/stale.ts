@@ -4,11 +4,14 @@
  *
  * @module
  */
-import type { GitHub, Issue, PullRequest } from "./github.ts"
+import type { ClaimActivity, GitHub, Issue, PullRequest } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 
 /** A claim with no new commit and no new claim this long is stale: anyone may resume its issue. */
 export const STALE_CLAIM_MS = 24 * 3600_000
+
+/** The owner's claim comment keeps a claim live this long ({@link isClaimComment}). */
+export const CLAIM_COMMENT_MS = 48 * 3600_000
 
 /** Whether `pr` works on issue `n`: it closes it, or its title or body names `#n`. */
 export function worksOn(pr: PullRequest, n: number): boolean {
@@ -16,12 +19,45 @@ export function worksOn(pr: PullRequest, n: number): boolean {
   return new RegExp(`(^|[^\\w/&])#${n}(?!\\d)|/issues/${n}(?!\\d)`).test(`${pr.title}\n${pr.body}`)
 }
 
+/** Words of a claim: "Working on it in <PR>. My session id is <id>.", or a lead's run id. */
+const CLAIM_WORDS = /\bworking on it\b|\b(?:session|run) id\b/i
+
+/**
+ * Whether `comment` on the issue `ref` (`owner/repo#n`) claims it: the repository's owner wrote it,
+ * whatever the case of the login, in a claim's words. Nobody else's comment counts.
+ */
+export function isClaimComment(ref: string, comment: ClaimActivity[`comments`][number]): boolean {
+  return byOwner(ref, comment.author) && CLAIM_WORDS.test(comment.body)
+}
+
+/** Whether `login` (`null` for a deleted account) owns the repository of `ref`, in any case. */
+function byOwner(ref: string, login: string | null): boolean {
+  return login?.toLowerCase() === ref.split(`/`)[0].toLowerCase()
+}
+
+/**
+ * Whether the timeline of the issue `ref` keeps its claim live at `now`: a commit on an open pull
+ * request the repository's owner opened that references it, in any repository, within
+ * {@link STALE_CLAIM_MS}, or a claim comment within {@link CLAIM_COMMENT_MS}. Commits of a merged or
+ * closed pull request, of anyone else's, or dated after `now` do not count.
+ */
+export function liveActivity(ref: string, activity: ClaimActivity, now: Date): boolean {
+  // An unreadable date is NaN, and NaN is never older: the claim stays live.
+  const newer = (at: string, ms: number) => !(Date.parse(at) < now.getTime() - ms)
+  return activity.pulls.some((pr) =>
+    pr.open && byOwner(ref, pr.author) && pr.committedAt !== null &&
+    newer(pr.committedAt, STALE_CLAIM_MS) && !(Date.parse(pr.committedAt) > now.getTime())
+  ) || activity.comments.some((c) => isClaimComment(ref, c) && newer(c.at, CLAIM_COMMENT_MS))
+}
+
 /**
  * The `in-progress` issues of `repo` (`owner/repo#n`) whose claim is stale at `now`: neither the
- * label nor a commit on an open pull request that works on the issue is newer than
- * {@link STALE_CLAIM_MS}. Comments do not count: the old engine posts them itself. Pull requests
- * and timelines are read only when such an issue exists; a `gh` error makes none stale (all of
- * them when the pull requests cannot be read, that issue when its timeline cannot).
+ * label, a commit on an open pull request of `repo` that works on the issue, nor a commit on an open
+ * pull request the owner opened that references it from any repository is newer than
+ * {@link STALE_CLAIM_MS} ({@link liveActivity}), and no
+ * claim comment ({@link isClaimComment}) is newer than {@link CLAIM_COMMENT_MS}. Pull requests and
+ * timelines are read only when such an issue exists; a `gh` error makes none stale (all of them
+ * when the pull requests cannot be read, that issue when its timeline cannot).
  */
 export async function staleClaims(
   github: GitHub,
@@ -43,7 +79,10 @@ export async function staleClaims(
       .flatMap((pr) => (pr.commits ?? []).map((commit) => Date.parse(commit.committedDate)))
       .reduce((latest, at) => Math.max(latest, at), label)
     // An unreadable commit date is NaN, and NaN is never older: the claim stays live.
-    if (last < since) stale.push(ref)
+    if (!(last < since)) continue
+    // Read only for a claim the label and the repository's pull requests leave stale.
+    const activity = await github.claimActivity(ref).catch(() => null)
+    if (activity && !liveActivity(ref, activity, now)) stale.push(ref)
   }
   return stale
 }
