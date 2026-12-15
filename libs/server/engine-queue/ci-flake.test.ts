@@ -16,6 +16,7 @@ import circleRed from "./testing/ci/circleci-red.json" with { type: "json" }
 import aptDns from "./testing/ci/apt-dns-log.json" with { type: "json" }
 import axeTimeout from "./testing/ci/axe-timeout-log.json" with { type: "json" }
 import bootTimeout from "./testing/ci/boot-timeout-log.json" with { type: "json" }
+import evaluateTimeout from "./testing/ci/evaluate-timeout-log.json" with { type: "json" }
 import retryAfter from "./testing/ci/retry-after-log.json" with { type: "json" }
 
 const URL = pipelineUrl(41)
@@ -203,21 +204,24 @@ Deno.test(`the recorded axe analyze past the test timeout is a timeout fault nam
   expect(classifyLog(AXE)).toEqual({ fault: `timeout`, tests: [AXE_TITLE], specs: [AXE_SPEC] })
 })
 
-Deno.test(`a test timeout outside axe's analyze is no passing fault`, () => {
+/** No axe timeout: a failure in its spec, which a restart may cure only if the PR leaves it. */
+const IN_AXE_SPEC = { fault: `untouched`, tests: [AXE_TITLE], files: [AXE_SPEC] }
+
+Deno.test(`a test timeout outside axe's analyze is only a failure in its spec`, () => {
   const lines = AXE.map((line) =>
     line.includes(`at AxeBuilder.analyze (`)
       ? `        at /woodpecker/src/e2e/mpa/compare.mpa.ts:38:5 locator.click`
       : line
   )
-  expect(classifyLog(lines)).toEqual({ fault: null, tests: [AXE_TITLE] })
+  expect(classifyLog(lines)).toEqual(IN_AXE_SPEC)
 })
 
-Deno.test(`an axe analyze error without a test timeout is no passing fault`, () => {
+Deno.test(`an axe analyze error without a test timeout is only a failure in its spec`, () => {
   const lines = AXE.filter((line) => !line.includes(`Test timeout`))
-  expect(classifyLog(lines).fault).toBeNull()
+  expect(classifyLog(lines)).toEqual(IN_AXE_SPEC)
 })
 
-Deno.test(`a real axe violation is no passing fault`, () => {
+Deno.test(`a real axe violation is only a failure in its spec`, () => {
   const lines = [
     `  1) [chromium] › e2e/notes.e2e.ts:20:3 › notes has no accessibility violations`,
     `    Error: expect(received).toEqual(expected) // deep equality`,
@@ -230,10 +234,14 @@ Deno.test(`a real axe violation is no passing fault`, () => {
     `  1 failed`,
     `    [chromium] › e2e/notes.e2e.ts:20:3 › notes has no accessibility violations`,
   ]
-  expect(classifyLog(lines).fault).toBeNull()
+  expect(classifyLog(lines)).toEqual({
+    fault: `untouched`,
+    tests: [`notes has no accessibility violations`],
+    files: [`e2e/notes.e2e.ts`],
+  })
 })
 
-Deno.test(`an axe timeout beside another failed test is no passing fault`, () => {
+Deno.test(`an axe timeout beside another failed test is only a failure in their specs`, () => {
   const other = `[chromium] › e2e/mpa/site.mpa.ts:5:1 › the menu opens`
   const lines = beforeSummary([
     `  2) ${other}`,
@@ -241,7 +249,11 @@ Deno.test(`an axe timeout beside another failed test is no passing fault`, () =>
     `        at /woodpecker/src/e2e/mpa/site.mpa.ts:7:3`,
   ]).map((line) => line === `  1 failed` ? `  2 failed` : line)
   lines.splice(lines.indexOf(`  2 failed`) + 1, 0, `    ${other}`)
-  expect(classifyLog(lines)).toEqual({ fault: null, tests: [`the menu opens`, AXE_TITLE] })
+  expect(classifyLog(lines)).toEqual({
+    fault: `untouched`,
+    tests: [`the menu opens`, AXE_TITLE],
+    files: [`e2e/mpa/site.mpa.ts`, AXE_SPEC],
+  })
 })
 
 Deno.test(`an axe timeout beside a failed Deno test or type check is no passing fault`, () => {
@@ -350,22 +362,24 @@ Deno.test(`assertLessOrEqual's missed bound is a timing fault`, () => {
   expect(classifyLog(denoLog([`lock`, missed(`Expect 2456 <= 2000`)]))).toEqual(TIMING)
 })
 
-Deno.test(`a whole number over a small bound is a real failure`, () => {
-  expect(classifyLog(denoLog([`lock`, missed(`Expected 5 to be lower than 3`)])).fault)
-    .toBeNull()
+/** No clock miss: a failure in its test's file, restarted only when the PR leaves that file. */
+const IN_FILE = { fault: `untouched`, tests: [`lock`], files: [`tests/clock.test.ts`] }
+
+Deno.test(`a whole number over a small bound is only a failure in its file`, () => {
+  expect(classifyLog(denoLog([`lock`, missed(`Expected 5 to be lower than 3`)]))).toEqual(IN_FILE)
 })
 
-Deno.test(`a countdown one above its expected value is a real failure`, () => {
+Deno.test(`a countdown one above its expected value is only a failure in its file`, () => {
   const log = denoLog([`lock`, diffOf([`retryAfter: "61",`, `retryAfter: "60",`])])
-  expect(classifyLog(log).fault).toBeNull()
+  expect(classifyLog(log)).toEqual(IN_FILE)
 })
 
 Deno.test(`a number one below a multiple of 60 is a timing fault`, () => {
   expect(classifyLog(denoLog([`lock`, diffOf([`count: 59,`, `count: 60,`])]))).toEqual(TIMING)
 })
 
-Deno.test(`a number one below another that names no time is a real failure`, () => {
-  expect(classifyLog(denoLog([`lock`, diffOf([`count: 4,`, `count: 5,`])])).fault).toBeNull()
+Deno.test(`a number one below another that names no time is only a failure in its file`, () => {
+  expect(classifyLog(denoLog([`lock`, diffOf([`count: 4,`, `count: 5,`])]))).toEqual(IN_FILE)
 })
 
 Deno.test(`a number one below another on a line that names a time is a timing fault`, () => {
@@ -373,17 +387,17 @@ Deno.test(`a number one below another on a line that names a time is a timing fa
   expect(classifyLog(log).fault).toBe(`timing`)
 })
 
-Deno.test(`a diff that changes two lines is a real failure`, () => {
+Deno.test(`a diff that changes two lines is only a failure in its file`, () => {
   const log = denoLog([`lock`, diffOf([`retryAfter: 59,`, `retryAfter: 60,`], [`a: 1,`, `a: 2,`])])
-  expect(classifyLog(log).fault).toBeNull()
+  expect(classifyLog(log)).toEqual(IN_FILE)
 })
 
-Deno.test(`a clock miss next to another failing test is a real failure`, () => {
+Deno.test(`a clock miss next to another failing test is only a failure in their file`, () => {
   const log = denoLog(
     [`lock`, missed(`Expected 1910.45 to be lower than 1000`)],
     [`names`, diffOf([`name: "a",`, `name: "b",`])],
   )
-  expect(classifyLog(log)).toEqual({ fault: null, tests: [`lock`, `names`] })
+  expect(classifyLog(log)).toEqual({ ...IN_FILE, tests: [`lock`, `names`] })
 })
 
 Deno.test(`a clock miss next to a type error is a real failure`, () => {
@@ -740,6 +754,177 @@ Deno.test(`a clock miss beside an axe timeout reads the PR's files once`, async 
     faults: [`timing`, `timeout`],
   })
   expect(reads).toHaveLength(1)
+})
+
+// Load, and failing tests in files the PR does not change.
+
+/** A pipeline red on one step per log, and a read of the PR's changed files answering `files`. */
+function redOn(files: readonly string[] | null, ...logs: string[][]) {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf(logs.map((_, i) => [`step ${i}`, `failure`, 7 + i])))
+  logs.forEach((log, i) => ci.logs.set(`3/41/${7 + i}`, log))
+  const reads: number[] = []
+  const prFiles = () => {
+    reads.push(1)
+    return Promise.resolve(files)
+  }
+  return { ci, reads, prFiles, judge: () => judgeRed(ci, REPO, [URL], prFiles) }
+}
+
+const restartOn = (fault: string) => ({ kind: RedKind.Restart, pipelines: [REF], faults: [fault] })
+
+/** preact-components' check harness: one `FAIL` line per message, then its summary. */
+const harness = (...messages: string[]) => [
+  `  ok   the theme loads — 3 themes`,
+  ...messages.map((message, i) => `  FAIL check ${i} — ${message}`),
+  `INCOMPLETE — 1/${messages.length + 1} checks passed, but theme stopped part-way; the totals ` +
+  `count only the checks that ran`,
+]
+
+/** A `deno test` log with one ERRORS section per `[name, location, body]`, as Deno prints it. */
+function denoRed(sections: [name: string, at: string, body: string[]][], failed = sections.length) {
+  return [
+    `a passing test ... ok (3ms)`,
+    ``,
+    ` ERRORS `,
+    ``,
+    ...sections.flatMap(([name, at, body]) => [`${name} => ${at}`, ...body, ``]),
+    ` FAILURES `,
+    ``,
+    ...sections.map(([name, at]) => `${name} => ${at}`),
+    ``,
+    `FAILED | 3 passed | ${failed} failed (2s)`,
+    ``,
+    `error: Test failed`,
+  ]
+}
+
+const UNEQUAL = missed(`Values are not equal.`)
+/** Two tests failing on an assertion, in `a.test.ts` and `b.test.ts`. */
+const TWO_RED = denoRed([[`sums`, `./a.test.ts:4:6`, UNEQUAL], [
+  `names`,
+  `./b.test.ts:9:6`,
+  UNEQUAL,
+]])
+const GOTO = `Error: page.goto: Timeout 30000ms exceeded.`
+
+/** Playwright's list of failures and its summary, for one test in `spec` that failed on `error`. */
+const playwrightRed = (spec: string, error: string, summary = `notes › adds a note`) => [
+  `  1) [chromium] › ${spec}:12:3 › notes › adds a note`,
+  ``,
+  `    ${error}`,
+  ``,
+  `        at /woodpecker/src/${spec}:15:5`,
+  ``,
+  `  1 failed`,
+  `    [chromium] › ${spec}:12:3 › ${summary}`,
+  `  12 passed (40s)`,
+]
+
+Deno.test(`the recorded Runtime.evaluate timeout is a load fault, restarted without a files read`, async () => {
+  expect(classifyLog(evaluateTimeout.lines)).toEqual({ fault: `load`, tests: [] })
+  const { reads, judge } = redOn(null, evaluateTimeout.lines)
+  expect(await judge()).toEqual(restartOn(`load`))
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a harness log with a page.goto timeout beside a locator timeout goes to a lead`, async () => {
+  const log = harness(GOTO, `locator.waitFor: Timeout 20000ms exceeded.`)
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a harness log red only on a waitForFunction timeout goes to a lead`, async () => {
+  const log = harness(`page.waitForFunction: Timeout 20000ms exceeded.`)
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a Deno test red on a page.goto timeout is restarted even in a file the PR changes`, async () => {
+  const log = denoRed([[`opens`, `./e2e/a.test.ts:4:6`, [`error: ${GOTO}`]]])
+  expect(await redOn([`e2e/a.test.ts`], log).judge()).toEqual(restartOn(`load`))
+})
+
+Deno.test(`Deno tests failing in files the PR does not change are restarted after one files read`, async () => {
+  expect(classifyLog(TWO_RED)).toEqual({
+    fault: `untouched`,
+    tests: [`sums`, `names`],
+    files: [`a.test.ts`, `b.test.ts`],
+  })
+  const { reads, judge } = redOn([`src/a.ts`, `src/b.test.ts`], TWO_RED)
+  expect(await judge()).toEqual(restartOn(`untouched`))
+  expect(reads).toHaveLength(1)
+})
+
+Deno.test(`a failing Deno test in a file the PR changes goes to a lead naming that file`, async () => {
+  expect(await redOn([`src/a.ts`, `b.test.ts`], TWO_RED).judge()).toEqual({
+    kind: RedKind.Lead,
+    reason: `its test file "b.test.ts" failed, and the PR changes that file, so it was not ` +
+      `restarted`,
+  })
+})
+
+Deno.test(`failing tests whose PR files cannot be read in full go to a lead`, async () => {
+  const reason = `its tests failed, but the PR's changed files could not be read in full, so it ` +
+    `was not restarted`
+  for (const files of [null, Array.from({ length: 100 }, (_, i) => `src/${i}.ts`)]) {
+    expect(await redOn(files, TWO_RED).judge()).toEqual({ kind: RedKind.Lead, reason })
+  }
+})
+
+Deno.test(`a failing Deno test step located inside Deno itself goes to a lead`, async () => {
+  const log = denoRed([[`llms.txt is generated`, `ext:cli/40_test.js:239:28`, UNEQUAL]])
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a Deno summary counting more failures than error sections goes to a lead`, async () => {
+  const log = denoRed(
+    [[`sums`, `./a.test.ts:4:6`, UNEQUAL], [`names`, `./b.test.ts:9:6`, UNEQUAL]],
+    3,
+  )
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`failing tests in untouched files beside a type error or a refused connection go to a lead`, async () => {
+  for (const real of [`Type checking failed`, `Connection refused (os error 111)`]) {
+    const log = [real, ...TWO_RED]
+    expect(classifyLog(log).fault).toBeNull()
+    expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+  }
+})
+
+Deno.test(`a Playwright test failing in a spec the PR does not change is restarted`, async () => {
+  const log = playwrightRed(`e2e/x.e2e.ts`, `Error: expect(received).toBe(expected)`)
+  expect(classifyLog(log)).toEqual({
+    fault: `untouched`,
+    tests: [`notes › adds a note`],
+    files: [`e2e/x.e2e.ts`],
+  })
+  expect(await redOn([`src/a.ts`], log).judge()).toEqual(restartOn(`untouched`))
+})
+
+Deno.test(`a Playwright summary naming a test with no section goes to a lead`, async () => {
+  const log = playwrightRed(`e2e/x.e2e.ts`, `Error: expect(received).toBe(expected)`)
+  log.splice(6, 1, `  2 failed`)
+  log.splice(-1, 0, `    [chromium] › e2e/y.e2e.ts:3:3 › other`)
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a Playwright test failing in a spec the PR changes goes to a lead`, async () => {
+  const log = playwrightRed(`e2e/x.e2e.ts`, `Error: expect(received).toBe(expected)`)
+  expect(await redOn([`e2e/x.e2e.ts`], log).judge()).toEqual({
+    kind: RedKind.Lead,
+    reason: `its test file "e2e/x.e2e.ts" failed, and the PR changes that file, so it was not ` +
+      `restarted`,
+  })
+})
+
+Deno.test(`a load step beside a step failing in a file the PR changes goes to a lead`, async () => {
+  const { judge } = redOn([`b.test.ts`], evaluateTimeout.lines, TWO_RED)
+  expect((await judge()).kind).toBe(RedKind.Lead)
 })
 
 for (

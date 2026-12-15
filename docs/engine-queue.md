@@ -1054,12 +1054,15 @@ pipeline, its failed steps are read, service containers left out:
 | A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
+| Every failing check timed out loading the page, in any file                          | The pipelines restarted, once per head |
+| Failing tests in known files, one changed by the PR, or PR files unread or 100+      | A lead run                             |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
 A passing fault is a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
 a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
-refused connection or a wrong package checksum anywhere in the log is a real failure and wins. An
+refused connection or a wrong package checksum anywhere in the log is a real failure and wins,
+but for the kinds of failed test below. An
 uncaught `TimeoutError` whose stack frames all lie inside Deno (`ext:`), as when a smoke or e2e
 step's server misses its boot deadline under load, is a timeout too; one frame of the project's
 own code makes it a real failure. One
@@ -1074,7 +1077,23 @@ list of failures has a `Test timeout of …ms exceeded` line and a stack frame
 `at AxeBuilder.analyze (`, and the log shows no other real failure. It is restarted only when the
 PR changes no UI file (a path ending in `.tsx`, `.jsx`, `.css`, `.html`, `.svg`, `.vue` or
 `.svelte`, which could make the page itself too slow to check) and none of those tests' spec files;
-a pipeline with a clock miss and an axe-analyze timeout reads the PR's files once. A canceled pipeline is no failure of the code: a person, an agent, a
+a pipeline with a clock miss and an axe-analyze timeout reads the PR's files once.
+
+Two more kinds of failed test are restarted once per head, read from the failing checks a log
+accounts for: preact-components' harness lines `  FAIL <check> — <message>`, Deno's `ERRORS`
+sections (as many as its summary's failures, so a test file that failed to load makes it a real
+failure) and Playwright's list of failures (a section for each test its `N failed` summary names).
+Any other real failure in the log, such as a type error or a refused connection, rules both out.
+A load timeout is one whose every failing check timed out reaching the browser on a loaded host,
+`Runtime.evaluate did not answer within …ms` or `page.goto: Timeout …ms exceeded`. It is restarted
+whatever file it hits, without reading the PR's files. A locator, `waitForFunction` or
+`no result after …ms` timeout may be the page's own bug, so it is none. A failure outside the PR is one whose every
+failing test lies in a test file of the repository: a harness check names no file, and a location
+with a scheme (`ext:cli/40_test.js`, a failing Deno test step) is no file. It is restarted only
+when the PR's files, read once with the clock and axe cases, change none of those files; else a
+lead run whose reason names the changed one. A head red again after that restart gets a lead run,
+which decides whether the test is flaky. A step that lost its container is not recognised: no
+such log was found to match. A canceled pipeline is no failure of the code: a person, an agent, a
 newer push or the CI server itself (as when its agent dies) stopped it. Woodpecker 3.21 ends a
 pipeline that hits its time limit the same way as a
 cancel: `killed`, its running step `killed` with error `Canceled`. So the engine reads the

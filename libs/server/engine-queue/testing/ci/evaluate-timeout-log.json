@@ -1,0 +1,20 @@
+{
+  "source": "Woodpecker step log, decoded, lines 1-4, 108-112 and 474-478 of 478: spy4x/preact-components (repo 9) pipeline 5581, step 163696 (verify: the theme checks stopped on a Runtime.evaluate timeout under load)",
+  "recordedAt": "2026-12-16",
+  "lines": [
+    "▶  export PATH=\"/woodpecker/bin:${PATH}\" CHROME_PATH=\"$(echo /ms-playwright/chromium-*/chrome-linux64/chrome)\"",
+    "▶  deno task --cwd pages verify --except=ui,e2e",
+    "\u001b[0m\u001b[32mTask\u001b[0m \u001b[0m\u001b[36mverify\u001b[0m bash ../infra/scripts/heavy.sh deno run -A verify.ts '--except=ui,e2e'",
+    "static phase — /woodpecker/src/github.com/spy4x/preact-components/pages/dist",
+    "  ok   the frame the SWUpdater bar contrast check loads leaves the shared page where it was — scrollY 0 → 0",
+    "  ok   in light and dark, the SWUpdater bar's message and dismiss, the dismiss under a real hover, and .btn-warning at rest and hovered read at 4.5:1 or better — light: bar oklch(0.646 0.222 41.116), message 5.62:1, dismiss 5.62:1, dismiss hovered 7.11:1, reload chip 20.13:1; .btn-warning 5.62:1, hovered 6.23:1; dark: bar oklch(0.646 0.222 41.116), message 5.62:1, dismiss 5.62:1, dismiss hovered 7.11:1, reload chip 17.75:1; .btn-warning 5.62:1, hovered 5.82:1",
+    "  FAIL the theme checks ran to completion — Runtime.evaluate did not answer within 15000ms (last completed check: in light and dark, the SWUpdater bar's message and dismiss, the dismiss under a real hover, and .btn-warning at rest and hovered read at 4.5:1 or better)",
+    "  ok   every glyph's name fits its cell on a phone, three glyphs to a row — 0 of 120 names cut off, 3 per row at 375 px",
+    "  ok   on the light theme, every gallery glyph draws inside its 24 px box in the text colour, at 3:1 or more against its cell — 120 glyphs, 0 hovered, lowest ratio 6.87:1",
+    "  ok   the run left deno.lock as it found it — byte for byte",
+    "  ok   deno.lock records no specifier without a version — 75 specifiers, each with a version",
+    "��",
+    "INCOMPLETE — 468/469 checks passed, but theme stopped part-way; the totals count only the checks that ran",
+    "FILTERED: ran theme, icons, ui-guide, pages, signals, system, crud, charts, map, left out ui, e2e — not a full run on its own"
+  ]
+}

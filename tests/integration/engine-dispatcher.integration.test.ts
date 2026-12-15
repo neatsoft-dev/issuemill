@@ -68,6 +68,7 @@ import {
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { fakeCi, pipelineOf, pipelineUrl } from "@server/engine-queue/testing/fake-ci.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -2348,6 +2349,89 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
       { pr: GATE_PR, head: GATE_HEAD, act: 2 },
     ])
     expect(fake.calls.filter(isMerge)).toEqual([])
+  })
+})
+
+/**
+ * {@link gatePassedGh} red on one Woodpecker pipeline whose only failed step is a Deno test in
+ * `tests/b.test.ts`, while the PR changes only `src/a.ts`.
+ */
+function redInUntouchedFile() {
+  const fake = gatePassedGh()
+  const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: pipelineUrl(41) }
+  fake.mergeViews.set(GATE_PR, {
+    ...fake.mergeViews.get(GATE_PR) as object,
+    statusCheckRollup: [red],
+  })
+  fake.pullFiles.set(GATE_PR, { files: [{ path: `src/a.ts` }] })
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7]]))
+  ci.logs.set(`3/41/7`, [
+    ` ERRORS `,
+    ``,
+    `sums => ./tests/b.test.ts:4:6`,
+    `error: AssertionError: Values are not equal.`,
+    ``,
+    ` FAILURES `,
+    ``,
+    `sums => ./tests/b.test.ts:4:6`,
+    ``,
+    `FAILED | 3 passed | 1 failed (2s)`,
+    ``,
+    `error: Test failed`,
+  ])
+  return { fake, ci }
+}
+
+/** Passes at `minutes` after {@link NOW} on {@link redInUntouchedFile}: its merge-green lines. */
+async function untouchedPasses(sql: postgres.Sql, minutes: number[]) {
+  await liveShop(sql)
+  const { fake, ci } = redInUntouchedFile()
+  const started: StartInput[] = []
+  const { deps } = starter(sql, (input) => {
+    started.push(input)
+    return Promise.resolve()
+  })
+  const log: string[] = []
+  for (const at of minutes.map((m) => new Date(NOW.getTime() + m * 60_000))) {
+    await freshUsage(sql, at)
+    const tick = {
+      sql,
+      github: ghCli(fake.exec),
+      now: () => at,
+      signals: signals(),
+      conditions: conditions(),
+      scan: () => Promise.resolve(true),
+    }
+    await startingPass(tick, { ...deps, now: () => at }, (text) => log.push(text), ci)
+  }
+  const lines = log.filter((line) => line.startsWith(`merge-green: ${GATE_PR}`))
+  return { lines, ci, lead: started.filter((input) => input.issue === GATE_PR) }
+}
+
+Deno.test(`a gate-passed PR red only in a test file it does not change is restarted in one pass`, async () => {
+  await withSchema(async (sql) => {
+    const { lines, ci, lead } = await untouchedPasses(sql, [0])
+    expect(ci.restarts).toEqual([`3/41`])
+    expect(lines).toEqual([
+      `merge-green: ${GATE_PR} restarted 1 pipeline(s) on untouched at aaaaaaa`,
+    ])
+    expect(lead).toEqual([])
+    expect(await sql`SELECT pr, head, act FROM ci_red_heads`).toEqual([
+      { pr: GATE_PR, head: GATE_HEAD, act: RedAct.Restarted },
+    ])
+  })
+})
+
+Deno.test(`a second red in a test file the PR does not change starts a lead run`, async () => {
+  await withSchema(async (sql) => {
+    const { lines, ci, lead } = await untouchedPasses(sql, [0, 11, 22])
+    expect(ci.restarts).toEqual([`3/41`])
+    expect(lines.filter((line) => line.includes(`started a lead run`))).toHaveLength(1)
+    expect(lead).toHaveLength(1)
+    expect(lead[0].brief).toContain(
+      `${GATE_PR} is red: it failed again after one restart at aaaaaaa`,
+    )
   })
 })
 
