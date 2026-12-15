@@ -169,12 +169,20 @@ async function twoGroups(sql: postgres.Sql) {
   return { admin, mine: await engineGroup(sql), other }
 }
 
-/** A run of the new engine on `ref` that started at {@link NOW}, at its estimate of `usd`. */
-async function runToday(sql: postgres.Sql, ref: string, usd: number) {
+/**
+ * A run of the new engine on `ref` that started at {@link NOW}, at its estimate of `usd`, on
+ * `account` (the column's default, `personal`, which these tests put in no group).
+ */
+async function runToday(
+  sql: postgres.Sql,
+  ref: string,
+  usd: number,
+  account = `personal`,
+) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-      max_turns, started_at, status, issue, estimate_micros)
+      max_turns, started_at, status, issue, estimate_micros, account)
     VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/u/sync/code', 10800,
-      100000000, 99999, ${NOW}, 1, ${ref}, ${usd * 1_000_000})`
+      100000000, 99999, ${NOW}, 1, ${ref}, ${usd * 1_000_000}, ${account})`
 }
 
 Deno.test(`a run with no project counts against the group of the account it ran on`, async () => {
@@ -194,6 +202,19 @@ Deno.test(`a run with no project counts against the group of the account it ran 
     )
     expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBeNull()
     expect(await readAccountGroupHold(app, `nobody`, NOW)).toBeNull()
+  })
+})
+
+Deno.test(`a run on another group's account counts against its project's group, not the account's`, async () => {
+  await withSchema(async (sql, app) => {
+    const { mine, other } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id IN (${mine}, ${other})`
+    // The project `shop` is on `neatsoft`, but this run of it signed in as the client.
+    await runToday(sql, `acme/shop#1`, 5, `client`)
+    expect([...await readGroupHolds(app, NOW)]).toEqual([
+      [`shop`, `group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`],
+    ])
+    expect(await readAccountGroupHold(app, `client`, NOW)).toBeNull()
   })
 })
 

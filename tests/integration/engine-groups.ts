@@ -79,7 +79,28 @@ export async function otherGroupRun(
   return { id, group }
 }
 
-/** Makes `userId` a member of `group` (the engine's by default), so its accounts and projects are in their scope. */
+/**
+ * A running run of the new engine on the issue `acme/shop#1`, whose project `shop` is on the
+ * account `neatsoft` of the {@link engineGroup}, though the run itself ran on the account `client`
+ * of the {@link otherGroup}, as a project moved to another account since leaves it. A run's project
+ * decides its group before its account does, so it belongs to the engine's group. Answers its id,
+ * its project's group and its account's.
+ */
+export async function movedProjectRun(
+  sql: postgres.Sql,
+): Promise<{ id: string; project: string; account: string }> {
+  await onAccount(sql, `shop`, `neatsoft`)
+  const account = await otherGroup(sql)
+  await accountInGroup(sql, `client`, account)
+  const id = uuidV7()
+  await insertRun(sql, { ...RUN, id, issue: `acme/shop#1`, account: `client` })
+  return { id, project: await engineGroup(sql), account }
+}
+
+/**
+ * Makes `userId` a member of `group` (the engine's by default), so its accounts and projects are
+ * in their scope.
+ */
 export async function joinEngineGroup(
   sql: postgres.Sql,
   userId: number,

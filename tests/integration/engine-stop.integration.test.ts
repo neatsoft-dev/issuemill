@@ -29,7 +29,7 @@ import {
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
-import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
+import { joinEngineGroup, movedProjectRun, otherGroupRun } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -345,6 +345,21 @@ Deno.test(`a stop of a run of a group the administrator is in is asked`, async (
         detail: `api stop now by user ${admin}`,
       },
     ])
+  })
+})
+
+Deno.test(`a stop of a run on another group's account follows its project's group, not the account's`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const run = await movedProjectRun(sql)
+    await joinEngineGroup(sql, admin, run.account)
+    const stop = () => api(app, { id: admin, role: UserRole.ADMIN }).stop(run.id, true)
+    expect((await stop()).status).toBe(404)
+    expect((await written(sql)).events).toEqual([])
+
+    await joinEngineGroup(sql, admin, run.project)
+    expect((await stop()).status).toBe(200)
+    expect((await written(sql)).events).toHaveLength(1)
   })
 })
 

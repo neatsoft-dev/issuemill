@@ -1,9 +1,9 @@
 /**
  * Groups own Claude accounts and projects (docs/engine-projects.md, "Groups"): `account_groups`
  * says which group each account belongs to, and `project_accounts` each project's account and
- * group, whose pair the database ties to `account_groups`. This module is the one place that reads
- * a project's, an account's or a run's group and the groups a person may see, so per-group limits and
- * statistics reuse it.
+ * group, whose pair the database ties to `account_groups`. This module is the one place that
+ * reads a project's, an account's or a run's group and the groups a person may see, so per-group
+ * limits and statistics reuse it.
  *
  * @module
  */
