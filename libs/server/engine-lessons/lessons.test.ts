@@ -115,14 +115,53 @@ Deno.test(`a refusal reason is its first line without the CLI's advice, secrets 
   )
   expect(refusalReason(`PreToolUse:Bash hook error: refused TOKEN=s1cret\nmore`))
     .toBe(`PreToolUse:Bash hook error: refused TOKEN=<REDACTED>`)
-  expect(refusalReason(`r`.repeat(DENIED_REASON_MAX * 2))).toBe(`r`.repeat(DENIED_REASON_MAX))
   expect(refusalReason(`  \nsecond line`)).toBe(null)
 })
 
-Deno.test(`a denied lesson names why its call was refused when that is known`, () => {
-  const call = { id: `toolu_1`, detail: `Bash: ls /runs` }
-  expect(deniedLesson(call, `no allow rule`)).toBe(`Bash: ls /runs (refused: no allow rule)`)
-  expect(deniedLesson(call, undefined)).toBe(`Bash: ls /runs`)
+Deno.test(`a refusal reason keeps only its first sentence`, () => {
+  expect(refusalReason(
+    `Claude Code can't be sure it read this command the way the shell will. This requires ` +
+      `explicit approval.  A command that deletes nothing passes.`,
+  )).toBe(`Claude Code can't be sure it read this command the way the shell will.`)
+  expect(refusalReason(`Refused near ./a.ts and v1.2.\tMore`)).toBe(`Refused near ./a.ts and v1.2.`)
+})
+
+Deno.test(`a refusal reason with no sentence end is cut to its cap`, () => {
+  expect(DENIED_REASON_MAX).toBe(160)
+  expect(refusalReason(`r`.repeat(DENIED_REASON_MAX * 2))).toBe(`r`.repeat(DENIED_REASON_MAX))
+})
+
+const listing = { id: `toolu_1`, detail: `Bash: ls /runs` }
+
+Deno.test(`a denied lesson names the guard and the reason before the command`, () => {
+  expect(
+    deniedLesson(listing, { guard: `safetyCheck`, reason: `Not sure how the shell reads it.` }),
+  )
+    .toBe(`Bash (refused by safetyCheck: Not sure how the shell reads it.): ls /runs`)
+})
+
+Deno.test(`a denied lesson with a reason and no guard names the reason before the command`, () => {
+  const reason = refusalReason(`PreToolUse:Bash hook error: blocked GH_TOKEN=s1`) ?? undefined
+  expect(deniedLesson(listing, { reason }))
+    .toBe(`Bash (refused: PreToolUse:Bash hook error: blocked GH_TOKEN=<REDACTED>): ls /runs`)
+})
+
+Deno.test(`a denied lesson with a guard and no reason names the guard before the command`, () => {
+  expect(deniedLesson(listing, { guard: `mode` })).toBe(`Bash (refused by mode): ls /runs`)
+})
+
+Deno.test(`a denied lesson with neither guard nor reason is the call alone`, () => {
+  expect(deniedLesson(listing, undefined)).toBe(`Bash: ls /runs`)
+  expect(deniedLesson(listing, {})).toBe(`Bash: ls /runs`)
+})
+
+Deno.test(`a denied lesson of a call with no command names why after the tool`, () => {
+  const call = { id: `toolu_1`, detail: `WebFetch` }
+  expect(deniedLesson(call, { guard: `mode`, reason: `No.` })).toBe(
+    `WebFetch (refused by mode: No.)`,
+  )
+  expect(deniedLesson(call, { reason: `No.` })).toBe(`WebFetch (refused: No.)`)
+  expect(deniedLesson(call, {})).toBe(`WebFetch`)
 })
 
 Deno.test(`denials that are no list give no denied lesson`, () => {

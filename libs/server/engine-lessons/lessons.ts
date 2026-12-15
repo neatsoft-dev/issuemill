@@ -20,8 +20,8 @@ export const LESSON_EXPIRY_DAYS = 7
  * (`scrubCommand` from `@spy4x/platform`): a cap on size only, so a real command is kept whole.
  */
 export const DENIED_COMMAND_MAX = 2000
-/** How much of the reason a command was refused a `denied` lesson keeps. */
-export const DENIED_REASON_MAX = 300
+/** How much of the reason a command was refused a `denied` lesson keeps: its first sentence. */
+export const DENIED_REASON_MAX = 160
 /** How much of a refused tool's name a `denied` lesson keeps. */
 export const DENIED_TOOL_MAX = 200
 /** The most `denied` lessons one run's result adds. */
@@ -227,18 +227,35 @@ export function deniedCalls(denials: unknown): DeniedCall[] {
 }
 
 /**
- * Why a call was refused, from its error result's text: the first line, before the CLI's advice
- * that starts at `IMPORTANT:`, secrets masked, at most {@link DENIED_REASON_MAX} characters; null
- * when nothing is left.
+ * Why a call was refused, from its error result's text: its first sentence (cut after the first
+ * period followed by whitespace, at a newline or at the CLI's advice that starts at `IMPORTANT:`),
+ * secrets masked, at most {@link DENIED_REASON_MAX} characters; null when nothing is left.
  */
 export function refusalReason(text: string): string | null {
-  const first = text.split(/\n|\bIMPORTANT:/)[0]
+  const first = text.split(/\n|\bIMPORTANT:|(?<=\.)\s/)[0]
   return oneLine(first, DENIED_REASON_MAX) || null
 }
 
-/** A `denied` lesson's detail: the call's, and why it was refused when that is known. */
-export function deniedLesson(call: DeniedCall, reason: string | null | undefined): string {
-  return reason ? `${call.detail} (refused: ${reason})` : call.detail
+/** What the run's events say about one refused call: the guard that refused it, and why. */
+export interface Refusal {
+  /** Claude Code's `decision_reason_type`, such as `mode` or `safetyCheck`. */
+  guard?: string
+  /** From {@link refusalReason}. */
+  reason?: string
+}
+
+/**
+ * A `denied` lesson's detail: the call's tool, then the guard and the reason it was refused when
+ * they are known, then its command or file path, so a short quote of the lesson still says why:
+ * `Bash (refused by safetyCheck: <reason>): <command>`. The tool ends at the detail's first `: `.
+ */
+export function deniedLesson(call: DeniedCall, refusal: Refusal | undefined): string {
+  const { guard, reason } = refusal ?? {}
+  if (!guard && !reason) return call.detail
+  const cut = call.detail.indexOf(`: `)
+  const tool = cut < 0 ? call.detail : call.detail.slice(0, cut)
+  const target = cut < 0 ? `` : call.detail.slice(cut)
+  return `${tool} (refused${guard ? ` by ${guard}` : ``}${reason ? `: ${reason}` : ``})${target}`
 }
 
 /**

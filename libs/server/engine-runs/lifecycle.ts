@@ -692,7 +692,7 @@ const Denied = type({ id: `string | null`, detail: `string` }).array()
 
 /**
  * The `denied` lesson details of the calls the run's result event kept (`toOutcome`), each with
- * why it was refused when its error result in `events` (`size` bytes) says so, or none.
+ * the guard that refused it and why, as far as its events in `events` (`size` bytes) say.
  */
 async function deniedOf(
   files: RunFilesPort,
@@ -704,8 +704,8 @@ async function deniedOf(
   if (denied instanceof type.errors) return []
   const calls = denied.slice(0, DENIALS_MAX)
   const ids = new Set(calls.flatMap((call) => call.id ? [call.id] : []))
-  const reasons = ids.size > 0 ? await readDenialReasons(files, events, size, ids) : new Map()
-  return calls.map((call) => deniedLesson(call, call.id ? reasons.get(call.id) : null))
+  const refusals = ids.size > 0 ? await readDenialReasons(files, events, size, ids) : new Map()
+  return calls.map((call) => deniedLesson(call, call.id ? refusals.get(call.id) : undefined))
 }
 
 /**

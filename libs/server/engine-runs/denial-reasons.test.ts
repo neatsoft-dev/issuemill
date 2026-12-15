@@ -20,6 +20,22 @@ const toolResult = (id: string, content: unknown, isError = true) =>
     },
   })
 
+/** A `permission_denied` event naming the guard that refused call `id`, as Claude Code writes it. */
+const permissionDenied = (id: string, guard: unknown) =>
+  JSON.stringify({
+    type: `system`,
+    subtype: `permission_denied`,
+    tool_name: `Bash`,
+    tool_use_id: id,
+    decision_reason_type: guard,
+    decision_reason: `Refused.`,
+    message: `Refused.`,
+  })
+
+const SAFETY =
+  `Claude Code can't be sure it read this command the way the shell will. This requires ` +
+  `explicit approval. A command that deletes nothing passes.`
+
 async function reasons(lines: string[], ids: string[]) {
   const files = fakeFiles()
   files.append(EVENTS, `${lines.join(`\n`)}\n`)
@@ -39,9 +55,51 @@ Deno.test(`a refused call's reason is its error result's text before the CLI's a
     toolResult(`toolu_other`, `not asked for`),
   ], [`toolu_1`, `toolu_2`, `toolu_3`])
   expect(Object.fromEntries(found)).toEqual({
-    toolu_1:
-      `Permission to use Bash has been denied because Claude Code is running in don't ask mode.`,
-    toolu_2: `PreToolUse:Bash hook error: blocked GH_TOKEN=<REDACTED>`,
+    toolu_1: {
+      reason:
+        `Permission to use Bash has been denied because Claude Code is running in don't ask mode.`,
+    },
+    toolu_2: { reason: `PreToolUse:Bash hook error: blocked GH_TOKEN=<REDACTED>` },
+  })
+})
+
+Deno.test(`a refused call's guard is its permission_denied event's reason type`, async () => {
+  const { found } = await reasons([
+    permissionDenied(`toolu_1`, `safetyCheck`),
+    toolResult(`toolu_1`, SAFETY),
+    permissionDenied(`toolu_2`, `mode`),
+  ], [`toolu_1`, `toolu_2`])
+  expect(Object.fromEntries(found)).toEqual({
+    toolu_1: {
+      guard: `safetyCheck`,
+      reason: `Claude Code can't be sure it read this command the way the shell will.`,
+    },
+    toolu_2: { guard: `mode` },
+  })
+})
+
+Deno.test(`a guard that is no short plain name is dropped and the reason kept`, async () => {
+  for (const guard of [`a b`, `g${`x`.repeat(40)}`, 7, null, `-mode`]) {
+    const { found } = await reasons([
+      permissionDenied(`toolu_1`, guard),
+      toolResult(`toolu_1`, `PreToolUse:Bash hook error: no`),
+    ], [`toolu_1`])
+    expect(Object.fromEntries(found)).toEqual({
+      toolu_1: { reason: `PreToolUse:Bash hook error: no` },
+    })
+  }
+  const longest = `g${`x`.repeat(39)}`
+  const { found } = await reasons([permissionDenied(`toolu_1`, longest)], [`toolu_1`])
+  expect(found.get(`toolu_1`)).toEqual({ guard: longest })
+})
+
+Deno.test(`a permission_denied event for another call is ignored`, async () => {
+  const { found } = await reasons([
+    permissionDenied(`toolu_other`, `mode`),
+    toolResult(`toolu_1`, `PreToolUse:Bash hook error: no`),
+  ], [`toolu_1`])
+  expect(Object.fromEntries(found)).toEqual({
+    toolu_1: { reason: `PreToolUse:Bash hook error: no` },
   })
 })
 
@@ -50,7 +108,7 @@ Deno.test(`a call with two error results keeps the first one's reason`, async ()
     toolResult(`toolu_1`, `PreToolUse:Bash hook error: first`),
     toolResult(`toolu_1`, `PreToolUse:Bash hook error: second`),
   ], [`toolu_1`])
-  expect(found.get(`toolu_1`)).toBe(`PreToolUse:Bash hook error: first`)
+  expect(found.get(`toolu_1`)?.reason).toBe(`PreToolUse:Bash hook error: first`)
 })
 
 const filler = JSON.stringify({ type: `assistant`, message: { content: [`x`.repeat(1000)] } })
@@ -64,7 +122,7 @@ Deno.test(`a refusal reason is found in a later chunk of a large events file`, a
     [...moreThanAChunk, toolResult(`toolu_1`, DONT_ASK)],
     [`toolu_1`],
   )
-  expect(found.get(`toolu_1`)).toContain(`don't ask mode`)
+  expect(found.get(`toolu_1`)?.reason).toContain(`don't ask mode`)
   expect(files.reads.length).toBeGreaterThan(1)
 })
 

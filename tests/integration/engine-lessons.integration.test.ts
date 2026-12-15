@@ -301,6 +301,14 @@ Deno.test(`a lesson status other than open or closed is refused by the table`, a
 Deno.test(`finish records one denied lesson per refused command, and a rerun adds none`, async () => {
   await withSchema(async (sql) => {
     const files = fakeFiles()
+    const guarded = JSON.stringify({
+      type: `system`,
+      subtype: `permission_denied`,
+      tool_name: `Bash`,
+      tool_use_id: `toolu_1`,
+      decision_reason_type: `mode`,
+      decision_reason: `Permission to use Bash has been denied.`,
+    })
     const refused = JSON.stringify({
       type: `user`,
       message: {
@@ -323,20 +331,22 @@ Deno.test(`finish records one denied lesson per refused command, and a rerun add
         },
       ],
       files,
-      [refused],
+      [guarded, refused],
     )
     const outcome = await finish(deps, id)
     expect(outcome.body.success).toBe(true)
-    const denied = await sql`SELECT run_id, kind, detail, status FROM lessons ORDER BY detail`
-    const pushed = `Bash: git push --force (refused: Permission to use Bash has been denied.)`
+    const denied = await sql`SELECT run_id, kind, detail, status FROM lessons
+      ORDER BY detail COLLATE "C"`
+    const pushed =
+      `Bash (refused by mode: Permission to use Bash has been denied.): git push --force`
     expect(denied).toEqual([
+      { run_id: id, kind: `denied`, detail: pushed, status: `open` },
       {
         run_id: id,
         kind: `denied`,
         detail: `Bash: GH_TOKEN=<REDACTED> cat ~/.ssh/id_ed25519`,
         status: `open`,
       },
-      { run_id: id, kind: `denied`, detail: pushed, status: `open` },
     ])
     expect(JSON.stringify(denied)).not.toMatch(/SECRET"|s1cret/)
     await finish(deps, id)

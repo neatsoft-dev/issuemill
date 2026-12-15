@@ -52,18 +52,28 @@ nothing.
 ## Denied commands
 
 When `finish` closes a run ([engine-runs.md](engine-runs.md)), each distinct command in its result
-event's `permission_denials` becomes one open lesson of kind `denied`: the tool's name, its
-command (or its file path) on one line, and why it was refused, as
-`Bash: ls /runs/x (refused: Permission to use Bash has been denied because …)`. The reason is the
-first line of the call's error result in `events.jsonl`, joined by its `tool_use_id`, so the retro
-never needs the run folder; a call with no such result keeps no reason.
+event's `permission_denials` becomes one open lesson of kind `denied`: the tool's name, then
+which guard refused it and why, then its command (or its file path) on one line, as
+`Bash (refused by mode: Permission to use Bash has been denied because …): ls /runs/x`. Why comes
+before the command because a brief quotes each lesson cut at 300 characters, and a command can be
+longer. Both are read from the run's `events.jsonl`, joined by the call's `tool_use_id`, so the
+retro never needs the run folder:
+
+- The guard is the `decision_reason_type` of the call's `system` event of subtype
+  `permission_denied`, such as `mode`, `safetyCheck` or `subcommandResults`, kept only as a plain
+  name of at most 40 letters, digits, `_` and `-`.
+- The reason is the first sentence of the call's error result: its text up to the first period
+  followed by whitespace, a newline, or the CLI's advice that starts at `IMPORTANT:`.
+
+A lesson with only one of them reads `Bash (refused by mode): …` or `Bash (refused: …): …`, and
+one with neither stays `Bash: …`. Lessons stored before this shape keep theirs.
 
 Secrets in the command and the reason are masked as `<REDACTED>` before anything is stored, by
 `scrubCommand` from `@spy4x/platform/universal/error-reporter`: URL credentials and queries,
 `Authorization:` and cookie headers, `Bearer` values, JWTs, private keys, prefixed tokens (`ghp_`,
 `sk-`, `AKIA` and the like), `NAME=value` with a secret-looking name, secret flags
 (`--password …`) and `-u user:password`; its JSDoc lists the rest. The command keeps up to 2,000
-characters after masking, a cap on size only, and the reason up to 300. Nothing else of the tool's input is kept; the engine drops it
+characters after masking, a cap on size only, and the reason up to 160. Nothing else of the tool's input is kept; the engine drops it
 while it reads the result event, so it never reaches the database. A run adds at most 100 such
 lessons, and a second `finish` adds none. When they cannot be stored, the run still closes:
 `lessonError` and an error event say why.
