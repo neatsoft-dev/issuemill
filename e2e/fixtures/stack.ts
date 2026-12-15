@@ -8,14 +8,7 @@ import {
 import { gotoApp, signIn } from "./app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { ADMIN, signUpWithCode } from "./sign-up.ts"
-import {
-  errorText,
-  mayTryAgain,
-  WARM_ATTEMPTS,
-  WARM_BUDGET,
-  WARM_TIMEOUT,
-  warmUpFailure,
-} from "./warm-up.ts"
+import { WARM_BUDGET, WARM_TIMEOUT, warmUpAttempts } from "./warm-up.ts"
 
 const WARM_PASSWORD = "Passw0rd!"
 
@@ -94,29 +87,17 @@ async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string,
     throw new Error(`warm-up set-role failed: ${promoted.status()} ${await promoted.text()}`)
   }
   try {
-    for (let attempt = 1;; attempt++) {
-      const context = await browser.newContext({ baseURL })
-      // A navigation has its own default in the config, so both are set.
-      context.setDefaultTimeout(WARM_TIMEOUT)
-      context.setDefaultNavigationTimeout(WARM_TIMEOUT)
-      // At the deadline the context closes, so whatever the attempt waits on fails at once.
-      const deadline = setTimeout(
-        () => void context.close().catch(() => {}),
-        Math.max(0, WARM_BUDGET - (Date.now() - started)),
-      )
-      try {
-        await browseApp(context, email, headers)
-        break
-      } catch (error) {
-        const elapsed = Date.now() - started
-        if (!mayTryAgain(attempt, elapsed)) throw warmUpFailure(attempt, elapsed, error)
-        const reason = errorText(error).split("\n")[0]
-        console.warn(`warm-up attempt ${attempt} of ${WARM_ATTEMPTS} failed, again: ${reason}`)
-      } finally {
-        clearTimeout(deadline)
-        await context.close()
-      }
-    }
+    await warmUpAttempts({
+      open: async () => {
+        const context = await browser.newContext({ baseURL })
+        // A navigation has its own default in the config, so both are set.
+        context.setDefaultTimeout(WARM_TIMEOUT)
+        context.setDefaultNavigationTimeout(WARM_TIMEOUT)
+        return context
+      },
+      browse: (context) => browseApp(context, email, headers),
+      close: (context) => context.close(),
+    }, () => Date.now() - started)
   } catch (error) {
     // The warm-up's own error is the one to report; a cleanup that fails as well is added to it.
     await cleanup().catch((cleanupError) => {

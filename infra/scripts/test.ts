@@ -684,9 +684,10 @@ async function tee(args: string[]): Promise<{ success: boolean; output: string }
 
 /**
  * Runs the given paths, each with its group's permissions, printing everything as it comes. A
- * `--filter` that selects no test in any of them fails the run with `FILTER_MISSED`.
+ * `--filter` that selects no test in any of them fails the run with `FILTER_MISSED`. `run` runs
+ * `deno` with the given arguments.
  */
-async function runPaths(paths: string[], extra: string[]): Promise<number> {
+export async function runPaths(paths: string[], extra: string[], run = tee): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
   for (const path of paths) {
     const group = groupOf(path)
@@ -699,9 +700,9 @@ async function runPaths(paths: string[], extra: string[]): Promise<number> {
   let code = 0
   let output = ``
   for (const [group, groupPaths] of runs) {
-    const run = await tee(testArgs(group, groupPaths, extra))
-    if (!run.success) code = 1
-    output += run.output
+    const result = await run(testArgs(group, groupPaths, extra))
+    if (!result.success) code = 1
+    output += result.output
   }
   if (code === 0 && filterMissed(output)) {
     console.error(FILTER_MISSED)

@@ -353,17 +353,21 @@ describe("group import routes", () => {
     const body = `${header}${Array(count).fill("{}").join(",")}]}}`
     expect(body.length).toBeLessThan(GROUP_IMPORT_MAX_BYTES)
     // Counts the reads rather than timing them: each note read is synchronous work on the API's
-    // thread, so the list must be refused by its length before the first one.
+    // thread, so the list must be refused by its length before the first one. Any work on a note,
+    // by index, loop or iterator, reads its element, so the count misses none of it.
     let reads = 0
-    const counted = new PostgresGroupPorter(noDatabase, [tagPortable, {
-      ...notePortable,
-      parse: (item: unknown) => {
-        reads++
-        return notePortable.parse(item)
-      },
-    }])
-    const response = await app({ porter: { check: (...args) => counted.check(...args) } })
-      .request(post("/import/check", body))
+    const porter = new PostgresGroupPorter(noDatabase, [tagPortable, notePortable])
+    const check: GroupFilePorter["check"] = (file, allowances) => {
+      const parts = (file as { aggregates: { notes: unknown[] } }).aggregates
+      parts.notes = new Proxy(parts.notes, {
+        get: (notes, key, receiver) => {
+          if (typeof key === `string` && /^\d+$/.test(key)) reads++
+          return Reflect.get(notes, key, receiver)
+        },
+      })
+      return porter.check(file, allowances)
+    }
+    const response = await app({ porter: { check } }).request(post("/import/check", body))
     expect(reads).toBe(0)
     expect(response.status).toBe(422)
     expect(

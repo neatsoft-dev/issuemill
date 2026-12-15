@@ -1,5 +1,71 @@
 import { expect } from "@std/expect"
-import { mayTryAgain, WARM_ATTEMPTS, WARM_BUDGET, WARM_TIMEOUT, warmUpFailure } from "./warm-up.ts"
+import { stub } from "@std/testing/mock"
+import {
+  mayTryAgain,
+  WARM_ATTEMPTS,
+  WARM_BUDGET,
+  WARM_TIMEOUT,
+  warmUpAttempts,
+  warmUpFailure,
+} from "./warm-up.ts"
+
+/**
+ * Runs `warmUpAttempts` with attempts that fail while `fails` says so, each taking `took` ms of a
+ * fake clock, and records the contexts opened and closed and the warnings.
+ */
+async function attempts(fails: (attempt: number) => boolean, took = 1_000) {
+  const log: string[] = []
+  let now = 0
+  let opened = 0
+  const warn = stub(console, `warn`, (message) => void log.push(`warn: ${message}`))
+  try {
+    await warmUpAttempts({
+      open: () => Promise.resolve(++opened),
+      browse: (context) => {
+        log.push(`browse ${context}`)
+        now += took
+        return fails(context)
+          ? Promise.reject(new Error(`attempt ${context} failed\nits details`))
+          : Promise.resolve()
+      },
+      close: (context) => {
+        log.push(`close ${context}`)
+        return Promise.resolve()
+      },
+    }, () => now)
+    return { log }
+  } catch (error) {
+    return { log, error: error as Error }
+  } finally {
+    warn.restore()
+  }
+}
+
+Deno.test(`the warm-up tries again in a fresh context after a failed attempt`, async () => {
+  const { log, error } = await attempts((attempt) => attempt === 1)
+  expect(error).toBeUndefined()
+  expect(log).toEqual([
+    `browse 1`,
+    `warn: warm-up attempt 1 of ${WARM_ATTEMPTS} failed, again: attempt 1 failed`,
+    `close 1`,
+    `browse 2`,
+    `close 2`,
+  ])
+})
+
+Deno.test(`the warm-up fails with the last error after its last attempt fails`, async () => {
+  const { log, error } = await attempts(() => true)
+  expect(log.filter((line) => line.startsWith(`browse`))).toHaveLength(WARM_ATTEMPTS)
+  expect(log.at(-1)).toBe(`close ${WARM_ATTEMPTS}`)
+  expect(error?.message).toContain(`failed after ${WARM_ATTEMPTS} of ${WARM_ATTEMPTS} attempts`)
+  expect(error?.message).toContain(`The last attempt: attempt ${WARM_ATTEMPTS} failed\nits details`)
+})
+
+Deno.test(`the warm-up stops early when its time for one more page is spent`, async () => {
+  const { log, error } = await attempts(() => true, WARM_BUDGET - WARM_TIMEOUT + 1)
+  expect(log).toEqual([`browse 1`, `close 1`])
+  expect(error?.message).toContain(`failed after 1 of ${WARM_ATTEMPTS} attempts`)
+})
 
 Deno.test(`the warm-up's failure keeps every line of the last error, not only its first`, () => {
   const last = new Error(

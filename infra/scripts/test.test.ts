@@ -1,14 +1,17 @@
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
 import {
   changesOf,
   failuresOf,
   filesLine,
   filesRun,
+  FILTER_MISSED,
   filterMissed,
   groupOf,
   GROUPS,
   relatedFlags,
   runAllReason,
+  runPaths,
   selectable,
   splitArgs,
   testArgs,
@@ -183,6 +186,37 @@ Deno.test("fails a filter that selects no test, as one naming only an it() in a 
   expect(filterMissed(`ok | 1 passed (2 steps) | 0 failed | 1 filtered out (12ms)`)).toBe(false)
   expect(filterMissed(`ok | 0 passed | 0 failed | 1 ignored | 2 filtered out (9ms)`)).toBe(false)
   expect(filterMissed(`ok | 3 passed | 0 failed (1s)`)).toBe(false)
+})
+
+/** Calls `runPaths` on `paths` with a `deno` that prints each group's `outputs` in turn. */
+async function filtered(paths: string[], outputs: string[]) {
+  const errors: unknown[] = []
+  const error = stub(console, `error`, (...args) => void errors.push(...args))
+  try {
+    const run = () => Promise.resolve({ success: true, output: outputs.shift() ?? `` })
+    return { code: await runPaths(paths, [`--filter`, `held`], run), errors }
+  } finally {
+    error.restore()
+  }
+}
+
+Deno.test("fails a run whose filter selects no test in any file, and says why", async () => {
+  const missed = `ok | 0 passed | 0 failed | 3 filtered out (9ms)`
+  const { code, errors } = await filtered([`apps/api/a.test.ts`, `infra/scripts/b.test.ts`], [
+    missed,
+    missed,
+  ])
+  expect(code).toBe(1)
+  expect(errors).toEqual([FILTER_MISSED])
+})
+
+Deno.test("passes a run whose filter selects a test in one group of its files only", async () => {
+  const { code, errors } = await filtered([`apps/api/a.test.ts`, `infra/scripts/b.test.ts`], [
+    `ok | 0 passed | 0 failed | 3 filtered out (9ms)`,
+    `ok | 1 passed | 0 failed | 2 filtered out (9ms)`,
+  ])
+  expect(code).toBe(0)
+  expect(errors).toEqual([])
 })
 
 Deno.test("names the test files no group runs, but not those another task runs", () => {
