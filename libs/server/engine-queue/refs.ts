@@ -319,7 +319,7 @@ const BLANK = /^[ \t]*$/
  * it outside a list; blank lines inside the run do not end it. Inside a list the same indent
  * continues an item and shows, but is skipped here all the same.
  */
-function visible(text: string): string {
+export function visible(text: string): string {
   let code = false
   let blank = true
   return unfenced(text)

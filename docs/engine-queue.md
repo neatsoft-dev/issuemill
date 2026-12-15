@@ -290,7 +290,7 @@ Any other database error still fails the whole pass, which starts nothing.
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
    its order: an issue whose `needs-decision` label is removed waits for the next plan. Before that,
    a live project's items whose stored merges landed leave merging ([Merges that
-   landed](#merges-that-landed)). Next, the pass reads the state of every issue a waiting item waits on, then of the other
+   landed](#merges-that-landed)). Next, the pass reads the state (and an issue's labels) of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
    GraphQL call (at most 100, the blockers first by the lowest ranks; the rest count as open until
    a later tick) and records it in `issue_links`, for each recorded link to that issue of either
@@ -307,7 +307,9 @@ Any other database error still fails the whole pass, which starts nothing.
    changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
-   queued again. A blocker GitHub cannot find counts as open. An open pull request counts as
+   queued again. An item held on its manual children (reason `its open children are all manual:
+   …`, step 7) is queued again instead once any one child that call found is closed or no longer
+   `manual`; a child it did not find counts as unchanged. A blocker GitHub cannot find counts as open. An open pull request counts as
    closed when it was last updated over 7 days ago. An open blocker counts as finished
    when its own queue row is dropped and a PR the newest ended run on it (in `runs` or
    `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
@@ -442,7 +444,18 @@ Any other database error still fails the whole pass, which starts nothing.
      open with no update for over 7 days (reason `<refs> untouched for over 7 days`), so an
      abandoned one never holds the item for good. `gh` failing that read skips the
      item (reason `gh could not read the pull requests it names`). An item with a merge to finish
-     skips this check and the two above: its gate passed with those issues open;
+     skips this check, the two above and the next one: its gate passed with those issues open;
+   - `waiting`, after the blockers and only when nothing above holds it: it is an umbrella whose
+     open children all carry `manual`, which only the owner works, so a lead would merge nothing
+     (`manual-children.ts`). Its children are its GitHub sub-issues (one REST read, up to 100)
+     and the issues its body's task list names: a `- [ ]` or `- [x]` line (or `*`) whose text
+     starts with `#n` or `owner/repo#n`, outside code; a ref mid-sentence names no child. The
+     task list refs the sub-issues did not answer, without the item and its parent, are read in
+     one GraphQL call with their labels, none when none is left; at most 100 children count, and
+     one GitHub cannot find is no child. At least one open child, all of them `manual`, makes it
+     wait: its reason is `its open children are all manual: <refs>`, with the refs in
+     `waits_on`. Any one of them closing or losing `manual` wakes it (see step 5). A failed read
+     of either source starts the item as before: the hold only saves a lead's start-up;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not

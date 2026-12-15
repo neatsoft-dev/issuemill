@@ -74,6 +74,18 @@ export type IssueView = typeof IssueView.infer
 /** An issue as GitHub's REST API gives it, with the fields a relation needs. */
 const RestIssue = type({ number: `number.integer > 0`, state: `string`, repository_url: `string` })
 
+/** A sub-issue as GitHub's REST API lists it: a label is a name or an object with one. */
+const RestSubIssue = RestIssue.and({
+  labels: type(`string`).or({ "name?": `string | null` }).array(),
+})
+
+/** A sub-issue as {@link GitHub.subIssues} answers it. */
+export interface SubIssue {
+  ref: string
+  open: boolean
+  labels: string[]
+}
+
 /** An issue another one is linked to: GitHub's links name it by this numeric id. */
 const LinkedIssue = type({ id: `number.integer > 0` })
 /** The blocker a new link reads first. */
@@ -505,14 +517,20 @@ export interface BlockerState {
   title: string | null
   /** A pull request's last update; an issue has none. */
   updatedAt?: string
+  /** An issue's label names, at most 20; a pull request has none. */
+  labels?: string[]
 }
 
 /** What one alias of {@link blockerQuery} answers: `null` for a repository GitHub cannot find. */
 const BlockerNodes = type({
   data: {
     "[string]": type({
-      issueOrPullRequest: type({ "state?": `string`, "title?": `string`, "updatedAt?": `string` })
-        .or(`null`),
+      issueOrPullRequest: type({
+        "state?": `string`,
+        "title?": `string`,
+        "updatedAt?": `string`,
+        "labels?": { nodes: type({ name: `string` }).array() },
+      }).or(`null`),
     }).or(`null`),
   },
 })
@@ -521,8 +539,8 @@ const BlockerNodes = type({
 const GRAPHQL_INT_MAX = 2147483647
 
 /**
- * One GraphQL query for the state and title of every `[repo, n]` pair, and a pull request's
- * `updatedAt`, the pair at index `i` under
+ * One GraphQL query for the state and title of every `[repo, n]` pair, an issue's first 20 labels
+ * and a pull request's `updatedAt`, the pair at index `i` under
  * the alias `b<i>`. The names are safe to inline: {@link parts} lets through only letters, digits,
  * `_`, `.` and `-`, and the number only digits, with leading zeros dropped because GraphQL refuses
  * an integer like `007`, which would fail the whole query.
@@ -532,7 +550,7 @@ function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
     const [owner, name] = repo.split(`/`)
     return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
       n.replace(/^0+(?=\d)/, ``)
-    }) { ... on Issue { state title } ... on PullRequest { state title updatedAt } } }`
+    }) { ... on Issue { state title labels(first: 20) { nodes { name } } } ... on PullRequest { state title updatedAt } } }`
   })
   return `query { ${fields.join(` `)} }`
 }
@@ -635,6 +653,11 @@ export interface GitHub {
   /** `ref`'s parent issue, or `null` when it has none or GitHub could not say. */
   parent(ref: string): Promise<string | null>
   /**
+   * `ref`'s sub-issues, open or closed, with their labels, at most 100, named as
+   * {@link openBlockedBy} names a blocker. Throws when GitHub could not say.
+   */
+  subIssues(ref: string): Promise<SubIssue[]>
+  /**
    * Whether `ref` is an open issue (not a pull request). Throws when GitHub could not say, so a
    * caller fails closed.
    */
@@ -676,8 +699,8 @@ export interface GitHub {
   /** The state of the pull request `ref`; throws when `gh` fails or answers another shape. */
   prState(ref: string): Promise<PrState>
   /**
-   * The state and title of each issue or pull request in `refs`, and a pull request's
-   * `updatedAt`, in one GraphQL call, keyed by the
+   * The state and title of each issue or pull request in `refs`, an issue's labels and a pull
+   * request's `updatedAt`, in one GraphQL call, keyed by the
    * lower-cased ref; none and no call for an empty list. A ref that is no `owner/repo#n`, or that
    * GitHub cannot find, is left out, so a deleted blocker never reads as closed. Throws when `gh`
    * prints no answer at all, so a caller never takes a failure for "all closed".
@@ -941,6 +964,25 @@ export function ghCli(exec: Exec): GitHub {
         () => null,
       )
     },
+    async subIssues(ref) {
+      const [repo, n] = parts(ref)
+      const issues = await gh(
+        [`api`, `repos/${repo}/issues/${n}/sub_issues?per_page=100`],
+        RestSubIssue.array(),
+      )
+      const children = issues.flatMap((issue) => {
+        const child = refOf(issue)
+        if (!child) return []
+        const labels = issue.labels.flatMap((label) =>
+          typeof label === `string` ? label : label.name ?? []
+        )
+        return [{ ref: child, open: issue.state === `open`, labels }]
+      })
+      if (children.every((child) => repoOf(child.ref) === repo)) return children
+      // As in `openBlockedBy`: a renamed repository's issues come under its new name.
+      const listedAs = await currentName(repo)
+      return children.map((child) => ({ ...child, ref: underRepo(child.ref, repo, listedAs) }))
+    },
     async isOpenIssue(ref) {
       const found = await gh(view(ref, `state,url`), NeedView)
       // `gh issue view` answers for a pull request too; only its URL tells them apart.
@@ -1088,8 +1130,10 @@ export function ghCli(exec: Exec): GitHub {
       for (const [index, { key }] of asked.entries()) {
         const node = answer.data[`b${index}`]?.issueOrPullRequest
         if (!node?.state) continue
-        const state = { open: node.state === `OPEN`, title: node.title ?? null }
-        states.set(key, node.updatedAt ? { ...state, updatedAt: node.updatedAt } : state)
+        const state: BlockerState = { open: node.state === `OPEN`, title: node.title ?? null }
+        if (node.updatedAt) state.updatedAt = node.updatedAt
+        if (node.labels) state.labels = node.labels.nodes.map(({ name }) => name)
+        states.set(key, state)
       }
       return states
     },

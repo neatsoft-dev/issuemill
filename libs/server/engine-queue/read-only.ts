@@ -17,6 +17,7 @@ export const GITHUB_READS = [
   `viewIssue`,
   `openBlockedBy`,
   `parent`,
+  `subIssues`,
   `isOpenIssue`,
   `isOpen`,
   `openPullRequests`,

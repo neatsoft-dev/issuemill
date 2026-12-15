@@ -53,6 +53,8 @@ export interface RestIssue {
   title?: string | null
   /** Why a closed issue closed, such as `not_planned`; none when missing. */
   state_reason?: string | null
+  /** Its labels, as names or label objects; a sub-issue has them. */
+  labels?: (string | { name?: string | null })[]
 }
 
 /** A webhook delivery as the fake keeps it, with the pull request its payload names. */
@@ -93,6 +95,8 @@ export interface FakeGh {
   restIssues: Map<string, RestIssue>
   /** Parents by `owner/repo#n`; a missing one fails with a 404. */
   parents: Map<string, RestIssue>
+  /** Sub-issues by `owner/repo#n`; none when missing. */
+  subIssues: Map<string, RestIssue[]>
   /** Open pull requests by repository; none when missing. */
   pulls: Map<string, unknown[]>
   /**
@@ -258,6 +262,7 @@ export function fakeGh(): FakeGh {
     blockedBy: new Map(),
     restIssues: new Map(),
     parents: new Map(),
+    subIssues: new Map(),
     pulls: new Map(),
     labeled: new Map(),
     waitingIssues: new Map(),
@@ -362,7 +367,7 @@ const BLOCKER_ALIAS =
 
 /**
  * The blocker states query answered from `views`, with the `updatedAt` of a ref in `namedPulls`
- * (a pull request), as GitHub does, ignoring letter case: a ref with no view is a `null`
+ * (a pull request) and the labels of any other (an issue), as GitHub does, ignoring letter case: a ref with no view is a `null`
  * node and makes `gh` exit non-zero, with the others still printed. A ref in `failing` fails it all.
  */
 function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult {
@@ -374,9 +379,13 @@ function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandRes
     // GitHub ignores letter case in a repository's name.
     const view = [...fake.views].find(([key]) => key.toLowerCase() === ref.toLowerCase())?.[1]
     if (!view) missing = true
-    const updatedAt = (fake.namedPulls.get(ref) as { updatedAt?: string } | undefined)?.updatedAt
+    const pull = fake.namedPulls.get(ref) as { updatedAt?: string } | undefined
+    // Only an issue answers its labels: the query asks them `... on Issue`.
+    const labels = pull ? undefined : { nodes: view?.labels.map(({ name }) => ({ name })) }
     data[`b${index}`] = {
-      issueOrPullRequest: view ? { state: view.state, title: view.title, updatedAt } : null,
+      issueOrPullRequest: view
+        ? { state: view.state, title: view.title, updatedAt: pull?.updatedAt, labels }
+        : null,
     }
   }
   const stdout = JSON.stringify({ data })
@@ -738,8 +747,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const pages = fake.labeled.get(ref) ?? [[]]
     return done(pages.map((page) => JSON.stringify(page)).join(`\n`) + `\n`)
   }
-  const relation = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/(dependencies\/blocked_by|parent)/
-    .exec(path)
+  const relation =
+    /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/(dependencies\/blocked_by|parent|sub_issues)/
+      .exec(path)
   if (relation) {
     const ref = `${relation[1]}#${relation[2]}`
     if (fake.failing.has(ref)) return failed(`HTTP 502`)
@@ -747,6 +757,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const parent = fake.parents.get(ref)
       return parent ? json(parent) : failed(`HTTP 404: Not Found`)
     }
+    if (relation[3] === `sub_issues`) return json(fake.subIssues.get(ref) ?? [])
     return json(fake.blockedBy.get(ref) ?? [])
   }
   return failed(`fake gh does not know: ${args.join(` `)}`)

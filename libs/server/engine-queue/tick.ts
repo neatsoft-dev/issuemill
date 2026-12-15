@@ -38,6 +38,7 @@ import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
+import { manualChildren } from "./manual-children.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
 import {
   afterMerge,
@@ -227,7 +228,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * make it wait, named in the reason. Last, the refs its text names that are no open blocker
  * ({@link namedRefs}) are read in one call, none when there are none, and the owner's fresh open
  * pull requests among them that do not close it ({@link pullHolds}) make it wait too, with its
- * blockers; a failed read skips it.
+ * blockers; a failed read skips it. With nothing to wait on, an umbrella whose open children are
+ * all `manual` waits on them ({@link manualChildren}); a failed read of its children starts it.
  */
 async function check(
   github: GitHub,
@@ -306,6 +308,8 @@ async function check(
   if (waitsOn.length > 0) {
     return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn), waitsOn }
   }
+  const umbrella = await manualChildren(github, item.issue, view.body, canon)
+  if (umbrella) return { kind: DecisionKind.Waiting, ...umbrella }
   return { stale }
 }
 

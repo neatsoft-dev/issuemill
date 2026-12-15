@@ -16,7 +16,8 @@ import {
   waitOnBlockers,
 } from "./build.ts"
 import { ghCli, ISSUES_MAX } from "./github.ts"
-import { type QueueItem, QueueStatus } from "./queue.ts"
+import { MANUAL_CHILDREN } from "./manual-children.ts"
+import { blockedReason, type QueueItem, QueueStatus } from "./queue.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { item } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
@@ -536,6 +537,47 @@ Deno.test(`a failed blocker refresh logs one line and queues nothing again`, asy
   ])
   expect(await requeueWaiting(rows, refreshed.states, [], new Set(), NOW)).toEqual([])
   expect(rows.changed.size).toBe(0)
+})
+
+/** A row held on its manual children `waitsOn`, or a plain blocker wait when `held` is false. */
+const manualHeld = (n: number, waitsOn: string[], held = true) =>
+  item(`acme/seed#${n}`, {
+    status: QueueStatus.Waiting,
+    reason: held ? `${MANUAL_CHILDREN}${waitsOn.join(`, `)}` : blockedReason(waitsOn),
+    waitsOn,
+  })
+/** This tick's state of a child: open or closed, with its labels. */
+const childState = (open: boolean, labels: string[]) => ({ open, title: `t`, labels })
+
+Deno.test(`a row held on manual children is queued again once one child closes`, async () => {
+  const rows = rowsOf(manualHeld(1, [`acme/seed#60`, `acme/seed#61`]))
+  const states = new Map([
+    [`acme/seed#60`, childState(false, [`manual`])],
+    [`acme/seed#61`, childState(true, [`manual`])],
+  ])
+  expect(await requeueWaiting(rows, states, [], new Set(), NOW)).toEqual([
+    `queued acme/seed#1 again: acme/seed#60 is closed`,
+  ])
+})
+
+Deno.test(`a row held on manual children is queued again once one child loses manual`, async () => {
+  const rows = rowsOf(manualHeld(1, [`acme/seed#60`]))
+  const states = new Map([[`acme/seed#60`, childState(true, [])]])
+  expect(await requeueWaiting(rows, states, [], new Set(), NOW)).toEqual([
+    `queued acme/seed#1 again: acme/seed#60 is no longer manual`,
+  ])
+})
+
+Deno.test(`a row held on manual children stays while they are open and manual or unread`, async () => {
+  const rows = rowsOf(manualHeld(1, [`acme/seed#60`]), manualHeld(2, [`acme/seed#61`]))
+  const states = new Map([[`acme/seed#60`, childState(true, [`manual`])]])
+  expect(await requeueWaiting(rows, states, [], new Set(), NOW)).toEqual([])
+})
+
+Deno.test(`a plain blocker wait is not woken by its open blocker lacking manual`, async () => {
+  const rows = rowsOf(manualHeld(1, [`acme/seed#60`], false))
+  const states = new Map([[`acme/seed#60`, childState(true, [])]])
+  expect(await requeueWaiting(rows, states, [], new Set(), NOW)).toEqual([])
 })
 
 Deno.test(`a blocker with a stale in-progress claim is queued first, a live claim is not`, async () => {

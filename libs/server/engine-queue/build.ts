@@ -10,6 +10,7 @@ import { asIs, type Canon } from "./aliases.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { isOwnRef } from "@server/engine-settings/install.ts"
 import { type BlockerState, type GitHub, type Issue, ISSUES_MAX } from "./github.ts"
+import { MANUAL_CHILDREN, manualWake } from "./manual-children.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import {
   blockedReason,
@@ -268,7 +269,8 @@ export async function dropClosedWaiting(
  * reason from `states` (this tick's {@link refreshBlockers}, through {@link allIssuesClosed}),
  * `lists` (the open issues just read), `published` (the JSR versions that count as published),
  * `now` (which also ages out a waited-on open pull request) and `finished` (the open blockers that
- * count as finished). Returns one line per item, by rank.
+ * count as finished). A row held on its manual children wakes by {@link manualWake} instead.
+ * Returns one line per item, by rank.
  */
 export async function requeueWaiting(
   rows: Rows,
@@ -281,8 +283,10 @@ export async function requeueWaiting(
   const updated = updatedTimes(lists)
   const issues = allIssuesClosed(states, now, finished)
   const lines: string[] = []
+  const manual = manualWake(states)
   for (const item of waitingByRank(rows)) {
-    const why = await requeueReason(issues, item, updated, published, now)
+    const held = item.reason?.startsWith(MANUAL_CHILDREN)
+    const why = await requeueReason(held ? manual : issues, item, updated, published, now)
     if (!why) continue
     item.status = QueueStatus.Queued
     item.reason = null

@@ -17,6 +17,7 @@ import {
   projectStopped,
 } from "@server/engine-queue/holds.ts"
 import { readInputs, readParked, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
+import { MANUAL_CHILDREN } from "@server/engine-queue/manual-children.ts"
 import { unreadClosing } from "@server/engine-queue/overlap.ts"
 import {
   anotherRunWorks,
@@ -459,6 +460,64 @@ Deno.test(`an item whose "Needs first" names its open parent epic is not held by
     await tick(deps(sql, fake))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.waits_on])).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#1`, []],
+    ])
+  })
+})
+
+/**
+ * A queue of the umbrella `#1`, whose task list names `#60` and whose sub-issue is `#61`, each
+ * open with `labels`, or closed when `labels` is `null`.
+ */
+async function umbrella(sql: postgres.Sql, labels60: string[] | null, labels61: string[] | null) {
+  await project(sql, SHOP, 1)
+  const fake = github(issue(1, [`p1-critical`]))
+  fake.views.set(`${SHOP}#1`, {
+    ...fake.view(issue(1, [`p1-critical`]), SHOP),
+    body: `## Children\n\n- [ ] #60 Home (screen demo)\n\nDone when #70 is fixed.`,
+  })
+  fake.views.set(`${SHOP}#60`, {
+    ...fake.view(issue(60, labels60 ?? [`manual`]), SHOP),
+    state: labels60 ? `OPEN` : `CLOSED`,
+  })
+  fake.subIssues.set(`${SHOP}#1`, [{
+    number: 61,
+    state: labels61 ? `open` : `closed`,
+    repository_url: `https://api.github.com/repos/${SHOP}`,
+    labels: (labels61 ?? []).map((name) => ({ name })),
+  }])
+  await tick(deps(sql, fake))
+  return (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason, d.waits_on])
+}
+
+Deno.test(`an umbrella whose open children are all manual waits, naming them`, async () => {
+  await withSchema(async (sql) => {
+    expect(await umbrella(sql, [`manual`], [`manual`, `p2`])).toEqual([
+      [
+        DecisionKind.Waiting,
+        `${SHOP}#1`,
+        `${MANUAL_CHILDREN}${SHOP}#60, ${SHOP}#61`,
+        [`${SHOP}#60`, `${SHOP}#61`],
+      ],
+      // Nothing else is queued, so the pass stops after it.
+      [DecisionKind.Stopped, null, `no queued item`, []],
+    ])
+  })
+})
+
+Deno.test(`an umbrella with an open child without manual would start`, async () => {
+  await withSchema(async (sql) => {
+    const rows = await umbrella(sql, [`manual`], [`p2`])
+    expect(rows.map(([kind, issue]) => [kind, issue])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`],
+    ])
+  })
+})
+
+Deno.test(`an umbrella with no open children would start as before`, async () => {
+  await withSchema(async (sql) => {
+    const rows = await umbrella(sql, null, null)
+    expect(rows.map(([kind, issue]) => [kind, issue])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`],
     ])
   })
 })

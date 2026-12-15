@@ -102,6 +102,32 @@ const openBlocker = (repo: string, n: number) => ({
 /** The `gh` calls that read a repository's current name. */
 const nameReads = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`.full_name`))
 
+Deno.test(`sub-issues come from one REST read with their state and labels`, async () => {
+  const { fake, github } = setup()
+  fake.subIssues.set(REF, [
+    { ...openBlocker(`acme/shop`, 4), labels: [{ name: `manual` }, `p1`, { name: null }] },
+    { ...openBlocker(`acme/seed`, 5), state: `closed`, labels: [] },
+  ])
+  expect(await github.subIssues(REF)).toEqual([
+    { ref: `acme/shop#4`, open: true, labels: [`manual`, `p1`] },
+    { ref: `acme/seed#5`, open: false, labels: [] },
+  ])
+  expect(fake.calls[0]).toEqual([`gh`, `api`, `repos/acme/shop/issues/3/sub_issues?per_page=100`])
+})
+
+Deno.test(`a sub-issue GitHub lists under the queried repository's new name is mapped back`, async () => {
+  const { fake, github } = setup()
+  fake.renames.set(`acme/shop`, `acme/store`)
+  fake.subIssues.set(REF, [{ ...openBlocker(`acme/store`, 4), labels: [] }])
+  expect((await github.subIssues(REF)).map((child) => child.ref)).toEqual([`acme/shop#4`])
+})
+
+Deno.test(`a failed sub-issue read throws`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(REF)
+  await expect(github.subIssues(REF)).rejects.toThrow(`HTTP 502`)
+})
+
 Deno.test(`blockers in the queried repository come as answered, without reading its name`, async () => {
   const { fake, github } = setup()
   fake.blockedBy.set(REF, [openBlocker(`acme/shop`, 4), openBlocker(`acme/shop`, 5)])
@@ -235,12 +261,22 @@ Deno.test(`blocker states come in one query, keyed lower-case, leaving out what 
   ])
   expect(states).toEqual(
     new Map([
-      [`acme/seed#1`, { open: true, title: `Issue 1` }],
-      [`acme/seed#2`, { open: false, title: `Issue 2` }],
-      [`acme/seed#4`, { open: false, title: `Issue 4` }],
+      [`acme/seed#1`, { open: true, title: `Issue 1`, labels: [] }],
+      [`acme/seed#2`, { open: false, title: `Issue 2`, labels: [] }],
+      [`acme/seed#4`, { open: false, title: `Issue 4`, labels: [] }],
     ]),
   )
   expect(fake.calls.length).toBe(1)
+})
+
+Deno.test(`an issue's blocker state carries its labels`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`acme/seed#1`, fake.view(issue(1, [`manual`, `p1`])))
+  const states = await github.blockerStates([`acme/seed#1`])
+  expect(fake.calls[0].join(` `)).toContain(
+    `... on Issue { state title labels(first: 20) { nodes { name } } }`,
+  )
+  expect(states.get(`acme/seed#1`)?.labels).toEqual([`manual`, `p1`])
 })
 
 Deno.test(`blocker states carry a pull request's last update and none for an issue`, async () => {
@@ -252,7 +288,7 @@ Deno.test(`blocker states carry a pull request's last update and none for an iss
   expect(fake.calls[0].join(` `)).toContain(`... on PullRequest { state title updatedAt }`)
   expect(states).toEqual(
     new Map([
-      [`acme/seed#1`, { open: true, title: `Issue 1` }],
+      [`acme/seed#1`, { open: true, title: `Issue 1`, labels: [] }],
       [`acme/seed#5`, { open: true, title: `Issue 5`, updatedAt: `2026-11-11T05:00:00Z` }],
     ]),
   )
@@ -263,7 +299,9 @@ Deno.test(`a blocker number with a leading zero goes to GraphQL as a valid integ
   fake.views.set(`acme/seed#7`, fake.view(issue(7)))
   const states = await github.blockerStates([`acme/seed#007`])
   expect(fake.calls[0].join(` `)).toContain(`issueOrPullRequest(number: 7)`)
-  expect(states).toEqual(new Map([[`acme/seed#007`, { open: true, title: `Issue 7` }]]))
+  expect(states).toEqual(
+    new Map([[`acme/seed#007`, { open: true, title: `Issue 7`, labels: [] }]]),
+  )
 })
 
 Deno.test(`an all-zero blocker number stays 0, and one past GraphQL's Int is not asked`, async () => {
