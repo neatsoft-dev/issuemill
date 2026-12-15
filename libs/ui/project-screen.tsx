@@ -657,7 +657,9 @@ function AccountRow({ children }: { children: ComponentChildren }): JSX.Element 
  * lead limit, and the group under them. An account with no sign-in, or one outside the project's
  * group, says in the danger tone that no run starts. A project of no group says so and offers
  * every account of the person's groups, each with its group; a pick waits for "Put in <group>",
- * then focus goes to the now-checked chip. Offline
+ * then focus goes to the now-checked chip. A grouped pick saves at once; once that save lands or is
+ * refused, focus on any chip moves to the checked one, so an arrow pressed while it saved does not
+ * leave focus on a chip that is not the account. Offline
  * the chips are inert and say why; a refused change shows the API's words under them.
  */
 function Account(
@@ -679,6 +681,18 @@ function Account(
     setPicked(null)
     box.current?.querySelector<HTMLInputElement>(`input:checked`)?.focus()
   }, [grouped])
+  // The chips stay enabled while a grouped pick saves, so an arrow can move focus to a chip the
+  // save leaves unchecked; once it settles, focus inside the chips goes to the checked one.
+  const saving = state?.value ?? null
+  const before = useRef(saving)
+  useEffect(() => {
+    const was = before.current
+    before.current = saving
+    const chips = box.current
+    if (!grouped || was === null || saving !== null || chips === null) return
+    if (!chips.contains(chips.ownerDocument.activeElement)) return
+    chips.querySelector<HTMLInputElement>(`input:checked`)?.focus()
+  }, [saving])
   if (account === null) return null
   const described = [
     `${ACCOUNT_ID}-help`,

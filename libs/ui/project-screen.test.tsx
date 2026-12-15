@@ -729,6 +729,62 @@ describe(`The account`, () => {
     expect([radio(`neatsoft`)?.disabled, radio(`personal`)?.disabled]).toEqual([false, false])
   })
 
+  describe(`once a save settles (spy4x/issuemill#1045)`, () => {
+    /** The page once `neatsoft` is the project's account. */
+    const saved = () =>
+      overview({
+        account: {
+          name: `neatsoft`,
+          signedIn: true,
+          offered: [`neatsoft`, `personal`],
+          group: GROUP,
+          deletedGroup: null,
+          problem: null,
+          groups: [],
+        },
+      })
+    const focusedHook = () => document.activeElement?.getAttribute(`data-e2e`)
+
+    it(`moves focus from an unchecked chip to the checked one`, async () => {
+      await mount({ account: { value: `neatsoft`, message: null } })
+      radio(`personal`)?.focus()
+      await mount({ overview: saved(), account: { value: null, message: null } })
+      expect(radio(`neatsoft`)?.checked).toBe(true)
+      expect(focusedHook()).toBe(`project-account-neatsoft`)
+    })
+
+    it(`keeps focus on the checked chip`, async () => {
+      await mount({ account: { value: `neatsoft`, message: null } })
+      radio(`neatsoft`)?.focus()
+      await mount({ overview: saved(), account: { value: null, message: null } })
+      expect(focusedHook()).toBe(`project-account-neatsoft`)
+    })
+
+    it(`leaves focus on a control outside the chips`, async () => {
+      await mount({ account: { value: `neatsoft`, message: null } })
+      spinbutton()?.focus()
+      await mount({ overview: saved(), account: { value: null, message: null } })
+      expect(document.activeElement?.id).toBe(LEAD_LIMIT_ID)
+    })
+
+    it(`moves nothing while the save is still on its way`, async () => {
+      // The pending value changes but stays set: no save settled, so focus stays off the checked chip.
+      await mount({ account: { value: `personal`, message: null } })
+      radio(`personal`)?.focus()
+      await mount({ account: { value: `neatsoft`, message: null } })
+      expect(radio(`neatsoft`)?.checked).toBe(true)
+      expect(focusedHook()).toBe(`project-account-personal`)
+    })
+
+    it(`moves focus back to the old account's chip when the save was refused`, async () => {
+      await mount({ account: { value: `neatsoft`, message: null } })
+      radio(`neatsoft`)?.focus()
+      await mount({ account: { value: null, message: `Nothing was saved.` } })
+      expect(radio(`personal`)?.checked).toBe(true)
+      expect(focusedHook()).toBe(`project-account-personal`)
+    })
+  })
+
   it(`is inert offline and says how to change it`, async () => {
     await mount({ online: false })
     expect(radio(`neatsoft`)?.disabled).toBe(true)

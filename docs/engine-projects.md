@@ -118,7 +118,9 @@ found, in `engine_accounts`; it looks on every poll and replaces the set when it
 The project's page names the group and shows the account as chips, one per account on offer, each
 with its agent after its name ("work · Codex"; Add project adds the group: "work · Codex ·
 Personal"), so a move to another account never changes the agent unseen. It applies a pick at once with a toast and
-Undo; the chips stay focusable while it saves, and a pick made then is ignored. Add project asks for
+Undo; the chips stay focusable while it saves, and a pick made then is ignored. Once the save lands
+or is refused, focus on a chip moves to the checked one, so the next Space keeps the account the
+page shows. Add project asks for
 one, picks it for you only when the host has one, and says so with Try again when the accounts could
 not be read; once they arrive after Try again, focus goes to the checked chip or the first one. Its
 refusal for the account goes as soon as a chip is picked. Projects shows each
