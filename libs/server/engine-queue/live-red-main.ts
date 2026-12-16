@@ -106,7 +106,8 @@ function pushUrl(commit: MainCommit, pick: (state: string) => boolean): string |
 /**
  * What `main` says, by the rule merge on green holds by ({@link deciding}): the newest commit with
  * a finished rollup decides, and a canceled pipeline under a newer commit is passed over, in the
- * red streak too. Unreadable, no finished commit, or a state neither green nor red is `unknown`.
+ * red streak too; so is a red commit whose failed checks passed on a newer one (`deciding` only,
+ * not the streak). Unreadable, no finished commit, or a state neither green nor red is `unknown`.
  * Pure.
  */
 export function readMain(main: MainRead): MainCall {

@@ -345,6 +345,77 @@ Deno.test(`a commit whose only push pipeline still runs is skipped as unfinished
   expect(deciding([RUNNING, pushPending, greenCommit()])).toBe(2)
 })
 
+const status = (context: string, state: string) => ({ context, state, targetUrl: PIPELINE })
+const PUSH = `ci/woodpecker/push/ci`
+const CRON_CI = `ci/woodpecker/cron/ci`
+/** A commit of the given rollup whose checks are `contexts` (name, state). */
+const checked = (oid: string, state: string, ...contexts: [string, string][]): MainCommit => ({
+  oid,
+  state,
+  contexts: contexts.map(([name, s]) => status(name, s)),
+})
+const FIXED = `1`.repeat(40)
+const newerFixed = () => checked(FIXED, `PENDING`, [PUSH, `SUCCESS`], [CRON_CI, `PENDING`])
+
+Deno.test(`a red commit whose failed push check passed on a newer commit is superseded`, () => {
+  const commits = [newerFixed(), checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`]), greenCommit()]
+  expect(deciding(commits)).toBe(2)
+  expect(readMain({ commits })).toEqual({ kind: `green`, commit: GREEN_SHA, url: GREEN_PIPELINE })
+})
+
+Deno.test(`a superseded red commit files no red main`, async () => {
+  const s = setup([newerFixed(), checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`]), greenCommit()])
+  await s.pass()
+  expect(s.store.rows.size).toBe(0)
+  expect(writes(s.fake)).toEqual([])
+  expect(s.pushes).toEqual([])
+})
+
+Deno.test(`a red commit under a newer commit whose push check still runs stays red`, () => {
+  const commits = [
+    checked(FIXED, `PENDING`, [PUSH, `PENDING`]),
+    checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`]),
+    greenCommit(),
+  ]
+  expect(deciding(commits)).toBe(1)
+})
+
+Deno.test(`a failed cron check is not superseded by a newer commit whose cron is pending`, () => {
+  const commits = [
+    newerFixed(),
+    checked(RED_SHA, `FAILURE`, [PUSH, `SUCCESS`], [CRON_CI, `FAILURE`]),
+    greenCommit(),
+  ]
+  expect(deciding(commits)).toBe(1)
+})
+
+Deno.test(`a red commit is not superseded unless every failed check passed on the newer one`, () => {
+  const commits = [
+    checked(FIXED, `PENDING`, [PUSH, `SUCCESS`], [CRON_CI, `PENDING`]),
+    checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`], [`test`, `FAILURE`]),
+    greenCommit(),
+  ]
+  expect(deciding(commits)).toBe(1)
+})
+
+Deno.test(`every red commit whose failed check passed on a newer commit is passed over`, () => {
+  const commits = [
+    newerFixed(),
+    checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`]),
+    checked(OLDER_RED, `FAILURE`, [PUSH, `FAILURE`]),
+    greenCommit(),
+  ]
+  expect(deciding(commits)).toBe(3)
+})
+
+Deno.test(`a superseded red commit with no older commit leaves main undecided`, () => {
+  expect(deciding([newerFixed(), checked(RED_SHA, `FAILURE`, [PUSH, `FAILURE`])])).toBeNull()
+})
+
+Deno.test(`a red commit with no listed checks is never superseded`, () => {
+  expect(deciding([RUNNING, checked(RED_SHA, `FAILURE`), greenCommit()])).toBe(1)
+})
+
 Deno.test(`the newest commit with a canceled push pipeline and a pending cron is red`, () => {
   const call = readMain({ commits: [withCron(`PENDING`), greenCommit()] })
   expect(call.kind === `red` && call.red.commit).toBe(CANCELED_SHA)

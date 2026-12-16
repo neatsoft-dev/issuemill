@@ -864,7 +864,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
-| The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
+| The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
@@ -1402,7 +1402,11 @@ for a pipeline a newer push canceled or skipped and `failure` for one that faile
 rolls both up as `FAILURE`; GitHub Actions concludes such a run `CANCELLED`. So a commit with a
 newer one whose checks are only `error` or `CANCELLED`, green or unfinished (a cron pipeline
 still running) is passed over, by merge on green too: main stays what the next older finished
-commit says. On the newest commit the same checks, a pipeline that failed to start, are red. For
+commit says. On the newest commit the same checks, a pipeline that failed to start, are red. A red
+commit is also passed over when a newer commit, finished or not, has a green check of the same name
+for every one of its failed checks: a cron pipeline on that newer commit can run 30+ minutes after
+its push pipeline already passed the failed check, and main would stay red for a fix already in.
+A red commit that lists no failed check is never passed over this way. For
 a live project nothing reads `engine_red_mains`.
 
 | Main                   | Row in `tick_red_mains`                 | Result                                                          |

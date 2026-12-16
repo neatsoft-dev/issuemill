@@ -88,6 +88,23 @@ export function canceled(commit: MainCommit): boolean {
     states.every((s) => STOPPED.includes(s) || GREEN.includes(s) || UNFINISHED.includes(s))
 }
 
+/**
+ * Whether `commits[i]` (newest first) failed only checks that passed on a newer commit: it has at
+ * least one failed check, and one newer commit has a green check of the same name for each. A
+ * Woodpecker cron pipeline on that newer commit can run 30+ minutes after its push pipeline already
+ * passed the check that failed, so waiting for it would hold main red for a failure already fixed.
+ * Pure.
+ */
+function superseded(commits: readonly MainCommit[], i: number): boolean {
+  const failed = commits[i].contexts.filter(({ state }) => RED_CHECK.includes(state))
+  return failed.length > 0 &&
+    commits.slice(0, i).some((newer) =>
+      failed.every(({ context }) =>
+        newer.contexts.some((c) => c.context === context && GREEN.includes(c.state))
+      )
+    )
+}
+
 /** The combined states of a commit whose checks failed. */
 export const RED: readonly string[] = [`FAILURE`, `ERROR`]
 
@@ -395,9 +412,9 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 
 /**
  * Why the default branch holds the PR, or `null` when it allows the merge. The newest commit with a
- * finished rollup decides, so a newer one still running does not hold it. A red main lets only its
- * fix issue's PR through ({@link MergeCandidate.fixesRedMain}), and a main that says nothing holds
- * every PR.
+ * finished rollup decides ({@link deciding} passes over a canceled or superseded one), so a newer
+ * one still running does not hold it. A red main lets only its fix issue's PR through
+ * ({@link MergeCandidate.fixesRedMain}), and a main that says nothing holds every PR.
  */
 function mainHold(main: MainRead, pr: MergeCandidate): string | null {
   if (`error` in main) return `main could not be read: ${main.error}`
@@ -413,12 +430,14 @@ function mainHold(main: MainRead, pr: MergeCandidate): string | null {
 /**
  * The index of the commit of `commits` (newest first) whose checks decide what main is: the newest
  * one whose rollup finished. `null` when none has. A commit with a newer one whose pipeline was
- * only canceled ({@link canceled}) is skipped, since that says nothing about main. The one rule
+ * only canceled ({@link canceled}) is skipped, since that says nothing about main, and so is one
+ * whose failed checks all passed on a newer commit ({@link superseded}). The one rule
  * merge on green and the live red main (`live-red-main.ts`) read main by.
  */
 export function deciding(commits: readonly MainCommit[]): number | null {
   const at = commits.findIndex((commit, i) =>
-    commit.state !== null && !UNFINISHED.includes(commit.state) && !(i > 0 && canceled(commit))
+    commit.state !== null && !UNFINISHED.includes(commit.state) && !(i > 0 && canceled(commit)) &&
+    !superseded(commits, i)
   )
   return at === -1 ? null : at
 }

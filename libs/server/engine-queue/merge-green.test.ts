@@ -1564,6 +1564,34 @@ Deno.test(`a red main under a newer pending commit still holds the merge`, () =>
   held({}, `main is red at ddddddd`, [commit(`PENDING`, `e`.repeat(40)), commit(`FAILURE`)])
 })
 
+const checked = (
+  state: string,
+  oid: string,
+  ...contexts: [string, string][]
+): MainCommit => ({
+  oid,
+  state,
+  contexts: contexts.map(([context, s]) => ({ context, state: s, targetUrl: `` })),
+})
+
+Deno.test(`a red main whose failed check passed on a newer pending commit does not hold the merge`, () => {
+  const push = `ci/woodpecker/push/ci`
+  const newer = checked(`PENDING`, `e`.repeat(40), [push, `SUCCESS`], [
+    `ci/woodpecker/cron/ci`,
+    `PENDING`,
+  ])
+  merges([newer, checked(`FAILURE`, `f`.repeat(40), [push, `FAILURE`]), commit(`SUCCESS`)])
+})
+
+Deno.test(`a red main with no commit older than the superseding one holds the merge`, () => {
+  const push = `ci/woodpecker/push/ci`
+  const newer = checked(`PENDING`, `e`.repeat(40), [push, `SUCCESS`])
+  held({}, `no commit of main has finished checks`, [
+    newer,
+    checked(`FAILURE`, `f`.repeat(40), [push, `FAILURE`]),
+  ])
+})
+
 Deno.test(`a red main older than a green commit does not hold the merge`, () => {
   merges([commit(`SUCCESS`), commit(`FAILURE`)])
 })
