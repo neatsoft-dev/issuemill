@@ -1105,9 +1105,10 @@ PR changes no UI file (a path ending in `.tsx`, `.jsx`, `.css`, `.html`, `.svg`,
 a pipeline with a clock miss and an axe-analyze timeout reads the PR's files once.
 
 Two more kinds of failed test are restarted once per head, read from the failing checks a log
-accounts for: preact-components' harness lines `  FAIL <check> — <message>`, Deno's `ERRORS`
-sections (as many as its summary's failures, so a test file that failed to load makes it a real
-failure) and Playwright's list of failures (a section for each test its `N failed` summary names).
+accounts for: preact-components' harness lines `  FAIL <check> — <message>` (every `FAIL ` line
+counts, the message may be missing), Deno's `ERRORS` sections (as many as its summary's failures, so a test file that failed
+to load makes it a real failure) and Playwright's list of failures (a section for each test its
+`N failed` summary names, matched by spec file and title, since one title can repeat in two specs).
 Any other real failure in the log, such as a type error or a refused connection, rules both out.
 A load timeout is one whose every failing check timed out reaching the browser on a loaded host,
 `Runtime.evaluate did not answer within …ms` or `page.goto: Timeout …ms exceeded`. It is restarted
@@ -1115,7 +1116,9 @@ whatever file it hits, without reading the PR's files. A locator, `waitForFuncti
 `no result after …ms` timeout may be the page's own bug, so it is none. A failure outside the PR is one whose every
 failing test lies in a test file of the repository: a harness check names no file, and a location
 with a scheme (`ext:cli/40_test.js`, a failing Deno test step) is no file. It is restarted only
-when the PR's files, read once with the clock and axe cases, change none of those files; else a
+when the PR's files, read once with the clock and axe cases, change none of those files (a log's
+path and a changed path match when one ends the other on a `/`, so a `deno test` run in a
+subfolder, which prints `a.test.ts`, matches a changed `sub/a.test.ts`); else a
 lead run whose reason names the changed one. A head red again after that restart gets a lead run,
 which decides whether the test is flaky. A step that lost its container is not recognised: no
 such log was found to match. A canceled pipeline is no failure of the code: a person, an agent, a
@@ -1435,7 +1438,8 @@ files as the table's first row says.
 
 - **Only CI load.** A red main with no row yet, while the CI backlog (`ci-pending`) is over the
   load hold's `ci` limit (4 without a row in `engine_load_limits`; 0 turns the skip off), whose
-  every failed step ended on a step timeout, a missed Lighthouse score or a missed clock bound,
+  every failed step ended on a step timeout, a missed Lighthouse score, a missed clock bound or a
+  browser that did not answer (a load timeout),
   claims no row, files nothing and sends no push. It logs one line naming the faults, the backlog
   and the limit, and the next pass reads it again. An unread backlog files. A row already there
   is never undone, and no row means merge on green does not hold merges for it.

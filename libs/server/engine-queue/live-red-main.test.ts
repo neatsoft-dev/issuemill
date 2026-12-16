@@ -585,6 +585,11 @@ Deno.test(`a red main only on step timeouts with the CI backlog at or under its 
   expect(loadOnly([reading(`timeout`)], 4, 4)).toBeNull()
 })
 
+Deno.test(`a red main only on browser load faults over the backlog limit is load`, () => {
+  expect(loadOnly([reading(`load`)], 5, 4)).toEqual([`load`])
+  expect(loadOnly([reading(`load`), reading(`timeout`)], 5, 4)).toEqual([`load`, `timeout`])
+})
+
 Deno.test(`a red main only on Lighthouse scores or missed clocks over the backlog limit is load`, () => {
   expect(loadOnly([reading(`lighthouse`)], 5, 4)).toEqual([`lighthouse`])
   expect(loadOnly([reading(`timing`), reading(`timeout`)], 5, 4)).toEqual([`timing`, `timeout`])

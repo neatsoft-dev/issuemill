@@ -828,6 +828,32 @@ Deno.test(`the recorded Runtime.evaluate timeout is a load fault, restarted with
   expect(reads).toEqual([])
 })
 
+Deno.test(`a message-less harness FAIL beside a load timeout is no load and goes to a lead`, async () => {
+  const log = [...evaluateTimeout.lines, `  FAIL check b`]
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a harness log of only a message-less FAIL goes to a lead`, async () => {
+  const log = [`  ok   the theme loads — 3 themes`, `  FAIL check b`]
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+Deno.test(`a Deno test in a subfolder's file the PR changes goes to a lead`, async () => {
+  const log = denoRed([[`sums`, `./a.test.ts:4:6`, UNEQUAL]])
+  expect(await redOn([`sub/a.test.ts`], log).judge()).toEqual({
+    kind: RedKind.Lead,
+    reason: `its test file "a.test.ts" failed, and the PR changes that file, so it was not ` +
+      `restarted`,
+  })
+})
+
+Deno.test(`a Deno test file the PR's file only ends in the name of is restarted`, async () => {
+  const log = denoRed([[`sums`, `./a.test.ts:4:6`, UNEQUAL]])
+  expect(await redOn([`b/xa.test.ts`], log).judge()).toEqual(restartOn(`untouched`))
+})
+
 Deno.test(`a harness log with a page.goto timeout beside a locator timeout goes to a lead`, async () => {
   const log = harness(GOTO, `locator.waitFor: Timeout 20000ms exceeded.`)
   expect(classifyLog(log).fault).toBeNull()
@@ -851,7 +877,7 @@ Deno.test(`Deno tests failing in files the PR does not change are restarted afte
     tests: [`sums`, `names`],
     files: [`a.test.ts`, `b.test.ts`],
   })
-  const { reads, judge } = redOn([`src/a.ts`, `src/b.test.ts`], TWO_RED)
+  const { reads, judge } = redOn([`src/a.ts`, `src/c.test.ts`], TWO_RED)
   expect(await judge()).toEqual(restartOn(`untouched`))
   expect(reads).toHaveLength(1)
 })
@@ -909,6 +935,57 @@ Deno.test(`a Playwright summary naming a test with no section goes to a lead`, a
   const log = playwrightRed(`e2e/x.e2e.ts`, `Error: expect(received).toBe(expected)`)
   log.splice(6, 1, `  2 failed`)
   log.splice(-1, 0, `    [chromium] › e2e/y.e2e.ts:3:3 › other`)
+  expect(classifyLog(log).fault).toBeNull()
+  expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
+})
+
+/** Playwright's failures for `notes › adds a note` in each of `failed` specs and `flaky` ones. */
+function sameTitle(failed: string[], flaky: string[] = [], listed = failed.length) {
+  const ERROR = `Error: expect(received).toBe(expected)`
+  const head = (spec: string, n: number) =>
+    `  ${n}) [chromium] › ${spec}:12:3 › notes › adds a note`
+  const line = (spec: string) => `    [chromium] › ${spec}:12:3 › notes › adds a note`
+  return [
+    ...[...failed, ...flaky].flatMap((spec, i) => [head(spec, i + 1), ``, `    ${ERROR}`, ``]),
+    `  ${listed} failed`,
+    ...failed.slice(0, listed).map(line),
+    ...(flaky.length > 0 ? [`  ${flaky.length} flaky`, ...flaky.map(line)] : []),
+    `  12 passed (40s)`,
+  ]
+}
+
+Deno.test(`a failed Playwright test beside a same-titled flaky one in a spec the PR changes goes to a lead`, async () => {
+  const log = sameTitle([`e2e/x.e2e.ts`], [`e2e/y.e2e.ts`])
+  expect(classifyLog(log).fault).toBe(`untouched`)
+  expect(classifyLog(log).files).toEqual([`e2e/x.e2e.ts`])
+  expect(await redOn([`e2e/x.e2e.ts`], log).judge()).toEqual({
+    kind: RedKind.Lead,
+    reason: `its test file "e2e/x.e2e.ts" failed, and the PR changes that file, so it was not ` +
+      `restarted`,
+  })
+})
+
+Deno.test(`two Playwright tests with one title in two specs the PR does not change are restarted`, async () => {
+  const log = sameTitle([`e2e/x.e2e.ts`, `e2e/y.e2e.ts`])
+  expect(classifyLog(log)).toEqual({
+    fault: `untouched`,
+    tests: [`notes › adds a note`],
+    files: [`e2e/x.e2e.ts`, `e2e/y.e2e.ts`],
+  })
+  expect(await redOn([`src/a.ts`], log).judge()).toEqual(restartOn(`untouched`))
+})
+
+Deno.test(`two Playwright tests with one title in two specs, the PR changing one, go to a lead naming it`, async () => {
+  const log = sameTitle([`e2e/x.e2e.ts`, `e2e/y.e2e.ts`])
+  expect(await redOn([`e2e/x.e2e.ts`], log).judge()).toEqual({
+    kind: RedKind.Lead,
+    reason: `its test file "e2e/x.e2e.ts" failed, and the PR changes that file, so it was not ` +
+      `restarted`,
+  })
+})
+
+Deno.test(`a Playwright count of 2 failed over one listed test goes to a lead`, async () => {
+  const log = sameTitle([`e2e/x.e2e.ts`], [], 2)
   expect(classifyLog(log).fault).toBeNull()
   expect((await redOn([], log).judge()).kind).toBe(RedKind.Lead)
 })

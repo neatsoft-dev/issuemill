@@ -110,9 +110,11 @@ const UI_FILE = /\.(?:tsx|jsx|css|html|svg|vue|svelte)$/i
  */
 const LOAD =
   /Runtime\.evaluate did not answer within \d{1,9}ms|page\.goto: Timeout \d{1,9}ms exceeded/
-/** A failed check in preact-components' harness: `  FAIL <check> — <message>`, after the prefix. */
+/**
+ * A failed check in preact-components' harness: `  FAIL <check> — <message>`, after the prefix;
+ * the message may be missing.
+ */
 const HARNESS_FAIL = `FAIL `
-const HARNESS_SEPARATOR = ` — `
 /** A location with a scheme (`ext:`, `node:`, `https:`, `file:`): no file of the repository. */
 const SCHEME = /^[a-z][a-z\d+.-]*:/i
 
@@ -309,9 +311,47 @@ interface PlaywrightSection {
 }
 
 /**
+ * The spec file of a Playwright test text (`<path>:33:7 › …`): the text after the last `file:`
+ * (Deno's module address in the path Playwright prints) before its location, its leading `./` and
+ * `../` dropped.
+ */
+function playwrightSpec(test: string): string {
+  const at = test.search(TEST_LOCATION)
+  const path = at < 0 ? test : test.slice(0, at)
+  const module = path.lastIndexOf(`file:`)
+  const file = module < 0 ? path : path.slice(module + `file:`.length)
+  return file.replace(RELATIVE, ``).slice(0, MAX_FILE)
+}
+
+/** The key of a Playwright test: titles repeat across specs, so the spec file is part of it. */
+const playwrightKey = (spec: string, title: string) => `${spec}\0${title}`
+
+/**
+ * The tests under Playwright's `N failed` summaries, each spec and title once. Under an `N flaky`
+ * summary none counts.
+ */
+function playwrightFailed(lines: readonly string[]): { spec: string; title: string }[] {
+  const tests = new Map<string, { spec: string; title: string }>()
+  let inSummary = false
+  for (const line of lines) {
+    const text = line.replace(LINE_PREFIX, ``)
+    if (PLAYWRIGHT_FAILED.test(line)) inSummary = true
+    else if (inSummary && text) {
+      const test = PLAYWRIGHT_TEST.exec(line)?.[1]
+      const title = playwrightTitle(line)
+      if (test === undefined || !title?.trim()) inSummary = false
+      else {
+        const spec = playwrightSpec(test)
+        tests.set(playwrightKey(spec, title), { spec, title })
+      }
+    }
+  }
+  return [...tests.values()]
+}
+
+/**
  * The sections of Playwright's list of failures, each up to the next header or an `N failed`
- * summary. A spec file is the text after the header's last `file:` (Deno's module address in the
- * path Playwright prints), its leading `./` and `../` dropped.
+ * summary ({@link playwrightSpec} names each one's spec file).
  */
 function playwrightSections(lines: readonly string[]): PlaywrightSection[] {
   const sections: PlaywrightSection[] = []
@@ -319,14 +359,9 @@ function playwrightSections(lines: readonly string[]): PlaywrightSection[] {
   for (const line of lines) {
     const text = line.replace(LINE_PREFIX, ``)
     if (PLAYWRIGHT_SECTION.test(text)) {
-      const test = PLAYWRIGHT_TEST.exec(text)?.[1] ?? ``
-      const at = test.search(TEST_LOCATION)
-      const path = at < 0 ? test : test.slice(0, at)
-      const module = path.lastIndexOf(`file:`)
-      const file = module < 0 ? path : path.slice(module + `file:`.length)
       sections.push({
         title: playwrightTitle(text) ?? ``,
-        spec: file.replace(RELATIVE, ``).slice(0, MAX_FILE),
+        spec: playwrightSpec(PLAYWRIGHT_TEST.exec(text)?.[1] ?? ``),
         body: [],
       })
       inBlock = true
@@ -372,16 +407,15 @@ const sum = (counts: readonly string[]) => counts.reduce((total, count) => total
  * Every failing check of a log that accounts for each of its failures, or `null`:
  * preact-components' harness `FAIL` lines, which name no file; Deno's `ERRORS` sections, one for
  * each test its `FAILURES` block names and as many as its summaries' failures add up to (a file
- * that failed to load has none); and for each test Playwright's `N failed` summaries name, its
- * section in the list of failures, as many as those counts add up to. `null` also when the log
- * shows no failing check, or a real failure ({@link isRealFailure}) besides those summaries.
+ * that failed to load has none); and for each test (spec file and title) Playwright's `N failed`
+ * summaries name, its section in the list of failures, as many as those counts add up to. `null`
+ * also when the log shows no failing check, or a real failure ({@link isRealFailure}) besides those summaries.
  */
 function failedChecks(lines: readonly string[]): FailedCheck[] | null {
   const texts = lines.map((line) => line.replace(LINE_PREFIX, ``))
   const checks: FailedCheck[] = []
   for (const text of texts) {
-    const at = text.indexOf(HARNESS_SEPARATOR)
-    if (text.startsWith(HARNESS_FAIL) && at > 0) checks.push({ file: null, body: [text] })
+    if (text.startsWith(HARNESS_FAIL)) checks.push({ file: null, body: [text] })
   }
   const deno = errorSections(lines)
   const denoNames = new Set(deno.map((section) => section.name))
@@ -391,13 +425,17 @@ function failedChecks(lines: readonly string[]): FailedCheck[] | null {
     if (sum(denoCounts) !== deno.length) return null
     for (const { file, body } of deno) checks.push({ file: repoFile(file), body })
   }
-  const names = failingNames(lines, `playwright`)
+  const failed = playwrightFailed(lines)
   const counts = lines.flatMap((line) => PLAYWRIGHT_COUNT.exec(line)?.[1] ?? [])
   if (counts.length > 0) {
-    if (sum(counts) !== names.length) return null
-    const sections = new Map(playwrightSections(lines).map((section) => [section.title, section]))
-    for (const name of names) {
-      const section = sections.get(name)
+    if (sum(counts) !== failed.length) return null
+    const sections = new Map(
+      playwrightSections(lines).map((
+        section,
+      ) => [playwrightKey(section.spec, section.title), section]),
+    )
+    for (const { spec, title } of failed) {
+      const section = sections.get(playwrightKey(spec, title))
       if (!section) return null
       checks.push({ file: repoFile(section.spec), body: section.body })
     }
@@ -635,11 +673,12 @@ const unread = (changed: readonly string[] | null): changed is null =>
   !changed || changed.length >= MAX_PR_FILES
 
 /**
- * The changed path `file` from a log is, when one is equal to it or ends it, so an absolute path in
- * the log still matches.
+ * The changed path `file` from a log is, when one is equal to it, ends it or is ended by it on a
+ * `/` boundary: an absolute path in the log still matches, and so does a path a `deno test` run in
+ * a subfolder printed relative to it.
  */
 const changedPath = (file: string, changed: readonly string[]) =>
-  changed.find((path) => file === path || file.endsWith(`/${path}`))
+  changed.find((path) => file === path || file.endsWith(`/${path}`) || path.endsWith(`/${file}`))
 
 /**
  * Why a clock miss in the test files `files` is not restarted, or `null` when the PR changes none

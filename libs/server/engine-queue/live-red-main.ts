@@ -176,8 +176,11 @@ export function livePlan(call: MainCall, row: LiveRedRow | null, fix: FixState):
   }
 }
 
-/** The faults CI load causes: a step out of time, a missed Lighthouse score, a missed clock. */
-export const LOAD_FAULTS: readonly CiFault[] = [`timeout`, `lighthouse`, `timing`]
+/**
+ * The faults CI load causes: a step out of time, a missed Lighthouse score, a missed clock, a
+ * browser that did not answer.
+ */
+export const LOAD_FAULTS: readonly CiFault[] = [`timeout`, `lighthouse`, `timing`, `load`]
 
 /** The most failing tests compared with issues and PRs; more files a fix issue. */
 export const MAX_FIX_TESTS = 10
