@@ -271,6 +271,33 @@ Deno.test(`the lead brief sends a lead to the installation's page of rules by ki
   }
 })
 
+Deno.test(`the deploy copies every file a brief names under the install`, async () => {
+  const root = new URL(`../../../`, import.meta.url)
+  const read = (path: string) => runtimeFileSystem.readText(fromFileUrl(new URL(path, root)))
+  const listed = new Set((await read(`infra/deploy/include.txt`))!.split(`\n`))
+  // The deploy writes this file on the server itself, from the env file it was given.
+  const WRITTEN_BY_DEPLOY = `infra/envs/.env`
+  const named = new Set<string>()
+  for (const brief of BRIEFS) {
+    const text = (await runtimeFileSystem.readText(brief))!
+    for (const [, path] of text.matchAll(/\{\{install\}\}\/([A-Za-z0-9_./-]+)/g)) {
+      named.add(path.replace(/\.$/, ``))
+    }
+  }
+  expect(named.size).toBeGreaterThan(0)
+  for (const path of named) {
+    if (path === WRITTEN_BY_DEPLOY) continue
+    // A path outside this test's read grant fails here, loudly: widen the grant in
+    // infra/scripts/test.ts.
+    expect({ path, exists: await read(path) !== null }).toEqual({ path, exists: true })
+    const parts = path.split(`/`)
+    const folders = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join(`/`))
+    const covered = folders.some((folder) => listed.has(`${folder}/***`)) ||
+      [...folders.map((folder) => `${folder}/`), path].every((line) => listed.has(line))
+    expect({ path, deployed: covered }).toEqual({ path, deployed: true })
+  }
+})
+
 Deno.test(`no shipped brief or harness file names a path of one machine or its owner`, async () => {
   const harnessFiles = [
     `${SHIPPED_HARNESS_DIR}/rules.md`,

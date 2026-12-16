@@ -17,6 +17,8 @@ docs/settings.md
 docs/api-errors.md
 docs/security-headers.md
 docs/start-with-issuemill.md
+# The engine's leads read their rules by kind of change from the install (the lead brief names it).
+docs/engine-lead-brief.md
 # The video route serves the screen demos the home page, /how-it-works and its topic pages play,
 # and their posters (apps/mpa/routes/video/[file].ts).
 media/
