@@ -947,7 +947,7 @@ guard: it makes GitHub itself refuse a merge the engine should not make, by any 
 A gate-passed head with no checks at all, on a project that lists required checks, most likely lost
 its `pull_request` webhook, so nothing
 would ever start its pipeline. From ten minutes after the owner's gate comment on that head until
-the trigger at 30 minutes (below), merge on green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
+the trigger at 15 minutes (below), merge on green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
 `redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
 the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), it takes the newest failed delivery of an `opened`, `synchronize` or
 `reopened` event whose payload names the PR at that head, reading at most 10 payloads, and
@@ -961,7 +961,7 @@ delivery, or could not read the hooks or their deliveries, gives the row back, s
 looks again. The PR stays held either way, and its line says what happened. A shadow PR only says
 it would redeliver.
 
-Often there is nothing to redeliver: Woodpecker answered the webhook but made no pipeline. So 30
+Often there is nothing to redeliver: Woodpecker answered the webhook but made no pipeline. So 15
 minutes after the gate comment (`TRIGGER_AFTER_MS`, `merge-green.ts`) the engine triggers a
 pipeline itself instead of redelivering, and spends no lead run on it. Woodpecker has no API call
 that starts a pull request pipeline for a head, so merge on green edits the PR's body
@@ -972,8 +972,10 @@ an earlier head's, and removes the line when it already names this head, since G
 required checks, only on an installation whose status format maps `pull_request_metadata` to `pr`
 and whose workflows run on that event, as this one's do. Each head is triggered once: its
 `ci_red_heads` row (act 10) is written before the edit, and an edit that fails gives the row back,
-so a later sweep tries again. A trigger gives the pending clock (act 7, below) back, so the stuck
-lead run's 2 hours count from it. A shadow PR only says it would trigger a pipeline.
+so a later sweep tries again. A trigger gives the pending clock (act 7, below) back. A queued
+Woodpecker pipeline posts its pending statuses at once, so a head that still has no checks 15
+minutes after its trigger (`TRIGGER_GRACE_MS`) had no pipeline started: the stuck lead run starts
+then, not 2 hours later. A shadow PR only says it would trigger a pipeline.
 
 #### A head with only its wip check
 
@@ -983,9 +985,11 @@ Woodpecker answers the title edit but starts nothing (spy4x/issuemill#1323), so 
 minutes on the pending clock below (`WIP_TRIGGER_AFTER_MS`, `merge-green.ts`), merge on green
 triggers a pipeline by the same body edit as a head with no checks (`triggerPipeline`), once per
 head (act 10), before it looks for a stale status. A trigger gives the pending clock back and ends
-that sweep, so a stuck lead run comes only 2 hours after it; a head triggered once already, or one
-whose edit failed, goes on to the stale-status and stuck checks as before, and a failed edit is
-tried again by a later sweep. A shadow PR triggers nothing.
+that sweep. A head still showing only its wip check 15 minutes after its trigger
+(`TRIGGER_GRACE_MS`) had no pipeline started, and the stuck lead run starts then, not 2 hours
+after the trigger. A head triggered less than 15 minutes ago, or one whose edit failed, goes on to
+the stale-status and stuck checks as before, and a failed edit is tried again by a later sweep. A
+shadow PR triggers nothing.
 
 #### A stale pending Woodpecker status
 
@@ -1015,8 +1019,10 @@ unreadable pipeline keeps the clock.
 A live gate-passed head that its checks hold for over 2 hours, counted from the first sweep that saw
 them hold it (act 7, given back by a restart, by a triggered pipeline and by a sweep that found
 its pipeline queued in Woodpecker), unless a sweep reposted a stale Woodpecker status (above), or whose merge GitHub refused 12 times (act 8 counts
-them), gets one lead run on its item with the reason in its brief, as a red head's lead run starts:
-with the same room, once per head (act 9), and a lead run that did not start gives the row back. The
+them), or that still has no checks or only its wip check 15 minutes after its triggered pipeline
+(`TRIGGER_GRACE_MS`, above), gets one lead run on its item with the reason in its brief, as a red
+head's lead run starts: with the same room, once per head (act 9), and a lead run that did not
+start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test
 names are. Only a refusal about the PR counts: `gh`'s "not mergeable", a required check or review,
 a rule violation, or a head or base that moved. Any other failed merge, such as no sign-in, a

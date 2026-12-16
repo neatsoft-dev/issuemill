@@ -331,10 +331,18 @@ export const REDELIVER_AFTER_MS = 10 * 60 * 1000
 
 /**
  * How long a gate-passed head may have no checks, counted from its gate comment, before the
- * engine triggers a pipeline itself by editing the PR's body ({@link GitHub.triggerPipeline}): 30
+ * engine triggers a pipeline itself by editing the PR's body ({@link GitHub.triggerPipeline}): 15
  * minutes, time for a redelivery at {@link REDELIVER_AFTER_MS} to bring the checks first.
  */
-export const TRIGGER_AFTER_MS = 30 * 60 * 1000
+export const TRIGGER_AFTER_MS = 15 * 60 * 1000
+
+/**
+ * How long a pipeline triggered by {@link triggerLost} may take to show any check: 15 minutes. A
+ * queued Woodpecker pipeline posts its pending statuses at once, so a live head still held for no
+ * checks or only its wip check that long after its trigger had no pipeline started, and goes to
+ * {@link settleStuck} then, not after {@link MAX_PENDING_MS}.
+ */
+export const TRIGGER_GRACE_MS = 15 * 60 * 1000
 
 /**
  * How long a head whose title has no `[WIP]` may show only its wip check ({@link ONLY_WIP}), counted
@@ -458,9 +466,15 @@ export enum RedAct {
   Pending = 7,
   /** A merge of the head failed; the row counts the failures. */
   MergeFailed = 8,
-  /** A lead run took a head stuck past {@link MAX_MERGE_FAILURES} or {@link MAX_PENDING_MS}. */
+  /**
+   * A lead run took a head stuck past {@link MAX_MERGE_FAILURES}, {@link MAX_PENDING_MS}, or
+   * {@link TRIGGER_GRACE_MS} after a trigger that started no pipeline.
+   */
   Stuck = 9,
-  /** A pipeline was triggered by a body edit on a head with no checks ({@link TRIGGER_AFTER_MS}). */
+  /**
+   * A pipeline was triggered by a body edit on a head with no checks ({@link TRIGGER_AFTER_MS});
+   * the row's age tells {@link holdChecks} when {@link TRIGGER_GRACE_MS} is up.
+   */
   Triggered = 10,
 }
 
@@ -637,8 +651,9 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
  * only its wip check for {@link WIP_TRIGGER_AFTER_MS}, as `note`, and whether a pipeline was
  * triggered, as `sent`: a pipeline triggered by a body edit ({@link GitHub.triggerPipeline}), once per head
  * ({@link RedAct.Triggered}), the row written first so no later sweep edits again. A trigger gives
- * the pending clock back, so a stuck lead run waits {@link MAX_PENDING_MS} from it; one that fails
- * gives its row back, so a later sweep tries again. A shadow PR only says what would happen.
+ * the pending clock back, and a trigger that shows no check within {@link TRIGGER_GRACE_MS} starts
+ * the stuck lead run ({@link holdChecks}); one that fails gives its row back, so a later sweep
+ * tries again. A shadow PR only says what would happen.
  */
 async function triggerLost(
   pr: MergeCandidate,
@@ -817,7 +832,8 @@ async function settleCanceled(
 
 /**
  * What to do about `pr`, stuck for `why`: past {@link MAX_MERGE_FAILURES} failed merges or
- * {@link MAX_PENDING_MS} of checks holding its head. A lead run on its item takes it, as a red
+ * {@link MAX_PENDING_MS} of checks holding its head, or {@link TRIGGER_GRACE_MS} after a trigger
+ * that started no pipeline ({@link holdChecks}). A lead run on its item takes it, as a red
  * head's does ({@link settleRed}): when the room allows it, once per head ({@link RedAct.Stuck}),
  * and a lead run that did not start gives the head back. Only a live PR gets here.
  */
@@ -849,8 +865,10 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
  * the pending clock back and answers `line` with a note, whatever the wait: a lead run cannot move
  * a Woodpecker backlog, so the wait counts from when the pipeline runs. A head held for {@link ONLY_WIP}
  * for {@link WIP_TRIGGER_AFTER_MS} gets its pipeline triggered first ({@link triggerLost}), and a
- * sweep that triggered one answers `line` with that alone. A shadow PR keeps no clock and only
- * answers `line`.
+ * sweep that triggered one answers `line` with that alone. A head held for {@link ONLY_WIP} or
+ * {@link NO_CHECKS} whose trigger is {@link TRIGGER_GRACE_MS} old started no pipeline: it goes to
+ * {@link settleStuck} at once, not after {@link MAX_PENDING_MS}. A shadow PR keeps no clock and
+ * only answers `line`.
  */
 async function holdChecks(
   pr: MergeCandidate,
@@ -867,6 +885,21 @@ async function holdChecks(
     const trigger = await triggerLost(pr, deps)
     line = `${line}; ${trigger.note}`
     if (trigger.sent) return line
+  }
+  // A queued pipeline posts its statuses at once, so no new check means no pipeline. Only a read
+  // of act 10's age: its count is read nowhere (only MergeFailed's is), so tally may bump it.
+  if (
+    (why === ONLY_WIP || why === NO_CHECKS) &&
+    await deps.redHeads.has(pr.pr, pr.head, RedAct.Triggered)
+  ) {
+    const triggered = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Triggered)
+    const ago = deps.now().getTime() - triggered.since.getTime()
+    if (ago >= TRIGGER_GRACE_MS) {
+      const never = `the pipeline triggered at ${pr.head.slice(0, 7)} ${
+        Math.floor(ago / 60_000)
+      } minutes ago never started: ${why}`
+      return await settleStuck(pr, never, deps)
+    }
   }
   const stale = waited >= STALE_STATUS_AFTER_MS
     ? await repostStale(pr, rollup, deps)

@@ -30,6 +30,7 @@ import {
   redChecks,
   STALE_STATUS_AFTER_MS,
   TRIGGER_AFTER_MS,
+  TRIGGER_GRACE_MS,
   UNKNOWN_WAIT_MS,
   verdict,
   WIP_TRIGGER_AFTER_MS,
@@ -1333,7 +1334,7 @@ const row = (act: RedAct) => `${PR}@${HEAD}:${act}`
 const LOST_HOOKS = [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]
 const TRIGGER_MINUTES = TRIGGER_AFTER_MS / 60_000
 
-Deno.test(`a head with no checks for 30 minutes gets a pipeline triggered by a body edit, not a redelivery`, async () => {
+Deno.test(`a head with no checks for 15 minutes gets a pipeline triggered by a body edit, not a redelivery`, async () => {
   const { fake, log, heads, leads } = await run(
     [listed()],
     lostSetup(LOST_HOOKS, TRIGGER_MINUTES),
@@ -1345,7 +1346,7 @@ Deno.test(`a head with no checks for 30 minutes gets a pipeline triggered by a b
   expect(log).toEqual([TRIGGERED])
 })
 
-Deno.test(`a head with no checks for 29 minutes is still only redelivered`, async () => {
+Deno.test(`a head with no checks for 14 minutes is still only redelivered`, async () => {
   const { fake, log } = await run([listed()], lostSetup(LOST_HOOKS, TRIGGER_MINUTES - 1))
   expect(fake.triggered).toEqual([])
   expect(fake.redelivered).toEqual([LOST])
@@ -1359,7 +1360,7 @@ Deno.test(`a head with no checks under 10 minutes triggers nothing`, async () =>
   expect(log).toEqual([LOST_HELD])
 })
 
-Deno.test(`a head whose webhook was redelivered at 10 minutes still gets a pipeline triggered at 30`, async () => {
+Deno.test(`a head whose webhook was redelivered at 10 minutes still gets a pipeline triggered at 15`, async () => {
   const heads = fakeRedHeads()
   heads.rows.add(row(RedAct.Redelivered))
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
@@ -1368,7 +1369,7 @@ Deno.test(`a head whose webhook was redelivered at 10 minutes still gets a pipel
   expect(log).toEqual([TRIGGERED])
 })
 
-Deno.test(`a shadow PR with no checks for 30 minutes only says it would trigger a pipeline`, async () => {
+Deno.test(`a shadow PR with no checks for 15 minutes only says it would trigger a pipeline`, async () => {
   const { fake, log, heads } = await run([listed({ live: false })], lostSetup(LOST_HOOKS, 31))
   expect(fake.triggered).toEqual([])
   expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/pulls/`)))).toEqual([])
@@ -1402,6 +1403,7 @@ Deno.test(`a trigger GitHub refuses is one line, and a later sweep tries again`,
   })
   expect(first.fake.triggered).toEqual([])
   expect(first.heads.rows).toEqual(new Set())
+  expect(first.leads.started).toEqual([])
   expect(first.log).toEqual([
     `${LOST_HELD}; could not trigger a pipeline at aaaaaaa: ` +
     `gh api repos/${REPO}/pulls/5 failed (HTTP 422)`,
@@ -1426,6 +1428,101 @@ Deno.test(`a trigger gives the pending clock back, so the stuck lead run counts 
   const second = await run([listed()], lostSetup(LOST_HOOKS, 241), undefined, later)
   expect(second.leads.started).toEqual([])
   expect(second.log).toEqual([`${LOST_HELD}; a pipeline was triggered once at aaaaaaa already`])
+})
+
+/** The fakes of a sweep whose head had its pipeline triggered `minutes` before now. */
+const triggeredAgo = (minutes: number) => {
+  const heads = fakeRedHeads()
+  heads.rows.add(row(RedAct.Triggered))
+  const since = new Date(ROOM_NOW.getTime() - minutes * 60_000)
+  heads.tallies.set(row(RedAct.Triggered), { count: 1, since })
+  return sweepWith(heads)
+}
+const GRACE_MINUTES = TRIGGER_GRACE_MS / 60_000
+const ONCE_ALREADY = `${LOST_HELD}; a pipeline was triggered once at aaaaaaa already`
+
+Deno.test(`a head whose webhook was redelivered, at 14 minutes, is held with no trigger`, async () => {
+  const heads = fakeRedHeads()
+  heads.rows.add(row(RedAct.Redelivered))
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
+  const { fake, log } = await run(
+    [listed()],
+    lostSetup(LOST_HOOKS, TRIGGER_MINUTES - 1),
+    undefined,
+    fakes,
+  )
+  expect(fake.triggered).toEqual([])
+  expect(log).toEqual([`${LOST_HELD}; its webhook was redelivered once at aaaaaaa already`])
+})
+
+Deno.test(`a head triggered 14 minutes ago with no checks is held, with no lead run`, async () => {
+  const { fake, log, leads } = await run(
+    [listed()],
+    lostSetup(LOST_HOOKS, 60),
+    undefined,
+    triggeredAgo(GRACE_MINUTES - 1),
+  )
+  expect(fake.triggered).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([ONCE_ALREADY])
+})
+
+Deno.test(`a head triggered 15 minutes ago that still has no checks starts the stuck lead run now`, async () => {
+  const { heads, log, leads } = await run(
+    [listed()],
+    lostSetup(LOST_HOOKS, 60),
+    undefined,
+    triggeredAgo(GRACE_MINUTES),
+  )
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} passed the reviewer gate but merge on green cannot merge it: the pipeline triggered ` +
+    `at aaaaaaa 15 minutes ago never started: its head has no checks. Find what holds it and ` +
+    `fix that; a new head needs the reviewer gate again.`,
+  ])
+  expect(heads.rows.has(row(RedAct.Stuck))).toBe(true)
+  expect(log).toEqual([`merge-green: ${PR} started a lead run`])
+})
+
+Deno.test(`a head whose stuck lead run was taken already gets no second one`, async () => {
+  const fakes = triggeredAgo(GRACE_MINUTES + 30)
+  fakes.heads.rows.add(row(RedAct.Stuck))
+  const { log, leads } = await run([listed()], lostSetup(LOST_HOOKS, 90), undefined, fakes)
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: a lead run already took its stuck head aaaaaaa`])
+})
+
+Deno.test(`a head triggered long ago waits when the lead room is full`, async () => {
+  const fakes = { ...triggeredAgo(GRACE_MINUTES + 30), room: roomOf(0) }
+  const { log, leads, heads } = await run([listed()], lostSetup(LOST_HOOKS, 90), undefined, fakes)
+  expect(leads.started).toEqual([])
+  expect(heads.rows.has(row(RedAct.Stuck))).toBe(false)
+  expect(log).toHaveLength(1)
+  expect(log[0]).toContain(`held: no room for a lead run: `)
+})
+
+Deno.test(`a head with a pending check ignores how long ago its pipeline was triggered`, async () => {
+  const fakes = triggeredAgo(60)
+  const { leads, log } = await run(
+    [listed()],
+    staleOn([status(CI, `PENDING`)], null),
+    undefined,
+    fakes,
+  )
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([PLAIN_HOLD])
+})
+
+Deno.test(`a shadow PR with no checks, triggered long ago, starts no lead run and records nothing`, async () => {
+  const fakes = triggeredAgo(60)
+  const { leads, heads } = await run(
+    [listed({ live: false })],
+    lostSetup(LOST_HOOKS, 90),
+    undefined,
+    fakes,
+  )
+  expect(leads.started).toEqual([])
+  expect(heads.rows).toEqual(new Set([row(RedAct.Triggered)]))
 })
 
 // Rows 17 to 20: main.
@@ -2034,6 +2131,28 @@ Deno.test(`a wip-only head triggered once already starts the stuck lead run afte
   expect(fake.triggered).toEqual([])
   expect(leads.causes).toEqual([`merge-stopped`])
   expect(heads.rows.has(`${PR}@${HEAD}:${RedAct.Stuck}`)).toBe(true)
+})
+
+Deno.test(`a wip-only head triggered 14 minutes ago starts no lead run`, async () => {
+  const fakes = triggeredAgo(GRACE_MINUTES - 1)
+  const { leads } = await run([candidate()], staleOn([GREEN_WIP], null), undefined, fakes)
+  expect(leads.started).toEqual([])
+})
+
+Deno.test(`a wip-only head triggered 15 minutes ago starts the stuck lead run now`, async () => {
+  const fakes = triggeredAgo(GRACE_MINUTES)
+  const { fake, heads, leads } = await run(
+    [candidate()],
+    staleOn([GREEN_WIP], null),
+    undefined,
+    fakes,
+  )
+  expect(fake.triggered).toEqual([])
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(leads.started[0].reason).toContain(
+    `the pipeline triggered at aaaaaaa 15 minutes ago never started: only its wip check ran`,
+  )
+  expect(heads.rows.has(row(RedAct.Stuck))).toBe(true)
 })
 
 Deno.test(`a wip-only trigger GitHub refuses is one line, and a later sweep tries again`, async () => {
