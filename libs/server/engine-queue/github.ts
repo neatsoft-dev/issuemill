@@ -444,7 +444,8 @@ export type HistoryEntry =
 /**
  * The newest 100 comments and cross-references of an issue, as the stale claim check reads them
  * (`stale.ts`): each pull request that mentions it, in any repository, with its state and newest
- * commit. An issue that mentions it answers an empty `source`.
+ * commit. An issue that mentions it answers an empty `source`. Also the open pull requests GitHub
+ * links as closing it, which the covered check reads (`covered.ts`).
  */
 const CLAIM_ACTIVITY_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -458,6 +459,9 @@ const CLAIM_ACTIVITY_QUERY = `query($owner: String!, $name: String!, $number: In
               commits(last: 1) { nodes { commit { committedDate } } } }
           } }
         }
+      }
+      closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
+        nodes { number state createdAt updatedAt author { login } repository { nameWithOwner } }
       }
     }
   }
@@ -481,6 +485,17 @@ const ClaimActivityAnswer = type({
             }).or(`null`),
           }).array(),
         },
+        // GitHub's schema allows `null` here; it names no closing pull request, as a missing field.
+        "closedByPullRequestsReferences?": type({
+          nodes: type({
+            number: `number`,
+            state: `string`,
+            createdAt: `string`,
+            updatedAt: `string`,
+            author: type({ login: `string` }).or(`null`),
+            repository: { nameWithOwner: `string` },
+          }).array(),
+        }).or(`null`),
       },
     },
   },
@@ -495,6 +510,18 @@ export interface ClaimActivity {
    * deleted account) and its newest commit's time.
    */
   pulls: { open: boolean; author: string | null; committedAt: string | null }[]
+  /**
+   * The pull requests GitHub links as closing it (the first 10, merged and closed ones left out),
+   * as `owner/repo#n`, with their author's login (`null` for a deleted account), last update and
+   * creation time.
+   */
+  closing: {
+    ref: string
+    open: boolean
+    author: string | null
+    updatedAt: string
+    createdAt: string
+  }[]
 }
 
 /**
@@ -851,7 +878,8 @@ export interface GitHub {
   labelHistory(ref: string): Promise<HistoryEntry[]>
   /**
    * The comments of the issue `ref` and the pull requests that reference it (the newest 100 of
-   * both together). Throws when `gh` fails or answers another shape.
+   * both together), and the first 10 open pull requests that close it. Throws when `gh` fails or
+   * answers another shape.
    */
   claimActivity(ref: string): Promise<ClaimActivity>
   /**
@@ -1434,8 +1462,16 @@ export function ghCli(exec: Exec): GitHub {
         ],
         ClaimActivityAnswer,
       )
-      const activity: ClaimActivity = { comments: [], pulls: [] }
-      for (const { createdAt, body, author, source } of data.repository.issue.timelineItems.nodes) {
+      const { issue } = data.repository
+      const closing = (issue.closedByPullRequestsReferences?.nodes ?? []).map((pr) => ({
+        ref: `${pr.repository.nameWithOwner}#${pr.number}`,
+        open: pr.state === `OPEN`,
+        author: pr.author?.login ?? null,
+        updatedAt: pr.updatedAt,
+        createdAt: pr.createdAt,
+      }))
+      const activity: ClaimActivity = { comments: [], pulls: [], closing }
+      for (const { createdAt, body, author, source } of issue.timelineItems.nodes) {
         if (createdAt !== undefined && body !== undefined) {
           activity.comments.push({ at: createdAt, author: author?.login ?? null, body })
         }

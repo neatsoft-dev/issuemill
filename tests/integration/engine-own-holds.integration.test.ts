@@ -15,7 +15,7 @@ import { settleRun } from "@server/engine-queue/settle.ts"
 import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
 import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
 import { tick } from "@server/engine-queue/tick.ts"
-import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { start } from "@server/engine-runs/lifecycle.ts"
@@ -126,8 +126,19 @@ async function oldPark(sql: postgres.Sql, ref: string, status = `parked`): Promi
 }
 
 /** One pass with shop's issues `numbers` open; answers its decisions. */
-async function pass(sql: postgres.Sql, ...numbers: number[]): Promise<readonly Decision[]> {
+function pass(sql: postgres.Sql, ...numbers: number[]): Promise<readonly Decision[]> {
+  return passWith(sql, NOW, () => {}, ...numbers)
+}
+
+/** One pass at `now` on a `gh` that `arrange` set up, with shop's issues `numbers` open. */
+async function passWith(
+  sql: postgres.Sql,
+  now: Date,
+  arrange: (fake: FakeGh) => void,
+  ...numbers: number[]
+): Promise<readonly Decision[]> {
   const fake = fakeGh()
+  arrange(fake)
   const open = numbers.map(P1)
   fake.issues.set(SHOP, open)
   for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
@@ -135,7 +146,7 @@ async function pass(sql: postgres.Sql, ...numbers: number[]): Promise<readonly D
   const result = await tick({
     sql,
     github: ghCli(fake.exec),
-    now: () => NOW,
+    now: () => now,
     signals: signals(),
     conditions: conditions(),
     scan: () => Promise.resolve(true),
@@ -413,6 +424,93 @@ Deno.test(`a held live project's item is skipped with the hold's end`, async () 
       [DecisionKind.Skipped, REF, projectHeld(until.toISOString())],
       [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
     ])
+  })
+})
+
+/**
+ * `gh` answers that the owner's open pull request shop#9, created at `createdAt` (two days ago by
+ * default) and updated a day ago, closes `REF`.
+ */
+const closedByOwnerPr = (createdAt = minutesAgo(2 * 24 * 60)) => (fake: FakeGh) =>
+  fake.closedBy.set(REF, [{
+    number: 9,
+    state: `OPEN`,
+    createdAt: createdAt.toISOString(),
+    updatedAt: minutesAgo(24 * 60).toISOString(),
+    author: { login: `acme` },
+    repository: { nameWithOwner: SHOP },
+  }])
+
+/** `gh` answers a claim comment of the owner's on `REF` written at `at`. */
+const claimedAt = (at: Date) => (fake: FakeGh) =>
+  fake.activity.set(REF, [{
+    __typename: `IssueComment`,
+    createdAt: at.toISOString(),
+    body: `Working on it. My session id is 0193.`,
+    author: { login: `acme` },
+  }])
+
+Deno.test(`a live issue an open owner PR closes is skipped with the PR, not started`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    expect(rows(await passWith(sql, NOW, closedByOwnerPr(), 1))).toEqual([
+      [DecisionKind.Skipped, REF, `an open PR closes it: ${SHOP}#9`],
+      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+    ])
+  })
+})
+
+Deno.test(`a live issue whose own failed run left its claim and open PR starts again`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    // The run failed with no handoff after it claimed the issue and opened shop#9.
+    await own(sql, REF, {
+      status: RunStatus.Failed,
+      result: null,
+      startedAt: minutesAgo(60),
+      endedAt: minutesAgo(20),
+    })
+    const decisions = await passWith(sql, NOW, (fake) => {
+      closedByOwnerPr(minutesAgo(30))(fake)
+      claimedAt(minutesAgo(50))(fake)
+    }, 1)
+    expect(decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue))
+      .toEqual([REF])
+  })
+})
+
+Deno.test(`a live issue with an hour-old owner claim is skipped, and starts once the claim is two hours old`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    const at = minutesAgo(60)
+    const until = new Date(at.getTime() + 2 * 3600_000).toISOString()
+    expect(rows(await passWith(sql, NOW, claimedAt(at), 1))).toEqual([
+      [
+        DecisionKind.Skipped,
+        REF,
+        `another session claimed it at ${at.toISOString()}; held until ${until}`,
+      ],
+      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+    ])
+    const later = new Date(NOW.getTime() + 2 * 3600_000)
+    // A usage reading as fresh at the later pass as at the first.
+    await sql`UPDATE engine_usage SET read_at = ${later} WHERE account = 'personal'`
+    const starts = (await passWith(sql, later, claimedAt(at), 1))
+      .filter((d) => d.kind === DecisionKind.Start)
+    expect(starts.map((d) => d.issue)).toEqual([REF])
+  })
+})
+
+Deno.test(`a live item that continues a handoff starts despite a fresh owner claim`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${REF}, 'shop', 'Fix it', 'p1', 1, 1, 'Next: open the PR.', ${NOW},
+        ${NOW})`
+    const decisions = await passWith(sql, NOW, claimedAt(minutesAgo(10)), 1)
+    expect(decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue))
+      .toEqual([REF])
   })
 })
 

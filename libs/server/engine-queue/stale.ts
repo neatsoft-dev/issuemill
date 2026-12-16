@@ -31,7 +31,7 @@ export function isClaimComment(ref: string, comment: ClaimActivity[`comments`][n
 }
 
 /** Whether `login` (`null` for a deleted account) owns the repository of `ref`, in any case. */
-function byOwner(ref: string, login: string | null): boolean {
+export function byOwner(ref: string, login: string | null): boolean {
   return login?.toLowerCase() === ref.split(`/`)[0].toLowerCase()
 }
 

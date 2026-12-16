@@ -1465,10 +1465,61 @@ Deno.test(`claim activity lists an issue's comments and the pull requests that r
       { open: true, author: `acme`, committedAt: `2026-12-03T00:00:00Z` },
       { open: false, author: null, committedAt: null },
     ],
+    // An answer without the closing pull requests names none.
+    closing: [],
   })
   const query = fake.calls[0].find((arg) => arg.startsWith(`query=`))
   expect(query).toContain(`itemTypes: [CROSS_REFERENCED_EVENT, ISSUE_COMMENT], last: 100`)
   expect(query).toContain(`... on PullRequest { state author { login }`)
+})
+
+Deno.test(`claim activity lists the pull requests that close the issue`, async () => {
+  const { fake, github } = setup()
+  fake.closedBy.set(REF, [
+    {
+      number: 12,
+      state: `OPEN`,
+      createdAt: `2026-12-01T00:00:00Z`,
+      updatedAt: `2026-12-02T00:00:00Z`,
+      author: { login: `acme` },
+      repository: { nameWithOwner: `acme/shop` },
+    },
+    {
+      number: 4,
+      state: `MERGED`,
+      createdAt: `2026-11-29T00:00:00Z`,
+      updatedAt: `2026-11-30T00:00:00Z`,
+      author: null,
+      repository: { nameWithOwner: `acme/tools` },
+    },
+  ])
+  expect((await github.claimActivity(REF)).closing).toEqual([
+    {
+      ref: `acme/shop#12`,
+      open: true,
+      author: `acme`,
+      updatedAt: `2026-12-02T00:00:00Z`,
+      createdAt: `2026-12-01T00:00:00Z`,
+    },
+    {
+      ref: `acme/tools#4`,
+      open: false,
+      author: null,
+      updatedAt: `2026-11-30T00:00:00Z`,
+      createdAt: `2026-11-29T00:00:00Z`,
+    },
+  ])
+  const query = fake.calls[0].find((arg) => arg.startsWith(`query=`))
+  expect(query).toContain(`closedByPullRequestsReferences(first: 10, includeClosedPrs: false)`)
+  expect(query).toContain(`nodes { number state createdAt updatedAt author { login }`)
+  fake.closedBy.set(REF, [{ number: `12`, state: `OPEN` }])
+  await expect(github.claimActivity(REF)).rejects.toThrow()
+})
+
+Deno.test(`claim activity reads a null list of closing pull requests as none`, async () => {
+  const { fake, github } = setup()
+  fake.closedBy.set(REF, null)
+  expect((await github.claimActivity(REF)).closing).toEqual([])
 })
 
 Deno.test(`claim activity throws when gh fails or answers another shape`, async () => {

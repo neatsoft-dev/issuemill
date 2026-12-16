@@ -36,7 +36,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' issues and milestones, the issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, stale claims (a claimed issue's comments and the pull requests that reference it), the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' issues and milestones, the issues of the tooling repositories in `ENGINE_TOOLING_REPOS` ([the installation](engine-runs.md#the-installation)), blockers, stale claims (a claimed issue's comments and the pull requests that reference it), the same comments and the open pull requests that close an issue about to start as new work, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs, up to the 1,000 GitHub search lists, with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -484,6 +484,20 @@ Any other database error still fails the whole pass, which starts nothing.
      minutes of it. One GraphQL call reads the newest 100 label removals and comments; a
      failed read holds nothing and is a line of the output's `queue`
      ([spy4x/ringmaster#606](https://github.com/spy4x/ringmaster/issues/606));
+   - `skipped`, for new work on a live project only, when someone already works on it without an
+     `in-progress` label (`covered.ts`): an open pull request by the repository's owner, in any
+     letter case, that GitHub links as closing it and that was updated in the last 7 days, as for a
+     named pull request (reason `an open PR closes it: <refs>`, five named and `and <n> more`; one
+     untouched for longer holds nothing), or else the owner's claim comment (the stale check's
+     words: "working on it", "session id", "run id") younger than 2 hours (reason `another session
+     claimed it at <time>; held until <time + 2 hours>`, naming the newest). A pull request
+     created, or a claim written, while one of the issue's ended runs ran, from its start to its
+     end, is the engine's own and holds nothing, so a run that failed after it claimed the issue
+     and opened its pull request does not block its own retry. A claim with an unreadable date
+     holds nothing; a pull request with an unreadable creation date still holds, for at most the 7
+     days. The claim activity call of the stale check reads both; a
+     failed read holds nothing and is a line of the output's `queue`
+     ([spy4x/issuemill#1336](https://github.com/spy4x/issuemill/issues/1336));
    - `start` when its project is off shadow mode, else `would_start` (its project is registered, by
      the first check): either takes a slot in its project and under the ceiling, as a started run
      would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the

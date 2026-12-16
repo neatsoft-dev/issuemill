@@ -33,6 +33,7 @@ import {
 } from "./build.ts"
 import { type Canon, canonPlan, mergeAliases, repoAliases } from "./aliases.ts"
 import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
+import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
@@ -983,6 +984,14 @@ async function pass(
     if (ownerHeld?.line) state.lines.push(ownerHeld.line)
     if (ownerHeld?.reason) {
       decide({ kind: DecisionKind.Skipped, reason: ownerHeld.reason, ...of(item) })
+      skipped++
+      continue
+    }
+    const ended = inputs.endedRuns.get(item.issue) ?? []
+    const covered = fresh ? await coveredHold(github, item.issue, ended, state.now) : null
+    if (covered?.line) state.lines.push(covered.line)
+    if (covered?.reason) {
+      decide({ kind: DecisionKind.Skipped, reason: covered.reason, ...of(item) })
       skipped++
       continue
     }

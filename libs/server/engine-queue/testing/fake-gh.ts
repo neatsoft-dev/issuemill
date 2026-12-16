@@ -144,6 +144,13 @@ export interface FakeGh {
    */
   activity: Map<string, unknown[]>
   /**
+   * The pull requests that close an issue, by issue `owner/repo#n`, as the claim activity query
+   * reads them, such as `{ number: 5, state: "OPEN", createdAt: "2026-11-30T00:00:00Z", updatedAt:
+   * "2026-12-01T00:00:00Z", author: { login: "acme" }, repository: { nameWithOwner: "acme/shop" }
+   * }`; the answer leaves the field out when missing, and answers it `null` for `null`.
+   */
+  closedBy: Map<string, unknown[] | null>
+  /**
    * Pull requests by `owner/repo#n`, each with the `closingIssuesReferences` `gh pr view` answers;
    * `gh issue view --json url` answers one with its pull request URL, as `gh` does.
    */
@@ -305,6 +312,7 @@ export function fakeGh(): FakeGh {
     references: new Map(),
     history: new Map(),
     activity: new Map(),
+    closedBy: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
     mainFiles: new Map(),
@@ -693,7 +701,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
         : args[3].includes(`ISSUE_COMMENT`)
         ? fake.activity.get(ref) ?? []
         : (fake.references.get(ref) ?? []).map((source) => ({ source }))
-      return json({ data: { repository: { issue: { timelineItems: { nodes } } } } })
+      const closing = fake.closedBy.get(ref)
+      const closedBy = args[3].includes(`closedByPullRequestsReferences`) && closing !== undefined
+        ? { closedByPullRequestsReferences: closing && { nodes: closing } }
+        : {}
+      return json({ data: { repository: { issue: { timelineItems: { nodes }, ...closedBy } } } })
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)
