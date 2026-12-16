@@ -557,7 +557,8 @@ characters; `off` clears it, and the ping then starts plain `claude` with the ac
 ([engine-queue.md](engine-queue.md#accounts)). It is split on spaces, never run by a shell. It
 is set only here, never from the app, so no web session can choose what runs on the host. A set
 writes an `account.command_set` audit row; a set to the value it holds writes nothing. The read
-lists the commands as `commands`.
+lists the commands as `commands`. An account of another coding agent, such as Codex, is refused
+with exit 1 and nothing saved, `off` included: the ping is the command's only user.
 
 ```sh
 deno task engine:settings set command "claude-as personal" --account personal

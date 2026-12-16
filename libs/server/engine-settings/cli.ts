@@ -39,6 +39,7 @@ import {
   ProjectChecksBody,
   ProjectLiveBody,
   ProjectStopBody,
+  Provider,
 } from "@domain/engine"
 import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
@@ -46,6 +47,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { ownUsage, readActivePause, readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import {
+  readAccountProviders,
   readOfferedAccounts,
   readProjectAccounts,
   type SetAccountOutcome,
@@ -125,7 +127,9 @@ export interface EngineSettings {
   priorities: Priorities
   /** The accounts the host has a sign-in for. */
   signedIn: string[]
-  /** The command that starts Claude Code as each account that has one (`set command`). */
+  /** The coding agent of each signed-in account, by name. */
+  providers: Record<string, Provider>
+  /** The command the usage ping runs as each Claude Code account that has one (`set command`). */
   commands: { account: string; command: string }[]
   usage: UsageReading[]
   projects: ProjectSettings[]
@@ -529,6 +533,7 @@ export const SETTINGS: Record<string, Setting> = {
     perAccount: true,
     set({ store, state, value, account, actor }) {
       if (!state.signedIn.includes(account)) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
+      if (state.providers[account] !== Provider.Claude) throw new Refusal(NOT_CLAUDE)
       const command = value === `off` ? null : AccountCommand(value)
       if (command instanceof type.errors) throw new Refusal(BAD_COMMAND)
       return store.setAccountCommand(account, command, actor)
@@ -555,6 +560,10 @@ class Refusal extends Error {}
 /** Why a command is refused. */
 export const BAD_COMMAND = `write a command of 1 to ${ACCOUNT_COMMAND_MAX} characters with no ` +
   `control character, such as "claude-as personal", or off to start plain claude; nothing was saved`
+
+/** Why a command is refused for an account of another coding agent. */
+const NOT_CLAUDE = `the command is only for Claude Code accounts, where the usage ping ` +
+  `runs it; nothing was saved`
 
 /** The live group of `state` called `name` (or with that id), or why there is none to pick. */
 function findGroup(state: EngineSettings, name: string): GroupSettings | string {
@@ -733,6 +742,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
         loadLimits: await readLoadLimits(sql),
         priorities: await readPriorities(sql, now),
         signedIn: await readOfferedAccounts(sql),
+        providers: Object.fromEntries(await readAccountProviders(sql)),
         commands: [...await readAccountCommands(sql)].map(([account, command]) => ({
           account,
           command,

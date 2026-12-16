@@ -250,6 +250,13 @@ Deno.test(`engine:settings set command stores an account's command once, the rea
       { account: `personal`, command: [`claude-as`, `personal`] },
     ])
 
+    const refused = await run(sql, `set command claude-as codex --account codex`)
+    expect(refused).toMatchObject({ code: 1, body: { success: false } })
+    expect((refused.body as { error: string }).error).toContain(`only for Claude Code accounts`)
+    expect(await sql`SELECT account FROM account_commands`).toEqual([
+      { account: `personal` },
+    ])
+
     output(await run(sql, `set command off --account personal`))
     expect(await sql`SELECT account FROM account_commands`).toEqual([])
     expect(await count(sql, `account.command_set`)).toBe(2)

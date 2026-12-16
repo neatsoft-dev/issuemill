@@ -92,6 +92,15 @@ Deno.test(`a usage ping through an account's command gets HOME and PATH, no toke
   })
 })
 
+Deno.test(`a usage ping runs in the root directory, outside any repo`, async () => {
+  const env = { get: (name: string) => ({ HOME: `/home/owner`, PATH: `/usr/bin:/bin` })[name] }
+  const account = { account: `personal`, command: [ENV_BIN] }
+  const result = await usageRun(env)(account, [ENV_BIN, `pwd`], {
+    signal: AbortSignal.timeout(10_000),
+  })
+  expect(result.stdout.trim()).toBe(`/`)
+})
+
 Deno.test(`a usage ping of an account without a command gets its token from its token file`, async () => {
   await inTempDir(async (home) => {
     await Deno.mkdir(join(home, `.config/claude-neatsoft`), { recursive: true })

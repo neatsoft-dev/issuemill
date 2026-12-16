@@ -178,6 +178,9 @@ Deno.test(`a ping runs the account's command with the one-turn haiku arguments, 
       `--no-session-persistence`,
       `--max-turns`,
       `1`,
+      `--safe-mode`,
+      `--setting-sources`,
+      ``,
     ]
     expect(PING_ARGS).toEqual(ping)
     expect(seen).toEqual([
@@ -203,8 +206,41 @@ Deno.test(`a ping with no weekly window is no reading, even with a session windo
   }
 })
 
-Deno.test(`a failed exit is no reading, whatever the ping printed`, async () => {
-  expect(await read(PING_OUTPUT, 1)).toEqual({
+Deno.test(`a ping that timed out is no reading, even with a weekly window and any exit`, async () => {
+  await withInstantTimeout(async () => {
+    for (const code of [0, 1]) {
+      const run: AccountExec = (_account, _argv, { signal }) =>
+        new Promise((resolve) =>
+          signal.addEventListener(`abort`, () => resolve(ran(PING_OUTPUT, code)))
+        )
+      expect(await readAccountUsage(run, PERSONAL)).toEqual({
+        success: false,
+        error: `claude-as personal timed out after 60 s`,
+      })
+    }
+  })
+})
+
+Deno.test(`a ping that exits 0 with a weekly window is a reading`, async () => {
+  expect(await read(PING_OUTPUT, 0)).toEqual({ success: true, output: WEEKLY })
+})
+
+Deno.test(`a ping that exits 0 with no weekly window is no reading`, async () => {
+  expect(await read(`{"type":"result"}\n`, 0)).toEqual({
+    success: false,
+    error: `claude-as personal printed no weekly usage`,
+  })
+})
+
+Deno.test(`a ping that exits non-zero but printed a weekly window is a reading`, async () => {
+  expect(await read(PING_OUTPUT, 1, `Error: weekly limit reached`)).toEqual({
+    success: true,
+    output: WEEKLY,
+  })
+})
+
+Deno.test(`a ping that exits non-zero with no weekly window fails with the exit code`, async () => {
+  expect(await read(`{"type":"result"}\n`, 1)).toEqual({
     success: false,
     error: `claude-as personal failed with exit code 1`,
   })
@@ -331,7 +367,7 @@ const FAILED_READS: [string, AccountExec, string][] = [
   ],
   [
     `exit 1 with stderr`,
-    () => Promise.resolve(ran(PING_OUTPUT, 1, `Error: one\n  Error: not logged in  \n`)),
+    () => Promise.resolve(ran(``, 1, `Error: one\n  Error: not logged in  \n`)),
     `claude-as personal failed with exit code 1: Error: not logged in`,
   ],
   [`a timeout`, timedOut, `claude-as personal timed out after 60 s`],

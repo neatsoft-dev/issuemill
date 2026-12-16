@@ -132,6 +132,9 @@ updates the demo in the same PR:
   to show or set. `runs.account` and `engine_usage.account` need no seed, since no run or reading is
   seeded, and neither do `engine_accounts.provider` and `runs.provider`
   ([engine-providers.md](engine-providers.md)), which default to Claude Code.
+- **Account commands** (`account_commands`, [engine-queue.md](engine-queue.md#accounts)) are
+  wiped like the rest and seeded with nothing: only `engine:settings set command` on the host
+  fills it, and a demo server has no Claude sign-in for the usage ping to run as.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group

@@ -660,8 +660,10 @@ another account's read, and is one `dispatcher: usage not refreshed: <account>: 
 (several failed accounts share the line, split by `; `), where the reason is one of these:
 
 - `<command> timed out after 60 s`: the ping was killed.
-- `<command> failed with exit code <n>: <last stderr line>`: it exited non-zero or never started;
-  the stderr part, at most 200 characters, is left out when stderr is empty.
+- `<command> failed with exit code <n>: <last stderr line>`: it exited non-zero, or never started,
+  with no weekly window in its stream (a weekly window counts whatever the exit code, since at the
+  weekly limit the CLI may exit 1 with the reading printed); the stderr part, at most 200
+  characters, is left out when stderr is empty.
 - `<command> printed no weekly usage`: it exited 0 with no `rate_limit_event` holding a weekly
   window, so the stream's shape changed and the parser needs a look.
 - `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
@@ -736,7 +738,10 @@ start only `claude` and `claude-as` (its `--allow-run`). Such a command signs it
 ping hands it no sign-in. An account without one is pinged as plain `claude` with its own sign-in
 in `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as its runs are. `claude -p /usage` cannot
 be the read: an account's `claude-as <profile> --setup` token lacks the `user:profile` scope that
-command needs, and it prints only the cost summary. Runs themselves still start plain `claude` with the account's sign-in, whatever its
+command needs, and it prints only the cost summary. The ping runs in `/` with `--safe-mode` and
+`--setting-sources ""`, so Claude Code loads no project file, skill, MCP server or user setting
+(about 1.3 s and 19,000 tokens, against 4.3 s and 39,000 in the repo); never `--bare`, which
+ignores OAuth tokens. Runs themselves still start plain `claude` with the account's sign-in, whatever its
 command. An account with no reading, or one older than 15 minutes, shows on the Limits page as
 having no recent usage report. The readings are
 information for the Limits page, they tell a refusal with no reset which window refused

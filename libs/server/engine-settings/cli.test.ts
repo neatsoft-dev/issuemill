@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { Provider } from "@domain/engine"
 import { type EngineSettings, main, NO_BUDGET, type SettingsStore } from "./cli.ts"
 
 const NOW = new Date(`2026-11-27T20:00:00Z`)
@@ -20,6 +21,7 @@ const settings = (): EngineSettings => ({
     waitHours: 6,
   },
   signedIn: [`personal`, `work`],
+  providers: { personal: Provider.Claude, work: Provider.Claude },
   commands: [{ account: `personal`, command: `claude-as personal` }],
   usage: [{
     account: `personal`,
@@ -67,7 +69,9 @@ const settings = (): EngineSettings => ({
 /**
  * A store over {@link settings} that records every set; `limitNow` is the group limit a set finds.
  */
-function fakeStore(options: { owner?: number | null; limitNow?: number } = {}) {
+function fakeStore(
+  options: { owner?: number | null; limitNow?: number; state?: EngineSettings } = {},
+) {
   const calls: { name: string; args: unknown[] }[] = []
   const record = (name: string) => (...args: unknown[]) => {
     calls.push({ name, args })
@@ -75,7 +79,7 @@ function fakeStore(options: { owner?: number | null; limitNow?: number } = {}) {
   }
   const store = {
     owner: () => Promise.resolve(options.owner === undefined ? 1 : options.owner),
-    read: () => Promise.resolve(settings()),
+    read: () => Promise.resolve(options.state ?? settings()),
     setPause: record(`setPause`),
     setCeiling: record(`setCeiling`),
     setLoadLimits: record(`setLoadLimits`),
@@ -365,6 +369,27 @@ Deno.test(`command sets a signed-in account's command, its words joined by singl
   })
   const [account, value, actor] = calls[0].args as [string, string, { userId: number }]
   expect([calls.length, account, value, actor.userId]).toEqual([1, `work`, `claude-as work`, 7])
+})
+
+Deno.test(`command of a non-Claude account exits 1 with nothing saved, whether it sets or clears`, async () => {
+  for (const value of [`claude-as codex`, `off`]) {
+    const { store, calls } = fakeStore({
+      state: {
+        ...settings(),
+        signedIn: [`codex`, `work`],
+        providers: { codex: Provider.Codex, work: Provider.Claude },
+      },
+    })
+    const outcome = await main([`set`, `command`, ...value.split(` `), `--account`, `codex`], {
+      store,
+      now: () => NOW,
+    })
+    expect(outcome.code).toBe(1)
+    const { error } = outcome.body as { error: string }
+    expect(error).toContain(`only for Claude Code accounts`)
+    expect(error).toContain(`nothing was saved`)
+    expect(calls).toEqual([])
+  }
 })
 
 Deno.test(`command off clears an account's command, so it starts as plain claude again`, async () => {

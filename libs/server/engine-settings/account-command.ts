@@ -1,8 +1,8 @@
 /**
- * The command that starts Claude Code as each account (docs/engine-queue.md, "Accounts"), such as
- * `claude-as personal`: stored in `account_commands` and set only from `engine:settings` on the
- * host, since it names a program the dispatcher runs. An account without a row is started as plain
- * `claude` with its token.
+ * The command the usage ping runs as each Claude Code account (docs/engine-queue.md, "Accounts"),
+ * such as `claude-as personal`: stored in `account_commands` and set only from `engine:settings`
+ * on the host, since it names a program the dispatcher runs. Runs do not use it. An account
+ * without a row is pinged as plain `claude` with its token.
  *
  * @module
  */

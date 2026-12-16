@@ -26,8 +26,8 @@ export const DEFAULT_ACCOUNT = `personal`
 export const ACCOUNT_COMMAND_MAX = 200
 
 /**
- * The command that starts Claude Code as an account, such as `claude-as personal`
- * (docs/engine-queue.md, "Accounts"): 1 to {@link ACCOUNT_COMMAND_MAX} characters with something
+ * The command the usage ping runs as a Claude Code account, such as `claude-as personal`
+ * (docs/engine-queue.md, "Accounts"); runs do not use it: 1 to {@link ACCOUNT_COMMAND_MAX} characters with something
  * besides spaces, and no control character. It is split on spaces into the program and its
  * arguments ({@link commandArgv}), never run by a shell.
  */

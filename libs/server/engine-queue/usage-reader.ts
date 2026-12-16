@@ -33,7 +33,10 @@ export const USAGE_RETRIES = 3
  * The arguments of the ping after the account's command: one cheap turn whose `stream-json`
  * output carries the account's `rate_limit_event`. `claude -p /usage` cannot be the read: with a
  * setup token it prints only the cost summary, since such a token lacks the `user:profile` scope
- * (checked on 2026-12-15 with Claude Code 2.1.346).
+ * (checked on 2026-12-15 with Claude Code 2.1.346). `--safe-mode` drops CLAUDE.md, skills and MCP,
+ * and `--setting-sources ""` stops reading user settings, whose `env` can still load plugins under
+ * safe mode: the ping then takes about 1.3 s and 19,000 tokens instead of 4.3 s and 39,000. Never
+ * `--bare`: it ignores OAuth tokens, so a `claude-as` sign-in would break.
  */
 export const PING_ARGS = [
   `-p`,
@@ -46,6 +49,9 @@ export const PING_ARGS = [
   `--no-session-persistence`,
   `--max-turns`,
   `1`,
+  `--safe-mode`,
+  `--setting-sources`,
+  ``,
 ]
 
 /** A Claude account the refresher reads, with its command split into words; `null` is none. */
@@ -70,8 +76,9 @@ export type UsageRead = { success: true; output: UsageReading } | { success: fal
 /**
  * Pings `account` through its command, plain `claude` without one, and reads its weekly usage
  * (and its session, when the event has that window) from the stream's last `rate_limit_event`. A
- * failure says which it was: the timeout fired, the command exited non-zero (with its last stderr
- * line), or the stream had no weekly window.
+ * weekly window in the stream counts whatever the exit code, since at the weekly limit the CLI may
+ * exit 1 with the reading printed. A failure says which it was: the timeout fired, the command
+ * exited non-zero with no weekly window (with its last stderr line), or the stream had none.
  */
 export async function readAccountUsage(
   run: AccountExec,
@@ -84,13 +91,13 @@ export async function readAccountUsage(
   if (signal.aborted) {
     return { success: false, error: `${name} timed out after ${USAGE_READ_TIMEOUT_MS / 1000} s` }
   }
+  const limits = readEvents(result.stdout.split(`\n`)).limits
+  if (limits?.weekly) return { success: true, output: limits }
   if (!result.success) {
     const line = result.stderr.split(`\n`).map((text) => text.trim()).filter(Boolean).at(-1)
     const tail = line ? `: ${line.slice(0, 200)}` : ``
     return { success: false, error: `${name} failed with exit code ${result.code}${tail}` }
   }
-  const limits = readEvents(result.stdout.split(`\n`)).limits
-  if (limits?.weekly) return { success: true, output: limits }
   return { success: false, error: `${name} printed no weekly usage` }
 }
 

@@ -2968,8 +2968,8 @@ CREATE TABLE engine_accounts (
         CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3)
 );
 
--- The command that starts Claude Code as an account, such as `claude-as personal`; an account
--- without a row is started as plain `claude` with its token.
+-- The command the usage ping runs as a Claude Code account, such as `claude-as personal`; runs do
+-- not use it. An account without a row is pinged as plain `claude` with its token.
 CREATE TABLE account_commands (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     -- Split on spaces into the program and its arguments, never run by a shell.
