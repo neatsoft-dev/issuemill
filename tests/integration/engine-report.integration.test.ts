@@ -776,7 +776,7 @@ async function ownItem(
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
       run_id, reason, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, ${issue.split(`/`)[1].split(`#`)[0]}, 'Own item', 'backlog', 1,
-      ${status}, ${sql.array(over.waitsOn ?? [])}, ${over.runId ?? null}, ${over.reason ?? null},
+      ${status}, ${over.waitsOn ?? []}::text[], ${over.runId ?? null}, ${over.reason ?? null},
       ${at(`10T00:00`)},
       ${at(`12T01:00`)})`
 }

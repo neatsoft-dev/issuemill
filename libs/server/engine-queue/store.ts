@@ -80,9 +80,7 @@ export async function saveItem(
   if (item.status === QueueStatus.Claimed) {
     await tx`
       UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
-        reason = ${item.reason}, waits_on = ${
-      tx.array(item.waitsOn)
-    }, exclusive = ${item.exclusive},
+        reason = ${item.reason}, waits_on = ${item.waitsOn}::text[], exclusive = ${item.exclusive},
         updated_at = ${now}
       WHERE issue = ${item.issue}`
     return
@@ -91,7 +89,7 @@ export async function saveItem(
     INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
       exclusive, planned_at, updated_at)
     VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
-      ${item.rank}, ${item.status}, ${item.reason}, ${tx.array(item.waitsOn)}, ${item.exclusive},
+      ${item.rank}, ${item.status}, ${item.reason}, ${item.waitsOn}::text[], ${item.exclusive},
       ${now}, ${now})
     ON CONFLICT (issue) DO UPDATE SET title = excluded.title, source = excluded.source,
       rank = excluded.rank, status = excluded.status, reason = excluded.reason,
@@ -151,7 +149,7 @@ export async function saveUnlessChanged(
     const updated = await inner`
       UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
         status = CASE WHEN ${claimed}::boolean THEN status ELSE ${item.status}::int2 END,
-        reason = ${item.reason}, waits_on = ${inner.array(item.waitsOn)},
+        reason = ${item.reason}, waits_on = ${item.waitsOn}::text[],
         exclusive = ${item.exclusive},
         handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
         watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
@@ -162,7 +160,7 @@ export async function saveUnlessChanged(
       INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
         exclusive, planned_at, updated_at)
       VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
-        ${item.rank}, ${item.status}, ${item.reason}, ${inner.array(item.waitsOn)},
+        ${item.rank}, ${item.status}, ${item.reason}, ${item.waitsOn}::text[],
         ${item.exclusive}, ${now}, ${now})
       ON CONFLICT (issue) DO NOTHING`
     return inserted.count > 0
@@ -234,7 +232,7 @@ export async function claimPlan(
 ): Promise<boolean> {
   const before = new Date(now.getTime() - PLAN_MIN_GAP_MS)
   const rows = await sql`
-    INSERT INTO tick_plan_inputs (repo, refs, at) VALUES (${repo}, ${sql.array([...refs])}, ${now})
+    INSERT INTO tick_plan_inputs (repo, refs, at) VALUES (${repo}, ${[...refs]}::text[], ${now})
     ON CONFLICT (repo) DO UPDATE SET refs = EXCLUDED.refs, at = EXCLUDED.at
      WHERE tick_plan_inputs.at <= ${before} RETURNING repo`
   return rows.length === 1
@@ -242,7 +240,7 @@ export async function claimPlan(
 
 /** The planning input the starter last claimed for each repository (`tick_plan_inputs`). */
 export async function readPlanInputs(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<Map<string, PlanInput & { order: string[] | null }>> {
   const rows = await sql<{ repo: string; refs: string[]; at: Date; order: string[] | null }[]>`
     SELECT repo, refs, at, order_refs AS "order" FROM tick_plan_inputs`
@@ -343,7 +341,7 @@ export async function insertDecisions(
       kind: decision.kind,
       reason: decision.reason,
       rank: decision.rank,
-      waits_on: tx.array(decision.waitsOn),
+      waits_on: decision.waitsOn,
     })))
   }`
 }
@@ -512,7 +510,9 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
 })
 
 /** The projects set off shadow mode; every other project is in it. */
-export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
+export async function liveProjects(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Set<string>> {
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects WHERE NOT shadow`
   return new Set(rows.map((row) => row.project))
@@ -522,7 +522,9 @@ export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
  * The projects with a `queue_projects`, an `engine_projects` (the mirrored registry) or a
  * `projects_added` (added on this instance) row.
  */
-export async function registeredProjects(sql: postgres.Sql): Promise<Set<string>> {
+export async function registeredProjects(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Set<string>> {
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects UNION SELECT name FROM engine_projects
     UNION SELECT name FROM projects_added`
@@ -533,7 +535,9 @@ export async function registeredProjects(sql: postgres.Sql): Promise<Set<string>
  * Each project's rule for the checks on a PR's head, from its `queue_projects` row. A project
  * without a row has none here, and merge on green gives it `NO_RULE`.
  */
-export async function checkRules(sql: postgres.Sql): Promise<Map<string, CheckRule>> {
+export async function checkRules(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, CheckRule>> {
   const rows = await sql<({ project: string } & CheckRule)[]>`
     SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
            merge_on_green AS merging
@@ -546,7 +550,9 @@ export async function checkRules(sql: postgres.Sql): Promise<Map<string, CheckRu
 }
 
 /** The live projects whose old queue holds no pass has carried into `queue_items` yet. */
-export async function uncarriedProjects(sql: postgres.Sql): Promise<Set<string>> {
+export async function uncarriedProjects(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Set<string>> {
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects WHERE NOT shadow AND holds_carried_at IS NULL`
   return new Set(rows.map((row) => row.project))
@@ -554,7 +560,7 @@ export async function uncarriedProjects(sql: postgres.Sql): Promise<Set<string>>
 
 /** Records that `projects`' old queue holds were carried at `now`, so no later pass carries them. */
 export async function markHoldsCarried(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   projects: ReadonlySet<string>,
   now: Date,
 ): Promise<void> {

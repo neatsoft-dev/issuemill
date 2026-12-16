@@ -138,7 +138,7 @@ async function scene(sql: postgres.Sql, over: SceneOver = {}) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
       waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix sync', 'p1', 4, ${status}, ${QUESTION},
-      ${sql.array([`acme/shop#900`])}, ${itemRun}, ${lease}, ${over.handoff ?? null}, 1,
+      ${[`acme/shop#900`]}::text[], ${itemRun}, ${lease}, ${over.handoff ?? null}, 1,
       ${EARLIER}, ${EARLIER})`
   const askId = await recordDecision(sql, runId, issue)
   const source = (over.source ?? `run:{run}`).replace(`{run}`, runId)
@@ -751,7 +751,7 @@ Deno.test(`a queued item that names no run is still passed over while in-progres
     await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
         attempts, planned_at, updated_at)
       VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix sync', 'p1', 1, ${QueueStatus.Queued},
-        ${sql.array([] as string[])}, 0, ${EARLIER}, ${EARLIER})`
+        ${[] as string[]}::text[], 0, ${EARLIER}, ${EARLIER})`
     await tickWith(sql, githubWith(ref, [`p1-critical`, `in-progress`]))
     expect(await itemOf(sql, ref)).toMatchObject({
       status: QueueStatus.Dropped,
@@ -796,7 +796,7 @@ async function blockedDone(sql: postgres.Sql, over: BlockedDoneOver = {}) {
       waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix sync', 'p1', 4,
       ${over.status ?? QueueStatus.Blocked}, ${BLOCK_REASON},
-      ${sql.array([`acme/shop#900`])}, ${runId}, null, ${over.handoff ?? null}, 1,
+      ${[`acme/shop#900`]}::text[], ${runId}, null, ${over.handoff ?? null}, 1,
       ${EARLIER}, ${over.updatedAt ?? EARLIER})`
   const answerId = uuidV7()
   await sql`INSERT INTO ask_answers (id, issue, blocked_since, kind, note, answered_by,

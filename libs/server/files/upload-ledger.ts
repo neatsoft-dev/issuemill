@@ -30,7 +30,10 @@ export type UploadPurpose = `attachment` | `picture`
  * How many uploads the person signed in the last {@link ATTACHMENT_PENDING_MINUTES} minutes and
  * neither confirmed nor cancelled.
  */
-export async function countPendingUploads(sql: postgres.Sql, userId: number): Promise<number> {
+export async function countPendingUploads(
+  sql: postgres.Sql | postgres.TransactionSql,
+  userId: number,
+): Promise<number> {
   const [{ count }] = await sql<{ count: number }[]>`
     SELECT count(*)::int AS count FROM file_uploads
     WHERE user_id = ${userId} AND settled_at IS NULL
@@ -41,7 +44,7 @@ export async function countPendingUploads(sql: postgres.Sql, userId: number): Pr
 
 /** The uploads the person signed in the last hour, settled or not, and their declared bytes. */
 export async function uploadsInLastHour(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   userId: number,
 ): Promise<{ files: number; bytes: number }> {
   const [row] = await sql<{ files: number; bytes: string }[]>`

@@ -312,7 +312,7 @@ export async function settleRun(
       SELECT r.status FROM runs r
       WHERE r.mode = ${RunMode.Lead} AND lower(r.issue) = lower(queue_items.issue)
         AND r.started_at < ${run.startedAt}
-        AND r.status <> ALL(${sql.array([...SKIPPED_ENDS])}::int[])
+        AND r.status <> ALL(${[...SKIPPED_ENDS]}::int[])
       ORDER BY r.started_at DESC LIMIT 1) AS "previousEnd"
     FROM queue_items WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
   if (!item) return
@@ -338,7 +338,7 @@ export async function settleRun(
   const settled = await sql`
     UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
       handoff = ${row.handoff}, attempts = ${row.attempts},
-      rank = COALESCE(${row.rank}::int4, rank), waits_on = ${sql.array(row.waitsOn)},
+      rank = COALESCE(${row.rank}::int4, rank), waits_on = ${row.waitsOn}::text[],
       merges = ${row.merges === null ? null : sql.json(row.merges as never)},
       watches = ${watches === null ? null : sql.json(watches as never)},
       last_run_status = ${run.status},

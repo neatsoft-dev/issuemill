@@ -84,10 +84,10 @@ export async function recordCheckouts(
 ): Promise<CheckoutCounts> {
   return await sql.begin(async (tx) => {
     const deleted = await tx`
-      DELETE FROM engine_checkouts WHERE NOT (name = ANY(${tx.array([...names])}::text[]))`
+      DELETE FROM engine_checkouts WHERE NOT (name = ANY(${[...names]}::text[]))`
     const inserted = await tx`
       INSERT INTO engine_checkouts (name, seen_at)
-      SELECT unnest(${tx.array([...names])}::text[]), ${now}
+      SELECT unnest(${[...names]}::text[]), ${now}
       ON CONFLICT (name) DO UPDATE SET seen_at = EXCLUDED.seen_at
       RETURNING (xmax = 0) AS inserted`
     return {

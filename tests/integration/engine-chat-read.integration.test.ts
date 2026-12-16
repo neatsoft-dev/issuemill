@@ -94,7 +94,7 @@ async function events(
 ): Promise<void> {
   await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
     SELECT uuidv7(), ${runId}, ${at(minute)}, ${kind}, detail
-    FROM unnest(${sql.array(details)}::text[]) WITH ORDINALITY AS d(detail, n) ORDER BY n`
+    FROM unnest(${details}::text[]) WITH ORDINALITY AS d(detail, n) ORDER BY n`
 }
 
 /** Reads chat `id` through both clients, checks they agree, and answers the camelCase one. */

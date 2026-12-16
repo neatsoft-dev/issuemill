@@ -64,7 +64,10 @@ interface Standing {
  * compared as text, as the mirror and the old engine compare it, and the default mode and wait,
  * which the mirror does not hold.
  */
-async function readStanding(sql: postgres.Sql, now: Date): Promise<Standing> {
+async function readStanding(
+  sql: postgres.Sql | postgres.TransactionSql,
+  now: Date,
+): Promise<Standing> {
   const registered = (await readOwnProjects(sql)).map((p) => p.name)
   const known = new Set(registered)
   const projects = [
@@ -127,7 +130,10 @@ async function readStanding(sql: postgres.Sql, now: Date): Promise<Standing> {
 }
 
 /** The priorities in force at `now`: the ones set here, else the mirrored ones ({@link readStanding}). */
-export async function readPriorities(sql: postgres.Sql, now: Date): Promise<Priorities> {
+export async function readPriorities(
+  sql: postgres.Sql | postgres.TransactionSql,
+  now: Date,
+): Promise<Priorities> {
   return (await readStanding(sql, now)).priorities
 }
 

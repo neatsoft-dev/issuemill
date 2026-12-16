@@ -34,7 +34,7 @@ interface UsageRow {
  * `engine_usage` row, 0 without an account or a row.
  */
 export async function readRanking(
-  tx: postgres.Sql,
+  tx: postgres.Sql | postgres.TransactionSql,
   priorities: Priorities,
   now: Date,
   accounts: ReadonlyMap<string, string>,

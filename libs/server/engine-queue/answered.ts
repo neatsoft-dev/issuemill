@@ -62,7 +62,7 @@ interface AnsweredDecision {
 }
 
 /** The live answers to open decisions whose item is still blocked on the run that asked. */
-const liveAnswers = (sql: postgres.Sql) =>
+const liveAnswers = (sql: postgres.Sql | postgres.TransactionSql) =>
   sql`
     FROM ask_answers ans
     JOIN asks a ON a.id = ans.ask_id

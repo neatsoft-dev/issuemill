@@ -145,12 +145,17 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
     }
   }
   const projects = repos.map(projectOf)
-  await sql`DELETE FROM waiting WHERE project <> ALL(${sql.array(projects)})`
-  await sql`DELETE FROM waiting_checks WHERE repo <> ALL(${sql.array(repos)})`
+  await sql`DELETE FROM waiting WHERE project <> ALL(${projects}::text[])`
+  await sql`DELETE FROM waiting_checks WHERE repo <> ALL(${repos}::text[])`
   out.closed += await closeGithubAsksOutside(sql, projects, now)
 }
 
-function saveCheck(sql: postgres.Sql, repo: string, now: Date, error: string | null) {
+function saveCheck(
+  sql: postgres.Sql | postgres.TransactionSql,
+  repo: string,
+  now: Date,
+  error: string | null,
+) {
   return sql`INSERT INTO waiting_checks (repo, checked_at, error) VALUES (${repo}, ${now}, ${error})
     ON CONFLICT (repo) DO UPDATE SET checked_at = excluded.checked_at, error = excluded.error`
 }
@@ -176,7 +181,7 @@ export const contextOf = (row: WaitingItem): string =>
  * nothing. Answers how many asks it opened or changed, and how many it closed.
  */
 export async function syncGithubAsks(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   project: string,
   rows: readonly WaitingItem[],
   at: Date,
@@ -207,7 +212,7 @@ export async function syncGithubAsks(
   const gone = open.filter((ask) => !keep.has(`${ask.source}\n${ask.question}`)).map((a) => a.id)
   if (gone.length === 0) return { opened, closed: 0 }
   const closed = await sql`UPDATE asks SET closed_at = ${at}
-    WHERE id = ANY(${sql.array(gone)}::uuid[]) AND closed_at IS NULL RETURNING id`
+    WHERE id = ANY(${gone}::uuid[]) AND closed_at IS NULL RETURNING id`
   return { opened, closed: closed.length }
 }
 
@@ -219,7 +224,7 @@ export async function closeGithubAsksOutside(
 ): Promise<number> {
   const closed = await sql`UPDATE asks SET closed_at = ${at}
     WHERE source LIKE 'github:%' AND closed_at IS NULL
-      AND project <> ALL(${sql.array([...projects])}) RETURNING id`
+      AND project <> ALL(${[...projects]}::text[]) RETURNING id`
   return closed.length
 }
 

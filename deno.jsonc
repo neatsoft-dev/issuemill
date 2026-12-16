@@ -577,32 +577,24 @@
     // #endregion Aliases
 
     // #region Dependencies
-    // spy4x/ts-libs 1.114.0 (cron schedules, passkeys, idempotency, keyset cursor, lockout, offline
-    // outbox, e-mail proof, the redirect-path check of sign-in's `next`, the password check without
-    // a session, billing, the provider's name and picture, the healthcheck's HTTP mode, a key
-    // giving up its address, safe Markdown and reading time, copying an object inside the S3
-    // store, an error's reason and per-field codes, contact channels, HEIC by its bytes, image
-    // processing, translator-aware formats, the changes pull of a group, process adapters for Node
-    // and Bun, signals, the port-only healthcheck, and the default environment, `runCommand` and
-    // file storage on Node and Bun, serving HTTP and WebSockets, Redis and DNS on Node and Bun, a
-    // billing period per plan price).
+    // spy4x/ts-libs 1.143.1, built on postgres.js 4.2.0 (spy4x/issuemill#1121).
     // hono, postgres and arktype below must stay on the exact versions these packages were
     // published with, or two copies load and their types stop matching.
     "@spy4x/validation": "jsr:@spy4x/validation@1.143.1",
     "@spy4x/platform": "jsr:@spy4x/platform@1.143.1",
-    "@spy4x/server": "jsr:@spy4x/server@1.126.0",
-    "@spy4x/realtime": "jsr:@spy4x/realtime@1.126.0",
+    "@spy4x/server": "jsr:@spy4x/server@1.143.1",
+    "@spy4x/realtime": "jsr:@spy4x/realtime@1.143.1",
     // The codec an old page still runs, which apps/spa/src/realtime/index.test.ts checks against.
     // Named here, not inline, so `deno install` keeps it in deno.lock.
     "@spy4x/realtime-1.91": "jsr:@spy4x/realtime@1.91.0",
-    "@spy4x/integrations": "jsr:@spy4x/integrations@1.126.0",
+    "@spy4x/integrations": "jsr:@spy4x/integrations@1.143.1",
     "@spy4x/email": "jsr:@spy4x/email@1.143.1",
     "@spy4x/net": "jsr:@spy4x/net@1.143.1",
-    "@spy4x/billing": "jsr:@spy4x/billing@1.126.0",
+    "@spy4x/billing": "jsr:@spy4x/billing@1.143.1",
     "@spy4x/time": "jsr:@spy4x/time@1.143.1",
     // No app code imports search; preact-ui takes it as `^1.126.0`. Unpinned, it resolves to the
     // newest release, whose own `^` ranges pull a second, newer copy of every package above.
-    "@spy4x/search": "jsr:@spy4x/search@1.139.0",
+    "@spy4x/search": "jsr:@spy4x/search@1.143.1",
 
     // apps/api
     "hono": "jsr:@hono/hono@4.13.8",
@@ -661,7 +653,7 @@
     "@iuioiua/redis": "jsr:@iuioiua/redis@1.1.10",
 
     // server/db
-    "postgres": "npm:postgres@3.4.7",
+    "postgres": "npm:postgres@4.2.0",
 
     // server/jobs: the person's data export is a ZIP (#229); no shared library writes one.
     "fflate": "npm:fflate@0.8.2",

@@ -180,7 +180,7 @@ export async function readDigest(
           FROM engine_runs r
          WHERE ${inWindow()} AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = r.id)
         UNION ALL
-        SELECT o.id::text, o.name, o.issue, (${tx.array(STATUS_ARRAY)}::text[])[o.status],
+        SELECT o.id::text, o.name, o.issue, (${STATUS_ARRAY}::text[])[o.status],
                o.mode = ${RunMode.Lead}, o.activity,
                -- A run with no cost yet costs its estimate, as today's spend counts it.
                COALESCE(o.cost_micros, o.estimate_micros)::float8, o.result, o.started_at
@@ -342,7 +342,7 @@ export async function readDigest(
         `issue_links`,
         ClosedRows,
         await tx`
-          SELECT lower(ref) AS ref FROM unnest(${tx.array(refs)}::text[]) ref
+          SELECT lower(ref) AS ref FROM unnest(${refs}::text[]) ref
            WHERE EXISTS (SELECT 1 FROM queue_items d
                           WHERE lower(d.issue) = lower(ref) AND d.status = ${QueueStatus.Done})
               OR EXISTS (SELECT 1 FROM engine_queue d

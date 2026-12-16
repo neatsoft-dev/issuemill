@@ -141,7 +141,9 @@ export async function readSelectedScope(
  * Every account that belongs to a live group, account to group. An account of a deleted group is
  * not here: it belongs to none until the group is restored ({@link readAccountGroupHold} holds it).
  */
-export async function readAccountGroups(sql: postgres.Sql): Promise<Map<string, GroupRef>> {
+export async function readAccountGroups(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, GroupRef>> {
   const rows = await sql<{ account: string; id: string; name: string }[]>`
     SELECT a.account, g.id, g.name FROM account_groups a JOIN groups g ON g.id = a.group_id
      WHERE g.deleted_at IS NULL`
@@ -152,7 +154,9 @@ export async function readAccountGroups(sql: postgres.Sql): Promise<Map<string, 
  * Every project with an account in a live group, project to its account and group. A project of
  * a deleted group is not here: it shows no group, and {@link readGroupHolds} holds it.
  */
-export async function readProjectGroups(sql: postgres.Sql): Promise<Map<string, ProjectGroup>> {
+export async function readProjectGroups(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, ProjectGroup>> {
   const rows = await sql<{ project: string; account: string; id: string; name: string }[]>`
     SELECT p.project, p.account, g.id, g.name
       FROM project_accounts p JOIN groups g ON g.id = p.group_id
@@ -207,7 +211,7 @@ export async function readGroupChoices(
   const groups = await sql<{ id: string; name: string }[]>`
     SELECT id, name FROM groups
      WHERE deleted_at IS NULL
-       AND (id = ANY(${sql.array([...scope?.groups ?? []])}::uuid[]) OR ${scope === null})
+       AND (id = ANY(${[...scope?.groups ?? []]}::uuid[]) OR ${scope === null})
        AND (${scope !== null} OR id IN (SELECT group_id FROM account_groups))
      ORDER BY name, id`
   const accounts = await sql<{ account: string; group: string; provider: Provider }[]>`
@@ -431,7 +435,7 @@ const GROUP_LIMIT_LOCK = 4_900_399
  * names no account.
  */
 export async function readGroupSpendToday(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   now: Date,
 ): Promise<Map<string, number>> {
   const runs = await sql<
@@ -454,7 +458,9 @@ export async function readGroupSpendToday(
 }
 
 /** Each group's daily limit in whole dollars, by id; a group not here has 0. */
-async function readLimitsByGroup(sql: postgres.Sql): Promise<Map<string, number>> {
+async function readLimitsByGroup(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, number>> {
   const rows = await sql<{ group: string; usd: number }[]>`
     SELECT group_id AS "group", usd FROM group_daily_limits`
   return new Map(rows.map((row) => [row.group, row.usd]))
@@ -524,7 +530,10 @@ export async function readHeldGroups(sql: postgres.Sql, now: Date): Promise<Grou
  * A group with no limit set has 0, so its projects start nothing. A project whose group is
  * deleted starts nothing either (`deletedGroupStop`): no limit counts for it any more.
  */
-export async function readGroupHolds(sql: postgres.Sql, now: Date): Promise<Map<string, string>> {
+export async function readGroupHolds(
+  sql: postgres.Sql | postgres.TransactionSql,
+  now: Date,
+): Promise<Map<string, string>> {
   const owners = await readProjectGroups(sql)
   const limits = await readLimitsByGroup(sql)
   const spend = await readGroupSpendToday(sql, now)

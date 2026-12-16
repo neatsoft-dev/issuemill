@@ -373,7 +373,7 @@ export function chatReads(
             max_turns, allow, started_at, ended_at, status, account, resume_id)
           VALUES (${input.id!}, ${input.name}, ${input.mode}, ${input.model}, ${input.effort},
             ${input.cwd}, ${input.deadlineSec}, ${input.budgetMicros}, ${input.maxTurns},
-            ${tx.array(input.allow)}, ${at}, ${at}, ${RunStatus.Failed}, ${DEFAULT_ACCOUNT},
+            ${input.allow}::text[], ${at}, ${at}, ${RunStatus.Failed}, ${DEFAULT_ACCOUNT},
             ${input.resume ?? null})
           ON CONFLICT (id) DO NOTHING`
         if (added.count === 1) {

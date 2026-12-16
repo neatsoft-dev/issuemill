@@ -318,6 +318,10 @@ export function createFakeBilling(
         },
       })
     },
+    // ts-libs 1.134.0 added this read; the subscription is only answered, as it would stand.
+    readSubscription(request) {
+      return answered(request.subscriptionId, {})
+    },
     createPortalSession(request) {
       return Promise.resolve({
         ok: true,

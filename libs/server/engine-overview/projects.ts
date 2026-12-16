@@ -7,7 +7,9 @@ import { install } from "@server/engine-settings/install.ts"
  * (this instance's and the mirrored ones) and the registered projects, the old engine's (mirrored) and those added here. Read on
  * every request, so a project added a moment ago is listed.
  */
-export async function readProjectNames(sql: postgres.Sql): Promise<string[]> {
+export async function readProjectNames(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<string[]> {
   const runs = await sql<{ issue: string | null; cwd: string }[]>`
     SELECT issue, cwd FROM engine_runs`
   const queue = await sql<{ issue: string }[]>`SELECT issue FROM engine_queue`

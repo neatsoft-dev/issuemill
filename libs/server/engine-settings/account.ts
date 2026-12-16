@@ -89,7 +89,7 @@ export async function saveOfferedAccounts(
       .sort((a, b) => a.account < b.account ? -1 : 1)
     if (before.join(`\n`) === after.map((a) => key(a.account, a.provider)).join(`\n`)) return false
     const names = after.map((a) => a.account)
-    await db`DELETE FROM engine_accounts WHERE NOT (account = ANY(${db.array(names)}::text[]))`
+    await db`DELETE FROM engine_accounts WHERE NOT (account = ANY(${names}::text[]))`
     if (after.length > 0) {
       await db`
         INSERT INTO engine_accounts ${db(after.map((a) => ({ ...a, seen_at: now })))}

@@ -106,7 +106,9 @@ export async function holdOnIdleStreak(
 }
 
 /** Each project's own idle hold, an ISO time, ended or not. */
-export async function readOwnIdleHolds(sql: postgres.Sql): Promise<Map<string, string>> {
+export async function readOwnIdleHolds(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, string>> {
   const rows = await sql<{ project: string; until: Date }[]>`
     SELECT project, until FROM project_idle_holds`
   return new Map(rows.map((row) => [row.project, row.until.toISOString()]))

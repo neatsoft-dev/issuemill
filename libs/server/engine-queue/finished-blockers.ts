@@ -108,7 +108,7 @@ export const sqlNewestPrs = (tx: postgres.TransactionSql): NewestPrs => async (r
         SELECT issue, result -> 'prs', started_at, id FROM engine_runs
          WHERE status <> 'running'
       ) r
-      WHERE lower(issue) = ANY(${sp.array([...refs])})
+      WHERE lower(issue) = ANY(${[...refs]}::text[])
         AND jsonb_typeof(prs) = 'array' AND prs <> '[]'::jsonb
       ORDER BY lower(issue), started_at DESC, id DESC`
   )

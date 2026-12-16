@@ -122,7 +122,10 @@ function fieldsOf(item: CatalogItem): CatalogItemFields {
 }
 
 /** An item's sizes in its order, each with its size chart's ranges. */
-export async function readCatalogSizes(sql: postgres.Sql, itemId: string): Promise<CatalogSize[]> {
+export async function readCatalogSizes(
+  sql: postgres.Sql | postgres.TransactionSql,
+  itemId: string,
+): Promise<CatalogSize[]> {
   const rows = await sql<{
     id: string
     label: string
@@ -145,7 +148,10 @@ export async function readCatalogSizes(sql: postgres.Sql, itemId: string): Promi
 }
 
 /** Reads an item with its colours, sizes, sold-out combinations and photos, or `null`. */
-export async function readCatalogItem(sql: postgres.Sql, id: string): Promise<CatalogItem | null> {
+export async function readCatalogItem(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+): Promise<CatalogItem | null> {
   const [row] = await sql<ItemRowRaw[]>`
     SELECT ${sql.unsafe(ITEM_COLUMNS)} FROM catalog_items WHERE id = ${id}
   `
@@ -507,7 +513,7 @@ export class PostgresCatalog {
       assertSameSet(rows.map((row) => row.id), ids, `photos`)
       await tx`
         UPDATE catalog_photos AS photo SET position = ordered.position - 1
-        FROM unnest(${tx.array([...ids])}::uuid[]) WITH ORDINALITY AS ordered(id, position)
+        FROM unnest(${[...ids]}::uuid[]) WITH ORDINALITY AS ordered(id, position)
         WHERE photo.id = ordered.id AND photo.position <> ordered.position - 1
       `
       await touch(tx, itemId)
@@ -658,7 +664,7 @@ export class PostgresCatalog {
       assertSameSet(rows.map((row) => row.id), ids, `categories`)
       await tx`
         UPDATE catalog_categories AS category SET position = ordered.position - 1
-        FROM unnest(${tx.array([...ids])}::uuid[]) WITH ORDINALITY AS ordered(id, position)
+        FROM unnest(${[...ids]}::uuid[]) WITH ORDINALITY AS ordered(id, position)
         WHERE category.id = ordered.id AND category.position <> ordered.position - 1
       `
       await tx`
@@ -777,7 +783,7 @@ export class PostgresCatalog {
       assertSameSet(rows.map((row) => row.id), ids, `sources`)
       await tx`
         UPDATE catalog_link_sources AS source SET position = ordered.position - 1
-        FROM unnest(${tx.array([...ids])}::uuid[]) WITH ORDINALITY AS ordered(id, position)
+        FROM unnest(${[...ids]}::uuid[]) WITH ORDINALITY AS ordered(id, position)
         WHERE source.id = ordered.id AND source.position <> ordered.position - 1
       `
       await tx`
@@ -882,11 +888,11 @@ async function writeParts(tx: Tx, itemId: string, fields: CatalogItemFields): Pr
   const sizeIds = fields.sizes.map((size) => size.id)
   await tx`
     DELETE FROM catalog_item_colours
-    WHERE item_id = ${itemId} AND NOT (id = ANY(${tx.array(colourIds)}::uuid[]))
+    WHERE item_id = ${itemId} AND NOT (id = ANY(${colourIds}::uuid[]))
   `
   await tx`
     DELETE FROM catalog_item_sizes
-    WHERE item_id = ${itemId} AND NOT (id = ANY(${tx.array(sizeIds)}::uuid[]))
+    WHERE item_id = ${itemId} AND NOT (id = ANY(${sizeIds}::uuid[]))
   `
   const foreign = () =>
     new CatalogError(
@@ -977,7 +983,10 @@ async function photoOf(tx: Tx, itemId: string, photoId: string): Promise<number>
 }
 
 /** Every category in order, or only `id`, with how many items each holds. */
-async function readCategories(sql: postgres.Sql, id?: string): Promise<CatalogCategory[]> {
+async function readCategories(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id?: string,
+): Promise<CatalogCategory[]> {
   const rows = await sql<(Omit<CatalogCategory, `createdAt` | `updatedAt`> & {
     createdAt: Date
     updatedAt: Date
@@ -1001,7 +1010,10 @@ async function readCategories(sql: postgres.Sql, id?: string): Promise<CatalogCa
 }
 
 /** One photo as the admin reads it. */
-async function readPhoto(sql: postgres.Sql, id: string): Promise<CatalogPhoto | null> {
+async function readPhoto(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+): Promise<CatalogPhoto | null> {
   const [row] = await sql<
     (Omit<CatalogPhoto, `state`> & { shown: boolean; refused: number | null })[]
   >`
@@ -1055,7 +1067,10 @@ export interface TrackingLinkMade {
 
 const LINK_COLUMNS = `l.id, l.source_id, l.code, l.umami_link_id, l.created_at`
 
-async function readSources(sql: postgres.Sql, id?: string): Promise<CatalogLinkSource[]> {
+async function readSources(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id?: string,
+): Promise<CatalogLinkSource[]> {
   const rows = await sql<(Omit<CatalogLinkSource, `createdAt` | `updatedAt`> & {
     createdAt: Date
     updatedAt: Date

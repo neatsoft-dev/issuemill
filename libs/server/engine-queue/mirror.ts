@@ -128,7 +128,7 @@ export const RELATIONS_MAX = 200
  * never proposed again.
  */
 export function readRelations(sql: postgres.Sql, refs: readonly string[]) {
-  const keys = sql.array(refs.map((ref) => ref.toLowerCase()))
+  const keys = refs.map((ref) => ref.toLowerCase())
   return sql<RecordedRelation[]>`
     SELECT "from", "to", kind, open FROM (
       SELECT DISTINCT ON (lower("from"), lower("to"), kind) "from", "to", kind, open FROM (
@@ -352,7 +352,10 @@ export async function readPaused(sql: postgres.Sql): Promise<string | null> {
  * millionths of a dollar: the old `todayMicros`, plus the new engine's runs, each at its cost or,
  * without one, at its estimate.
  */
-export async function spentToday(sql: postgres.Sql, now: Date): Promise<number> {
+export async function spentToday(
+  sql: postgres.Sql | postgres.TransactionSql,
+  now: Date,
+): Promise<number> {
   const [{ spent }] = await sql<{ spent: string }[]>`
     SELECT COALESCE(SUM(micros), 0)::int8 AS spent FROM (
       SELECT cost_micros AS micros, started_at FROM engine_runs
@@ -372,7 +375,7 @@ export interface RunningRow {
 }
 
 /** The running runs of both engines: the mirror's `engine_runs` and this instance's `runs`. */
-export function readRunningRows(sql: postgres.Sql) {
+export function readRunningRows(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<RunningRow[]>`
     SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
     UNION ALL

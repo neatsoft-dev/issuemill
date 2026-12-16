@@ -20,7 +20,10 @@ export interface AuditEventInput {
  * records does. Every group event goes through here, which is what keeps the log's columns in one
  * shape.
  */
-export async function writeAuditEvent(sql: postgres.Sql, event: AuditEventInput): Promise<void> {
+export async function writeAuditEvent(
+  sql: postgres.Sql | postgres.TransactionSql,
+  event: AuditEventInput,
+): Promise<void> {
   await sql`
     INSERT INTO audit_events (
       event_kind, actor_user_id, group_id, request_id,

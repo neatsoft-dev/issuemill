@@ -25,6 +25,7 @@ import {
   settleUpload,
   uploadsInLastHour,
 } from "@server/files/upload-ledger.ts"
+import { asPool } from "../db/as-pool.ts"
 
 interface AttachmentRow extends postgres.Row, Attachment {
   objectKey: string
@@ -74,7 +75,12 @@ async function lockWriter(
  * `file_deletions` (a trigger), which the worker empties.
  */
 export class PostgresAttachmentRepository implements AttachmentRepository {
-  constructor(private readonly sql: postgres.Sql) {}
+  private readonly sql: postgres.Sql
+
+  /** Takes the pool or a transaction handle; see {@link asPool}. */
+  constructor(sql: postgres.Sql | postgres.TransactionSql) {
+    this.sql = asPool(sql)
+  }
 
   async hasLiveNote(groupId: string, noteId: string): Promise<boolean> {
     const rows = await this.sql`

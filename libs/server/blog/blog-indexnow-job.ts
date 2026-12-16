@@ -92,7 +92,10 @@ export function blogIndexNowJob(deps: BlogIndexNowJobDeps): JobHandler {
  * Queues the post's `blog.indexnow` job in the write's transaction, unless one waits that no
  * worker has taken yet: that one reads the post when it runs, so it sends this change too.
  */
-export async function queueIndexNow(sql: postgres.Sql, postId: string): Promise<void> {
+export async function queueIndexNow(
+  sql: postgres.Sql | postgres.TransactionSql,
+  postId: string,
+): Promise<void> {
   const [waiting] = await sql`
     SELECT 1 FROM outbox_events
     WHERE aggregate_type = ${JOB_AGGREGATE} AND aggregate_id = ${postId}

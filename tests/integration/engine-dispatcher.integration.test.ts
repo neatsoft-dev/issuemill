@@ -1941,9 +1941,8 @@ Deno.test(`a pass keeps the blocker links a run writes during the pass`, async (
   await withSchema(async (sql) => {
     await liveShop(sql)
     await queueRow(sql, QueueStatus.Waiting)
-    await sql`UPDATE queue_items SET waits_on = ${
-      sql.array([`acme/shop#2`, `acme/shop#3`])
-    } WHERE issue = ${ISSUE}`
+    await sql`UPDATE queue_items SET waits_on = ${[`acme/shop#2`, `acme/shop#3`]}::text[]
+      WHERE issue = ${ISSUE}`
     await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
       VALUES (${ISSUE}, 'acme/shop#2', 'blocked_by', true, 'Two', ${NOW})`
     const gh = shopGh()

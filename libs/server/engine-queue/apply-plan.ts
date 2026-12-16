@@ -74,7 +74,7 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
     .map(String)
   const ignored = listed.length - order.length
   await deps.sql.begin(async (tx) => {
-    await tx`UPDATE tick_plan_inputs SET order_refs = ${tx.array(order)} WHERE repo = ${repo}`
+    await tx`UPDATE tick_plan_inputs SET order_refs = ${order}::text[] WHERE repo = ${repo}`
     await rerank(tx, input.refs, order, deps.now())
   })
   const relations = List(run.result?.relations)
@@ -142,7 +142,7 @@ async function rerank(
 ): Promise<void> {
   const rows = await tx<{ issue: string; title: string; source: string; rank: number }[]>`
     SELECT issue, title, source, rank FROM queue_items
-     WHERE issue = ANY(${tx.array([...refs])}) AND status = ${QueueStatus.Queued} AND rank > 0
+     WHERE issue = ANY(${[...refs]}::text[]) AND status = ${QueueStatus.Queued} AND rank > 0
      ORDER BY rank, issue`
   const ranks = rows.map((row) => row.rank)
   for (const [index, row] of ordered(rows, order).entries()) {

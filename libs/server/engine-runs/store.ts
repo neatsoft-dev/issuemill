@@ -61,7 +61,7 @@ export async function insertRun(sql: postgres.Sql, run: Run, finishing = false):
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
       allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
-      ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
+      ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
       ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId},
       ${run.provider ?? Provider.Claude})

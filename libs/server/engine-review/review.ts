@@ -155,7 +155,7 @@ export function reviewReads(
   now: () => Date,
 ): Pick<ReviewDeps, `ownPause` | `groupHold` | `lastReview` | `dayCost` | `exclusive`> {
   const marked = () =>
-    sql`name = ${REVIEW_NAME} AND mode = ${RunMode.Read} AND allow @> ${sql.array([pushRule()])}`
+    sql`name = ${REVIEW_NAME} AND mode = ${RunMode.Read} AND allow @> ${[pushRule()]}::text[]`
   return {
     exclusive: async (project, fn) => {
       const lock = await sql.reserve()

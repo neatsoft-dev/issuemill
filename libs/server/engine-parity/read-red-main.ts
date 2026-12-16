@@ -47,7 +47,7 @@ export async function readRedMain(sql: postgres.Sql, day: string): Promise<RedMa
       MergeRows,
       await tx`
         SELECT url, merged_at FROM engine_pr_stats
-         WHERE url = ANY(${tx.array(urls)}::text[]) AND merged_at IS NOT NULL`,
+         WHERE url = ANY(${urls}::text[]) AND merged_at IS NOT NULL`,
     )
     const mergedAt = new Map(rows.map((row) => [row.url, row.merged_at]))
     const merges = held.flatMap(({ pr }) => {

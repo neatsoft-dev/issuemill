@@ -988,7 +988,7 @@ const ownWaiting = (sql: postgres.Sql, ref: string, waitsOn: string[]) =>
   sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
       planned_at, updated_at)
     VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'p1', 1,
-      ${QueueStatus.Waiting}, ${sql.array(waitsOn)}, ${NOW}, ${NOW})`
+      ${QueueStatus.Waiting}, ${waitsOn}::text[], ${NOW}, ${NOW})`
 
 Deno.test(`a live project's old waiting item waits in the new queue and starts when its blocker closes`, async () => {
   await withSchema(async (sql) => {
@@ -1749,7 +1749,7 @@ Deno.test(`a live project's next plan follows the order its last planning run ga
       VALUES ('shop', FALSE, ${NOW})`
     await ownUsage(sql)
     await claimPlan(sql, SHOP, [`${SHOP}#1`, `${SHOP}#2`], NOW)
-    await sql`UPDATE tick_plan_inputs SET order_refs = ${sql.array([`${SHOP}#2`, `${SHOP}#1`])}`
+    await sql`UPDATE tick_plan_inputs SET order_refs = ${[`${SHOP}#2`, `${SHOP}#1`]}::text[]`
     await tick(deps(sql, github(issue(1), issue(2))))
     const rows = await sql`SELECT issue FROM queue_items ORDER BY rank, issue`
     expect(rows.map((row) => row.issue)).toEqual([`${SHOP}#2`, `${SHOP}#1`])

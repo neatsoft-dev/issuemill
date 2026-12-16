@@ -65,7 +65,7 @@ const row = (
   sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
       planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, ${issue.split(`/`)[1].split(`#`)[0]}, ${issue}, 'p1', 1,
-      ${status}, ${sql.array(waitsOn)}, ${NOW}, ${NOW})`
+      ${status}, ${waitsOn}::text[], ${NOW}, ${NOW})`
 
 /** The `queue_projects` row of `old`, which the test registers; the migrations add others. */
 const oldRow = (sql: postgres.Sql) =>

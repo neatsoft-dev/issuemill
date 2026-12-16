@@ -111,7 +111,7 @@ async function readBlockers(
 ): Promise<Map<string, QueueBlocker[]>> {
   const out = new Map<string, QueueBlocker[]>()
   if (issues.length === 0) return out
-  const keys = sql.array([...new Set(issues.map((issue) => issue.toLowerCase()))])
+  const keys = [...new Set(issues.map((issue) => issue.toLowerCase()))]
   const rows = await sql<{ from: string; to: string; title: string | null }[]>`
     SELECT "from", "to", title FROM (
       SELECT from_issue AS "from", to_issue AS "to", title FROM engine_issue_links

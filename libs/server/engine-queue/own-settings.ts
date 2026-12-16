@@ -42,7 +42,9 @@ export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
  * `engine-runs/limit-refusal.ts`, or one after two failed lead runs, written by `holdOnTwoFailures`
  * in `engine-runs/failure-pause.ts`; one that has passed has ended.
  */
-export async function readAccountHolds(sql: postgres.Sql): Promise<Map<string, AccountHold>> {
+export async function readAccountHolds(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<Map<string, AccountHold>> {
   const rows = await sql<{ account: string; until: Date; failures: boolean }[]>`
     SELECT account, until, failures_wait_ms IS NOT NULL AS failures FROM engine_account_holds`
   return new Map(rows.map((row) => [row.account, { until: row.until, failures: row.failures }]))
@@ -59,7 +61,7 @@ export interface ActivePause {
  * before `now` has ended, though its row stays (docs/engine-pause.md, "A pause until a time").
  */
 export async function readActivePause(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   now = new Date(),
 ): Promise<ActivePause | null> {
   const [row] = await sql<ActivePause[]>`
@@ -68,7 +70,10 @@ export async function readActivePause(
 }
 
 /** Why the new engine is paused at `now` (`engine_pause`), or `null`. */
-export async function readOwnPause(sql: postgres.Sql, now = new Date()): Promise<string | null> {
+export async function readOwnPause(
+  sql: postgres.Sql | postgres.TransactionSql,
+  now = new Date(),
+): Promise<string | null> {
   return (await readActivePause(sql, now))?.reason ?? null
 }
 
@@ -94,7 +99,9 @@ export async function readPassPause(sql: postgres.Sql): Promise<string | null> {
  * The own lead ceiling (`engine_ceiling`, docs/engine-projects.md): its number, `null` for a stored
  * 0, which is no ceiling, or `undefined` without a row, where the mirrored ceiling holds.
  */
-export async function readOwnCeiling(sql: postgres.Sql): Promise<number | null | undefined> {
+export async function readOwnCeiling(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<number | null | undefined> {
   const [row] = await sql<{ ceiling: number }[]>`SELECT max_leads AS ceiling FROM engine_ceiling`
   return row === undefined ? undefined : row.ceiling > 0 ? row.ceiling : null
 }
@@ -103,7 +110,9 @@ export async function readOwnCeiling(sql: postgres.Sql): Promise<number | null |
  * The own load-hold limits (`engine_load_limits`, docs/engine-queue.md, "Set the load limits"), or
  * `undefined` without a row, where the mirrored limits hold.
  */
-export async function readOwnLoadLimits(sql: postgres.Sql): Promise<LoadLimits | undefined> {
+export async function readOwnLoadLimits(
+  sql: postgres.Sql | postgres.TransactionSql,
+): Promise<LoadLimits | undefined> {
   const [row] = await sql<LoadLimits[]>`
     SELECT pressure, ci, pressure_other AS "pressureOther", ci_other AS "ciOther",
            finish_cap AS "finishCap"
@@ -112,7 +121,7 @@ export async function readOwnLoadLimits(sql: postgres.Sql): Promise<LoadLimits |
 }
 
 /** The lead limits in force: each one set here, else the mirrored one. */
-export function readOwnLimits(sql: postgres.Sql) {
+export function readOwnLimits(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM v_lead_limits`
 }
@@ -121,7 +130,7 @@ export function readOwnLimits(sql: postgres.Sql) {
  * Every registered project with its lead limit, 0 without one: the mirrored ones by position, then
  * the ones added in this instance by name.
  */
-export function readOwnProjects(sql: postgres.Sql) {
+export function readOwnProjects(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<{ name: string; repo: string; leads: number }[]>`
     SELECT p.name, p.repo, COALESCE(l.max_leads, 0) AS leads FROM (
       SELECT name, repo, position, 0 AS added FROM engine_projects
@@ -161,14 +170,17 @@ export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnR
 }
 
 /** The new engine's own runs for the `live` projects, read inside the tick's transaction. */
-export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): Promise<OwnRuns> {
+export async function readOwnRuns(
+  tx: postgres.Sql | postgres.TransactionSql,
+  live: ReadonlySet<string>,
+): Promise<OwnRuns> {
   const ended = await tx<
     { issue: string; status: RunStatus; startedAt: Date; endedAt: Date | null; result: unknown }[]
   >`
     SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
       SELECT *, row_number() OVER (PARTITION BY issue ORDER BY started_at DESC, id DESC) AS n
         FROM runs WHERE issue IS NOT NULL AND status <> ${RunStatus.Running}
-         AND split_part(split_part(issue, '#', 1), '/', 2) = ANY(${tx.array([...live])})) r
+         AND split_part(split_part(issue, '#', 1), '/', 2) = ANY(${[...live]}::text[])) r
      WHERE n <= ${EMPTY_PARK_RUNS} ORDER BY issue, n`
   const endedRuns = new Map<string, EndedRun[]>()
   for (const { issue, status, ...run } of ended) {
@@ -194,7 +206,7 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
  * rests and the finishing count read the own runs too ({@link withOwnRuns}).
  */
 export async function ownInputs(
-  tx: postgres.Sql,
+  tx: postgres.Sql | postgres.TransactionSql,
   mirrored: Inputs,
   now: Date,
   live: ReadonlySet<string>,
