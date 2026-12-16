@@ -8,7 +8,7 @@ import {
   type PublishStage,
   watchTagBuild,
 } from "./release-publish.ts"
-import { PUBLISH_MS, WATCH_MS } from "./release-stop.ts"
+import { PUBLISH_MS, QUEUE_MS, WATCH_MS } from "./release-stop.ts"
 
 /**
  * The build and publish of a release (`release-publish.ts`) against faked Woodpecker, JSR and
@@ -179,30 +179,50 @@ Deno.test(`a blocked or declined tag build saves once that approving it is the o
   }
 })
 
-Deno.test(`every wait of a tag build fails the release 3 hours after it entered tag-build`, async () => {
-  const cases: [Setup, Partial<PublishingRelease>, string][] = [
-    [{ found: null }, {}, `Woodpecker lists no pipeline of v1.4.3 yet`],
-    [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
-    [{ status: `created` }, { pipeline: PIPELINE }, `${PIPELINE} is created`],
-    [{ status: `pending` }, { pipeline: PIPELINE }, `${PIPELINE} is pending`],
-    [{ status: `running` }, { pipeline: PIPELINE }, `${PIPELINE} is running`],
-    [
-      { status: `blocked` },
-      { pipeline: PIPELINE },
-      `${PIPELINE} is blocked: approving the pipeline is the owner's action`,
-    ],
-  ]
+/** A wait of a tag build: what Woodpecker answers, the saved row, why it waits. */
+type WaitCase = [Setup, Partial<PublishingRelease>, string]
+
+/** Checks each case waits just under `limit` since it entered tag-build and fails at `limit`. */
+async function failsAt(cases: WaitCase[], limit: number, words: string) {
   for (const [setup, over, why] of cases) {
     const early = portsOf(setup)
-    await watchTagBuild(early.ports, release({ ...over, since: before(WATCH_MS - 1) }))
+    await watchTagBuild(early.ports, release({ ...over, since: before(limit - 1) }))
     expect(early.saves.filter((save) => save[0] === `fail`)).toEqual([])
     const { ports, saves } = portsOf(setup)
-    const lines = await watchTagBuild(ports, release({ ...over, since: before(WATCH_MS) }))
-    expect(lines).toEqual([`release of ${REPO} failed at tag-build: ${why} after 3 hours`])
+    const lines = await watchTagBuild(ports, release({ ...over, since: before(limit) }))
+    expect(lines).toEqual([`release of ${REPO} failed at tag-build: ${why} after ${words}`])
     expect(saves).toEqual([
-      [`fail`, ID, `tag-build`, `the tag-build step stopped: ${why} after 3 hours`],
+      [`fail`, ID, `tag-build`, `the tag-build step stopped: ${why} after ${words}`],
     ])
   }
+}
+
+Deno.test(`a tag build not listed, unreadable or blocked fails the release 3 hours after it entered tag-build`, async () => {
+  await failsAt(
+    [
+      [{ found: null }, {}, `Woodpecker lists no pipeline of v1.4.3 yet`],
+      [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
+      [
+        { status: `blocked` },
+        { pipeline: PIPELINE },
+        `${PIPELINE} is blocked: approving the pipeline is the owner's action`,
+      ],
+    ],
+    WATCH_MS,
+    `3 hours`,
+  )
+})
+
+Deno.test(`a tag build created, pending or running fails the release only 24 hours after it entered tag-build`, async () => {
+  await failsAt(
+    [
+      [{ status: `created` }, { pipeline: PIPELINE }, `${PIPELINE} is created`],
+      [{ status: `pending` }, { pipeline: PIPELINE }, `${PIPELINE} is pending`],
+      [{ status: `running` }, { pipeline: PIPELINE }, `${PIPELINE} is running`],
+    ],
+    QUEUE_MS,
+    `24 hours`,
+  )
 })
 
 Deno.test(`a tag-build release with no clock yet starts it on its first wait`, async () => {

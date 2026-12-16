@@ -27,14 +27,28 @@ export const MAX_ATTEMPTS = 3
 export const PENDING_MS = 2 * 60 * 60 * 1000
 /** How long a release may wait for its tag's build: the old `MAX_WATCH_MS`. */
 export const WATCH_MS = 3 * 60 * 60 * 1000
+/**
+ * How long a release may wait on a tag pipeline Woodpecker lists as created, pending or running:
+ * a long CI queue can hold one pending for hours before it starts (spy4x/issuemill#1361).
+ */
+export const QUEUE_MS = 24 * 60 * 60 * 1000
 /** How long a release may wait for JSR to show its version: the old `MAX_PUBLISH_MS`. */
 export const PUBLISH_MS = 30 * 60 * 1000
 
 /** A stage a release is in while the tick moves it. */
 export type Stage = `queued` | `bump-pr` | `checks` | `tag-build` | `publish`
 
+/** How long a wait may last, and how its error says so. */
+export interface Limit {
+  ms: number
+  words: string
+}
+
+/** The limit of a wait on a tag pipeline that has not ended: {@link QUEUE_MS}. */
+export const QUEUE_LIMIT: Limit = { ms: QUEUE_MS, words: `24 hours` }
+
 /** How long a release may wait in each stage, and how its error says so. */
-const LIMITS: Record<Stage, { ms: number; words: string }> = {
+const LIMITS: Record<Stage, Limit> = {
   queued: { ms: PENDING_MS, words: `2 hours` },
   "bump-pr": { ms: PENDING_MS, words: `2 hours` },
   checks: { ms: PENDING_MS, words: `2 hours` },
@@ -144,9 +158,9 @@ export const stopRelease = (
     : retryRelease(saves, r, stage, reason(error))
 
 /**
- * A wait of `r` in `stage` for `why`: `line` while it is within its stage's limit since `since`,
- * starting the clock on a row with none, and the release's failure once it is past it. Never
- * throws.
+ * A wait of `r` in `stage` for `why`: `line` while it is within `limit`, by default its stage's,
+ * since `since`, starting the clock on a row with none, and the release's failure once it is past
+ * it. Never throws.
  */
 export async function waitRelease(
   saves: StopSaves,
@@ -155,12 +169,12 @@ export async function waitRelease(
   now: Date,
   why: string,
   line: string[],
+  limit: Limit = LIMITS[stage],
 ): Promise<string[]> {
   if (r.since === null) {
     await saves.clock(r.id, stage).catch(() => false)
     return line
   }
-  const limit = LIMITS[stage]
   if (now.getTime() - new Date(r.since).getTime() < limit.ms) return line
   return await failRelease(saves, r, stage, `${why} after ${limit.words}`)
 }
