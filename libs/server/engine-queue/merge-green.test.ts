@@ -453,6 +453,22 @@ Deno.test(`a live PR reads the engine's own red main, never the mirrored one`, (
   expect(mergeCandidates([found], inputs(), LIVE, [], [], fixing)[0].fixesRedMain).toBe(true)
 })
 
+Deno.test(`a PR another item found first still fixes the red main when the fix issue's merges name it`, () => {
+  const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
+  const items = [
+    { issue: found.item, merges: [{ pr: PR, head: HEAD }] },
+    { issue: `acme/rostok#2`, merges: [{ pr: PR, head: HEAD }] },
+  ]
+  expect(mergeCandidates([found], inputs(), LIVE, [], items, own)[0].fixesRedMain).toBe(true)
+  expect(mergeCandidates([found], inputs(), LIVE, [], items.slice(0, 1), own)[0].fixesRedMain)
+    .toBe(false)
+  const elsewhere = [items[0], {
+    issue: `acme/rostok#2`,
+    merges: [{ pr: `acme/rostok#9`, head: HEAD }],
+  }]
+  expect(mergeCandidates([found], inputs(), LIVE, [], elsewhere, own)[0].fixesRedMain).toBe(false)
+})
+
 Deno.test(`on a live red main the fix PR merges on green and another PR is held naming the fix issue`, async () => {
   const fix = `acme/rostok#1`
   const own = [{ repo: REPO, pipeline: 9, issue: fix }]

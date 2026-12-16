@@ -879,7 +879,8 @@ does not hold a merge. A head that lacks main's newest commits but does not conf
 is, without another CI run: the owner chose merge speed over the rare case of two green PRs that
 break main together, which the fix-first rule on a red main then handles. A live PR's fix issue is the one in its repository's own `tick_red_mains`
 row ([below](#a-red-main-of-a-live-project)); a shadow PR's is the mirrored `engine_red_mains`
-row's. The merge passes `--match-head-commit`, so GitHub refuses it when a push
+row's. A PR counts as the fix when its own item is the fix issue or the fix issue's stored merge
+entries name it, since one PR can fix both its own issue and the red main. The merge passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
 

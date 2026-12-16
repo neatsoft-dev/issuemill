@@ -186,7 +186,10 @@ export const MERGING_OFF = `merging on green is off for this project`
 
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
-  /** Whether its item is the fix issue of its repository's red main. */
+  /**
+   * Whether its item is the fix issue of its repository's red main, or that issue's stored merge
+   * entries name it.
+   */
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
   redFix: string | null
@@ -240,11 +243,9 @@ export function mergeCandidates(
   )
   const rows = [...items]
   // A run stored the PR under the name `gh pr create` printed, a renamed repository's new one.
-  const builtFor = ({ pr, listedAs }: GatePassed) =>
-    rows.find(({ merges }) =>
-      merges?.some((merge) => underRepo(merge.pr, repoOf(pr), listedAs) === pr)
-    )
-      ?.issue ?? null
+  const names = ({ pr, listedAs }: GatePassed, { merges }: Pick<QueueItem, `merges`>) =>
+    merges?.some((merge) => underRepo(merge.pr, repoOf(pr), listedAs) === pr) ?? false
+  const builtFor = (pr: GatePassed) => rows.find((row) => names(pr, row))?.issue ?? null
   return found
     .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
     .map((pr) => {
@@ -254,7 +255,9 @@ export function mergeCandidates(
         null
       return {
         ...pr,
-        fixesRedMain: redFix === pr.item,
+        // Two items can name one PR; the fix issue's own entry lets it through.
+        fixesRedMain: redFix === pr.item ||
+          rows.some((row) => row.issue === redFix && names(pr, row)),
         redFix,
         live: isLive,
         builtFor: builtFor(pr),
@@ -393,7 +396,8 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 /**
  * Why the default branch holds the PR, or `null` when it allows the merge. The newest commit with a
  * finished rollup decides, so a newer one still running does not hold it. A red main lets only its
- * fix issue through, and a main that says nothing holds every PR.
+ * fix issue's PR through ({@link MergeCandidate.fixesRedMain}), and a main that says nothing holds
+ * every PR.
  */
 function mainHold(main: MainRead, pr: MergeCandidate): string | null {
   if (`error` in main) return `main could not be read: ${main.error}`
