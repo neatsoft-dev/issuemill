@@ -1275,7 +1275,7 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 | A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
 | Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, malformed saved data) | `stage = 'failed'` at once                                          |
 | A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
-| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` and `checks`, 3 hours at `tag-build` (24 hours while its pipeline is created, pending or running), 30 minutes at `publish` |
+| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` and `checks`, 3 hours at `tag-build` (24 hours while its found pipeline is created, pending, running or unreadable), 30 minutes at `publish` |
 
 The dispatcher's idle pass runs every 5 minutes and passes run on events too, so a retry runs
 within minutes and three retries take about a quarter of an hour.
@@ -1336,7 +1336,7 @@ and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
 | Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, a wait                                   |
 | The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
 | `created`, `pending` or `running`                  | No line, a wait of up to 24 hours: a long CI queue can hold a tag pipeline pending for hours before it starts |
-| Unreadable                                         | `… could not read <pipeline>`, a wait                                                  |
+| Unreadable                                         | `… could not read <pipeline>`, a wait of up to 24 hours, like a queued pipeline          |
 | `blocked` or `declined`                            | A wait: `error` saved once as `<pipeline> is <status>: approving the pipeline is the owner's action`, said once |
 | Ended any other way (`failure`, `killed`, `error`) | Fails: `<pipeline> ended <status>`. A tag pipeline is never restarted: a release build may have published part |
 

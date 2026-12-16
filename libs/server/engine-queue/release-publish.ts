@@ -12,8 +12,8 @@
  * comment already on the issue is not posted again. Every save is guarded by the row still being
  * in the stage the step read. A pipeline that ended any way but green fails the row at once; a tag
  * pipeline is never restarted, since a release build may have published part. Every other wait
- * fails it past `WATCH_MS` in `tag-build` (`QUEUE_MS` on a pipeline that has not ended) or
- * `PUBLISH_MS` in `publish` (`release-stop.ts`).
+ * fails it past `WATCH_MS` in `tag-build` (`QUEUE_MS` on a found pipeline that has not ended or
+ * cannot be read) or `PUBLISH_MS` in `publish` (`release-stop.ts`).
  *
  * Woodpecker's and JSR's answers are untrusted and read through `wakes.ts`: each is cut at
  * `ANSWER_MAX_BYTES`, has a deadline and checked by arktype, and the token goes only to the
@@ -132,9 +132,9 @@ export function sqlPublishSaves(sql: postgres.Sql, now: () => Date): PublishSave
  * pipeline, the one Woodpecker lists for the tag is saved first. A pipeline that passed moves the
  * row on. Never throws: a pipeline not listed yet or unreadable is a line, a running one no line,
  * and one waiting on the owner's approval saves that once; each is a wait, which fails the row
- * past `WATCH_MS` since it entered `tag-build`, or past `QUEUE_MS` while the pipeline is created,
- * pending or running, since a long CI queue can hold it for hours. A pipeline that ended any other way and malformed
- * saved data fail it at once.
+ * past `WATCH_MS` since it entered `tag-build`, or past `QUEUE_MS` while the found pipeline is
+ * created, pending, running or unreadable, since a long CI queue can hold it for hours. A pipeline
+ * that ended any other way and malformed saved data fail it at once.
  */
 export async function watchTagBuild(
   ports: PublishPorts,
@@ -161,7 +161,9 @@ export async function watchTagBuild(
     }
     const status = await reads.pipelineStatus(pipeline).catch(() => null)
     if (status === null) {
-      return await wait(`could not read ${pipeline}`, [`${name}: could not read ${pipeline}`])
+      // A known pipeline may sit in a long CI queue: one failed read gets the queue's limit too.
+      const why = `could not read ${pipeline}`
+      return await wait(why, [`${name}: ${why}`], QUEUE_LIMIT)
     }
     if (RUNNING.includes(status)) return await wait(`${pipeline} is ${status}`, [], QUEUE_LIMIT)
     if (status === `success`) {

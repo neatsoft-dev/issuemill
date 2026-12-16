@@ -197,11 +197,10 @@ async function failsAt(cases: WaitCase[], limit: number, words: string) {
   }
 }
 
-Deno.test(`a tag build not listed, unreadable or blocked fails the release 3 hours after it entered tag-build`, async () => {
+Deno.test(`a tag build not listed or blocked fails the release 3 hours after it entered tag-build`, async () => {
   await failsAt(
     [
       [{ found: null }, {}, `Woodpecker lists no pipeline of v1.4.3 yet`],
-      [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
       [
         { status: `blocked` },
         { pipeline: PIPELINE },
@@ -213,16 +212,24 @@ Deno.test(`a tag build not listed, unreadable or blocked fails the release 3 hou
   )
 })
 
-Deno.test(`a tag build created, pending or running fails the release only 24 hours after it entered tag-build`, async () => {
+Deno.test(`a found tag build created, pending, running or unreadable fails the release only 24 hours after it entered tag-build`, async () => {
   await failsAt(
     [
       [{ status: `created` }, { pipeline: PIPELINE }, `${PIPELINE} is created`],
       [{ status: `pending` }, { pipeline: PIPELINE }, `${PIPELINE} is pending`],
       [{ status: `running` }, { pipeline: PIPELINE }, `${PIPELINE} is running`],
+      [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
     ],
     QUEUE_MS,
     `24 hours`,
   )
+})
+
+Deno.test(`a tag build found in the same pass but unreadable waits past 3 hours`, async () => {
+  const { ports, saves } = portsOf({ status: null })
+  expect(await watchTagBuild(ports, release({ since: before(WATCH_MS) })))
+    .toEqual([`release of ${REPO} 1.4.3: could not read ${PIPELINE}`])
+  expect(saves).toEqual([[`pipeline`, ID, PIPELINE]])
 })
 
 Deno.test(`a tag-build release with no clock yet starts it on its first wait`, async () => {
