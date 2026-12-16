@@ -995,7 +995,7 @@ Deno.test(`a head with no checks on a project with no CI rule asks GitHub for no
     fake.hooks.set(REPO, [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])
   })
   expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/hooks`)))).toEqual([])
-  expect(heads.tallies.size).toBe(0)
+  expect(heads.rows.size).toBe(0)
   expect(leads.started).toEqual([])
   expect(log).toEqual([`merge-green: ${PR} held: ${NO_CI}`])
 })
@@ -1256,7 +1256,7 @@ Deno.test(`a hook with no failed delivery redelivers nothing, and a later sweep 
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery({ status_code: 200 })] }]),
   )
   expect(fake.redelivered).toEqual([])
-  expect(heads.rows).toEqual(new Set())
+  expect(new Set(heads.rows.keys())).toEqual(new Set([row(RedAct.Pending)]))
   expect(log).toEqual([
     `${LOST_HELD}; no webhook to redeliver at aaaaaaa: ` +
     `no failed delivery of a Woodpecker webhook names it`,
@@ -1311,7 +1311,7 @@ Deno.test(`a hook list that cannot be read is one line, and a later sweep looks 
     lostSetup([])(fake)
     fake.failing.add(REPO)
   })
-  expect(heads.rows).toEqual(new Set())
+  expect(new Set(heads.rows.keys())).toEqual(new Set([row(RedAct.Pending)]))
   expect(log).toEqual([
     `${LOST_HELD}; no webhook to redeliver at aaaaaaa: gh api repos/${REPO}/hooks failed`,
   ])
@@ -1323,7 +1323,7 @@ Deno.test(`a shadow PR with no checks only says it would redeliver its webhook`,
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]),
   )
   expect(hookCalls(fake)).toEqual([])
-  expect(heads.rows).toEqual(new Set())
+  expect(new Set(heads.rows.keys())).toEqual(new Set())
   expect(log).toEqual([`${LOST_HELD}; would redeliver its lost webhook at aaaaaaa`])
 })
 
@@ -1341,9 +1341,22 @@ Deno.test(`a head with no checks for 15 minutes gets a pipeline triggered by a b
   )
   expect(fake.triggered).toEqual([PR])
   expect(hookCalls(fake)).toEqual([])
-  expect(heads.rows).toEqual(new Set([row(RedAct.Triggered)]))
+  expect(new Set(heads.rows.keys())).toEqual(new Set([row(RedAct.Triggered), row(RedAct.Pending)]))
   expect(leads.started).toEqual([])
   expect(log).toEqual([TRIGGERED])
+})
+
+Deno.test(`a no-checks hold on a head never triggered writes no Triggered row, so a later trigger still goes out`, async () => {
+  const first = await run([listed()], lostSetup(LOST_HOOKS, 1))
+  expect([...first.heads.rows.keys()]).toEqual([row(RedAct.Pending)])
+  const later = await run(
+    [listed()],
+    lostSetup(LOST_HOOKS, TRIGGER_MINUTES),
+    undefined,
+    sweepWith(first.heads),
+  )
+  expect(later.fake.triggered).toEqual([PR])
+  expect(later.heads.rows.has(row(RedAct.Triggered))).toBe(true)
 })
 
 Deno.test(`a head with no checks for 14 minutes is still only redelivered`, async () => {
@@ -1362,7 +1375,7 @@ Deno.test(`a head with no checks under 10 minutes triggers nothing`, async () =>
 
 Deno.test(`a head whose webhook was redelivered at 10 minutes still gets a pipeline triggered at 15`, async () => {
   const heads = fakeRedHeads()
-  heads.rows.add(row(RedAct.Redelivered))
+  heads.rows.set(row(RedAct.Redelivered), { count: 1, since: ROOM_NOW })
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
   const { fake, log } = await run([listed()], lostSetup(LOST_HOOKS, 31), undefined, fakes)
   expect(fake.triggered).toEqual([PR])
@@ -1373,7 +1386,7 @@ Deno.test(`a shadow PR with no checks for 15 minutes only says it would trigger 
   const { fake, log, heads } = await run([listed({ live: false })], lostSetup(LOST_HOOKS, 31))
   expect(fake.triggered).toEqual([])
   expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/pulls/`)))).toEqual([])
-  expect(heads.rows).toEqual(new Set())
+  expect(new Set(heads.rows.keys())).toEqual(new Set())
   expect(log).toEqual([`${LOST_HELD}; would trigger a pipeline at aaaaaaa`])
 })
 
@@ -1402,7 +1415,7 @@ Deno.test(`a trigger GitHub refuses is one line, and a later sweep tries again`,
     fake.refused.add(`trigger ${PR}`)
   })
   expect(first.fake.triggered).toEqual([])
-  expect(first.heads.rows).toEqual(new Set())
+  expect(new Set(first.heads.rows.keys())).toEqual(new Set([row(RedAct.Pending)]))
   expect(first.leads.started).toEqual([])
   expect(first.log).toEqual([
     `${LOST_HELD}; could not trigger a pipeline at aaaaaaa: ` +
@@ -1416,14 +1429,14 @@ Deno.test(`a trigger GitHub refuses is one line, and a later sweep tries again`,
 Deno.test(`a trigger gives the pending clock back, so the stuck lead run counts from it`, async () => {
   const hours = (n: number) => new Date(ROOM_NOW.getTime() - n * 3_600_000)
   const heads = fakeRedHeads()
-  heads.tallies.set(row(RedAct.Pending), { count: 20, since: hours(3) })
+  heads.rows.set(row(RedAct.Pending), { count: 20, since: hours(3) })
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
   const first = await run([listed()], lostSetup(LOST_HOOKS, 181), undefined, fakes)
   expect(first.log).toEqual([TRIGGERED])
   expect(first.leads.started).toEqual([])
-  expect(heads.tallies.get(row(RedAct.Pending))?.since).toEqual(ROOM_NOW)
+  expect(heads.rows.get(row(RedAct.Pending))?.since).toEqual(ROOM_NOW)
   // An hour after the trigger, still no checks: held, no lead run.
-  heads.tallies.set(row(RedAct.Pending), { count: 4, since: hours(1) })
+  heads.rows.set(row(RedAct.Pending), { count: 4, since: hours(1) })
   const later = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
   const second = await run([listed()], lostSetup(LOST_HOOKS, 241), undefined, later)
   expect(second.leads.started).toEqual([])
@@ -1433,9 +1446,8 @@ Deno.test(`a trigger gives the pending clock back, so the stuck lead run counts 
 /** The fakes of a sweep whose head had its pipeline triggered `minutes` before now. */
 const triggeredAgo = (minutes: number) => {
   const heads = fakeRedHeads()
-  heads.rows.add(row(RedAct.Triggered))
   const since = new Date(ROOM_NOW.getTime() - minutes * 60_000)
-  heads.tallies.set(row(RedAct.Triggered), { count: 1, since })
+  heads.rows.set(row(RedAct.Triggered), { count: 1, since })
   return sweepWith(heads)
 }
 const GRACE_MINUTES = TRIGGER_GRACE_MS / 60_000
@@ -1443,7 +1455,7 @@ const ONCE_ALREADY = `${LOST_HELD}; a pipeline was triggered once at aaaaaaa alr
 
 Deno.test(`a head whose webhook was redelivered, at 14 minutes, is held with no trigger`, async () => {
   const heads = fakeRedHeads()
-  heads.rows.add(row(RedAct.Redelivered))
+  heads.rows.set(row(RedAct.Redelivered), { count: 1, since: ROOM_NOW })
   const fakes = { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
   const { fake, log } = await run(
     [listed()],
@@ -1486,7 +1498,7 @@ Deno.test(`a head triggered 15 minutes ago that still has no checks starts the s
 
 Deno.test(`a head whose stuck lead run was taken already gets no second one`, async () => {
   const fakes = triggeredAgo(GRACE_MINUTES + 30)
-  fakes.heads.rows.add(row(RedAct.Stuck))
+  fakes.heads.rows.set(row(RedAct.Stuck), { count: 1, since: ROOM_NOW })
   const { log, leads } = await run([listed()], lostSetup(LOST_HOOKS, 90), undefined, fakes)
   expect(leads.started).toEqual([])
   expect(log).toEqual([`merge-green: ${PR} held: a lead run already took its stuck head aaaaaaa`])
@@ -1522,7 +1534,7 @@ Deno.test(`a shadow PR with no checks, triggered long ago, starts no lead run an
     fakes,
   )
   expect(leads.started).toEqual([])
-  expect(heads.rows).toEqual(new Set([row(RedAct.Triggered)]))
+  expect(new Set(heads.rows.keys())).toEqual(new Set([row(RedAct.Triggered)]))
 })
 
 // Rows 17 to 20: main.
@@ -1777,7 +1789,7 @@ Deno.test(`a stuck PR waits, unrecorded, while there is no room for a lead run`,
   const fakes = { ...sweepWith(fakeRedHeads(pendingSince(1))), room: roomOf(0) }
   const { heads, leads, log } = await run([candidate()], pendingView, undefined, fakes)
   expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Pending)])
   expect(log).toEqual([
     `merge-green: ${PR} held: no room for a lead run: rostok has 0 of 0 lead runs`,
   ])
@@ -1809,7 +1821,7 @@ Deno.test(`a shadow PR keeps no pending clock`, async () => {
     sweepWith(fakeRedHeads(pendingSince(1))),
   )
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(0)
+  expect(heads.rows.size).toBe(0)
 })
 
 // A stale pending Woodpecker status (docs/engine-queue.md, "A stale pending Woodpecker status").
@@ -1937,7 +1949,7 @@ Deno.test(`a queued Woodpecker workflow pending for under 10 minutes is only hel
   )
   expect(ci.reads).toEqual([])
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(1)
+  expect(heads.rows.size).toBe(1)
   expect(log).toEqual([PLAIN_HOLD])
 })
 
@@ -1950,7 +1962,6 @@ Deno.test(`a workflow queued in Woodpecker for over 2 hours is held without a le
   expect(ci.reads).toEqual([`19/3153`])
   expect(fake.statuses).toEqual([])
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(0)
   expect(heads.rows.size).toBe(0)
   expect(log).toEqual([QUEUED_HOLD])
 })
@@ -1961,14 +1972,16 @@ Deno.test(`a pipeline queued in Woodpecker with no workflow of the status's name
     ci.pipelines.set(`19/3153`, { status: `pending`, workflows: null })
   })
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(0)
+  expect(heads.rows.size).toBe(0)
   expect(log).toEqual([QUEUED_HOLD])
 })
 
 Deno.test(`a running Woodpecker workflow pending for over 2 hours starts a stuck lead run`, async () => {
   const { heads, leads } = await staleSweep(PAST_STUCK, staleOn([PENDING_CI], [[`ci`, `running`]]))
   expect(leads.causes).toEqual([`merge-stopped`])
-  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Stuck}`]))
+  expect(new Set(heads.rows.keys())).toEqual(
+    new Set([`${PR}@${HEAD}:${RedAct.Stuck}`, row(RedAct.Pending)]),
+  )
 })
 
 Deno.test(`a pending status whose pipeline cannot be read starts a stuck lead run after 2 hours`, async () => {
@@ -2078,8 +2091,7 @@ const PENDING_WIP = woodpecker(`wip`, 1)
 Deno.test(`a non-WIP head with only its wip check for 10 minutes gets a pipeline triggered`, async () => {
   const { fake, heads, leads, log } = await staleSweep(WIP_MINUTES, staleOn([GREEN_WIP], null))
   expect(fake.triggered).toEqual([PR])
-  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Triggered}`]))
-  expect(heads.tallies.size).toBe(0)
+  expect(new Set(heads.rows.keys())).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Triggered}`]))
   expect(leads.started).toEqual([])
   expect(log).toEqual([WIP_TRIGGERED])
 })
@@ -2087,7 +2099,7 @@ Deno.test(`a non-WIP head with only its wip check for 10 minutes gets a pipeline
 Deno.test(`a head with only its wip check for 9 minutes triggers nothing`, async () => {
   const { fake, heads, log } = await staleSweep(WIP_MINUTES - 1, staleOn([GREEN_WIP], null))
   expect(fake.triggered).toEqual([])
-  expect(heads.rows.size).toBe(0)
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Pending)])
   expect(log).toEqual([WIP_HOLD])
 })
 
@@ -2121,7 +2133,7 @@ Deno.test(`a shadow PR with only its wip check triggers nothing`, async () => {
 
 Deno.test(`a wip-only head triggered once already starts the stuck lead run after 2 hours`, async () => {
   const fakes = pendingFor(PAST_STUCK)
-  fakes.heads.rows.add(`${PR}@${HEAD}:${RedAct.Triggered}`)
+  fakes.heads.rows.set(`${PR}@${HEAD}:${RedAct.Triggered}`, { count: 1, since: ROOM_NOW })
   const { fake, heads, leads } = await run(
     [candidate()],
     staleOn([GREEN_WIP], null),
@@ -2161,7 +2173,7 @@ Deno.test(`a wip-only trigger GitHub refuses is one line, and a later sweep trie
     gh.refused.add(`trigger ${PR}`)
   })
   expect(first.fake.triggered).toEqual([])
-  expect(first.heads.rows.size).toBe(0)
+  expect([...first.heads.rows.keys()]).toEqual([row(RedAct.Pending)])
   expect(first.leads.started).toEqual([])
   expect(first.log).toEqual([
     `${WIP_HOLD}; could not trigger a pipeline at aaaaaaa: ` +
@@ -2277,7 +2289,7 @@ Deno.test(`a restart starts the head's pending clock again`, async () => {
   const heads = fakeRedHeads()
   await heads.tally(PR, HEAD, RedAct.Pending)
   await run([candidate()], redOn([`error: ECONNRESET`]), undefined, sweepWith(heads))
-  expect(heads.tallies.size).toBe(0)
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
 })
 
 /** {@link PR} red on pipeline 41, which someone canceled: its steps `killed`, none failed. */
@@ -2293,8 +2305,7 @@ Deno.test(`a canceled pipeline of a gate-passed PR is restarted once, its pendin
   expect(ci.restarts).toEqual([`3/41`])
   expect(ci.logReads).toEqual([])
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(0)
-  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Restarted}`]))
+  expect(new Set(heads.rows.keys())).toEqual(new Set([`${PR}@${HEAD}:${RedAct.Restarted}`]))
   expect(log).toEqual([`merge-green: ${PR} restarted 1 canceled pipeline(s) at aaaaaaa`])
 })
 
@@ -2306,7 +2317,7 @@ Deno.test(`a canceled pipeline whose restart Woodpecker refuses is named and not
   const first = await run([candidate()], refuse)
   expect(first.ci.restarts).toEqual([`3/41`])
   expect(first.log).toEqual([`merge-green: ${PR} Woodpecker refused the restart of 3/41`])
-  expect(first.heads.rows).toEqual(
+  expect(new Set(first.heads.rows.keys())).toEqual(
     new Set([`${PR}@${HEAD}:${RedAct.Restarted}`, `${PR}@${HEAD}:${RedAct.Refused}`]),
   )
   const again = await run([candidate()], refuse, undefined, sweepWith(first.heads))
@@ -2323,7 +2334,7 @@ Deno.test(`a pipeline canceled again after its one restart is held as checks not
   const { ci, leads, log } = await run([candidate()], canceledOn, undefined, sweepWith(heads))
   expect(ci.restarts).toEqual([])
   expect(leads.started).toEqual([])
-  expect(heads.tallies.size).toBe(1)
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted), row(RedAct.Pending)])
   expect(log).toEqual([
     `merge-green: ${PR} held: its red pipelines were canceled again after one restart at aaaaaaa`,
   ])
@@ -2347,7 +2358,6 @@ Deno.test(`a canceled pipeline of a shadow PR is only said to be restarted, and 
   expect(ci.restarts).toEqual([])
   expect(leads.started).toEqual([])
   expect(heads.rows.size).toBe(0)
-  expect(heads.tallies.size).toBe(0)
   expect(log).toEqual([`merge-green: ${PR} would restart 1 canceled pipeline(s)`])
 })
 
@@ -2358,7 +2368,7 @@ Deno.test(`a restart Woodpecker refuses is not tried again`, async () => {
   })
   expect(ci.restarts).toEqual([`3/41`])
   expect(log).toEqual([`merge-green: ${PR} Woodpecker refused the restart of 3/41`])
-  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:1`, `${PR}@${HEAD}:3`]))
+  expect(new Set(heads.rows.keys())).toEqual(new Set([`${PR}@${HEAD}:1`, `${PR}@${HEAD}:3`]))
 })
 
 Deno.test(`after a refused restart the lead run is told the restart was refused`, async () => {
@@ -2417,7 +2427,7 @@ Deno.test(`a re-run GitHub refuses is recorded, and the next red tells its lead 
   expect(first.log).toEqual([
     `merge-green: ${PR} GitHub Actions refused the restart of run 29094713358`,
   ])
-  expect(first.heads.rows).toEqual(new Set([`${PR}@${HEAD}:1`, `${PR}@${HEAD}:3`]))
+  expect(new Set(first.heads.rows.keys())).toEqual(new Set([`${PR}@${HEAD}:1`, `${PR}@${HEAD}:3`]))
   const again = await run([candidate()], refuse, undefined, {
     gh: fakeGh(),
     ci: fakeCi(),
@@ -2541,7 +2551,7 @@ Deno.test(`red PRs of one project start no more lead runs than its limit`, async
     fakes,
   )
   expect(leads.started.map(({ issue }) => issue)).toEqual([`acme/rostok#1`])
-  expect([...heads.rows]).toEqual([`${PR}@${HEAD}:2`])
+  expect([...heads.rows.keys()]).toEqual([`${PR}@${HEAD}:2`])
   expect(log[1]).toBe(
     `merge-green: ${second} held: no room for a lead run: rostok has 1 of 1 lead runs`,
   )
@@ -2626,7 +2636,7 @@ Deno.test(`a red PR of a project in shadow mode only says what would happen`, as
   const lead = await run([shadow], redOn([`FAILURES`]))
   expect(lead.log[0]).toContain(`merge-green: ${PR} would start a lead run on acme/rostok#1: it`)
   for (const { ci, heads, leads, writes } of [restart, lead]) {
-    expect([ci.restarts, leads.started, writes, [...heads.rows]]).toEqual([[], [], [], []])
+    expect([ci.restarts, leads.started, writes, [...heads.rows.keys()]]).toEqual([[], [], [], []])
   }
 })
 
@@ -2713,7 +2723,7 @@ Deno.test(`a conflicting PR of a project in shadow mode only says it would merge
   expect(log).toEqual([
     `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
   ])
-  expect([merges.calls, writes, leads.started, [...heads.rows]]).toEqual([[], [], [], []])
+  expect([merges.calls, writes, leads.started, [...heads.rows.keys()]]).toEqual([[], [], [], []])
 })
 
 Deno.test(`a clean merge of main is pushed, and its comment moves the gate marker to the new head`, async () => {
@@ -2762,7 +2772,7 @@ Deno.test(`a conflict in other files starts one conflict lead run naming them, c
   expect(first.leads.causes).toEqual([`conflict`])
   expect(first.log).toEqual([`merge-green: ${PR} started a lead run`])
   expect(first.writes).toEqual([])
-  expect([...first.heads.rows]).toEqual([`${PR}@${HEAD}:5`])
+  expect([...first.heads.rows.keys()]).toEqual([`${PR}@${HEAD}:5`])
   const again = await run([candidate()], conflicting(), undefined, { ...fakes, gh: fakeGh() })
   expect(again.leads.started).toHaveLength(1)
   expect(again.merges.calls).toHaveLength(1)
@@ -2796,7 +2806,7 @@ Deno.test(`a merge of main that adds nothing is held, with no push, comment or l
     `merge-green: ${PR} held: GitHub says it is CONFLICTING, but origin/main is in its branch at ` +
     `aaaaaaa already`,
   ])
-  expect([writes, leads.started, [...heads.rows]]).toEqual([[], [], []])
+  expect([writes, leads.started, [...heads.rows.keys()]]).toEqual([[], [], []])
 })
 
 Deno.test(`a merge of main whose push failed starts a lead run with the step's reason`, async () => {
@@ -2822,7 +2832,7 @@ Deno.test(`a conflict's lead run waits, unrecorded, while there is no room`, asy
   const fakes = mergingTo(stopped(`these files conflict: "a.ts"`), { room })
   const { heads, leads, log } = await run([candidate()], conflicting(), undefined, fakes)
   expect(log).toEqual([`merge-green: ${PR} held: no room for a lead run: the ceiling is full`])
-  expect([leads.started, [...heads.rows]]).toEqual([[], []])
+  expect([leads.started, [...heads.rows.keys()]]).toEqual([[], []])
 })
 
 Deno.test(`a gate comment GitHub refuses after the push is one line, and the next PR still merges`, async () => {
@@ -3157,7 +3167,7 @@ Deno.test(`a sweep that reposts one stale status while another workflow is queue
   expect(fake.statuses).toEqual([postOf(`success`)])
   expect(leads.started).toEqual([])
   // The repost settles the head on the next sweep, so the queued workflow gives no clock back.
-  expect(heads.tallies.size).toBe(1)
+  expect(heads.rows.size).toBe(1)
   expect(log).toEqual([
     `merge-green: ${PR} held: 2 check(s) are not green; ` +
     `reposted ci/woodpecker/pr/ci as success from pipeline 19/3153`,

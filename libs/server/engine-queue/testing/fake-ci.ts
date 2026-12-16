@@ -81,34 +81,32 @@ export function fakeCi(): FakeCi {
 }
 
 /**
- * An in-memory {@link RedHeads}: `rows` holds `pr@head:act` of each claim, and `tallies` each
- * tallied act under the same key, first recorded at `now()`.
+ * An in-memory {@link RedHeads} that mirrors the one `ci_red_heads` table: `rows` holds each row
+ * under `pr@head:act`, with its count and the time `now()` it was first written. A tally makes
+ * the row that `has` sees and that stops a later `claim`.
  */
 export function fakeRedHeads(
   now: () => Date = () => ROOM_NOW,
-): RedHeads & { rows: Set<string>; tallies: Map<string, Tally> } {
-  const rows = new Set<string>()
-  const tallies = new Map<string, Tally>()
+): RedHeads & { rows: Map<string, Tally> } {
+  const rows = new Map<string, Tally>()
   const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
   return {
     rows,
-    tallies,
     tally(pr, head, act) {
       const key = of(pr, head, act)
-      const was = tallies.get(key)
+      const was = rows.get(key)
       const next = was ? { ...was, count: was.count + 1 } : { count: 1, since: now() }
-      tallies.set(key, next)
+      rows.set(key, next)
       return Promise.resolve(next)
     },
     claim(pr, head, act) {
-      const row = of(pr, head, act)
-      if (rows.has(row)) return Promise.resolve(false)
-      rows.add(row)
+      const key = of(pr, head, act)
+      if (rows.has(key)) return Promise.resolve(false)
+      rows.set(key, { count: 1, since: now() })
       return Promise.resolve(true)
     },
     release(pr, head, act) {
       rows.delete(of(pr, head, act))
-      tallies.delete(of(pr, head, act))
       return Promise.resolve()
     },
     has: (pr, head, act) => Promise.resolve(rows.has(of(pr, head, act))),
