@@ -83,6 +83,12 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    "Self-improving tools") plus a type label, one issue per kind, in the "Issues and reports"
    shape, first line `<!-- agent -->`, with the measured cost in its evidence. Waste below that
    bar is not filed: name it in `summary`, so the digest shows it.
+   Before you count a lesson that says a release, tag or publish is missing, read that
+   repository's newest `queue_releases` rows (`issue`, `stage`, `tag`, `error`, `updated_at`) and
+   find the release the lesson is about. `done` means the registry shows every package at its
+   version, and `queued`, `bump-pr`, `checks`, `tag-build` or `publish` means it is still on its
+   way: leave that lesson out. Count it when the row is `failed`, `resolved` (often an abandoned
+   release) or missing.
    Search open issues first and comment on an existing one instead of filing a second. You cannot
    write files, so every body goes on standard input. Scan it first with exactly
    `gitleaks stdin --redact <<'EOF'`, then the body, then `EOF`: the run refuses `gitleaks` with
