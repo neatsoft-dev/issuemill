@@ -126,8 +126,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   about a mutation, which is why it counts only on its target assertion, and one run under load.
 - **`rm`, `cd ~/...`, heredocs and `.age`.** Claude Code refuses, even in bypass mode, a Bash
   command whose `rm` it cannot check, a heredoc, zsh-only syntax it cannot parse (a lead's
-  test-list loop was refused on `${(s:,:)…}`), every read after a `cd ~/...` it cannot resolve,
-  and any `.age` key material; each refusal costs a turn or a skipped test run.
+  test-list loop was refused on `${(s:,:)…}`), an inline `deno eval '…'` script whose quoting it
+  cannot read (two lead runs on 2026-12-15, spy4x/issuemill#1333), every read after a `cd ~/...`
+  it cannot resolve, and any `.age` key material; each refusal costs a turn or a skipped test run.
+  A script in a file run with `deno run` leaves Claude Code only a plain command to read. A plain
+  `for` loop that bash and zsh both read is not refused.
 - **Foreground subagents.** The run ends when the lead's last reply does; `SendMessage` to a
   finished subagent resumes it in the background, and the run parks before its result lands. The
   headless rule (`HEADLESS_RULE` in `libs/server/engine-runs/claude-args.ts`) tells every run so,
