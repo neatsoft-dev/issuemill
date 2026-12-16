@@ -2290,6 +2290,155 @@ Deno.test(`a red PR on a new head is restarted again`, async () => {
   expect(ci.restarts).toEqual([`3/41`])
 })
 
+/** A failing test in `a.test.ts`, a file {@link untouchedBy} leaves alone: an `untouched` fault. */
+const UNTOUCHED_LOG = [
+  `a passing test ... ok (3ms)`,
+  ``,
+  ` ERRORS `,
+  ``,
+  `sums => ./a.test.ts:4:6`,
+  `error: AssertionError: Values are not equal.`,
+  `  throw new AssertionError(message);`,
+  `    at file:///src/a.test.ts:9:3`,
+  ``,
+  ` FAILURES `,
+  ``,
+  `sums => ./a.test.ts:4:6`,
+  ``,
+  `FAILED | 3 passed | 1 failed (2s)`,
+  ``,
+  `error: Test failed`,
+]
+
+/** {@link PR} red in a test file its diff, `src/b.ts`, does not touch. */
+const untouchedBy = (gh: FakeGh, fakes: Fakes) => {
+  redOn(UNTOUCHED_LOG)(gh, fakes)
+  gh.pullFiles.set(PR, { files: [{ path: `src/b.ts` }] })
+}
+
+const MERGED_MAIN = `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}`
+
+Deno.test(`a PR red only in untouched files while main is green gets main merged in, not a restart`, async () => {
+  const { ci, heads, leads, log, merges, writes } = await run(
+    [candidate()],
+    untouchedBy,
+    undefined,
+    mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }),
+  )
+  expect(merges.calls).toEqual([{
+    pr: PR,
+    head: HEAD,
+    base: `main`,
+    branch: `feat/thing`,
+    fork: false,
+  }])
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  const comments = posted(writes)
+  expect(comments).toHaveLength(1)
+  expect(comments[0].body).toContain(
+    `The engine merged \`origin/main\` into this branch because its checks failed only in files ` +
+      `the PR does not change while main is green`,
+  )
+  expect(comments[0].body).toContain(`Reviewer gate passed on ${OTHER}.`)
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(log).toEqual([`${MERGED_MAIN}, the gate marker moved to it`])
+})
+
+Deno.test(`a merge of main for untouched files whose gate comment fails says so`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+  const { ci, log } = await run(
+    [candidate()],
+    (gh, f) => {
+      untouchedBy(gh, f)
+      gh.refused.add(`comment ${PR}`)
+    },
+    undefined,
+    fakes,
+  )
+  expect(ci.restarts).toEqual([])
+  expect(log).toHaveLength(1)
+  expect(log[0]).toContain(`${MERGED_MAIN}, but the gate comment failed: `)
+})
+
+Deno.test(`a PR red in untouched files whose head holds main already is restarted as before`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Nothing })
+  const { ci, heads, log, merges } = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(merges.calls).toHaveLength(1)
+  expect(ci.restarts).toEqual([`3/41`])
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
+  expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
+})
+
+Deno.test(`a PR red in untouched files whose merge of main stopped is restarted, naming why`, async () => {
+  const fakes = mergingTo(stopped(`it is a fork`))
+  const { ci, log, merges } = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(merges.calls).toHaveLength(1)
+  expect(ci.restarts).toEqual([`3/41`])
+  expect(log).toEqual([
+    `merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa; ` +
+    `merging main stopped: it is a fork`,
+  ])
+})
+
+Deno.test(`a PR red in untouched files is restarted, with no merge of main, unless main is green`, async () => {
+  const mains: [string, (gh: FakeGh) => void][] = [
+    [`red`, (gh) => void gh.mainCommits.set(REPO, [commit(`FAILURE`)])],
+    [`unread`, (gh) => void gh.mainCommits.delete(REPO)],
+    [`unfinished`, (gh) => void gh.mainCommits.set(REPO, [commit(`PENDING`)])],
+  ]
+  for (const [name, set] of mains) {
+    const { ci, log, merges } = await run([candidate()], (gh, f) => {
+      untouchedBy(gh, f)
+      set(gh)
+    })
+    expect([name, merges.calls]).toEqual([name, []])
+    expect([name, ci.restarts]).toEqual([name, [`3/41`]])
+    expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
+  }
+})
+
+Deno.test(`a head restarted before that is red in untouched files again goes to a lead run`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+  await fakes.heads.claim(PR, HEAD, RedAct.Restarted, `acme/rostok#1`)
+  const { ci, leads, merges } = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(merges.calls).toEqual([])
+  expect(ci.restarts).toEqual([])
+  expect(leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: it failed again after one restart at aaaaaaa${READ_RED}`,
+  ])
+})
+
+Deno.test(`a PR red on a passing fault other than untouched is restarted, with no merge of main`, async () => {
+  const { ci, merges } = await run([candidate()], redOn([`error: ECONNRESET`]))
+  expect(merges.calls).toEqual([])
+  expect(ci.restarts).toEqual([`3/41`])
+})
+
+Deno.test(`a PR of a project in shadow mode red in untouched files only says it would merge main`, async () => {
+  const { ci, heads, leads, log, merges, writes } = await run(
+    [candidate({ live: false })],
+    untouchedBy,
+  )
+  expect(log).toEqual([
+    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
+  ])
+  expect([merges.calls, ci.restarts, writes, leads.started, [...heads.rows.keys()]]).toEqual([
+    [],
+    [],
+    [],
+    [],
+    [],
+  ])
+})
+
+Deno.test(`a red PR sent to a lead run does not get main merged in`, async () => {
+  const { leads, merges } = await run([candidate()], redOn([`something new broke`]))
+  expect(merges.calls).toEqual([])
+  expect(leads.started).toHaveLength(1)
+})
+
 Deno.test(`a red PR that failed on a deterministic step starts a red-ci lead run instead`, async () => {
   const { ci, leads, log } = await run([candidate()], redOn([`ECONNRESET`], `lint`))
   expect(ci.restarts).toEqual([])

@@ -3,9 +3,10 @@
  * dispatcher merges the gate-passed PRs the sweep found, without a lead run. This code merges to
  * the owner's repositories unattended, so every doubt holds the PR until the next sweep. Each PR is
  * read fresh right before its merge, and {@link verdict} decides on that read alone. A PR whose
- * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`). A PR GitHub
- * calls `CONFLICTING` gets its base branch merged in, or a lead run (`merge-main.ts`); one that is
- * only behind main merges as it is. A PR of a
+ * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`), except one
+ * red only in files it does not change while main is green, which gets its base branch merged in
+ * first. A PR GitHub calls `CONFLICTING` gets its base branch merged in, or a lead run
+ * (`merge-main.ts`); one that is only behind main merges as it is. A PR of a
  * project in shadow mode is read and judged the same way, and only its log line says what would
  * happen. Outcomes are log lines: nothing throws out of a pass, and one PR's failure never stops
  * the next.
@@ -703,9 +704,18 @@ async function triggerLost(
  * failed one ({@link RedHeads}), when the room allows it ({@link LeadRoom}); else the head waits
  * for a later sweep, unrecorded. A head whose every red pipeline was canceled goes to
  * {@link settleCanceled}. A shadow PR only says what would happen and records nothing, so it
- * cannot tell a restarted head from a new one.
+ * cannot tell a restarted head from a new one. A head not restarted before whose every failing test
+ * is in a file the PR does not change, while main is green, gets the base branch merged in
+ * ({@link mergeBase}) instead of a restart: the fix is likely on main, and CI runs again on the
+ * merge. A merge that adds nothing or stopped restarts as usual.
  */
-async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): Promise<string> {
+async function settleRed(
+  pr: MergeCandidate,
+  view: MergeView,
+  main: MainRead,
+  urls: string[],
+  deps: MergeDeps,
+): Promise<string> {
   const repo = repoOf(pr.pr)
   const call = await judgeRed(deps.ci, repo, urls, () => deps.github.pullFiles(pr.pr))
   const head = pr.head.slice(0, 7)
@@ -717,6 +727,22 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
       ? `${call.pipelines.length} pipeline(s) on ${call.faults.join(`, `)}`
       : `the failed jobs of ${call.runs.length} GitHub Actions run(s)`
     const ci = woodpecker ? `Woodpecker` : `GitHub Actions`
+    const at = `commits` in main ? deciding(main.commits) : null
+    const green = `commits` in main && at !== null && main.commits[at].state === MAIN_GREEN
+    let stopped = ``
+    // A fix on a green main that the branch lacks is the likely cause: CI runs again on the merge.
+    if (
+      call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green &&
+      !await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted)
+    ) {
+      if (!pr.live) {
+        return `would merge main (origin/${view.baseRefName}) into its branch at ${head}`
+      }
+      const because = `its checks failed only in files the PR does not change while main is green`
+      const { merged, line } = await mergeBase(pr, view, because, deps)
+      if (line !== null) return line
+      if (merged.kind === MainMerged.Stopped) stopped = `; merging main stopped: ${merged.why}`
+    }
     if (!pr.live) return `would restart ${what}`
     if (await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
       // Recorded first: a restart the CI refuses is not tried again, and the next red goes to a
@@ -735,7 +761,7 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
       if (refused.length === 0) {
         // The restarted pipelines get the full wait of their own.
         await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
-        return `restarted ${what} at ${head}`
+        return `restarted ${what} at ${head}${stopped}`
       }
       await deps.redHeads.claim(pr.pr, pr.head, RedAct.Refused, pr.item)
       return `${ci} refused the restart of ${refused.join(`, `)}`
@@ -763,6 +789,38 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
 }
 
 /**
+ * Merges the base branch of `pr`, read as `view`, into its branch (`merge-main.ts`), as `merged`. A
+ * pushed merge keeps the gate: its comment, which says the engine did it because `because`, carries
+ * the gate marker of the new head, for the next sweep to find. Then `line` says what was pushed and
+ * whether the comment went through; else it is `null`.
+ */
+async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, deps: MergeDeps) {
+  const merged = await deps.mergeMain({
+    pr: pr.pr,
+    head: pr.head,
+    base: view.baseRefName,
+    branch: view.headRefName,
+    fork: view.isCrossRepository,
+  })
+  if (merged.kind !== MainMerged.Pushed) return { merged, line: null }
+  const base = `origin/${view.baseRefName}`
+  const how = merged.lock
+    ? `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
+      `\`deno install\` until the lock settled, and changed nothing else`
+    : `the merge applied cleanly`
+  const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because ` +
+    `${because}; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +
+    `Reviewer gate passed on ${merged.head}.\n\n<!-- gate-passed ${merged.head} -->`
+  const pushed = `merged ${base} into its branch and pushed ${merged.head}`
+  // The push already moved the head: a failed comment only leaves the new head without a gate.
+  const line = await deps.github.commentPull(pr.pr, body).then(
+    () => `${pushed}, the gate marker moved to it`,
+    (error) => `${pushed}, but the gate comment failed: ${messageOf(error)}`,
+  )
+  return { merged, line }
+}
+
+/**
  * What to do about `pr`, read fresh as `view`, which GitHub calls `CONFLICTING`: merge its base
  * branch into its branch in code (`merge-main.ts`). A pushed merge keeps the gate, so its comment
  * carries the gate marker of the new head, for the next sweep to find; CI runs on it, and a later
@@ -777,28 +835,8 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeD
   if (!pr.live) return `would merge main (${base}) into its branch at ${head}`
   const took = `held: a lead run already took its conflicting head ${head}`
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Conflict)) return took
-  const merged = await deps.mergeMain({
-    pr: pr.pr,
-    head: pr.head,
-    base: view.baseRefName,
-    branch: view.headRefName,
-    fork: view.isCrossRepository,
-  })
-  if (merged.kind === MainMerged.Pushed) {
-    const how = merged.lock
-      ? `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
-        `\`deno install\` until the lock settled, and changed nothing else`
-      : `the merge applied cleanly`
-    const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because ` +
-      `GitHub reported a conflict; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +
-      `Reviewer gate passed on ${merged.head}.\n\n<!-- gate-passed ${merged.head} -->`
-    const line = `merged ${base} into its branch and pushed ${merged.head}`
-    // The push already moved the head: a failed comment only leaves the new head without a gate.
-    return await deps.github.commentPull(pr.pr, body).then(
-      () => `${line}, the gate marker moved to it`,
-      (error) => `${line}, but the gate comment failed: ${messageOf(error)}`,
-    )
-  }
+  const { merged, line } = await mergeBase(pr, view, `GitHub reported a conflict`, deps)
+  if (line !== null) return line
   if (merged.kind === MainMerged.Nothing) {
     return `held: GitHub says it is CONFLICTING, but ${base} is in its branch at ${head} already`
   }
@@ -1045,7 +1083,9 @@ async function settlePull(
   if (starts && pr.failurePause) {
     return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
   }
-  if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
+  if (decided.act === MergeAct.Red) {
+    return [`${pr.pr} ${await settleRed(pr, view, main, decided.urls, deps)}`]
+  }
   if (decided.act === MergeAct.MergeMain) {
     return [`${pr.pr} ${await settleMergeMain(pr, view, deps)}`]
   }

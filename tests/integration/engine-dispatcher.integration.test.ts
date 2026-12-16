@@ -2413,7 +2413,8 @@ Deno.test(`a gate-passed PR red only in a test file it does not change is restar
     const { lines, ci, lead } = await untouchedPasses(sql, [0])
     expect(ci.restarts).toEqual([`3/41`])
     expect(lines).toEqual([
-      `merge-green: ${GATE_PR} restarted 1 pipeline(s) on untouched at aaaaaaa`,
+      `merge-green: ${GATE_PR} restarted 1 pipeline(s) on untouched at aaaaaaa; ` +
+      `merging main stopped: this host merges no main in code`,
     ])
     expect(lead).toEqual([])
     expect(await sql`SELECT pr, head, act FROM ci_red_heads`).toEqual([
