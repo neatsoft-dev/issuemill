@@ -6,6 +6,7 @@ import {
   hostCiPipelines,
   judgeRed,
   logLines,
+  type Pipeline,
   pipelineRef,
   quote,
   RedKind,
@@ -1112,4 +1113,80 @@ Deno.test(`a pipeline that cannot be read skips the repository read`, async () =
 Deno.test(`a pipeline of another shape cannot be read`, async () => {
   const { ci } = host(() => Response.json({ workflows: `x` }))
   expect(await ci.pipeline(REF)).toBeNull()
+})
+
+// Pipeline 4121 of the CI host: `check` ended 137 with Woodpecker's `received oom kill`.
+const OOM = `uuid=01M9XVBC83773ZY0FHH2RB90CV: received oom kill`
+
+/** A pipeline of command steps `[name, id, exit code, error]` that failed, beside a killed service. */
+const oomPipeline = (steps: [string, number, number, string | null][]): Pipeline => {
+  const pipeline = pipelineOf([[`postgres`, `failure`, 90, `service`]])
+  pipeline.workflows![0].children = [
+    ...steps.map(([name, id, exit_code, error]) => ({
+      name,
+      id,
+      state: `failure`,
+      type: `commands`,
+      exit_code,
+      error,
+    })),
+    { name: `postgres`, id: 90, state: `failure`, type: `service`, exit_code: 137, error: null },
+  ]
+  return pipeline
+}
+
+Deno.test(`a step Woodpecker killed out of memory is restarted without a log read`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, oomPipeline([[`check`, 7, 137, OOM]]))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`oom`],
+  })
+  expect(ci.logReads).toEqual([])
+})
+
+Deno.test(`exit 137 without an oom error is judged by its log`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, oomPipeline([[`check`, 7, 137, null]]))
+  ci.logs.set(`3/41/7`, [`some failure`])
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+  expect(ci.logReads).toEqual([`3/41/7`])
+})
+
+Deno.test(`an oom error with another exit code is judged by its log`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, oomPipeline([[`check`, 7, 1, OOM]]))
+  ci.logs.set(`3/41/7`, [`some failure`])
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+  expect(ci.logReads).toEqual([`3/41/7`])
+})
+
+Deno.test(`an oom-killed deterministic step alone is restarted`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, oomPipeline([[`lint`, 7, 137, OOM]]))
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`oom`],
+  })
+})
+
+Deno.test(`an oom-killed step beside a really failing lint goes to a lead`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, oomPipeline([[`check`, 7, 137, OOM], [`lint`, 8, 1, null]]))
+  expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+  expect(ci.logReads).toEqual([])
+})
+
+Deno.test(`an oom-killed step beside a step ending on a network fault is restarted for both`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, oomPipeline([[`check`, 7, 137, OOM], [`e2e`, 8, 1, null]]))
+  ci.logs.set(`3/41/8`, [`error sending request for url`])
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`oom`, `network`],
+  })
+  expect(ci.logReads).toEqual([`3/41/8`])
 })

@@ -25,9 +25,12 @@ import { type ConditionHost, pipelineAddress, pipelineUrl, tokenOf, woodpecker }
  * ({@link clockMissFiles}); a restart cures it only when the PR does not change its file. `load` is
  * a log whose every failing check timed out on a loaded host ({@link LOAD}), in whatever file.
  * `untouched` is a log whose every failing test has a known file ({@link failedChecks}); a restart
- * is tried only when the PR changes none of them.
+ * is tried only when the PR changes none of them. `oom` is a step Woodpecker killed for running out
+ * of memory (exit 137 and an `error` containing `received oom kill`), read from the pipeline, not
+ * its log.
  */
 export type CiFault =
+  | `oom`
   | `network`
   | `timeout`
   | `registry`
@@ -503,6 +506,10 @@ export function classifyLog(lines: readonly string[]): LogReading {
   return { fault: fault?.[0] ?? (denoTimeout(tail) ? `timeout` : null), tests }
 }
 
+/** Whether Woodpecker killed `step` for running out of memory; `error` is only regex-tested. */
+const oomKilled = (step: Step) =>
+  step.exit_code === 137 && /received oom kill/.test(step.error ?? ``)
+
 /** Woodpecker step states that count as failed. */
 const RED = [`failure`, `error`, `killed`]
 
@@ -526,6 +533,10 @@ export const Pipeline = type({
       state: `string`,
       /** Woodpecker's step type: `clone`, `service`, `commands`, ... */
       "type?": `string`,
+      /** The step's exit code; 137 when it was killed. */
+      "exit_code?": `number`,
+      /** Woodpecker's error for the step, untrusted text; `null` when it has none. */
+      "error?": `string | null`,
     }).array().or(`null`),
   }).array().or(`null`),
 })
@@ -744,9 +755,11 @@ function untouchedInPr(files: readonly string[], changed: readonly string[] | nu
  * goes to a lead run. Otherwise each must be a pipeline on the installation's Woodpecker
  * (`ENGINE_WOODPECKER_URL`): a check that is
  * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
- * log all go to a lead run. So does a pipeline whose failed steps are all {@link DETERMINISTIC},
- * without a log read, and any log that shows no passing fault, whose failing tests the reason
- * quotes. Only when every log ends on a passing fault is it a restart. A `timing` fault also needs
+ * log all go to a lead run. A step Woodpecker killed out of memory ({@link oomKilled}) is an `oom`
+ * fault without a log read, and is left out of the next check. A pipeline whose other failed steps
+ * are all {@link DETERMINISTIC} goes to a lead run without a log read, as does any log that shows
+ * no passing fault, whose failing tests the reason quotes. Only when every other step's log ends
+ * on a passing fault is it a restart. A `timing` fault also needs
  * the PR's changed files, read once through `prFiles` (by default unreadable), to leave every
  * missed test's file alone ({@link clockMissInPr}); otherwise a lead run. An axe-analyze `timeout`
  * fault likewise needs the PR to change no UI file and none of its spec files
@@ -798,7 +811,8 @@ export async function judgeRed(
   if (reads.length === 0) return { kind: RedKind.Canceled, pipelines: [...canceled.values()] }
   const steps = reads.flatMap((read) => read.steps)
   const names = steps.map((step) => quote(step.name, MAX_STEP_NAME)).join(`, `)
-  if (steps.every((step) => DETERMINISTIC.test(step.name))) {
+  const others = steps.filter((step) => !oomKilled(step))
+  if (others.length > 0 && others.every((step) => DETERMINISTIC.test(step.name))) {
     return lead(`it failed on deterministic steps (${names}), so it was not restarted`)
   }
   const faults: CiFault[] = []
@@ -809,6 +823,10 @@ export async function judgeRed(
   let passing = true
   for (const { ref, steps } of reads) {
     for (const step of steps) {
+      if (oomKilled(step)) {
+        faults.push(`oom`)
+        continue
+      }
       const lines = step.id === undefined ? null : await ci.stepLog(ref, step.id)
       const reading: LogReading = lines ? classifyLog(lines) : { fault: null, tests: [] }
       if (reading.fault) faults.push(reading.fault)

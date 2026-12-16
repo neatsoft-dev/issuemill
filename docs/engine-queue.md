@@ -1075,7 +1075,8 @@ pipeline, its failed steps are read, service containers left out:
 | Every red pipeline was canceled, and this head was restarted before                  | Held, as checks that did not finish    |
 | Canceled pipelines beside failed ones                                                | Only the failed ones judged            |
 | Any other pipeline with no failed step listed                                        | A lead run                             |
-| Every failed step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`  | A lead run, no log read                |
+| A failed step killed out of memory (exit 137, error `received oom kill`)             | A passing fault, judged first          |
+| Every other step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`   | A lead run, no log read                |
 | A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
@@ -1084,7 +1085,9 @@ pipeline, its failed steps are read, service containers left out:
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
-A passing fault is a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
+A step Woodpecker killed out of memory is a passing fault read from the pipeline, not its log: exit
+code 137 and an error containing `received oom kill`. Any other passing fault comes from the log:
+a dropped connection, a failed name lookup (DNS), a timeout, a registry error or
 a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
 refused connection or a wrong package checksum anywhere in the log is a real failure and wins,
 but for the kinds of failed test below. An
