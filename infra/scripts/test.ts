@@ -260,7 +260,7 @@ export const GROUPS: TestGroup[] = [
       `--allow-read`,
       `--allow-write`,
       `--allow-env=ANTHROPIC_API_KEY`,
-      `--allow-run=/usr/bin/env`,
+      `--allow-run=/usr/bin/env,/usr/bin/which,/usr/bin/test`,
     ],
     paths: [`infra/scripts/engine-run-host.test.ts`],
   },

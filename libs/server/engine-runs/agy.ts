@@ -248,7 +248,7 @@ export function readAgyRefusal(
   return refused ? { resetsAt: null, weeklyReset: null } : null
 }
 
-/** The folder whose presence offers Antigravity account `account`; the owner creates it. */
+/** The account identifier used to locate child transcripts. Plain agy needs no folder. */
 export const agyFolder = (home: string, account: string): string => `${home}/.config/agy-${account}`
 
 /** Antigravity's own settings file, read only to check that it names no API provider. */
@@ -273,24 +273,67 @@ function namesProvider(bytes: Uint8Array): boolean {
   }
 }
 
-/**
- * The sign-in folder of Antigravity account `account`, or `null`. Antigravity keeps its sign-in in
- * the OS keyring, one per OS user, and the engine never reads it: its terms forbid using the token
- * outside Antigravity. So the host offers at most one Antigravity account, named by the one
- * `~/.config/agy-<name>` folder the owner creates after signing in; with two such folders it
- * offers none. The account is refused while Antigravity's settings name a `modelProvider`.
- */
+/** Neither discovery nor launch may resolve a binary relative to the project. */
+export const agyPath = (path: string): string =>
+  path.split(`:`).filter((part) => part.startsWith(`/`)).join(`:`)
+
+/** The OS user has one keyring login. A single explicit name takes precedence over PATH. */
+export async function agyAccounts(
+  files: AccountFilesPort,
+  home: string,
+  requested?: string,
+): Promise<string[]> {
+  const folders = (await files.list(`${home}/.config`)).filter((name) => name.startsWith(`agy-`))
+  if (folders.length > 1) return []
+  const account = folders.length ? folders[0].slice(4) : `agy`
+  if (requested !== undefined && requested !== account) return []
+  if (AccountName(account) instanceof type.errors) return []
+  if (!folders.length && !await files.agyOnPath?.()) return []
+  try {
+    const settings = await files.readFrom(agySettingsFile(home), 0, SETTINGS_MAX_BYTES + 1)
+    if (settings && (settings.length > SETTINGS_MAX_BYTES || namesProvider(settings))) return []
+    return [account]
+  } catch {
+    // An unreadable provider setting could bill an API key.
+    return []
+  }
+}
+
+/** Recheck subscription billing at launch, without reading the OS keyring. */
 export async function readAgySignIn(
   files: AccountFilesPort,
   home: string,
   account: string,
 ): Promise<string | null> {
-  if (AccountName(account) instanceof type.errors) return null
-  const folders = (await files.list(`${home}/.config`)).filter((name) => name.startsWith(`agy-`))
-  if (folders.length !== 1 || folders[0] !== `agy-${account}`) return null
-  const settings = await files.readFrom(agySettingsFile(home), 0, SETTINGS_MAX_BYTES + 1)
-  if (settings && (settings.length > SETTINGS_MAX_BYTES || namesProvider(settings))) return null
+  if (!(await agyAccounts(files, home, account)).includes(account)) return null
   return agyFolder(home, account)
+}
+
+const Hooks = type({
+  ringmaster: { PreInvocation: type({ type: `'command'`, command: `string` }).array() },
+})
+
+/** A missing or unreadable optional hook disables delivery of messages and stop requests. */
+export async function checkAgyHook(files: AccountFilesPort, home: string): Promise<void> {
+  try {
+    const bytes = await files.readFrom(
+      `${home}/.gemini/config/hooks.json`,
+      0,
+      SETTINGS_MAX_BYTES + 1,
+    )
+    if (bytes && bytes.length <= SETTINGS_MAX_BYTES) {
+      const hooks = Hooks(JSON.parse(new TextDecoder().decode(bytes)))
+      if (
+        !(hooks instanceof type.errors) &&
+        hooks.ringmaster.PreInvocation.some((hook) => hook.command.includes(`ENGINE_AGY_HOOK`))
+      ) return
+    }
+  } catch {
+    // A broken hook has the same effect as no hook.
+  }
+  files.warn?.(
+    `agy: no ringmaster PreInvocation hook. Messages and stop requests may not reach the agent.`,
+  )
 }
 
 /** The transcript Antigravity writes for conversation `id`, a subagent's among them. */

@@ -20,6 +20,7 @@ import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
+import { agyPath } from "./agy.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { holdOnTwoFailures } from "./failure-pause.ts"
@@ -508,7 +509,7 @@ export function childEnv(
   signIn: string,
   paths: AgentPaths,
 ): Record<string, string> {
-  return {
+  const child: Record<string, string> = {
     ...keptEnv(env),
     ...readRunEnv(env, run.mode),
     ...(agent.provider === Provider.Claude ? {} : ghShimEnv(env)),
@@ -517,6 +518,10 @@ export function childEnv(
     ...agent.signInEnv(signIn),
     ...agent.runEnv?.(paths),
   }
+  if (agent.provider === Provider.Antigravity) {
+    child.PATH = agyPath(child.PATH ?? ``) || `/usr/bin:/bin`
+  }
+  return child
 }
 
 /** The supervisor's repeating steps. */

@@ -12,6 +12,9 @@ import { AccountName } from "@domain/engine"
 
 /** What the token readers need from the host: a bounded read and a folder's names. */
 export interface AccountFilesPort {
+  /** The host can offer a keyring login when it can launch agy. */
+  agyOnPath?(): Promise<boolean>
+  warn?(message: string): void
   /** The first `max` bytes of `path`, or `null` when there is no such file. */
   readFrom(path: string, offset: number, length: number): Promise<Uint8Array | null>
   /** The names in folder `path`; none when it does not exist. */

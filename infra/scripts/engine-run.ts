@@ -39,6 +39,7 @@ import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
 import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import type { AccountFilesPort } from "../../libs/server/engine-runs/account-token.ts"
+import { agyPath } from "../../libs/server/engine-runs/agy.ts"
 import { agentFor } from "../../libs/server/engine-runs/agent.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import { harnessDir, readHarness } from "../../libs/server/engine-runs/harness.ts"
@@ -138,11 +139,25 @@ export const hostFiles: RunFilesPort & {
   },
 }
 
+/** Look for an executable without starting agy or resolving a relative path in a project's cwd. */
+export async function agyOnPath(path: string): Promise<boolean> {
+  const absolute = agyPath(path)
+  if (!absolute) return false
+  const result = await runCommand([`/usr/bin/which`, `agy`], {
+    env: { PATH: absolute },
+    spawn: clearEnvSpawner,
+    signal: AbortSignal.timeout(5000),
+  })
+  return result.success
+}
+
 /**
  * {@link AccountFilesPort} over `node:fs`: the Claude accounts' sign-in files, and the Codex
  * accounts' folders, whose `auth.json` is only ever listed, never read.
  */
 export const hostAccountFiles: AccountFilesPort = {
+  agyOnPath: () => agyOnPath(processEnv.get(`PATH`) ?? ``),
+  warn: (message) => console.warn(message),
   readFrom: (path, offset, length) => hostFiles.readFrom(path, offset, length),
   async list(path) {
     try {

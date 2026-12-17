@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
 import {
+  AGY_HOOKS,
   agyArgs,
   agyHookScript,
   agyModel,
@@ -15,6 +16,7 @@ import {
 } from "./agy.ts"
 import type { AccountFilesPort } from "./account-token.ts"
 import { agyAgent } from "./agent.ts"
+import { childEnv, GH_SHIM_DIR } from "./lifecycle.ts"
 import { callCost } from "./cost.ts"
 import { LINE_MAX } from "./lines.ts"
 import { fakeFiles } from "./testing/fake-files.ts"
@@ -440,4 +442,40 @@ Deno.test(`the Antigravity agent reads the children at the run's own agy model`,
     model: `haiku`,
   })
   expect(cost).toBe(priced(HYDROGEN, 10_000, 0, 100))
+})
+
+Deno.test(`plain agy needs PATH, respects marker precedence and rejects API billing`, async () => {
+  const { port } = accountHost({})
+  const installed = { ...port, agyOnPath: () => Promise.resolve(true) }
+  expect(await agyAgent.signedInAccounts(port, HOME)).toEqual([])
+  expect(await agyAgent.signedInAccounts(installed, HOME)).toEqual([`agy`])
+  expect(await readAgySignIn(installed, HOME, `other`)).toBeNull()
+  for (const text of [`{"modelProvider":"gemini"}`, `null`, `{`, ` `.repeat(65537)]) {
+    const unsafe = { ...installed, ...accountHost({ [SETTINGS]: text }).port }
+    expect(await agyAgent.signedInAccounts(unsafe, HOME)).toEqual([])
+    expect(await readAgySignIn(unsafe, HOME, `agy`)).toBeNull()
+  }
+  const named = { ...installed, ...accountHost({ [`${HOME}/.config/agy-work/.keep`]: `` }).port }
+  expect(await agyAgent.signedInAccounts(named, HOME)).toEqual([`work`])
+  expect(await readAgySignIn(named, HOME, `agy`)).toBeNull()
+})
+
+Deno.test(`agy warns about an absent or broken hook without refusing the keyring login`, async () => {
+  for (const hooks of [undefined, `{`, `{}`, JSON.stringify(AGY_HOOKS)]) {
+    const { port } = accountHost(hooks ? { [`${HOME}/.gemini/config/hooks.json`]: hooks } : {})
+    const warnings: string[] = []
+    const host = {
+      ...port,
+      agyOnPath: () => Promise.resolve(true),
+      warn: (message: string) => warnings.push(message),
+    }
+    expect((await agyAgent.readSignIn(host, HOME, `agy`)).signIn).not.toBeNull()
+    expect(warnings).toHaveLength(hooks === JSON.stringify(AGY_HOOKS) ? 0 : 1)
+  }
+})
+
+Deno.test(`agy cannot launch a project executable through a relative PATH entry`, () => {
+  const host = new Map([[`HOME`, HOME], [`PATH`, `.::tools:/usr/bin`]])
+  const env = childEnv(host, WRITE_RUN, agyAgent, SIGN_IN, PATHS)
+  expect(env.PATH).toBe(`${HOME}/${GH_SHIM_DIR}:/usr/bin`)
 })

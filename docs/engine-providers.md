@@ -10,7 +10,7 @@ CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 | ----------- | ---------- | ------------------------------------------------ | ------------------------------------------------ |
 | Claude Code | 1          | `~/.config/claude-<name>/token` or `.../api-key` | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` |
 | Codex       | 2          | `~/.config/codex-<name>/auth.json` exists        | `CODEX_HOME=<that folder>`                       |
-| Antigravity | 3          | the one `~/.config/agy-<name>/` folder           | nothing: the OS keyring                          |
+| Antigravity | 3          | `agy` on PATH or one `~/.config/agy-<name>/` folder| nothing: the OS keyring                          |
 
 `engine_accounts.provider` records each account's agent, and `runs.provider` each run's; both
 default to Claude Code.
@@ -168,10 +168,11 @@ those plans, so it is not an option. Like Codex, this is built from the document
 real run.
 
 **Sign-in.** Antigravity keeps its sign-in in the OS keyring, one per OS user, and no variable
-moves it. So a host has at most one Antigravity account. The owner signs in once with `agy`, then
-creates the folder `~/.config/agy-<name>/`, which names the account. With two `agy-` folders, no
+moves it. So a host has at most one Antigravity account. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`)
+offers the account `agy`. An existing `~/.config/agy-<name>/` selects that name instead.
+With two `agy-` folders, no
 Antigravity account is offered. The engine never reads the keyring: Google's terms forbid using the
-token outside Antigravity. It reads only `~/.gemini/antigravity-cli/settings.json`, and refuses the
+token outside Antigravity. It checks `~/.gemini/antigravity-cli/settings.json`, and refuses the
 account while that file sets `modelProvider` (which would bill an API key) or is not a JSON object.
 
 **Command line.**
@@ -201,8 +202,9 @@ that Codex lacks are missing here too, until
 [spy4x/ringmaster#700](https://github.com/spy4x/ringmaster/issues/700) is done. So an Antigravity
 account suits a trial write run, not regular work.
 
-**The hook.** Antigravity reads hooks only from its own files, not from a flag. So the owner adds
-this entry to `~/.gemini/config/hooks.json` once:
+**The hook.** Antigravity reads hooks only from its own files, not from a flag. Without the
+ringmaster PreInvocation hook the engine warns and continues, but messages and stop requests
+may not reach the model. To enable delivery, add this entry to `~/.gemini/config/hooks.json`:
 
 ```json
 {

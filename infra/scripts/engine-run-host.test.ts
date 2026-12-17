@@ -3,7 +3,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { clearEnvSpawner, hostAccountFiles } from "./engine-run.ts"
+import { agyOnPath, clearEnvSpawner, hostAccountFiles } from "./engine-run.ts"
 import { usageRun } from "./engine-dispatch.ts"
 
 /** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
@@ -121,5 +121,19 @@ Deno.test(`a usage ping of an account with neither a command nor a sign-in rejec
       signal: AbortSignal.timeout(10_000),
     })
     await expect(ping).rejects.toThrow(`no sign-in: neither token nor api-key`)
+  })
+})
+
+Deno.test(`agy discovery skips non-executable files on PATH`, async () => {
+  await inTempDir(async (dir) => {
+    const path = join(dir, `agy`)
+    await Deno.writeTextFile(path, ``, { mode: 0o600 })
+    expect(await agyOnPath(`/missing:${dir}`)).toBe(false)
+    // Root can run a file with only the other-execute bit set. Ask the OS for this user.
+    await Deno.chmod(path, 0o601)
+    const allowed = await runCommand([`/usr/bin/test`, `-x`, path])
+    expect(await agyOnPath(`/missing:${dir}`)).toBe(allowed.success)
+    await Deno.chmod(path, 0o700)
+    expect(await agyOnPath(`/missing:${dir}`)).toBe(true)
   })
 })

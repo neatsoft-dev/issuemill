@@ -16,11 +16,13 @@ import {
 } from "./account-token.ts"
 import { accountsUnder } from "./account-token.ts"
 import {
+  agyAccounts,
   agyArgs,
   agyModel,
   agyRunEnv,
   agyRunFiles,
   agyStdin,
+  checkAgyHook,
   readAgyChildCost,
   readAgyEvents,
   readAgyRefusal,
@@ -167,10 +169,12 @@ export const agyAgent: Agent = {
   args: agyArgs,
   stdin: agyStdin,
   runFiles: agyRunFiles,
-  readSignIn: async (files, home, account) => ({
-    signIn: await readAgySignIn(files, home, account),
-  }),
-  signedInAccounts: (files, home) => accountsUnder(files, home, `agy`, readAgySignIn),
+  readSignIn: async (files, home, account) => {
+    const signIn = await readAgySignIn(files, home, account)
+    if (signIn) await checkAgyHook(files, home)
+    return { signIn }
+  },
+  signedInAccounts: agyAccounts,
   signInEnv: () => ({}),
   runEnv: agyRunEnv,
   readEvents: (lines, run, state) => readAgyEvents(lines, agyModel(run.model), state),
