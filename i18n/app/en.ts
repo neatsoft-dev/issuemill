@@ -419,7 +419,7 @@ export default {
   "GroupPicker.choose": "Choose a group",
   "GroupPicker.tip": "{name} · {role}",
   "GroupPicker.menu": "Switch group",
-  "GroupPicker.all": "All groups",
+  "GroupPicker.all": "My groups",
   "GroupPicker.new": "New group",
   "GroupPicker.sheetHeading": "Group",
   "GroupTransfer.explanation":

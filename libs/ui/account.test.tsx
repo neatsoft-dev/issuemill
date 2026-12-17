@@ -691,7 +691,7 @@ describe("the group switcher in the shell's switcher slot", () => {
     expect(find<HTMLDialogElement>(sheet).open).toBe(false)
   })
 
-  it("draws All groups and New group in the phone's sheet as rows with an icon, like its other entries", async () => {
+  it("draws My groups and New group in the phone's sheet as rows with an icon, like its other entries", async () => {
     await mount(
       <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}

@@ -398,7 +398,7 @@ export default {
   "GroupPicker.choose": "グループを選択",
   "GroupPicker.tip": "{name} · {role}",
   "GroupPicker.menu": "グループを切り替え",
-  "GroupPicker.all": "すべてのグループ",
+  "GroupPicker.all": "マイグループ",
   "GroupPicker.new": "新しいグループ",
   "GroupPicker.sheetHeading": "グループ",
   "GroupTransfer.explanation":

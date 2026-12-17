@@ -364,7 +364,7 @@ export default {
   "GroupPicker.choose": "选择群组",
   "GroupPicker.tip": "{name} · {role}",
   "GroupPicker.menu": "切换群组",
-  "GroupPicker.all": "所有群组",
+  "GroupPicker.all": "我的群组",
   "GroupPicker.new": "新建群组",
   "GroupPicker.sheetHeading": "群组",
   "GroupTransfer.explanation":

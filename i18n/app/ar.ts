@@ -521,7 +521,7 @@ export default {
   "GroupPicker.choose": "اختر مجموعة",
   "GroupPicker.tip": "{name} · {role}",
   "GroupPicker.menu": "تبديل المجموعة",
-  "GroupPicker.all": "كل المجموعات",
+  "GroupPicker.all": "مجموعاتي",
   "GroupPicker.new": "مجموعة جديدة",
   "GroupPicker.sheetHeading": "المجموعة",
   "GroupTransfer.explanation":

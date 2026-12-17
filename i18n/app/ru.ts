@@ -486,7 +486,7 @@ export default {
   "GroupPicker.choose": "Выберите группу",
   "GroupPicker.tip": "{name} · {role}",
   "GroupPicker.menu": "Сменить группу",
-  "GroupPicker.all": "Все группы",
+  "GroupPicker.all": "Мои группы",
   "GroupPicker.new": "Новая группа",
   "GroupPicker.sheetHeading": "Группа",
   "GroupTransfer.explanation":

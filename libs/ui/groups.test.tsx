@@ -2035,7 +2035,7 @@ describe("GroupEditorScreen form", () => {
     expect(texts(`[data-e2e=group-picker-${groupId}] [data-e2e=group-mark]`)).toEqual(["🏠"])
   })
 
-  it("ends the switcher's menu with All groups, then New group, which links to the create page", async () => {
+  it("ends the switcher's menu with My groups, then New group, which links to the create page", async () => {
     await mount(
       <GroupPicker
         groups={[owned, { id: "g-2", name: "Family", role: GroupRole.VIEWER }]}
@@ -2046,7 +2046,7 @@ describe("GroupEditorScreen form", () => {
     await click("[data-e2e=group-picker]")
     const items = [...root!.querySelectorAll("[role^=menuitem]")]
     expect(items.map((item) => item.textContent!.trim()).slice(-2)).toEqual([
-      "All groups",
+      "My groups",
       "New group",
     ])
     expect(find("[data-e2e=group-picker-new]").getAttribute("href")).toBe(NEW_GROUP_PATH)

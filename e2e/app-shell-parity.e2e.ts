@@ -125,19 +125,27 @@ test.describe("one frame for the SPA and the admin", () => {
       await expect(page).toHaveURL("/")
       await expect(page.locator("[data-e2e=rail-shell-column]")).toBeVisible()
       // Issuemill's five pages, the group picker and the account; none of Seed's hidden features,
-      // so the picker's menu lists the groups without All groups or New group.
+      // so the picker's menu lists the groups, then My groups and New group.
       await expect(page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`))
         .toHaveText(["Now", "Projects", "Runs", "Spend", "Limits"])
       await page.locator("[data-e2e=group-picker]").click()
       await expect(page.getByRole("menuitemradio")).not.toHaveCount(0)
-      await expect(page.locator("[data-e2e=group-picker-all], [data-e2e=group-picker-new]"))
-        .toHaveCount(0)
+      const all = page.locator("[data-e2e=group-picker-all]")
+      await expect(all).toHaveText("My groups")
+      await expect(all).toHaveAttribute("href", "/groups")
+      await expect(page.locator("[data-e2e=group-picker-new]")).toHaveAttribute(
+        "href",
+        "/groups/new",
+      )
       await page.keyboard.press("Escape")
       await expect(page.locator("[data-e2e=group-picker]")).toBeFocused()
+      // The picker's menu sits in the column, so its two links are the only `/groups` ones allowed.
       for (const hidden of ["/notes", "/tags", "/groups", "/notifications", "/overview"]) {
-        await expect(page.locator(`[data-e2e=rail-shell-column] a[href^="${hidden}"]`)).toHaveCount(
-          0,
-        )
+        await expect(
+          page.locator(
+            `[data-e2e=rail-shell-column] a[href^="${hidden}"]:not([data-e2e=group-picker-all]):not([data-e2e=group-picker-new])`,
+          ),
+        ).toHaveCount(0)
       }
       const product = await expectSharedFrame(page)
 

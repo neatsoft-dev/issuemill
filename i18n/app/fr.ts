@@ -478,7 +478,7 @@ export default {
   "GroupPicker.choose": "Choisir un groupe",
   "GroupPicker.tip": "{name} · {role}",
   "GroupPicker.menu": "Changer de groupe",
-  "GroupPicker.all": "Tous les groupes",
+  "GroupPicker.all": "Mes groupes",
   "GroupPicker.new": "Nouveau groupe",
   "GroupPicker.sheetHeading": "Groupe",
   "GroupTransfer.explanation":
