@@ -4,7 +4,6 @@
 # a bound, and never raise one: count the work (calls, rows, bytes) instead of timing it.
 3 infra/scripts/process-group.test.ts
 1 libs/domain/notes/+lib.test.ts
-1 libs/server/engine-pushes/fit.test.ts
 1 libs/server/engine-queue/pin-bump.test.ts
 5 libs/server/engine-queue/refs.test.ts
 1 libs/ui/digests-screen.test.tsx
