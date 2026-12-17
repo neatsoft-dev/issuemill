@@ -15,6 +15,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import {
   CHAT_FOLLOW_UP_TEMPLATE,
+  CHAT_GENERAL_TEMPLATE,
   CHAT_TEMPLATE,
   chatLoop,
   chatPass,
@@ -67,6 +68,7 @@ export async function main(args: string[], signal: AbortSignal): Promise<number>
       templates: {
         first: await template(CHAT_TEMPLATE),
         followUp: await template(CHAT_FOLLOW_UP_TEMPLATE),
+        general: await template(CHAT_GENERAL_TEMPLATE),
       },
       cwd: INSTALL_DIR,
     }

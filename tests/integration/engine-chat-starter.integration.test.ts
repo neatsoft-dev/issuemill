@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
+import { ChatContext } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -24,7 +25,11 @@ import { applyMigrations } from "./migrations.ts"
  */
 
 const NOW = new Date(`2026-11-29T10:00:00.000Z`)
-const TEMPLATES = { first: `FIRST {{question}} {{data}}`, followUp: `FOLLOW {{question}} {{data}}` }
+const TEMPLATES = {
+  first: `FIRST {{question}} {{data}}`,
+  followUp: `FOLLOW {{question}} {{data}}`,
+  general: `GENERAL {{question}}`,
+}
 
 async function withSchema(
   body: (sql: postgres.Sql, schema: string) => Promise<void>,
@@ -88,10 +93,11 @@ async function chat(
   sql: postgres.Sql,
   runId: string | null,
   userId: number | null = null,
+  context = runId === null ? ChatContext.Recent : ChatContext.Run,
 ): Promise<string> {
   const id = uuidV7()
-  await sql`INSERT INTO chats (id, run_id, user_id, created_at)
-    VALUES (${id}, ${runId}, ${userId}, ${NOW})`
+  await sql`INSERT INTO chats (id, run_id, user_id, created_at, context)
+    VALUES (${id}, ${runId}, ${userId}, ${NOW}, ${context})`
   return id
 }
 
@@ -221,6 +227,19 @@ Deno.test(`a first turn about no run gets the recent runs, of no group for an ad
     await chatPass(deps)
     expect(started[0].brief).toContain(`"summary":"merged spy4x/seed#12"`)
     expect(started[0].resume).toBeUndefined()
+  })
+})
+
+Deno.test(`a chat of context none starts a run with no tools and a brief with no run, even for a deleted asker`, async () => {
+  await withSchema(async (sql) => {
+    await endedRun(sql, 2, `merged spy4x/seed#12`)
+    await turn(sql, await chat(sql, null, null, ChatContext.None), 1)
+    const { deps, started } = ports(sql)
+    await chatPass(deps)
+    expect(started).toHaveLength(1)
+    expect(started[0].noTools).toBe(true)
+    expect(started[0].brief).toContain(`GENERAL`)
+    expect(started[0].brief).not.toContain(`merged spy4x/seed#12`)
   })
 })
 

@@ -7,6 +7,7 @@ import { createIdempotencyMiddleware, MemoryIdempotencyStore } from "@spy4x/serv
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import {
   type AnswerInput,
+  ChatContext,
   ENGINE_CHANGED_MESSAGES,
   ENGINE_ERROR_MESSAGES,
   type EngineFixedCode,
@@ -1024,16 +1025,62 @@ describe(`engine refusals over POST /api/call`, () => {
     )
     expect(await response.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
     expect(chats.map(([question, , at]) => [question, at])).toEqual([[
-      { chatId: null, runId: RUN_ID, text: `Why did it stop?` },
+      { chatId: null, runId: RUN_ID, context: ChatContext.Run, text: `Why did it stop?` },
       NOW,
     ]])
     expect(chats[0][1].userId).toBe(USER)
     const general = await call(`engine.chat.send`, json({ text: `What failed today?` }))
     expect(general.status).toBe(200)
-    expect(chats[1][0]).toEqual({ chatId: null, runId: null, text: `What failed today?` })
+    expect(chats[1][0]).toEqual({
+      chatId: null,
+      runId: null,
+      context: ChatContext.None,
+      text: `What failed today?`,
+    })
     const followUp = await call(`engine.chat.send`, json({ chatId: CHAT_ID, text: `And then?` }))
     expect(await followUp.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
-    expect(chats[2][0]).toEqual({ chatId: CHAT_ID, runId: null, text: `And then?` })
+    expect(chats[2][0]).toEqual({ chatId: CHAT_ID, runId: null, context: null, text: `And then?` })
+  })
+
+  it(`gives a new chat the context its run and its context name, and a follow-up only the one it names`, async () => {
+    const { call, chats } = harness()
+    const bodies: [Record<string, unknown>, ChatContext | null][] = [
+      [{ context: `none` }, ChatContext.None],
+      [{ context: `recent` }, ChatContext.Recent],
+      [{ runId: RUN_ID }, ChatContext.Run],
+      [{ runId: RUN_ID, context: `run` }, ChatContext.Run],
+      [{ chatId: CHAT_ID, context: `recent` }, ChatContext.Recent],
+      [{ chatId: CHAT_ID }, null],
+    ]
+    for (const [body] of bodies) {
+      expect((await call(`engine.chat.send`, json({ ...body, text: `hi` }))).status).toBe(200)
+    }
+    expect(chats.map(([question]) => question.context)).toEqual(
+      bodies.map(([, context]) => context),
+    )
+  })
+
+  it(`answers 400 CHAT_INVALID for a new chat whose context fits no run, recording nothing`, async () => {
+    const { call, chats } = harness()
+    for (
+      const body of [{ context: `run` }, { runId: RUN_ID, context: `none` }, {
+        runId: RUN_ID,
+        context: `recent`,
+      }]
+    ) {
+      expect(await refusal(await call(`engine.chat.send`, json({ ...body, text: `hi` }))))
+        .toMatchObject(refused(400, `CHAT_INVALID`))
+    }
+    expect(chats).toEqual([])
+  })
+
+  it(`answers 400 CHAT_INVALID for a context that is no name of one, recording nothing`, async () => {
+    const { call, chats } = harness()
+    for (const context of [`other`, 1, `None`, null, ``]) {
+      expect(await refusal(await call(`engine.chat.send`, json({ context, text: `hi` }))))
+        .toMatchObject(refused(400, `CHAT_INVALID`))
+    }
+    expect(chats).toEqual([])
   })
 
   it(`answers 400 CHAT_INVALID for any payload that is no chat question, recording nothing`, async () => {

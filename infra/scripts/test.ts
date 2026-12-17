@@ -93,10 +93,10 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=libs/server/engine-review/direction-brief.md`],
     paths: [`libs/server/engine-review/direction.test.ts`],
   },
-  // The chat starter's test renders both chat briefs from their files.
+  // The chat starter's test renders the chat briefs from their files.
   {
     flags: [
-      `--allow-read=libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md`,
+      `--allow-read=libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md,libs/server/engine-runs/chat-general.md`,
     ],
     paths: [`libs/server/engine-runs/chat-starter.test.ts`],
   },
@@ -104,7 +104,7 @@ export const GROUPS: TestGroup[] = [
   // and the deploy's include list with the scripts the lead brief names under the install.
   {
     flags: [
-      `--allow-read=harness,docs/engine-lead-brief.md,infra/deploy/include.txt,infra/scripts/engine-agent-run.ts,infra/scripts/engine-facts.ts,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md,libs/server/engine-review/direction-brief.md`,
+      `--allow-read=harness,docs/engine-lead-brief.md,infra/deploy/include.txt,infra/scripts/engine-agent-run.ts,infra/scripts/engine-facts.ts,libs/server/engine-queue/lead-brief.md,libs/server/engine-queue/plan-brief.md,libs/server/engine-lessons/retro-brief.md,libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md,libs/server/engine-runs/chat-general.md,libs/server/engine-review/direction-brief.md`,
     ],
     paths: [`libs/server/engine-runs/harness.test.ts`],
   },

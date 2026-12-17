@@ -3153,10 +3153,13 @@ CREATE TABLE project_idle_holds (
 -- The owner's chat questions (docs/engine-runs.md, "Chat questions"); a read run answers each turn.
 CREATE TABLE chats (
     id UUID PRIMARY KEY,
-    -- The run asked about; NULL for a question about the engine's data in general.
+    -- The run asked about; NULL unless the context is 3.
     run_id UUID REFERENCES runs (id),
     user_id INT4 REFERENCES users (id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ(3) NOT NULL
+    created_at TIMESTAMPTZ(3) NOT NULL,
+    -- What the chat knows: 1 none, 2 the asker's recent runs, 3 the run `run_id`.
+    context INT2 NOT NULL,
+    CONSTRAINT chats_context_check CHECK (context BETWEEN 1 AND 3 AND (context = 3) = (run_id IS NOT NULL))
 );
 
 CREATE TABLE chat_turns (

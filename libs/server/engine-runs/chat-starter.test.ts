@@ -1,10 +1,11 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { RunMode } from "@domain/engine"
+import { ChatContext, RunMode } from "@domain/engine"
 import {
   CHAT_BUDGET_MICROS,
   CHAT_DEADLINE_SEC,
   CHAT_FOLLOW_UP_TEMPLATE,
+  CHAT_GENERAL_TEMPLATE,
   CHAT_MAX_TURNS,
   CHAT_POLL_MS,
   CHAT_TEMPLATE,
@@ -26,6 +27,7 @@ const DIR = new URL(`.`, import.meta.url)
 const TEMPLATES = {
   first: await Deno.readTextFile(new URL(CHAT_TEMPLATE, DIR)),
   followUp: await Deno.readTextFile(new URL(CHAT_FOLLOW_UP_TEMPLATE, DIR)),
+  general: await Deno.readTextFile(new URL(CHAT_GENERAL_TEMPLATE, DIR)),
 }
 
 const ASKED = new Date(`2026-11-29T10:00:00.000Z`)
@@ -35,6 +37,7 @@ const TURN: ChatTurn = {
   text: `Why did this run fail?`,
   askedAt: ASKED,
   chatRunId: RUN.id,
+  context: ChatContext.Run,
   askerId: 7,
 }
 const ENDED: Run = {
@@ -134,7 +137,7 @@ Deno.test(`every chat run is a read run with no tool allowed and its own limits`
 
 Deno.test(`a first turn about no run gets its asker's recent runs in its brief`, async () => {
   const { state, deps } = world()
-  state.unanswered = [{ ...TURN, chatRunId: null }]
+  state.unanswered = [{ ...TURN, chatRunId: null, context: ChatContext.Recent }]
   state.data = null
   await chatPass(deps)
   expect(state.askers).toEqual([TURN.askerId])
@@ -142,6 +145,53 @@ Deno.test(`a first turn about no run gets its asker's recent runs in its brief`,
   expect(brief).toContain(`The newest 30 runs`)
   expect(brief).toContain(`"summary":"tests red on main"`)
   expect(brief).not.toContain(`The run's events`)
+})
+
+const NONE_TURN: ChatTurn = { ...TURN, chatRunId: null, context: ChatContext.None }
+
+Deno.test(`a first turn of a chat with no context holds the question only and starts a run with no tools`, async () => {
+  const { state, deps } = world()
+  state.unanswered = [NONE_TURN]
+  await chatPass(deps)
+  const [input] = state.started
+  expect(input.noTools).toBe(true)
+  expect(input.allow).toEqual([])
+  expect(state.askers).toEqual([])
+  expect(input.brief).toContain(`Why did this run fail?`)
+  expect(input.brief).toContain(`no tools`)
+  expect(input.brief).not.toContain(`The newest 30 runs`)
+  expect(input.brief).not.toContain(`The run's`)
+  expect(input.brief).not.toContain(`{{`)
+})
+
+Deno.test(`a first turn of a chat with no context and no asker is answered all the same`, async () => {
+  const { state, deps } = world()
+  state.unanswered = [{ ...NONE_TURN, askerId: null }]
+  await chatPass(deps)
+  expect(state.started).toHaveLength(1)
+  expect(state.started[0].noTools).toBe(true)
+})
+
+Deno.test(`a follow-up of a chat with no context resumes with no tools and no run data`, async () => {
+  const { state, deps } = world()
+  state.unanswered = [NONE_TURN]
+  state.resumable = `0197a1b2-c3d4-7e5f-8a9b-00000000e002`
+  await chatPass(deps)
+  const [input] = state.started
+  expect(input.resume).toBe(state.resumable)
+  expect(input.noTools).toBe(true)
+  expect(input.brief).toContain(`This chat carries no engine data.`)
+  expect(input.brief).not.toContain(`The run's current row`)
+  expect(state.askers).toEqual([])
+})
+
+Deno.test(`a run chat and a recent chat start runs with the read tools, never noTools`, async () => {
+  for (const turn of [TURN, { ...TURN, chatRunId: null, context: ChatContext.Recent }]) {
+    const { state, deps } = world()
+    state.unanswered = [turn]
+    await chatPass(deps)
+    expect(`noTools` in state.started[0]).toBe(false)
+  }
 })
 
 Deno.test(`a follow-up resumes the run its chat's ports name, with the question and the run's row`, async () => {

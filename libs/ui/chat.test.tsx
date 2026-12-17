@@ -80,6 +80,7 @@ const chat = (answers: (ChatAnswer | null)[]): EngineChat => ({
   now: `2026-11-29T10:05:00.000Z`,
   id: CHAT,
   createdAt: `2026-11-29T10:00:00.000Z`,
+  context: `run`,
   about: { id: RUN, name: `lead-1`, issue: `acme/ringmaster#9`, title: `Fix CI`, status: `done` },
   turns: answers.map((a, n) => ({
     id: n === answers.length - 1 ? TURN : `01a1cd00-0000-7000-8000-00000000000${n}`,
@@ -227,6 +228,7 @@ describe(`new chat`, () => {
     const row: ChatListRow = {
       id: CHAT,
       runId: RUN,
+      context: `run`,
       createdAt: `2026-11-29T10:00:00.000Z`,
       firstQuestion: `Why so slow?`,
       lastAskedAt: `2026-11-29T10:00:00.000Z`,

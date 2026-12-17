@@ -6,6 +6,8 @@ import {
   AnswerBody,
   type AnswerInput,
   CeilingBody,
+  CHAT_CONTEXTS,
+  ChatContext,
   ChatSendBody,
   EngineError,
   GroupLimitBody,
@@ -401,10 +403,12 @@ export function createEngineRunMessageHandler(
 }
 
 /**
- * `engine.chat.send`: records the owner's question with `{ chatId?, runId?, text }` and answers
- * `{ chatId, turnId }`: a new chat about run `runId` (or none) without `chatId`, a follow-up in
- * chat `chatId` with it. A payload that is no {@link ChatSendBody}, or a `runId` beside a `chatId`
- * that is not that chat's run, is `CHAT_INVALID`; a `chatId` that is no UUID, no chat or a chat
+ * `engine.chat.send`: records the owner's question with `{ chatId?, runId?, context?, text }` and
+ * answers `{ chatId, turnId }`: a new chat about run `runId` without `chatId` (context `run`), or
+ * with `context` `recent` or `none` (the default) and no run, a follow-up in chat `chatId` with it.
+ * A payload that is no {@link ChatSendBody}, a new chat's `context` that is not `run` beside a
+ * `runId` or is `run` without one, a `context` beside a `chatId` that is not that chat's, or a
+ * `runId` beside a `chatId` that is not that chat's run, is `CHAT_INVALID`; a `chatId` that is no UUID, no chat or a chat
  * about a run of a group the writer is not in is `CHAT_NOT_FOUND`; a new chat's `runId` that is no
  * UUID, no run or a run of such a group is `RUN_NOT_FOUND`; a chat whose last question is not
  * answered yet is `CHAT_BUSY`. Each refusal writes nothing.
@@ -431,7 +435,17 @@ export function createEngineChatSendHandler(
       }
       runId = id.toLowerCase()
     }
-    const question = { chatId, runId, text: body.text }
+    const given = body.context === undefined ? null : CHAT_CONTEXTS[body.context]
+    let context = given
+    if (chatId === null) {
+      if (
+        runId !== null ? given !== null && given !== ChatContext.Run : given === ChatContext.Run
+      ) {
+        throw new EngineError(`CHAT_INVALID`)
+      }
+      context = runId !== null ? ChatContext.Run : given ?? ChatContext.None
+    }
+    const question = { chatId, runId, context, text: body.text }
     const scope = await dependencies.scopeOf(data.actor.userId)
     const result = await dependencies.sendChat(question, actor, scope, now())
     switch (result.outcome) {

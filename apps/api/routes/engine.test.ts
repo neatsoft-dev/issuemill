@@ -82,6 +82,7 @@ const chat: EngineChat = {
   now: NOW.toISOString(),
   id: CHAT_ID,
   createdAt: NOW.toISOString(),
+  context: `recent`,
   about: null,
   turns: [],
 }

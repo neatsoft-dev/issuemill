@@ -11,6 +11,8 @@ import {
   CHAT_TOOLS_MAX,
   CHAT_TURNS_MAX,
   type ChatAnswer,
+  type ChatContext,
+  chatContextName,
   type ChatListRow,
   CHATS_MAX,
   type ChatTool,
@@ -41,13 +43,15 @@ export async function readChat(
         id: string
         createdAt: Date
         runId: string | null
+        context: ChatContext
         name: string | null
         issue: string | null
         title: string | null
         status: RunStatus | null
       }[]
     >`
-      SELECT c.id, c.created_at AS "createdAt", c.run_id AS "runId", r.name, r.issue, r.status,
+      SELECT c.id, c.created_at AS "createdAt", c.run_id AS "runId", c.context, r.name, r.issue,
+        r.status,
         left(q.title, ${MAX_TEXT}) AS title
       FROM chats c LEFT JOIN runs r ON r.id = c.run_id LEFT JOIN queue_items q ON q.issue = r.issue
       WHERE c.id = ${id}`
@@ -101,6 +105,7 @@ export async function readChat(
       now: now.toISOString(),
       id: chat.id,
       createdAt: chat.createdAt.toISOString(),
+      context: chatContextName(chat.context),
       about: chat.runId === null || chat.status === null ? null : {
         id: chat.runId,
         name: chat.name!,
@@ -143,6 +148,7 @@ export async function readChats(
       {
         id: string
         runId: string | null
+        context: ChatContext
         createdAt: Date
         firstQuestion: string | null
         lastAskedAt: Date | null
@@ -150,7 +156,7 @@ export async function readChats(
         costMicros: string | number | null
       }[]
     >`
-      SELECT c.id, c.run_id AS "runId", c.created_at AS "createdAt",
+      SELECT c.id, c.run_id AS "runId", c.context, c.created_at AS "createdAt",
         left(f.text, ${CHAT_FIRST_QUESTION_MAX}) AS "firstQuestion", s.last AS "lastAskedAt",
         s.turns, s.cost AS "costMicros"
       FROM chats c
@@ -168,6 +174,7 @@ export async function readChats(
       chats: rows.map((row): ChatListRow => ({
         id: row.id,
         runId: row.runId,
+        context: chatContextName(row.context),
         createdAt: row.createdAt.toISOString(),
         firstQuestion: row.firstQuestion ?? ``,
         lastAskedAt: (row.lastAskedAt ?? row.createdAt).toISOString(),

@@ -10,7 +10,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
+import { ChatContext, DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { type Outcome, runView, type StartInput } from "./lifecycle.ts"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
@@ -38,8 +38,9 @@ export const CHAT_DEADLINE_SEC = 900
 export const CHAT_BUDGET_MICROS = 2_000_000
 export const CHAT_MAX_TURNS = 40
 
-/** The briefs' templates, beside this module: a first turn's, and a resumed follow-up's. */
+/** The briefs' templates, beside this module: a first turn's, a resumed follow-up's and a first turn with no context's. */
 export const CHAT_TEMPLATE = `chat-brief.md`
+export const CHAT_GENERAL_TEMPLATE = `chat-general.md`
 export const CHAT_FOLLOW_UP_TEMPLATE = `chat-follow-up.md`
 
 /** The newest events read of the asked-about run: the biggest real run had 474 (2026-11-29). */
@@ -63,8 +64,10 @@ export interface ChatTurn {
   chatId: string
   text: string
   askedAt: Date
-  /** The run the chat asks about, or `null` for the engine's data in general. */
+  /** The run the chat asks about, or `null` for a chat of another context. */
   chatRunId: string | null
+  /** What the chat knows. */
+  context: ChatContext
   /** Who started the chat (`chats.user_id`); `null` once they are deleted. */
   askerId: number | null
 }
@@ -108,8 +111,8 @@ export interface ChatDeps {
   start(input: StartInput): Promise<Outcome>
   /** Records `input` as a failed run with `error`, unless a run with its id exists already. */
   recordFailure(input: StartInput, error: string): Promise<void>
-  /** The two templates' text. */
-  templates: { first: string; followUp: string }
+  /** The three templates' text. */
+  templates: { first: string; followUp: string; general: string }
   /** The deployed checkout every chat run starts in, so each finds the sessions it resumes. */
   cwd: string
 }
@@ -199,23 +202,30 @@ const questionBlock = (turn: ChatTurn) => fenced(`The owner's question`, turn.te
  * The brief of `turn` and the run it resumes, if any. A follow-up whose chat has an earlier answer
  * that ran `claude` resumes it, with the new question and the run's current row. Anything else (a
  * first turn, or a follow-up whose earlier runs all failed before `claude` ran) gets the first
- * brief: the question with the asked-about run's row, answer and events, or the recent runs for a
- * chat about no run.
+ * brief: the question with the asked-about run's row, answer and events, the recent runs for a
+ * `recent` chat, or the question alone for a `none` chat.
  */
 export async function chatBrief(
   deps: ChatDeps,
   turn: ChatTurn,
 ): Promise<{ brief: string; resume: string | null }> {
-  const data = turn.chatRunId === null ? null : await deps.runData(turn.chatRunId)
+  const data = turn.chatRunId === null || turn.context === ChatContext.None
+    ? null
+    : await deps.runData(turn.chatRunId)
   const resume = await deps.resumable(turn)
   if (resume !== null) {
-    const row = data === null
+    const row = turn.context === ChatContext.None
+      ? `This chat carries no engine data.`
+      : data === null
       ? `This chat asks about no run.`
       : fenced(`The run's current row (JSON)`, rowText(data.run))
     return {
       brief: fill(deps.templates.followUp, { question: questionBlock(turn), data: row }),
       resume,
     }
+  }
+  if (turn.context === ChatContext.None) {
+    return { brief: fill(deps.templates.general, { question: questionBlock(turn) }), resume: null }
   }
   const blocks = data !== null
     ? runBlocks(data)
@@ -235,7 +245,8 @@ export async function chatBrief(
 
 /**
  * The read run that answers `turn`: its id is the turn's, and it may run nothing but the read
- * tools (`allow: []`), so no text in its brief can reach a shell or the database.
+ * tools (`allow: []`), so no text in its brief can reach a shell or the database. A chat of
+ * context `none` has no tool at all (`noTools`).
  */
 export const chatInput = (
   turn: ChatTurn,
@@ -253,6 +264,7 @@ export const chatInput = (
   budgetMicros: CHAT_BUDGET_MICROS,
   maxTurns: CHAT_MAX_TURNS,
   allow: [],
+  ...(turn.context === ChatContext.None ? { noTools: true } : {}),
   brief,
   ...(resume === null ? {} : { resume }),
 })
@@ -334,7 +346,7 @@ export function chatReads(
     unanswered: async (limit) =>
       await sql<ChatTurn[]>`
         SELECT t.id, t.chat_id AS "chatId", t.text, t.asked_at AS "askedAt",
-          c.run_id AS "chatRunId", c.user_id AS "askerId"
+          c.run_id AS "chatRunId", c.user_id AS "askerId", c.context
         FROM chat_turns t JOIN chats c ON c.id = t.chat_id
         WHERE t.run_id IS NULL ORDER BY t.asked_at, t.id LIMIT ${limit}`,
     resumable: async (turn) => {

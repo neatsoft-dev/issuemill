@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserMFAStatus, UserRole } from "@domain/identity"
-import { CHAT_QUESTION_ASKED_EVENT } from "@domain/engine"
+import { CHAT_QUESTION_ASKED_EVENT, ChatContext } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
@@ -89,7 +89,7 @@ function asker(app: postgres.Sql, userId: number | null, auth?: ReturnType<typeo
 /** Everything a question may write, to compare before and after a refusal. */
 async function written(sql: postgres.Sql) {
   return {
-    chats: await sql`SELECT id, run_id, user_id, created_at FROM chats ORDER BY id`,
+    chats: await sql`SELECT id, run_id, user_id, created_at, context FROM chats ORDER BY id`,
     turns: await sql`
       SELECT id, chat_id, text, user_id, asked_at, run_id FROM chat_turns ORDER BY id`,
     audit: await sql`
@@ -141,6 +141,7 @@ Deno.test(`a question about a run writes a new chat, its first turn, one audit r
         run_id: RUN.id,
         user_id: admin,
         created_at: NOW,
+        context: ChatContext.Run,
       }])
       expect(rows.turns).toEqual([{
         id: ids.turnId,
@@ -179,15 +180,80 @@ Deno.test(`a question about an ended run opens a chat too, whatever the run's st
   })
 })
 
-Deno.test(`a question without a run opens a chat about the engine's data, with no run`, async () => {
+Deno.test(`a question without a run or a context opens a chat of context none, with no run`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     const response = await asker(app, admin)({ text: `What failed today?` })
     expect(response.status).toBe(200)
     const { chatId } = await response.json()
     const rows = await written(sql)
-    expect(rows.chats.map((chat) => [chat.id, chat.run_id])).toEqual([[chatId, null]])
+    expect(rows.chats.map((chat) => [chat.id, chat.run_id, chat.context])).toEqual([[
+      chatId,
+      null,
+      ChatContext.None,
+    ]])
     expect(rows.turns.map((turn) => turn.text)).toEqual([`What failed today?`])
+  })
+})
+
+Deno.test(`a new chat takes the context its run and its context name, and refuses the rest writing nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await insertRun(sql, RUN)
+    const ask = asker(app, admin)
+    for (
+      const body of [
+        { context: `none` },
+        { context: `recent` },
+        { runId: RUN.id },
+        { runId: RUN.id, context: `run` },
+      ]
+    ) {
+      expect((await ask({ ...body, text: `hi` })).status, JSON.stringify(body)).toBe(200)
+    }
+    expect((await written(sql)).chats.map((chat) => chat.context)).toEqual([
+      ChatContext.None,
+      ChatContext.Recent,
+      ChatContext.Run,
+      ChatContext.Run,
+    ])
+    const before = await written(sql)
+    for (
+      const body of [
+        { context: `run` },
+        { runId: RUN.id, context: `none` },
+        { runId: RUN.id, context: `recent` },
+        { context: `other` },
+        { context: 2 },
+      ]
+    ) {
+      const response = await ask({ ...body, text: `hi` })
+      expect(response.status, JSON.stringify(body)).toBe(400)
+      expect((await response.json()).error.reason).toBe(`CHAT_INVALID`)
+    }
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a follow-up keeps its chat's context, and one naming another context answers 400 CHAT_INVALID and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const ask = asker(app, admin)
+    const chat = await (await ask({ context: `recent`, text: `Why?` })).json()
+    await answer(sql, chat.turnId, await endedRun(sql))
+    const before = await written(sql)
+    for (const context of [`none`, `run`]) {
+      const response = await ask({ chatId: chat.chatId, context, text: `hi` })
+      expect(response.status, context).toBe(400)
+      expect((await response.json()).error.reason).toBe(`CHAT_INVALID`)
+    }
+    expect(await written(sql)).toEqual(before)
+    const same = await (await ask({ chatId: chat.chatId, context: `recent`, text: `same` })).json()
+    await answer(sql, same.turnId, await endedRun(sql))
+    expect((await ask({ chatId: chat.chatId, text: `none given` })).status).toBe(200)
+    const rows = await written(sql)
+    expect(rows.chats.map((row) => row.context)).toEqual([ChatContext.Recent])
+    expect(rows.turns).toHaveLength(3)
   })
 })
 
@@ -464,7 +530,7 @@ Deno.test(`a follow-up in a chat about a run of a group the administrator is not
     const actor = { userId: admin, requestId: null }
     const chat = await sendChat(
       app,
-      { chatId: null, runId: run.id, text: `Why?` },
+      { chatId: null, runId: run.id, context: ChatContext.Run, text: `Why?` },
       actor,
       null,
       NOW,
@@ -492,5 +558,22 @@ Deno.test(`a question and a follow-up about a run of a group the administrator i
     await answer(sql, ids.turnId, await endedRun(sql))
     expect((await ask({ chatId: ids.chatId, text: `And then?` })).status).toBe(200)
     expect((await written(sql)).turns.map((turn) => turn.text)).toEqual([`Why?`, `And then?`])
+  })
+})
+
+Deno.test(`the context migration makes a chat with no run recent and a chat with a run run`, async () => {
+  await withSchema(async (sql) => {
+    await insertRun(sql, RUN)
+    await sql`ALTER TABLE chats DROP CONSTRAINT chats_context_check`
+    await sql`ALTER TABLE chats DROP COLUMN context`
+    const [general, about] = [uuidV7(), uuidV7()]
+    await sql`INSERT INTO chats (id, run_id, created_at)
+      VALUES (${general}, NULL, ${NOW}), (${about}, ${RUN.id}, ${NOW})`
+    await applyMigrations(sql, [`t_2026_12_17_160000_chats_context.sql`])
+    const rows = await sql`SELECT id, context FROM chats`
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.context]))).toEqual({
+      [general]: ChatContext.Recent,
+      [about]: ChatContext.Run,
+    })
   })
 })

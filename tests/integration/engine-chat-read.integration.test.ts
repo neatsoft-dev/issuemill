@@ -62,7 +62,8 @@ async function run(
 /** A chat about `runId` created at minute `created`; answers its id. */
 async function chat(sql: postgres.Sql, runId: string | null, created: number): Promise<string> {
   const id = uuidV7()
-  await sql`INSERT INTO chats (id, run_id, created_at) VALUES (${id}, ${runId}, ${at(created)})`
+  await sql`INSERT INTO chats (id, run_id, created_at, context)
+    VALUES (${id}, ${runId}, ${at(created)}, ${runId === null ? 2 : 3})`
   return id
 }
 
@@ -119,12 +120,23 @@ Deno.test(`a chat about no run reads with no run, its turns oldest first, unansw
       now: NOW.toISOString(),
       id,
       createdAt: at(0).toISOString(),
+      context: `recent`,
       about: null,
       turns: [
         { id: first, text: `what ran yesterday?`, askedAt: at(1).toISOString(), answer: null },
         { id: second, text: `and today?`, askedAt: at(5).toISOString(), answer: null },
       ],
     })
+  })
+})
+
+Deno.test(`a chat of context none reads as none, in the chat and in the list`, async () => {
+  await withSchema(async (sql, app) => {
+    const id = uuidV7()
+    await sql`INSERT INTO chats (id, created_at, context) VALUES (${id}, ${at(0)}, 1)`
+    await turn(sql, id, `hi`, 1, null)
+    expect((await readBoth(sql, app, id))?.context).toBe(`none`)
+    expect((await readChats(app, null, NOW)).chats.map((row) => row.context)).toEqual([`none`])
   })
 })
 
@@ -257,6 +269,7 @@ Deno.test(`the chats list answers those asked in last first, with their first qu
       {
         id: older,
         runId: about,
+        context: `run`,
         createdAt: at(5).toISOString(),
         firstQuestion: `q`.repeat(200),
         lastAskedAt: at(40).toISOString(),
@@ -266,6 +279,7 @@ Deno.test(`the chats list answers those asked in last first, with their first qu
       {
         id: newer,
         runId: null,
+        context: `recent`,
         createdAt: at(30).toISOString(),
         firstQuestion: `what ran?`,
         lastAskedAt: at(30).toISOString(),

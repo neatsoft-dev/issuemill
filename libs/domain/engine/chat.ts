@@ -4,15 +4,37 @@ import { storable } from "./pause.ts"
 /** The longest chat question, counted after the trim. */
 export const CHAT_TEXT_MAX = 4000
 
+/** What a chat knows (docs/engine-runs.md, "Chat questions"); stored as the number. */
+export enum ChatContext {
+  /** No engine data and no tools: the question only. */
+  None = 1,
+  /** The asker's newest runs. */
+  Recent = 2,
+  /** One run's row, answer and events. */
+  Run = 3,
+}
+
+/** The wire names of {@link ChatContext}, as `engine.chat.send` takes them. */
+export const CHAT_CONTEXTS = {
+  none: ChatContext.None,
+  recent: ChatContext.Recent,
+  run: ChatContext.Run,
+} as const
+
+/** The wire name of `context`, as the reads answer it. */
+export const chatContextName = (context: ChatContext) => ChatContext[context].toLowerCase()
+
 /**
  * The payload of `engine.chat.send` (docs/engine-runs.md, "Chat questions"): the owner's question,
- * trimmed to 1 to {@link CHAT_TEXT_MAX} characters, beside an optional `chatId` (a follow-up) and
- * `runId` (the run asked about), which the handler reads. Any other key is refused.
+ * trimmed to 1 to {@link CHAT_TEXT_MAX} characters, beside an optional `chatId` (a follow-up),
+ * `runId` (the run asked about), which the handler reads, and `context` (`none`, `recent` or
+ * `run`). Any other key is refused.
  */
 export const ChatSendBody = type({
   "+": `reject`,
   "chatId?": `unknown`,
   "runId?": `unknown`,
+  "context?": `"none" | "recent" | "run"`,
   text: type(`string.trim`)
     .to(type(`string`).atLeastLength(1).atMostLength(CHAT_TEXT_MAX).narrow(storable)),
 })
@@ -134,7 +156,9 @@ export interface EngineChat {
   now: string
   id: string
   createdAt: string
-  /** The run the chat asks about; `null` for a chat about the engine's data in general. */
+  /** What the chat knows: `none`, `recent` or `run`. */
+  context: string
+  /** The run the chat asks about; `null` unless its context is `run`. */
   about: ChatAbout | null
   /** The newest {@link CHAT_TURNS_MAX} turns, oldest first. */
   turns: ChatTurn[]
@@ -146,6 +170,8 @@ export interface ChatListRow {
   /** The run the chat asks about; `null` for none. */
   runId: string | null
   createdAt: string
+  /** What the chat knows: `none`, `recent` or `run`. */
+  context: string
   /** Cut to {@link CHAT_FIRST_QUESTION_MAX} characters. */
   firstQuestion: string
   lastAskedAt: string

@@ -475,9 +475,15 @@ the file, for `e2e/engine-run-message.e2e.ts`.
 ### Chat questions
 
 The command `engine.chat.send` (`POST /api/call/engine.chat.send` or the socket) with
-`{ runId?, text }` opens a chat with the owner's question about run `runId` (any status, ended
-included) or, without `runId`, about the engine's data in general; with `{ chatId, text }` it asks
-a follow-up in that chat. The same guards as `engine.run.stop`: an administrator only, with the
+`{ runId?, context?, text }` opens a chat with the owner's question; with `{ chatId, text }` it
+asks a follow-up in that chat. Each chat has a context, which says what it knows: `run`, one run
+`runId` (any status, ended included), `recent`, the asker's newest 30 runs, or `none`, the
+question and nothing else. A new chat with a `runId` is `run`; without one it is `none` unless
+`context` says `recent`. A new chat whose `context` is `run` without a `runId`, or is not `run`
+beside a `runId`, is 400 `CHAT_INVALID`, and so is a `context` that is not `none`, `recent` or
+`run`. A follow-up keeps its chat's context; a `context` it names that differs is 400
+`CHAT_INVALID` too, and writes nothing. (The SPA names none yet, so its chats are `none` until it
+offers a choice.) The same guards as `engine.run.stop`: an administrator only, with the
 second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
 retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
 characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine,
@@ -526,10 +532,14 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
 3. starts a read run for each of the oldest unanswered turns, up to two running in all: named
    `chat`, on `opus` at `medium` effort, in `~/apps/issuemill`, with a 900-second deadline, a
    $2 budget, 40 turns and nothing allowed beyond the read tools (`allow` is empty, so no shell
-   and no database). The brief carries the data instead. A first turn's brief
+   and no database). The brief carries the data instead. A chat of context `none` gets no tool at
+   all (`noTools`, so claude runs with `--tools ""`, on its resume too): it cannot read a checkout,
+   run a shell, steer a run, post or change the queue. Its first brief (`chat-general.md`) holds
+   the question only and says it has no tools and no engine data; its follow-up's says the chat
+   carries none. A `run` chat's first turn's brief
    (`chat-brief.md`) holds the question, then the asked-about run's row, its answer and its
    events with its notes, newest kept within 60,000 characters (the biggest real run's 474 events
-   came to 42,774), or, for a chat about no run, the newest 30 runs of the groups its asker is in
+   came to 42,774), and a `recent` chat's, the newest 30 runs of the groups its asker is in
    now, plus runs of no group for an administrator ([Groups](engine-projects.md#groups)), one
    line each. The groups are read when the run starts, so a person removed from a group meanwhile
    no longer gets its runs, and a chat whose asker was deleted, or is blocked or waiting to be
@@ -558,15 +568,15 @@ Two reads give the chats back (`libs/server/engine-runs/chat-read.ts`), with the
 every engine read (`apps/api/routes/engine.ts`): a session with the second factor, and anyone
 below operator gets the engine's 404.
 
-- `GET /api/engine/chats/:id` answers the chat: `{ now, id, createdAt, about, turns }`. `about`
-  is the run asked about (`{ id, name, issue, title, status }`), `null` for a chat about the
-  engine's data. `turns` holds the newest 200, oldest first, each `{ id, text, askedAt, answer }`;
+- `GET /api/engine/chats/:id` answers the chat: `{ now, id, createdAt, context, about, turns }`.
+  `context` is `none`, `recent` or `run`. `about` is the run asked about (`{ id, name, issue,
+  title, status }`), `null` unless the context is `run`. `turns` holds the newest 200, oldest first, each `{ id, text, askedAt, answer }`;
   `answer` is `null` until a run answers, else `{ runId, status, startedAt, endedAt, costMicros,
   text, error, tools }`: `text` the run's `summary` (`null` while it runs or when it gave none),
   `error` its newest error event, `tools` its newest 50 tool calls, oldest first. An id that is no
   UUID, or no chat, answers 404 `CHAT_NOT_FOUND`.
 - `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last, each `{ id, runId,
-  createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to 200
+  context, createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to 200
   characters and the cost the sum of its answering runs' costs (`null` when none has one).
   `?run=<id>` keeps the chats about that run. A `run` that is no UUID, or any other key, answers
   400 `CHATS_QUERY_INVALID`'s message without a read.

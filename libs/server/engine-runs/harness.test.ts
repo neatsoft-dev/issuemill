@@ -59,7 +59,7 @@ const AGENT =
   `---\nname: checker\ndescription: Checks things\ntools: Read, Grep\n---\n\nCheck it.\n`
 
 /**
- * The briefs a run's text starts from: the lead's, the planner's, the retro's, the chat's and the
+ * The briefs a run's text starts from: the lead's, the planner's, the retro's, the chats' and the
  * direction review's.
  */
 const BRIEFS = [
@@ -68,6 +68,7 @@ const BRIEFS = [
   `../engine-lessons/retro-brief.md`,
   `./chat-brief.md`,
   `./chat-follow-up.md`,
+  `./chat-general.md`,
   `../engine-review/direction-brief.md`,
 ].map((path) => fromFileUrl(new URL(path, import.meta.url)))
 
