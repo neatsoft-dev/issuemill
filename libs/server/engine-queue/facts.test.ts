@@ -442,6 +442,57 @@ Deno.test(`a bullet inside a fenced code block of the section is ignored`, () =>
     .toEqual([])
 })
 
+Deno.test(`a marker in a second indented paragraph of a loose item backs the bullet`, () => {
+  expect(problems(`## What changed\n\n- Adds it\n\n  More (fact: known)\n`)).toEqual([])
+})
+
+Deno.test(`a Checks item with marker and label after an indented fenced block passes`, () => {
+  const body = `## Checks\n\n- Ran the tests\n\n  \`\`\`sh\n  deno task test\n  \`\`\`\n\n` +
+    `  (fact: known) (at ${SHORT})\n`
+  expect(problems(body)).toEqual([])
+})
+
+Deno.test(`a marker in inline code is ignored`, () => {
+  expect(problems(`## What changed\n- Adds \`(fact: nope)\` (fact: known)\n`)).toEqual([])
+  expect(problems(`## What changed\n- Adds \`(fact: known)\`\n`)).toEqual([
+    `What changed: "- Adds \`(fact: known)\`" names no fact`,
+  ])
+})
+
+Deno.test(`a blank line followed by an unindented line ends the bullet`, () => {
+  expect(problems(`## What changed\n- Adds it\n\nMore (fact: known)\n`)).toEqual([
+    `What changed: "- Adds it" names no fact`,
+  ])
+})
+
+Deno.test(`an unindented fence after a bullet still ends it`, () => {
+  const body = `## What changed\n- Adds it\n\`\`\`\ncode\n\`\`\`\n(fact: known)\n`
+  expect(problems(body)).toEqual([`What changed: "- Adds it" names no fact`])
+})
+
+Deno.test(`a four-backtick fence holding a three-backtick line hides its bullet`, () => {
+  const body = `## What changed\n\`\`\`\`\n\`\`\`\n- inside\n\`\`\`\n\`\`\`\`\n`
+  expect(problems(body)).toEqual([])
+})
+
+Deno.test(`a tilde fence is not closed by backticks`, () => {
+  expect(problems(`## What changed\n~~~\n\`\`\`\n- inside\n~~~\n`)).toEqual([])
+})
+
+Deno.test(`a fact marker inside an item's fenced block does not back the bullet`, () => {
+  const body = `## What changed\n- Adds it\n  \`\`\`\n  (fact: known)\n  \`\`\`\n`
+  expect(problems(body)).toEqual([`What changed: "- Adds it" names no fact`])
+})
+
+Deno.test(`an unclosed backtick run leaves the marker visible`, () => {
+  expect(problems(`## What changed\n- a \` b (fact: known)\n`)).toEqual([])
+})
+
+Deno.test(`a bullet of 2,000 unmatched backtick runs of different lengths is checked`, () => {
+  const ticks = Array.from({ length: 2_000 }, (_, i) => `\``.repeat(i + 1)).join(` `)
+  expect(problems(`## What changed\n- ${ticks} (fact: known)\n`)).toEqual([])
+})
+
 Deno.test(`a Checks heading inside the Facts block opens no section`, () => {
   const body = `${BEGIN}\n## Checks\n\n- raw output\n${END}\n`
   expect(problems(body)).toEqual([])

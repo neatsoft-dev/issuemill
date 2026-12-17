@@ -274,38 +274,82 @@ export function replaceBlock(body: string, block: string): string {
 const SECTION = /^#{1,6}\s+(what changed|checks)\s*$/i
 const HEADING = /^#{1,6}\s/
 const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/
-const FENCE = /^\s*(?:```|~~~)/
+const OPENER = /^(\s*)(`{3,}|~{3,})/
+const CLOSER = /^\s*(`{3,}|~{3,})\s*$/
 const FACT_REF = /\(fact:([^()]*)\)/g
 const COMMIT_LABEL = /\(at\s+([0-9a-f]{7,40})\s*\)/gi
+
+/** The spaces before the first character of `line`. */
+const indentOf = (line: string): number => line.length - line.trimStart().length
+
+/** `text` with each inline code span (N backticks to the next run of exactly N) blanked out. */
+function withoutInlineCode(text: string): string {
+  const runs = [...text.matchAll(/`+/g)]
+  // closer[k]: the next run after run k with the same length, found in one backward pass.
+  const closer: (number | undefined)[] = []
+  const lastOfLength = new Map<number, number>()
+  for (let k = runs.length - 1; k >= 0; k--) {
+    closer[k] = lastOfLength.get(runs[k][0].length)
+    lastOfLength.set(runs[k][0].length, k)
+  }
+  let out = ``
+  let at = 0
+  for (let k = 0; k < runs.length; k++) {
+    const end = closer[k]
+    if (end === undefined) continue
+    out += `${text.slice(at, runs[k].index)} `
+    at = runs[end].index + runs[end][0].length
+    k = end
+  }
+  return out + text.slice(at)
+}
 
 /**
  * What a reviewer would reject in the "What changed" and "Checks" sections of `body`, one text per
  * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `names`, or
  * `(fact: none)`; every Checks item must also carry `(at <sha>)`, a prefix of `head`. A section runs
- * to the next heading; the Facts block and fenced code are skipped. Cost is linear in the lines.
+ * to the next heading. The Facts block, fenced code and inline code are skipped; a fence closes
+ * only on its own character, as long as its opener. An item goes on past blank lines while the next
+ * line is indented under its marker, and a fenced block indented under it does not end it. Cost is
+ * linear in the text.
  */
 export function checkClaims(body: string, names: ReadonlySet<string>, head: string): string[] {
   const bullets: { section: string; lines: string[] }[] = []
   let section = ``
   let bullet: (typeof bullets)[number] | null = null
-  let fenced = false
+  let bulletIndent = 0
+  let blank = false
+  let fence: { char: string; length: number } | null = null
   for (const line of replaceBlock(body, ``).split(/\r?\n/)) {
-    if (FENCE.test(line)) {
-      fenced = !fenced
-      bullet = null
-    } else if (fenced) continue
-    else if (HEADING.test(line)) {
+    if (fence) {
+      const close = CLOSER.exec(line)?.[1]
+      if (close && close[0] === fence.char && close.length >= fence.length) fence = null
+      continue
+    }
+    const open = OPENER.exec(line)
+    if (open) {
+      fence = { char: open[2][0], length: open[2].length }
+      if (!bullet || open[1].length <= bulletIndent) bullet = null
+      blank = false
+    } else if (HEADING.test(line)) {
       const name = SECTION.exec(line)?.[1].toLowerCase() ?? ``
       section = name && name[0].toUpperCase() + name.slice(1)
       bullet = null
     } else if (!section) continue
-    else if (!line.trim()) bullet = null
-    else if (ITEM.test(line)) bullets.push(bullet = { section, lines: [line] })
-    else bullet?.lines.push(line)
+    else if (!line.trim()) blank = true
+    else if (ITEM.test(line)) {
+      bullets.push(bullet = { section, lines: [line] })
+      bulletIndent = indentOf(line)
+      blank = false
+    } else {
+      if (blank && indentOf(line) <= bulletIndent) bullet = null
+      bullet?.lines.push(line)
+      blank = false
+    }
   }
   const problems: string[] = []
   for (const { section, lines } of bullets) {
-    const text = lines.join(` `)
+    const text = withoutInlineCode(lines.join(` `))
     const first = lines[0].trim()
     const said = `${section}: "${first.length > 80 ? `${first.slice(0, 79)}…` : first}"`
     const refs = [...text.matchAll(FACT_REF)].map((m) => m[1].trim())
