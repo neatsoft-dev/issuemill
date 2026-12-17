@@ -13,7 +13,9 @@
  * is named.
  *
  * Only the text between {@link BEGIN} and {@link END} changes; the rest of the body stays byte for
- * byte. A body without the markers gets the block appended.
+ * byte. A body without the markers gets the block appended. Before any fact runs, a body whose
+ * "What changed" or "Checks" bullet names no fact of the file (`(fact: <name>)`, or `(fact: none)`),
+ * or whose Checks bullet is not labelled with the head (`(at <short head>)`), is refused.
  *
  * @module
  */
@@ -269,6 +271,62 @@ export function replaceBlock(body: string, block: string): string {
   return body.slice(0, begins[0]) + block + body.slice(ends[0] + END.length)
 }
 
+const SECTION = /^#{1,6}\s+(what changed|checks)\s*$/i
+const HEADING = /^#{1,6}\s/
+const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/
+const FENCE = /^\s*(?:```|~~~)/
+const FACT_REF = /\(fact:([^()]*)\)/g
+const COMMIT_LABEL = /\(at\s+([0-9a-f]{7,40})\s*\)/gi
+
+/**
+ * What a reviewer would reject in the "What changed" and "Checks" sections of `body`, one text per
+ * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `names`, or
+ * `(fact: none)`; every Checks item must also carry `(at <sha>)`, a prefix of `head`. A section runs
+ * to the next heading; the Facts block and fenced code are skipped. Cost is linear in the lines.
+ */
+export function checkClaims(body: string, names: ReadonlySet<string>, head: string): string[] {
+  const bullets: { section: string; lines: string[] }[] = []
+  let section = ``
+  let bullet: (typeof bullets)[number] | null = null
+  let fenced = false
+  for (const line of replaceBlock(body, ``).split(/\r?\n/)) {
+    if (FENCE.test(line)) {
+      fenced = !fenced
+      bullet = null
+    } else if (fenced) continue
+    else if (HEADING.test(line)) {
+      const name = SECTION.exec(line)?.[1].toLowerCase() ?? ``
+      section = name && name[0].toUpperCase() + name.slice(1)
+      bullet = null
+    } else if (!section) continue
+    else if (!line.trim()) bullet = null
+    else if (ITEM.test(line)) bullets.push(bullet = { section, lines: [line] })
+    else bullet?.lines.push(line)
+  }
+  const problems: string[] = []
+  for (const { section, lines } of bullets) {
+    const text = lines.join(` `)
+    const first = lines[0].trim()
+    const said = `${section}: "${first.length > 80 ? `${first.slice(0, 79)}…` : first}"`
+    const refs = [...text.matchAll(FACT_REF)].map((m) => m[1].trim())
+    if (!refs.length) problems.push(`${said} names no fact`)
+    for (const ref of refs) {
+      if (ref !== `none` && !names.has(ref)) {
+        problems.push(`${said} names ${ref}, not in the facts file`)
+      }
+    }
+    if (section !== `Checks`) continue
+    const labels = [...text.matchAll(COMMIT_LABEL)].map((m) => m[1].toLowerCase())
+    if (!labels.length) problems.push(`${said} has no (at <short head>) label`)
+    for (const label of labels) {
+      if (!head.startsWith(label)) {
+        problems.push(`${said} ran at ${label}, the head is ${head.slice(0, 7)}`)
+      }
+    }
+  }
+  return problems
+}
+
 /** Runs `fact` in `cwd` and records its status and combined output. */
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
   const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
@@ -338,8 +396,9 @@ function parseArgs(args: string[]): { pr: number; file: string; worktree?: strin
 /**
  * Runs the facts of `<facts-file>` for PR `<pr>` and writes them into its body. Refuses, writing
  * nothing, when the file is tracked in the worktree, the PR's author is not the owner (`ENGINE_OWNER`), the
- * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, the
- * secret scan flags a fact, or the PR changed while the facts ran.
+ * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, a
+ * "What changed" or "Checks" bullet is unbacked or stale ({@link checkClaims}), the secret scan
+ * flags a fact, or the PR changed while the facts ran.
  */
 export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcome> {
   const parsed = parseArgs(args)
@@ -373,7 +432,8 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     }
     const dirty = await step(deps, [`git`, `-C`, tree, `status`, `--porcelain`, `-uno`])
     if (dirty) return refuse(`the worktree has uncommitted changes`)
-    replaceBlock(pull.body, ``)
+    const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
+    if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
     const sections: string[] = []
     const flagged: string[] = []

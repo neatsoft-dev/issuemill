@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   BEGIN,
+  checkClaims,
   CONTEXT_LINES,
   END,
   type FactsDeps,
@@ -387,4 +388,132 @@ Deno.test(`--worktree names the tree the facts run in and whose HEAD is checked`
   w.deps.cwd = `/work`
   expect((await main([`7`, `facts.txt`, `--worktree`, `tree`], w.deps)).code).toBe(0)
   expect(w.calls.find((c) => c.argv[0] === `grep`)!.cwd).toBe(TREE)
+})
+
+const NAMES = new Set([`known`, `other`])
+const SHORT = HEAD.slice(0, 7)
+
+/** The problems `checkClaims` finds in `body`, for the facts `known` and `other` at {@link HEAD}. */
+function problems(body: string): string[] {
+  return checkClaims(body, NAMES, HEAD)
+}
+
+Deno.test(`a body with no What changed or Checks heading has no claim problems`, () => {
+  expect(problems(`## Why it matters\n\n- anything at all\n`)).toEqual([])
+})
+
+Deno.test(`a What changed bullet naming a known fact is fine`, () => {
+  expect(problems(`## What changed\n\n- Adds the check (fact: known)\n`)).toEqual([])
+})
+
+Deno.test(`a bullet saying (fact: none) is fine`, () => {
+  expect(problems(`## What changed\n\n- Renames a heading (fact: none)\n`)).toEqual([])
+})
+
+Deno.test(`a bullet with no marker is a problem naming its section and first line`, () => {
+  expect(problems(`## What changed\n\n- Adds the check\n`)).toEqual([
+    `What changed: "- Adds the check" names no fact`,
+  ])
+})
+
+Deno.test(`a bullet naming an unknown fact is a problem naming it`, () => {
+  const [problem, ...rest] = problems(`## What changed\n- Adds it (fact: unknown)\n`)
+  expect(rest).toEqual([])
+  expect(problem).toContain(`unknown`)
+})
+
+Deno.test(`a bullet with two markers, one unknown, is a problem naming the unknown one`, () => {
+  const [problem, ...rest] = problems(`## What changed\n- Adds it (fact: known) (fact: nope)\n`)
+  expect(rest).toEqual([])
+  expect(problem).toContain(`names nope,`)
+})
+
+Deno.test(`a marker on a continuation line backs the bullet`, () => {
+  expect(problems(`## What changed\n- Adds the check\n  and more (fact: known)\n`)).toEqual([])
+})
+
+Deno.test(`a nested bullet without a marker is a problem even under a backed parent`, () => {
+  const found = problems(`## What changed\n- Parent (fact: known)\n  - Child\n`)
+  expect(found).toEqual([`What changed: "- Child" names no fact`])
+})
+
+Deno.test(`a bullet inside a fenced code block of the section is ignored`, () => {
+  expect(problems(`## What changed\n\n\`\`\`\n- not a claim\n\`\`\`\n~~~\n- nor this\n~~~\n`))
+    .toEqual([])
+})
+
+Deno.test(`a Checks heading inside the Facts block opens no section`, () => {
+  const body = `${BEGIN}\n## Checks\n\n- raw output\n${END}\n`
+  expect(problems(body)).toEqual([])
+})
+
+Deno.test(`a bullet under another heading after the section is ignored`, () => {
+  const body = `## What changed\n- Ok (fact: known)\n\n## Why it matters\n- no marker here\n`
+  expect(problems(body)).toEqual([])
+})
+
+Deno.test(`a Checks bullet with a fact and the head's short sha is fine`, () => {
+  expect(problems(`## Checks\n- tests pass (fact: known) (at ${SHORT})\n`)).toEqual([])
+})
+
+Deno.test(`a Checks label may be a longer prefix or the full sha, in uppercase`, () => {
+  const label = (at: string) => `## Checks\n- tests pass (fact: known) (at ${at})\n`
+  expect(problems(label(HEAD.slice(0, 12)))).toEqual([])
+  expect(problems(label(HEAD))).toEqual([])
+  expect(problems(label(`AAAAAAA`))).toEqual([])
+})
+
+Deno.test(`a Checks bullet with no (at ...) label is a problem`, () => {
+  expect(problems(`## Checks\n- tests pass (fact: known)\n`)).toEqual([
+    `Checks: "- tests pass (fact: known)" has no (at <short head>) label`,
+  ])
+})
+
+Deno.test(`a Checks bullet labelled with another commit names both commits`, () => {
+  const [problem, ...rest] = problems(`## Checks\n- tests pass (fact: known) (at abc1234)\n`)
+  expect(rest).toEqual([])
+  expect(problem).toContain(`ran at abc1234`)
+  expect(problem).toContain(`the head is ${SHORT}`)
+})
+
+Deno.test(`a lowercase heading of another level still opens the Checks section`, () => {
+  expect(problems(`### checks\n- tests pass (fact: known)\n`)).toHaveLength(1)
+})
+
+Deno.test(`a body with Windows line endings gives the same problems`, () => {
+  const body =
+    `## What changed\n\n- Bad\n-\n- Good (fact: known)\n\n## Checks\n- Run (fact: known)\n`
+  expect(problems(body.replaceAll(`\n`, `\r\n`))).toEqual(problems(body))
+  expect(problems(body)).toHaveLength(2)
+})
+
+Deno.test(`a fact marker with no closing parenthesis and 5,000 spaces is a problem`, () => {
+  expect(problems(`## What changed\n- Bad (fact:${` `.repeat(5_000)}\n`)).toHaveLength(1)
+})
+
+Deno.test(`a fact marker stops at the next opening parenthesis`, () => {
+  // A name that may span a `(` lets the regex backtrack over every later marker in the bullet.
+  expect(problems(`## What changed\n- Good (fact: a (fact: known)\n`)).toEqual([])
+})
+
+Deno.test(`a body with bad claims is refused, listing each problem, before any fact runs`, async () => {
+  const body = `## What changed\n- One\n- Two (fact: nope)\n`
+  const w = world({ body })
+  const out = await main([`7`, FILE], w.deps)
+  expect(out.code).toBe(1)
+  expect(out.text).toContain(
+    `the body's claims need fixing:\n- What changed: "- One" names no fact`,
+  )
+  expect(out.text).toContain(`\n- What changed: "- Two (fact: nope)"`)
+  expect(w.calls.some((c) => c.argv[0] === `grep`)).toBe(false)
+  expect(w.calls.some((c) => c.argv[1] === `pr` && c.argv[2] === `edit`)).toBe(false)
+  expect(w.written).toEqual([])
+})
+
+Deno.test(`a body with good claims is written as before`, async () => {
+  const w = world({
+    body: `## What changed\n- One (fact: count)\n\n## Checks\n- Ok (fact: count) (at ${SHORT})\n`,
+  })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written).toHaveLength(1)
 })

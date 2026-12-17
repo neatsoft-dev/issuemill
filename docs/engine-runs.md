@@ -366,7 +366,8 @@ lines within 3,000 characters. They are masked together with the four non-blank 
 cut, so a secret whose name is cut away from its value is still hidden. A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints one line and exits 0 when it
-wrote, 1 with `facts not written: <reason>` when it refused:
+wrote, 1 with `facts not written: <reason>` when it refused (a claims refusal adds one line per
+problem):
 
 - **The facts file is tracked in the worktree.** The PR's own branch would then supply the commands.
   The commands come only from the lead's local file, never from the PR body or any GitHub text,
@@ -381,8 +382,33 @@ wrote, 1 with `facts not written: <reason>` when it refused:
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **The PR body has broken markers**, or the PR's head or body changed while the facts ran.
+- **A claim in the body is unbacked or stale.** The reason is `the body's claims need fixing:`
+  and one line per problem; no fact has run yet (see below).
 
-A fact whose command fails is written with its exit code: that is a fact too.
+#### Claims in the body
+
+Before it runs anything, the command reads the body's "What changed" and "Checks" sections: a
+heading of any level with exactly that text (`## Checks ##` and `## **Checks**` do not count), in
+any case, up to the next heading. Every list item there (nested ones too, its continuation lines
+included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file, or
+`(fact: none)` when there is nothing to check. One marker holds one name: use a marker for each
+fact, since `(fact: a, b)` is one unknown name.
+Every Checks item must also say which commit it ran on with `(at <sha>)`, 7 to 40 hex characters
+that start the PR's head, so a fix commit or a merge of `main` forces the results to be rerun or
+relabelled. The Facts block and fenced code are skipped, and a body with neither heading passes.
+
+```markdown
+## What changed
+
+- Refuses a body whose bullets name no fact (fact: claims-check)
+
+## Checks
+
+- `deno task test libs/server/engine-queue/facts.test.ts`: 48 passed (fact: facts-tests) (at 1a2b3c4)
+```
+
+A fact whose command fails is written with its exit code: that is a fact too, and it still backs a
+claim. The lead fixes the body and reruns until the command exits 0, before a reviewer starts.
 
 ## From the API
 

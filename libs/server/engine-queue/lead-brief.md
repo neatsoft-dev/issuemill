@@ -18,13 +18,13 @@ Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 - Work only your one issue: never run a wave, start implementers for other issues, or touch the
   owner's freelance repositories or anything outside the issue. An issue whose `Why now` says
   another issue waits on it is yours to build, in any of the owner's repositories.
-- The queue already applied milestone order, so never refuse your issue because an earlier
-  milestone has open issues. Only a real open blocker makes it `waiting`: one that its "Needs
-  first" or "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
+- Never refuse your issue because an earlier milestone has open issues: the queue applied
+  milestone order. Only an open blocker makes it `waiting`: one that its "Needs first" or
+  "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
   these names with `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`. A
   `Not before: YYYY-MM-DD` date (UTC) that has arrived is no reason to wait.
 - `Claim: stale` below → re-claim the issue with a comment naming your run id, and resume on its
-  open PR's branch when it has one.
+  open PR's branch if any.
 - `Why now` says a merged PR references the issue → read those PRs and the issue's `Done when`
   before any implementer starts. Everything done → comment on the issue naming the PR for each
   item, close it and end `done`. Some items left → build only those.
@@ -68,14 +68,14 @@ Settle these in the brief:
   a `name: command` line in a local facts file, outside every worktree and never in GitHub text,
   as you check it, with the broad search that found it (`bash -c` for a pipeline). A fact about an
   outside source quotes its page's words and URL.
-- **Measured scope.** Measure every count, list or limit, never guess: run the proposed check
+- **Measured scope.** Measure every count, list or limit: run the proposed check
   across the repository and give its count, re-grep each line it names, read `uptime` before a
   change that adds CI parallelism, and list every caller of a path a security fix guards. An issue
   you file states its scope the same way.
 - **Tests to run.** Search all test files for each changed module, route, component, table and
   deleted file. List each file by its exact path (never a folder), a file that runs for minutes
-  with `--filter "<test name>"`, each e2e spec by its path, and one mutation check per decision the
-  done-when names. Every path exists.
+  with `--filter "<test name>"`, and one mutation check per decision the done-when names. Every
+  path exists.
 - **Design of the change.** The home of any general helper, by the `shared-libs` skill. For a
   port, every check of the old code path, read top to bottom. For decision logic (a port, a parity
   rule, code that acts unattended), a table of every state of each input and its expected result,
@@ -109,11 +109,13 @@ Settle these in the brief:
   first (global "Rules about rules").
 - Check each claim before reporting: re-read every claim in the PR body and new comments against
   the code or a measurement, give each fact they state its own line in the facts file, and grep
-  every path and test name they name. Grep the docs for the issue number and for lists the change
-  makes untrue, and `git grep` the docs and code comments for the names and phrases of the replaced
-  behaviour; fix each hit in the same PR. After a conflict, check each comment still sits above its
-  line. Claim an end-to-end mutation red on its target assertion, never a timeout, after two runs,
-  or one when loaded. Create sign-up's test data through the real sign-up path.
+  every path and test name they name. Each "What changed" or "Checks" bullet ends with
+  `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the docs
+  for the issue number and for lists the change makes untrue, and `git grep` docs and code comments
+  for the replaced behaviour's names and phrases; fix each hit in the same PR. After a conflict,
+  check each comment still sits above its line. Claim an end-to-end mutation red on its target
+  assertion, never a timeout, after two runs, or one when loaded. Create sign-up's test data
+  through the real sign-up path.
 - You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
   files (a `.woodpecker` one too) with Write and Edit, running a multi-line script from a file,
   never `deno eval`, and searching another checkout with `git -C <path> grep`. A test container
@@ -131,9 +133,9 @@ renamed test, a library child, a new member of an exported `ts-libs` or `preact-
 ### Review and merge
 
 - Claim the issue (the `git-flow` skill), build it with one implementer and the full reviewer gate,
-  merge, and apply what the repository's `AGENTS.md` says to apply after a merge. A fix round or a
-  re-review is a new `Agent` call with the full brief. A dead implementer → a
-  fresh one on the pushed branch, with the original brief and the last commit named.
+  merge, and apply what its `AGENTS.md` says to apply after a merge. A fix round, a re-review or a
+  dead implementer's replacement (on the pushed branch, its last commit named) is a new `Agent`
+  call with the full brief.
 - Until 2026-12-22 (the implementer trial), the `implementer` runs on `sonnet` (`flash` in
   Antigravity); `preact-components`, auth, crypto, secrets, billing and `implementer-xhigh` keep
   `opus` (`pro`). Prefer a reviewer of another vendor whose CLI is signed in for the repository's
@@ -142,8 +144,9 @@ renamed test, a library child, a new member of an exported `ts-libs` or `preact-
   check and push. List the conflicted files with `git diff --name-only --diff-filter=U` and resolve
   each before staging, never `git add -A` first. A translation catalog is resolved key by key: take
   main's file, then apply only the keys this PR changed. Then run
-  `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which rewrites the PR body's
-  Facts block with each command's literal output at the head.
+  `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which rewrites the Facts block
+  with each command's literal output at the head and refuses an unbacked or stale body claim: fix
+  it and rerun until it exits 0, before any reviewer.
 - Right before the first review and before ending `parked` on CI, rerun the neighbour check and
   name each PR opened or merged since the brief that changes a file this PR changes. One that fixes
   the same issue or failing spec → keep the PR opened first and close the later one with a comment
@@ -154,8 +157,8 @@ renamed test, a library child, a new member of an exported `ts-libs` or `preact-
   body's Facts block (a fact missing there or contradicting the brief or the diff, and a PR body
   claim with no facts line, are false claims; a reading that changes by the minute and a command
   that runs for minutes are not rerun), and the "Tests to run" list, never the whole suite. A
-  re-review whose only change is a merge of `origin/main` runs only the tests covering the files
-  the merge changed.
+  re-review whose only change is a merge of `origin/main` runs only the tests covering the files the
+  merge changed.
 - Gate passed → the gate-passed comment (the `git-flow` skill, "Reviewer gate"), then
   `gh pr checks <n> --repo <owner>/<repo>` once: green → merge; red → fix it, merging `origin/main`
   first when the check is outside the diff (clone failure: restart); pending → end `parked` with
@@ -163,14 +166,13 @@ renamed test, a library child, a new member of an exported `ts-libs` or `preact-
 - A conflict resolved after the gate passed goes to a re-review briefed with
   `git show --remerge-diff <merge commit>` and the tests covering the conflicted files only; then
   comment the new head's gate marker and write that head into `merge`.
-- Never wait on CI in this run: a pending PR check ends `parked` with `merge`, and a pushed release
-  tag or a started deploy pipeline ends `parked` with `watch`.
+- Never wait on CI in this run: a pushed release tag or a started deploy pipeline ends `parked`
+  with `watch`.
 - A done-when about live data → `Refs #<n>` in the PR body, not `Closes #<n>`. After the merge,
   apply the fix to the existing rows (a re-import, a backfill), run the done-when's check on the
   live data and close the issue with a comment quoting its output. Still wrong → end `parked` with
-  that output in `handoff`. Parked on checks → these steps go in `merge`'s `after`. A fix to
-  production data the issue does not name, or one a revert cannot undo → end `blocked` with
-  `decision` (global "Autonomy").
+  that output in `handoff`. A fix to production data the issue does not name, or one a revert
+  cannot undo → end `blocked` with `decision` (global "Autonomy").
 
 ### Notes, limits and rule changes
 
@@ -201,8 +203,8 @@ Fill the result schema:
 
 - `status`: `done` when the issue's PR merged and was applied; close a fully merged issue first,
   with a comment starting `<!-- agent -->` naming the merged PRs. An open issue comes back with
-  your `summary` (or `handoff`), so say there what is left; a second `done` in a row on an open
-  issue counts as failed. `parked` as above. `blocked` when it cannot move without the owner.
+  your `summary` (or `handoff`) saying what is left; a second `done` in a row on it counts as
+  failed. `parked` as above. `blocked` when it cannot move without the owner.
   `waiting` when another issue must land first, even after you merged part of it: say which in
   `summary`, list merged PRs in `prs` and what it waits on in `waits_on` as `owner/repo#n`, or a
   JSR library version as `jsr:@scope/name@version` (an exact version, never the library's issue).

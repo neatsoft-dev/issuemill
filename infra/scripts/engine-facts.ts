@@ -3,9 +3,10 @@
  * head and rewrites the Facts block of its body (docs/engine-runs.md, "Facts"). Wires the command
  * to `git`, `gh`, `gitleaks` and the files of this host. The worktree defaults to the folder the
  * task was called from (`INIT_CWD`), and a relative facts file is read from there too. Temporary
- * files go in a private folder in `TMPDIR` or `/tmp`, removed at the end. Prints one line and exits
- * with the command's code. A command that times out loses its whole process group
- * (`process-group.ts`), so a pipe inside `bash -c` leaves nothing running.
+ * files go in a private folder in `TMPDIR` or `/tmp`, removed at the end. Prints one line (a claims
+ * refusal adds one per problem) and exits with the command's code. A command that times out
+ * loses its whole process group (`process-group.ts`), so a pipe inside `bash -c` leaves nothing
+ * running.
  *
  * It runs whatever the lead's facts file names, so `--allow-run` is whole.
  *
