@@ -2,6 +2,9 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
 import {
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_MESSAGES,
+  type ChatImage,
   type DigestList,
   type DigestPage,
   type EngineChat,
@@ -22,9 +25,11 @@ import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import {
   API_URL,
+  crossSiteHeaders,
   mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
+  testMutationGuards,
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
 import {
@@ -45,6 +50,7 @@ import {
   RUNS_QUERY_INVALID,
   SPEND_RANGE_INVALID,
 } from "./engine.ts"
+import type { ChatImageRefusal } from "@server/engine-runs/chat-images.ts"
 import { apiError } from "../_testing/api-error.ts"
 import { createRunListCursor } from "@server/engine-overview/run-list-cursor.ts"
 import { runListPage } from "@domain/engine"
@@ -144,9 +150,35 @@ function buildApp(
     await next()
   }
   const checks: string[] = []
+  const images: FakeImages = { strip: STRIPPED, full: false, stored: new Map() }
   const route = createEngineRoute({
     auth: testSessionGuards(),
+    mutationGuards: testMutationGuards,
     limit,
+    stripChatImage: (bytes) => {
+      calls.push([`strip`, bytes.length])
+      return images.strip instanceof Error
+        ? Promise.reject(images.strip)
+        : Promise.resolve(images.strip)
+    },
+    keepChatImage: (userId, image, at) => {
+      calls.push([`keep`, userId, image, at])
+      if (images.full) return Promise.resolve(null)
+      images.stored.set(IMAGE_ID, { userId, attached: false, image })
+      return Promise.resolve(IMAGE_ID)
+    },
+    chatImage: (id, userId) => {
+      calls.push([`image`, id, userId])
+      const row = images.stored.get(id)
+      return Promise.resolve(row?.userId === userId ? row.image : null)
+    },
+    deleteChatImage: (id, userId) => {
+      calls.push([`deleteImage`, id, userId])
+      const row = images.stored.get(id)
+      if (row?.userId !== userId || row.attached) return Promise.resolve(false)
+      images.stored.delete(id)
+      return Promise.resolve(true)
+    },
     chat: (id, now) => {
       calls.push([`chat`, id, now])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
@@ -220,7 +252,24 @@ function buildApp(
     projects,
     limited,
     checks,
+    images,
   }
+}
+
+const IMAGE_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530d11`
+const STRIPPED: ChatImage = {
+  contentType: `image/webp`,
+  width: 640,
+  height: 480,
+  bytes: new Uint8Array([9, 8, 7]),
+}
+
+/** The fake chat images behind the route: what the strip answers next and what is kept. */
+interface FakeImages {
+  strip: ChatImage | ChatImageRefusal | Error
+  /** Whether the person already has the most waiting images. */
+  full: boolean
+  stored: Map<string, { userId: number; attached: boolean; image: ChatImage }>
 }
 
 /** What the fake registry answers per name; any other name is `free`. */
@@ -1038,5 +1087,267 @@ describe(`push status route`, () => {
   it(`answers 500 when the read fails`, async () => {
     const { app } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.ADMIN } }), true)
     expect((await getPushes(app)).status).toBe(500)
+  })
+})
+
+describe(`chat image routes`, () => {
+  type TestApp = ReturnType<typeof buildApp>[`app`]
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]
+  const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]
+  const WEBP = [...`RIFF`, 0, 0, 0, 0, ...`WEBP`].map((one) =>
+    typeof one === `string` ? one.charCodeAt(0) : one
+  )
+  const upload = (
+    app: TestApp,
+    body: BodyInit | null,
+    headers: Record<string, string> = { "content-type": `image/png` },
+  ) =>
+    app.request(`${API_URL}/engine/chat-images`, {
+      method: `POST`,
+      headers: { ...sameOriginHeaders, ...headers },
+      body,
+    })
+  const png = () => new Uint8Array(PNG)
+  const asOther = (images: FakeImages, attached = false) =>
+    images.stored.set(IMAGE_ID, { userId: 99, attached, image: STRIPPED })
+  const itemUrl = `${API_URL}/engine/chat-images/${IMAGE_ID}`
+
+  it(`keeps the stripped image of a real PNG, JPEG or WebP and answers 201 with its id and size`, async () => {
+    for (const [type, bytes] of [[`image/png`, PNG], [`image/jpeg`, JPEG], [`image/webp`, WEBP]]) {
+      const { app, calls, limited } = buildApp(operator)
+      const response = await upload(app, new Uint8Array(bytes as number[]), {
+        "content-type": type as string,
+      })
+
+      expect(response.status, type as string).toBe(201)
+      expect(await response.json()).toEqual({ id: IMAGE_ID, width: 640, height: 480 })
+      expect(calls).toEqual([[`strip`, 12], [`keep`, 7, STRIPPED, NOW]])
+      expect(limited).toHaveLength(1)
+    }
+  })
+
+  it(`answers 415 CHAT_IMAGE_TYPE for a missing or other type and reads nothing`, async () => {
+    for (const type of [`text/plain`, `image/gif`, `image/svg+xml`, `application/json`, ``]) {
+      const { app, calls } = buildApp(operator)
+      const response = await upload(app, png(), { "content-type": type })
+
+      expect(response.status, type).toBe(415)
+      expect(await apiError(response)).toMatchObject({
+        reason: `CHAT_IMAGE_TYPE`,
+        message: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_TYPE,
+      })
+      expect(calls, type).toEqual([])
+    }
+  })
+
+  it(`answers 413 CHAT_IMAGE_TOO_LARGE for a declared size over the cap without reading the body`, async () => {
+    const { app, calls } = buildApp(operator)
+    const response = await upload(app, png(), {
+      "content-type": `image/png`,
+      "content-length": String(CHAT_IMAGE_MAX_BYTES + 1),
+    })
+
+    expect(response.status).toBe(413)
+    expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_TOO_LARGE`)
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 413 CHAT_IMAGE_TOO_LARGE for a body over the cap that declared no size`, async () => {
+    const { app, calls } = buildApp(operator)
+    const chunk = new Uint8Array(1024 * 1024)
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent++ > CHAT_IMAGE_MAX_BYTES / chunk.length) return controller.close()
+        controller.enqueue(chunk)
+      },
+    })
+    const response = await app.request(`${API_URL}/engine/chat-images`, {
+      method: `POST`,
+      headers: { ...sameOriginHeaders, "content-type": `image/png` },
+      body,
+      // @ts-expect-error Deno's `RequestInit` has no `duplex`, a streamed body needs it.
+      duplex: `half`,
+    })
+
+    expect(response.status).toBe(413)
+    expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_TOO_LARGE`)
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 400 when the body breaks off before it is whole`, async () => {
+    const { app, calls } = buildApp(operator)
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.error(new Error(`connection reset`)),
+    })
+    const response = await app.request(`${API_URL}/engine/chat-images`, {
+      method: `POST`,
+      headers: { ...sameOriginHeaders, "content-type": `image/png` },
+      body,
+      // @ts-expect-error Deno's `RequestInit` has no `duplex`, a streamed body needs it.
+      duplex: `half`,
+    })
+
+    expect(response.status).toBe(400)
+    expect((await apiError(response)).message).toBe(`The image did not arrive whole. Try again.`)
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 422 CHAT_IMAGE_CONTENT for an empty body and for bytes that are not the declared type`, async () => {
+    for (
+      const [bytes, type] of [
+        [new Uint8Array(), `image/png`],
+        [png(), `image/jpeg`],
+        [new Uint8Array(JPEG), `image/webp`],
+        [new TextEncoder().encode(`<svg></svg>`), `image/png`],
+      ] as const
+    ) {
+      const { app, calls } = buildApp(operator)
+      const response = await upload(app, bytes, { "content-type": type })
+
+      expect(response.status, type).toBe(422)
+      expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_CONTENT`)
+      expect(calls, type).toEqual([])
+    }
+  })
+
+  it(`answers 422 with the strip's refusal and keeps nothing`, async () => {
+    for (const refusal of [`CHAT_IMAGE_UNREADABLE`, `CHAT_IMAGE_PIXELS`] as const) {
+      const { app, calls, images } = buildApp(operator)
+      images.strip = refusal
+      const response = await upload(app, png())
+
+      expect(response.status, refusal).toBe(422)
+      expect(await apiError(response)).toMatchObject({
+        reason: refusal,
+        message: CHAT_IMAGE_MESSAGES[refusal],
+      })
+      expect(calls, refusal).toEqual([[`strip`, 12]])
+    }
+  })
+
+  it(`answers 503 when the strip fails, keeps nothing and says nothing of the image`, async () => {
+    const { app, calls, images } = buildApp(operator)
+    images.strip = new Error(`vips was killed`)
+    const response = await upload(app, png())
+
+    expect(response.status).toBe(503)
+    const error = await apiError(response)
+    expect(error.message).toBe(`The image could not be processed right now. Try again.`)
+    expect(error.reason).toBeUndefined()
+    expect(calls).toEqual([[`strip`, 12]])
+  })
+
+  it(`answers 429 CHAT_IMAGE_PENDING when the person has the most images waiting`, async () => {
+    const { app, images } = buildApp(operator)
+    images.full = true
+    const response = await upload(app, png())
+
+    expect(response.status).toBe(429)
+    expect(await apiError(response)).toMatchObject({
+      reason: `CHAT_IMAGE_PENDING`,
+      message: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_PENDING,
+    })
+    expect(images.stored.size).toBe(0)
+  })
+
+  it(`answers 404 to a viewer and 401 without a session, for each method, reading nothing`, async () => {
+    const viewer = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    const signedOut = buildApp(null)
+    for (const method of [`POST`, `GET`, `DELETE`]) {
+      const request = (app: TestApp, headers: Readonly<Record<string, string>>) =>
+        app.request(method === `POST` ? `${API_URL}/engine/chat-images` : itemUrl, {
+          method,
+          headers: { ...headers, "content-type": `image/png` },
+          body: method === `POST` ? png() : null,
+        })
+      expect((await request(viewer.app, sameOriginHeaders)).status, method).toBe(404)
+      expect((await request(signedOut.app, sameOriginWithoutCookieHeaders)).status, method)
+        .toBe(401)
+    }
+    expect(viewer.calls).toEqual([])
+    expect(signedOut.calls).toEqual([])
+  })
+
+  it(`answers the uploader their image with its type and headers that keep it from being run`, async () => {
+    const { app, calls, images } = buildApp(operator)
+    images.stored.set(IMAGE_ID, { userId: 7, attached: false, image: STRIPPED })
+    const response = await app.request(itemUrl, { headers: sameOriginHeaders })
+
+    expect(response.status).toBe(200)
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(STRIPPED.bytes)
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": `image/webp`,
+      "x-content-type-options": `nosniff`,
+      "content-security-policy": `sandbox; default-src 'none'`,
+      "cache-control": `private, no-store`,
+    })
+    expect(calls).toEqual([[`image`, IMAGE_ID, 7]])
+  })
+
+  it(`answers another person, an unknown id and an id that is no UUID with the same 404`, async () => {
+    const { app, calls, images } = buildApp(operator)
+    asOther(images)
+    const unknown = `01a1cc62-8ac8-75b4-ba95-0229c4530d99`
+    const answers = []
+    for (const id of [IMAGE_ID, unknown, `42`, `${IMAGE_ID}x`]) {
+      const response = await app.request(`${API_URL}/engine/chat-images/${id}`, {
+        headers: sameOriginHeaders,
+      })
+      expect(response.status, id).toBe(404)
+      answers.push(await response.text())
+    }
+
+    expect(new Set(answers).size).toBe(1)
+    expect(JSON.parse(answers[0]).error).toMatchObject({
+      code: `not_found`,
+      reason: `CHAT_IMAGE_NOT_FOUND`,
+      message: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_NOT_FOUND,
+    })
+    expect(calls).toEqual([[`image`, IMAGE_ID, 7], [`image`, unknown, 7]])
+  })
+
+  it(`refuses a cross-site upload or delete with 403 and keeps the image`, async () => {
+    const { app, images, calls } = buildApp(operator)
+    images.stored.set(IMAGE_ID, { userId: 7, attached: false, image: STRIPPED })
+    const post = await app.request(`${API_URL}/engine/chat-images`, {
+      method: `POST`,
+      headers: { ...crossSiteHeaders, "content-type": `image/png` },
+      body: png(),
+    })
+    const del = await app.request(itemUrl, { method: `DELETE`, headers: crossSiteHeaders })
+
+    expect([post.status, del.status]).toEqual([403, 403])
+    expect(images.stored.size).toBe(1)
+    expect(calls).toEqual([])
+  })
+
+  it(`deletes the uploader's unattached image and answers 204`, async () => {
+    const { app, images } = buildApp(operator)
+    images.stored.set(IMAGE_ID, { userId: 7, attached: false, image: STRIPPED })
+    const response = await app.request(itemUrl, { method: `DELETE`, headers: sameOriginHeaders })
+
+    expect(response.status).toBe(204)
+    expect(images.stored.size).toBe(0)
+  })
+
+  it(`answers 404 and keeps the image when it is another person's, attached or unknown`, async () => {
+    const mine = { userId: 7, attached: true, image: STRIPPED }
+    for (const seed of [{ ...mine, userId: 99, attached: false }, mine, null]) {
+      const { app, images } = buildApp(operator)
+      if (seed) images.stored.set(IMAGE_ID, seed)
+      const response = await app.request(itemUrl, { method: `DELETE`, headers: sameOriginHeaders })
+
+      expect(response.status).toBe(404)
+      expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_NOT_FOUND`)
+      expect(images.stored.size).toBe(seed ? 1 : 0)
+    }
+    const { app, calls } = buildApp(operator)
+    const bad = await app.request(`${API_URL}/engine/chat-images/42`, {
+      method: `DELETE`,
+      headers: sameOriginHeaders,
+    })
+    expect(bad.status).toBe(404)
+    expect(calls).toEqual([])
   })
 })

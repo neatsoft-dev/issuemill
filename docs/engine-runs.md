@@ -496,6 +496,22 @@ empty for now), a `chat.question_asked` audit row (who, the chat's and the turn'
 text) and a change notice (`t_2026_11_28_182931_chats.sql`). A follow-up locks its chat's row
 before the busy check, so two follow-ups at once record one and refuse the other.
 
+A question can carry one image (spy4x/issuemill#1403). `POST /api/engine/chat-images`, with the
+raw image as the body and its `content-type` (`image/png`, `image/jpeg` or `image/webp`), keeps it
+and answers 201 `{ id, width, height }`. The API stores the image in Postgres (`chat_images`,
+`t_2026_12_17_100000_chat_images.sql`), not the file store, because the chat starter on the host
+reads Postgres only. It is checked and turned into an upright WebP of at most 1568 pixels wide
+with every metadata block (EXIF, GPS, XMP, colour profile) removed; only that copy is kept, and
+nothing but the picture reaches the AI. Refusals: 415 `CHAT_IMAGE_TYPE`, 413 `CHAT_IMAGE_TOO_LARGE`
+(over 10 MiB), 422 `CHAT_IMAGE_CONTENT` (empty, or not the type it says), 422
+`CHAT_IMAGE_UNREADABLE` or `CHAT_IMAGE_PIXELS` (over 40 million pixels), 429 `CHAT_IMAGE_PENDING`
+(5 images already wait for a question), and 503 when the conversion fails, which a retry may
+fix. `GET /api/engine/chat-images/:id` answers the bytes and `DELETE` the same path removes an
+image no question has attached; only the person who uploaded it can do either. Anyone else, an
+unknown id and an id that is no UUID get the same 404 `CHAT_IMAGE_NOT_FOUND`. An image no question
+attached within 60 minutes is deleted, by the worker's hourly sweep and by the person's next
+upload; a deleted person's images go with them.
+
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;

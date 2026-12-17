@@ -41,6 +41,12 @@ import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
+import {
+  deleteChatImage,
+  keepChatImage,
+  readChatImage,
+  stripChatImage,
+} from "@server/engine-runs/chat-images.ts"
 import { readPushStatus } from "@server/engine-pushes/state.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
@@ -298,9 +304,14 @@ app.route(
   "/engine",
   createEngineRoute({
     auth: signIn.auth,
+    mutationGuards,
     limit: rateLimits.normal,
     chat: (id, now) => readChat(sql, id, now),
     chats: (now, run) => readChats(sql, run, now),
+    stripChatImage,
+    keepChatImage: (userId, image, now) => keepChatImage(sql, userId, image, now),
+    chatImage: (id, userId) => readChatImage(sql, id, userId),
+    deleteChatImage: (id, userId) => deleteChatImage(sql, id, userId),
     // Now is read once for all and cut to the viewer's groups (`scopedOverview`).
     overview: async (_now, viewer) =>
       scopedOverview(

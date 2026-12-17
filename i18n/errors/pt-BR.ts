@@ -242,6 +242,15 @@ export default {
   "Reason.CHAT_INVALID": "Escreva uma pergunta de 1 a 4.000 caracteres. Nada foi enviado.",
   "Reason.CHAT_NOT_FOUND": "Este chat não existe.",
   "Reason.CHAT_BUSY": "A última pergunta deste chat ainda não tem resposta. Nada foi enviado.",
+  "Reason.CHAT_IMAGE_TYPE": "Anexe uma imagem PNG, JPEG ou WebP.",
+  "Reason.CHAT_IMAGE_TOO_LARGE": "Uma imagem pode ter até 10 MB.",
+  "Reason.CHAT_IMAGE_CONTENT": "Este arquivo não é a imagem que o tipo dele diz.",
+  "Reason.CHAT_IMAGE_UNREADABLE":
+    "Não foi possível ler esta imagem. Anexe uma imagem PNG, JPEG ou WebP.",
+  "Reason.CHAT_IMAGE_PIXELS": "A imagem tem mais de 40 milhões de pixels. Anexe uma menor.",
+  "Reason.CHAT_IMAGE_PENDING":
+    "Você tem 5 imagens esperando uma pergunta. Faça uma pergunta ou espere uma hora e tente de novo.",
+  "Reason.CHAT_IMAGE_NOT_FOUND": "Essa imagem não existe.",
   "Reason.MESSAGE_INVALID": "Escreva uma mensagem de 1 a 2.000 caracteres. Nada foi enviado.",
   "Reason.SAME_GROUP": "Isto já está nesse grupo.",
   "Reason.SEARCH_RATE_LIMITED": "Muitas buscas. Espere um minuto e tente de novo.",

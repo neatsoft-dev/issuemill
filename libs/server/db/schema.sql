@@ -3173,6 +3173,22 @@ CREATE TABLE chat_turns (
 CREATE INDEX chat_turns_by_chat ON chat_turns (chat_id, asked_at);
 CREATE INDEX chat_turns_unanswered ON chat_turns (asked_at) WHERE run_id IS NULL;
 
+-- The image a person attaches to a chat question (docs/engine-runs.md, "Chat questions"); `turn_id`
+-- is NULL until a question attaches it, and the worker deletes an unattached one after an hour.
+CREATE TABLE chat_images (
+    id UUID PRIMARY KEY,
+    -- The uploader, the only person who may read or delete the image.
+    user_id INT4 NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    turn_id UUID REFERENCES chat_turns (id) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    width INT4 NOT NULL,
+    height INT4 NOT NULL,
+    bytes BYTEA NOT NULL,
+    created_at TIMESTAMPTZ(3) NOT NULL
+);
+
+CREATE INDEX chat_images_unattached ON chat_images (user_id, created_at) WHERE turn_id IS NULL;
+
 -- The messages visitors send through the website's contact page (docs/contact.md); deleted after
 -- 12 months.
 CREATE TABLE contact_messages (

@@ -28,6 +28,7 @@ import {
   API_URL,
   mountRoute,
   sameOriginHeaders,
+  testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { accountInGroup, engineGroup, otherGroup } from "./engine-groups.ts"
@@ -79,6 +80,7 @@ function api(app: postgres.Sql, role: UserRole | null) {
   const notHere = () => Promise.reject(new Error(`not read here`))
   const route = createEngineRoute({
     auth: testSessionGuards(),
+    mutationGuards: testMutationGuards,
     limit: async (_c, next) => await next(),
     chat: notHere,
     chats: notHere,
@@ -94,6 +96,10 @@ function api(app: postgres.Sql, role: UserRole | null) {
     digests: notHere,
     digest: notHere,
     pushes: notHere,
+    stripChatImage: notHere,
+    keepChatImage: notHere,
+    chatImage: notHere,
+    deleteChatImage: notHere,
     roleOf: notHere,
   })
   const auth = role === null ? null : buildAuthData({ user: { id: 1, role } })

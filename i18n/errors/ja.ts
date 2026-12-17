@@ -241,6 +241,15 @@ export default {
   "Reason.CHAT_INVALID": "質問を1〜4,000文字で入力してください。何も送信されていません。",
   "Reason.CHAT_NOT_FOUND": "該当するチャットはありません。",
   "Reason.CHAT_BUSY": "このチャットの最後の質問にはまだ回答がありません。何も送信されていません。",
+  "Reason.CHAT_IMAGE_TYPE": "PNG、JPEG、WebP のいずれかの画像を添付してください。",
+  "Reason.CHAT_IMAGE_TOO_LARGE": "画像は 10 MB まで添付できます。",
+  "Reason.CHAT_IMAGE_CONTENT": "このファイルは、種類が示す画像ではありません。",
+  "Reason.CHAT_IMAGE_UNREADABLE":
+    "この画像を読み込めません。PNG、JPEG、WebP のいずれかの画像を添付してください。",
+  "Reason.CHAT_IMAGE_PIXELS": "画像が 4,000 万画素を超えています。小さい画像を添付してください。",
+  "Reason.CHAT_IMAGE_PENDING":
+    "質問を待っている画像が 5 枚あります。質問を送るか、1 時間待ってからもう一度お試しください。",
+  "Reason.CHAT_IMAGE_NOT_FOUND": "そのような画像はありません。",
   "Reason.MESSAGE_INVALID": "メッセージを1〜2,000文字で入力してください。何も送信されていません。",
   "Reason.SAME_GROUP": "すでにそのグループにあります。",
   "Reason.SEARCH_RATE_LIMITED": "検索回数が多すぎます。1分ほど待ってから、もう一度お試しください。",

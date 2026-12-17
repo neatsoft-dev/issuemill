@@ -256,6 +256,16 @@ export default {
   "Reason.CHAT_INVALID": "Напишите вопрос от 1 до 4000 символов. Ничего не отправлено.",
   "Reason.CHAT_NOT_FOUND": "Такого чата нет.",
   "Reason.CHAT_BUSY": "На последний вопрос в этом чате ещё нет ответа. Ничего не отправлено.",
+  "Reason.CHAT_IMAGE_TYPE": "Прикрепите изображение в формате PNG, JPEG или WebP.",
+  "Reason.CHAT_IMAGE_TOO_LARGE": "Изображение может весить до 10 МБ.",
+  "Reason.CHAT_IMAGE_CONTENT": "Этот файл не является изображением, за которое его выдаёт тип.",
+  "Reason.CHAT_IMAGE_UNREADABLE":
+    "Не удалось прочитать изображение. Прикрепите изображение в формате PNG, JPEG или WebP.",
+  "Reason.CHAT_IMAGE_PIXELS":
+    "В изображении больше 40 миллионов пикселей. Прикрепите изображение поменьше.",
+  "Reason.CHAT_IMAGE_PENDING":
+    "У вас 5 изображений ждут вопроса. Задайте вопрос или подождите час и попробуйте снова.",
+  "Reason.CHAT_IMAGE_NOT_FOUND": "Такого изображения нет.",
   "Reason.MESSAGE_INVALID": "Напишите сообщение от 1 до 2000 символов. Ничего не отправлено.",
   "Reason.SAME_GROUP": "Это уже в той группе.",
   "Reason.SEARCH_RATE_LIMITED":

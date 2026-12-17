@@ -26,6 +26,7 @@ import {
   mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
+  testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
@@ -81,6 +82,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
   const call = engineCalls(app, who?.id ?? null, () => NOW)
   const route = createEngineRoute({
     auth: testSessionGuards(),
+    mutationGuards: testMutationGuards,
     limit: async (_c, next) => await next(),
     chat: () => Promise.reject(new Error(`not read here`)),
     chats: () => Promise.reject(new Error(`not read here`)),
@@ -99,6 +101,10 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     digests: () => Promise.reject(new Error(`not read here`)),
     digest: () => Promise.reject(new Error(`not read here`)),
     pushes: () => Promise.reject(new Error(`not read here`)),
+    stripChatImage: () => Promise.reject(new Error(`not read here`)),
+    keepChatImage: () => Promise.reject(new Error(`not read here`)),
+    chatImage: () => Promise.reject(new Error(`not read here`)),
+    deleteChatImage: () => Promise.reject(new Error(`not read here`)),
     roleOf: () => Promise.reject(new Error(`not read here`)),
   })
   const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null

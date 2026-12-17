@@ -1,7 +1,14 @@
 import { Hono } from "hono"
 import type { Context, MiddlewareHandler } from "hono"
 import { type } from "arktype"
+import { PayloadTooLargeError, readBoundedBody, readContentLength } from "@spy4x/net/bounded-body"
+import { matchesContentType, SNIFF_BYTES } from "@spy4x/server/storage"
 import {
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_MESSAGES,
+  CHAT_IMAGE_TYPES,
+  type ChatImage,
+  type ChatImageErrorCode,
   ChatsQuery,
   type DigestList,
   DigestListQuery,
@@ -29,10 +36,12 @@ import {
 } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type Language, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
+import type { ChatImageRefusal } from "@server/engine-runs/chat-images.ts"
 import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
+import type { MutationGuards } from "../middlewares/mutation-guards.ts"
 import { errorResponse } from "../services/error-response.ts"
 
 /** The answer to a name that is not a `RepositoryName`, in the screen's words. */
@@ -111,12 +120,25 @@ export interface EngineViewer {
 /** What the engine routes call. `index.ts` passes the app's singletons. */
 export interface EngineRouteDependencies {
   auth: Pick<SignIn["auth"], "isAuthenticated2FA">
+  /** Refuses a chat image's upload or delete that comes from another site. */
+  mutationGuards: MutationGuards
   /** The normal per-user budget the session routes spend too. */
   limit: MiddlewareHandler<APIContext>
   /** Reads chat `id` as of `now`; `null` when there is no such chat. */
   chat(id: string, now: Date): Promise<EngineChat | null>
   /** Reads the chats list as of `now`: those about run `run` only, or every chat for `null`. */
   chats(now: Date, run: string | null): Promise<EngineChatList>
+  /**
+   * Turns an upload into the image to store, or says why it cannot be; a throw means try again
+   * later. The bytes are an image of one of the accepted types already.
+   */
+  stripChatImage(bytes: Uint8Array): Promise<ChatImage | ChatImageRefusal>
+  /** Keeps `image` as person `userId`'s as of `now` and answers its id; `null` at the cap. */
+  keepChatImage(userId: number, image: ChatImage, now: Date): Promise<string | null>
+  /** Reads person `userId`'s chat image `id`; `null` when it is not theirs or not there. */
+  chatImage(id: string, userId: number): Promise<ChatImage | null>
+  /** Deletes person `userId`'s unattached chat image `id`; whether it was there. */
+  deleteChatImage(id: string, userId: number): Promise<boolean>
   /**
    * Reads the overview of all projects as of `now`, cut to the projects of the groups `viewer` sees
    * (docs/engine-overview.md, "Who sees what").
@@ -167,7 +189,8 @@ export interface EngineRouteDependencies {
  * operator area does. Its reads take a project's name or a run's, chat's or digest's id in the path,
  * and the Spend page's range, the Runs page's filters, the digest list's `before` and the chats
  * list's run in their query; any other query string is ignored, except by the chats list, which refuses it. It
- * holds reads only: the engine's writes are operations (`features/engine/operations.ts`).
+ * holds reads only, besides the chat images' upload and delete: the engine's writes are operations
+ * (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects the viewer's groups see.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
@@ -206,6 +229,12 @@ export interface EngineRouteDependencies {
  * - `GET /chats/:id` answers the {@link EngineChat}: its run, its turns and their answers. An id
  *   that is no UUID answers 404 `CHAT_NOT_FOUND` without a read, and so does a chat that does not
  *   exist.
+ * - `POST /chat-images` keeps the raw image body (`image/png`, `image/jpeg` or `image/webp`, up to
+ *   10 MiB, 40 million pixels) as an upright WebP with no metadata and answers 201
+ *   `{ id, width, height }`; `GET /chat-images/:id` answers its bytes and `DELETE` removes it while
+ *   no question has attached it, both to the uploader only. Refusals are 415, 413, 422 and 429
+ *   with a `CHAT_IMAGE_*` reason, a failed conversion 503, and any other person's, unknown or
+ *   non-UUID id the same 404 `CHAT_IMAGE_NOT_FOUND` (docs/engine-runs.md, "Chat questions").
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read. Only an administrator, their role read live as for
@@ -239,6 +268,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       }
       await next()
     })
+    .use(dependencies.mutationGuards.signedIn)
     .use(dependencies.limit)
     .get(`/overview`, async (c) => c.json(await dependencies.overview(now(), viewerOf(c))))
     .get(`/projects`, async (c) => {
@@ -325,6 +355,56 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
         ? c.json(chat)
         : errorResponse(c, `not_found`, { message: CHAT_NOT_FOUND, reason: `CHAT_NOT_FOUND` })
     })
+    .post(`/chat-images`, async (c) => {
+      const type = (c.req.header(`content-type`) ?? ``).split(`;`)[0].trim().toLowerCase()
+      if (!CHAT_IMAGE_TYPES.includes(type)) return chatImageError(c, `CHAT_IMAGE_TYPE`)
+      if ((readContentLength(c.req.raw.headers) ?? 0) > CHAT_IMAGE_MAX_BYTES) {
+        return chatImageError(c, `CHAT_IMAGE_TOO_LARGE`)
+      }
+      let bytes: Uint8Array
+      try {
+        bytes = await readBoundedBody(c.req.raw, { maxBytes: CHAT_IMAGE_MAX_BYTES })
+      } catch (error) {
+        if (error instanceof PayloadTooLargeError) return chatImageError(c, `CHAT_IMAGE_TOO_LARGE`)
+        return errorResponse(c, `bad_request`, {
+          message: `The image did not arrive whole. Try again.`,
+        })
+      }
+      if (bytes.length === 0 || !matchesContentType(bytes.subarray(0, SNIFF_BYTES), type)) {
+        return chatImageError(c, `CHAT_IMAGE_CONTENT`)
+      }
+      let image: ChatImage | ChatImageRefusal
+      try {
+        image = await dependencies.stripChatImage(bytes)
+      } catch {
+        return errorResponse(c, `internal`, {
+          message: `The image could not be processed right now. Try again.`,
+          status: 503,
+        })
+      }
+      if (typeof image === `string`) return chatImageError(c, image)
+      const id = await dependencies.keepChatImage(c.get(`auth`)!.user.id, image, now())
+      if (id === null) return chatImageError(c, `CHAT_IMAGE_PENDING`)
+      return c.json({ id, width: image.width, height: image.height }, 201)
+    })
+    .get(`/chat-images/:id`, async (c) => {
+      const id = runId(c.req.param(`id`))
+      const image = id === null ? null : await dependencies.chatImage(id, c.get(`auth`)!.user.id)
+      if (!image) return chatImageError(c, `CHAT_IMAGE_NOT_FOUND`)
+      return new Response(image.bytes as Uint8Array<ArrayBuffer>, {
+        headers: {
+          "content-type": image.contentType,
+          "x-content-type-options": `nosniff`,
+          "content-security-policy": `sandbox; default-src 'none'`,
+          "cache-control": `private, no-store`,
+        },
+      })
+    })
+    .delete(`/chat-images/:id`, async (c) => {
+      const id = runId(c.req.param(`id`))
+      const deleted = id !== null && await dependencies.deleteChatImage(id, c.get(`auth`)!.user.id)
+      return deleted ? c.body(null, 204) : chatImageError(c, `CHAT_IMAGE_NOT_FOUND`)
+    })
     .get(`/projects/:name/check`, async (c) => {
       if (!canSteerEngine(await dependencies.roleOf(c.get(`auth`)!.user.id))) {
         return errorResponse(c, `forbidden`, {
@@ -349,6 +429,25 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
 
 const projectNotFound = (c: Context) =>
   errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
+
+/** The protocol code and HTTP status of each chat image refusal. */
+const CHAT_IMAGE_ANSWERS: Record<
+  ChatImageErrorCode,
+  [`bad_request` | `rate_limited` | `not_found`, 404 | 413 | 415 | 422 | 429]
+> = {
+  CHAT_IMAGE_TYPE: [`bad_request`, 415],
+  CHAT_IMAGE_TOO_LARGE: [`bad_request`, 413],
+  CHAT_IMAGE_CONTENT: [`bad_request`, 422],
+  CHAT_IMAGE_UNREADABLE: [`bad_request`, 422],
+  CHAT_IMAGE_PIXELS: [`bad_request`, 422],
+  CHAT_IMAGE_PENDING: [`rate_limited`, 429],
+  CHAT_IMAGE_NOT_FOUND: [`not_found`, 404],
+}
+
+const chatImageError = (c: Context, reason: ChatImageErrorCode) => {
+  const [code, status] = CHAT_IMAGE_ANSWERS[reason]
+  return errorResponse(c, code, { message: CHAT_IMAGE_MESSAGES[reason], reason, status })
+}
 
 const invalidName = (c: Context) =>
   errorResponse(c, `bad_request`, { message: PROJECT_NAME_INVALID, reason: `PROJECT_NAME_INVALID` })

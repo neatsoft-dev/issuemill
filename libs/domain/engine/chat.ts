@@ -23,6 +23,54 @@ export const ChatSendBody = type({
  */
 export type ChatErrorCode = `CHAT_INVALID` | `CHAT_NOT_FOUND` | `CHAT_BUSY`
 
+/** The image types a chat question accepts. */
+export const CHAT_IMAGE_TYPES: readonly string[] = [`image/png`, `image/jpeg`, `image/webp`]
+
+/** The largest image upload, in bytes. */
+export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+/** The most pixels (width times height) an upload may have; more is refused before decoding. */
+export const CHAT_IMAGE_MAX_PIXELS = 40_000_000
+
+/** The stored width: Claude's recommended long edge. A smaller image is never enlarged. */
+export const CHAT_IMAGE_WIDTH = 1568
+
+/** The most images one person may have uploaded and not yet attached to a question. */
+export const CHAT_IMAGE_PENDING_MAX = 5
+
+/** An image no question has attached is deleted after this many minutes. */
+export const CHAT_IMAGE_EXPIRY_MINUTES = 60
+
+/** A stored chat image: always a WebP, no wider than {@link CHAT_IMAGE_WIDTH}. */
+export interface ChatImage {
+  contentType: string
+  width: number
+  height: number
+  bytes: Uint8Array
+}
+
+/** Why an image upload or read was refused. */
+export type ChatImageErrorCode =
+  | `CHAT_IMAGE_TYPE`
+  | `CHAT_IMAGE_TOO_LARGE`
+  | `CHAT_IMAGE_CONTENT`
+  | `CHAT_IMAGE_UNREADABLE`
+  | `CHAT_IMAGE_PIXELS`
+  | `CHAT_IMAGE_PENDING`
+  | `CHAT_IMAGE_NOT_FOUND`
+
+/** The English sentence of each {@link ChatImageErrorCode}, the one the API sends as `message`. */
+export const CHAT_IMAGE_MESSAGES: Record<ChatImageErrorCode, string> = {
+  CHAT_IMAGE_TYPE: `Attach a PNG, JPEG or WebP image.`,
+  CHAT_IMAGE_TOO_LARGE: `An image can be up to 10 MB.`,
+  CHAT_IMAGE_CONTENT: `This file is not the image its type says.`,
+  CHAT_IMAGE_UNREADABLE: `This image can't be read. Attach a PNG, JPEG or WebP image.`,
+  CHAT_IMAGE_PIXELS: `The image has more than 40 million pixels. Attach a smaller one.`,
+  CHAT_IMAGE_PENDING:
+    `You have 5 images waiting for a question. Ask one, or wait an hour, and try again.`,
+  CHAT_IMAGE_NOT_FOUND: `There's no such image.`,
+}
+
 /** The audit kind of a chat question; its details hold the chat's and the turn's ids. */
 export const CHAT_QUESTION_ASKED_EVENT = `chat.question_asked`
 

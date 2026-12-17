@@ -62,6 +62,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-runs/chat-starter.test.ts`,
+      `libs/server/engine-runs/chat-images-strip.test.ts`,
       `libs/server/engine-runs/harness.test.ts`,
       `libs/server/engine-lessons/retro.test.ts`,
       `libs/server/engine-review/direction.test.ts`,
@@ -140,6 +141,11 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
     ],
+  },
+  // The chat image's strip works in a temporary folder and, where it is installed, runs real vips.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=vips,vipsheader`],
+    paths: [`libs/server/engine-runs/chat-images-strip.test.ts`],
   },
   // The message hook runs in a real `sh` against files in a temporary folder.
   {

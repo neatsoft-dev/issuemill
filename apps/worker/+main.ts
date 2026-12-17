@@ -6,6 +6,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { createOutboxProcessor, startRepeatingJobs } from "@server/jobs/wiring.ts"
 import { TelegramClient } from "@spy4x/integrations/telegram"
 import { readTelegramSetup } from "@server/telegram/setup.ts"
+import { sweepChatImages } from "@server/engine-runs/chat-images.ts"
 import { queueDueBlogJobs } from "@server/blog/blog-publish-job.ts"
 import { readIndexNowSetup } from "@server/blog/blog-indexnow-job.ts"
 import { readCrosspostSetup } from "@server/blog/blog-crosspost-job.ts"
@@ -239,6 +240,7 @@ const OUTBOX_IDLE_MS = 250
 const SWEEP_INTERVAL_MS = 60 * 60_000
 
 const idempotencyKeys = new PostgresIdempotencyStore(sql)
+const db = sql
 
 /** Removes idempotency keys past their retention. */
 async function sweepIdempotencyKeys(): Promise<void> {
@@ -248,6 +250,12 @@ async function sweepIdempotencyKeys(): Promise<void> {
 
 function reportSweepFailure(error: unknown): void {
   console.error("Idempotency sweep failed, retrying next interval", error)
+}
+
+/** Deletes chat images no question attached within their hour (docs/engine-runs.md). */
+async function sweepUnattachedChatImages(): Promise<void> {
+  const removed = await sweepChatImages(db, new Date())
+  if (removed > 0) console.log(`Swept ${removed} unattached chat image(s)`)
 }
 
 // The public demo (docs/demo.md): wiped and seeded again at midnight on the US west coast.
@@ -269,6 +277,12 @@ try {
     signal,
     sweep: sweepIdempotencyKeys,
     onError: reportSweepFailure,
+    intervalMs: SWEEP_INTERVAL_MS,
+  })
+  startIdempotencySweep({
+    signal,
+    sweep: sweepUnattachedChatImages,
+    onError: (error) => console.error("Chat image sweep failed, retrying next interval", error),
     intervalMs: SWEEP_INTERVAL_MS,
   })
   await processor.run(signal, OUTBOX_IDLE_MS)
