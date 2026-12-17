@@ -19,11 +19,13 @@ import { install } from "@server/engine-settings/install.ts"
 import {
   type CiPipelines,
   judgeRed,
+  MAX_STEP_NAME,
   type Pipeline,
   type PipelineRef,
   pipelineRef,
   quote,
   RedKind,
+  redSteps,
 } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
@@ -707,7 +709,58 @@ async function triggerLost(
 }
 
 /**
- * What to do about `pr`, whose checks on its head are red at `urls` ({@link judgeRed}). A passing
+ * The red steps of the Woodpecker pipelines at `urls`, as `<workflow>/<step>`, or `null` when a url
+ * is no pipeline, one cannot be read, or one has no red step.
+ */
+async function redStepsAt(ci: CiPipelines, urls: string[]): Promise<Set<string> | null> {
+  const steps = new Set<string>()
+  for (const url of urls) {
+    const ref = pipelineRef(url)
+    const pipeline = ref && await ci.pipeline(ref)
+    if (!pipeline) return null
+    let red = false
+    for (const workflow of pipeline.workflows ?? []) {
+      for (const step of redSteps({ ...pipeline, workflows: [workflow] })) {
+        steps.add(`${workflow.name}/${step.name}`)
+        red = true
+      }
+    }
+    if (!red) return null
+  }
+  return steps.size > 0 ? steps : null
+}
+
+/**
+ * The hold for a red `pr` whose every failed Woodpecker step, at `urls`, also failed on the
+ * deciding red commit of main, or `null`: a restart or a lead run cannot help it, since the fix
+ * must land on main first. Any doubt, such as an unread or non-Woodpecker pipeline, a step main did
+ * not fail, or the fix PR itself, gives `null`.
+ */
+async function heldForMain(
+  pr: MergeCandidate,
+  main: MainRead,
+  urls: string[],
+  ci: CiPipelines,
+): Promise<string | null> {
+  if (!(`commits` in main) || pr.fixesRedMain) return null
+  const at = deciding(main.commits)
+  if (at === null || !RED.includes(main.commits[at].state!)) return null
+  const { oid, contexts } = main.commits[at]
+  const mainUrls = contexts.filter(({ state }) => RED_CHECK.includes(state!)).map(({ targetUrl }) =>
+    targetUrl ?? ``
+  )
+  const failed = await redStepsAt(ci, mainUrls)
+  const mine = failed && await redStepsAt(ci, urls)
+  if (!mine || ![...mine].every((step) => failed.has(step))) return null
+  const names = [...mine].map((step) => quote(step, MAX_STEP_NAME)).join(`, `)
+  const fix = pr.redFix ? `fix issue ${pr.redFix}` : `no fix issue yet`
+  return `held: its failed steps ${names} also failed on main at ${oid.slice(0, 7)}; ${fix}`
+}
+
+/**
+ * What to do about `pr`, whose checks on its head are red at `urls` ({@link judgeRed}). A PR whose
+ * every failed Woodpecker step also failed on main's deciding red commit is held first
+ * ({@link heldForMain}): nothing is restarted or started. A passing
  * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
  * failed one ({@link RedHeads}), when the room allows it ({@link LeadRoom}); else the head waits
@@ -730,6 +783,8 @@ async function settleRed(
   deps: MergeDeps,
 ): Promise<string> {
   const repo = repoOf(pr.pr)
+  const onMain = await heldForMain(pr, main, urls, deps.ci)
+  if (onMain !== null) return onMain
   const call = await judgeRed(deps.ci, repo, urls, () => deps.github.pullFiles(pr.pr))
   const head = pr.head.slice(0, 7)
   if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)

@@ -68,7 +68,7 @@ const TAIL = 50
 export const MAX_TESTS = 10
 const MAX_TEST_NAME = 160
 /** The characters kept of a step name in a reason. */
-const MAX_STEP_NAME = 80
+export const MAX_STEP_NAME = 80
 /** The characters kept of a failing test's file. */
 const MAX_FILE = 200
 /** `gh pr view --json files` lists at most 100 files, so a list this long may be cut. */

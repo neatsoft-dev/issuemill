@@ -2290,6 +2290,151 @@ Deno.test(`a red PR on a new head is restarted again`, async () => {
   expect(ci.restarts).toEqual([`3/41`])
 })
 
+// A red PR whose failed steps also failed on a red main is held (docs/engine-queue.md).
+
+const MAIN_URL = pipelineUrl(50)
+const MAIN_OID = `c`.repeat(40)
+const FIX = `acme/rostok#9`
+const redMain = (targetUrl: string | null = MAIN_URL) => [{
+  ...commit(`FAILURE`, MAIN_OID),
+  contexts: [{ context: `ci/woodpecker/push/ci`, state: `FAILURE`, targetUrl }],
+}]
+
+/** {@link PR} red on 41 at step `pr`, red main at 50 failing `onMain`; `redFix` names the fix. */
+const redOnRedMain =
+  (pr: string[], onMain: string[] | null = [`test`]) => (gh: FakeGh, f: Fakes) => {
+    redOn([`error: nothing known`])(gh, f)
+    f.ci.pipelines.set(`3/41`, pipelineOf(pr.map((name) => [name, `failure`, 7])))
+    if (onMain) f.ci.pipelines.set(`3/50`, pipelineOf(onMain.map((name) => [name, `failure`, 7])))
+    gh.mainCommits.set(REPO, redMain())
+  }
+const HELD_ON_MAIN = `merge-green: ${PR} held: its failed steps "ci/test" also failed on main at ` +
+  `${MAIN_OID.slice(0, 7)}; fix issue ${FIX}`
+
+Deno.test(`a red PR whose every failed step also failed on a red main is held, naming main and its fix issue`, async () => {
+  const { ci, heads, leads, log } = await run(
+    [candidate({ redFix: FIX })],
+    redOnRedMain([`test`]),
+  )
+  expect(log).toEqual([HELD_ON_MAIN])
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+})
+
+Deno.test(`a red PR held for a red main with no fix issue says so`, async () => {
+  const { log } = await run([candidate()], redOnRedMain([`test`]))
+  expect(log).toEqual([
+    `merge-green: ${PR} held: its failed steps "ci/test" also failed on main at ` +
+    `${MAIN_OID.slice(0, 7)}; no fix issue yet`,
+  ])
+})
+
+Deno.test(`a red PR with a failed step main did not fail takes the old path on a red main`, async () => {
+  const { ci, leads, log } = await run(
+    [candidate({ redFix: FIX })],
+    redOnRedMain([`test`, `lint`]),
+  )
+  expect(log.join(`\n`)).not.toContain(`also failed on main`)
+  expect(ci.restarts.length + leads.started.length).toBe(1)
+})
+
+Deno.test(`the fix PR of a red main takes the old path`, async () => {
+  const { ci, leads, log } = await run(
+    [candidate({ redFix: FIX, fixesRedMain: true })],
+    redOnRedMain([`test`]),
+  )
+  expect(log.join(`\n`)).not.toContain(`also failed on main`)
+  expect(ci.restarts.length + leads.started.length).toBe(1)
+})
+
+Deno.test(`a red PR takes the old path when the red main's pipeline cannot be read`, async () => {
+  for (const main of [null, [`test`]]) {
+    const { ci, leads, log } = await run([candidate({ redFix: FIX })], (gh, f) => {
+      redOnRedMain([`test`], main)(gh, f)
+      if (main) gh.mainCommits.set(REPO, redMain(`https://example.com/not-a-pipeline`))
+    })
+    expect(log.join(`\n`)).not.toContain(`also failed on main`)
+    expect(ci.restarts.length + leads.started.length).toBe(1)
+  }
+})
+
+Deno.test(`a red PR takes the old path when one red context of main is no Woodpecker pipeline`, async () => {
+  for (const targetUrl of [`https://github.com/acme/rostok/actions/runs/1/job/2`, null]) {
+    const { ci, leads, log } = await run([candidate({ redFix: FIX })], (gh, f) => {
+      redOnRedMain([`test`])(gh, f)
+      const [main] = redMain()
+      const other = { context: `ci/other`, state: `FAILURE`, targetUrl }
+      gh.mainCommits.set(REPO, [{ ...main, contexts: [...main.contexts, other] }])
+    })
+    expect(log.join(`\n`)).not.toContain(`also failed on main`)
+    expect(ci.restarts.length + leads.started.length).toBe(1)
+  }
+})
+
+Deno.test(`a red PR takes the old path when its pipeline cannot be read or has no failed step`, async () => {
+  const unread = await run([candidate({ redFix: FIX })], (gh, f) => {
+    redOnRedMain([`test`])(gh, f)
+    f.ci.pipelines.delete(`3/41`)
+  })
+  expect(unread.log.join(`\n`)).not.toContain(`also failed on main`)
+  expect(unread.leads.started.length).toBe(1)
+  const noStep = await run([candidate({ redFix: FIX })], (gh, f) => {
+    redOnRedMain([`test`])(gh, f)
+    f.ci.pipelines.set(`3/41`, pipelineOf([[`test`, `success`, 7]]))
+  })
+  expect(noStep.log.join(`\n`)).not.toContain(`also failed on main`)
+})
+
+Deno.test(`a red PR takes the old path when one of its two red pipelines has no failed step`, async () => {
+  const { log } = await run([candidate({ redFix: FIX })], (gh, f) => {
+    redOnRedMain([`test`])(gh, f)
+    gh.mergeViews.set(
+      PR,
+      redView({
+        statusCheckRollup: [
+          { ...status(`ci`, `FAILURE`), targetUrl: RED_URL },
+          { ...status(`ci/config`, `ERROR`), targetUrl: pipelineUrl(42) },
+        ],
+      }),
+    )
+    f.ci.pipelines.set(`3/42`, pipelineOf([[`test`, `success`, 8]], `error`))
+  })
+  expect(log.join(`\n`)).not.toContain(`also failed on main`)
+})
+
+Deno.test(`a red PR takes the old path when main's deciding commit is green with a red context`, async () => {
+  const { log } = await run([candidate({ redFix: FIX })], (gh, f) => {
+    redOnRedMain([`test`])(gh, f)
+    const [main] = redMain()
+    gh.mainCommits.set(REPO, [{ ...main, state: `SUCCESS` }])
+  })
+  expect(log.join(`\n`)).not.toContain(`also failed on main`)
+})
+
+Deno.test(`a red PR takes the old path when main is green or unread`, async () => {
+  for (const main of [`green`, `unread`]) {
+    const { ci, leads, log } = await run([candidate({ redFix: FIX })], (gh, f) => {
+      redOnRedMain([`test`])(gh, f)
+      if (main === `green`) gh.mainCommits.set(REPO, GREEN_MAIN)
+      else gh.mainCommits.delete(REPO)
+    })
+    expect(log.join(`\n`)).not.toContain(`also failed on main`)
+    expect(ci.restarts.length + leads.started.length).toBe(1)
+  }
+})
+
+Deno.test(`a shadow PR on a red main says the same held line and records nothing`, async () => {
+  const { ci, heads, leads, log } = await run(
+    [candidate({ redFix: FIX, live: false })],
+    redOnRedMain([`test`]),
+  )
+  expect(log).toEqual([HELD_ON_MAIN])
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+})
+
 /** A failing test in `a.test.ts`, a file {@link untouchedBy} leaves alone: an `untouched` fault. */
 const UNTOUCHED_LOG = [
   `a passing test ... ok (3ms)`,
