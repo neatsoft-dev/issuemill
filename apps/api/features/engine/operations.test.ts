@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { CommandBus } from "@spy4x/platform/cqrs"
@@ -1105,6 +1106,27 @@ describe(`engine refusals over POST /api/call`, () => {
 const limit = (name: unknown, value: unknown, expected: unknown) => json({ name, value, expected })
 
 describe(`engine settings operations`, () => {
+  it(`answers the configured repository after adding a renamed checkout`, async () => {
+    const vars: Record<string, string> = {
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/code`,
+      ENGINE_CHECKOUTS: `team/ShopApp=shop-app`,
+    }
+    setInstall(readInstall({ get: (key) => vars[key] }))
+    try {
+      const { call } = harness()
+      const response = await call(
+        `engine.project.add`,
+        json({ name: `ShopApp`, account: `neatsoft` }),
+      )
+      expect(await response.json()).toEqual({
+        result: { name: `ShopApp`, repo: `team/ShopApp`, account: `neatsoft` },
+      })
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+
   it(`adds a free name and answers its repository, with the call's id on the audit row`, async () => {
     const { call, adds } = harness()
     const response = await call(

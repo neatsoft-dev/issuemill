@@ -4,6 +4,7 @@
  *
  * @module
  */
+import { install } from "@server/engine-settings/install.ts"
 import type { ClaimActivity, GitHub, Issue, PullRequest } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 
@@ -23,21 +24,21 @@ export function worksOn(pr: PullRequest, n: number): boolean {
 const CLAIM_WORDS = /\bworking on it\b|\b(?:session|run) id\b/i
 
 /**
- * Whether `comment` on the issue `ref` (`owner/repo#n`) claims it: the repository's owner wrote it,
+ * Whether `comment` on the issue `ref` (`owner/repo#n`) claims it: the trusted login wrote it,
  * whatever the case of the login, in a claim's words. Nobody else's comment counts.
  */
 export function isClaimComment(ref: string, comment: ClaimActivity[`comments`][number]): boolean {
   return byOwner(ref, comment.author) && CLAIM_WORDS.test(comment.body)
 }
 
-/** Whether `login` (`null` for a deleted account) owns the repository of `ref`, in any case. */
-export function byOwner(ref: string, login: string | null): boolean {
-  return login?.toLowerCase() === ref.split(`/`)[0].toLowerCase()
+/** Only the trusted login can claim work, including in an organisation repository. */
+export function byOwner(_ref: string, login: string | null): boolean {
+  return login?.toLowerCase() === install().owner.toLowerCase()
 }
 
 /**
  * Whether the timeline of the issue `ref` keeps its claim live at `now`: a commit on an open pull
- * request the repository's owner opened that references it, in any repository, within
+ * request the trusted login opened that references it, in any repository, within
  * {@link STALE_CLAIM_MS}, or a claim comment within {@link CLAIM_COMMENT_MS}. Commits of a merged or
  * closed pull request, of anyone else's, or dated after `now` do not count.
  */

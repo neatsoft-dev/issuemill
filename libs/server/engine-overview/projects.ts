@@ -21,5 +21,6 @@ export async function readProjectNames(
     queue.map((row) => row.issue),
     registered.map((row) => row.name),
     install().codeRoot,
+    install().projects,
   )
 }

@@ -7,8 +7,8 @@ import { issue } from "./testing/sample.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
 const SEED = `spy4x/seed`
-/** The login that owns {@link SEED}: the owner whose comments and pull requests count. */
-const OWNER = SEED.split(`/`)[0]
+/** The trusted login whose comments and pull requests count. */
+const OWNER = `acme`
 /** An ISO time `hours` before {@link NOW}. */
 const ago = (hours: number) => new Date(NOW.getTime() - hours * 3600_000).toISOString()
 const pr = (over: Record<string, unknown> = {}) => ({

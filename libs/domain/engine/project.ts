@@ -14,14 +14,19 @@ export const OTHER = `other`
  * under `worktrees/<repo>/` counts as `<repo>`. `root` itself is {@link WORKSPACE}; a `cwd` outside
  * it, or any `cwd` when `root` is empty, is {@link OTHER}.
  */
-export function projectOf(issue: string | null, cwd: string, root: string): string {
+export function projectOf(
+  issue: string | null,
+  cwd: string,
+  root: string,
+  projects?: ReadonlyMap<string, string>,
+): string {
   const repo = issue?.match(/^[\w.-]+\/([\w.-]+)#\d+$/)?.[1]
   if (repo) return repo
   const base = root.replace(/\/+$/, ``)
   if (base === `` || (cwd !== base && !cwd.startsWith(`${base}/`))) return OTHER
   const rest = cwd.slice(base.length).split(`/`).filter(Boolean)
-  if (rest[0] === `worktrees`) return rest[1] ?? WORKSPACE
-  return rest[0] ?? WORKSPACE
+  const folder = rest[0] === `worktrees` ? rest[1] : rest[0]
+  return folder ? projects?.get(folder) ?? folder : WORKSPACE
 }
 
 /**
@@ -229,10 +234,11 @@ export function projectNames(
   queueIssues: readonly string[],
   registered: readonly string[],
   root: string,
+  projects?: ReadonlyMap<string, string>,
 ): string[] {
   const counts = new Map<string, number>()
   for (const run of runs) {
-    const name = projectOf(run.issue, run.cwd, root)
+    const name = projectOf(run.issue, run.cwd, root, projects)
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   for (const name of [...queueIssues.map((issue) => projectOf(issue, ``, ``)), ...registered]) {

@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -55,6 +56,26 @@ describe(`hasRemote`, () => {
 })
 
 describe(`scanCheckouts`, () => {
+  it(`records a renamed folder only under the configured repository with a matching remote`, async () => {
+    const vars: Record<string, string> = {
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/code`,
+      ENGINE_CHECKOUTS: `team/ShopApp=shop-app`,
+    }
+    setInstall(readInstall({ get: (key) => vars[key] }))
+    try {
+      await withRoot(async (root) => {
+        await checkout(root, `shop-app`, config(`git@github.com:team/ShopApp.git`))
+        expect(await scanCheckouts(runtimeFileSystem, root)).toEqual([`ShopApp`])
+        await checkout(root, `ShopApp`, config(`git@github.com:acme/ShopApp.git`))
+        await checkout(root, `shop-app`, config(`git@github.com:acme/shop-app.git`))
+        expect(await scanCheckouts(runtimeFileSystem, root)).toEqual([])
+      })
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+
   it(`lists the folders whose config names their own acme remote, sorted in any listing order`, async () => {
     // The folder listed as it is and reversed: of the two, at least one order is not sorted.
     const reversed: CheckoutFiles = {

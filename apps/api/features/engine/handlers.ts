@@ -37,7 +37,7 @@ import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import type {
   SetAccountGroupOutcome,
   SetGroupLimitOutcome,
@@ -475,7 +475,7 @@ export function createEngineProjectAddHandler(
     if (outcome === `no_checkout`) throw new EngineError(`PROJECT_NO_CHECKOUT`)
     if (outcome === `not_offered`) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
     if (outcome === `no_group`) throw new EngineError(`ACCOUNT_NO_GROUP`)
-    return { name: body.name, repo: `${install().owner}/${body.name}`, account: body.account }
+    return { name: body.name, repo: ownerRepo(body.name), account: body.account }
   }
 }
 

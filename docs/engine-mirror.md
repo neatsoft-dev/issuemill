@@ -70,12 +70,13 @@ After the pass, the mirror records which repositories have a checkout on this ma
 project" ([engine-projects.md](engine-projects.md)). The API runs in a container that cannot see
 the host's code folder, so it reads this list instead.
 
-For each entry `<root>/<name>` of `ENGINE_CODE_ROOT` (`/srv/code` on the host) it keeps the
-old engine's rules (`isCheckout` and `hasRemote` in spy4x/ringmaster-prototype `src/projects.ts`):
+The mirror checks each folder directly under `ENGINE_CODE_ROOT` against its configured repository
+([`ENGINE_CHECKOUTS`](engine-projects.md#what-it-checks)). It records the repository name even when
+the folder has a different name.
 
 - the entry is a folder: a symbolic link or a file is skipped;
 - the name matches `^[A-Za-z0-9_][\w.-]{0,99}$`, so it is never `.`, `..` or starts with `-`;
-- `<root>/<name>/.git/config` has a `url` in a `[remote "…"]` section naming `<owner>/<name>`,
+- `<root>/<folder>/.git/config` has a `url` in a `[remote "…"]` section naming `<owner>/<name>`,
   over SSH (`git@github.com:`) or HTTPS (`https://github.com/`), with or without `.git`, the
   name's case included. Only that file is read: no `git` process, no GitHub call. A worktree,
   whose `.git` is a file, and a missing or unreadable config are skipped.

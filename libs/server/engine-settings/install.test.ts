@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import {
   checkoutOf,
+  codeProject,
   engineTimeZone,
   isOwnRef,
   ownerRepo,
@@ -10,12 +11,59 @@ import {
   readInstall,
   readTimeZone,
   setInstall,
+  slugProject,
   startTimeZone,
 } from "./install.ts"
 import { ownerCasingWarning, warnOwnerCasing } from "./install.ts"
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 const BASE = { ENGINE_OWNER: `acme`, ENGINE_CODE_ROOT: `/home/u/sync/code` }
+
+Deno.test(`a repository keeps its project name in a renamed checkout and worktree`, () => {
+  setInstall(
+    readInstall(env({ ...BASE, ENGINE_CHECKOUTS: `team/ShopApp=shop-app,org/Books=Books` })),
+  )
+  try {
+    const root = BASE.ENGINE_CODE_ROOT
+    expect(ownerRepo(`ShopApp`)).toBe(`team/ShopApp`)
+    expect(checkoutOf(`team/ShopApp`)).toBe(`${root}/shop-app`)
+    expect(checkoutOf(`ShopApp`)).toBe(`${root}/shop-app`)
+    expect(ownerRepo(`Books`)).toBe(`org/Books`)
+    expect(codeProject(null, `${root}/shop-app/src`)).toBe(`ShopApp`)
+    expect(codeProject(null, `${root}/worktrees/shop-app/branch`)).toBe(`ShopApp`)
+    expect(slugProject(`-home-u-sync-code-shop-app-src`, [`ShopApp`])).toBe(`ShopApp`)
+    expect(isOwnRef(`team/ShopApp#1`)).toBe(true)
+    expect(isOwnRef(`team/else#1`)).toBe(false)
+    expect(isOwnRef(`acme/ShopApp#1`)).toBe(false)
+    expect(isOwnRef(`acme/shop-app#1`)).toBe(false)
+    expect(() => checkoutOf(`acme/ShopApp`)).toThrow()
+    expect(() => checkoutOf(`acme/shop-app`)).toThrow()
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`unsafe paths and ambiguous project or folder names stop the installation`, () => {
+  for (
+    const value of [
+      `org/../repo=local`,
+      `org/app=..`,
+      `org/app=/tmp`,
+      `org/app=a/b`,
+      `org/app=-x`,
+      `org/..=app`,
+      `-org/app=app`,
+      `org/app`,
+      `org/app=a,other/App=b`,
+      `org/app=a,other/b=a`,
+      `org/app=local,other/local=b`,
+      `org/app=worktrees`,
+    ]
+  ) {
+    expect(() => readInstall(env({ ...BASE, ENGINE_CHECKOUTS: value })), value)
+      .toThrow(`ENGINE_CHECKOUTS`)
+  }
+})
 
 Deno.test(`reads the owner, the tooling repositories and the folders`, () => {
   expect(readInstall(env({
@@ -27,6 +75,8 @@ Deno.test(`reads the owner, the tooling repositories and the folders`, () => {
     ENGINE_WOODPECKER_URL: ` https://ci.example.com `,
   }))).toEqual({
     owner: `acme`,
+    checkouts: new Map(),
+    projects: new Map(),
     toolingRepos: [`acme/dotfiles`, `acme/ringmaster`],
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/srv/notes`,
@@ -74,6 +124,8 @@ Deno.test(`a Woodpecker address that is no https origin stops the read, naming t
 Deno.test(`no tooling repositories, the memory checkout in the code root and UTC days by default`, () => {
   expect(readInstall(env(BASE))).toEqual({
     owner: `acme`,
+    checkouts: new Map(),
+    projects: new Map(),
     toolingRepos: [],
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/home/u/sync/code/memory`,

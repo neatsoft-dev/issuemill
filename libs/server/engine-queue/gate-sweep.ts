@@ -15,7 +15,7 @@
 import type postgres from "postgres"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { saysGateFailed } from "@server/engine-waiting/classify.ts"
-import { install, isOwnRef } from "@server/engine-settings/install.ts"
+import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import type { GateView, GitHub } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
@@ -107,7 +107,7 @@ async function registeredNames(
   registered: readonly string[],
   lines: string[],
 ): Promise<Map<string, string>> {
-  const known = new Set(registered.map((project) => `${install().owner}/${project}`))
+  const known = new Set(registered.map(ownerRepo))
   const names = new Map<string, string>()
   if ([...listed].every((repo) => known.has(repo))) return names
   for (const old of known) {

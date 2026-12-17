@@ -13,6 +13,8 @@ import { type Install, setInstall } from "./install.ts"
  */
 export const TEST_INSTALL: Install = {
   owner: `acme`,
+  checkouts: new Map(),
+  projects: new Map(),
   toolingRepos: [`acme/dotfiles`, `acme/ringmaster`],
   codeRoot: `/home/u/sync/code`,
   memoryDir: `/home/u/sync/code/memory`,

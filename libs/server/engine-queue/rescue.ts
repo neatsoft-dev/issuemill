@@ -202,7 +202,7 @@ export async function rescueUnpushed(
 ): Promise<string[]> {
   const { exec } = ports
   const repo = issue.split(`#`)[0]
-  const main = checkoutOf(issue.split(/[/#]/)[1] ?? ``)
+  const main = checkoutOf(repo)
   const list = await git(exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) {
     return [HEADING, `- Could not list the worktrees of ${main}: ${outputTail(list)}`]

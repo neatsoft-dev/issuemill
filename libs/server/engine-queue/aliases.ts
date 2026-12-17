@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { install } from "@server/engine-settings/install.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import type { Rows } from "./build.ts"
 import type { GitHub } from "./github.ts"
 import type { Candidate } from "./plan.ts"
@@ -85,7 +85,7 @@ export async function repoAliases(
      ORDER BY COALESCE(q.shadow, TRUE), r.project`
   const known: Known[] = []
   for (const { project, repoId, own } of rows) {
-    const repo = `${install().owner}/${project}`
+    const repo = ownerRepo(project)
     const read = await github.repoIdentity(repo).catch((error: Error) => {
       lines.push(`could not read the repository of ${repo}: ${error.message}`)
       return null

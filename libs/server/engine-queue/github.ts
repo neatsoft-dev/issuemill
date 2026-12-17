@@ -823,7 +823,7 @@ export interface GitHub {
   waitingIssues(repo: string): Promise<WaitingIssue[]>
   /** A repository's open pull requests with checks and comments, at most 100. */
   waitingPulls(repo: string): Promise<WaitingPull[]>
-  /** The open pull requests `owner` opened in its own repositories, at most 100. */
+  /** The open pull requests `owner` opened, at most 1,000. */
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
   /**
    * The repository's current `owner/name`, which differs from `repo` once GitHub renamed it. Throws
@@ -1275,8 +1275,7 @@ export function ghCli(exec: Exec): GitHub {
         [
           `search`,
           `prs`,
-          `--owner`,
-          owner,
+          ...install().checkouts.size ? [] : [`--owner`, owner],
           `--author`,
           owner,
           `--state`,

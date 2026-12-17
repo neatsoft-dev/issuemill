@@ -11,7 +11,7 @@ import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { type CommentStore, sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
 import type { GitHub } from "./github.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The labels a filed note's issue gets, so the plan offers it from the backlog. */
 export const NOTE_LABELS: readonly string[] = [`p2-high`, `enhancement`]
@@ -80,7 +80,7 @@ export async function fileNotes(
     return [`could not read the owner's notes: ${why(error)}`]
   }
   for (const note of pending) {
-    const repo = `${install().owner}/${note.project}`
+    const repo = ownerRepo(note.project)
     let done: string | null = null
     try {
       await store.locked(note.id, async () => {

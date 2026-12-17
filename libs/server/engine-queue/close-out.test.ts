@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
@@ -361,6 +361,27 @@ async function sweepOn(
     active: () => Promise.resolve(active),
   }
 }
+
+rigTest(`a renamed checkout surfaces idle worktrees and removes merged ones`, async (r) => {
+  const repo = `team/RostokApp`
+  const env = new Map([
+    [`ENGINE_OWNER`, `team`],
+    [`ENGINE_CODE_ROOT`, join(r.home, `sync`, `code`)],
+    [`ENGINE_CHECKOUTS`, `${repo}=rostok`],
+  ])
+  setInstall(readInstall(env))
+  const { path, head } = await r.worktree()
+  const pulls: ReturnType<typeof pull>[] = []
+  const deps = { ...await sweepOn(r, pulls, [], 15), repos: () => Promise.resolve([repo]) }
+  const idle = await idleWorktrees(deps)
+  pulls.push(pull(`MERGED`, head))
+  const swept = await sweepWorktrees(deps)
+  expect({ idle, swept }).toEqual({
+    idle: [`the worktree ${path}: it has no PR and no commit for 15 days`],
+    swept: [`removed the worktree ${path}: its PR #5 is merged`, `deleted the branch ${BRANCH}`],
+  })
+  expect([await exists(path), await r.hasBranch()]).toEqual([false, false])
+})
 
 rigTest(
   `a clean worktree of a merged PR at its head goes with its branch, and a rerun does nothing`,

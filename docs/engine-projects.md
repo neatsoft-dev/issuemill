@@ -1,6 +1,6 @@
 # Add a project, set its lead limit and account, set it live, stop it, review it
 
-"Add project" registers one of the owner's GitHub repositories as a project in this instance. A
+"Add project" registers a GitHub repository as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
 is raised. The lead limit is the most lead runs the lead starts at once in a project; it is set
 on the project's page or on [Limits](limits-page.md), which send a command ([Set the lead limit](#set-the-lead-limit)).
@@ -32,8 +32,19 @@ session cookie, is refused and writes nothing.
 
 ## What it checks
 
-The name is the repository's name only, the owner `ENGINE_OWNER` is fixed: letters, digits, dots, dashes
-and underscores, up to 100 characters, not starting with a dot or a dash. The answers, in order:
+Enter the repository name alone, even when its folder has a different name. By default the
+repository belongs to `ENGINE_OWNER` and its checkout has the same name. To override either,
+set `ENGINE_CHECKOUTS` identically for the host engine and the API before scanning and adding
+projects. For example, `team/ShopApp=shop-app,org/Books=Books` registers `ShopApp` and `Books`
+from the folders `shop-app` and `Books` under `ENGINE_CODE_ROOT`. Only `ENGINE_OWNER` remains
+trusted to author issues, pull requests and comments.
+
+Repository and folder names take up to 100 letters, digits, dots, dashes and underscores, never
+starting with a dot or dash. A mapping cannot reuse another mapping's name or folder, even with
+different case. The names `other`, `workspace` and `worktrees` are reserved. Keep mappings in place
+while projects are registered. Changing the setting does not rewrite project registrations.
+
+The answers, in order:
 
 | Answer                                   | Code                  | When                                               |
 | ---------------------------------------- | --------------------- | -------------------------------------------------- |

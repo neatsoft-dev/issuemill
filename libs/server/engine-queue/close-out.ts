@@ -14,7 +14,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { join } from "@std/path"
+import { basename, join } from "@std/path"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { type Exec, GH_TIMEOUT_MS, type GitHub, type MergeView } from "./github.ts"
 import { readOwnProjects } from "./own-settings.ts"
@@ -126,7 +126,7 @@ async function cleanCheckout(
   const name = repoOf(pr).split(`/`)[1]
   if (/^\.+$/.test(name)) return [`no checkout cleaned: ${name} names no repository`]
   if (ODD_BRANCH.test(branch)) return [`kept the branch ${branch.slice(0, 80)}: its name is odd`]
-  const main = checkoutOf(name)
+  const main = checkoutOf(repoOf(pr))
   const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) {
     return [`no checkout cleaned: no main checkout at ${main}: ${outputTail(list)}`]
@@ -414,10 +414,10 @@ async function surveyRepo(
 ): Promise<{ main: string; trees: TreeSurvey[] } | { error: string }> {
   const name = repo.split(`/`)[1] ?? ``
   if (!name || /^\.+$/.test(name)) return { error: `${repo} names no repository` }
-  const main = checkoutOf(name)
+  const main = checkoutOf(repo)
   const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
   if (!list.success) return { error: `no main checkout at ${main}: ${outputTail(list)}` }
-  const root = join(install().codeRoot, `worktrees`, name) + `/`
+  const root = join(install().codeRoot, `worktrees`, basename(main)) + `/`
   const taken = takenText(active)
   const trees: TreeSurvey[] = []
   for (const tree of parseWorktrees(list.stdout).slice(1)) {

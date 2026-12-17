@@ -12,7 +12,7 @@ import { PROJECT_ADDED_EVENT, type ProjectCheck } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { type GroupScope, inScope } from "./groups.ts"
-import { install } from "./install.ts"
+import { ownerRepo } from "./install.ts"
 
 /**
  * Who writes, for the audit row: the signed-in operator and the request, or `null` for both when
@@ -37,7 +37,7 @@ export const PROJECT_ENTITY = `project`
 const ADD_LOCK = 4_900_198
 
 /**
- * Adds `name` as `<owner>/<name>` (the trusted login, `ENGINE_OWNER`) on `account` in that
+ * Adds `name` with its configured repository on `account` in that
  * account's group when {@link checkProject} says `free`, the host has a sign-in for `account`
  * and `scope` sees its group (`not_offered` otherwise; `no_group` for an account no group owns
  * yet), in one transaction with its `project_accounts` row, its `project.added` audit row and a
@@ -62,7 +62,7 @@ export async function addProject(
       SELECT group_id AS "group" FROM account_groups WHERE account = ${account}`
     if (!owner) return `no_group`
     if (!inScope(scope, owner.group)) return `not_offered`
-    const repo = `${install().owner}/${name}`
+    const repo = ownerRepo(name)
     const inserted = await db`
       INSERT INTO projects_added (name, repo, added_by) VALUES (${name}, ${repo}, ${actor.userId})
       ON CONFLICT (name) DO NOTHING

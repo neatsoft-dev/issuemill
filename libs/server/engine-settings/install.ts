@@ -8,7 +8,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { projectOf, projectOfSlug } from "@domain/engine"
+import { OTHER, projectOf, projectOfSlug, RepositoryName, WORKSPACE } from "@domain/engine"
 import { processEnv } from "@spy4x/platform/server/process"
 import type { EnvReader } from "@spy4x/platform/server/process"
 
@@ -16,10 +16,12 @@ import type { EnvReader } from "@spy4x/platform/server/process"
 export interface Install {
   /**
    * `ENGINE_OWNER`: the one trusted GitHub login. Only its issues are queued, only its pull
-   * requests merge unattended, and only its comments count as answers or gate results. It also
-   * owns the registered repositories (`<owner>/<project>`).
+   * requests merge unattended, and only its comments count as answers or gate results.
    */
   owner: string
+  /** ENGINE_CHECKOUTS overrides by repository name and by local folder. */
+  checkouts: ReadonlyMap<string, { repo: string; folder: string }>
+  projects: ReadonlyMap<string, string>
   /** `ENGINE_TOOLING_REPOS`: repositories of tooling and flow fixes, `owner/repo`, comma-separated. */
   toolingRepos: readonly string[]
   /** `ENGINE_CODE_ROOT`: the absolute folder that holds the main checkouts, `<root>/<repo name>`. */
@@ -102,6 +104,27 @@ export function readInstall(env: EnvReader): Install {
   if (!LOGIN.test(owner)) {
     throw new Error(`ENGINE_OWNER must be the GitHub login the engine trusts, such as acme`)
   }
+  const checkouts = new Map<string, { repo: string; folder: string }>()
+  const projects = new Map<string, string>()
+  const names = new Set([WORKSPACE, OTHER, `worktrees`])
+  const mappings = env.get(`ENGINE_CHECKOUTS`)?.trim()
+  for (const entry of mappings ? mappings.split(`,`) : []) {
+    const [repo, folder, extra] = entry.trim().split(`=`)
+    const [login, project, path] = repo.split(`/`)
+    if (
+      extra !== undefined || path !== undefined || !LOGIN.test(login) ||
+      !RepositoryName.allows(project) || !RepositoryName.allows(folder) ||
+      names.has(project.toLowerCase()) || names.has(folder.toLowerCase())
+    ) {
+      throw new Error(
+        `ENGINE_CHECKOUTS must list distinct owner/repo=folder entries, comma-separated`,
+      )
+    }
+    names.add(project.toLowerCase())
+    names.add(folder.toLowerCase())
+    checkouts.set(project, { repo, folder })
+    projects.set(folder, project)
+  }
   const toolingRepos = (env.get(`ENGINE_TOOLING_REPOS`) ?? ``)
     .split(`,`)
     .map((repo) => repo.trim())
@@ -121,6 +144,8 @@ export function readInstall(env: EnvReader): Install {
   const woodpeckerUrl = readWoodpeckerUrl(env)
   return {
     owner,
+    checkouts,
+    projects,
     toolingRepos: [...new Set(toolingRepos)],
     codeRoot,
     memoryDir,
@@ -207,35 +232,48 @@ export async function startTimeZone(sql: postgres.Sql): Promise<void> {
   await publishTimeZone(sql)
 }
 
-/** The repository name of `owner/repo`, or the whole text without a slash. */
-const nameOf = (repo: string): string => repo.slice(repo.indexOf(`/`) + 1)
-
-/** The main checkout of `repo` (`owner/name` or a bare name): `<code root>/<name>`. */
+/** The main checkout of a repository or a bare project name. Never reuse another project's folder. */
 export function checkoutOf(repo: string): string {
-  return `${install().codeRoot}/${nameOf(repo)}`
+  const { codeRoot, checkouts, projects } = install()
+  const name = repo.slice(repo.indexOf(`/`) + 1)
+  const mapped = checkouts.get(name)
+  if (
+    !RepositoryName.allows(name) || (mapped && repo !== name && repo !== mapped.repo) ||
+    (!mapped && projects.has(name))
+  ) {
+    throw new Error(`No checkout for ${repo}`)
+  }
+  return `${codeRoot}/${mapped?.folder ?? name}`
 }
 
-/** The registered repository of `project`: `<owner>/<project>`. */
+/** The configured repository of a project, defaulting to the trusted login's repository. */
 export function ownerRepo(project: string): string {
-  return `${install().owner}/${project}`
+  return install().checkouts.get(project)?.repo ?? `${install().owner}/${project}`
 }
 
-/** The project of a run with `issue` in `cwd` ({@link projectOf}), under this code root. */
+/** The project of a run. An issue already gives the repository name, a folder may differ. */
 export function codeProject(issue: string | null, cwd: string): string {
-  return projectOf(issue, cwd, install().codeRoot)
+  const { codeRoot, projects } = install()
+  return projectOf(issue, cwd, codeRoot, projects)
 }
 
-/** The project of a session's folder slug ({@link projectOfSlug}), under this code root. */
+/** Match the local folder in session slugs, including worktrees named after the repository. */
 export function slugProject(slug: string | null, known: readonly string[]): string {
-  return projectOfSlug(slug, known, install().codeRoot)
+  const { codeRoot, projects } = install()
+  const name = projectOfSlug(slug, [...known, ...projects.keys()], codeRoot)
+  return projects.get(name) ?? name
 }
 
 /** Escapes `text` for a regular expression. */
 export const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 
-/** Whether `ref` (`owner/repo#n`, `owner/repo` or `owner/repo@…`) is in one of the owner's repositories. */
+/** Whether `ref` (`owner/repo#n`, `owner/repo` or `owner/repo@…`) is in a configured repository. */
 export function isOwnRef(ref: string): boolean {
-  return new RegExp(`^${escape(install().owner)}/[\\w.-]+(?:[#@]|$)`).test(ref)
+  const match = /^([\w.-]+\/([\w.-]+))(?:[#@]|$)/.exec(ref)
+  if (!match) return false
+  const [, repo, name] = match
+  const folderProject = install().projects.get(name)
+  return (!folderProject || folderProject === name) && ownerRepo(name) === repo
 }
 
 /**

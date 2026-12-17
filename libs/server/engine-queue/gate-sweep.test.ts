@@ -1,9 +1,11 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
 import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { TEXT_MAX } from "./refs.ts"
+import { byOwner } from "./stale.ts"
 
 const HEAD = `a`.repeat(40)
 const OLD = `b`.repeat(40)
@@ -43,6 +45,32 @@ function github(views: Record<string, unknown>, refs = Object.keys(views)): Fake
 }
 
 const find = (fake: FakeGh) => findGatePassed(ghCli(fake.exec))
+
+Deno.test(`the gate searches mapped repositories and trusts only the operator's PRs and claims`, async () => {
+  const vars: Record<string, string> = {
+    ENGINE_OWNER: `acme`,
+    ENGINE_CODE_ROOT: `/code`,
+    ENGINE_CHECKOUTS: `team/ShopApp=shop-app`,
+  }
+  setInstall(readInstall({ get: (key) => vars[key] }))
+  try {
+    const pr = `team/ShopApp#1`
+    const fake = github({
+      [pr]: view(),
+      [`team/ShopApp#2`]: view({ author: { login: `team` } }),
+      [`team/other#3`]: view(),
+      [`acme/ShopApp#4`]: view(),
+    })
+    expect((await findGatePassed(ghCli(fake.exec), [`ShopApp`])).found.map((hit) => hit.pr))
+      .toEqual([pr])
+    expect(fake.calls[0]).toContain(`--author`)
+    expect(fake.calls[0]).not.toContain(`--owner`)
+    expect(byOwner(pr, `team`)).toBe(false)
+    expect(byOwner(pr, `acme`)).toBe(true)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
 
 Deno.test(`gatePassedHead takes the newest marker in the owner's agent comments`, () => {
   expect(gatePassedHead([passed(OLD), passed(HEAD)])).toBe(HEAD)

@@ -9,27 +9,14 @@
 import type postgres from "postgres"
 import type { FileSystemPort } from "@spy4x/platform/server"
 import { RepositoryName } from "@domain/engine"
-import { install } from "@server/engine-settings/install.ts"
+import { install, ownerRepo } from "@server/engine-settings/install.ts"
 
 /** What the scan reads: one folder level, and a file's text (`null` when it is absent). */
 export type CheckoutFiles = Pick<FileSystemPort, `exists` | `readDir` | `readText`>
 
-/** A remote's address naming `<owner>/<name>`, over SSH or HTTPS, with or without `.git`. */
-const remote = (): RegExp =>
-  new RegExp(
-    `^(?:git@github\\.com:|https://github\\.com/)${
-      install().owner.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
-    }/([\\w.-]+?)(?:\\.git)?$`,
-  )
-
-/**
- * Whether the git config text `config` has a `url = ` in a `[remote "…"]` section naming
- * `<owner>/<name>` (`ENGINE_OWNER`): `git@github.com:<owner>/<name>` or
- * `https://github.com/<owner>/<name>`, with or
- * without `.git`. The name matches exactly, case included, so the registered name is the folder's.
- */
+/** Whether a remote section names the project's exact GitHub repository over SSH or HTTPS. */
 export function hasRemote(config: string, name: string): boolean {
-  const REMOTE = remote()
+  const repo = ownerRepo(name)
   let inRemote = false
   for (const raw of config.split(/\r?\n/)) {
     const line = raw.trim()
@@ -38,7 +25,11 @@ export function hasRemote(config: string, name: string): boolean {
       continue
     }
     const url = inRemote ? /^url\s*=\s*(\S+)$/.exec(line)?.[1] : undefined
-    if (url && REMOTE.exec(url)?.[1] === name) return true
+    if (
+      url &&
+      /^(?:git@github\.com:|https:\/\/github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url)
+          ?.[1] === repo
+    ) return true
   }
   return false
 }
@@ -58,8 +49,11 @@ export async function scanCheckouts(files: CheckoutFiles, root: string): Promise
   const names: string[] = []
   for (const entry of await files.readDir(base)) {
     if (!entry.isDirectory || typeof RepositoryName(entry.name) !== `string`) continue
+    const name = install().projects.get(entry.name) ?? entry.name
+    const mapping = install().checkouts.get(name)
+    if (mapping && mapping.folder !== entry.name) continue
     const config = await files.readText(`${base}/${entry.name}/.git/config`).catch(() => null)
-    if (config !== null && hasRemote(config, entry.name)) names.push(entry.name)
+    if (config !== null && hasRemote(config, name)) names.push(name)
   }
   return names.sort()
 }
