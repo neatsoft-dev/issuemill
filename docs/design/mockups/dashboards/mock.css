@@ -1,0 +1,12 @@
+@import "tailwindcss";
+/* The SPA's stylesheet (apps/spa/src/app.css), plus this folder's sources. */
+@import "@spy4x/preact-theme/tokens.css";
+@import "@spy4x/preact-theme/preset.css";
+@import "@spy4x/preact-theme/ink.css";
+@import "../../../../libs/ui/sources.css";
+@import "../../../../libs/ui/brand.css";
+@source "./";
+
+:root.dark {
+  color-scheme: dark;
+}

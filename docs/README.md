@@ -187,6 +187,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   products it measures itself against.
 - [Laying out a screen](design/ui-layout.md): how the SPA's screens place preact-components'
   primitives.
+- [Dashboard mockups](design/mockups/dashboards/README.md): the Now, Trends and day page designs
+  as screenshots, with the command that draws them again.
 - The website: requirements, `design/website/report.md` (not in the public copy): what the public website should become, the
   product shape and prices it sells, and what the product needs first. With it,
   [the wireframes and final text](design/website/pages.md) and
