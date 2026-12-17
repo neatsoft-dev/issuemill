@@ -165,6 +165,16 @@ export interface DirectionNotes {
 /** The procedure, the runner's notes, then the owner's direction, last and marked as data. */
 export function directionBrief(procedure: string, notes: DirectionNotes, text: string): string {
   const title = `Direction review: ${notes.id}`
+  const owned: string[] = []
+  const external: string[] = []
+  for (const repo of notes.repos) {
+    const ours = repo.split(`/`)[0].toLowerCase() === install().owner.toLowerCase()
+    const destinations = ours ? owned : external
+    destinations.push(`\`${repo}\``)
+  }
+  const links = external.length
+    ? `link directly to each issue you filed`
+    : `use this link listing them: ${searchLink(notes.repos, notes.date)}`
   return [
     procedure.trim(),
     ``,
@@ -175,9 +185,23 @@ export function directionBrief(procedure: string, notes: DirectionNotes, text: s
     `- You may file and comment only in: ${notes.repos.map((repo) => `\`${repo}\``).join(`, `)}. ` +
     `Write \`gh issue create --repo <owner/repo> …\` and \`gh issue comment --repo <owner/repo> …\`, ` +
     `with one \`--repo\` right after the subcommand, and comment by issue number, never by URL.`,
+    ...(owned.length
+      ? [
+        `- Only for ${
+          owned.join(`, `)
+        }, add \`From the owner's direction, ${notes.date}\` after the marker.`,
+      ]
+      : []),
+    ...(external.length
+      ? [
+        `- For ${
+          external.join(`, `)
+        }, put the work immediately after the marker. State the work only.`,
+      ]
+      : []),
     `- Push once, at the end: \`${pushCommand()} "${title}" "<body>"\`. The body says how many ` +
-    `issues you filed, with this link listing them: ${searchLink(notes.repos, notes.date)}; how ` +
-    `many gaps remain; and which lines to reword or drop, by section and number only.`,
+    `issues you filed. Please ${links}. Say how ` +
+    `many gaps remain and which lines to reword or drop, by section and number only.`,
     `- Your final answer holds counts only: issues filed, gaps left, lines to reword.`,
     ...(notes.dry
       ? [

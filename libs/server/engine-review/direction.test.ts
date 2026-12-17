@@ -367,9 +367,33 @@ Deno.test(`the shipped procedure keeps the privacy, filing and scanning rules`, 
       `gitleaks stdin --redact`,
       `at most ten`,
       `<!-- agent -->`,
-      `From the owner's direction, <date>`,
+      `attribution rule for the destination repository`,
       `p3-medium`,
     ]
   ) expect(text).toContain(rule)
   expect(directionAllow([`acme/a`]).some((rule) => rule.includes(`gh issue create:`))).toBe(false)
+})
+
+Deno.test(`external product repositories state the work only and report direct links`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/widgets.md": direction(`acme-labs/widgets`) },
+  })
+  d.readText = () => Deno.readTextFile(DIRECTION_BRIEF)
+  await main([], d)
+  const { brief } = calls.starts[0]
+  expect(decodeURIComponent(brief)).not.toContain(`From the owner's direction`)
+  expect(brief).toContain(`For \`acme-labs/widgets\`, put the work immediately after the marker`)
+  expect(brief).toContain(`State the work only.`)
+  expect(brief).toContain(`link directly to each issue you filed`)
+})
+
+Deno.test(`mixed reviews assign attribution by destination, including wildcards`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/clients/globex.md": direction(`Globex/*, ACME/app`) },
+  })
+  await main([], d)
+  const { brief } = calls.starts[0]
+  expect(brief).toContain(`For \`Globex/*\`, put the work immediately after the marker`)
+  expect(brief).toContain(`Only for \`ACME/app\`, add \`From the owner's direction, 2026-12-07\``)
+  expect(brief).not.toContain(`github.com/search`)
 })

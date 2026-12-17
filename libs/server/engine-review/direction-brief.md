@@ -35,8 +35,9 @@ calls too (a command, a search, a tool's description), because the engine stores
   one of the repositories the runner allows, and pass it once. Comment by issue number, never by
   URL, and only on an issue in those repositories. File and comment nowhere else.
 - Pass the body inline with `--body`; never `--body-file`, `-F` or `--recover`.
-- Each body starts with `<!-- agent -->` on its own line, then `From the owner's direction, <date>`
-  with today's date, then the work in plain sentences: what is missing, why it matters, done when.
+- Start every issue and comment body with `<!-- agent -->` on its own line. Follow the runner's
+  attribution rule for the destination repository, even when a file lists several owners.
+  State what is missing, why it matters and how to verify the fix.
 - Label it `p3-medium`, unless the direction gives the target a priority: then use that priority's
   label.
 - Scan every title and body first: pipe the text into `gitleaks stdin --redact`. A finding → do

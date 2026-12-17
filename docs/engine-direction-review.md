@@ -63,13 +63,16 @@ say). Each prints one line and makes the job exit 1, after the other files had t
   a run to the named repositories rests on its brief, which allows only one `--repo` and a comment
   by issue number, never by URL, like the privacy rule below.
 - **What it files:** at most ten issues a run, the highest targets first, each body starting with
-  `<!-- agent -->` and `From the owner's direction, <date>`, labelled `p3-medium` unless the file
+  `<!-- agent -->`. Only repositories owned by `ENGINE_OWNER` get the next line,
+  `From the owner's direction, <date>`. Elsewhere the work follows the marker immediately.
+  Titles, bodies and comments there state the work only.
+  The default label is `p3-medium` unless the file
   gives the target a priority. It searches for an existing issue first. A target nothing can settle
   gets no issue, only a proposed rewording.
 - **A client's file:** a build gap goes only to a repository where the file says issues are filed.
   Anything about the relationship goes only into the push.
 - **The push:** one, titled `Direction review: <file id>`: how many issues it filed, with a GitHub
-  search link listing them; how many gaps remain; which lines to reword or drop, by section and
+  search link listing them (direct issue links when any destination is external); how many gaps remain; which lines to reword or drop, by section and
   number.
 
 ## Privacy
