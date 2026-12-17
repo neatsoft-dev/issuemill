@@ -66,10 +66,10 @@ screens were redesigned against these rules in October 2026.
     no app draws `RailShell` itself (`tests/ui-boundary.test.ts`). From `md` the frame is a 72 px
     rail of 48 px icon cells, each named by a tooltip on hover and focus, and the page's column is
     centred in the rest of the window. The top of the SPA's rail is the group picker: the person's
-    groups, the current one checked, without "All groups" or "New group" (rule 12); it chooses
-    the group Limits and Projects show, and sits in the Account sheet on a phone. The rail has no
-    search and no notifications bell: Seed's groups, notes and notifications stay reachable by
-    their addresses only. The bottom zone is the connection while it is not live, and the account: the avatar
+    groups, the current one checked, then a link to the groups list and "New group", which are
+    the only way into Seed's groups pages (rule 12); it chooses the group Limits and Projects
+    show, and sits in the Account sheet on a phone. The rail has no search and no notifications
+    bell: Seed's notes and notifications stay reachable by their addresses only. The bottom zone is the connection while it is not live, and the account: the avatar
     opening the library's `AccountMenu` (the name and address, which open the profile, then
     Keyboard shortcuts and Sign out; the theme is chosen on the profile). The admin's menu keeps
     the theme. The skip link jumps past the rail into `<main>`. The admin's rail starts with
@@ -77,8 +77,9 @@ screens were redesigned against these rules in October 2026.
     the operator is, and its tables use the wide column.
 12. **The rail's middle holds Issuemill's five destinations:** Now (`/`, with a count of what
     needs the owner), Projects, Runs, Spend and Limits. The daily digests (`/digests`) have no
-    entry: Now's Today strip and the palette open them. Seed's notes, tags,
-    groups, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
+    entry: Now's Today strip and the palette open them. Seed's groups pages have no rail entry,
+    palette command or hotkey: they open from the group picker's links (rule 11). Seed's notes,
+    tags, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
     and addresses, but no rail entry, palette command, hotkey or link from Issuemill's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
     Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and
