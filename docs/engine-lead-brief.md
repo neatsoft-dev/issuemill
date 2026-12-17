@@ -43,8 +43,17 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   body.
 - **A demo video:** run its recipe's browser steps once against the dev stack before the full
   recording, and check each shot-list item against what the screen renders in that state.
-- **A `preact-components` bump:** run the e2e specs of every screen that uses a component the
-  release changed, found by grepping the app.
+- **A library bump** (a lockfile merge that raises a version counts): before review, run every
+  test file that imports the library, integration tests included, found with `git grep`, then the
+  full check. A `preact-components` bump also runs the e2e specs of every screen that uses a
+  component the releases changed.
+- **A generated file, a size budget or a renamed test:** before the first push, run the task that
+  regenerates or measures it, committing what it writes: `deno task llms:check` after a comment
+  edit in an exported `ts-libs` module; `deno task --cwd theme generate` and
+  `ui-guide/classes.test.tsx` after a `preact-components` class change; the `schema.sql` copy and
+  its schema snapshot test after a migration; the package's check task for `lines:check`, the
+  file-size ratchet or a bundle ceiling. A renamed or moved test: grep the test runner scripts
+  (such as `infra/scripts/test-runtimes.ts` in `ts-libs`) for its old title or path.
 - **A library child:** before review, try it the way the app will use it and record in the PR body
   what ran and what it saw. Code: the app's real input, awkward values included (a negative amount
   through a CSV writer). A component: on the app's real page, in its shell and under its security
@@ -86,7 +95,7 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
-  touches. `engine-facts` writes the literal output at the head, because the reviewer checks what
+  touches, and those folders alone miss the unit test beside a changed module. `engine-facts` writes the literal output at the head, because the reviewer checks what
   ran there, never a transcription. A facts line written when the fact is checked, with the search
   that found it, keeps a narrow grep or a forgotten fact from reaching review, and an outside
   source's own words and URL let the reviewer check a claim about it. A parser's table that
@@ -153,6 +162,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   and main's side passed its own.
 - **Never waiting on CI.** A run that polls CI holds a lead slot and pays tokens on every poll,
   while the tick reads the result in code.
+- **A red check outside the diff.** `main` often holds its fix already, so merging it first costs
+  less than a fix; a clone failure is the CI host's, not the PR's.
 - **`Refs` for live data.** A `Closes` line would close the issue before anyone reads the result.
 - **Production data fixes.** The owner's answer to `decision` brings the issue back to a run.
 - **Per-kind rules.** The design gate rejects what the 390 and 360 px walk shows and a rule the
@@ -164,7 +175,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   another library PR, release and bump; Deno keeps loading the published version while any pin
   differs; a required type member breaks every app's type check on its next bump; a pinned
   `ts-libs` version blocks the app until both libraries are released; a flaky test's repeat runs of
-  whole suites under load hold a lead slot for over an hour.
+  whole suites under load hold a lead slot for over an hour; a library bump, a generated file, a
+  size budget and a renamed test each fail a check the scoped tests never run, and CI finding it
+  costs a pipeline and a new lead run (spy4x/issuemill#770).
 - **Choices the lead makes.** A run that ends `blocked` on a choice costs another run's start-up
   and waits for the owner's answer, while a wrong pick costs one revert after the owner overrules
   it on the issue.

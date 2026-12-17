@@ -82,7 +82,8 @@ const LEAD_BRIEF_KINDS = [
   `A parity rule`,
   `Code moved into another process`,
   `A demo video`,
-  `A \`preact-components\` bump`,
+  `A library bump`,
+  `A generated file, a size budget or a renamed test`,
   `A library child`,
   `A new member of an exported \`ts-libs\` or \`preact-components\` type`,
 ]

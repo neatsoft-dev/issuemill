@@ -8,9 +8,8 @@ is merged issues per $100 spent, without hurting quality. `agent-run` below is
 `engine-facts` below is
 `deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -R -W --allow-run {{install}}/infra/scripts/engine-facts.ts`.
 
-Where this brief names a skill or an agent, use the installed one; when none is installed, the
-installation's rules define it. Why each rule below exists:
-`{{install}}/docs/engine-lead-brief.md`.
+A skill or agent this brief names is the installed one, else the installation's rules define it.
+Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 
 ## How to work
 
@@ -73,10 +72,10 @@ Settle these in the brief:
   across the repository and give its count, re-grep each line it names, read `uptime` before a
   change that adds CI parallelism, and list every caller of a path a security fix guards. An issue
   you file states its scope the same way.
-- **Tests to run.** Search the e2e, integration and smoke test folders for each changed route,
-  component, table and deleted file. List each file by its exact path (never a folder), a file that
-  runs for minutes with `--filter "<test name>"`, each e2e spec by its path, and one mutation check
-  per decision the done-when names. Every path exists.
+- **Tests to run.** Search all test files for each changed module, route, component, table and
+  deleted file. List each file by its exact path (never a folder), a file that runs for minutes
+  with `--filter "<test name>"`, each e2e spec by its path, and one mutation check per decision the
+  done-when names. Every path exists.
 - **Design of the change.** The home of any general helper, by the `shared-libs` skill. For a
   port, every check of the old code path, read top to bottom. For decision logic (a port, a parity
   rule, code that acts unattended), a table of every state of each input and its expected result,
@@ -126,8 +125,8 @@ Settle these in the brief:
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
 "By kind of change", before you write the brief, and put them in it: a flaky test, a screen, a
 change a person sees, focus, keyboard, form validation, overflow or layout, a parity rule, code
-moved into another process, a demo video, a `preact-components` bump, a library child, a new member
-of an exported `ts-libs` or `preact-components` type.
+moved into another process, a demo video, a library bump, a generated file, a size budget or a
+renamed test, a library child, a new member of an exported `ts-libs` or `preact-components` type.
 
 ### Review and merge
 
@@ -158,8 +157,9 @@ of an exported `ts-libs` or `preact-components` type.
   re-review whose only change is a merge of `origin/main` runs only the tests covering the files
   the merge changed.
 - Gate passed → the gate-passed comment (the `git-flow` skill, "Reviewer gate"), then
-  `gh pr checks <n> --repo <owner>/<repo>` once: green → merge; red → fix it; pending → end
-  `parked` with `merge` and a short `handoff`.
+  `gh pr checks <n> --repo <owner>/<repo>` once: green → merge; red → fix it, merging `origin/main`
+  first when the check is outside the diff (clone failure: restart); pending → end `parked` with
+  `merge` and a short `handoff`.
 - A conflict resolved after the gate passed goes to a re-review briefed with
   `git show --remerge-diff <merge commit>` and the tests covering the conflicted files only; then
   comment the new head's gate marker and write that head into `merge`.
@@ -183,9 +183,8 @@ of an exported `ts-libs` or `preact-components` type.
   rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item,
   duplicate-work, library-chain, tooling-bug.
   Read the open lessons below first and avoid what they describe.
-- A choice between options → decide it, comment your pick on the issue, notify the owner and keep
-  working (global "Autonomy"). Only a case on its "Ask only when" list, or the secret-token
-  question (global "TS style"), ends `blocked` with `decision` filled.
+- A choice between options → decide it by global "Autonomy". Only its "Ask only when" cases and
+  the secret-token question (global "TS style") end `blocked` with `decision` filled.
 - Your session compacted twice → stop where you are, note it, and end `parked` with the `wave`
   skill's full handoff ("The handoff") in `handoff`.
 - Past 90 minutes since this run started or resumed (a nudge arrives) → start no new subagent or
