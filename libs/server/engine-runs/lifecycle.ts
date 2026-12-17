@@ -42,7 +42,7 @@ import {
 } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
-import { readRunAccount } from "@server/engine-settings/groups.ts"
+import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -249,25 +249,40 @@ function pathWith(dir: string, path = ``): string {
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
  * whose project has no account, whose account is in another group than the project, or whose
- * account has no sign-in on the host (never another account instead), or is signed in there under
+ * selected account has no sign-in on the host, or is signed in there under
  * two agents, since the run could not tell which to start: each leaves no row, no files and no
- * unit, and other projects' runs go on. The run signs in as its project's account,
+ * unit, and other projects' runs go on. The run uses its project account or eligible group fallback,
  * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
  * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
  * to is refused.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
-  const signIn = await readRunAccount(deps.sql, codeProject(input.issue ?? null, input.cwd))
+  const project = codeProject(input.issue ?? null, input.cwd)
+  const signIn = await readRunAccount(deps.sql, project, { mode: input.mode, now: deps.now() })
   if (signIn.problem !== null) return fail(signIn.problem)
-  const agents = await hostAgents(deps, signIn.account)
-  if (agents.length > 1) return fail(`${noSignIn(signIn.account)}: ${underTwoAgents(agents)}`)
-  const { account, provider } = runPlacement(
+  const { pool } = signIn
+  const placement = runPlacement(
     input.mode,
     signIn.account,
     await readAccountProvider(deps.sql, signIn.account),
+    pool,
   )
-  if (provider !== Provider.Claude && input.resume) return fail(NO_RESUME)
+  if (!placement) return fail(`no eligible account in the group pool for ${MODE_NAMES[input.mode]}`)
+  const { account, provider } = placement
+  if (pool) {
+    const hold = await readAccountGroupHold(deps.sql, account, deps.now())
+    if (hold) return fail(hold)
+  }
+  const agents = await hostAgents(deps, account)
+  if (agents.length > 1) return fail(`${noSignIn(account)}: ${underTwoAgents(agents)}`)
+  if (input.resume) {
+    if (provider !== Provider.Claude) return fail(NO_RESUME)
+    const prior = await getRun(deps.sql, input.resume)
+    if (prior?.provider !== Provider.Claude || prior.account !== account) {
+      return fail(`only the original Claude account can resume a session`)
+    }
+  }
   const run: Run = {
     id: input.id ?? uuidV7(),
     name: input.name,

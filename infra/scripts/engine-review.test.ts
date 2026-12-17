@@ -92,17 +92,15 @@ Deno.test(`a dry run with a setup token gets HOME, PATH and CLAUDE_CODE_OAUTH_TO
   expect(calls).toEqual({ runAccount: [CWD], signIn: [`neatsoft`] })
 })
 
-Deno.test(`a dry run of a project whose account is not Claude's signs in as personal, as a read run does`, async () => {
+Deno.test(`a dry run of a project without an eligible Claude account reads no sign-in`, async () => {
   for (const provider of [Provider.Codex, Provider.Antigravity]) {
     const { deps, calls } = dryDeps(
       { account: `openai`, problem: null },
       { signIn: SETUP_TOKEN },
       provider,
     )
-    expect(await dryRunEnv(deps, CWD)).toEqual({
-      env: { HOME: `/home/owner`, PATH: `/usr/bin`, CLAUDE_CODE_OAUTH_TOKEN: SETUP_TOKEN },
-    })
-    expect(calls.signIn).toEqual([`personal`])
+    expect(await dryRunEnv(deps, CWD)).toHaveProperty(`refused`)
+    expect(calls.signIn).toEqual([])
   }
 })
 
@@ -175,4 +173,15 @@ Deno.test(`a dry run's claude gets the account's token and none of the engine's 
   for (const secret of [`engine-db-secret`, `engine-gh-secret`, `engine-own-token`]) {
     expect(JSON.stringify(answer)).not.toContain(secret)
   }
+})
+
+Deno.test(`a group pool dry run uses the same Claude fallback as a real read`, async () => {
+  const run = {
+    account: `openai`,
+    problem: null,
+    pool: { claude: `work`, available: [{ account: `work`, provider: Provider.Claude }] },
+  }
+  const { deps, calls } = dryDeps(run, { signIn: SETUP_TOKEN }, Provider.Codex)
+  await dryRunEnv(deps, CWD)
+  expect(calls.signIn).toEqual([`work`])
 })

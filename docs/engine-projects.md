@@ -115,7 +115,7 @@ the mirrored limits, so the shadow tick keeps comparing with the old engine hone
 
 ## Set the account
 
-Each project runs on one account: a profile name such as `personal`, `neatsoft` or a client's,
+Each project has one primary account ([group fallback](engine-providers.md#group-pools)): a profile name such as `personal`, `neatsoft` or a client's,
 lowercase letters, digits and dashes, up to 40. A Claude Code account's sign-in is the token file
 `~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
 (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in

@@ -146,7 +146,7 @@ run").
 
 ## Accounts
 
-A run signs in as its project's account ([engine-projects.md](engine-projects.md#set-the-account)),
+A run uses its project's account or [group fallback](engine-providers.md#group-pools),
 `personal` for a run of no project, and records it in `runs.account`. `start` refuses a run of a
 project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
@@ -160,8 +160,7 @@ both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
 The supervisor reads the file again when `claude` starts and passes a token only as
 `CLAUDE_CODE_OAUTH_TOKEN` and a key only as `ANTHROPIC_API_KEY` in the child's environment, whose
 other variables "Variables" lists: no command line, prompt, event, log, row or API answer holds
-it. A file removed in between fails the run with that error event. A run never falls back to the
-machine's default login or to another account.
+it. A file removed in between fails the run with that error event. A failed sign-in never triggers a switch to another account.
 
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported

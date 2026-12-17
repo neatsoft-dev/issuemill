@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -23,7 +24,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { getRun } from "@server/engine-runs/store.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { applyMigrations } from "./migrations.ts"
-import { onAccount } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
@@ -739,4 +740,31 @@ Deno.test(`a done run settled late ignores a done lead run that started after it
 Deno.test(`a done run settled late reads the end before it, not a failed run that started after it`, async () => {
   expect(await doneAfter([{ status: Done }, { status: Failed, startedAt: minutesAgo(5) }]))
     .toEqual(DONE_TWICE)
+})
+
+Deno.test(`group pool releases a quota hold only while an eligible alternative exists`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, `reserve`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${new Date(NOW.getTime() + 60000)}, ${uuidV7()})`
+    const config = JSON.stringify([{ group, accounts: [`personal`, `reserve`], claude: `reserve` }])
+    const vars = new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
+      `ENGINE_CODE_ROOT`,
+      TEST_INSTALL.codeRoot,
+    ], [`ENGINE_GROUP_POOLS`, config]])
+    setInstall(readInstall(vars))
+    try {
+      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
+      await sql`UPDATE engine_account_holds SET failures_wait_ms = 60000`
+      expect((await pass(sql, 2))[0].kind).toBe(DecisionKind.Skipped)
+      await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
+      await sql`DELETE FROM engine_accounts WHERE account = 'reserve'`
+      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
 })

@@ -293,3 +293,21 @@ Deno.test(`the start-up owner check logs nothing for the right case and never th
     expect(logs).toEqual([])
   }
 })
+
+Deno.test(`invalid group pools cannot silently route projects to default accounts`, () => {
+  const group = `01990000-0000-7000-8000-000000000001`
+  const pool = { group, accounts: [`work`], claude: `work` }
+  for (
+    const entry of [
+      `{`,
+      `{}`,
+      JSON.stringify([pool, pool]),
+      JSON.stringify([{ ...pool, claude: `other` }]),
+      JSON.stringify([{ ...pool, group: `bad` }]),
+    ]
+  ) {
+    expect(() => readInstall(env({ ...BASE, ENGINE_GROUP_POOLS: entry }))).toThrow(
+      `ENGINE_GROUP_POOLS`,
+    )
+  }
+})

@@ -28,11 +28,14 @@ import {
   OTHER,
   PROJECT_GROUP_SET_EVENT,
   type ProjectGroupChange,
-  type Provider,
+  Provider,
+  type ProviderPool,
   reachedLimit,
+  RunMode,
   WORKSPACE,
 } from "@domain/engine"
-import { codeProject } from "./install.ts"
+import { readRunPools } from "./group-pools.ts"
+import { codeProject, install } from "./install.ts"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
@@ -255,7 +258,7 @@ interface ProjectBinding {
 }
 
 /** The account a run of a project signs in as, or why nothing of that project may start. */
-export type RunAccount = { account: string; problem: null } | {
+export type RunAccount = { account: string; problem: null; pool?: ProviderPool } | {
   account: string | null
   problem: string
 }
@@ -265,9 +268,13 @@ export type RunAccount = { account: string; problem: null } | {
  * project's group. A project with no account is refused ({@link noAccount}), and so is one whose
  * account is in another group ({@link accountOutsideGroup}), never run on another account instead.
  * A project whose group is deleted is refused too ({@link groupDeleted}) until it moves.
- * Only a run of no project (`<code root>` itself, or outside it) signs in as `personal`.
+ * A run outside any project uses the installation default. Launches also resolve group eligibility.
  */
-export async function readRunAccount(sql: postgres.Sql, project: string): Promise<RunAccount> {
+export async function readRunAccount(
+  sql: postgres.Sql,
+  project: string,
+  launch?: { mode: RunMode; now: Date },
+): Promise<RunAccount> {
   if (project === WORKSPACE || project === OTHER) return { account: DEFAULT_ACCOUNT, problem: null }
   const binding = await readProjectBinding(sql, project)
   if (binding === null) return { account: null, problem: noAccount(project) }
@@ -277,7 +284,26 @@ export async function readRunAccount(sql: postgres.Sql, project: string): Promis
   if (binding.accountGroup !== binding.group) {
     return { account: binding.account, problem: accountOutsideGroup(binding.account) }
   }
-  return { account: binding.account, problem: null }
+  const account = binding.account
+  if (launch && install().groupPools?.some((pool) => pool.group === binding.group)) {
+    const pool = (await readRunPools(sql, install().groupPools, launch.now)).get(account)
+    if (!pool) return { account, problem: accountOutsideGroup(account) }
+    return { account, problem: null, pool }
+  }
+  // Without a configured pool only a unique Claude login in this group may handle a read.
+  if (launch && (launch.mode === RunMode.Read || launch.mode === RunMode.Plan)) {
+    const available = await sql<{ account: string; provider: Provider }[]>`
+      SELECT a.account, e.provider FROM account_groups a JOIN engine_accounts e USING (account)
+       WHERE a.group_id = ${binding.group} AND e.provider = ${Provider.Claude}
+         AND EXISTS (SELECT 1 FROM engine_accounts p
+                      WHERE p.account = ${account} AND p.provider <> ${Provider.Claude})
+         AND NOT EXISTS (SELECT 1 FROM engine_account_holds h
+                          WHERE h.account = a.account AND h.until > ${launch.now})`
+    if (available.length === 1 && available[0].account !== account) {
+      return { account, problem: null, pool: { claude: available[0].account, available } }
+    }
+  }
+  return { account, problem: null }
 }
 
 /** What an account's move came to: the change, or why nothing was written. */

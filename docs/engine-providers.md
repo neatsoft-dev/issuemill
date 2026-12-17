@@ -28,12 +28,29 @@ the set changes. Remove one of the two folders to offer it again.
 
 ## Which agent a run starts
 
-- A write or lead run starts its project's account's agent.
+- A write or lead run prefers the project's assigned account. An opted-in group can provide alternatives.
 - A read or planning run (a chat, a planning pass, the retro) always starts Claude Code: on the
-  project's account when that account is Claude's, else on `personal`. Its brief and its tool
+  project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
+  single available Claude account in its own group. Its brief and its tool
   limits (`--allowedTools`, `dontAsk`) are Claude Code's.
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
+
+### Group pools
+
+Assign accounts to their group first. Use the group's ID from `engine:settings` and set
+`ENGINE_GROUP_POOLS` in the host's engine environment to a JSON array like this one.
+
+```json
+[{"group":"01990000-0000-7000-8000-000000000001","accounts":["agy","codex","work"],"claude":"work"}]
+```
+
+Include the project's assigned account and the chosen Claude fallback in the list. On a quota
+hold, new writes and leads take the first available account in list order. A missing sign-in
+or repeated failures on the primary still stop the project. The dispatcher and launcher ignore
+accounts outside the group, offline accounts and held accounts. Read and Plan need the assigned
+Claude account or the named Claude fallback. No eligible account means no launch. A group budget
+stop still applies. Existing runs keep their account and a resume cannot switch accounts.
 
 ## What each agent takes from the harness
 

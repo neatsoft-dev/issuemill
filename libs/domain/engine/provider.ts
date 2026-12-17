@@ -4,7 +4,6 @@
  *
  * @module
  */
-import { DEFAULT_ACCOUNT } from "./account.ts"
 import { RunMode } from "./run-mode.ts"
 
 /** A coding agent the engine can run. The numbers are stored in `provider` columns. */
@@ -27,17 +26,31 @@ export interface OfferedAccount {
   provider: Provider
 }
 
+/** Accounts in configuration order after checking membership, sign-in and holds. */
+export interface ProviderPool {
+  claude: string
+  available: OfferedAccount[]
+}
+
 /**
- * The account and agent a run of `mode` starts on, given its project's `account` and that
- * account's `provider`. Read and planning runs rely on Claude Code's per-command allow list, which
- * no other agent has, so they run on the project's account only when it is Claude's, else on
- * {@link DEFAULT_ACCOUNT} with Claude Code. Write and lead runs use the project's account whatever
- * its provider.
+ * Prefer the assigned account. A configured group restricts writes to its available accounts
+ * and Read/Plan to its chosen Claude login, whose command allow list these modes require.
  */
-export function runPlacement(mode: RunMode, account: string, provider: Provider): OfferedAccount {
+export function runPlacement(
+  mode: RunMode,
+  account: string,
+  provider: Provider,
+  pool?: ProviderPool,
+): OfferedAccount | null {
   const readOnly = mode === RunMode.Read || mode === RunMode.Plan
-  if (readOnly && provider !== Provider.Claude) {
-    return { account: DEFAULT_ACCOUNT, provider: Provider.Claude }
+  if (pool) {
+    const primary = pool.available.find((entry) => entry.account === account)
+    if (!readOnly) return primary ?? pool.available[0] ?? null
+    if (primary?.provider === Provider.Claude) return primary
+    return pool.available.find((entry) =>
+      entry.account === pool.claude && entry.provider === Provider.Claude
+    ) ?? null
   }
+  if (readOnly && provider !== Provider.Claude) return null
   return { account, provider }
 }

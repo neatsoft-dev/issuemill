@@ -11,6 +11,8 @@ import type postgres from "postgres"
 import { OTHER, projectOf, projectOfSlug, RepositoryName, WORKSPACE } from "@domain/engine"
 import { processEnv } from "@spy4x/platform/server/process"
 import type { EnvReader } from "@spy4x/platform/server/process"
+import { GroupPools } from "./group-pools.ts"
+import { type } from "arktype"
 
 /** The installation's settings. */
 export interface Install {
@@ -36,6 +38,8 @@ export interface Install {
    * the Woodpecker-only parts off (the CI backlog, pipeline watches, restarts, webhook resends).
    */
   woodpeckerUrl: string | null
+  /** Ordered eligible accounts and the Claude fallback for each opted-in group. */
+  groupPools?: typeof GroupPools.infer
 }
 
 /**
@@ -141,6 +145,11 @@ export function readInstall(env: EnvReader): Install {
     .replace(/(.)\/+$/, `$1`)
   if (!ABSOLUTE.test(memoryDir)) throw new Error(`ENGINE_MEMORY_DIR must be absolute`)
   const timeZone = readTimeZone(env)
+  const raw = env.get(`ENGINE_GROUP_POOLS`)?.trim()
+  const pools = raw ? type(`string.json.parse`).to(GroupPools)(raw) : []
+  if (pools instanceof type.errors) {
+    throw new Error(`ENGINE_GROUP_POOLS must list unique groups with accounts including claude`)
+  }
   const woodpeckerUrl = readWoodpeckerUrl(env)
   return {
     owner,
@@ -151,6 +160,7 @@ export function readInstall(env: EnvReader): Install {
     memoryDir,
     timeZone,
     woodpeckerUrl,
+    ...(pools.length ? { groupPools: pools } : {}),
   }
 }
 

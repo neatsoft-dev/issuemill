@@ -84,8 +84,14 @@ export async function dryRunEnv(
     refused: `the dry run cannot sign in${account === null ? `` : ` as ${account}`}: ${cause}`,
   })
   if (run.problem !== null) return refused(run.account, run.problem)
-  // A dry run is a read run: one whose account is not Claude's runs as personal (`runPlacement`).
-  const { account } = runPlacement(RunMode.Read, run.account, await deps.provider(run.account))
+  const placement = runPlacement(
+    RunMode.Read,
+    run.account,
+    await deps.provider(run.account),
+    run.pool,
+  )
+  if (!placement) return refused(run.account, `no eligible Claude account in its group`)
+  const { account } = placement
   const reading = await deps.signIn(account)
   if (reading.signIn === null) return refused(account, noSignIn(account, reading.cause))
   return { env: { ...reviewEnv(deps.get), ...claudeAgent.signInEnv(reading.signIn) } }
@@ -104,7 +110,8 @@ export async function askSignedIn(
   timeoutMs: number,
 ): Promise<{ code: number; text: string }> {
   const ready = await dryRunEnv({
-    runAccount: (dir) => readRunAccount(sql, codeProject(null, dir)),
+    runAccount: (dir) =>
+      readRunAccount(sql, codeProject(null, dir), { mode: RunMode.Read, now: new Date() }),
     signIn: (account) => signIn(Provider.Claude, account),
     provider: (account) => readAccountProvider(sql, account),
     get: (name) => processEnv.get(name),

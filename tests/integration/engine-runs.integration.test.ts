@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -96,7 +97,7 @@ import {
 } from "@server/engine-runs/testing/agy-stream.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { applyMigrations } from "./migrations.ts"
-import { onAccount, otherGroup } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
  * The run lifecycle (docs/engine-runs.md) on a real Postgres with every migration applied, with
@@ -2639,6 +2640,7 @@ Deno.test(`a Codex run whose subagents' files cannot be read records its own est
 Deno.test(`a read run of a Codex project runs Claude Code on personal`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
     const id = await started(w, { ...CODEX_INPUT, mode: RunMode.Read })
     const run = (await getRun(sql, id))!
     expect([run.account, run.provider]).toEqual([`personal`, Provider.Claude])
@@ -3208,4 +3210,87 @@ Deno.test(`a newer usage reading announces an engine change, an older one kept o
       expect(await hints.fence()).toBe(before + 1)
     })
   )
+})
+
+Deno.test(`group pool keeps Read and Plan on group Claude and switches writes only on quota`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, `neatsoft`)
+    const other = await otherGroup(sql)
+    await accountInGroup(sql, `outside`, other)
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES
+      ('neatsoft', ${Provider.Claude}), ('outside', ${Provider.Antigravity})`
+    const config = JSON.stringify([{
+      group,
+      accounts: [CODEX_ACCOUNT, `outside`, `neatsoft`],
+      claude: `neatsoft`,
+    }, { group: other, accounts: [`outside`, `other-claude`], claude: `other-claude` }])
+    const vars = new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
+      `ENGINE_CODE_ROOT`,
+      TEST_INSTALL.codeRoot,
+    ], [`ENGINE_GROUP_POOLS`, config]])
+    setInstall(readInstall(vars))
+    try {
+      for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write]) {
+        const id = await started(w, { ...CODEX_INPUT, mode })
+        expect((await getRun(sql, id))!.account).toBe(
+          mode === RunMode.Write ? CODEX_ACCOUNT : `neatsoft`,
+        )
+      }
+      const until = new Date(T0.getTime() + 60000)
+      await sql`INSERT INTO engine_account_holds (account, until, run_id)
+        VALUES (${CODEX_ACCOUNT}, ${until}, ${uuidV7()})`
+      const id = await started(w, CODEX_INPUT)
+      expect((await getRun(sql, id))!.account).toBe(`neatsoft`)
+      await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${group}`
+      expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
+      await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${group}`
+      await sql`INSERT INTO engine_account_holds (account, until, run_id)
+        VALUES ('neatsoft', ${until}, ${uuidV7()})`
+      for (const mode of [RunMode.Read, RunMode.Write]) {
+        expect((await start(w.deps, { ...CODEX_INPUT, mode })).code).not.toBe(0)
+      }
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})
+
+Deno.test(`a group pool is optional but an unconfigured group never borrows personal`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const group = await otherGroup(sql)
+    await accountInGroup(sql, CODEX_ACCOUNT, group)
+    await onAccount(sql, `codex-app`, CODEX_ACCOUNT)
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES
+      (${CODEX_ACCOUNT}, ${Provider.Codex}), ('personal', ${Provider.Claude})`
+    const input = { ...CODEX_INPUT, mode: RunMode.Read }
+    expect((await start(w.deps, input)).code).not.toBe(0)
+    await accountInGroup(sql, `neatsoft`, group)
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('neatsoft', ${Provider.Claude})`
+    expect((await getRun(sql, await started(w, input)))!.account).toBe(`neatsoft`)
+  })
+})
+
+Deno.test(`a group pool lets the same Claude fallback resume its own read`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    const input = { ...CODEX_INPUT, mode: RunMode.Read }
+    const resume = await started(w, input)
+    expect((await start(w.deps, { ...input, resume })).code).toBe(0)
+  })
+})
+
+Deno.test(`a group pool cannot resume another Claude account's session after a move`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal'), ('neatsoft')`
+    await onAccount(sql, `codex-app`, `neatsoft`)
+    const input = { ...CODEX_INPUT, mode: RunMode.Read }
+    const resume = await started(w, input)
+    await onAccount(sql, `codex-app`, `personal`)
+    expect((await start(w.deps, { ...input, resume })).code).not.toBe(0)
+  })
 })
