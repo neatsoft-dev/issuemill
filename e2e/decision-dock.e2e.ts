@@ -159,7 +159,7 @@ test.describe("the decision dock", () => {
     }
   })
 
-  test("on Projects it answers the oldest decision with Undo, counts a new one over the socket, and Now has none", async ({ page, request }) => {
+  test("on Projects it answers a decision with Undo, counts a new one over the socket, and Now has none", async ({ page, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
     const email = `e2e-decision-dock-${tag}@example.com`
@@ -250,6 +250,66 @@ test.describe("the decision dock", () => {
       await page.locator(`a[href="/"]`).first().click()
       await expect(page.locator("[data-e2e=now-needs-row]").first()).toBeVisible()
       await expect(toggle).toHaveCount(0)
+    } finally {
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
+  test("holds every kind, newest first, filters by kind and wraps Next on the last row", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-decision-dock-kinds-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpAdmin(request, email)
+      const run = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${tag}` },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+      const runId = ((await run.json()) as { id: string }).id
+      asks.push(
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Kinds ship ${tag}?`,
+          options: [{ label: `Ship today`, detail: `` }, { label: `Wait`, detail: `` }],
+          runId,
+          minutesAgo: 43_200,
+        }),
+        await openAsk(request, {
+          kind: `manual`,
+          question: `Kinds rotate ${tag}`,
+          context: `The old key expires on Friday.`,
+          minutesAgo: 43_199,
+        }),
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await keepOnlyAsks(page, tag)
+      await signIn(page, email, password)
+      const toggle = page.locator("[data-e2e=dock-toggle]")
+      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
+      const position = page.locator("[data-e2e=decision-dock-position]")
+      await gotoApp(page, `/projects`, question)
+      // Newest first: the manual step leads, and both kinds count.
+      await expect(question).toHaveText(`Kinds rotate ${tag}`)
+      await expect(position).toHaveText(`1 of 2`)
+      // Next on the last row goes back to the first.
+      await page.locator("[data-e2e=decision-dock-next]").click()
+      await expect(question).toHaveText(`Kinds ship ${tag}?`)
+      await page.locator("[data-e2e=decision-dock-next]").click()
+      await expect(question).toHaveText(`Kinds rotate ${tag}`)
+      // The filter narrows to one kind and back; the toggle keeps the total.
+      await page.locator("[data-e2e=decision-dock-filter-decision]").check({ force: true })
+      await expect(question).toHaveText(`Kinds ship ${tag}?`)
+      await expect(position).toHaveCount(0)
+      expect(await dockCount(toggle)).toBe(2)
+      await page.locator("[data-e2e=decision-dock-filter-all]").check({ force: true })
+      await expect(position).toHaveText(`1 of 2`)
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })

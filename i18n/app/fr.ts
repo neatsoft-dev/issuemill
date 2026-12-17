@@ -2313,6 +2313,10 @@ export default {
   "DecisionDock.next": "Suivante",
   "DecisionDock.newDecision": "Nouvelle décision de {project}.",
   "DecisionDock.newQuestion": "Nouvelle question de {project}.",
+  "DecisionDock.newItem": "{kind} de {project}.",
+  "DecisionDock.filterLegend": "Type",
+  "DecisionDock.filterAll": "Tous",
+  "DecisionDock.filterOption": "{label} {count}",
   "DecisionDock.answeredElsewhere": "Déjà répondu ailleurs.",
   "DecisionDock.allAnswered": "Tout est répondu.",
   "DecisionDock.offline":

@@ -250,6 +250,9 @@ const WAITING_BADGES: Record<string, KindLabel> = {
   blocked: { text: `WaitingKind.blocked`, color: `orange` },
 }
 
+/** The known kinds of "Needs you" row, in the order of their badges. */
+export const WAITING_KIND_ORDER: readonly string[] = Object.keys(WAITING_BADGES)
+
 /** The badge of a "Needs you" row's kind; an unknown kind shows as it is. */
 export function waitingBadge(kind: string, t: Translator<string>): KindLabel {
   if (!Object.hasOwn(WAITING_BADGES, kind)) return { text: kind, color: `gray` }

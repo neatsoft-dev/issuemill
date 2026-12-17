@@ -167,17 +167,27 @@ describe(`what the dock holds`, () => {
     expect(one(`dock`)).toBeNull()
   })
 
-  it(`keeps blocked and outside-author rows out of the dock, while the rail's count keeps them`, () => {
+  it(`holds every unanswered kind, newest first, as many as the rail's count`, () => {
     const rows = [
-      ask({ title: `Blocked`, kind: `blocked`, ask: false, askId: null }),
-      ask({ title: `Outside`, kind: `outside` }),
+      ask({ title: `Blocked`, kind: `blocked`, ask: false, askId: null, since: ago(50) }),
+      ask({ title: `Outside`, kind: `outside`, since: ago(40) }),
       ask({ title: `Decide`, since: ago(10) }),
-      ask({ title: `Asked`, kind: `question`, since: ago(30) }),
+      ask({ title: `Manual`, kind: `manual`, since: ago(30) }),
       ask({ title: `Done`, answer: { id: `x` } as WaitingRow[`answer`] }),
     ]
-    expect(dockRows(rows).map((row) => row.title)).toEqual([`Asked`, `Decide`])
+    expect(dockRows(rows).map((row) => row.title)).toEqual([
+      `Decide`,
+      `Manual`,
+      `Outside`,
+      `Blocked`,
+    ])
     const overview = { waiting: { rows }, banner: {} } as Parameters<typeof needsYouCount>[0]
     expect(needsYouCount(overview)).toBe(4)
+  })
+
+  it(`keeps the input order of rows that wait since the same time`, () => {
+    const rows = [ask({ title: `A` }), ask({ title: `B`, kind: `manual` }), ask({ title: `C` })]
+    expect(dockRows(rows).map((row) => row.title)).toEqual([`A`, `B`, `C`])
   })
 
   it(`skips the rows of the run whose page is open, which that page answers in place`, () => {
@@ -228,7 +238,113 @@ describe(`the dock's header`, () => {
   })
 })
 
+describe(`the kind filter and wrapping`, () => {
+  const chip = (kind: string) => one(`decision-dock-filter-${kind}`) as HTMLInputElement | null
+  const position = () => one(`decision-dock-position`)?.textContent
+  const mixed = () => [
+    ask({ title: `D1`, since: ago(10) }),
+    ask({ title: `M1`, kind: `manual`, since: ago(20) }),
+    ask({ title: `D2`, since: ago(30) }),
+  ]
+
+  it(`scrolls a focused chip's whole label into view, not only its hidden radio`, async () => {
+    await mount({ rows: mixed() })
+    const scrolled: Element[] = []
+    const label = chip(`manual`)!.closest(`label`)!
+    label.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    await act(() => chip(`manual`)!.focus())
+    expect(scrolled).toEqual([label])
+  })
+
+  it(`shows no filter while one kind waits`, async () => {
+    await mount({ rows: [ask(), ask({ title: `Other` })] })
+    expect(chip(`all`)).toBeNull()
+    expect(document.querySelector(`input[name=decision-dock-kind]`)).toBeNull()
+  })
+
+  it(`offers All and each waiting kind with its count, in the badges' order`, async () => {
+    await mount({ rows: [ask({ kind: `manual` }), ask({ title: `D1` }), ask({ title: `D2` })] })
+    const labels = [...document.querySelectorAll(`input[name=decision-dock-kind]`)]
+      .map((radio) => radio.closest(`label`)?.textContent)
+    expect(labels).toEqual([`All 3`, `Decision 2`, `Manual step 1`])
+  })
+
+  it(`narrows to one kind, counts the position in it, keeps the toggle's total, and goes back`, async () => {
+    await mount({ rows: mixed() })
+    expect(question()!.textContent).toBe(`D1`)
+    await act(() => chip(`decision`)!.click())
+    expect(position()).toBe(`1 of 2`)
+    await act(() => one(`decision-dock-next`)!.click())
+    expect(question()!.textContent).toBe(`D2`)
+    await act(() => chip(`manual`)!.click())
+    expect(question()!.textContent).toBe(`M1`)
+    expect(position()).toBeUndefined()
+    expect(toggle().getAttribute(`aria-label`)).toBe(`Needs your answer: 3`)
+    await act(() => chip(`all`)!.click())
+    expect(question()!.textContent).toBe(`D1`)
+    expect(position()).toBe(`1 of 3`)
+  })
+
+  it(`falls back to All when the last row of the chosen kind leaves`, async () => {
+    const rows = mixed()
+    const dock = await mount({ rows })
+    await act(() => chip(`manual`)!.click())
+    await dock.set({ rows: [rows[0], rows[2]] })
+    expect(chip(`all`)).toBeNull()
+    expect(position()).toBe(`1 of 2`)
+    expect(question()!.textContent).toBe(`D1`)
+  })
+
+  it(`forgets the chosen kind after the fallback, so a new row of it replaces nothing`, async () => {
+    const rows = mixed()
+    const dock = await mount({ rows })
+    await act(() => chip(`manual`)!.click())
+    await dock.set({ rows: [rows[0], rows[2]] })
+    await dock.set({
+      rows: [rows[0], rows[2], ask({ title: `M2`, kind: `manual`, since: ago(1) })],
+    })
+    expect(question()!.textContent).toBe(`D1`)
+    expect(chip(`all`)!.checked).toBe(true)
+  })
+
+  it(`falls back to All while other kinds still wait`, async () => {
+    const rows = [...mixed(), ask({ title: `B1`, kind: `blocked`, ask: false, since: ago(40) })]
+    const dock = await mount({ rows })
+    await act(() => chip(`manual`)!.click())
+    await dock.set({ rows: [rows[0], rows[2], rows[3]] })
+    expect(chip(`all`)!.checked).toBe(true)
+    expect(position()).toBe(`1 of 3`)
+  })
+
+  it(`wraps Next on the last row and Previous on the first, in the list and in a filter`, async () => {
+    await mount({ rows: mixed() })
+    const previous = () => one(`decision-dock-previous`) as HTMLButtonElement
+    const next = () => one(`decision-dock-next`) as HTMLButtonElement
+    expect(previous().disabled).toBe(false)
+    await act(() => previous().click())
+    expect(position()).toBe(`3 of 3`)
+    expect(next().disabled).toBe(false)
+    await act(() => next().click())
+    expect(position()).toBe(`1 of 3`)
+    await act(() => chip(`decision`)!.click())
+    await act(() => previous().click())
+    expect(question()!.textContent).toBe(`D2`)
+    await act(() => next().click())
+    expect(question()!.textContent).toBe(`D1`)
+  })
+})
+
 describe(`a new item`, () => {
+  it(`announces a row of another kind with its badge and project`, async () => {
+    const first = ask()
+    const dock = await mount({ rows: [first], open: false })
+    await dock.set({ rows: [first, ask({ kind: `manual`, project: `seed` })] })
+    expect(announced()).toContain(`Manual step from`)
+    expect(announced()).toContain(`seed`)
+  })
+
   it(`keeps a collapsed dock collapsed, adds one to the count and is announced politely`, async () => {
     const first = ask({ title: `First` })
     const dock = await mount({ rows: [first], open: false })
@@ -391,6 +507,16 @@ describe(`answering in the dock`, () => {
 })
 
 describe(`the dock's state and keys`, () => {
+  it(`does not move on j typed in the note field`, async () => {
+    await mount({
+      rows: [ask({ kind: `question`, options: [] }), ask({ title: `Second`, kind: `question` })],
+    })
+    const field = document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)!
+    await focus(field)
+    await press(`j`, field)
+    expect(one(`decision-dock-position`)!.textContent).toBe(`1 of 2`)
+  })
+
   it(`expands and focuses the question on Answer next (a)`, async () => {
     const dock = await mount({ open: false })
     await dock.set({ focusRequest: 1 })

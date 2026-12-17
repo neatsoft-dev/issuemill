@@ -107,13 +107,15 @@ already answered or closed. Nothing changed." and reads again; any other error s
 
 **The decision dock** (`libs/ui/decision-dock.tsx`, spy4x/ringmaster#473) answers on every other
 operator page. It is preact-components' `Dock` at the bottom, titled "Needs your answer", and holds
-only the unanswered decisions and questions of every project, oldest first; blocked rows, outside
-authors' items and manual steps stay on Now, whose rail badge still counts everything. On a run's
+every unanswered row of every project and kind, newest first (blocked rows and the rest answer with
+"Mark done", as on Now). Once two kinds wait, chips above the answer filter it by kind ("All" and
+each kind, with its counts; not kept, and All again when the chosen kind has no rows left), and
+**Previous** and **Next** wrap around. The toggle's count stays the total. On a run's
 page it leaves out that run's rows, which the page answers in place. It starts expanded on a
 desktop and collapsed on a phone, and keeps the owner's choice on this device
 (`apps/spa/src/state/decision-dock.ts`). A new row never expands it, never replaces the row being
 read and never takes focus: the count rises and a polite announcement says "New decision from
-seed." Its header names the project and issue (or "run"), linked to the run, then "2 of 5",
+seed." (another kind: "Manual step from seed."). Its header names the project and issue (or "run"), linked to the run, then "2 of 5",
 **Previous** and **Next** (`k`, `j`) and **Collapse**; the card is Now's `AnswerBody`, with only the
 age and "Open on GitHub" on its meta line. `a` expands it and focuses the question; Escape
 collapses it, except in a note with text. `1`–`9`, `e`, `n`, `j` and `k` act only while focus is in

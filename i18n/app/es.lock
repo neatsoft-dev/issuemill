@@ -281,8 +281,12 @@ ConfirmSignUpScreen.unknown	b6b0c203ede3c12c
 ConfirmSignUpScreen.unknownColon	76a71d075ec143ba
 DecisionDock.allAnswered	0f9ca7b4c355ac4a
 DecisionDock.answeredElsewhere	f7198aca6572f30a
+DecisionDock.filterAll	a52ace420f2175d0
+DecisionDock.filterLegend	f5387f9bb6ed7031
+DecisionDock.filterOption	ce5efaf46c9edcae
 DecisionDock.issue	4404a0cc16be2e91
 DecisionDock.newDecision	620fd2440eff3a60
+DecisionDock.newItem	a53165470050feec
 DecisionDock.newQuestion	9850d2c6db5e2dd8
 DecisionDock.next	1ff57a29d7c9d11b
 DecisionDock.offline	3cad067ac180e8ba

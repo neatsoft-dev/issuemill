@@ -1,7 +1,8 @@
 /**
- * The decision dock (spy4x/ringmaster#473): the owner's unanswered decisions and questions, across
- * all projects and oldest first, in preact-ui's `Dock` on every signed-in page but Now, answered
- * one at a time with the answer panel's form ({@link AnswerBody}).
+ * The decision dock (spy4x/ringmaster#473): everything that waits on the owner, of every kind,
+ * across all projects and newest first, in preact-ui's `Dock` on every signed-in page but Now,
+ * answered one at a time with the answer panel's form ({@link AnswerBody}). A filter narrows it to
+ * one kind, and Previous and Next wrap around.
  *
  * A new item never expands a collapsed dock, never replaces the item being read and never takes
  * focus: the count changes and a polite live region says what arrived. An answer moves focus to
@@ -17,9 +18,10 @@ import { isolate } from "@spy4x/preact-ui/bdi"
 import { hotkeyClickBinding, useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
 import { waitingKey, type WaitingRow } from "@domain/engine"
-import { issueNumber } from "./engine-overview-text.ts"
+import { issueNumber, WAITING_KIND_ORDER, waitingBadge } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import {
   AnswerBody,
@@ -32,20 +34,15 @@ import {
 import type { AnswerState } from "./now-screen.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 
-/** The kinds of row the dock answers: the rest (blocked, outside authors, to-dos) stay on Now. */
-const DOCK_KINDS: ReadonlySet<string> = new Set([`decision`, `question`])
-
 /**
- * The rows the dock holds, oldest first: the unanswered decisions and questions among `rows`,
- * without those of the run `skipRun`, whose page answers them in place.
+ * The rows the dock holds, newest first (rows that wait since the same time keep their order): the
+ * unanswered rows of every kind among `rows`, without those of the run `skipRun`, whose page
+ * answers them in place.
  */
 export function dockRows(rows: readonly WaitingRow[], skipRun: string | null = null): WaitingRow[] {
   return rows
-    .filter((row) =>
-      row.ask && row.answer === null && DOCK_KINDS.has(row.kind) &&
-      (skipRun === null || row.runId !== skipRun)
-    )
-    .sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+    .filter((row) => row.answer === null && (skipRun === null || row.runId !== skipRun))
+    .sort((a, b) => Date.parse(b.since) - Date.parse(a.since))
 }
 
 /** Whether the page at `path` has the dock: every signed-in page but Now, which lists the rows. */
@@ -135,8 +132,21 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
   const elsewhere = useRef(false)
   const wasVisible = useRef(false)
 
+  // The kind the owner narrowed to (`` is All); not kept, and All again once none of it waits.
+  const [kind, setKind] = useState(``)
+
   const shown = rows === null ? null : dockRows(rows, props.skipRun ?? null)
-  const list = shown ?? []
+  const all = shown ?? []
+  const kinds = [...new Set(all.map((row) => row.kind))].sort((a, b) => {
+    const rank = (k: string) => WAITING_KIND_ORDER.indexOf(k) >>> 0
+    return rank(a) - rank(b)
+  })
+  const filter = kinds.length > 1 && kinds.includes(kind) ? kind : ``
+  const list = filter === `` ? all : all.filter((row) => row.kind === filter)
+  // Forget a choice the dock fell back from, so a new row of that kind never turns it back on.
+  useEffect(() => {
+    if (filter !== kind) setKind(filter)
+  }, [filter, kind])
   const visible = dockVisible(shown, open, status, props.saving)
 
   // What arrived since the last render, announced in every state. Every run's rows count, so a
@@ -148,10 +158,13 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
       for (const row of fresh) known.current.add(waitingKey(row))
       const newest = fresh.at(-1)
       if (newest) {
-        announcement.current = t.t(
-          newest.kind === `question` ? `DecisionDock.newQuestion` : `DecisionDock.newDecision`,
-          { project: isolate(newest.project) },
-        )
+        const project = isolate(newest.project)
+        announcement.current = newest.kind === `decision` || newest.kind === `question`
+          ? t.t(
+            newest.kind === `question` ? `DecisionDock.newQuestion` : `DecisionDock.newDecision`,
+            { project },
+          )
+          : t.t(`DecisionDock.newItem`, { kind: waitingBadge(newest.kind, t).text, project })
       }
     }
   }
@@ -233,12 +246,19 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
   ], { enabled: inside && open && list.length > 1 })
 
   const move = (step: 1 | -1) => {
-    const target = list[index + step]
-    if (!target) return
-    current.current = waitingKey(target)
-    place.current = index + step
+    const to = (index + step + list.length) % list.length
+    current.current = waitingKey(list[to])
+    place.current = to
     focusNext.current = `question`
     rerender((count) => count + 1)
+  }
+
+  // A new filter shows its newest row.
+  const filterBy = (value: string) => {
+    const first = (value === `` ? all : all.filter((row) => row.kind === value))[0]
+    current.current = waitingKey(first)
+    place.current = 0
+    setKind(value)
   }
 
   const live = (
@@ -276,7 +296,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
         onOpenChange={onOpenChange}
         label={t.t(`DecisionDock.title`)}
         // No badge for 0: "All answered." already says it, and a 0 badge carries no meaning.
-        count={list.length > 0 ? list.length : undefined}
+        count={all.length > 0 ? all.length : undefined}
         labels={{ toggle: (_label, count) => t.t(`DecisionDock.toggle`, { count }) }}
         onFocusWithinChange={setInside}
         header={row === null ? undefined : (
@@ -296,7 +316,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
                   label={t.t(`DecisionDock.previous`)}
                   keys={MOVE_KEYS.previous}
                   singleKeys={singleKeys}
-                  disabled={index <= 0}
+                  disabled={false}
                   onClick={() => move(-1)}
                   e2e="decision-dock-previous"
                 >
@@ -307,7 +327,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
                   label={t.t(`DecisionDock.next`)}
                   keys={MOVE_KEYS.next}
                   singleKeys={singleKeys}
-                  disabled={index >= list.length - 1}
+                  disabled={false}
                   onClick={() => move(1)}
                   e2e="decision-dock-next"
                 >
@@ -319,6 +339,40 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
         )}
       >
         <div class="flex flex-col gap-4" data-e2e="decision-dock">
+          {kinds.length > 1 && (
+            // A chip's radio is a 1 px hidden box, so the browser would bring only that into view.
+            <div
+              onFocusIn={(event) =>
+                (event.target as Element).closest(`label`)?.scrollIntoView({
+                  block: `nearest`,
+                  inline: `nearest`,
+                })}
+            >
+              <RadioChips
+                legend={t.t(`DecisionDock.filterLegend`)}
+                hideLegend
+                // While the dock is a sheet, the chips scroll sideways (ui-layout.md): `min-w-0` lets
+                // the fieldset shrink below its chips, and the padding keeps the focus ring.
+                class="min-w-0"
+                optionsClass="max-md:flex-nowrap max-md:overflow-x-auto max-md:-m-1 max-md:p-1"
+                name="decision-dock-kind"
+                value={filter}
+                onChange={filterBy}
+                options={[``, ...kinds].map((value) => ({
+                  value,
+                  label: t.t(`DecisionDock.filterOption`, {
+                    label: value === ``
+                      ? t.t(`DecisionDock.filterAll`)
+                      : waitingBadge(value, t).text,
+                    count: value === ``
+                      ? all.length
+                      : all.filter((row) => row.kind === value).length,
+                  }),
+                  inputAttributes: { "data-e2e": `decision-dock-filter-${value || `all`}` },
+                }))}
+              />
+            </div>
+          )}
           <AnswerStatusLine status={line} onUndo={props.onUndo} />
           {!props.online && row !== null
             ? (
