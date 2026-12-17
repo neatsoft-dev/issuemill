@@ -1309,6 +1309,17 @@ Deno.test(`repoName reads a renamed repository's current name and throws on a fa
   await expect(github.repoName(`acme/..`)).rejects.toThrow(`is no owner/repo#n`)
 })
 
+Deno.test(`defaultBranch reads a repository's default branch and throws on a failure or an empty answer`, async () => {
+  const { fake, github } = setup()
+  fake.defaultBranches.set(`acme/shop`, `trunk`)
+  expect(await github.defaultBranch(`acme/shop`)).toBe(`trunk`)
+  expect(fake.calls[0]).toEqual([`gh`, `api`, `repos/acme/shop`, `--jq`, `.default_branch`])
+  fake.failing.add(`default-branch acme/store`)
+  await expect(github.defaultBranch(`acme/store`)).rejects.toThrow(`gh api failed: HTTP 502`)
+  fake.defaultBranches.set(`acme/blank`, ``)
+  await expect(github.defaultBranch(`acme/blank`)).rejects.toThrow(`answered no default branch`)
+})
+
 Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find is left out`, async () => {
   const { fake, github } = setup()
   expect(await github.namedPulls([])).toEqual(new Map())

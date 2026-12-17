@@ -474,6 +474,9 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+/** The head key of a record kept per PR instead of per head ({@link RedAct.MainMerged}). */
+const PER_PR = ``
+
 /** What merge on green did about a red head, once per head each (`ci_red_heads`). */
 export enum RedAct {
   Restarted = 1,
@@ -500,6 +503,12 @@ export enum RedAct {
    * the row's age tells {@link holdChecks} when {@link TRIGGER_GRACE_MS} is up.
    */
   Triggered = 10,
+  /**
+   * The engine merged main into the PR for an untouched red; recorded per PR, not per head, under
+   * the head key `''`, so a PR gets one such merge and a later untouched red takes the restart and
+   * lead path.
+   */
+  MainMerged = 11,
 }
 
 /** How often an act on a head was recorded, and when first. */
@@ -707,7 +716,11 @@ async function triggerLost(
  * cannot tell a restarted head from a new one. A head not restarted before whose every failing test
  * is in a file the PR does not change, while main is green, gets the base branch merged in
  * ({@link mergeBase}) instead of a restart: the fix is likely on main, and CI runs again on the
- * merge. A merge that adds nothing or stopped restarts as usual.
+ * merge. Two rules limit it: the PR's base must be the repository's default branch, the one whose
+ * state is read (a base that differs, or a default branch that cannot be read, restarts as
+ * usual); and a PR gets one such merge, not one per head ({@link RedAct.MainMerged}), so a later
+ * untouched red restarts and goes to a lead run. A merge that adds nothing or stopped restarts as
+ * usual and gives that record back.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -733,15 +746,21 @@ async function settleRed(
     // A fix on a green main that the branch lacks is the likely cause: CI runs again on the merge.
     if (
       call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green &&
-      !await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted)
+      !await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted) &&
+      !await deps.redHeads.has(pr.pr, PER_PR, RedAct.MainMerged) &&
+      view.baseRefName === await deps.github.defaultBranch(repo).catch(() => null)
     ) {
       if (!pr.live) {
         return `would merge main (origin/${view.baseRefName}) into its branch at ${head}`
       }
-      const because = `its checks failed only in files the PR does not change while main is green`
-      const { merged, line } = await mergeBase(pr, view, because, deps)
-      if (line !== null) return line
-      if (merged.kind === MainMerged.Stopped) stopped = `; merging main stopped: ${merged.why}`
+      // Recorded first, like the other acts; a claim another sweep won falls through to a restart.
+      if (await deps.redHeads.claim(pr.pr, PER_PR, RedAct.MainMerged, pr.item)) {
+        const because = `its checks failed only in files the PR does not change while main is green`
+        const { merged, line } = await mergeBase(pr, view, because, deps)
+        if (line !== null) return line
+        await deps.redHeads.release(pr.pr, PER_PR, RedAct.MainMerged)
+        if (merged.kind === MainMerged.Stopped) stopped = `; merging main stopped: ${merged.why}`
+      }
     }
     if (!pr.live) return `would restart ${what}`
     if (await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {

@@ -2230,8 +2230,8 @@ Deno.test(`a wip-only trigger GitHub refuses is one line, and a later sweep trie
 // A red pipeline (docs/engine-queue.md, "A red pipeline").
 
 const RED_URL = pipelineUrl(41)
-const redView = () =>
-  view({ statusCheckRollup: [{ ...status(`ci`, `FAILURE`), targetUrl: RED_URL }] })
+const redView = (over: Record<string, unknown> = {}) =>
+  view({ statusCheckRollup: [{ ...status(`ci`, `FAILURE`), targetUrl: RED_URL }], ...over })
 /** How a lead run on {@link redView} is told where to read the failure. */
 const READ_RED = `. Read the failed check's log ("${RED_URL}") before you change anything.`
 
@@ -2316,6 +2316,9 @@ const untouchedBy = (gh: FakeGh, fakes: Fakes) => {
   gh.pullFiles.set(PR, { files: [{ path: `src/b.ts` }] })
 }
 
+/** The row of a merge of main, kept per PR under the head `''`. */
+const MAIN_MERGED_ROW = `${PR}@:${RedAct.MainMerged}`
+
 const MERGED_MAIN = `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}`
 
 Deno.test(`a PR red only in untouched files while main is green gets main merged in, not a restart`, async () => {
@@ -2334,7 +2337,7 @@ Deno.test(`a PR red only in untouched files while main is green gets main merged
   }])
   expect(ci.restarts).toEqual([])
   expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
+  expect([...heads.rows.keys()]).toEqual([MAIN_MERGED_ROW])
   const comments = posted(writes)
   expect(comments).toHaveLength(1)
   expect(comments[0].body).toContain(
@@ -2368,6 +2371,7 @@ Deno.test(`a PR red in untouched files whose head holds main already is restarte
   expect(merges.calls).toHaveLength(1)
   expect(ci.restarts).toEqual([`3/41`])
   expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
+  expect(heads.rows.has(MAIN_MERGED_ROW)).toBe(false)
   expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
 })
 
@@ -2431,6 +2435,71 @@ Deno.test(`a PR of a project in shadow mode red in untouched files only says it 
     [],
     [],
   ])
+})
+
+Deno.test(`a PR red in untouched files whose base is not the default branch is restarted, with no merge of main`, async () => {
+  const { ci, heads, log, merges } = await run([candidate()], (gh, f) => {
+    untouchedBy(gh, f)
+    gh.mergeViews.set(PR, redView({ baseRefName: `release` }))
+    gh.defaultBranches.set(REPO, `main`)
+  })
+  expect(merges.calls).toEqual([])
+  expect(ci.restarts).toEqual([`3/41`])
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
+  expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
+})
+
+Deno.test(`a PR red in untouched files whose default branch cannot be read is restarted, with no merge of main`, async () => {
+  const { ci, log, merges } = await run([candidate()], (gh, f) => {
+    untouchedBy(gh, f)
+    gh.failing.add(`default-branch ${REPO}`)
+  })
+  expect(merges.calls).toEqual([])
+  expect(ci.restarts).toEqual([`3/41`])
+  expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
+})
+
+Deno.test(`a PR gets main merged in once: a later head red in untouched files is restarted, then goes to a lead run`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+  await fakes.heads.claim(PR, ``, RedAct.MainMerged, `acme/rostok#1`)
+  const first = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(first.merges.calls).toEqual([])
+  expect(first.ci.restarts).toEqual([`3/41`])
+  expect(first.leads.started).toEqual([])
+  const second = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(second.merges.calls).toEqual([])
+  expect(second.leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: it failed again after one restart at aaaaaaa${READ_RED}`,
+  ])
+})
+
+Deno.test(`a merge of main that pushed nothing gives the once-per-PR row back`, async () => {
+  for (const answer of [{ kind: MainMerged.Nothing }, stopped(`it is a fork`)] as MainMerge[]) {
+    const { heads } = await run(
+      [candidate()],
+      untouchedBy,
+      undefined,
+      mergingTo(answer),
+    )
+    expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
+  }
+})
+
+Deno.test(`a shadow PR whose base is not the default branch says it would restart`, async () => {
+  const { log, merges } = await run([candidate({ live: false })], (gh, f) => {
+    untouchedBy(gh, f)
+    gh.mergeViews.set(PR, redView({ baseRefName: `release` }))
+  })
+  expect(log).toEqual([`merge-green: ${PR} would restart 1 pipeline(s) on untouched`])
+  expect(merges.calls).toEqual([])
+})
+
+Deno.test(`a shadow PR whose main was merged in before says it would restart`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+  await fakes.heads.claim(PR, ``, RedAct.MainMerged, `acme/rostok#1`)
+  const { log, merges } = await run([candidate({ live: false })], untouchedBy, undefined, fakes)
+  expect(log).toEqual([`merge-green: ${PR} would restart 1 pipeline(s) on untouched`])
+  expect(merges.calls).toEqual([])
 })
 
 Deno.test(`a red PR sent to a lead run does not get main merged in`, async () => {

@@ -1083,7 +1083,7 @@ pipeline, its failed steps are read, service containers left out:
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
 | Every failing check timed out loading the page, in any file                          | The pipelines restarted, once per head |
 | Failing tests in known files, one changed by the PR, or PR files unread or 100+      | A lead run                             |
-| Failing tests in untouched files only, main green, head not restarted                | Main merged in, no restart             |
+| Failing tests in untouched files only, main green, default base, first for the PR    | Main merged in, no restart             |
 | Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
@@ -1793,7 +1793,11 @@ the new head then has no gate.
 A red PR gets the same merge without a conflict: when every failing test is in a known file the PR
 does not change (an `untouched` fault), the newest finished commit of main is green and this head
 was not restarted before, the engine merges `origin/<base>` in instead of restarting, because the
-fix is likely on main and the branch lacks it. The comment says the checks failed only in files the
+fix is likely on main and the branch lacks it. Only a PR whose base is the repository's default
+branch gets it (a base that differs, or a default branch that cannot be read, restarts as before),
+and a PR gets it once, not once per head: its `ci_red_heads` row (act 11, under the head `''`) is
+written before the merge and given back when the merge adds nothing or stops, so a later untouched
+red restarts and goes to a lead run. The comment says the checks failed only in files the
 PR does not change while main is green, and the rest is as above. A merge that adds nothing (main
 is in the head already) or stopped (a fork, a conflict, a refused push) restarts the pipelines as
 before, and its line says why it stopped; a head restarted before goes to a lead run. A red main is

@@ -831,6 +831,11 @@ export interface GitHub {
    */
   repoName(repo: string): Promise<string>
   /**
+   * The repository's default branch, read once per instance. Throws when the read fails or the
+   * answer is empty; the next call reads again.
+   */
+  defaultBranch(repo: string): Promise<string>
+  /**
    * The repository's id and current `owner/name`, read once per instance. Throws when the read
    * fails or the answer is no id and `owner/name`; the next call reads again.
    */
@@ -1113,10 +1118,20 @@ export function ghCli(exec: Exec): GitHub {
     if (!id) throw new Error(`gh api answered the repository "${answer.slice(0, 40)}"`)
     return { id: Number(id), name }
   }
+  const readDefaultBranch = async (repo: string): Promise<string> => {
+    const [checked] = parts(`${repo}#1`)
+    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, `.default_branch`]
+    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+    const branch = out.stdout.trim()
+    if (!branch) throw new Error(`gh api answered no default branch`)
+    return branch
+  }
   /**
-   * Each repository's current name and identity, read once per instance: callers asking while
-   * the read runs share it, and a failed read is dropped so the next call reads again.
+   * Each repository's current name, identity and default branch, read once per instance: callers
+   * asking while the read runs share it, and a failed read is dropped so the next call reads again.
    */
+  const defaultBranch = oncePerRepo(readDefaultBranch)
   const currentName = oncePerRepo(repoName)
   const repoIdentity = oncePerRepo(readIdentity)
   return {
@@ -1275,6 +1290,7 @@ export function ghCli(exec: Exec): GitHub {
         SearchedPull.array(),
       ),
     repoName,
+    defaultBranch,
     repoIdentity,
     gateView(ref) {
       const [repo, n] = parts(ref)

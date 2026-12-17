@@ -119,6 +119,11 @@ export interface FakeGh {
    * a repository not here answers its own name, one in `failing` fails.
    */
   renames: Map<string, string>
+  /**
+   * Each repository's default branch, as `gh api repos/<repo> --jq .default_branch` answers it; a
+   * repository not here answers `main`, and `default-branch <repo>` in `failing` fails the read.
+   */
+  defaultBranches: Map<string, string>
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
@@ -306,6 +311,7 @@ export function fakeGh(): FakeGh {
     waitingPulls: new Map(),
     search: [],
     renames: new Map(),
+    defaultBranches: new Map(),
     gateViews: new Map(),
     mergeViews: new Map(),
     prStates: new Map(),
@@ -773,6 +779,10 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (named && args[2] === `--jq` && args[3] === REPO_NAME_JQ) {
     if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)
     return done(`${fake.renames.get(named[1]) ?? named[1]}\n`)
+  }
+  if (named && args[2] === `--jq` && args[3] === `.default_branch`) {
+    if (fake.failing.has(`default-branch ${named[1]}`)) return failed(`HTTP 502: Bad Gateway`)
+    return done(`${fake.defaultBranches.get(named[1]) ?? `main`}\n`)
   }
   if (named && args[2] === `--jq` && args[3] === REPO_IDENTITY_JQ) {
     if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)
