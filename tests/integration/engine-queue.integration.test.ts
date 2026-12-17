@@ -5245,24 +5245,16 @@ Deno.test(`a live project's red main is recorded from GitHub and the shadow tick
     }
     fake.mainCommits.set(SEED, [red])
     fake.mainCommits.set(SHOP, [red])
-    const pushes: string[] = []
-    const step = () =>
-      liveRedMains(
-        hostLiveRedDeps(sql, ghCli(fake.exec), (push) => {
-          pushes.push(push.title)
-          return Promise.resolve({ sent: true, detail: `sent` })
-        }, () => {}),
-      )
+    const step = () => liveRedMains(hostLiveRedDeps(sql, ghCli(fake.exec), () => {}))
     await step()
-    const rows = () => sql`SELECT repo, pipeline, issue, pushed FROM tick_red_mains ORDER BY repo`
-    expect(await rows()).toEqual([{ repo: SEED, pipeline: 12, issue: `${SEED}#1`, pushed: true }])
+    const rows = () => sql`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
+    expect(await rows()).toEqual([{ repo: SEED, pipeline: 12, issue: `${SEED}#1` }])
     await tick(deps(sql, fake))
     await step()
     expect(await rows()).toEqual([
-      { repo: SEED, pipeline: 12, issue: `${SEED}#1`, pushed: true },
-      { repo: SHOP, pipeline: 7, issue: null, pushed: true },
+      { repo: SEED, pipeline: 12, issue: `${SEED}#1` },
+      { repo: SHOP, pipeline: 7, issue: null },
     ])
-    expect(pushes).toEqual([`Red main: ${SEED}`])
     expect(fake.calls.filter((call) => call[2] === `create`).map((call) => call[4])).toEqual([SEED])
   })
 })

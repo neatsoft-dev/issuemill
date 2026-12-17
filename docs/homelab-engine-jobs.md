@@ -2,7 +2,7 @@
 
 Install the new engine's seven jobs on the owner's workstation: the dispatcher, the daily report,
 the daily retro, the daily product review, the weekly numbers issue, the chat starter and the
-engine update. The report pushes the daily digest; the retro starts one read-only run a day; the
+engine update. The report stores the daily digest and pushes nothing; the retro starts one read-only run a day; the
 review starts one read-only run a day for each product whose review is on; the numbers issue asks
 each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
 each question the owner asks; the dispatcher starts runs only for a project off shadow mode.
@@ -138,9 +138,7 @@ journalctl --user -u issuemill-engine-dispatcher-failed.service -n 5 --no-pager
 ## The daily report
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
-([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row. With
-`ENGINE_PUSHES_LIVE=true` it also pushes the report; without it, the report goes to the journal
-and that row only.
+([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and writes it to the journal; it pushes nothing.
 
 Install or refresh it:
 

@@ -619,7 +619,7 @@ merges. In the tick the gate sweep is a decision only too; the dispatcher does t
 tick files no fix issue, sends no alert and calls neither GitHub nor Woodpecker for it. It reads
 the mirror, so unlike the old tick it holds while the mirrored row exists even when Woodpecker
 cannot be read. A live project's red main is not: the dispatcher reads it from GitHub, files its
-fix issue and sends its push ([a red main of a live project](#a-red-main-of-a-live-project)). Releases are a
+fix issue and sends no push ([a red main of a live project](#a-red-main-of-a-live-project)). Releases are a
 decision only too: the tick publishes, tags and pushes nothing and calls neither GitHub, JSR nor
 Woodpecker for them. The old tick resolves a failed release by reading GitHub and JSR; the shadow
 tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
@@ -1420,13 +1420,12 @@ a live project nothing reads `engine_red_mains`.
 
 | Main                   | Row in `tick_red_mains`                 | Result                                                          |
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------- |
-| Red                    | None                                    | Row claimed, fix issue adopted or filed, one urgent push        |
+| Red                    | None                                    | Row claimed, fix issue adopted or filed, no push                |
 | Red, only on load      | None, CI backlog over its limit         | Nothing, one line; read again next pass                         |
 | Red, spec being fixed  | None, or no fix issue                   | The owner's open issue naming the failing tests adopted         |
-| Red, spec just fixed   | None, or no fix issue                   | Row claimed, no issue filed and no push, one line               |
+| Red, spec just fixed   | None, or no fix issue                   | Row claimed, no issue filed, one line                           |
 | Red                    | Fix issue open                          | Nothing                                                         |
-| Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed; no second push                      |
-| Red                    | Its push did not go out                 | The push is tried again                                         |
+| Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed                                      |
 | Red                    | Its fix issue's state cannot be read    | Nothing filed this pass                                         |
 | Green                  | Fix issue open, or its state unread     | Fix issue closed with a comment, then the row deleted           |
 | Green                  | Fix issue closing failed                | Row kept, one line; the next pass tries the close again         |
@@ -1438,9 +1437,9 @@ The row is written first, so a crash after it files no second issue: an open iss
 opened whose title starts with `Red main:` is adopted before one is filed. A filed one has the
 labels `bug` and `p1-critical`, or none when the repository lacks one, and names the failed check's
 link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
-failed check with a plain `https` link), the first red commit and the failed checks. The push
-(`PushKind.Urgent`, titled `Red main: owner/repo`) is recorded in the row's `pushed`; a row the
-shadow tick wrote, or one there before, counts as pushed. A fix issue that cannot be filed keeps the
+failed check with a plain `https` link), the first red commit and the failed checks. No push goes
+out: the fix issue is the engine's own work, and a push that needs nothing from the owner teaches
+him to ignore the ones that do (the row's `pushed` column is no longer read). A fix issue that cannot be filed keeps the
 row without one, and the next pass tries again. On a green main the fix issue is closed before the
 row goes, so a failed close or a crash between the two leaves the row, and the next pass closes the
 issue or finds it closed or gone. The kept row holds no merge: merge on green reads main itself

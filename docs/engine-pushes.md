@@ -106,11 +106,11 @@ A run pushes with `agent-run push [--urgent] <title> <body>` instead
 ([engine-runs.md](engine-runs.md)): the command only records the push, and the run's supervisor
 sends it through the same path, so the run never reads the account tokens file.
 
-The daily report pushes through the same module as kind digest
-([engine-report.md](engine-report.md#the-push)). So do the dispatcher's red main push and its
-trouble pushes, "gh failed" and "nothing to start"
+Neither the daily report nor a red main sends a push
+([engine-report.md](engine-report.md#the-push)). The dispatcher's trouble pushes, "gh failed" and
+"nothing to start"
 ([engine-queue.md](engine-queue.md#trouble-pushes)), and its standstill pushes
-([engine-queue.md](engine-queue.md#standstill-pushes)).
+([engine-queue.md](engine-queue.md#standstill-pushes)) go through this module.
 
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.
@@ -163,4 +163,4 @@ latest request's outcome under it.
 ## Next
 
 - [Engine asks](engine-asks.md): the decisions that send a push.
-- [Engine report](engine-report.md): the daily report, pushed as a digest.
+- [Engine report](engine-report.md): the daily report, which pushes nothing.

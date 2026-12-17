@@ -6,16 +6,7 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { saveBlockerStates } from "@server/engine-queue/store.ts"
-import { fitPush } from "@server/engine-pushes/fit.ts"
-import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
-import { pusher } from "@server/engine-pushes/send.ts"
-import {
-  ACCOUNTS,
-  envOf,
-  type FakeNtfy,
-  fakeNtfy,
-} from "@server/engine-pushes/testing/fake-ntfy.ts"
-import { DIGEST_TITLE, main, NOT_LIVE_SKIP } from "@server/engine-report/cli.ts"
+import { main } from "@server/engine-report/cli.ts"
 import {
   type Digest,
   digestText,
@@ -304,44 +295,29 @@ async function limitsOf(sql: postgres.Sql, usd: number) {
 }
 
 interface World {
-  ntfy: FakeNtfy
   report: (args: string[]) => ReturnType<typeof main>
 }
 
-/** The command on `sql` with the real push module on a fake ntfy; `env` holds its settings. */
+/** The command on `sql`. */
 function world(
   sql: postgres.Sql,
-  env: Record<string, string | undefined>,
   obstacles: Obstacle[] | null = null,
   summarise?: (facts: Digest) => Promise<string | null>,
 ): World {
-  const ntfy = fakeNtfy()
-  const reader = envOf(env)
-  const now = () => NOW
   const deps = {
-    now,
+    now: () => NOW,
     read: (since: Date, until: Date) => readDigest(sql, since, until),
     obstacles: () => Promise.resolve(obstacles),
-    env: reader,
-    push: pusher({
-      sql,
-      env: reader,
-      now,
-      fetch: ntfy.fetch,
-      sleep: () => Promise.resolve(),
-      readAccounts: () => Promise.resolve(ACCOUNTS),
-      scan: () => Promise.resolve(true),
-    }),
     store: (digest: Parameters<typeof storeDigest>[1]) => storeDigest(sql, digest),
     summarise,
   }
-  return { ntfy, report: (args) => main(args, deps) }
+  return { report: (args) => main(args, deps) }
 }
 
 Deno.test(`the mirror rows of a full day give the old engine's report`, async () => {
   await withSchema(async (sql) => {
     await insertFull(sql)
-    const w = world(sql, {}, FULL.obstacles)
+    const w = world(sql, FULL.obstacles)
     expect(await w.report([`--since`, `6h`])).toEqual({ code: 0, text: FULL_TEXT })
   })
 })
@@ -382,7 +358,7 @@ Deno.test(`a fact at or after now is left out of the report`, async () => {
       VALUES ('t90', 's1', 'Bash', '{"command":"after now"}', ${at(`12T03:00`)}, 9999000)`
     await sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value)
       VALUES (90, ${at(`12T03:00`)}, 'load', 99)`
-    const w = world(sql, {}, FULL.obstacles)
+    const w = world(sql, FULL.obstacles)
     expect(await w.report([`--since`, `6h`])).toEqual({ code: 0, text: FULL_TEXT })
   })
 })
@@ -584,46 +560,16 @@ Deno.test(`empty mirror tables give the old engine's quiet report`, async () => 
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ''), ('daily_budget_usd', '01')`
     await limitsOf(sql, 300)
-    expect(await world(sql, {}).report([`--since`, `6h`])).toEqual({ code: 0, text: QUIET_TEXT })
+    expect(await world(sql).report([`--since`, `6h`])).toEqual({ code: 0, text: QUIET_TEXT })
   })
 })
 
-Deno.test(`--ntfy while pushes are not live stores the digest, sends no request and records no push`, async () => {
-  await withSchema(async (sql) => {
-    await limitsOf(sql, 300)
-    for (const env of [{}, { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `false` }]) {
-      const w = world(sql, env)
-      expect(await w.report([`--since`, `6h`, `--ntfy`])).toEqual({
-        code: 0,
-        text: `${QUIET_TEXT}\n\n${NOT_LIVE_SKIP}`,
-      })
-      expect(w.ntfy.taken).toEqual([])
-    }
-    expect(await sql`SELECT id FROM pushes`).toHaveLength(0)
-    const rows = await sql`SELECT at, since, text FROM digests`
-    const row = { at: NOW, since: new Date(NOW.getTime() - 6 * 3_600_000), text: QUIET_TEXT }
-    expect([...rows]).toEqual([row, row])
-  })
-})
-
-Deno.test(`--ntfy when live stores the digest, sends one digest push and records it`, async () => {
+Deno.test(`--store stores the digest and records no push`, async () => {
   await withSchema(async (sql) => {
     await insertFull(sql)
-    const live = { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `true` }
-    const w = world(sql, live, FULL.obstacles)
-    const outcome = await w.report([`--since`, `6h`, `--ntfy`])
-    expect(outcome.text).toBe(`${FULL_TEXT}\n\nPush: sent to the live topic.`)
-    const body = fitPush(FULL_TEXT, NTFY_MAX_BYTES, `deno task engine:report --since 6h`)
-    expect(w.ntfy.taken).toEqual([{
-      url: `https://ntfy.example.com/engine-test`,
-      title: DIGEST_TITLE,
-      priority: `3`,
-      body,
-    }])
-    const rows = await sql`SELECT kind, title, run_id, live FROM pushes`
-    expect([...rows]).toEqual([
-      { kind: PushKind.Digest, title: DIGEST_TITLE, run_id: null, live: true },
-    ])
+    const outcome = await world(sql, FULL.obstacles).report([`--since`, `6h`, `--store`])
+    expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
+    expect(await sql`SELECT id FROM pushes`).toHaveLength(0)
     const digests = await sql`SELECT at, since, text FROM digests`
     expect([...digests]).toEqual([
       { at: NOW, since: new Date(NOW.getTime() - 6 * 3_600_000), text: FULL_TEXT },
@@ -651,13 +597,13 @@ Deno.test(`storeDigest writes a row that reads back with its facts as JSON`, asy
   })
 })
 
-Deno.test(`--ntfy stores the digest's summary in its row`, async () => {
+Deno.test(`--store stores the digest's summary in its row`, async () => {
   await withSchema(async (sql) => {
     await limitsOf(sql, 300)
-    const w = world(sql, {}, null, () => Promise.resolve(`Merged 0 issues. Nothing waits on you.`))
-    await w.report([`--since`, `6h`, `--ntfy`])
-    const failed = world(sql, {}, null, () => Promise.reject(new Error(`no claude`)))
-    await failed.report([`--since`, `6h`, `--ntfy`])
+    const w = world(sql, null, () => Promise.resolve(`Merged 0 issues. Nothing waits on you.`))
+    await w.report([`--since`, `6h`, `--store`])
+    const failed = world(sql, null, () => Promise.reject(new Error(`no claude`)))
+    await failed.report([`--since`, `6h`, `--store`])
     const rows = await sql`SELECT text, summary FROM digests ORDER BY summary NULLS LAST`
     expect([...rows]).toEqual([
       { text: QUIET_TEXT, summary: `Merged 0 issues. Nothing waits on you.` },

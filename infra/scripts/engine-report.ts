@@ -1,9 +1,9 @@
 /**
- * `deno task engine:report [--since <duration>] [--ntfy]`: the new engine's daily report from the
- * mirror tables (docs/engine-report.md). Without `--ntfy` it only reads; with it, it stores the
- * digest as a `digests` row and records a push it sends. Wires the command to this host: Postgres
- * from the `DB_*` variables, `gh` for the obstacles, `git` for the memory checkout, and the push
- * module as `engine:push` has it. With `--ntfy` it starts the summary's read run through the run
+ * `deno task engine:report [--since <duration>] [--store]`: the new engine's daily report from the
+ * mirror tables (docs/engine-report.md). Without `--store` it only reads; with it, it stores the
+ * digest as a `digests` row. It pushes nothing. Wires the command to this host: Postgres
+ * from the `DB_*` variables, `gh` for the obstacles and `git` for the memory checkout. With
+ * `--store` it starts the summary's read run through the run
  * lifecycle, which launches the run's unit with `systemd-run`. Prints the report and exits with the
  * command's code. It runs no program but `gh`, `gitleaks`, `git`, `systemctl` and `systemd-run`.
  *
@@ -27,7 +27,7 @@ import { getRun } from "../../libs/server/engine-runs/store.ts"
 import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { hostEngineDeps, hostPusher } from "./engine-run.ts"
+import { hostEngineDeps } from "./engine-run.ts"
 import { readUpdateState, stoppedDeploys, updatePaths } from "./engine-update.ts"
 
 /**
@@ -70,8 +70,6 @@ export async function main(args: string[]): Promise<number> {
         return stopped && { since: new Date(stopped.since), why: stopped.why }
       },
       redMains: (now) => readRedMains(sql, now),
-      env: processEnv,
-      push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),
       summarise: (facts) => {
         const engine = hostEngineDeps(sql, processEnv)

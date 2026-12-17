@@ -16,9 +16,6 @@ import { answerPushes, overTitle, type PushedRun } from "@server/engine-runs/pus
 /** How far past a window edge each side is read, so a push just across it can be its partner. */
 export const EDGE_MS = 10 * 60_000
 
-/** When the old engine's daily report goes out: its unit runs at 09:00 engine time, 02:00 UTC. */
-export const DIGEST_UTC = `02:00`
-
 /** The old engine's names of the push kinds, as `engine_pushes.kind` holds them. */
 export const KIND_NAMES: Record<PushKind, string> = {
   [PushKind.Urgent]: `urgent`,
@@ -57,13 +54,6 @@ export interface DecisionAsk {
   runId: string | null
 }
 
-/** A `WouldAlert` decision of the shadow tick. */
-export interface RedMainAlert {
-  at: Date
-  /** `owner/repo`. */
-  repo: string
-}
-
 /**
  * What the section is built from. Each list runs from {@link EDGE_MS} before the day to
  * {@link EDGE_MS} after it; `old` and `runs` from the start of the engine day holding that first
@@ -75,8 +65,6 @@ export interface PushInputs {
   runs: EndedRun[]
   over: OverEvent[]
   asks: DecisionAsk[]
-  /** The new engine's alert decisions: one per red streak. */
-  alerts: RedMainAlert[]
 }
 
 /** One push only one side has. */
@@ -138,7 +126,7 @@ const engineDay = (at: Date) => localDayBounds(at).start.getTime()
 /**
  * The pushes the new engine would have sent: each ended run's answer pushes, good news capped at
  * {@link GOOD_PER_DAY} per engine day in `endedAt` order; each over-$100 event's warning; each
- * decision ask's push; each red streak's alert; and the day's digest.
+ * decision ask's push. It sends no digest and no red-main alert.
  */
 function wouldSend(inputs: PushInputs): Omit<Item, `inside` | `used`>[] {
   const good = new Map<number, number>()
@@ -180,30 +168,12 @@ function wouldSend(inputs: PushInputs): Omit<Item, `inside` | `used`>[] {
       side: `new`,
     })
   }
-  for (const alert of inputs.alerts) {
-    out.push({
-      at: alert.at,
-      kind: KIND_NAMES[PushKind.Urgent],
-      title: redMainTitle(alert.repo),
-      runId: null,
-      runName: null,
-      side: `new`,
-    })
-  }
-  out.push({
-    at: new Date(`${inputs.day}T${DIGEST_UTC}:00.000Z`),
-    kind: KIND_NAMES[PushKind.Digest],
-    title: DIGEST_TITLE,
-    runId: null,
-    runName: null,
-    side: `new`,
-  })
   return out
 }
 
 /** Whether `title` is one the new engine's rules send, for a run named `name`. */
 function ruleTitle(title: string, name: string | null): boolean {
-  if (title === DIGEST_TITLE || title.endsWith(askPush(``, ``, ``).title)) return true
+  if (title.endsWith(askPush(``, ``, ``).title)) return true
   if (name === null) return false
   const all = { alert: `-`, injection: `-`, good_news: `-` }
   const run = { id: ``, name, costMicros: null, result: all }
@@ -227,6 +197,9 @@ function explain(item: Item, from: number, to: number, items: Item[], old: Item[
     return { explained: true, cause: `its partner lies just across the window's edge` }
   }
   if (item.side === `old`) {
+    if (item.title === DIGEST_TITLE || item.title.startsWith(redMainTitle(``))) {
+      return { explained: true, cause: `the new engine no longer pushes it` }
+    }
     const missing = MISSING_RULES.find(([pattern]) => pattern.test(item.title))
     if (missing) return { explained: false, cause: `the new engine has no ${missing[1]} push` }
     if (item.runId !== null && !ruleTitle(item.title, item.runName)) {

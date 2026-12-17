@@ -1,6 +1,6 @@
 # Daily digest pages
 
-The push of each night's digest is cut at 4096 bytes and gone once read. The SPA keeps every
+The digest is not pushed to the phone. The SPA keeps every
 stored digest (`digests`, [Engine report](engine-report.md#what-is-stored)) readable:
 
 - `/digests` lists them, newest first by `(at, id)`, 30 at a time with "Show more". Each row shows

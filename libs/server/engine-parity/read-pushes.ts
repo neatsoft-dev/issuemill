@@ -7,8 +7,6 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { localDayBounds } from "@server/engine-overview/days.ts"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
-import { alertedRepo } from "@server/engine-queue/red-main.ts"
 import { dayEnd, dayStart } from "@server/engine-queue/shadow-report.ts"
 import { checked } from "@server/engine-queue/shadow-report-cli.ts"
 import { EDGE_MS, type PushInputs } from "./pushes.ts"
@@ -32,8 +30,6 @@ const RunRows = type({
 const OverRows = type({ at: `Date`, run_id: `string`, name: `string` }).array()
 
 const AskRows = type({ at: `Date`, project: `string`, run_id: `string | null` }).array()
-
-const AlertRows = type({ at: `Date`, reason: `string` }).array()
 
 /** A run's `result` as an object, or `null` for none or for any other JSON value. */
 const resultOf = (value: unknown): Record<string, unknown> | null =>
@@ -82,13 +78,6 @@ export async function readPushes(sql: postgres.Sql, day: string): Promise<PushIn
          WHERE kind = 'decision' AND created_at >= ${from} AND created_at < ${to}
          ORDER BY created_at, id`,
     )
-    const alerts = checked(
-      `tick_decisions`,
-      AlertRows,
-      await tx`
-        SELECT at, reason FROM tick_decisions
-         WHERE kind = ${DecisionKind.WouldAlert} AND at >= ${from} AND at < ${to} ORDER BY at, id`,
-    )
     return {
       day,
       old: old.map((row) => ({
@@ -107,10 +96,6 @@ export async function readPushes(sql: postgres.Sql, day: string): Promise<PushIn
       })),
       over: over.map((row) => ({ at: row.at, runId: row.run_id, runName: row.name })),
       asks: asks.map((row) => ({ at: row.at, project: row.project, runId: row.run_id })),
-      alerts: alerts.flatMap((row) => {
-        const repo = alertedRepo(row.reason)
-        return repo === null ? [] : [{ at: row.at, repo }]
-      }),
     }
   })
 }

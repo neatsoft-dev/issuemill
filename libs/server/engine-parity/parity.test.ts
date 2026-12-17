@@ -68,7 +68,7 @@ const SHADOW: ReportInputs = {
 /** A day neither engine was held for load. */
 const NO_HOLDS: LoadHolds = { newTicks: new Set(), old: [] }
 
-/** The day's digest on both sides, and one run's push explained as its own. */
+/** The day's old digest, which the new engine no longer pushes, and one run's push explained as its own. */
 const PUSHES: PushInputs = {
   day: DAY,
   old: [
@@ -78,7 +78,6 @@ const PUSHES: PushInputs = {
   runs: [],
   over: [],
   asks: [],
-  alerts: [],
 }
 
 /** {@link PUSHES} with one push only the old engine sent, from a rule the new engine lacks. */
@@ -140,7 +139,7 @@ Deno.test(`no view differs and every queue and push difference is explained: the
     report.pushes.clean,
     report.report.clean,
   ]).toEqual([true, true, true, true, true, true])
-  expect([report.pushes.matched, report.pushes.explained]).toEqual([1, 1])
+  expect([report.pushes.matched, report.pushes.explained]).toEqual([0, 2])
   expect(report.data.takenAt).toBe(TAKEN.toISOString())
   expect(report.costs.lines).toEqual([{
     kind: `headless`,
@@ -309,12 +308,12 @@ Deno.test(`the Markdown report of a day without tick decisions says so in the qu
 Deno.test(`one unexplained push makes the pushes and the report differ, with its row in Markdown`, () => {
   const report = buildParity(inputs({ pushes: STUCK }))
   expect([report.clean, report.queue.clean, report.pushes.clean]).toEqual([false, true, false])
-  expect([report.pushes.explained, report.pushes.unexplained]).toEqual([1, 1])
+  expect([report.pushes.explained, report.pushes.unexplained]).toEqual([2, 1])
   const md = parityMarkdown(report)
   expect(md).toContain(`queue clean, pushes differs, red main clean, report clean.`)
   expect(md).toContain(`## Pushes: differs`)
   expect(md).toContain(`| urgent | 1 | 0 |`)
-  expect(md).toContain(`| digest | 1 | 1 |`)
+  expect(md).toContain(`| digest | 1 | 0 |`)
   expect(md).toContain(
     `| ${at(`10:00`).toISOString()} | old | urgent | seed: milestone "v1" stuck on ` +
       `\`spy4x/seed#4\` | no | the new engine has no milestone-stuck push |`,

@@ -1,12 +1,11 @@
 /**
  * The red main of a live project (docs/engine-queue.md, "A red main of a live project"), ported
  * from the old engine's `src/red-main.ts`: once per dispatcher pass, before the tick, main of each
- * live project's repository is read from GitHub. A red one gets its row in `tick_red_mains`, one
- * fix issue and one urgent push per streak; a green one ends the streak and closes its fix issue.
+ * live project's repository is read from GitHub. A red one gets its row in `tick_red_mains` and one
+ * fix issue per streak, and no push; a green one ends the streak and closes its fix issue.
  * Merge on green holds every PR of a repository with a row, except the fix issue's
  * (`merge-green.ts`). {@link livePlan} decides, {@link liveRedMains} acts. Every step is safe to
- * repeat: the row is claimed first, an open fix issue is adopted before one is filed, and the push
- * is recorded on the row. A red main only on CI load ({@link loadOnly}) and one whose failing
+ * repeat: the row is claimed first, and an open fix issue is adopted before one is filed. A red main only on CI load ({@link loadOnly}) and one whose failing
  * tests the owner's open issue or just-merged PR names ({@link namingIssue}, {@link namingPull})
  * file no issue. Outcomes are log lines; nothing throws out of a pass.
  *
@@ -14,8 +13,6 @@
  */
 import type postgres from "postgres"
 import { install } from "@server/engine-settings/install.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
-import { PushKind } from "@server/engine-pushes/push.ts"
 import { DEFAULT_CI_PENDING } from "@domain/engine"
 import {
   type CiFault,
@@ -39,7 +36,7 @@ import {
   UNFINISHED,
 } from "./merge-green.ts"
 import { readOwnLoadLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
-import { type RedMain, redMainTitle } from "./red-main.ts"
+import type { RedMain } from "./red-main.ts"
 import { liveProjects } from "./store.ts"
 import { pipelineUrl } from "./wakes.ts"
 
@@ -54,11 +51,6 @@ export const FIX_LABELS = [`bug`, `p1-critical`]
 
 /** The context name prefix of a Woodpecker push pipeline's status. */
 const PUSH_CONTEXT = `ci/woodpecker/push/`
-
-/** A row of `tick_red_mains` with whether its urgent push went out. */
-export interface LiveRedRow extends RedMain {
-  pushed: boolean
-}
 
 /** The red main the deciding commit shows. */
 export interface RedRead {
@@ -146,7 +138,7 @@ export enum LiveAct {
   Nothing = 1,
   /** Main is green after red: delete the row, and close the fix issue when `close`. */
   Clear,
-  /** Main is red: claim a row, file or adopt a fix issue, push, each when its flag says so. */
+  /** Main is red: claim a row, file or adopt a fix issue, each when its flag says so. */
   Red,
 }
 
@@ -154,16 +146,16 @@ export enum LiveAct {
 export type LivePlan =
   | { act: LiveAct.Nothing }
   | { act: LiveAct.Clear; close: boolean }
-  | { act: LiveAct.Red; claim: boolean; file: boolean; push: boolean }
+  | { act: LiveAct.Red; claim: boolean; file: boolean }
 
 /**
  * What to do about a repository whose main says `call`, with its `row` and the state of the row's
  * fix issue. A green main with a row clears it and closes a fix issue not known to be closed; a
  * red one claims a missing row, files a fix issue when the row has none or its issue is closed or
- * gone, and pushes when the row's push has not gone out. An unread fix issue files nothing this
+ * gone. An unread fix issue files nothing this
  * pass. Pure.
  */
-export function livePlan(call: MainCall, row: LiveRedRow | null, fix: FixState): LivePlan {
+export function livePlan(call: MainCall, row: RedMain | null, fix: FixState): LivePlan {
   if (call.kind === `unknown`) return { act: LiveAct.Nothing }
   if (call.kind === `green`) {
     if (!row) return { act: LiveAct.Nothing }
@@ -173,7 +165,6 @@ export function livePlan(call: MainCall, row: LiveRedRow | null, fix: FixState):
     act: LiveAct.Red,
     claim: row === null,
     file: fix === `none` || fix === `closed` || fix === `gone`,
-    push: !row?.pushed,
   }
 }
 
@@ -264,31 +255,27 @@ export function namingPull(
 
 /** The engine's own red mains, in `tick_red_mains`. */
 export interface RedStore {
-  read(repo: string): Promise<LiveRedRow | null>
-  /** Inserts `main` with its push not sent; a row already there stays as it is. */
+  read(repo: string): Promise<RedMain | null>
+  /** Inserts `main`; a row already there stays as it is. */
   claim(main: RedMain): Promise<void>
   setIssue(repo: string, issue: string): Promise<void>
-  markPushed(repo: string): Promise<void>
   remove(repo: string): Promise<void>
 }
 
 /** {@link RedStore} on Postgres. */
 export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
   async read(repo) {
-    const [row] = await sql<LiveRedRow[]>`
-      SELECT repo, pipeline, issue, pushed FROM tick_red_mains WHERE repo = ${repo}`
+    const [row] = await sql<RedMain[]>`
+      SELECT repo, pipeline, issue FROM tick_red_mains WHERE repo = ${repo}`
     return row ? { ...row } : null
   },
   async claim({ repo, pipeline, issue }) {
     await sql`
-      INSERT INTO tick_red_mains (repo, pipeline, issue, pushed)
-      VALUES (${repo}, ${pipeline}, ${issue}, false) ON CONFLICT (repo) DO NOTHING`
+      INSERT INTO tick_red_mains (repo, pipeline, issue)
+      VALUES (${repo}, ${pipeline}, ${issue}) ON CONFLICT (repo) DO NOTHING`
   },
   async setIssue(repo, issue) {
     await sql`UPDATE tick_red_mains SET issue = ${issue} WHERE repo = ${repo}`
-  },
-  async markPushed(repo) {
-    await sql`UPDATE tick_red_mains SET pushed = true WHERE repo = ${repo}`
   },
   async remove(repo) {
     await sql`DELETE FROM tick_red_mains WHERE repo = ${repo}`
@@ -308,7 +295,6 @@ export interface LiveRedDeps {
     | `closeIssue`
   >
   store: RedStore
-  push: Pusher
   /** Why the own pause holds the engine, or `null`. */
   paused(): Promise<string | null>
   /** The repositories of the live projects, `owner/repo`. */
@@ -325,13 +311,12 @@ export interface LiveRedDeps {
 }
 
 /**
- * The deps on this host's Postgres, through `github` and `push`. Without `ci` no log is read and
+ * The deps on this host's Postgres, through `github`. Without `ci` no log is read and
  * without `signals` the CI backlog is unread, so both skips stay off and every red main files.
  */
 export function hostLiveRedDeps(
   sql: postgres.Sql,
   github: LiveRedDeps[`github`],
-  push: Pusher,
   log: (line: string) => void,
   ci: LiveRedDeps[`ci`] = null,
   signals: Pick<LoadSignals, `ciPending`> | null = null,
@@ -339,7 +324,6 @@ export function hostLiveRedDeps(
   return {
     github,
     store: sqlRedStore(sql),
-    push,
     paused: () => readOwnPause(sql),
     async repos() {
       const live = await liveProjects(sql)
@@ -529,25 +513,15 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
     await deps.store.claim({ repo, pipeline: red.pipeline, issue: null })
     log(`main of ${repo} is red at ${short(red.commit)} (${pipelineText(red)}); merges held`)
   }
-  let issue = plan.file ? null : row?.issue ?? null
-  let fixing = false
   if (plan.file) {
     try {
       const filed = await fileFix(repo, red, failingTestsOf(readings), deps, log)
       if (filed.issue) await deps.store.setIssue(repo, filed.issue)
-      issue = filed.issue
-      fixing = filed.issue === null
       log(filed.line)
     } catch (error) {
       log(`fix issue for main of ${repo} not filed: ${messageOf(error)}`)
     }
   }
-  if (!plan.push || fixing) return
-  const body = `main of ${repo} is red at ${short(red.commit)}: ${pipelineText(red)}; ` +
-    (issue ? `fix issue ${issue}` : `no fix issue yet`)
-  const sent = await deps.push({ kind: PushKind.Urgent, title: redMainTitle(repo), body }, null)
-  if (sent.sent) await deps.store.markPushed(repo)
-  log(`push for main of ${repo} ${sent.sent ? `sent` : `not sent`}: ${sent.detail}`)
 }
 
 /**

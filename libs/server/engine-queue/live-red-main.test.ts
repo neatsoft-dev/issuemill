@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
+import type { Push } from "@server/engine-pushes/push.ts"
 import { ghCli, type MainCommit } from "./github.ts"
 import { classifyLog, type LogReading, MAX_TESTS, type Pipeline } from "./ci-flake.ts"
 import type { Texted } from "./github.ts"
@@ -9,7 +9,6 @@ import {
   FIX_LABELS,
   type LiveRedDeps,
   liveRedMains,
-  type LiveRedRow,
   loadOnly,
   namingIssue,
   namingPull,
@@ -17,7 +16,7 @@ import {
   type RedStore,
 } from "./live-red-main.ts"
 import { canceled, deciding } from "./merge-green.ts"
-import { redMainTitle } from "./red-main.ts"
+import type { RedMain } from "./red-main.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -45,9 +44,9 @@ const RED_MAIN = [redCommit(), redCommit(OLDER_RED), greenCommit()]
 const GREEN_MAIN = [greenCommit(), redCommit()]
 
 /** A store over a map, so each test sees the rows a pass left. */
-function memoryStore(rows: LiveRedRow[] = []): RedStore & { rows: Map<string, LiveRedRow> } {
+function memoryStore(rows: RedMain[] = []): RedStore & { rows: Map<string, RedMain> } {
   const map = new Map(rows.map((row) => [row.repo, { ...row }]))
-  const update = (repo: string, change: Partial<LiveRedRow>) => {
+  const update = (repo: string, change: Partial<RedMain>) => {
     const row = map.get(repo)
     if (row) map.set(repo, { ...row, ...change })
     return Promise.resolve()
@@ -56,11 +55,10 @@ function memoryStore(rows: LiveRedRow[] = []): RedStore & { rows: Map<string, Li
     rows: map,
     read: (repo) => Promise.resolve(map.has(repo) ? { ...map.get(repo)! } : null),
     claim(main) {
-      if (!map.has(main.repo)) map.set(main.repo, { ...main, pushed: false })
+      if (!map.has(main.repo)) map.set(main.repo, { ...main })
       return Promise.resolve()
     },
     setIssue: (repo, issue) => update(repo, { issue }),
-    markPushed: (repo) => update(repo, { pushed: true }),
     remove(repo) {
       map.delete(repo)
       return Promise.resolve()
@@ -79,10 +77,9 @@ interface Setup {
 /** A pass over {@link REPO} with `main`'s commits and the store's `rows`. */
 function setup(
   main: MainCommit[] | null,
-  rows: LiveRedRow[] = [],
+  rows: RedMain[] = [],
   over: {
     paused?: string | null
-    push?: PushOutcome
     ci?: LiveRedDeps[`ci`]
     pending?: number | null
     limit?: number
@@ -100,30 +97,32 @@ function setup(
     store,
     pushes,
     log,
-    pass: () =>
-      liveRedMains({
+    pass: () => {
+      const deps: LiveRedDeps & { push(push: Push): Promise<unknown> } = {
         github: { ...ghCli(fake.exec), ...over.github },
         store,
         ci: over.ci ?? null,
         ciPending: () => Promise.resolve(over.pending ?? null),
         ciLimit: () => Promise.resolve(over.limit ?? 4),
         now: () => NOW,
-        push(push) {
+        // A dependency the step no longer has: a pass that still reached for it would record it.
+        push(push: Push) {
           pushes.push(push)
-          return Promise.resolve(over.push ?? { sent: true, detail: `sent to the test topic` })
+          return Promise.resolve({ sent: true, detail: `sent to the test topic` })
         },
         paused: () => Promise.resolve(over.paused ?? null),
         repos: () => Promise.resolve([REPO]),
         log: (line) => log.push(line),
-      }),
+      }
+      return liveRedMains(deps)
+    },
   }
 }
 
-const row = (over: Partial<LiveRedRow> = {}): LiveRedRow => ({
+const row = (over: Partial<RedMain> = {}): RedMain => ({
   repo: REPO,
   pipeline: 1203,
   issue: null,
-  pushed: true,
   ...over,
 })
 
@@ -433,25 +432,21 @@ Deno.test(`a canceled push pipeline with a pending cron neither ends a red strea
   expect(call.kind === `red` && call.red.firstRed).toBe(OLDER_RED)
 })
 
-Deno.test(`a red main with no new row claims one, adopts the open fix issue and pushes once`, async () => {
+Deno.test(`a red main with no new row claims one, adopts the open fix issue and pushes nothing`, async () => {
   const s = setup(RED_MAIN)
   openIssue(s.fake, 40, `Red main: ci fails on the push pipeline`)
   await s.pass()
   expect([...s.store.rows.values()]).toEqual([
-    row({ issue: `${REPO}#40`, pushed: true }),
+    row({ issue: `${REPO}#40` }),
   ])
   expect(writes(s.fake)).toEqual([])
-  expect(s.pushes).toEqual([{
-    kind: PushKind.Urgent,
-    title: redMainTitle(REPO),
-    body: `main of ${REPO} is red at aaaaaaa: ${PIPELINE}; fix issue ${REPO}#40`,
-  }])
+  expect(s.pushes).toEqual([])
 })
 
-Deno.test(`a red main with no row and no fix issue files one with its labels and pushes once`, async () => {
+Deno.test(`a red main with no row and no fix issue files one with its labels and pushes nothing`, async () => {
   const s = setup(RED_MAIN)
   await s.pass()
-  expect([...s.store.rows.values()]).toEqual([row({ issue: `${REPO}#1`, pushed: true })])
+  expect([...s.store.rows.values()]).toEqual([row({ issue: `${REPO}#1` })])
   const [create] = writes(s.fake)
   expect(create.slice(0, 7)).toEqual([
     `gh`,
@@ -473,7 +468,7 @@ Deno.test(`a red main with no row and no fix issue files one with its labels and
   expect(create.slice(create.indexOf(`--body`) + 2)).toEqual(
     FIX_LABELS.flatMap((label) => [`--label`, label]),
   )
-  expect(s.pushes.length).toBe(1)
+  expect(s.pushes).toEqual([])
 })
 
 Deno.test(`a repository missing a label still gets its fix issue, without labels`, async () => {
@@ -493,12 +488,12 @@ Deno.test(`a red streak already recorded with an open fix issue files nothing an
   expect(s.pushes).toEqual([])
 })
 
-Deno.test(`two passes on one red streak file one issue and send one push`, async () => {
+Deno.test(`two passes on one red streak file one issue and push nothing`, async () => {
   const s = setup(RED_MAIN)
   await s.pass()
   await s.pass()
   expect(writes(s.fake).length).toBe(1)
-  expect(s.pushes.length).toBe(1)
+  expect(s.pushes).toEqual([])
 })
 
 Deno.test(`a recorded streak with no fix issue files one, and pushes no second time`, async () => {
@@ -522,26 +517,14 @@ Deno.test(`a fix issue that cannot be filed keeps the row without one, and the n
   const s = setup(RED_MAIN)
   s.fake.refused.add(`create ${REPO}`)
   await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: null, pushed: true }))
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: null }))
   expect(s.log).toContainEqual(
     `red-main: fix issue for main of ${REPO} not filed: gh issue create failed: GitHub refused the create`,
   )
-  expect(s.pushes.map((push) => push.body)).toEqual([
-    `main of ${REPO} is red at aaaaaaa: ${PIPELINE}; no fix issue yet`,
-  ])
   s.fake.refused.delete(`create ${REPO}`)
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-  expect(s.pushes.length).toBe(1)
-})
-
-Deno.test(`a push that did not go out is tried again on the next pass`, async () => {
-  const s = setup(RED_MAIN, [], { push: { sent: false, detail: `no topic` } })
-  await s.pass()
-  await s.pass()
-  expect(s.store.rows.get(REPO)?.pushed).toBe(false)
-  expect(s.pushes.length).toBe(2)
-  expect(writes(s.fake).length).toBe(1)
+  expect(s.pushes).toEqual([])
 })
 
 Deno.test(`a green main ends the streak and closes its open fix issue naming the green pipeline`, async () => {
@@ -816,9 +799,9 @@ Deno.test(`a new red main only on timeouts under CI load claims, files and pushe
 Deno.test(`a new red main only on timeouts with the CI backlog under its limit still files`, async () => {
   const s = setup(RED_MAIN, [], { ci: fakeCi([TIMEOUT_LOG]).ci, pending: 3, limit: 4 })
   await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1`, pushed: true }))
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
   expect(writes(s.fake).length).toBe(1)
-  expect(s.pushes.length).toBe(1)
+  expect(s.pushes).toEqual([])
 })
 
 Deno.test(`a new red main under load whose pipeline or log cannot be read files as before`, async () => {
@@ -826,7 +809,7 @@ Deno.test(`a new red main under load whose pipeline or log cannot be read files 
     const s = setup(RED_MAIN, [], { ci, pending: 5, limit: 4 })
     await s.pass()
     expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-    expect(s.pushes.length).toBe(1)
+    expect(s.pushes).toEqual([])
   }
   const other = fakeCi([TIMEOUT_LOG])
   const actions = `https://github.com/${REPO}/actions/runs/7/job/8`
@@ -851,12 +834,11 @@ Deno.test(`a red main whose failing tests the owner's open issue names adopts it
     },
   })
   await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#70`, pushed: true }))
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#70` }))
   expect(writes(s.fake)).toEqual([])
   expect(s.log).toContainEqual(
     `red-main: adopted fix issue ${REPO}#70 naming the failing tests of main of ${REPO}`,
   )
-  expect(s.pushes[0].body).toContain(`fix issue ${REPO}#70`)
 })
 
 Deno.test(`a red main whose failing tests only an outsider's issue names files its own`, async () => {
@@ -882,7 +864,7 @@ Deno.test(`a red main whose failing tests the owner's PR merged 2 hours ago name
     },
   })
   await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: null, pushed: false }))
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: null }))
   expect(writes(s.fake)).toEqual([])
   expect(s.pushes).toEqual([])
   expect(s.log).toContainEqual(
@@ -899,9 +881,9 @@ Deno.test(`a red main whose failing tests only the PR merged as the red commit n
     },
   })
   await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1`, pushed: true }))
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
   expect(writes(s.fake).length).toBe(1)
-  expect(s.pushes.length).toBe(1)
+  expect(s.pushes).toEqual([])
 })
 
 Deno.test(`a red main with more failing tests in one step than a log reading names files though an issue names those shown`, async () => {
@@ -915,7 +897,7 @@ Deno.test(`a red main with more failing tests in one step than a log reading nam
     },
   })
   await s.pass()
-  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1`, pushed: true }))
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#1` }))
   expect(writes(s.fake).length).toBe(1)
 })
 
@@ -927,7 +909,7 @@ Deno.test(`a red main whose open issue list cannot be read files its fix issue`,
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
   expect(s.log).toContainEqual(`red-main: open issues of ${REPO} not read, filing: HTTP 502`)
-  expect(s.pushes.length).toBe(1)
+  expect(s.pushes).toEqual([])
 })
 
 Deno.test(`a red main whose merged PR list cannot be read files its fix issue`, async () => {

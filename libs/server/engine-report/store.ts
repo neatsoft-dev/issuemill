@@ -1,5 +1,5 @@
 /**
- * The `digests` table (`2026_12_16_0053_digests.sql`): one row per digest `engine:report --ntfy`
+ * The `digests` table (`2026_12_16_0053_digests.sql`): one row per digest `engine:report --store`
  * makes, shadow mode included (docs/engine-report.md, "What is stored").
  *
  * @module

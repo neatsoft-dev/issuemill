@@ -422,9 +422,10 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
     expect(mirrored.error).toBeUndefined()
 
     const section = pushesSection(await readPushes(sql, DAY))
-    expect([section.matched, section.clean]).toEqual([3, false])
+    expect([section.matched, section.clean]).toEqual([2, false])
     expect(section.lines.map((line) => [line.only, line.title, line.explained])).toEqual([
       [`old`, `retro: over $100`, true],
+      [`old`, DIGEST_TITLE, true],
       [`old`, `Milestone done: Launch`, false],
       [`new`, `seed: decision needed`, false],
     ])
@@ -531,16 +532,6 @@ Deno.test(`real rows: a merge on the red main is unexplained, one after the rele
       explained: false,
       cause: `merged while the new engine held it`,
     }])
-  })
-})
-
-Deno.test(`the pushes read the tick's alert rows and skip one that names no repository`, async () => {
-  await withEngineSchema(async (sql) => {
-    const alert = (reason: string) =>
-      pick(``, { kind: DecisionKind.WouldAlert, reason, issue: null })
-    await tickAt(sql, `05:00`, [alert(`would alert: ${RED_WHY}`), alert(`would alert: garbled`)])
-    const inputs = await readPushes(sql, DAY)
-    expect(inputs.alerts).toEqual([{ at: at(`05:00`), repo: SHOP }])
   })
 })
 

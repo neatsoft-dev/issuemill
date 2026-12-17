@@ -392,8 +392,8 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
 
 /**
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
- * logged and the pass goes on), then main of each live project (`live-red-main.ts`), whose urgent
- * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
+ * logged and the pass goes on), then main of each live project (`live-red-main.ts`), so the tick and
+ * the merges see a fresh red main, then a tick with
  * `deps`, logged as one short line (`tickLine`, `cli.ts`), then, with the tick committed, the
  * lead runs it decided to start. The briefs reuse the load signals the tick read, so a pass reads
  * each at most once. The pass then ends and answers its after part ({@link afterPass}): the merges,
@@ -423,7 +423,7 @@ export async function startingPass(
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
   if (stopped(`the red mains`)) return null
-  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log, ci, deps.signals))
+  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, log, ci, deps.signals))
   if (stopped(`the tick`)) return null
   const tick = await runTick({ ...deps, github: stoppingGitHub(deps.github, signal), signal })
   log(`dispatcher: ${tick.line}`)

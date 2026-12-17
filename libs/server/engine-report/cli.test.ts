@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { NTFY_MAX_BYTES, type Push, PushKind } from "@server/engine-pushes/push.ts"
-import { envOf } from "@server/engine-pushes/testing/fake-ntfy.ts"
-import { DIGEST_TITLE, main, NOT_LIVE_SKIP, notStored, type ReportCliDeps } from "./cli.ts"
+import { main, notStored, type ReportCliDeps } from "./cli.ts"
 import type { StoredDigest } from "./store.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
@@ -10,18 +8,15 @@ import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 interface World {
   deps: ReportCliDeps
   reads: { since: Date; now: Date }[]
-  pushes: Push[]
   stored: StoredDigest[]
 }
 
-function world(env: Record<string, string | undefined> = {}, facts = FULL): World {
+function world(facts = FULL): World {
   const reads: World[`reads`] = []
-  const pushes: Push[] = []
   const stored: StoredDigest[] = []
   const { obstacles, ...rest } = facts
   return {
     reads,
-    pushes,
     stored,
     deps: {
       now: () => NOW,
@@ -30,11 +25,6 @@ function world(env: Record<string, string | undefined> = {}, facts = FULL): Worl
         return Promise.resolve({ ...rest, since })
       },
       obstacles: () => Promise.resolve(obstacles),
-      env: envOf(env),
-      push: (push) => {
-        pushes.push(push)
-        return Promise.resolve({ sent: true, detail: `sent to the live topic` })
-      },
       store: (digest) => {
         stored.push(digest)
         return Promise.resolve(`digest-${stored.length}`)
@@ -44,7 +34,7 @@ function world(env: Record<string, string | undefined> = {}, facts = FULL): Worl
 }
 
 Deno.test(`the report of the last 24 hours is printed by default`, async () => {
-  const w = world({}, QUIET)
+  const w = world(QUIET)
   const outcome = await main([], w.deps)
   expect(w.reads).toEqual([{ since: new Date(NOW.getTime() - 86_400_000), now: NOW }])
   expect(outcome).toEqual({
@@ -53,16 +43,13 @@ Deno.test(`the report of the last 24 hours is printed by default`, async () => {
   })
 })
 
-Deno.test(`without --ntfy the report is printed and nothing is stored or pushed`, async () => {
-  for (const env of [{}, { ENGINE_PUSHES_LIVE: `true` }]) {
-    const w = world(env)
-    expect(await main([`--since`, `6h`], w.deps)).toEqual({ code: 0, text: FULL_TEXT })
-    expect(w.stored).toEqual([])
-    expect(w.pushes).toEqual([])
-  }
+Deno.test(`without --store the report is printed and nothing is stored`, async () => {
+  const w = world()
+  expect(await main([`--since`, `6h`], w.deps)).toEqual({ code: 0, text: FULL_TEXT })
+  expect(w.stored).toEqual([])
 })
 
-/** The row `--since 6h --ntfy` stores for the full facts. */
+/** The row `--since 6h --store` stores for the full facts. */
 function fullStored(): StoredDigest {
   const since = new Date(NOW.getTime() - 6 * 3_600_000)
   const { obstacles, ...rest } = FULL
@@ -77,45 +64,51 @@ function fullStored(): StoredDigest {
 
 const SUMMARY = `Merged 4 issues for $12.\nspy4x/shop#11 needs a chart library.`
 
-Deno.test(`--ntfy stores the summary with the digest and the push begins with it`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
+Deno.test(`--store stores the whole report and its summary and pushes nothing`, async () => {
+  const w = world()
   const asked: unknown[] = []
   w.deps.summarise = (facts) => {
     asked.push(facts)
     return Promise.resolve(SUMMARY)
   }
-  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
+  const outcome = await main([`--store`, `--since`, `6h`], w.deps)
+  expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
   expect(asked).toEqual([fullStored().facts])
   expect(w.stored).toEqual([{ ...fullStored(), summary: SUMMARY }])
-  expect(w.pushes).toEqual([{
-    kind: PushKind.Digest,
-    title: DIGEST_TITLE,
-    body: `${SUMMARY}\n\n${FULL_TEXT}`,
-  }])
 })
 
-Deno.test(`a summary call that fails leaves the digest stored and pushed without one`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
-  w.deps.summarise = () => Promise.reject(new Error(`claude is gone`))
-  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
+Deno.test(`--store never calls a push, whatever the push settings say`, async () => {
+  const w = world()
+  const calls: unknown[] = []
+  // A dependency the command no longer has: a run that still reached for it would call it.
+  Object.assign(w.deps, {
+    env: { get: () => `true` },
+    push: (push: unknown) => calls.push(push),
+  })
+  await main([`--store`, `--since`, `6h`], w.deps)
+  expect(calls).toEqual([])
   expect(w.stored).toEqual([fullStored()])
-  expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
 })
 
-Deno.test(`a summary call that throws at once leaves the digest stored and pushed without one`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
+Deno.test(`a summary call that fails leaves the digest stored without one`, async () => {
+  const w = world()
+  w.deps.summarise = () => Promise.reject(new Error(`claude is gone`))
+  const outcome = await main([`--store`, `--since`, `6h`], w.deps)
+  expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
+  expect(w.stored).toEqual([fullStored()])
+})
+
+Deno.test(`a summary call that throws at once leaves the digest stored without one`, async () => {
+  const w = world()
   w.deps.summarise = () => {
     throw new Error(`claude is gone`)
   }
-  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
+  const outcome = await main([`--store`, `--since`, `6h`], w.deps)
+  expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
   expect(w.stored).toEqual([fullStored()])
-  expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
 })
 
-Deno.test(`without --ntfy no summary is asked for`, async () => {
+Deno.test(`without --store no summary is asked for`, async () => {
   const w = world()
   let asked = 0
   w.deps.summarise = () => Promise.resolve(`${asked++}`)
@@ -129,71 +122,26 @@ Deno.test(`--since sets the window`, async () => {
   expect(w.reads[0].since).toEqual(new Date(NOW.getTime() - 6 * 3_600_000))
 })
 
-Deno.test(`--ntfy while pushes are not live stores the digest, pushes nothing and says it was skipped`, async () => {
-  for (const env of [{}, { ENGINE_PUSHES_LIVE: `false` }, { ENGINE_PUSHES_LIVE: `yes` }]) {
-    const w = world(env)
-    const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
-    expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\n${NOT_LIVE_SKIP}` })
-    expect(w.stored).toEqual([fullStored()])
-    expect(w.pushes).toEqual([])
-  }
-})
-
-Deno.test(`--ntfy when live stores the whole report and pushes it cut to a push's size`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
-  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
-  expect(w.stored).toEqual([fullStored()])
-  expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
-
-  const long = world({ ENGINE_PUSHES_LIVE: `true` }, {
+Deno.test(`--store stores the whole report, however long`, async () => {
+  const long = world({
     ...FULL,
     runs: Array.from({ length: 40 }, (_, n) => ({ ...RUNS[1], id: `run-${n}` })),
   })
-  await main([`--ntfy`, `--since`, `2h`], long.deps)
-  const body = long.pushes[0].body
-  expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(NTFY_MAX_BYTES)
-  expect(body).toMatch(/\d+ items left out\. All of them: deno task engine:report --since 2h$/)
-  const whole = long.stored[0].text
-  expect(new TextEncoder().encode(whole).length).toBeGreaterThan(NTFY_MAX_BYTES)
-  expect(whole).not.toContain(`items left out`)
-})
-
-Deno.test(`a push that was not sent leaves the report's exit code 0 and says why`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
-  w.deps.push = () => Promise.resolve({ sent: false, detail: `ENGINE_NTFY_TOPIC is not set` })
-  const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
-  expect(outcome).toEqual({
-    code: 0,
-    text: `${FULL_TEXT}\n\nPush not sent: ENGINE_NTFY_TOPIC is not set.`,
-  })
-  expect(w.stored).toEqual([fullStored()])
+  await main([`--store`, `--since`, `2h`], long.deps)
+  expect(long.stored[0].text).not.toContain(`items left out`)
 })
 
 /** A store that fails with a message longer than the output keeps. */
 const failingStore = () =>
   Promise.reject(new Error(`relation "digests" does not exist ${`x`.repeat(300)}`))
 
-Deno.test(`a failed store while pushes are not live exits with 1 and says so above the skip line`, async () => {
+Deno.test(`a failed store exits with 1 and says so under the report`, async () => {
   const w = world()
   w.deps.store = failingStore
-  const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
+  const outcome = await main([`--since`, `6h`, `--store`], w.deps)
   const line = notStored(new Error(`relation "digests" does not exist ${`x`.repeat(300)}`))
   expect(line.length).toBe(`Digest not stored: .`.length + 200)
-  expect(outcome).toEqual({ code: 1, text: `${FULL_TEXT}\n\n${line}\n${NOT_LIVE_SKIP}` })
-  expect(w.pushes).toEqual([])
-})
-
-Deno.test(`a failed store when live still pushes the digest and exits with 1`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
-  w.deps.store = failingStore
-  const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
-  const line = notStored(new Error(`relation "digests" does not exist ${`x`.repeat(300)}`))
-  expect(outcome).toEqual({
-    code: 1,
-    text: `${FULL_TEXT}\n\n${line}\nPush: sent to the live topic.`,
-  })
-  expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
+  expect(outcome).toEqual({ code: 1, text: `${FULL_TEXT}\n\n${line}` })
 })
 
 Deno.test(`a bad argument exits with 2 and reads nothing`, async () => {
@@ -203,7 +151,8 @@ Deno.test(`a bad argument exits with 2 and reads nothing`, async () => {
     [[`--since`, `8d`], `a duration is 1 second to 7 days`],
     [[`--since`], `--since needs a duration`],
     [[`--since`, `1h`, `--since`, `2h`], `--since is given twice`],
-    [[`--ntfy`, `--ntfy`], `--ntfy is given twice`],
+    [[`--store`, `--store`], `--store is given twice`],
+    [[`--ntfy`], `unknown argument --ntfy`],
     [[`--push`], `unknown argument --push`],
     [[`24h`], `unknown argument 24h`],
   ]
@@ -218,15 +167,14 @@ Deno.test(`a bad argument exits with 2 and reads nothing`, async () => {
   }
 })
 
-Deno.test(`a failed read exits with 1 and stores and pushes nothing`, async () => {
-  const w = world({ ENGINE_PUSHES_LIVE: `true` })
+Deno.test(`a failed read exits with 1 and stores nothing`, async () => {
+  const w = world()
   w.deps.read = () => Promise.reject(new Error(`engine_runs rows are unreadable`))
-  expect(await main([`--ntfy`], w.deps)).toEqual({
+  expect(await main([`--store`], w.deps)).toEqual({
     code: 1,
     text: `the report could not be read: engine_runs rows are unreadable`,
   })
   expect(w.stored).toEqual([])
-  expect(w.pushes).toEqual([])
 })
 
 Deno.test(`the group sections reach the report and its stored facts, read with the merged issues`, async () => {
@@ -245,7 +193,7 @@ Deno.test(`the group sections reach the report and its stored facts, read with t
     asked.push({ since, now, done })
     return Promise.resolve(groups)
   }
-  const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
+  const outcome = await main([`--since`, `6h`, `--store`], w.deps)
   expect(asked).toEqual([{ since: w.reads[0].since, now: NOW, done: FULL.done }])
   expect(outcome.text).toContain(`\n\nGroup Main\n- 1 run, 0 merged, $0.00 spent in the window\n`)
   expect(w.stored[0].facts.groups).toEqual(groups)
@@ -264,7 +212,7 @@ Deno.test(`a group reader that fails leaves the report whole, without group sect
 })
 
 Deno.test(`stopped deploys open the report, and a reader that fails leaves them out`, async () => {
-  const w = world({}, QUIET)
+  const w = world(QUIET)
   const since = new Date(Date.UTC(2026, 10, 30, 13, 37))
   w.deps.deploys = () => Promise.resolve({ since, why: `the checkout is dirty` })
   const outcome = await main([], w.deps)
@@ -276,7 +224,7 @@ Deno.test(`stopped deploys open the report, and a reader that fails leaves them 
 })
 
 Deno.test(`long red mains open the report, and a reader that fails leaves them out`, async () => {
-  const w = world({}, QUIET)
+  const w = world(QUIET)
   const since = new Date(Date.UTC(2026, 10, 30, 2, 5))
   const seen: Date[] = []
   w.deps.redMains = (now) => {
@@ -289,7 +237,7 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
     `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
   )
   w.deps.redMains = () => Promise.resolve([])
-  const none = await main([`--ntfy`], w.deps)
+  const none = await main([`--store`], w.deps)
   expect(none.text).not.toContain(`Red main`)
   expect(`redMains` in w.stored[0].facts).toBe(false)
   for (
@@ -303,7 +251,7 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
 })
 
 Deno.test(`the memory checkout's state reaches the report's obstacles`, async () => {
-  const w = world({}, QUIET)
+  const w = world(QUIET)
   w.deps.memory = () => Promise.resolve({ dirty: 2, behind: 0 })
   const outcome = await main([], w.deps)
   expect(outcome.text).toContain(

@@ -1,17 +1,11 @@
 /**
- * `engine:report [--since <duration>] [--ntfy]`: the daily report of the window that ends now
- * (docs/engine-report.md). Prints the report's text. `--ntfy` stores it as a `digests` row, and
- * pushes it through the push module only when pushes are live (`ENGINE_PUSHES_LIVE=true`); otherwise
- * it sends and records no push, and the output says so.
+ * `engine:report [--since <duration>] [--store]`: the daily report of the window that ends now
+ * (docs/engine-report.md). Prints the report's text. `--store` stores it as a `digests` row. It
+ * pushes nothing: the owner reads the digest in the panel.
  *
  * @module
  */
-import type { EnvReader } from "@spy4x/platform/server/process"
 import { parseDuration } from "@server/engine-runs/duration.ts"
-import { fitPush } from "@server/engine-pushes/fit.ts"
-import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
-import { pushesLive } from "@server/engine-pushes/settings.ts"
 import {
   type Digest,
   digestText,
@@ -48,12 +42,10 @@ export interface ReportCliDeps {
    * or when it fails, the report has none.
    */
   groups?(since: Date, now: Date, done: readonly DoneItem[]): Promise<GroupSection[]>
-  env: EnvReader
-  push: Pusher
-  /** Stores the digest a `--ntfy` run made and answers its id: see `storeDigest`. */
+  /** Stores the digest a `--store` run made and answers its id: see `storeDigest`. */
   store(digest: StoredDigest): Promise<string>
   /**
-   * A `--ntfy` run's summary of the facts, or `null` for none: see `digestSummary`. Left out, the
+   * A `--store` run's summary of the facts, or `null` for none: see `digestSummary`. Left out, the
    * digest has none.
    */
   summarise?(facts: Digest): Promise<string | null>
@@ -67,45 +59,40 @@ export interface ReportCliOutcome {
 
 /** How the command is called. */
 export const USAGE =
-  `usage: engine:report [--since <duration>] [--ntfy]   (duration: 90, 30m, 2h, 1d)`
+  `usage: engine:report [--since <duration>] [--store]   (duration: 90, 30m, 2h, 1d)`
 
-/** The push's title, as the old engine's. */
+/** The title of the old engine's digest push, which the parity report explains. */
 export const DIGEST_TITLE = `Background lead digest`
-
-/** The line the output ends with when `--ntfy` sent nothing because pushes are not live. */
-export const NOT_LIVE_SKIP =
-  `Push skipped: ENGINE_PUSHES_LIVE is not true, so this instance pushes no digest.`
 
 /** The checked arguments. */
 export interface ReportArgs {
   /** The window's length as given, such as `24h`. */
   since: string
   seconds: number
-  ntfy: boolean
+  store: boolean
 }
 
 /** Splits and checks the arguments; throws on an unknown or repeated flag or a bad duration. */
 export function reportArgs(args: readonly string[]): ReportArgs {
   let since: string | undefined
-  let ntfy = false
+  let store = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
-    if (arg === `--ntfy` && !ntfy) ntfy = true
+    if (arg === `--store` && !store) store = true
     else if (arg === `--since` && since === undefined) {
       since = args[++i]
       if (since === undefined) throw new Error(`--since needs a duration`)
-    } else if (arg === `--ntfy` || arg === `--since`) throw new Error(`${arg} is given twice`)
+    } else if (arg === `--store` || arg === `--since`) throw new Error(`${arg} is given twice`)
     else throw new Error(`unknown argument ${arg.slice(0, 40)}`)
   }
   const window = since ?? `24h`
-  return { since: window, seconds: parseDuration(window), ntfy }
+  return { since: window, seconds: parseDuration(window), store }
 }
 
 /**
- * Makes the report and, with `--ntfy`, asks for its summary, stores both and pushes the summary
- * above the report as kind digest, cut to a push's size. A summary that fails is left out. A bad argument answers exit code 2 and reads nothing; a failed read answers 1. A
- * failed store answers 1 and says so, but never stops the push. A push never fails the command:
- * what came of it is the output's last line.
+ * Makes the report and, with `--store`, asks for its summary and stores both. A summary that fails
+ * is left out. A bad argument answers exit code 2 and reads nothing; a failed read answers 1. A
+ * failed store answers 1 and says so on the output's last line. It never pushes.
  */
 export async function main(
   args: readonly string[],
@@ -147,26 +134,16 @@ export async function main(
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }
-  if (!parsed.ntfy) return { code: 0, text }
+  if (!parsed.store) return { code: 0, text }
   const summary = await Promise.resolve()
     .then(() => deps.summarise?.(facts) ?? null)
     .catch(() => null)
-  let stored = ``
   try {
     await deps.store({ at: now, since, text, facts, summary })
   } catch (error) {
-    stored = `${notStored(error)}\n`
+    return { code: 1, text: `${text}\n\n${notStored(error)}` }
   }
-  const code = stored ? 1 : 0
-  if (!pushesLive(deps.env)) return { code, text: `${text}\n\n${stored}${NOT_LIVE_SKIP}` }
-  const body = fitPush(
-    summary ? `${summary}\n\n${text}` : text,
-    NTFY_MAX_BYTES,
-    `deno task engine:report --since ${parsed.since}`,
-  )
-  const outcome = await deps.push({ kind: PushKind.Digest, title: DIGEST_TITLE, body }, null)
-  const said = outcome.sent ? `Push: ${outcome.detail}.` : `Push not sent: ${outcome.detail}.`
-  return { code, text: `${text}\n\n${stored}${said}` }
+  return { code: 0, text }
 }
 
 /** The longest part of a store error the output keeps, so a database error cannot flood it. */

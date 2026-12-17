@@ -134,10 +134,9 @@ would have sent from the same facts, built with the new engine's own push code:
   at 3 per engine day (`ENGINE_TIME_ZONE`), counted from that engine day's start, so runs that ended
   the evening before (UTC) count too;
 - each `over100` event: the run's over-$100 warning;
-- each `decision` ask: the `<project>: decision needed` push;
-- each `would_alert` row of the shadow tick: the urgent `Red main: <owner/repo>` push of that red
-  streak;
-- one `Background lead digest`, which the old daily report sends at 02:00 UTC.
+- each `decision` ask: the `<project>: decision needed` push.
+
+The new engine sends no digest and no red-main alert.
 
 Pushes match by kind and title, whatever their times. The section counts each kind on both sides
 and lists every push only one side has, **explained** or **unexplained** with its cause.
@@ -145,6 +144,7 @@ and lists every push only one side has, **explained** or **unexplained** with it
 | Only in | Explained when                                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | either  | It is within 10 minutes of the day's start or end, and its partner lies just across that edge.                                       |
+| old     | It is the digest (`Background lead digest`) or a `Red main: ` push: the new engine no longer pushes it. |
 | old     | It names a run and its title is none the new engine's rules send: a run's own `agent-run push`, which `engine:push` sends after the move. |
 | new     | It is good news, and the old engine had already sent 3 good-news pushes that engine day before it: the old cap counted manual pushes too. |
 
@@ -197,8 +197,7 @@ The report cannot see:
 - **A streak that ends and restarts between two passes.** The tick sees no green main and writes no
   release, so a merge in that gap is listed as unexplained.
 - **A day before this check was deployed.** Such a day has no `would_release` rows, so a merge after
-  a hold reads as unexplained even on a green main. A day before the tick's red-main step has no
-  `would_alert` rows either, so the old `Red main:` pushes read as differences.
+  a hold reads as unexplained even on a green main. 
 
 ## Report
 
@@ -272,7 +271,7 @@ decision rows, that day's held passes (`tick_load_holds`, kept for 30 days) and 
 holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`), and every release
 the mirror holds (`engine_releases`, without its recipe) with the first `reached failed` and `reached done` rows of each
 (`tick_decisions`, kept for 30 days), so that read grows with all releases ever made; the pushes read about 31 hours of pushes and ended runs (from the start of the
-engine day before) and one day of events, asks and alert rows; red main reads about 48 hours of hold
+engine day before) and one day of events and asks; red main reads about 48 hours of hold
 and release rows and one `engine_pr_stats` row per held PR; the daily report reads that day's old reports
 (one of 100 KB on 2026-11-17) and the report's facts for each window. The data section stays small: at most 10
 differing rows per view and side, and the Markdown cuts any cell after 300 characters. The JSON
