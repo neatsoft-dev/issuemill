@@ -91,19 +91,19 @@ test.describe("messaging a run from its page", () => {
         await page.setViewportSize({ width: 390, height: 2400 })
         const action = page.locator("[data-e2e=engine-run-message]")
         // The run the development route adds writes code, so it is a run, not a lead.
-        await expect(action).toHaveAccessibleName("Message the run")
+        await expect(action).toHaveAccessibleName("Give instructions")
 
         const input = page.locator("[data-e2e=engine-run-message-input]")
         await page.keyboard.press("m")
         await expect(input).toBeFocused()
-        await expect(page.locator("label[for=run-message]")).toHaveText("Your message")
+        await expect(page.locator("label[for=run-message]")).toHaveText("Your instructions")
 
         await input.fill("Skip the docs step")
         await page.keyboard.press("Control+Enter")
         const entry = page.locator("[data-e2e=engine-run-message-entry]")
         await expect(entry).toContainText("Skip the docs step")
         await expect(entry.locator("[data-e2e=engine-run-message-status]"))
-          .toHaveText("Waiting for its next tool call")
+          .toHaveText("Not queued yet")
         await expect(input).toHaveValue("")
 
         // The run reaches a tool call: the page shows the delivery live and the form says so.
@@ -113,15 +113,15 @@ test.describe("messaging a run from its page", () => {
         })
         expect(delivered.ok(), await delivered.text()).toBe(true)
         expect(await delivered.json()).toEqual({ delivered: 1 })
-        await expect(status).toHaveText(/^Delivered /)
+        await expect(status).toHaveText(/^Queued for the agent /)
         await expect(page.locator("[data-e2e=engine-run-message-form] > p[aria-live]"))
-          .toHaveText("Message delivered.")
+          .toHaveText("Queued for the agent.")
 
         // The message and its delivery are the API's, not only the page's: a fresh read still
         // shows both.
         await page.reload()
         await expect(entry).toContainText("Skip the docs step")
-        await expect(status).toHaveText(/^Delivered /)
+        await expect(status).toHaveText(/^Queued for the agent /)
       } finally {
         await context.close()
       }

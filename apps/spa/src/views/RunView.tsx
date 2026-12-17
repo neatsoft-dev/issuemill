@@ -4,7 +4,7 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { copyToClipboard } from "@spy4x/platform/browser/clipboard"
-import { type EngineRunPage, RunMode } from "@domain/engine"
+import type { EngineRunPage } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
@@ -36,7 +36,6 @@ import { answer } from "./answer-undo.ts"
 export const runPageActions = signal<
   {
     message: boolean
-    lead: boolean
     openMessage(): void
     pr: string | null
     issue: string | null
@@ -219,7 +218,6 @@ export function RunView({ id }: { id: string }) {
   const steer = canSteerEngine(sessionState.value.user?.role)
   const canStop = run !== null && stopFor(sessionState.value.user?.role, run)
   const canMessage = run !== null && messageFor(sessionState.value.user?.role, run)
-  const lead = run?.mode === RunMode.Lead
   const wrapping = run !== null && wrappingUp(run) !== null
   const previousId = run?.previousId ?? null
   const nextId = run?.nextId ?? null
@@ -227,7 +225,6 @@ export function RunView({ id }: { id: string }) {
     runPageActions.value = run
       ? {
         message: canMessage,
-        lead,
         openMessage: () => {
           if (!canMessage) return
           if (!messageOpen.peek()) messageOpen.value = true
@@ -247,7 +244,7 @@ export function RunView({ id }: { id: string }) {
         openAsk: () => steer && navigate(chatAboutPath(id)),
       }
       : null
-  }, [run !== null, canMessage, lead, pr, issue, live, canStop, previousId, nextId, steer, id])
+  }, [run !== null, canMessage, pr, issue, live, canStop, previousId, nextId, steer, id])
   useEffect(() => () => runPageActions.value = null, [])
   useEffect(() => {
     if (!wrapping) return

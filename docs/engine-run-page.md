@@ -33,8 +33,8 @@ running run says "The report appears when the run ends." under What happened.
 
 1. **Header**: the run "#12 Its title", the status with its meaning as text, the activity line
    ("Now: …") while the run goes, and one line: project · model · started · duration · cost, each
-   left out when empty. The header has one primary action, in this order: **Message the lead**
-   (or **Message the run**) while the run takes messages, **Stop run** while the
+   left out when empty. The header has one primary action, in this order: **Give
+   instructions** while the run takes them, **Stop run** while the
    run can be stopped, **Answer** while one of its decisions waits on you, else **Open pull
    request** for a run that ended with a GitHub pull request, which opens the first
    one. The others move to the "More actions" menu and keep their keys. In the SPA, an
@@ -75,14 +75,16 @@ shortcuts here.
 
 In the SPA, an administrator can message a run of the new engine while it is running, including
 one asked to wrap up ([spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512)).
-The header's **Message the lead** (or **Message the run**), `m` or the palette opens a form at the
-end of "Progress notes", with focus in it. The run reads the message after its next tool call.
+The header's **Give instructions** (the same for a lead and any other run), `m` or the palette
+opens a form at the end of "Progress notes", with focus in it. The engine writes the instructions
+to a file the agent reads after its next tool call, so "Queued" never means the model has read
+them.
 
 - The text is 1 to 2,000 characters; the count shows from 1,800. Send, or Ctrl+Enter, sends it
   through `engine.run.message`, which checks the text, the role and the run again.
-- Each message is an entry "You" in the timeline, by the time it was sent, with "Waiting for its
-  next tool call", "Delivered 14:03", or, once the run ended first, "Not delivered: the run ended
-  first". Its text is untrusted text, never markup.
+- Each message is an entry "You" in the timeline, by the time it was sent, with "Not queued
+  yet", "Queued for the agent 14:03" (the engine wrote the file), or, once the run ended first, "Not
+  queued: the run ended first". Its text is untrusted text, never markup.
 - A failed send, going offline or the run ending keeps the draft. A send refused because the run
   ended reads the run again. Once the run ends, the form goes and the draft stays in a notice with
   **Copy message**.

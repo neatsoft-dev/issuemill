@@ -37,10 +37,9 @@ export interface SpaShortcutPorts {
   projectPage?: boolean
   /**
    * The open run's page, whose `m`, `p`, `i`, `.` and `s` its screen binds and this list only
-   * names; `lead` makes `m` "Message the lead", else "Message the run". `null` or left out on every
-   * other page.
+   * names. `false` or left out on every other page.
    */
-  runPage?: { lead?: boolean } | null
+  runPage?: boolean
 }
 
 /**
@@ -84,7 +83,7 @@ const PROJECT_ROWS = [
 ] as const
 
 /**
- * A run's page's keys after `m` (on its message action, named by the run's kind), listed only:
+ * A run's page's keys after `m` (on its message action), listed only:
  * its screen binds `p` (on its Open pull request action), `i`, `.`, `s` (on its Stop run action),
  * and `[` and `]` for the previous and next run.
  */
@@ -189,8 +188,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
       ? [
         {
           keys: "m",
-          // The run's kind names it, as on the page's own button and in the palette.
-          description: ports.runPage.lead ? `RunMessage.actionLead` : `RunMessage.actionRun`,
+          description: `RunMessage.action`,
         },
         ...RUN_ROWS,
       ].map((row) => ({ ...row, group: page }))
@@ -340,8 +338,6 @@ export interface RunCommandState {
   live: boolean
   /** Whether this person may message the run: an administrator, while the run goes. */
   message?: boolean
-  /** Whether the run is a lead, so the command reads "Message the lead". */
-  lead?: boolean
   /** Whether this person may ask about the run: an administrator. */
   ask?: boolean
   stop?: boolean
@@ -362,10 +358,9 @@ function runCommands(t: Translator<string>, run: RunCommandState): PageCommand[]
     label: t.t(key),
     aliases: [englishText(key), ...aliases],
   })
-  const message = run.lead ? `RunMessage.actionLead` : `RunMessage.actionRun`
   return [
     ...(run.message
-      ? [command(RUN_MESSAGE_COMMAND, message, [
+      ? [command(RUN_MESSAGE_COMMAND, `RunMessage.action`, [
         `message`,
         `steer`,
         `tell`,

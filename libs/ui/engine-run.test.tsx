@@ -990,6 +990,23 @@ describe(`EngineRunScreen in a browser`, () => {
       .toEqual([`engine-run-open-pr`])
   })
 
+  it(`draws Give instructions, Answer and Ask about this run with an icon each, not one shared`, () => {
+    const ended = { status: `done`, endedAt: NOW }
+    /** The icon of the header's primary action `id`, from the first `<svg` after its hook. */
+    const icon = (id: string, props: Partial<EngineRunScreenProps>) =>
+      html(props).split(`data-e2e="${id}"`)[1]?.match(/<svg.*?<\/svg>/s)?.[0]
+    const icons = [
+      icon(`engine-run-message`, { run: STOPPABLE, onMessage: () => {}, onMessageOpen: () => {} }),
+      icon(`engine-run-answer`, {
+        run: page({ ...ended, needsYou: [DECISION] }),
+        onAnswer: () => {},
+      }),
+      icon(`engine-run-chat`, { run: page(ended), askHref: `/chat` }),
+    ]
+    expect(icons.every((svg) => svg !== undefined)).toBe(true)
+    expect(new Set(icons).size).toBe(3)
+  })
+
   /** The message props, recording every call, with the form open or closed. */
   function messageCalls(over: Partial<EngineRunScreenProps> = {}) {
     const calls = { sent: [] as string[], open: [] as boolean[], drafts: [] as string[] }
@@ -1010,7 +1027,7 @@ describe(`EngineRunScreen in a browser`, () => {
     const root = await mount({ run: STOPPABLE, ...stops.props, ...props, singleKeys: true })
     const slot = root.querySelector(`[data-e2e="page-header"] > div:last-child`)!
     expect(slot.querySelector(`[data-e2e="engine-run-message"]`)?.textContent).toContain(
-      `Message the lead`,
+      `Give instructions`,
     )
     expect(slot.querySelector(`:scope > [data-e2e="engine-run-stop"]`)).toBeNull()
     await press(`s`, `KeyS`)
@@ -1159,12 +1176,12 @@ describe(`EngineRunScreen in a browser`, () => {
     const live = () => document.querySelector(`[data-e2e="engine-run-message-form"] [aria-live]`)
     const root = await mount({ run: STOPPABLE, ...props, messaging: true })
     await rerender(root, { run: STOPPABLE, ...props, messaging: false })
-    expect(live()?.textContent).toBe(`Message sent.`)
+    expect(live()?.textContent).toBe(`Instructions sent.`)
     const sent: RunMessage = { ...MESSAGE, deliveredAt: null }
     await rerender(root, { run: { ...STOPPABLE, messages: [sent] }, ...props })
-    expect(live()?.textContent).toBe(`Message sent.`)
+    expect(live()?.textContent).toBe(`Instructions sent.`)
     await rerender(root, { run: { ...STOPPABLE, messages: [MESSAGE] }, ...props })
-    expect(live()?.textContent).toBe(`Message delivered.`)
+    expect(live()?.textContent).toBe(`Queued for the agent.`)
   })
 
   it(`never says "Message sent." in the form's live region after a failed send`, async () => {
@@ -1232,10 +1249,10 @@ describe(`messaging a run`, () => {
     expect(html({ run: STOPPABLE, messageOpen: true })).not.toContain(`engine-run-message`)
   })
 
-  it(`names the action for a lead "Message the lead" and for any other run "Message the run"`, () => {
-    expect(text(html({ run: STOPPABLE, ...message }))).toContain(`Message the lead`)
+  it(`names the action "Give instructions" for a lead and for any other run`, () => {
+    expect(text(html({ run: STOPPABLE, ...message }))).toContain(`Give instructions`)
     const worker = page({ stoppable: true, mode: 2 })
-    expect(text(html({ run: worker, ...message }))).toContain(`Message the run`)
+    expect(text(html({ run: worker, ...message }))).toContain(`Give instructions`)
   })
 
   it(`draws the form only once it is opened, inside Progress notes`, () => {
@@ -1243,7 +1260,7 @@ describe(`messaging a run`, () => {
     const markup = html({ run: STOPPABLE, ...message, messageOpen: true })
     const notes = markup.match(/data-e2e="engine-run-notes"[^]*?data-e2e="engine-run-facts"/)?.[0]
     expect(notes).toContain(`data-e2e="engine-run-message-form"`)
-    expect(text(markup)).toContain(`It reaches the run after its next tool call.`)
+    expect(text(markup)).toContain(`The agent reads them after its next tool call.`)
   })
 
   it(`merges the messages into the timeline by time, each saying whether it reached the run`, () => {
@@ -1260,10 +1277,10 @@ describe(`messaging a run`, () => {
       notes.indexOf(s)
     )
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    expect(notes).toContain(`Delivered 21:31`)
-    expect(notes).toContain(`Waiting for its next tool call`)
+    expect(notes).toContain(`Queued for the agent 21:31`)
+    expect(notes).toContain(`Not queued yet`)
     const ended = page({ status: `done`, endedAt: NOW, messages: [waiting] })
-    expect(text(html({ run: ended }))).toContain(`Not delivered: the run ended first`)
+    expect(text(html({ run: ended }))).toContain(`Not queued: the run ended first`)
   })
 
   it(`renders a message's text as text, never as markup`, () => {

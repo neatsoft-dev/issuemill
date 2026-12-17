@@ -358,24 +358,15 @@ describe("a run's page's keys and commands", () => {
   const PR = `https://github.com/spy4x/seed/pull/3`
   const ISSUE = `https://github.com/spy4x/seed/issues/2`
 
-  it("names m by the run's kind in the shortcuts help: the lead on a lead run, the run on any other", () => {
-    const m = (lead: boolean) =>
-      spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: { lead } })
-        .find((row) => row.group === SHORTCUT_GROUPS.page && row.keys === "m")?.description
-    expect(m(true)).toBe(`RunMessage.actionLead`)
-    expect(m(false)).toBe(`RunMessage.actionRun`)
-    expect(RU.t(`RunMessage.actionRun`)).not.toBe(RU.t(`RunMessage.actionLead`))
-  })
-
   it("lists m, p, i, ., s, [ and ] under This page while a run's page is open, binding none of them", () => {
     const list = spaShortcutRows({
       navigate: () => {},
       openShortcuts: () => {},
-      runPage: { lead: true },
+      runPage: true,
     })
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
-      ["m", `RunMessage.actionLead`],
+      ["m", `RunMessage.action`],
       ["p", `Shortcuts.openPullRequest`],
       ["i", `Shortcuts.openIssue`],
       [".", `Shortcuts.followTimeline`],
@@ -388,16 +379,12 @@ describe("a run's page's keys and commands", () => {
     for (const key of ["m", "p", "i", ".", "s", "[", "]"]) expect(elsewhere).not.toContain(key)
   })
 
-  it("offers the message command only while the run can take one, named for a lead or a run", () => {
+  it("offers the message command only while the run can take one, as Give instructions", () => {
     const run = { pr: null, issue: null, live: false }
     const aliases = [`message`, `steer`, `tell`, `say`, `write`, `nudge`]
-    const lead = pageCommands(RU, { ...closed, run: { ...run, message: true, lead: true } })!
-    expect(lead.map((c) => [c.id, c.label, c.aliases])).toEqual([
-      [RUN_MESSAGE_COMMAND, RU.t(`RunMessage.actionLead`), [`Message the lead`, ...aliases]],
-    ])
-    const worker = pageCommands(RU, { ...closed, run: { ...run, message: true } })!
-    expect(worker.map((c) => [c.id, c.label, c.aliases])).toEqual([
-      [RUN_MESSAGE_COMMAND, RU.t(`RunMessage.actionRun`), [`Message the run`, ...aliases]],
+    const give = pageCommands(RU, { ...closed, run: { ...run, message: true } })!
+    expect(give.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_MESSAGE_COMMAND, RU.t(`RunMessage.action`), [`Give instructions`, ...aliases]],
     ])
     expect(pageCommands(RU, { ...closed, run: { ...run, message: false } })).toEqual([])
   })

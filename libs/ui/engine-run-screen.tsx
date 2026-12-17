@@ -8,7 +8,13 @@
  */
 import type { ComponentChildren, JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { IconChatBubble, IconExternalLink, IconStopCircle } from "@spy4x/preact-icons"
+import {
+  IconBell,
+  IconChatBubble,
+  IconExternalLink,
+  IconPencilSquare,
+  IconStopCircle,
+} from "@spy4x/preact-icons"
 import { Badge } from "@spy4x/preact-ui/badge"
 import { Button } from "@spy4x/preact-ui/button"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
@@ -253,8 +259,8 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
   // Steering is the everyday action, so Message comes first and the red Stop run sits in the menu.
   const [primary, ...more] = [
     offerMessage && {
-      label: t.t(run.mode === RunMode.Lead ? `RunMessage.actionLead` : `RunMessage.actionRun`),
-      Icon: IconChatBubble,
+      label: t.t(`RunMessage.action`),
+      Icon: IconPencilSquare,
       onClick: () =>
         props.messageOpen ? focusMessageField(root.current) : props.onMessageOpen?.(true),
       hotkey: `m`,
@@ -270,7 +276,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
     },
     offerAnswer && {
       label: t.t(`RunPage.answer`),
-      Icon: IconChatBubble,
+      Icon: IconBell,
       onClick: () => focusFirstAsk(root.current),
       dataE2E: `engine-run-answer`,
     },
@@ -1074,8 +1080,8 @@ function facts(
 
 /**
  * The message form under the timeline (spy4x/ringmaster#512): it takes focus when it opens, and
- * its live region says "Message sent." once a send lands and "Message delivered." once a message
- * sent while this page was open reaches the run.
+ * its live region says "Instructions sent." once a send lands and "Queued for the agent." once a
+ * message sent while this page was open is written for the run.
  */
 function MessageComposer(
   props: {
@@ -1136,9 +1142,9 @@ function MessageComposer(
 }
 
 /**
- * What the message form's live region says: "Message sent." once a send on its way ends without
- * an error, then "Message delivered." once a message that was not on the page when it opened gets
- * its delivery time. A new send clears it, so the same words are said again.
+ * What the message form's live region says: "Instructions sent." once a send on its way ends
+ * without an error, then "Queued for the agent." once a message that was not on the page when it
+ * opened gets its delivery time. A new send clears it, so the same words are said again.
  */
 function useMessageAnnouncement(
   messages: RunMessage[],
