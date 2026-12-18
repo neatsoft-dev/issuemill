@@ -43,6 +43,27 @@ Deno.test("refuses a missing route, an unknown role or argument, and a user in t
     .toThrow(`only an operator`)
 })
 
+Deno.test("--setup with no route takes the setup's role and names the folder after it", () => {
+  expect(parseWalkArgs([`--setup`, `chat-failed`], ROOT, NOW)).toEqual({
+    route: ``,
+    setup: `chat-failed`,
+    app: `spa`,
+    role: `admin`,
+    out: `${ROOT}/spa-chat-failed-20261201T101500Z`,
+  })
+})
+
+Deno.test("--setup refuses an unknown name, no name, a role too low and a route as well", () => {
+  expect(() => parseWalkArgs([`--setup`, `nope`], ROOT, NOW)).toThrow(`one of chat-failed`)
+  expect(() => parseWalkArgs([`--setup`, `toString`], ROOT, NOW)).toThrow(`one of chat-failed`)
+  expect(() => parseWalkArgs([`--setup`], ROOT, NOW)).toThrow(`one of chat-failed`)
+  expect(() => parseWalkArgs([`--setup`, ``], ROOT, NOW)).toThrow(`one of chat-failed`)
+  expect(() => parseWalkArgs([`--setup`, `chat-failed`, `--as`, `user`], ROOT, NOW))
+    .toThrow(`needs --as admin`)
+  expect(() => parseWalkArgs([`/chat`, `--setup`, `chat-failed`], ROOT, NOW))
+    .toThrow(`give a route or --setup, not both`)
+})
+
 Deno.test("the folder names the app, the route as a slug and the UTC time", () => {
   expect(walkFolder(`${ROOT}/`, `spa`, `/groups/1/members?tab=a`, NOW))
     .toBe(`${ROOT}/spa-groups-1-members-tab-a-20261201T101500Z`)

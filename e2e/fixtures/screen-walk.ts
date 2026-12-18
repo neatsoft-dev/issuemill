@@ -13,8 +13,10 @@ export type WalkApp = `spa` | `admin`
 
 /** One screen walk. */
 export interface Walk {
-  /** The path to open, such as `/notes` or `/users?page=2`. */
+  /** The path to open, such as `/notes` or `/users?page=2`; empty when `setup` returns it. */
   route: string
+  /** A key of {@link SETUPS}: seeds the data the route needs and returns the route to open. */
+  setup?: keyof typeof SETUPS
   app: WalkApp
   role: WalkRole
   /** The absolute folder the screenshots go to. */
@@ -29,12 +31,21 @@ export const THEMES = [`light`, `dark`] as const
 /** Two phone widths and a desktop width. */
 export const WIDTHS = [390, 360, 1440] as const
 
+/**
+ * The setups of `--setup <name>` and the role each needs. Their functions are in
+ * `screen-walk-setups.ts`, which needs Playwright; this file stays plain data for the Deno task.
+ */
+export const SETUPS = { "chat-failed": { role: `admin` } } as const
+
 export const WALK_USAGE =
   `Usage: deno task screens <route> [--admin] [--as guest|user|operator|admin]
+       deno task screens --setup chat-failed [--as admin]
   <route>   the path to open, such as /notes
   --admin   open it in the admin app; the default role is then operator
   --as      who is signed in: guest (nobody), user (the SPA's default), operator or admin
-            (an administrator, who sees /chat's question form)`
+            (an administrator, who sees /chat's question form)
+  --setup   instead of a route: seeds data first and opens the route it returns; one of
+            ${Object.keys(SETUPS).join(`, `)}. Its role is the default for --as`
 
 const ROLES: WalkRole[] = [`guest`, `user`, `operator`, `admin`]
 
@@ -48,6 +59,7 @@ export function parseWalkArgs(args: string[], root: string, now: Date): Walk {
   let route = ``
   let app: WalkApp = `spa`
   let role: WalkRole | undefined
+  let setup: keyof typeof SETUPS | undefined
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === `--admin`) app = `admin`
@@ -55,13 +67,27 @@ export function parseWalkArgs(args: string[], root: string, now: Date): Walk {
       const value = args[++i]
       if (!ROLES.includes(value as WalkRole)) fail(`--as takes guest, user, operator or admin`)
       role = value as WalkRole
+    } else if (arg === `--setup`) {
+      const value = args[++i]
+      if (!Object.hasOwn(SETUPS, value ?? ``)) {
+        fail(`--setup takes one of ${Object.keys(SETUPS).join(`, `)}`)
+      }
+      setup = value as keyof typeof SETUPS
     } else if (arg.startsWith(`/`) && !route) route = arg
     else fail(`unknown argument "${arg}"`)
   }
-  if (!route) fail(`a route that starts with / is required`)
+  if (route && setup) fail(`give a route or --setup, not both`)
+  if (!route && !setup) fail(`a route that starts with / is required, or --setup`)
+  if (setup) {
+    const needed = SETUPS[setup].role
+    if (role && ROLES.indexOf(role) < ROLES.indexOf(needed)) {
+      fail(`--setup ${setup} needs --as ${needed}`)
+    }
+    role ??= needed
+  }
   role ??= app === `admin` ? `operator` : `user`
   if (app === `admin` && role === `user`) fail(`the admin app lets only an operator in`)
-  return { route, app, role, out: walkFolder(root, app, route, now) }
+  return { route, setup, app, role, out: walkFolder(root, app, route || setup!, now) }
 }
 
 /** `<root>/<app>-<route as a slug>-<UTC time>`: `spa-notes-20261201T101500Z`. */

@@ -11,6 +11,7 @@ import {
   type WalkRole,
   WIDTHS,
 } from "./fixtures/screen-walk.ts"
+import { SETUP_FUNCTIONS } from "./fixtures/screen-walk-setups.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 
 /**
@@ -74,7 +75,7 @@ async function shoot(page: Page, width: number, path: string): Promise<void> {
 }
 
 if (walk) {
-  test(`screen walk of ${walk.app} ${walk.route} as ${walk.role}`, async ({ browser, request }) => {
+  test(`screen walk of ${walk.app} ${walk.setup ?? walk.route} as ${walk.role}`, async ({ browser, request }) => {
     // Twelve screenshots and two sign-ins take longer than one spec's 60 s on a loaded machine.
     test.setTimeout(600_000)
     const base = walk.app === `spa` ? appBase : adminBase
@@ -88,7 +89,10 @@ if (walk) {
         await device.addInitScript((lang) => localStorage.setItem("language", lang), language)
         const page = await device.newPage()
         if (email) await signInTo(page, walk, email)
-        await gotoApp(page, `${base}${walk.route}`, page.locator("#app > *").first())
+        const route = walk.setup
+          ? await SETUP_FUNCTIONS[walk.setup](page, request, base)
+          : walk.route
+        await gotoApp(page, `${base}${route}`, page.locator("#app > *").first())
         // The language's words load after the page: a cold dev server can take a while.
         await expect(page.locator("html")).toHaveAttribute("lang", language, { timeout: 60_000 })
         await page.waitForLoadState("networkidle")

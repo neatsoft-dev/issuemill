@@ -46,6 +46,12 @@ dark, at 390, 360 and 1440 px, on the same stack of its own, and prints the fold
 | A page nobody signed in to           | `deno task screens /sign-in --as guest` |
 | An admin page, as operator           | `deno task screens /users --admin`      |
 | A page only an administrator can use | `deno task screens /chat --as admin`    |
+| A chat whose answer failed           | `deno task screens --setup chat-failed` |
+
+A page that needs data first takes `--setup <name>` in place of the route: the setup seeds the data
+for each language's new account and returns the route to open. To add one, add its name and role to
+`SETUPS` in `e2e/fixtures/screen-walk.ts` and a function in `e2e/fixtures/screen-walk-setups.ts`
+that calls the `/api/test/*` dev routes and returns the route.
 
 ## The two passes
 

@@ -1,7 +1,8 @@
 /**
- * `deno task screens <route> [--admin] [--as guest|user|operator|admin]`: saves one route of the
- * SPA or the admin app as screenshots in English and Arabic, light and dark, at 390, 360 and 1440
- * px, into a new folder under `e2e/results/screens/` that it prints. It runs
+ * `deno task screens <route> [--admin] [--as guest|user|operator|admin]` or `--setup <name>` in
+ * place of the route: saves one route of the SPA or the admin app as screenshots in English and
+ * Arabic, light and dark, at 390, 360 and 1440 px, into a new folder under `e2e/results/screens/`
+ * that it prints. A setup seeds the data its route needs first and picks the route. It runs
  * `e2e/screen-walk.e2e.ts` on the stack of its own that `deno task e2e:local` starts, so a screen
  * needs no spec to be looked at.
  */
@@ -17,7 +18,9 @@ try {
   console.error(error instanceof Error ? error.message : `${error}\n${WALK_USAGE}`)
   Deno.exit(2)
 }
-console.log(`screens: ${walk.app} ${walk.route} as ${walk.role}, into ${walk.out}`)
+console.log(
+  `screens: ${walk.app} ${walk.route || `setup ${walk.setup}`} as ${walk.role}, into ${walk.out}`,
+)
 const { code } = await new Deno.Command(`bash`, {
   args: [`infra/scripts/e2e-local.sh`, `e2e/screen-walk.e2e.ts`],
   cwd: ROOT,
