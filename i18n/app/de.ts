@@ -2249,6 +2249,11 @@ export default {
   "Chat.answering": "Antwortet",
   "Chat.failed": "Der Lauf konnte nicht antworten: {error}",
   "Chat.failedNoReason": "Der Lauf konnte nicht antworten.",
+  "Chat.unavailable": "Kein Anbieter verfügbar: {error}",
+  "Chat.unavailableNoReason": "Kein Anbieter verfügbar.",
+  "Chat.retryTurn": "Erneut versuchen",
+  "Chat.retryingTurn": "Wird erneut versucht …",
+  "Chat.retryFailed": "Die Frage konnte nicht erneut gestellt werden.",
   "Chat.noAnswer": "Der Lauf endete ohne Antwort.",
   "Chat.tools": {
     "one": "{count} Tool-Aufruf",

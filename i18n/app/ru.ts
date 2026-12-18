@@ -2381,6 +2381,11 @@ export default {
   "Chat.answering": "Отвечает",
   "Chat.failed": "Запуск не смог ответить: {error}",
   "Chat.failedNoReason": "Запуск не смог ответить.",
+  "Chat.unavailable": "Нет доступного провайдера: {error}",
+  "Chat.unavailableNoReason": "Нет доступного провайдера.",
+  "Chat.retryTurn": "Повторить",
+  "Chat.retryingTurn": "Повтор…",
+  "Chat.retryFailed": "Не удалось повторить вопрос.",
   "Chat.noAnswer": "Запуск завершился без ответа.",
   "Chat.tools": {
     "one": "{count} вызов инструмента",

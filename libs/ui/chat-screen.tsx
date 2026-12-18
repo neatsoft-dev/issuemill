@@ -10,6 +10,7 @@
 import type { JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { IconChevronDown, IconClock, IconPlus } from "@spy4x/preact-icons"
+import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { useFormat } from "@spy4x/preact-ui/format"
@@ -91,6 +92,12 @@ export interface ChatScreenProps extends ChatAskProps, ChatHistoryProps {
   runHref: (id: string) => string
   /** The turn this page just asked: focus moves to its answer once it shows. */
   asked: string | null
+  /** Asks the last turn again, after its run ended without an answer; the app calls `engine.chat.retry`. */
+  onRetryTurn: (turnId: string) => void
+  /** A retry on its way: Retry is disabled, so a second click asks nothing. */
+  retrying: boolean
+  /** Why the last retry was refused: the API's words, or `null` words for none. */
+  retryError: { message: string | null } | null
 }
 
 /** A row's whole area is its link, through a stretched `::after`, as on Runs. */
@@ -395,7 +402,13 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       {header(chat.turns[0]?.text ?? t.t(`Chat.title`))}
-      <Turns chat={chat} runHref={props.runHref} navigate={navigate} asked={props.asked} />
+      <Turns
+        chat={chat}
+        runHref={props.runHref}
+        navigate={navigate}
+        asked={props.asked}
+        retry={props.canAsk ? props : null}
+      />
       {!props.canAsk
         ? <p class="text-sm text-muted" data-e2e="chat-read-only">{t.t(`Chat.readOnly`)}</p>
         : (
@@ -417,41 +430,61 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
 }
 
 function Turns(
-  { chat, runHref, navigate, asked }: {
+  { chat, runHref, navigate, asked, retry }: {
     chat: EngineChat
     runHref: (id: string) => string
     navigate?: Navigate
     asked: string | null
+    /** The retry's state, `null` where this person may not ask. */
+    retry: Pick<ChatScreenProps, `onRetryTurn` | `retrying` | `retryError`> | null
   },
 ): JSX.Element {
   const t = useAppText()
   const list = useRef<HTMLDivElement>(null)
   const focused = useRef<string | null>(null)
-  // The question just asked: focus moves to its answer once, so a screen reader hears its state.
+  // The question just asked or retried: focus moves to its answer once, so a screen reader hears
+  // its state. A retry clears the guard, since its Retry button is gone by then.
   useEffect(() => {
     if (asked === null || focused.current === asked) return
     const answer = list.current?.querySelector<HTMLElement>(`[data-turn="${asked}"] [data-answer]`)
     if (!answer) return
     focused.current = asked
     answer.focus()
-  }, [asked, chat.turns.length])
+  }, [asked, chat])
   return (
     // The log role announces an answer as it arrives; on the list itself it would hide the list.
     <div ref={list} role="log" aria-label={t.t(`Chat.log`)} data-e2e="chat-turns">
       <ol class="flex flex-col gap-8">
-        {chat.turns.map((turn) => (
-          <Turn key={turn.id} turn={turn} runHref={runHref} navigate={navigate} />
+        {chat.turns.map((turn, index) => (
+          <Turn
+            key={turn.id}
+            turn={turn}
+            runHref={runHref}
+            navigate={navigate}
+            retry={retry && index === chat.turns.length - 1 && retryable(turn) ? retry : null}
+            onRetry={() => {
+              focused.current = null
+              retry?.onRetryTurn(turn.id)
+            }}
+          />
         ))}
       </ol>
     </div>
   )
 }
 
+/** Whether the server would retry `turn`: its run ended without `done`. */
+const retryable = (turn: ChatTurn): boolean =>
+  turn.answer !== null && turn.answer.status !== `running` && turn.answer.status !== `done`
+
 function Turn(
-  { turn, runHref, navigate }: {
+  { turn, runHref, navigate, retry, onRetry }: {
     turn: ChatTurn
     runHref: (id: string) => string
     navigate?: Navigate
+    /** Set on the last turn when it may be retried. */
+    retry: Pick<ChatScreenProps, `retrying` | `retryError`> | null
+    onRetry: () => void
   },
 ): JSX.Element {
   const t = useAppText()
@@ -477,6 +510,32 @@ function Turn(
         {turn.answer === null
           ? <StatusMark status="waiting" label={t.t(`Chat.waiting`)} />
           : <Answer answer={turn.answer} runHref={runHref} navigate={navigate} />}
+        {retry
+          ? (
+            <>
+              <Button
+                variant="secondary"
+                onClick={onRetry}
+                disabled={retry.retrying}
+                class="min-h-11 w-fit sm:min-h-9"
+                data-e2e="chat-retry"
+              >
+                {retry.retrying ? t.t(`Chat.retryingTurn`) : t.t(`Chat.retryTurn`)}
+              </Button>
+              {retry.retryError
+                ? (
+                  <p
+                    role="alert"
+                    class="text-danger wrap-anywhere"
+                    data-e2e="chat-retry-error"
+                  >
+                    {retry.retryError.message ?? t.t(`Chat.retryFailed`)}
+                  </p>
+                )
+                : null}
+            </>
+          )
+          : null}
       </div>
     </li>
   )
@@ -499,6 +558,14 @@ function Answer(
     <>
       {running
         ? <StatusMark status="running" label={t.t(`Chat.answering`)} />
+        : answer.unavailable
+        ? (
+          <p class="text-danger wrap-anywhere" data-e2e="chat-answer-unavailable">
+            {answer.error
+              ? t.t(`Chat.unavailable`, { error: answer.error })
+              : t.t(`Chat.unavailableNoReason`)}
+          </p>
+        )
         : answer.text
         ? (
           <div data-e2e="chat-answer-text">

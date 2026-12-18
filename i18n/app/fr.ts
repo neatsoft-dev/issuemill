@@ -2365,6 +2365,11 @@ export default {
   "Chat.answering": "Réponse en cours",
   "Chat.failed": "L’exécution n’a pas pu répondre : {error}",
   "Chat.failedNoReason": "L’exécution n’a pas pu répondre.",
+  "Chat.unavailable": "Aucun fournisseur disponible : {error}",
+  "Chat.unavailableNoReason": "Aucun fournisseur disponible.",
+  "Chat.retryTurn": "Réessayer",
+  "Chat.retryingTurn": "Nouvelle tentative…",
+  "Chat.retryFailed": "Impossible de réessayer la question.",
   "Chat.noAnswer": "L’exécution s’est terminée sans réponse.",
   "Chat.tools": {
     "one": "{count} appel d’outil",

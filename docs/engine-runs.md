@@ -603,7 +603,7 @@ below operator gets the engine's 404.
 
 The SPA shows them on two pages (`apps/spa/src/views/ChatView.tsx`, the screens in
 `libs/ui/chat-screen.tsx`), behind the same operator gate; they read only these two routes and
-ask only through `engine.chat.send`. `/chat` starts a new chat that reads no run (context `none`),
+ask only through `engine.chat.send` and `engine.chat.retry`. `/chat` starts a new chat that reads no run (context `none`),
 `/chat?context=recent` one that reads the recent runs, and `/chat?run=<id>` one about that run; the
 recent chats open from the header's History button (those about that run with `?run`). A run's
 page opens it with "Ask about this run" (the header's "More actions" and the palette); Chat is
@@ -611,9 +611,18 @@ also the rail's sixth item, `g c` and the palette's "Go to chat". `/chat/<id>` i
 answer with its cost, an "Open run" link to the run that answered and its tool calls collapsed
 under "1 tool call". While the last question waits for its run or the run goes, the follow-up
 form steps aside, since the API would refuse it (`CHAT_BUSY`), and the page updates on the
-engine's change notice. An operator below administrator reads the chats but gets no form. The
-dev route `POST /api/test/engine-chat/answer` answers a question as a finished chat run would,
-for `e2e/chat.e2e.ts`.
+engine's change notice. An operator below administrator reads the chats but gets no form. An answer whose run failed
+before it started (`unavailable`) reads "No provider available: <reason>" (without the reason,
+"No provider available."), where any other failed run reads "The run couldn't answer: <reason>";
+the question stays on screen either way. The last turn, once its run ended without `done` (failed,
+unavailable, stopped), shows a secondary "Retry" button that calls `engine.chat.retry` with the
+turn's id. It is disabled and reads "Retrying…" while the request is in flight, so a double click
+sends one request. A refusal shows under it in the API's words, or "Couldn't retry the question.",
+and a recorded retry moves focus to the turn's new answer. The dev route
+`POST /api/test/engine-chat/answer` answers a question as a finished chat run would, or, with
+`failed: { error, launched? }`, as a failed one (a start event before the error when `launched`,
+none for an unavailable one); it answers a retried turn with a run of its `retry_id`, for
+`e2e/chat.e2e.ts`.
 
 ## Units and state
 

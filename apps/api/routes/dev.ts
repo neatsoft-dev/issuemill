@@ -443,30 +443,36 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
-    // What the chat starter and a finished read-only run leave behind (docs/engine-runs.md).
+    // What the chat starter and a finished read-only run leave behind (docs/engine-runs.md). With
+    // `failed` the run ended `failed` with that error and no answer; `launched` adds the start event
+    // a run that began has, which a run no provider could take lacks (the chat read's `unavailable`).
     .post("/engine-chat/answer", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
       const validation = validate(engineChatAnswerSchema, await readApiJson(c).catch(() => null))
       if (validation.error) return validationResponse(c, validation.error.details)
-      const { turnId, summary, costMicros, tool } = validation.data
+      const { turnId, summary, costMicros, tool, failed } = validation.data
       const linked = await deps.sql.begin(async (tx) => {
-        // The answering run takes the turn's id, as the chat starter gives it.
+        // The answering run takes the turn's id, or its retry's, as the chat starter gives it.
         const added = await tx`
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
             max_turns, allow, started_at, ended_at, status, cost_micros, result)
-          SELECT t.id, ${`chat-${turnId.slice(-8)}`}, ${RunMode.Read}, 'opus', 'medium',
-            ${install().codeRoot}, 600, 1000000, 20, ARRAY[]::text[],
-            NOW() - interval '2 minutes', NOW(), ${RunStatus.Done}, ${costMicros},
-            ${tx.json({ summary })}
+          SELECT coalesce(t.retry_id, t.id), ${`chat-${turnId.slice(-8)}`}, ${RunMode.Read}, 'opus',
+            'medium', ${install().codeRoot}, 600, 1000000, 20, ARRAY[]::text[],
+            NOW() - interval '2 minutes', NOW(), ${failed ? RunStatus.Failed : RunStatus.Done},
+            ${costMicros}, ${failed ? null : tx.json({ summary: summary! })}
           FROM chat_turns t WHERE t.id = ${turnId} AND t.run_id IS NULL
           ON CONFLICT (id) DO NOTHING`
         if (added.count === 0) return 0
-        if (tool) {
-          await tx`INSERT INTO run_events (id, run_id, at, kind, detail)
-            VALUES (${uuidV7()}, ${turnId}, NOW() - interval '1 minute', ${RunEventKind.Tool},
-              ${tool})`
-        }
-        const rows = await tx`UPDATE chat_turns SET run_id = id WHERE id = ${turnId}`
+        const event = (at: string, kind: RunEventKind, detail: string) =>
+          tx`INSERT INTO run_events (id, run_id, at, kind, detail)
+            SELECT ${uuidV7()}, coalesce(t.retry_id, t.id), NOW() - ${at}::interval, ${kind},
+              ${detail}
+            FROM chat_turns t WHERE t.id = ${turnId}`
+        if (failed?.launched) await event(`90 seconds`, RunEventKind.Start, `started`)
+        if (tool) await event(`1 minute`, RunEventKind.Tool, tool)
+        if (failed) await event(`0 seconds`, RunEventKind.Error, failed.error)
+        const rows = await tx`UPDATE chat_turns SET run_id = coalesce(retry_id, id)
+          WHERE id = ${turnId}`
         await announceEngineChange(tx, rows.count)
         return rows.count
       })
@@ -725,14 +731,21 @@ const engineAskSchema = type({
 /** The body of `POST /engine-ask/close`. */
 const engineAskCloseSchema = type({ id: "string.uuid" })
 
-/** The body of `POST /engine-chat/answer`: the turn, its answer, its cost and one tool call. */
+/**
+ * The body of `POST /engine-chat/answer`: the turn, its answer (required unless `failed`), its cost
+ * and one tool call; `failed` makes the run fail with that error, after a start event when
+ * `launched`.
+ */
 const engineChatAnswerSchema = type({
   turnId: "string.uuid",
-  summary: "0 < string <= 2000",
+  "summary?": "0 < string <= 2000",
   // At most $100, in millionths of a dollar as the column holds it.
   costMicros: "0 <= number.integer <= 100000000",
   "tool?": "0 < string <= 300",
-})
+  "failed?": { error: "0 < string <= 500", "launched?": "boolean" },
+}).narrow((body, ctx) =>
+  body.failed !== undefined || body.summary !== undefined || ctx.mustBe(`an answer or a failure`)
+)
 
 /** The body of `POST /engine-queue/unblock`: the issues of the queue items to mark done. */
 const engineUnblockSchema = type({

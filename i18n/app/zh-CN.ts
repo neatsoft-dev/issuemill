@@ -1903,6 +1903,11 @@ export default {
   "Chat.answering": "正在回答",
   "Chat.failed": "运行无法回答：{error}",
   "Chat.failedNoReason": "运行无法回答。",
+  "Chat.unavailable": "没有可用的服务商：{error}",
+  "Chat.unavailableNoReason": "没有可用的服务商。",
+  "Chat.retryTurn": "重试",
+  "Chat.retryingTurn": "正在重试…",
+  "Chat.retryFailed": "无法重试该问题。",
   "Chat.noAnswer": "运行结束了，但没有回答。",
   "Chat.tools": {
     "other": "{count} 次工具调用",

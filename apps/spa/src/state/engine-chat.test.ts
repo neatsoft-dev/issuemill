@@ -25,6 +25,7 @@ function store() {
   const chats: { id: string; settle: (read: EngineChatRead) => void }[] = []
   const lists: { run: string | null; settle: (read: EngineChatsRead) => void }[] = []
   const sends: { ask: ChatAsk; settle: () => void; refuse: (cause: unknown) => void }[] = []
+  const retries: { turnId: string; settle: () => void; refuse: (cause: unknown) => void }[] = []
   const data = createEngineChatStore({
     readChat: (id) => new Promise((settle) => chats.push({ id, settle })),
     readChats: (run) => new Promise((settle) => lists.push({ run, settle })),
@@ -32,8 +33,12 @@ function store() {
       new Promise((resolve, refuse) =>
         sends.push({ ask, settle: () => resolve({ chatId: A, turnId: B }), refuse })
       ),
+    retry: (turnId) =>
+      new Promise((resolve, refuse) =>
+        retries.push({ turnId, settle: () => resolve({ chatId: A, turnId }), refuse })
+      ),
   })
-  return { data, chats, lists, sends }
+  return { data, chats, lists, sends, retries }
 }
 
 describe(`engine chat store`, () => {
@@ -186,6 +191,58 @@ describe(`engine chat store`, () => {
     sends[1].refuse(new Error(`socket closed`))
     await lost
     expect(data.sendError.value).toEqual({ message: null })
+  })
+
+  it(`retries a turn in the open chat, reads it again and marks the turn as asked`, async () => {
+    const { data, chats, retries } = store()
+    data.open({ chat: A })
+    const retried = data.retry(B)
+    expect(data.retrying.value).toBe(true)
+    expect(retries[0].turnId).toBe(B)
+    retries[0].settle()
+    await retried
+    expect(data.retrying.value).toBe(false)
+    expect(data.asked.value).toBe(B)
+    expect(chats).toHaveLength(2)
+  })
+
+  it(`sends one retry while one is on its way`, async () => {
+    const { data, retries } = store()
+    data.open({ chat: A })
+    void data.retry(B)
+    void data.retry(B)
+    await tick()
+    expect(retries).toHaveLength(1)
+  })
+
+  it(`keeps the API's words when it refuses a retry, none when it never answered, and clears them on success`, async () => {
+    const { data, retries } = store()
+    data.open({ chat: A })
+    const refused = data.retry(B)
+    retries[0].refuse(
+      new RealtimeRequestError(`conflict`, `Wait for the run to end.`, { code: `CHAT_BUSY` }),
+    )
+    await refused
+    expect(data.retryError.value).toEqual({ message: `Wait for the run to end.` })
+    const lost = data.retry(B)
+    expect(data.retryError.value).toBeNull()
+    retries[1].refuse(new Error(`socket closed`))
+    await lost
+    expect(data.retryError.value).toEqual({ message: null })
+    const done = data.retry(B)
+    retries[2].settle()
+    await done
+    expect(data.retryError.value).toBeNull()
+  })
+
+  it(`drops a retry error once another chat opens`, async () => {
+    const { data, retries } = store()
+    data.open({ chat: A })
+    const lost = data.retry(B)
+    retries[0].refuse(new Error(`socket closed`))
+    await lost
+    data.open({ chat: B })
+    expect(data.retryError.value).toBeNull()
   })
 
   it(`asks the API for the chats about one run only when given one`, () => {

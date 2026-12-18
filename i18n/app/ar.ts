@@ -2448,6 +2448,11 @@ export default {
   "Chat.answering": "جارٍ الرد",
   "Chat.failed": "تعذّر على التشغيل الإجابة: {error}",
   "Chat.failedNoReason": "تعذّر على التشغيل الإجابة.",
+  "Chat.unavailable": "لا يوجد مزوّد متاح: {error}",
+  "Chat.unavailableNoReason": "لا يوجد مزوّد متاح.",
+  "Chat.retryTurn": "إعادة المحاولة",
+  "Chat.retryingTurn": "تتم إعادة المحاولة…",
+  "Chat.retryFailed": "تعذّرت إعادة محاولة السؤال.",
   "Chat.noAnswer": "انتهى التشغيل دون إجابة.",
   "Chat.tools": {
     "zero": "لا استدعاءات أدوات",

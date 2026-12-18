@@ -97,6 +97,9 @@ export function ChatView({ id }: { id: string }) {
         navigate(newChatPath(next, engineChatStore.chat.value?.about?.id ?? null))}
       runHref={runPath}
       asked={engineChatStore.asked.value}
+      onRetryTurn={(turnId) => void engineChatStore.retry(turnId)}
+      retrying={engineChatStore.retrying.value}
+      retryError={engineChatStore.retryError.value}
       canAsk={canSteerEngine(role)}
       draft={draft.value}
       onDraft={(text) => draft.value = text}

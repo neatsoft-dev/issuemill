@@ -109,6 +109,79 @@ test.describe("the chat", () => {
     }
   })
 
+  test("shows no provider with its reason, retries the turn once and answers it with a new run", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-chat-retry-${tag}@example.com`
+    const question = `Why did ${tag} fail?`
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 1600 })
+      const input = page.locator("[data-e2e=chat-input]")
+      await gotoApp(page, `/chat`, input)
+      await input.fill(question)
+      await input.press(`Control+Enter`)
+      await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
+      const chatId = page.url().split(`/`).pop()!
+      const turn = page.locator("[data-e2e=chat-turn]")
+      const retry = page.locator("[data-e2e=chat-retry]")
+      const answerTurn = async (data: Record<string, unknown>) => {
+        const turnId = await page.evaluate(async (id) => {
+          const response = await fetch(`/api/engine/chats/${id}`)
+          const chat = await response.json() as { turns: { id: string }[] }
+          return chat.turns[0].id
+        }, chatId)
+        const answered = await request.post(`${appBase}/api/test/engine-chat/answer`, {
+          data: { turnId, costMicros: 0, ...data },
+        })
+        expect(answered.ok(), await answered.text()).toBe(true)
+      }
+
+      // No provider could take the turn: the reason shows, the question stays, Retry is offered.
+      await expect(retry).toHaveCount(0)
+      await answerTurn({ failed: { error: `No Claude account is signed in.` } })
+      await expect(turn.locator("[data-e2e=chat-answer-unavailable]")).toHaveText(
+        `No provider available: No Claude account is signed in.`,
+      )
+      await expect(turn.locator("[data-e2e=chat-question]")).toContainText(question)
+      await expect(retry).toBeVisible()
+      expect(await violationsInMain(page), `an unavailable turn at 390 px`).toEqual([])
+      const firstRun = await turn.locator("[data-e2e=chat-answer-run]").getAttribute(`href`)
+
+      // Retry asks the same turn again: one turn, a waiting answer, no Retry, the text kept.
+      await retry.click()
+      await expect(turn.locator("[data-e2e=chat-answer]")).toContainText(`Waiting for a run`)
+      await expect(retry).toHaveCount(0)
+      await expect(turn).toHaveCount(1)
+      await expect(turn.locator("[data-e2e=chat-question]")).toContainText(question)
+
+      // The retry's run starts and fails: the failed text shows, with Retry again.
+      await answerTurn({ failed: { error: `Out of turns`, launched: true } })
+      await expect(turn.locator("[data-e2e=chat-answer-failed]")).toHaveText(
+        `The run couldn't answer: Out of turns`,
+      )
+      await expect(retry).toBeVisible()
+
+      // The second retry is answered by a run of its own.
+      await retry.click()
+      await expect(retry).toHaveCount(0)
+      await answerTurn({ summary: `It ran out of turns.` })
+      await expect(turn.locator("[data-e2e=chat-answer-text]")).toContainText(
+        `It ran out of turns.`,
+      )
+      await expect(turn).toHaveCount(1)
+      expect(await turn.locator("[data-e2e=chat-answer-run]").getAttribute(`href`)).not.toBe(
+        firstRun,
+      )
+    } finally {
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
   test("opens from the rail and by g c, asks with no context, follows up, reopens, and switches the context to a new chat", async ({ page, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-chat-rail-${uuidV7().slice(-8)}@example.com`

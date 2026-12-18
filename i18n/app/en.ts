@@ -2130,6 +2130,11 @@ export default {
   "Chat.answering": "Answering",
   "Chat.failed": "The run couldn't answer: {error}",
   "Chat.failedNoReason": "The run couldn't answer.",
+  "Chat.unavailable": "No provider available: {error}",
+  "Chat.unavailableNoReason": "No provider available.",
+  "Chat.retryTurn": "Retry",
+  "Chat.retryingTurn": "Retrying…",
+  "Chat.retryFailed": "Couldn't retry the question.",
   "Chat.noAnswer": "The run ended without an answer.",
   "Chat.tools": {
     "one": "{count} tool call",

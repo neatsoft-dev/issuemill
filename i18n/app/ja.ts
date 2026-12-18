@@ -2072,6 +2072,11 @@ export default {
   "Chat.answering": "回答中",
   "Chat.failed": "実行は回答できませんでした: {error}",
   "Chat.failedNoReason": "実行は回答できませんでした。",
+  "Chat.unavailable": "利用できるプロバイダーがありません: {error}",
+  "Chat.unavailableNoReason": "利用できるプロバイダーがありません。",
+  "Chat.retryTurn": "再試行",
+  "Chat.retryingTurn": "再試行中…",
+  "Chat.retryFailed": "質問を再試行できませんでした。",
   "Chat.noAnswer": "実行は回答なしで終了しました。",
   "Chat.tools": {
     "other": "ツール呼び出し {count} 件",

@@ -49,6 +49,8 @@ export interface EngineChatDependencies {
   readChats(run: string | null): Promise<EngineChatsRead>
   /** The command `engine.chat.send`; a refusal rejects with `RealtimeRequestError`. */
   send(ask: ChatAsk): Promise<{ chatId: string; turnId: string }>
+  /** The command `engine.chat.retry`; a refusal rejects with `RealtimeRequestError`. */
+  retry(turnId: string): Promise<{ chatId: string; turnId: string }>
 }
 
 /** The reads over HTTP and the command over the calls port. A chat's 404 is no such chat. */
@@ -65,6 +67,7 @@ export const engineChatHttp: EngineChatDependencies = {
     return result.ok ? { ok: true, list: result.data } : readFailure(result)
   },
   send: (ask) => callCommand(`engine.chat.send`, ask),
+  retry: (turnId) => callCommand(`engine.chat.retry`, { turnId }),
 }
 
 /**
@@ -108,6 +111,8 @@ export function createEngineChatStore(
   const missing = signal<string | null>(null)
   const sending = signal(false)
   const sendError = signal<ChatSendError | null>(null)
+  const retrying = signal(false)
+  const retryError = signal<ChatSendError | null>(null)
   /** The turn this page just asked, so the screen can move focus to its answer once. */
   const asked = signal<string | null>(null)
   let target: ChatTarget | null = null
@@ -182,6 +187,7 @@ export function createEngineChatStore(
       error.value = null
       missing.value = null
       sendError.value = null
+      retryError.value = null
       // `asked` stays: a new chat's question opens that chat's page, which focuses its answer.
       target = next
     }
@@ -239,6 +245,30 @@ export function createEngineChatStore(
     }
   }
 
+  /**
+   * Asks turn `turnId` again after its run ended without an answer. Refuses a second retry while
+   * one is on its way. A recorded retry reads the open chat again and marks the turn as asked, so
+   * focus moves to its new answer; a refusal keeps the API's words in `retryError`, and no answer
+   * at all keeps `null` words.
+   */
+  async function retry(turnId: string): Promise<void> {
+    const open = target
+    if (retrying.peek() || open === null || !(`chat` in open)) return
+    retrying.value = true
+    retryError.value = null
+    try {
+      await dependencies.retry(turnId)
+      asked.value = turnId
+      void refresh()
+    } catch (cause) {
+      retryError.value = {
+        message: cause instanceof RealtimeRequestError && cause.message ? cause.message : null,
+      }
+    } finally {
+      retrying.value = false
+    }
+  }
+
   function reset(): void {
     reads++
     target = null
@@ -248,6 +278,8 @@ export function createEngineChatStore(
     missing.value = null
     sending.value = false
     sendError.value = null
+    retrying.value = false
+    retryError.value = null
     asked.value = null
   }
 
@@ -258,11 +290,14 @@ export function createEngineChatStore(
     missing,
     sending,
     sendError,
+    retrying,
+    retryError,
     asked,
     refresh,
     readHistory,
     open,
     send,
+    retry,
     reset,
   }
 }

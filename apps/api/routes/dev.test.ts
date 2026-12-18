@@ -567,6 +567,9 @@ Deno.test("the chat answer route refuses a body without a turn id, an answer or 
       { turnId, summary: "", costMicros: 1 },
       { turnId, summary: "x", costMicros: -1 },
       { turnId, summary: "x", costMicros: 1, tool: "" },
+      { turnId, costMicros: 1 },
+      { turnId, costMicros: 1, failed: { error: "" } },
+      { turnId, costMicros: 1, failed: { error: "x", launched: "yes" } },
     ]
   ) {
     const { status, queries } = await postEngineRun(body, `/engine-chat/answer`)
@@ -597,9 +600,46 @@ Deno.test("the chat answer route answers the turn with a done read-only run of i
     turnId,
   ])
   expect(tool.text).toMatch(/^INSERT INTO run_events/)
-  expect(tool.values.slice(1)).toEqual([turnId, 3, "Read runs table"])
-  expect(link.text).toBe(`UPDATE chat_turns SET run_id = id WHERE id = $1`)
+  expect(tool.values.slice(1)).toEqual([`1 minute`, 3, "Read runs table", turnId])
+  expect(link.text).toBe(
+    `UPDATE chat_turns SET run_id = coalesce(retry_id, id) WHERE id = $1`,
+  )
   expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
+})
+
+Deno.test("the chat answer route answers a retried turn with a run of its retry id", async () => {
+  const turnId = "01a1cd00-0000-7000-8000-000000000001"
+  const { queries } = await postEngineRun(
+    { turnId, summary: "Done.", costMicros: 1 },
+    `/engine-chat/answer`,
+  )
+  expect(queries[0].text).toContain(`SELECT coalesce(t.retry_id, t.id), $1`)
+  expect(queries.at(-2)?.text).toContain(`SET run_id = coalesce(retry_id, id)`)
+})
+
+Deno.test("the chat answer route fails the run with its error and no answer when failed", async () => {
+  const turnId = "01a1cd00-0000-7000-8000-000000000001"
+  const { status, queries } = await postEngineRun(
+    { turnId, costMicros: 0, failed: { error: "No Claude account" } },
+    `/engine-chat/answer`,
+  )
+  expect(status).toBe(200)
+  const [run, error] = queries
+  // RunStatus.Failed and no result; no start event, so the chat read calls the answer unavailable.
+  expect(run.values.slice(3)).toEqual([6, 0, null, turnId])
+  expect(queries.length).toBe(4)
+  expect(error.values.slice(1)).toEqual([`0 seconds`, 2, "No Claude account", turnId])
+})
+
+Deno.test("the chat answer route writes a start event before the error when launched", async () => {
+  const turnId = "01a1cd00-0000-7000-8000-000000000001"
+  const { queries } = await postEngineRun(
+    { turnId, costMicros: 0, failed: { error: "Out of turns", launched: true } },
+    `/engine-chat/answer`,
+  )
+  const [, start, error] = queries
+  expect(start.values.slice(1)).toEqual([`90 seconds`, 1, "started", turnId])
+  expect(error.values.slice(1)).toEqual([`0 seconds`, 2, "Out of turns", turnId])
 })
 
 /** Posts `body` to `/engine-checkout`, recording each query's bound values instead of running it. */

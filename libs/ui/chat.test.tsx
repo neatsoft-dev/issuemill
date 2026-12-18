@@ -154,6 +154,9 @@ const oneChat = (over: Partial<ChatScreenProps> = {}) => (ask: ChatAskProps) => 
     chatsHref="/chat"
     runHref={(id) => `/runs/${id}`}
     asked={null}
+    onRetryTurn={() => {}}
+    retrying={false}
+    retryError={null}
     {...ask}
     {...over}
   />
@@ -346,6 +349,150 @@ describe(`one chat`, () => {
       chat: chat([answer({ status: `failed`, text: null, error: `No sign-in token` })]),
     }))
     expect(one(`chat-answer-failed`)?.textContent).toBe(`The run couldn't answer: No sign-in token`)
+  })
+})
+
+describe(`retry a turn`, () => {
+  const failed = answer({ status: `failed`, text: null, error: `No sign-in token` })
+  const unavailable = answer({
+    status: `failed`,
+    text: null,
+    error: `No Claude account`,
+    unavailable: true,
+  })
+  const retryButton = () => one(`chat-retry`) as unknown as HTMLButtonElement | null
+
+  it(`offers Retry on the last turn only when its run ended without an answer`, async () => {
+    const rows: [string, EngineChat, boolean][] = [
+      [`no run yet`, chat([null]), false],
+      [`running`, chat([answer({ status: `running`, endedAt: null, text: null })]), false],
+      [`done`, chat([answer()]), false],
+      [`failed after it started`, chat([failed]), true],
+      [`unavailable`, chat([unavailable]), true],
+      [`stopped`, chat([answer({ status: `stopped`, text: null })]), true],
+      [`an earlier failed turn`, chat([failed, answer()]), false],
+    ]
+    const offered: string[] = []
+    for (const [name, shown] of rows) {
+      await mount(oneChat({ chat: shown }))
+      if (retryButton() !== null) offered.push(name)
+      await act(() => render(null, root!))
+    }
+    expect(offered).toEqual(rows.filter(([, , shows]) => shows).map(([name]) => name))
+  })
+
+  it(`offers no Retry to a person who may not ask`, async () => {
+    await mount(oneChat({ chat: chat([failed]), canAsk: false }))
+    expect(retryButton()).toBeNull()
+  })
+
+  it(`asks the app to retry the last turn`, async () => {
+    const turns: string[] = []
+    await mount(oneChat({ chat: chat([answer(), failed]), onRetryTurn: (id) => turns.push(id) }))
+    await act(() => retryButton()!.click())
+    expect(turns).toEqual([TURN])
+  })
+
+  it(`disables Retry and says so while a retry is on its way`, async () => {
+    await mount(oneChat({ chat: chat([failed]), retrying: true }))
+    expect(retryButton()!.disabled).toBe(true)
+    expect(retryButton()!.textContent).toBe(`Retrying…`)
+  })
+
+  it(`sends one request for a double-clicked Retry`, async () => {
+    const turns: string[] = []
+    // As the view does: the store's `retrying` turns true once the first click is taken.
+    function Retrying() {
+      const [retrying, setRetrying] = useState(false)
+      return oneChat({
+        chat: chat([failed]),
+        retrying,
+        onRetryTurn: (id) => {
+          turns.push(id)
+          setRetrying(true)
+        },
+      })({
+        canAsk: true,
+        draft: ``,
+        onDraft: () => {},
+        onAsk: () => {},
+        pending: false,
+        sendError: null,
+        onContext: () => {},
+      })
+    }
+    await mount(() => <Retrying />)
+    // Two clicks, each its own event: the second finds the button disabled.
+    await act(() => retryButton()!.click())
+    await act(() => retryButton()!.click())
+    expect(turns).toEqual([TURN])
+  })
+
+  it(`shows the API's words, or its own, when a retry is refused`, async () => {
+    await mount(oneChat({ chat: chat([failed]), retryError: { message: `Wait for the run.` } }))
+    expect(one(`chat-retry-error`)?.getAttribute(`role`)).toBe(`alert`)
+    expect(one(`chat-retry-error`)?.textContent).toBe(`Wait for the run.`)
+    await act(() => render(null, root!))
+    await mount(oneChat({ chat: chat([failed]), retryError: { message: null } }))
+    expect(one(`chat-retry-error`)?.textContent).toBe(`Couldn't retry the question.`)
+  })
+
+  it(`moves focus to the retried turn's answer once its Retry button is gone`, async () => {
+    function Retried() {
+      const [again, setAgain] = useState(false)
+      return oneChat({
+        chat: chat(again ? [null] : [failed]),
+        asked: TURN,
+        onRetryTurn: () => setAgain(true),
+      })({
+        canAsk: true,
+        draft: ``,
+        onDraft: () => {},
+        onAsk: () => {},
+        pending: false,
+        sendError: null,
+        onContext: () => {},
+      })
+    }
+    await mount(() => <Retried />)
+    await act(() => retryButton()!.click())
+    expect(retryButton()).toBeNull()
+    expect(document.activeElement).toBe(
+      document.querySelector(`[data-turn="${TURN}"] [data-answer]`),
+    )
+  })
+
+  it(`says no provider is available with its reason, instead of the failed text`, async () => {
+    await mount(oneChat({ chat: chat([unavailable]) }))
+    expect(one(`chat-answer-unavailable`)?.textContent).toBe(
+      `No provider available: No Claude account`,
+    )
+    expect(one(`chat-answer-failed`)).toBeNull()
+    await act(() => render(null, root!))
+    await mount(oneChat({ chat: chat([{ ...unavailable, error: null }]) }))
+    expect(one(`chat-answer-unavailable`)?.textContent).toBe(`No provider available.`)
+  })
+
+  it(`keeps the failed text for a run that started, with Retry`, async () => {
+    await mount(oneChat({ chat: chat([failed]) }))
+    expect(one(`chat-answer-failed`)?.textContent).toBe(`The run couldn't answer: No sign-in token`)
+    expect(one(`chat-answer-unavailable`)).toBeNull()
+  })
+
+  it(`keeps the question's text in every state`, async () => {
+    const states: [string, EngineChat][] = [
+      [`pending`, chat([null])],
+      [`unavailable`, chat([unavailable])],
+      [`failed`, chat([failed])],
+      [`waiting after a retry`, chat([null])],
+    ]
+    const shown: string[] = []
+    for (const [name, state] of states) {
+      await mount(oneChat({ chat: state, retrying: name === `waiting after a retry` }))
+      if (one(`chat-question`)?.textContent?.includes(`Why so slow 0?`)) shown.push(name)
+      await act(() => render(null, root!))
+    }
+    expect(shown).toEqual(states.map(([name]) => name))
   })
 })
 
