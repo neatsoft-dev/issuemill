@@ -557,6 +557,18 @@ describe("a blog post", () => {
     })
   })
 
+  it("draws an SVG cover file once at its real size, with no srcset or sizes", async () => {
+    const post = { ...FULL, coverUrl: null, coverFile: `cron-jobs.svg` }
+    const { body } = await (await blogSite(answers(post))).get("/blog/cron-jobs")
+
+    const img = (body.match(/<img [^>]*data-e2e="blog-post-cover"[^>]*>/)?.[0] ?? ``)
+      .replace(/\?__v=\w+/g, ``)
+    expect(img).toContain(`src="/blog/covers/cron-jobs.svg"`)
+    expect(img).toContain(`width="1600" height="900"`)
+    expect(img).not.toContain(`srcset`)
+    expect(img).not.toContain(`sizes`)
+  })
+
   it("links no feature page under the byline, whatever feature the post names", async () => {
     for (const relatedFeature of [`realtime`, null, `no-such-feature`]) {
       const { body } = await (await blogSite(answers({ ...FULL, relatedFeature }))).get(

@@ -11,7 +11,7 @@ tldr:
   - "My first four weeks went from fixing the engine to a steady pace, with one stall and one scare on the way."
 topic: For founders
 intro: "In a managed AI development setup, AI agents work through your task list on your machine, and a person runs them for you, answers their questions and reports every week. Here is what those weeks look like, with my own first month as the example."
-cover: covers/managed-ai-development-week-by-week.webp
+cover: covers/managed-ai-development-week-by-week.svg
 coverAlt: "In a greenhouse, small robots tend four raised beds whose plants grow taller from left to right, one robot naps in a hammock above the third bed, and a person with a clipboard walks along the rows."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

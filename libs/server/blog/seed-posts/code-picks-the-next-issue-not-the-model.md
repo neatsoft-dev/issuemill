@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "My AI agents never choose which GitHub issue to work on next. A short rule in code does, every time a run slot opens, and a model only gets to suggest the order. Here is the rule, the holds, and a toy queue you can play with."
 relatedFeature: null
-cover: covers/code-picks-the-next-issue-not-the-model.webp
+cover: covers/code-picks-the-next-issue-not-the-model.svg
 coverAlt: "A robot fortune-teller beside its crystal ball holds out a paper slip to a turnstile that lets parcels through one at a time, while a parcel chained to an unfinished box waits beside it."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

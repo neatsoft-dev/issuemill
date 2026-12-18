@@ -11,7 +11,7 @@ tldr:
   - "{product} is free to run yourself once the source opens; setup costs $1,500 ($900 for the first five customers), managed starts at $2,000 a month."
 topic: For founders
 intro: "Having AI agents build your software costs a Claude subscription, a machine and a person's time. The agent work itself is the small part: the median change my agents merged in November used $5.59 of Claude at API list prices, while I paid a subscription. Here is every cost, with my own numbers."
-cover: covers/what-ai-agents-cost-to-build-your-software.webp
+cover: covers/what-ai-agents-cost-to-build-your-software.svg
 coverAlt: "On a balance scale, a small robot stacking toy blocks into a little house rides high on the light pan, while the heavy pan sinks under a big hourglass and an empty office chair with a coffee mug on its seat."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

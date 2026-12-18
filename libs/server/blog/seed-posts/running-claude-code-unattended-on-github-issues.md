@@ -11,7 +11,7 @@ tldr:
   - From 6 November to 1 December my setup made 1,654 runs and merged 859 pull requests in 14 of my repositories.
 topic: How it works
 intro: "I let Claude Code work through my GitHub issues while I sleep, and in its first 26 days it merged 859 pull requests in 14 of my repositories. Here is the setup: the systemd unit, the labels, the brief, the reviewer, the limits and what broke in week one."
-cover: covers/running-claude-code-unattended-on-github-issues.webp
+cover: covers/running-claude-code-unattended-on-github-issues.svg
 coverAlt: "At night, a small robot writes at a desk beside a tall stack of paper, while a second robot checks a finished box with a magnifying glass before it rolls out on a conveyor belt."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

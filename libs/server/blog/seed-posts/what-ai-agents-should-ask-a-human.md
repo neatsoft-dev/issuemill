@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "My agents may ask me only about what a revert cannot undo. Here is the rule word for word, what they asked in 1,461 lead runs, and how long they waited for me."
 relatedFeature: null
-cover: covers/what-ai-agents-should-ask-a-human.webp
+cover: covers/what-ai-agents-should-ask-a-human.svg
 coverAlt: "A small robot holding a parcel rings the doorbell of a closed door, a spider web between its arm and the parcel, while the robots behind it keep a conveyor belt busy."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

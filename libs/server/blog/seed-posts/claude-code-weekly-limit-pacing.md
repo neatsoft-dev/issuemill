@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "My engine once stopped at 90% of its weekly Claude quota and then did nothing for about 4.7 days. Now it compares the quota it used with the share of the week gone, and uses that only to rank work."
 relatedFeature: null
-cover: covers/claude-code-weekly-limit-pacing.webp
+cover: covers/claude-code-weekly-limit-pacing.svg
 coverAlt: "A small robot naps in a deck chair next to a battery that is still almost full, while parcels pile up behind it at the end of a stopped conveyor belt."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

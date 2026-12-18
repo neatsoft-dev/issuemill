@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "For 26 days a reviewer agent decided whether my unattended Claude Code runs could merge. It sent back 28% of the changes it read. Here is what it caught, what I can and can't measure about its misses, and why it never merges without CI."
 relatedFeature: null
-cover: covers/ai-reviewer-as-merge-gate.webp
+cover: covers/ai-reviewer-as-merge-gate.svg
 coverAlt: "Behind a lowered barrier at the start of a bridge, a small robot hands a parcel back to a courier robot, who hangs its head, while three other parcels ride a conveyor across the gorge."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

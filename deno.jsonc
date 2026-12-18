@@ -295,8 +295,8 @@
       "description": "Records which English each translation was made from (i18n/TRANSLATING.md)"
     },
     "blog:cover": {
-      "command": "deno run -E=OPENAI_API_KEY -N=api.openai.com -R=libs/server/blog/seed-posts/covers -W=libs/server/blog/seed-posts/covers --allow-run=magick libs/server/blog/seed-posts/covers/blog-cover.ts",
-      "description": "Makes a blog post's cover with the OpenAI Images API: <slug> <scene> (libs/server/blog/seed-posts/covers/README.md)"
+      "command": "deno run -R=libs/server/blog/seed-posts/covers,libs/server/blog/seed-posts/og -W=libs/server/blog/seed-posts/covers,libs/server/blog/seed-posts/og --allow-run=codex,claude,agy,magick libs/server/blog/seed-posts/covers/blog-cover.ts",
+      "description": "Makes a blog post's SVG cover, hand-written by the Codex CLI, else Claude or Antigravity, and its link-preview card: <slug> <scene> (libs/server/blog/seed-posts/covers/README.md)"
     },
     "blog:social": {
       "command": "deno run -R=./libs/server/blog/seed-posts ./infra/scripts/blog-social.ts",

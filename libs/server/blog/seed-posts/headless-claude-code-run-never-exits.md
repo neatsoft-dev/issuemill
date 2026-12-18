@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "Claude Code in headless mode stops when the model says it is done. By default, nothing else stops it. Here is the deadline I put around every run, the systemd lines that hold it, and how rarely it fires."
 relatedFeature: null
-cover: covers/headless-claude-code-run-never-exits.webp
+cover: covers/headless-claude-code-run-never-exits.svg
 coverAlt: "A robot types at a desk while its paper scroll spills across the floor and a large hourglass runs low; a second robot slips a bookmark into the scroll and a third holds out a fresh blank page."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

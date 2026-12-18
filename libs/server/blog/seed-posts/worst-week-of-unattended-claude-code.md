@@ -12,7 +12,7 @@ tldr:
 topic: Stories
 intro: "On one day in November, 21 pull requests merged by my unattended Claude Code setup left main failing. The agents did what my rules allowed. Here is what happened, what it cost, and the three rules I added."
 relatedFeature: null
-cover: covers/worst-week-of-unattended-claude-code.webp
+cover: covers/worst-week-of-unattended-claude-code.svg
 coverAlt: "A small robot on a stepladder sets one more block on top of a leaning tower whose bottom block is cracked, while a second robot kneels and pushes a tiny wooden wedge under it."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

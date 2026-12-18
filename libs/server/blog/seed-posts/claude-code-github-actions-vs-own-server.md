@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "Claude Code GitHub Actions and a self-hosted setup run the same Claude Code, but they answer different questions. I run mine on my own machine, and I still think the Action is the better pick for most teams."
 relatedFeature: null
-cover: covers/claude-code-github-actions-vs-own-server.webp
+cover: covers/claude-code-github-actions-vs-own-server.svg
 coverAlt: "A small robot works in a rented glass booth on a conveyor belt while an attendant robot holds up an hourglass; beside it, another robot sweeps out its own garden shed."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about
@@ -92,7 +92,7 @@ a machine anyway.
 Six hours is more than I give my own runs. A lead run gets a deadline of 3 hours, set as the systemd
 unit's `RuntimeMaxSec`. The length was never my problem. The ending was.
 
-![On the left, a crane claw lifts a small robot off its half-built tower of blocks; on the right, a robot slips a bookmark into its notebook while a fresh robot arrives to carry on.](/blog/covers/claude-code-github-actions-vs-own-server-handoff-960.webp)
+![On the left, a crane claw lifts a small robot off its half-built tower of blocks; on the right, a robot slips a bookmark into its notebook while a fresh robot arrives to carry on.](/blog/covers/claude-code-github-actions-vs-own-server-handoff.svg)
 
 A run that is cut off mid-thought leaves a half-done branch and nobody who knows why. So my
 supervisor advises a lead run to hand off 90 minutes in, and in its last 15 minutes asks it to stop

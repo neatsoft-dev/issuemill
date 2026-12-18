@@ -12,7 +12,7 @@ tldr:
 topic: Measurements
 intro: "I let Claude Code work through GitHub issues on its own for almost four weeks and priced every merged pull request. The median was $5.59 at API list prices, and the reviewer agent's verdicts moved it more than I expected."
 relatedFeature: null
-cover: covers/claude-code-cost-per-merged-pull-request.webp
+cover: covers/claude-code-cost-per-merged-pull-request.svg
 coverAlt: "A conveyor belt of small paper boats, each carrying one coin, ends in a boat that sinks under a tall wobbling tower of coins while a small robot with a clipboard scratches its head."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

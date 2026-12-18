@@ -11,7 +11,7 @@ tldr:
   - The one number I cannot give you is how many bugs slipped past the reviewer and are still hiding.
 topic: For founders
 intro: "I let AI coding agents work on my software for 26 days without watching them. 93.5% of their runs never asked me a thing. Here is what they shipped alone, how often a second agent sent work back, and the short list of things that still waited for me."
-cover: covers/what-ai-agents-ship-unattended.webp
+cover: covers/what-ai-agents-ship-unattended.svg
 coverAlt: "A small robot pushes a cart of finished parcels out through an open door on its own, while a second robot waits politely beside a locked door and a person walks over with the key."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

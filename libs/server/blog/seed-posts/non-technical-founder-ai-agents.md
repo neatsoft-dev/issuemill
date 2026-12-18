@@ -11,7 +11,7 @@ tldr:
   - The part you cannot skip is the first week, because that is when the setup breaks in ways only a developer notices.
 topic: For founders
 intro: "Yes, a non-technical founder can have AI agents build the product, with two conditions: someone technical sets up the fences once, and you do the part only an owner can do. Here is what that part looked like for me over 26 days, in real numbers."
-cover: covers/non-technical-founder-ai-agents.webp
+cover: covers/non-technical-founder-ai-agents.svg
 coverAlt: "A person sketches a simple house on a large sheet of paper at a desk, while small robots build the real house from blocks behind them, and one robot turns around holding up two different doors for the person to choose from."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

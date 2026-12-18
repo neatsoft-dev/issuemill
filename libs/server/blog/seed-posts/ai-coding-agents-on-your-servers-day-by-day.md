@@ -11,7 +11,7 @@ tldr:
   - The first week is read together, because my own first week was mostly fixes.
 topic: For founders
 intro: "Setting up AI coding agents on your own servers takes about five days of plain work: a machine, your Claude accounts, your repositories, limits and a reviewer. Then we read the first week of real work together. Here is each day, with the numbers from my own machine."
-cover: covers/ai-coding-agents-on-your-servers-day-by-day.webp
+cover: covers/ai-coding-agents-on-your-servers-day-by-day.svg
 coverAlt: "A small robot carries a moving box into an open server rack as if moving into a new flat, while a person holds the rack door and a potted plant sits on top."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

@@ -11,7 +11,7 @@ tldr:
   - "My own first month needed 37 fixes to the engine in week one, a 4.7-day stall on the weekly quota and a rule I added only after 21 of my agents' merges left the main code failing its tests in one day."
 topic: For founders
 intro: "Self-host AI coding agents if someone on your side enjoys running a machine and has a rough month to spare; have someone run them if nobody does. Here is a fair comparison, what my own first month cost me, and why your Claude subscription stays yours either way."
-cover: covers/run-ai-coding-agents-yourself-or-hire-someone.webp
+cover: covers/run-ai-coding-agents-yourself-or-hire-someone.svg
 coverAlt: "Two identical workshops, each with a small robot building at a workbench: in the left one a person lies under the bench fixing a leaking pipe with a wrench, in the right one a person reads in an armchair while a helper robot with a toolbox fixes the same leak."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about

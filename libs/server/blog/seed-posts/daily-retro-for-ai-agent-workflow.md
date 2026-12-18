@@ -12,7 +12,7 @@ tldr:
 topic: How it works
 intro: "Every night at 00:05 a read-only Claude Code run reads what slowed my agents the day before and files issues to fix it. Here is what it reads, what it may touch, and whether the numbers moved."
 relatedFeature: null
-cover: covers/daily-retro-for-ai-agent-workflow.webp
+cover: covers/daily-retro-for-ai-agent-workflow.svg
 coverAlt: "At night, a small robot at a desk reads a long paper list and pins notes to a board of machine parts while the other robots sleep in bunk beds behind it."
 author: Anton Shubin
 authorUrl: https://antonshubin.com/about
