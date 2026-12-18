@@ -8,6 +8,9 @@
  */
 import type postgres from "postgres"
 import { delay } from "@std/async"
+import { type } from "arktype"
+import { RunMode } from "@domain/engine"
+import { AskInputType, clipQuestion, recordAsk } from "@server/engine-asks/ask.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import type { CiPipelines } from "./ci-flake.ts"
@@ -25,6 +28,7 @@ import {
   runningRunOf,
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
+import { projectOf } from "./refs.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
@@ -491,6 +495,24 @@ async function afterPass(
     deployRefusal: () => starter.deployRefusal(),
     ci,
     redHeads: redHeads(deps.sql, deps.now),
+    ask: async (pr, question, context) => {
+      // Sourced on the second lead run, as a run's own `needs_owner` is, so "Needs you" lists it.
+      const [lead] = await deps.sql<{ id: string }[]>`SELECT id FROM runs
+        WHERE issue = ${pr.item} AND mode = ${RunMode.Lead} ORDER BY started_at DESC LIMIT 1`
+      if (!lead) throw new Error(`no lead run on ${pr.item}`)
+      const ask = AskInputType({
+        project: projectOf(pr.item),
+        issue: pr.item,
+        runId: lead.id,
+        source: `run:${lead.id}`,
+        kind: `action`,
+        question: clipQuestion(question),
+        options: [],
+        context,
+      })
+      if (ask instanceof type.errors) throw new Error(ask.summary.slice(0, 300))
+      await recordAsk(deps.sql, deps.now(), ask)
+    },
     room: room ? chainRoom(room, running) : NO_ROOM,
     startLead: (item, cause) => startUnqueued(starts, item, cause),
     mergeMain,

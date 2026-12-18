@@ -1,7 +1,8 @@
 /**
  * The new engine's asks (docs/engine-asks.md): everything that waits on the owner, one row each in
- * the `asks` table (`2026_12_16_0010_engine_asks.sql`). An ended run's answer and `engine:ask` add
- * them; the same source, kind and question twice adds nothing. A new decision sends one push.
+ * the `asks` table (`2026_12_16_0010_engine_asks.sql`). An ended run's answer, `engine:ask` and
+ * merge on green (an `action` ask on a red PR's second lead run, source `run:<id>`, shown in Now's
+ * "Needs you") add them; the same source, kind and question twice adds nothing. A new decision sends one push.
  *
  * @module
  */

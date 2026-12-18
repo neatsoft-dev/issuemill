@@ -125,6 +125,10 @@ export const RED_CHECK: readonly string[] = [
 /** The source a lead run started on a red pipeline names. */
 const RED_SOURCE = `merge-green: red pipeline`
 
+/** The holds of a red head a lead run took, or the owner was asked about, at `head`. */
+const tookHead = (head: string) => `held: a lead run already took its red head ${head}`
+const askedHead = (head: string) => `held: the owner was asked about its red head ${head}`
+
 /** The source a lead run started on a conflict names. */
 const CONFLICT_SOURCE = `merge-green: conflict`
 
@@ -497,7 +501,7 @@ export enum RedAct {
   Lead = 2,
   /** The CI refused the restart, so the next red says so to its lead run. */
   Refused = 3,
-  /** A failed lead run gave the head back, which happens once, so a head gets two lead runs. */
+  /** An ended lead run gave the head back, which happens once, so a head gets two lead runs. */
   Retaken = 4,
   /** A lead run took a conflicting head whose base branch the engine could not merge in. */
   Conflict = 5,
@@ -523,6 +527,20 @@ export enum RedAct {
    * lead path.
    */
   MainMerged = 11,
+  /** The owner was asked about a head still red after its second lead run ended. */
+  Asked = 12,
+}
+
+/** Where the lead run of a red head stands, as {@link RedHeads.lead} reads it. */
+export enum LeadState {
+  /** No lead run took the head. */
+  None = 1,
+  /** A lead run took it and has not ended, or has no run row yet. */
+  Live,
+  /** The newest lead run since it took the head has ended. */
+  Ended,
+  /** The owner was asked about the head. */
+  Asked,
 }
 
 /** How often an act on a head was recorded, and when first. */
@@ -535,10 +553,12 @@ export interface Tally {
 export interface RedHeads {
   /**
    * Records `act` on `pr` at `head`; false when it was recorded before. A lead run's record
-   * whose run on `item` failed is taken again once, so a run that died at once does not hold the
-   * head, and a lead run that keeps failing does not start again on every sweep.
+   * whose run on `item` ended, with any status, is taken again once, so a run that died at once
+   * does not hold the head, and a head does not start a lead run on every sweep.
    */
   claim(pr: string, head: string, act: RedAct, item: string): Promise<boolean>
+  /** Where the lead run of `pr` at `head` on `item` stands, with no GitHub or CI read. */
+  lead(pr: string, head: string, item: string): Promise<LeadState>
   /** Whether `act` on `pr` at `head` was recorded. */
   has(pr: string, head: string, act: RedAct): Promise<boolean>
   /** Forgets `act` on `pr` at `head`, after a lead run that did not start. */
@@ -641,6 +661,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   /** Woodpecker, for the red pipelines. */
   ci: CiPipelines
   redHeads: RedHeads
+  /** Asks the owner `question` about `pr`, with `context` (`recordAsk`); once per question. */
+  ask(pr: MergeCandidate, question: string, context: string): Promise<void>
   /** The room for lead runs this pass. */
   room: LeadRoom
   /** Starts a lead run on `item` for `cause`, outside the queue (`startUnqueued`, `starter.ts`). */
@@ -775,7 +797,8 @@ async function heldForMain(
  * ({@link heldForMain}): nothing is restarted or started. A passing
  * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
- * failed one ({@link RedHeads}), when the room allows it ({@link LeadRoom}); else the head waits
+ * run that ended ({@link RedHeads}), when the room allows it ({@link LeadRoom}); a head still red
+ * after the second one ended gets one ask to the owner ({@link askOwner}); else the head waits
  * for a later sweep, unrecorded. A head whose every red pipeline was canceled goes to
  * {@link settleCanceled}. A shadow PR only says what would happen and records nothing, so it
  * cannot tell a restarted head from a new one. A head not restarted before whose every failing test
@@ -857,11 +880,14 @@ async function settleRed(
       : `it failed again after one restart at ${head}`
   }
   if (!pr.live) return `would start a lead run on ${pr.item}: ${reason}`
+  // The second lead run ended and the head is red: no third run starts, so the ask needs no room.
+  if (
+    await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
+    await deps.redHeads.lead(pr.pr, pr.head, pr.item) === LeadState.Ended
+  ) return await askOwner(pr, view, urls, deps)
   const full = await deps.room.why(pr.item)
   if (full) return `held: no room for a lead run: ${full}`
-  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) {
-    return `held: a lead run already took its red head ${head}`
-  }
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) return tookHead(head)
   const started = await deps.startLead({
     issue: pr.item,
     title: pr.title,
@@ -872,6 +898,39 @@ async function settleRed(
   if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Lead)
   else deps.room.take(pr.item)
   return started.line
+}
+
+/**
+ * Raises one ask to the owner about `pr`, whose red head both lead runs left red: the question names
+ * the PR and the head, so it is the same on every pass; the context names the failed steps (the
+ * red Woodpecker steps, else the red checks) and where their logs are. The record
+ * ({@link RedAct.Asked}) is written first, so a head is asked once, and given back when the ask
+ * cannot be saved, for a later sweep to try again.
+ */
+async function askOwner(
+  pr: MergeCandidate,
+  view: MergeView,
+  urls: string[],
+  deps: MergeDeps,
+): Promise<string> {
+  const head = pr.head.slice(0, 7)
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Asked, pr.item)) return askedHead(head)
+  try {
+    const steps = await redStepsAt(deps.ci, urls) ??
+      (view.statusCheckRollup ?? []).filter((check) => RED_CHECK.includes(checkState(check))).map((
+        check,
+      ) => check.name ?? check.context ?? ``)
+    const names = [...steps].slice(0, 10).map((step) => quote(step, MAX_STEP_NAME)).join(`, `)
+    await deps.ask(
+      pr,
+      `${pr.pr} is still red at ${head} after two lead runs: push a fix or merge it by hand`,
+      `Failed steps: ${names}${readLog(urls)}`,
+    )
+  } catch (error) {
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.Asked)
+    return `held: asking the owner about its red head ${head} failed: ${messageOf(error)}`
+  }
+  return `held: asked the owner about its red head ${head} after two lead runs`
 }
 
 /**
@@ -1218,6 +1277,12 @@ async function settlePull(
   behindUpdated = new Set<string>(),
   outOfDate = false,
 ): Promise<string[] | Defer> {
+  if (pr.live) {
+    // A red head a lead run holds, or the owner was asked about, costs no GitHub or CI read.
+    const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
+    if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
+    if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
+  }
   const view = await deps.github.mergeView(pr.pr)
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
   const main: MainRead = await deps.github.mainCommits(repoOf(pr.pr)).then(

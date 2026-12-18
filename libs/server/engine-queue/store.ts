@@ -12,7 +12,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
-import { type CheckRule, RedAct, type RedHeads } from "./merge-green.ts"
+import { type CheckRule, LeadState, RedAct, type RedHeads } from "./merge-green.ts"
 import type { PlanInput } from "./mirror.ts"
 import { PLAN_MIN_GAP_MS, type PlanHashes, type PlanState } from "./plan.ts"
 import {
@@ -471,9 +471,26 @@ export async function savePlan(
  * most once, which its own row (`RedAct.Retaken`) records, so a head gets two lead runs at most.
  */
 export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
+  async lead(pr, head, item) {
+    const [row] = await sql<
+      { asked: boolean | null; led: boolean | null; status: RunStatus | null }[]
+    >`
+      SELECT bool_or(act = ${RedAct.Asked}) AS asked, bool_or(act = ${RedAct.Lead}) AS led,
+        (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
+          AND started_at >= (SELECT at FROM ci_red_heads
+            WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Lead})
+          ORDER BY started_at DESC LIMIT 1) AS status
+      FROM ci_red_heads
+      WHERE pr = ${pr} AND head = ${head} AND act IN (${RedAct.Asked}, ${RedAct.Lead})`
+    if (row.asked) return LeadState.Asked
+    if (!row.led) return LeadState.None
+    return row.status !== null && row.status !== RunStatus.Running
+      ? LeadState.Ended
+      : LeadState.Live
+  },
   claim: (pr, head, act, item) =>
     sql.begin(async (tx) => {
-      // A lead run that failed or was refused at the usage limit gives its head back once.
+      // A lead run that ended, with any status, gives its head back once.
       if (act === RedAct.Lead) {
         const back = await tx`DELETE FROM ci_red_heads h
           WHERE pr = ${pr} AND head = ${head} AND act = ${act}
@@ -481,7 +498,7 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
             WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Retaken})
           AND (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
             AND started_at >= h.at ORDER BY started_at DESC LIMIT 1)
-            IN (${RunStatus.Failed}, ${RunStatus.Limited})
+            <> ${RunStatus.Running}
           RETURNING act`
         if (back.length === 1) {
           await tx`INSERT INTO ci_red_heads (pr, head, act, at)

@@ -1154,11 +1154,18 @@ was canceled, they are restarted once per head, like a passing fault (act 1, wri
 the pending clock is given back; a restart Woodpecker refuses is named on the line (act 3). A head
 canceled again after that restart, or whose restart was refused, waits like one whose checks are still running, and after 2 hours
 a stuck lead run takes it. `ci_red_heads` holds one row per
-PR, head and act, so a head is restarted once and gets one lead run, two after a failed one: the
+PR, head and act, so a head is restarted once and gets one lead run, two after one that ended: the
 row is written before the restart or rerun, and one the CI refuses is not tried again; its own
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start
-gives its row back. One whose run ended failed, as a run at the usage limit does at once, gives it
-back once, which its own row (act 4) records, so a head gets two lead runs at most.
+gives its row back. One whose run ended, with any status (a run at the usage limit ends failed at
+once), and whose head did not move, gives it back once, which its own row (act 4) records, so a
+head gets two lead runs at most. A head still red after the second one ended gets one ask to the
+owner (act 12, written first and given back when the ask cannot be saved), naming the PR, the
+head and the failed steps. The ask is an `action` ask on the second lead run (source `run:<id>`),
+so the owner sees it in Now's "Needs you". A head whose lead run has not ended, or that was asked
+about, is held before any GitHub or CI read, so the sweep spends nothing on it; a new push is a
+new head and starts over. A CI rerun that turns the same head green does not merge it: the owner
+merges it by hand.
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the

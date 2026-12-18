@@ -11,7 +11,9 @@ import {
   type LeadRoom,
   leadRoom,
   type LeadStart,
-  type RedAct,
+  LeadState,
+  type MergeCandidate,
+  RedAct,
   type RedHeads,
   type RoomState,
   type Tally,
@@ -83,15 +85,22 @@ export function fakeCi(): FakeCi {
 /**
  * An in-memory {@link RedHeads} that mirrors the one `ci_red_heads` table: `rows` holds each row
  * under `pr@head:act`, with its count and the time `now()` it was first written. A tally makes
- * the row that `has` sees and that stops a later `claim`.
+ * the row that `has` sees and that stops a later `claim`. A test sets `ended` when the lead run
+ * since the lead row ended; a `claim` of a lead row that gives it back once makes it false again.
  */
 export function fakeRedHeads(
   now: () => Date = () => ROOM_NOW,
-): RedHeads & { rows: Map<string, Tally> } {
+): RedHeads & { rows: Map<string, Tally>; ended: boolean } {
   const rows = new Map<string, Tally>()
   const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
   return {
     rows,
+    ended: false,
+    lead(pr, head) {
+      if (rows.has(of(pr, head, RedAct.Asked))) return Promise.resolve(LeadState.Asked)
+      if (!rows.has(of(pr, head, RedAct.Lead))) return Promise.resolve(LeadState.None)
+      return Promise.resolve(this.ended ? LeadState.Ended : LeadState.Live)
+    },
     tally(pr, head, act) {
       const key = of(pr, head, act)
       const was = rows.get(key)
@@ -101,6 +110,12 @@ export function fakeRedHeads(
     },
     claim(pr, head, act) {
       const key = of(pr, head, act)
+      const retaken = of(pr, head, RedAct.Retaken)
+      if (act === RedAct.Lead && this.ended && rows.has(key) && !rows.has(retaken)) {
+        rows.delete(key)
+        rows.set(retaken, { count: 1, since: now() })
+        this.ended = false
+      }
       if (rows.has(key)) return Promise.resolve(false)
       rows.set(key, { count: 1, since: now() })
       return Promise.resolve(true)
@@ -133,6 +148,21 @@ export function roomOf(limit = 9, over: Partial<RoomState> = {}): LeadRoom {
 
 /** When {@link roomOf}'s pass runs. */
 export const ROOM_NOW = new Date(`2026-11-12T05:00:00.000Z`)
+
+/** An ask port that records each PR, question and context, and throws while `fail` is set. */
+export function fakeAsks() {
+  const asked: { pr: string; question: string; context: string }[] = []
+  const fake = {
+    asked,
+    fail: false,
+    ask: (pr: MergeCandidate, question: string, context: string) => {
+      if (fake.fail) return Promise.reject(new Error(`no database`))
+      asked.push({ pr: pr.pr, question, context })
+      return Promise.resolve()
+    },
+  }
+  return fake
+}
 
 /** A lead starter that records each item and its cause, and answers `answer`. */
 export function fakeLeads(answer: LeadStart = { line: `started a lead run`, notStarted: false }) {
