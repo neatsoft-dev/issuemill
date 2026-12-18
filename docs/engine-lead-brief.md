@@ -151,7 +151,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **Merging `origin/main` before each review round.** Main moves while the implementer works, and a
   conflict found after the gate costs a fix round and a second review. A file never opened before
   `git add -A` is committed with its conflict markers, and a textual union of a translation
-  catalog leaves orphan lines and keys main renamed.
+  catalog leaves orphan lines and keys main renamed. A clean merge broke five
+  preact-components PRs since the last lessons retro (a generated file lost a class, main used an
+  import the PR removed, a bundle outgrew its ceiling), each found one red pipeline later
+  ([#1443](https://github.com/spy4x/issuemill/issues/1443)).
 - **Reviewers judge the diff only.** The lead waits on them in the foreground, so their CI wait
   becomes run time; the whole suite can outlast a review's deadline.
 - **The gate-passed comment.** Its marker lets the tick merge the PR on green even when the run's
