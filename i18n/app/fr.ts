@@ -792,7 +792,7 @@ export default {
   "OverviewScreen.lastMonth": "Le mois dernier",
   "OverviewScreen.custom": "Personnalisée…",
   "OverviewScreen.period": {
-    "one": "{range}, comparé à la veille",
+    "one": "{range}, comparé à la période précédente ({count} jour)",
     "many": "{range}, comparé aux {count} jours précédents",
     "other": "{range}, comparé aux {count} jours précédents",
   },
@@ -1262,17 +1262,17 @@ export default {
     "other": "Notes déplacées",
   },
   "NoteToasts.moved": {
-    "one": "La note a été déplacée vers {group}.",
+    "one": "{count} note a été déplacée vers {group}.",
     "many": "{count} notes ont été déplacées vers {group}.",
     "other": "{count} notes ont été déplacées vers {group}.",
   },
   "NoteToasts.movedElsewhere": {
-    "one": "La note a été déplacée vers l’autre groupe.",
+    "one": "{count} note a été déplacée vers l’autre groupe.",
     "many": "{count} notes ont été déplacées vers l’autre groupe.",
     "other": "{count} notes ont été déplacées vers l’autre groupe.",
   },
   "NoteWidgets.previousPeriod": {
-    "one": "jour précédent",
+    "one": "{count} jour précédent",
     "many": "{count} jours précédents",
     "other": "{count} jours précédents",
   },
@@ -1297,7 +1297,7 @@ export default {
   "NoteWidgets.seriesFrom": "De {first} à {last}",
   "NoteWidgets.seriesCurrent": "Cette période",
   "NoteWidgets.seriesPrevious": {
-    "one": "La veille",
+    "one": "{count} jour précédent",
     "many": "Les {count} jours précédents",
     "other": "Les {count} jours précédents",
   },
@@ -1311,7 +1311,8 @@ export default {
   "OfflineStatus.deletedTag": "Étiquette supprimée",
   "OfflineStatus.dismiss": "Fermer",
   "OfflineStatus.held": {
-    "one": "Une note attend votre décision au sujet d’une étiquette ci-dessous. Rien n’est perdu.",
+    "one":
+      "{count} note attend votre décision au sujet d’une étiquette ci-dessous. Rien n’est perdu.",
     "many":
       "{count} notes attendent votre décision au sujet d’une étiquette ci-dessous. Rien n’est perdu.",
     "other":
@@ -1599,7 +1600,7 @@ export default {
   "ProfileView.profileSavedBody": "Votre profil a été mis à jour.",
   "ProfileView.passwordChanged": "Mot de passe modifié",
   "ProfileView.tokensRevoked": {
-    "one": "Votre jeton d’API a été révoqué.",
+    "one": "{count} jeton d’API a été révoqué.",
     "many": "Vos {count} jetons d’API ont été révoqués.",
     "other": "Vos {count} jetons d’API ont été révoqués.",
   },
@@ -1862,7 +1863,7 @@ export default {
   "Tags.emptyHint": "Étiquetez vos notes pour les retrouver facilement plus tard.",
   "Tags.edit": "Modifier {name}",
   "Tags.showNotes": {
-    "one": "Afficher la note étiquetée {name}",
+    "one": "Afficher {count} note étiquetée {name}",
     "many": "Afficher les {count} notes étiquetées {name}",
     "other": "Afficher les {count} notes étiquetées {name}",
   },
@@ -3025,7 +3026,7 @@ export default {
   "Project.stopTitle": "Arrêter toutes les exécutions de {name} ?",
   "Project.stopBody": {
     "one":
-      "L’exécution en cours pousse son travail et s’arrête d’ici 10 minutes. Son issue retourne dans la file : le lead peut donc la relancer tant que la limite de leads est supérieure à 0.",
+      "{count} exécution en cours pousse son travail et s’arrête d’ici 10 minutes. Son issue retourne dans la file : le lead peut donc la relancer tant que la limite de leads est supérieure à 0.",
     "many":
       "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que la limite de leads est supérieure à 0.",
     "other":
