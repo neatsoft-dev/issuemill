@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from "preact"
 import {
   IconAdjustmentsHorizontal,
+  IconChatBubble,
   IconDollar,
   IconFolder,
   IconPlayCircle,
@@ -19,7 +20,13 @@ import { LanguageButton } from "@spy4x/preact-ui/language-picker"
 import type { AccountMenuLanguage } from "@spy4x/preact-system/account-menu"
 import { PRODUCT_NAME } from "./brand.ts"
 import { GroupPicker, type GroupPickerData, GroupSheet } from "./group-picker.tsx"
-import { type Navigate, RINGMASTER_PATHS, SCREEN_PATHS, ScreenForm } from "./progressive.tsx"
+import {
+  CHAT_PATH,
+  type Navigate,
+  RINGMASTER_PATHS,
+  SCREEN_PATHS,
+  ScreenForm,
+} from "./progressive.tsx"
 import { ShortcutsList, type ShortcutsProps } from "./shortcuts.tsx"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useAppText } from "./i18n.ts"
@@ -34,12 +41,13 @@ export const GO_TO_KEYS = {
   runs: "g r",
   spend: "g s",
   limits: "g l",
+  chat: "g c",
 } as const
 
 /**
- * Issuemill's five pages, in the order the rail shows them: Now, Projects, Runs, Spend and Limits.
- * The phone tab bar takes the first four and keeps its last slot for the Account sheet, which
- * lists Limits (the library's `AppShell` sends every item past four there). Labels come from
+ * Issuemill's six pages, in the order the rail shows them: Now, Projects, Runs, Spend, Limits and
+ * Chat. The phone tab bar takes the first four and keeps its last slot for the Account sheet, which
+ * lists Limits and Chat (the library's `AppShell` sends every item past four there). Labels come from
  * `t`, the app's translator. `needsYou`, how many things wait for the owner, is Now's badge; `0`
  * draws none.
  */
@@ -75,6 +83,12 @@ export function navItems(t: Translator<string>, needsYou = 0): AppShellItem[] {
       label: t.t("Frame.limits"),
       href: RINGMASTER_PATHS.limits,
       Icon: IconAdjustmentsHorizontal,
+    },
+    {
+      key: "chat",
+      label: t.t("Frame.chat"),
+      href: CHAT_PATH,
+      Icon: IconChatBubble,
     },
   ]
 }
@@ -146,14 +160,14 @@ export function shortcutsMenuItems(
  *
  * - The top of the 72 px rail is the group switcher ({@link GroupPicker}) when `groupPicker` is
  *   given: the group Limits and Projects show.
- * - The middle of the 72 px rail is Issuemill's five pages ({@link navItems}), Now with the count
+ * - The middle of the 72 px rail is Issuemill's six pages ({@link navItems}), Now with the count
  *   of what needs the owner.
  * - The bottom is the connection while it is not live, then the account menu: the person's name and
  *   portrait, which open the profile, then Keyboard shortcuts on a device with a fine pointer, then
  *   Sign out. The theme is chosen on the profile only.
  *
  * On a phone the tab bar holds the first four pages, and its last slot is "Account": the avatar,
- * opening a sheet with Limits, the groups ({@link GroupSheet}) and the account's choices.
+ * opening a sheet with Limits and Chat, the groups ({@link GroupSheet}) and the account's choices.
  *
  * Seed's notes, tags, groups, notifications and billing keep their pages, reached by address, but
  * the frame links to none of them.

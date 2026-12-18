@@ -1,27 +1,31 @@
 /**
- * Chat (spy4x/ringmaster#513): the owner asks about one run, or about all runs, and a read-only
- * run answers. {@link NewChatScreen} asks the first question and lists the chats asked in last;
- * {@link ChatScreen} shows one chat, each answer with its cost and its run, and asks follow-ups.
- * Every text a run wrote, and every question, is untrusted and renders through `AgentText`.
+ * Chat (spy4x/ringmaster#513): the owner asks anything, or about one run or the recent runs, and a
+ * read-only run answers. {@link NewChatScreen} asks the first question in the context the owner
+ * picks; {@link ChatScreen} shows one chat, each answer with its cost and its run, and asks
+ * follow-ups. Both open the chats asked in last on demand. Every text a run wrote, and every
+ * question, is untrusted and renders through `AgentText`.
  *
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
-import { IconChevronDown, IconPlus } from "@spy4x/preact-icons"
+import { useEffect, useRef, useState } from "preact/hooks"
+import { IconChevronDown, IconClock, IconPlus } from "@spy4x/preact-icons"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { Kbd } from "@spy4x/preact-ui/kbd"
-import { Section, Stack } from "@spy4x/preact-ui/layout"
+import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { Modal } from "@spy4x/preact-ui/modal"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
+import { SegmentedControl } from "@spy4x/preact-ui/segmented-control"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import {
   CHAT_TEXT_MAX,
   type ChatAnswer,
+  type ChatContextName,
   type ChatListRow,
   type ChatTurn,
   type EngineChat,
@@ -45,25 +49,37 @@ export interface ChatAskProps {
   pending: boolean
   /** Why the last question was not recorded: the API's words, or `null` words for none. */
   sendError: { message: string | null } | null
+  /** The owner picked another context; the app opens a new chat in it, never edits this one. */
+  onContext: (context: ChatContextName) => void
   /** Follows a link without a page load: the app's router. Left out, links load the page. */
   navigate?: Navigate
 }
 
-export interface NewChatScreenProps extends ChatAskProps {
-  /**
-   * The run the new chat asks about: its page's address and, once read, its title; `null` for a
-   * chat about all runs.
-   */
-  about: { href: string; title: string | null } | null
-  /** The chats asked in last (about `about`'s run only, when given); `null` until they load. */
+/** The chats asked in last, which both screens open on demand. */
+export interface ChatHistoryProps {
+  /** The chats, newest first; `null` until they load. */
   chats: ChatListRow[] | null
-  /** Why the chats could not be read, or `null`. */
+  /** Why the chats (or the open chat) could not be read, or `null`. */
   error: string | null
   onRetry: () => void
   chatHref: (id: string) => string
+  /** The history was opened: a chat's page reads its list now. */
+  onHistory?: () => void
 }
 
-export interface ChatScreenProps extends ChatAskProps {
+export interface NewChatScreenProps extends ChatAskProps, ChatHistoryProps {
+  /** What the answer may read, as the page's address chose it. */
+  context: ChatContextName
+  /** Whether "This run" is offered: the page's address names a run. */
+  offerRun: boolean
+  /**
+   * The run the new chat asks about: its page's address and, once read, its title; `null` unless
+   * the context is `run`. The history narrows to that run's chats then.
+   */
+  about: { href: string; title: string | null } | null
+}
+
+export interface ChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** The chat, or `null` while it loads, when it could not be read, or when there is none. */
   chat: EngineChat | null
   error: string | null
@@ -87,61 +103,162 @@ export const chatBusy = (chat: EngineChat): boolean => {
   return last !== undefined && (last.answer === null || last.answer.status === `running`)
 }
 
-/** The first question, then a new chat's page: what to ask, about what, and the chats so far. */
+/** The first question, then a new chat's page: what to ask and what the answer may read. */
 export function NewChatScreen(props: NewChatScreenProps): JSX.Element {
   const t = useAppText()
-  const { about, chats, navigate } = props
+  const { about, navigate } = props
+  const history = useHistory(props.onHistory)
   return (
     <Stack gap="lg">
       <PageHeader
         title={t.t(`Chat.title`)}
         back={about ? { href: about.href, label: t.t(`Chat.backToRun`) } : undefined}
         navigate={navigate}
-        subtitle={<About about={about} navigate={navigate} />}
+        subtitle={about ? <About about={about} navigate={navigate} /> : undefined}
+        action={<HistoryAction onClick={history.show} />}
         titleDataE2E="chat-title"
       />
       {props.canAsk
-        ? <AskForm {...props} label={t.t(`Chat.question`)} autofocus />
+        ? (
+          <>
+            <ContextChoice {...props} />
+            <AskForm {...props} label={t.t(`Chat.question`)} autofocus />
+          </>
+        )
         : <p class="text-sm text-muted" data-e2e="chat-read-only">{t.t(`Chat.readOnly`)}</p>}
-      <Section title={about ? t.t(`Chat.recentAbout`) : t.t(`Chat.recent`)}>
-        {chats === null && props.error
-          ? (
-            <ReadFailure
-              message={t.t(`Chat.listError`)}
-              boxDataE2E="chat-list-error"
-              onRetry={props.onRetry}
-              retryLabel={t.t(`Chat.retry`)}
-            />
-          )
-          : chats === null
-          ? (
-            <div role="status" aria-label={t.t(`Chat.loadingList`)}>
-              <LoadingSkeleton rows={3} />
-            </div>
-          )
-          : chats.length === 0
-          ? (
-            // The list's card with the empty state in its body's place: no dashed box.
-            <Card data-e2e="chat-list-empty">
-              <EmptyState
-                inset
-                title={t.t(`Chat.noChats`)}
-                description={t.t(about ? `Chat.noChatsAboutLead` : `Chat.noChatsLead`)}
-              />
-            </Card>
-          )
-          : (
-            <ul
-              class="divide-y divide-subtle rounded-lg border border-subtle bg-surface"
-              data-e2e="chat-list"
-            >
-              {chats.map((row) => (
-                <ChatRow key={row.id} row={row} href={props.chatHref(row.id)} navigate={navigate} />
-              ))}
-            </ul>
-          )}
-      </Section>
+      <History {...props} open={history.open} onClose={history.hide} aboutRun={about !== null} />
     </Stack>
+  )
+}
+
+/** Whether the history dialog is open; opening it tells the app, which reads the list if it must. */
+function useHistory(onHistory?: () => void) {
+  const [open, setOpen] = useState(false)
+  return {
+    open,
+    show: () => {
+      onHistory?.()
+      setOpen(true)
+    },
+    hide: () => setOpen(false),
+  }
+}
+
+/** The history's opener, beside the title: a quiet button, so Ask stays the screen's one primary. */
+function HistoryAction({ onClick }: { onClick: () => void }): JSX.Element {
+  const t = useAppText()
+  return (
+    <PageAction
+      label={t.t(`Chat.history`)}
+      Icon={IconClock}
+      onClick={onClick}
+      variant="secondary"
+      dataE2E="chat-history-open"
+    />
+  )
+}
+
+/**
+ * What the answer may read, as one choice: none, the recent runs, or this run when there is one.
+ * A choice other than the current one asks the app to open a new chat; a sending question
+ * disables it. `warn` adds the line that says so, for a chat that has turns.
+ */
+function ContextChoice(
+  { context, offerRun, onContext, pending, warn }: Pick<ChatAskProps, `onContext` | `pending`> & {
+    context: ChatContextName
+    offerRun: boolean
+    warn?: boolean
+  },
+): JSX.Element {
+  const t = useAppText()
+  const label = t.t(`Chat.context`)
+  return (
+    <fieldset
+      disabled={pending}
+      class="flex min-w-0 flex-col gap-1"
+      aria-describedby={warn ? `chat-context-note` : undefined}
+      data-e2e="chat-context"
+    >
+      <span class="text-sm text-muted" aria-hidden="true">{label}</span>
+      <SegmentedControl<ChatContextName>
+        ariaLabel={label}
+        value={context}
+        onChange={(next) => next !== context && onContext(next)}
+        options={[
+          { value: `none`, label: t.t(`Chat.contextNone`) },
+          { value: `recent`, label: t.t(`Chat.contextRecent`) },
+          ...(offerRun ? [{ value: `run` as const, label: t.t(`Chat.contextRun`) }] : []),
+        ]}
+      />
+      {warn
+        ? <span id="chat-context-note" class="text-sm text-muted">{t.t(`Chat.contextNote`)}</span>
+        : null}
+    </fieldset>
+  )
+}
+
+/** The chats asked in last, in a dialog: the rows link to their chats, and a click closes it. */
+function History(
+  props: ChatHistoryProps & {
+    open: boolean
+    onClose: () => void
+    /** Whether the chats are those about one run, which the dialog's title and empty text say. */
+    aboutRun: boolean
+    navigate?: Navigate
+  },
+): JSX.Element {
+  const t = useAppText()
+  const { chats, aboutRun, onClose } = props
+  const navigate = props.navigate && ((href: string) => {
+    onClose()
+    props.navigate?.(href)
+  })
+  return (
+    <Modal
+      open={props.open}
+      onClose={onClose}
+      title={aboutRun ? t.t(`Chat.recentAbout`) : t.t(`Chat.recent`)}
+      cancelLabel={t.t(`Chat.close`)}
+      dataE2E="chat-history"
+    >
+      {!props.open ? null : chats === null && props.error
+        ? (
+          <ReadFailure
+            message={t.t(`Chat.listError`)}
+            boxDataE2E="chat-list-error"
+            // A chat's page reads its list on demand, so Try again reads that, not the chat.
+            onRetry={props.onHistory ?? props.onRetry}
+            retryLabel={t.t(`Chat.retry`)}
+          />
+        )
+        : chats === null
+        ? (
+          <div role="status" aria-label={t.t(`Chat.loadingList`)}>
+            <LoadingSkeleton rows={3} />
+          </div>
+        )
+        : chats.length === 0
+        ? (
+          // The list's card with the empty state in its body's place: no dashed box.
+          <Card data-e2e="chat-list-empty">
+            <EmptyState
+              inset
+              title={t.t(`Chat.noChats`)}
+              description={t.t(aboutRun ? `Chat.noChatsAboutLead` : `Chat.noChatsLead`)}
+            />
+          </Card>
+        )
+        : (
+          <ul
+            class="divide-y divide-subtle rounded-lg border border-subtle bg-surface"
+            data-e2e="chat-list"
+          >
+            {chats.map((row) => (
+              <ChatRow key={row.id} row={row} href={props.chatHref(row.id)} navigate={navigate} />
+            ))}
+          </ul>
+        )}
+    </Modal>
   )
 }
 
@@ -171,7 +288,7 @@ function ChatRow(
   )
 }
 
-/** What a chat asks about: a link to its run, or all runs. */
+/** What a chat asks about: a link to its run, or the recent runs. */
 function About(
   { about, navigate }: {
     about: { href: string; title: string | null } | null
@@ -179,7 +296,7 @@ function About(
   },
 ): JSX.Element {
   const t = useAppText()
-  if (about === null) return <span data-e2e="chat-about">{t.t(`Chat.aboutAll`)}</span>
+  if (about === null) return <span data-e2e="chat-about">{t.t(`Chat.aboutRecent`)}</span>
   return (
     <span data-e2e="chat-about">
       <Rich
@@ -200,38 +317,52 @@ function About(
 export function ChatScreen(props: ChatScreenProps): JSX.Element {
   const t = useAppText()
   const { chat, navigate } = props
+  const history = useHistory(props.onHistory)
   const header = (title: string) => (
-    <PageHeader
-      title={title}
-      heading={
-        <span dir="auto" class="block truncate sm:whitespace-normal sm:wrap-anywhere">{title}</span>
-      }
-      back={{ href: props.chatsHref, label: t.t(`Chat.backToChats`) }}
-      navigate={navigate}
-      subtitle={chat
-        ? (
-          <About
-            about={chat.about
-              ? { href: props.runHref(chat.about.id), title: chat.about.title ?? chat.about.name }
+    <>
+      <PageHeader
+        title={title}
+        heading={
+          <span dir="auto" class="block truncate sm:whitespace-normal sm:wrap-anywhere">
+            {title}
+          </span>
+        }
+        back={{ href: props.chatsHref, label: t.t(`Chat.backToChats`) }}
+        navigate={navigate}
+        subtitle={chat?.about
+          ? (
+            <About
+              about={{
+                href: props.runHref(chat.about.id),
+                title: chat.about.title ?? chat.about.name,
+              }}
+              navigate={navigate}
+            />
+          )
+          : chat?.context === `recent`
+          ? <About about={null} navigate={navigate} />
+          : undefined}
+        action={
+          <>
+            {props.canAsk
+              ? (
+                <PageAction
+                  label={t.t(`Chat.newChat`)}
+                  Icon={IconPlus}
+                  href={props.chatsHref}
+                  navigate={navigate}
+                  variant="secondary"
+                  dataE2E="chat-new"
+                />
+              )
               : null}
-            navigate={navigate}
-          />
-        )
-        : undefined}
-      action={props.canAsk
-        ? (
-          <PageAction
-            label={t.t(`Chat.newChat`)}
-            Icon={IconPlus}
-            href={props.chatsHref}
-            navigate={navigate}
-            variant="secondary"
-            dataE2E="chat-new"
-          />
-        )
-        : undefined}
-      titleDataE2E="chat-title"
-    />
+            <HistoryAction onClick={history.show} />
+          </>
+        }
+        titleDataE2E="chat-title"
+      />
+      <History {...props} open={history.open} onClose={history.hide} aboutRun={false} />
+    </>
   )
   if (!chat) {
     return (
@@ -267,9 +398,20 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
       <Turns chat={chat} runHref={props.runHref} navigate={navigate} asked={props.asked} />
       {!props.canAsk
         ? <p class="text-sm text-muted" data-e2e="chat-read-only">{t.t(`Chat.readOnly`)}</p>
-        : busy
-        ? <p class="text-sm text-muted" data-e2e="chat-busy">{t.t(`Chat.busy`)}</p>
-        : <AskForm {...props} label={t.t(`Chat.followUp`)} />}
+        : (
+          <>
+            <ContextChoice
+              context={chat.context === `recent` || chat.context === `run` ? chat.context : `none`}
+              offerRun={chat.about !== null}
+              onContext={props.onContext}
+              pending={props.pending}
+              warn
+            />
+            {busy
+              ? <p class="text-sm text-muted" data-e2e="chat-busy">{t.t(`Chat.busy`)}</p>
+              : <AskForm {...props} label={t.t(`Chat.followUp`)} />}
+          </>
+        )}
     </Stack>
   )
 }

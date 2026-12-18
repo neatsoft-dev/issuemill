@@ -1,4 +1,4 @@
-import { RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { CHAT_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { GO_TO_KEYS } from "@ui/frame.tsx"
 import { PROFILE_KEYS } from "@ui/app-palette.tsx"
 import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shortcuts.tsx"
@@ -138,6 +138,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     go(GO_TO_KEYS.runs, `Frame.runs`, RINGMASTER_PATHS.runs),
     go(GO_TO_KEYS.spend, `Frame.spend`, RINGMASTER_PATHS.spend),
     go(GO_TO_KEYS.limits, `Frame.limits`, RINGMASTER_PATHS.limits),
+    go(GO_TO_KEYS.chat, `Frame.chat`, CHAT_PATH),
     go(PROFILE_KEYS, `Shortcuts.profile`, SCREEN_PATHS.profile),
     ...(ports.projectsPage?.addProject
       ? [{

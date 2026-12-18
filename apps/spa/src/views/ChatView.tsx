@@ -1,9 +1,10 @@
 import { signal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
 import { Redirect, useLocation, useSearch } from "wouter-preact"
+import type { ChatContextName } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import { ChatScreen, NewChatScreen } from "@ui/chat-screen.tsx"
-import { CHAT_PATH, chatPath, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { CHAT_PATH, chatPath, newChatPath, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineChatStore } from "../state/engine-chat.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { sessionState } from "../state/session.ts"
@@ -11,7 +12,7 @@ import { sessionState } from "../state/session.ts"
 /** The question typed so far: one draft, kept while the person moves between chat pages. */
 const draft = signal(``)
 
-/** A run's id from `?run=`: any UUID, as the API takes it; anything else asks about all runs. */
+/** A run's id from `?run=`: any UUID, as the API takes it; anything else is no run, so the context falls back to None. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Asks `text` through the store; once it is recorded, the draft clears and a new chat opens. */
@@ -23,23 +24,38 @@ async function ask(text: string, navigate: (to: string) => void, isNew: boolean)
 }
 
 /**
- * Wires `/chat`, a new chat (`?run=<id>` asks about that run), to the chat store and lists the
- * chats asked in last. The run's title comes from the run store's read of its page. A person below
- * operator goes to the app's home; only an administrator gets the form, as the API allows.
+ * Wires `/chat`, a new chat, to the chat store. The address holds the choice: `?run=<id>` asks
+ * about that run, `?context=none|recent` asks in that context instead (the run stays named, so
+ * "This run" stays offered). The run's title comes from the run store's read of its page. A person
+ * below operator goes to the app's home; only an administrator gets the form, as the API allows.
  */
 export function NewChatView() {
   const role = sessionState.value.user?.role
   const operator = canOpenAdmin(role)
   const [, navigate] = useLocation()
-  const param = new URLSearchParams(useSearch()).get(`run`)
+  const search = new URLSearchParams(useSearch())
+  const param = search.get(`run`)
   const run = param !== null && UUID.test(param) ? param : null
-  useEffect(() => operator ? engineChatStore.open({ run }) : undefined, [operator, run])
+  const choice = search.get(`context`)
+  const context: ChatContextName = choice === `none` || choice === `recent`
+    ? choice
+    : run === null
+    ? `none`
+    : `run`
+  useEffect(() => operator ? engineChatStore.open({ run, context }) : undefined, [
+    operator,
+    run,
+    context,
+  ])
   useEffect(() => operator && run ? engineRunStore.open(run) : undefined, [operator, run])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   const read = engineRunStore.run.value
   return (
     <NewChatScreen
-      about={run === null
+      context={context}
+      offerRun={run !== null}
+      onContext={(next) => navigate(newChatPath(next, run))}
+      about={run === null || context !== `run`
         ? null
         : { href: runPath(run), title: read?.id === run ? (read.title ?? read.name) : null }}
       chats={engineChatStore.list.value?.chats ?? null}
@@ -74,6 +90,11 @@ export function ChatView({ id }: { id: string }) {
       missing={engineChatStore.missing.value}
       onRetry={() => void engineChatStore.refresh()}
       chatsHref={CHAT_PATH}
+      chats={engineChatStore.list.value?.chats ?? null}
+      chatHref={chatPath}
+      onHistory={() => void engineChatStore.readHistory()}
+      onContext={(next) =>
+        navigate(newChatPath(next, engineChatStore.chat.value?.about?.id ?? null))}
       runHref={runPath}
       asked={engineChatStore.asked.value}
       canAsk={canSteerEngine(role)}

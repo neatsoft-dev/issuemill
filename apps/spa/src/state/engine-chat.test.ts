@@ -45,7 +45,7 @@ describe(`engine chat store`, () => {
     chats[0].settle({ ok: true, chat: chatOf(A) })
     await tick()
     expect(data.chat.value?.id).toBe(A)
-    data.open({ run: RUN })
+    data.open({ run: RUN, context: `run` })
     expect(lists.map((l) => l.run)).toEqual([RUN])
     expect(data.chat.value).toBeNull()
     lists[0].settle({ ok: true, list: LIST })
@@ -97,17 +97,72 @@ describe(`engine chat store`, () => {
     expect(chats).toHaveLength(2)
   })
 
-  it(`asks a new chat about the page's run, or about all runs without one`, () => {
+  it(`asks a new chat in the page's context, naming the run only in the run context`, async () => {
     const { data, sends } = store()
-    data.open({ run: RUN })
+    data.open({ run: RUN, context: `run` })
     void data.send(`Why?`)
-    expect(sends[0].ask).toEqual({ runId: RUN, text: `Why?` })
+    expect(sends[0].ask).toEqual({ context: `run`, runId: RUN, text: `Why?` })
     sends[0].settle()
-    data.open({ run: null })
-    return tick().then(() => {
-      void data.send(`What ran?`)
-      expect(sends[1].ask).toEqual({ text: `What ran?` })
-    })
+    await tick()
+    data.open({ run: null, context: `none` })
+    void data.send(`What ran?`)
+    expect(sends[1].ask).toEqual({ context: `none`, text: `What ran?` })
+    sends[1].settle()
+    await tick()
+    data.open({ run: null, context: `recent` })
+    void data.send(`What ran lately?`)
+    expect(sends[2].ask).toEqual({ context: `recent`, text: `What ran lately?` })
+    sends[2].settle()
+    await tick()
+    // A run page's chat switched to another context names no run: the API refuses one.
+    data.open({ run: RUN, context: `none` })
+    void data.send(`Anything?`)
+    expect(sends[3].ask).toEqual({ context: `none`, text: `Anything?` })
+  })
+
+  it(`names no context in a follow-up, which keeps its chat's`, () => {
+    const { data, sends } = store()
+    data.open({ chat: A })
+    void data.send(`And then?`)
+    expect(`context` in sends[0].ask).toBe(false)
+  })
+
+  it(`lists every chat, not the run's, once the context is not the run`, () => {
+    const { data, lists } = store()
+    data.open({ run: RUN, context: `recent` })
+    expect(lists.map((l) => l.run)).toEqual([null])
+  })
+
+  it(`treats the same run in another context as another page and drops its list and send error`, async () => {
+    const { data, lists, sends } = store()
+    data.open({ run: null, context: `none` })
+    lists[0].settle({ ok: true, list: LIST })
+    await tick()
+    const lost = data.send(`One`)
+    sends[0].refuse(new Error(`socket closed`))
+    await lost
+    expect(data.list.value).toBe(LIST)
+    expect(data.sendError.value).not.toBeNull()
+    data.open({ run: null, context: `recent` })
+    expect(data.list.value).toBeNull()
+    expect(data.sendError.value).toBeNull()
+  })
+
+  it(`reads every chat for a chat page's history on demand, and drops it once another page opens`, async () => {
+    const { data, chats, lists } = store()
+    data.open({ chat: A })
+    expect(lists).toHaveLength(0)
+    const read = data.readHistory()
+    expect(lists.map((l) => l.run)).toEqual([null])
+    data.open({ chat: B })
+    lists[0].settle({ ok: true, list: LIST })
+    await read
+    expect(data.list.value).toBeNull()
+    const again = data.readHistory()
+    lists[1].settle({ ok: true, list: LIST })
+    await again
+    expect(data.list.value).toBe(LIST)
+    expect(chats).toHaveLength(2)
   })
 
   it(`refuses a second question while one is on its way`, async () => {

@@ -137,6 +137,7 @@ describe("the SPA's hotkeys", () => {
       `Runs: G then R`,
       `Spend: G then S`,
       `Limits: G then L`,
+      `Chat: G then C`,
       `Profile: G then ,`,
     ])
   })

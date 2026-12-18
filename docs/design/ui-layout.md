@@ -75,19 +75,21 @@ screens were redesigned against these rules in October 2026.
     the theme. The skip link jumps past the rail into `<main>`. The admin's rail starts with
     Dashboard and has no switcher; a neutral "Admin" badge under the operator's avatar says where
     the operator is, and its tables use the wide column.
-12. **The rail's middle holds Issuemill's five destinations:** Now (`/`, with a count of what
-    needs the owner), Projects, Runs, Spend and Limits. The daily digests (`/digests`) have no
-    entry: Now's Today strip and the palette open them. Seed's groups pages have no rail entry,
-    palette command or hotkey: they open from the group picker's links (rule 11). Seed's notes,
-    tags, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
+12. **The rail's middle holds Issuemill's six destinations:** Now (`/`, with a count of what
+    needs the owner), Projects, Runs, Spend, Limits and Chat (`g c`). The daily digests (`/digests`)
+    have no entry: Now's Today strip and the palette open them. Seed's groups pages have no rail
+    entry, palette command or hotkey: they open from the group picker's links (rule 11). Seed's
+    notes, tags, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
     and addresses, but no rail entry, palette command, hotkey or link from Issuemill's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
     Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and
     from the palette.
-    The chat has none either: it opens from a run's "Ask about this run" and from the palette.
+    Chat also opens from a run's "Ask about this run" and from the palette; it asks in a context
+    the owner picks on the chat screen (none, the recent runs, or the run it opened from), and its
+    history opens from the page header.
     Below `md` the rail becomes a tab bar of the first four destinations and a last tab,
-    "Account" ("Admin" in the admin): the avatar, opening a sheet with Limits and the account,
-    every row at least 44 px tall.
+    "Account" ("Admin" in the admin): the avatar, opening a sheet with Limits, Chat and the
+    account, every row at least 44 px tall.
 
 ## Spacing rhythm
 

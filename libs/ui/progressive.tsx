@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from "preact"
 import { EnhancedForm, type EnhancedFormLabels } from "@spy4x/preact-ui/enhanced-form"
 import { safeRedirectPath } from "@spy4x/net/redirect-path"
+import type { ChatContextName } from "@domain/engine"
 
 /**
  * Follows an in-app link without a page load. The SPA passes its router's `navigate`; a server
@@ -215,7 +216,7 @@ export const RUN_PATH = "/runs/:id"
 /** The address of the run `id`'s page. */
 export const runPath = (id: string): string => `/runs/${encodeURIComponent(id)}`
 
-/** Chat: a new question and the chats asked in last. It opens from the palette, not the rail. */
+/** Chat: a new question, asked in a context of the owner's choice. It opens from the rail. */
 export const CHAT_PATH = "/chat"
 
 /** The address of chat `id`. */
@@ -223,6 +224,17 @@ export const chatPath = (id: string): string => `${CHAT_PATH}/${encodeURICompone
 
 /** The address of a new chat about run `id`: "Ask about this run" on the run's page. */
 export const chatAboutPath = (id: string): string => `${CHAT_PATH}?run=${encodeURIComponent(id)}`
+
+/**
+ * The address of a new chat in `context`, naming the run `run` (`null` for none) so "This run"
+ * stays offered. The context a page has by default is left out: `run` with a run, else `none`.
+ */
+export const newChatPath = (context: ChatContextName, run: string | null): string => {
+  const query = new URLSearchParams()
+  if (run !== null) query.set(`run`, run)
+  if (context !== (run === null ? `none` : `run`)) query.set(`context`, context)
+  return query.size === 0 ? CHAT_PATH : `${CHAT_PATH}?${query}`
+}
 
 /** The "Add project" page. It comes before `/projects/:name`, so no project's page is `new`. */
 export const PROJECT_NEW_PATH = "/projects/new"

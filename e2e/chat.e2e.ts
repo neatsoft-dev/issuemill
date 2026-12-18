@@ -108,4 +108,108 @@ test.describe("the chat", () => {
       expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
     }
   })
+
+  test("opens from the rail and by g c, asks with no context, follows up, reopens, and switches the context to a new chat", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-chat-rail-${uuidV7().slice(-8)}@example.com`
+    const rail = `[data-e2e=rail-shell-rail] a[href="/chat"]`
+    const chosen = page.locator(`[data-e2e=chat-context] [role=radio][aria-checked=true]`)
+    const input = page.locator("[data-e2e=chat-input]")
+    /** Answers the chat's turn `index`, as the answering run finishing would. */
+    const answer = async (chatId: string, index: number, summary: string) => {
+      const turnId = await page.evaluate(async ([id, at]) => {
+        const response = await fetch(`/api/engine/chats/${id}`)
+        const chat = await response.json() as { turns: { id: string }[] }
+        return chat.turns[at as number].id
+      }, [chatId, index])
+      const answered = await request.post(`${appBase}/api/test/engine-chat/answer`, {
+        data: { turnId, summary, costMicros: 10_000, tool: `Read the runs table` },
+      })
+      expect(answered.ok(), await answered.text()).toBe(true)
+    }
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 1440, height: 900 })
+
+      // The rail opens Chat with None chosen and no run to pick.
+      await page.locator(rail).click()
+      await expect(page).toHaveURL(/\/chat$/)
+      await expect(chosen).toHaveText(`None`)
+      await expect(page.getByRole(`radio`, { name: `This run` })).toHaveCount(0)
+
+      // An unrelated question opens the chat; its answer arrives, then a follow-up is asked.
+      await input.fill(`How many runs ended today?`)
+      await input.press(`Control+Enter`)
+      await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
+      const chatId = page.url().split(`/`).pop()!
+      await expect(chosen).toHaveText(`None`)
+      await answer(chatId, 0, `Three runs ended today.`)
+      await expect(page.locator("[data-e2e=chat-answer-text]")).toHaveText(
+        `Three runs ended today.`,
+      )
+      await input.fill(`And yesterday?`)
+      await input.press(`Control+Enter`)
+      await expect(page.locator("[data-e2e=chat-turn]")).toHaveCount(2)
+      await answer(chatId, 1, `Five runs ended yesterday.`)
+      await expect(page.locator("[data-e2e=chat-answer-text]").last()).toHaveText(
+        `Five runs ended yesterday.`,
+      )
+
+      // After a reload both turns are there; the history opens from the header and closes on Escape.
+      await page.reload()
+      await expect(page.locator("[data-e2e=chat-turn]")).toHaveCount(2)
+      const opener = page.locator("[data-e2e=chat-history-open]")
+      await opener.click()
+      await expect(
+        page.locator("[data-e2e=chat-row]").filter({ hasText: `How many runs ended today?` }),
+      ).toHaveCount(1)
+      await page.keyboard.press(`Escape`)
+      await expect(page.locator("[data-e2e=chat-list]")).toHaveCount(0)
+      await expect(opener).toBeFocused()
+
+      // Another context on a chat with turns opens a new chat, and the draft stays.
+      await expect(input).toBeVisible()
+      await input.fill(`A draft I keep`)
+      await page.getByRole(`radio`, { name: `Recent runs` }).click()
+      await expect(page).toHaveURL(/\/chat\?context=recent$/)
+      await expect(chosen).toHaveText(`Recent runs`)
+      await expect(input).toHaveValue(`A draft I keep`)
+      await expect(page.locator("[data-e2e=chat-turn]")).toHaveCount(0)
+
+      // `g c` opens Chat from another page, with None chosen again.
+      await gotoApp(
+        page,
+        `/runs`,
+        page.locator("[data-e2e=runs-empty], [data-e2e=runs-filters]").first(),
+      )
+      await page.keyboard.press(`g`)
+      await page.keyboard.press(`c`)
+      await expect(page).toHaveURL(/\/chat$/)
+      await expect(chosen).toHaveText(`None`)
+
+      // On a phone, Chat sits in the Account sheet.
+      await page.setViewportSize({ width: 375, height: 800 })
+      await gotoApp(page, `/`, page.locator("[data-e2e=rail-shell-more]"))
+      await page.locator("[data-e2e=rail-shell-more]").click()
+      await page.locator(`[data-e2e=rail-shell-dialog] a[href="/chat"]`).click()
+      await expect(page).toHaveURL(/\/chat$/)
+      await expect(chosen).toHaveText(`None`)
+      expect(await violationsInMain(page), `a new chat at 375 px`).toEqual([])
+
+      // By keyboard alone: focus the field, type, Tab to Ask and press Enter; the chat is recorded.
+      await input.focus()
+      await page.keyboard.type(`Anything slow lately?`)
+      await page.keyboard.press(`Tab`)
+      await expect(page.locator("[data-e2e=chat-ask]")).toBeFocused()
+      await page.keyboard.press(`Enter`)
+      await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
+      await expect(page.locator("[data-e2e=chat-question]")).toHaveText(/Anything slow lately\?/)
+    } finally {
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
 })

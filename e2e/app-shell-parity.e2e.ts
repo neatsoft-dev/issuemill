@@ -104,7 +104,7 @@ async function expectSharedFrame(page: Page): Promise<{ wide: Tops; narrow: Tops
 }
 
 test.describe("one frame for the SPA and the admin", () => {
-  test("both draw a 72 px rail at the window's edge, 48 px cells and a centred page at the same height at 1440 px, and a tab bar at 390 px; the SPA's rail holds Now, Projects, Runs, Spend and Limits only", async ({ browser, page, request }) => {
+  test("both draw a 72 px rail at the window's edge, 48 px cells and a centred page at the same height at 1440 px, and a tab bar at 390 px; the SPA's rail holds Now, Projects, Runs, Spend, Limits and Chat only", async ({ browser, page, request }) => {
     const email = `e2e-shell-${uuidV7().slice(-8)}@example.com`
     const admin = await browser.newContext({ baseURL: adminBase })
     try {
@@ -124,10 +124,10 @@ test.describe("one frame for the SPA and the admin", () => {
       await signIn(page, email, password)
       await expect(page).toHaveURL("/")
       await expect(page.locator("[data-e2e=rail-shell-column]")).toBeVisible()
-      // Issuemill's five pages, the group picker and the account; none of Seed's hidden features,
+      // Issuemill's six pages, the group picker and the account; none of Seed's hidden features,
       // so the picker's menu lists the groups, then My groups and New group.
       await expect(page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`))
-        .toHaveText(["Now", "Projects", "Runs", "Spend", "Limits"])
+        .toHaveText(["Now", "Projects", "Runs", "Spend", "Limits", "Chat"])
       await page.locator("[data-e2e=group-picker]").click()
       await expect(page.getByRole("menuitemradio")).not.toHaveCount(0)
       const all = page.locator("[data-e2e=group-picker-all]")

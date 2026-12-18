@@ -8,7 +8,7 @@
  * @module
  */
 import { signal } from "@preact/signals"
-import type { EngineChat, EngineChatList } from "@domain/engine"
+import type { ChatContextName, EngineChat, EngineChatList } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
@@ -32,10 +32,14 @@ export type EngineChatRead =
 /** The chats list's read: the list, or why it could not be read. */
 export type EngineChatsRead = { ok: true; list: EngineChatList } | EngineReadFailure
 
-/** A question as the command takes it: a follow-up in `chatId`, or a new chat about `runId`. */
+/**
+ * A question as the command takes it: a follow-up in `chatId` (which names no context), or a new
+ * chat with its `context` and, for the `run` one, its `runId`.
+ */
 export interface ChatAsk {
   chatId?: string
   runId?: string
+  context?: ChatContextName
   text: string
 }
 
@@ -63,8 +67,12 @@ export const engineChatHttp: EngineChatDependencies = {
   send: (ask) => callCommand(`engine.chat.send`, ask),
 }
 
-/** The page open: one chat, or a new chat's page with the chats about `run` (`null`: all). */
-export type ChatTarget = { chat: string } | { run: string | null }
+/**
+ * The page open: one chat, or a new chat's page with the context it asks in and the run the page
+ * names (`null` for none). Only the `run` context uses the run: it is what the chat asks about and
+ * what the list narrows to.
+ */
+export type ChatTarget = { chat: string } | { run: string | null; context: ChatContextName }
 
 /** Why the last question was not recorded: the API's words, or `null` when it gave none. */
 export interface ChatSendError {
@@ -75,7 +83,11 @@ export interface ChatSendError {
 export type ChatSent = { chatId: string; turnId: string } | null
 
 const targetKey = (target: ChatTarget) =>
-  `chat` in target ? `chat:${target.chat}` : `run:${target.run ?? ``}`
+  `chat` in target ? `chat:${target.chat}` : `new:${target.context}:${target.run ?? ``}`
+
+/** The run a new chat's page asks about, which is only its page's run in the `run` context. */
+const askedRun = (target: { run: string | null; context: ChatContextName }) =>
+  target.context === `run` ? target.run : null
 
 /**
  * Chat's state: the open chat (`null` until its first read), the chats list of a new chat's page,
@@ -126,10 +138,11 @@ export function createEngineChatStore(
         if (!current()) return
         chat.value = answer.value
       } else {
+        const run = askedRun(open)
         const answer = await device.through(
-          READ_KEYS.engineChats(open.run),
+          READ_KEYS.engineChats(run),
           async () => {
-            const result = await dependencies.readChats(open.run)
+            const result = await dependencies.readChats(run)
             return result.ok ? result.list : refusedRead(result)
           },
           (copy) => {
@@ -183,9 +196,22 @@ export function createEngineChatStore(
   }
 
   /**
-   * Asks `text`: a follow-up in the open chat, or a new chat about the new chat page's run. Refuses
-   * a second question while one is on its way. A recorded question reads the open chat again; a
-   * refusal keeps the API's words in `sendError`, and no answer at all keeps `null` words.
+   * Reads every chat for a chat page's history, which the page does not read by itself; a new
+   * chat's page already holds its list. An answer for another page is dropped.
+   */
+  async function readHistory(): Promise<void> {
+    const open = target
+    if (open === null || !(`chat` in open)) return
+    const result = await dependencies.readChats(null)
+    if (opened === 0 || target !== open) return
+    if (result.ok) list.value = result.list
+    else error.value = result.error
+  }
+
+  /**
+   * Asks `text`: a follow-up in the open chat, or a new chat in the new chat page's context.
+   * Refuses a second question while one is on its way. A recorded question reads the open chat
+   * again; a refusal keeps the API's words in `sendError`, and no answer at all keeps `null` words.
    */
   async function send(text: string): Promise<ChatSent> {
     const open = target
@@ -193,11 +219,12 @@ export function createEngineChatStore(
     sending.value = true
     sendError.value = null
     try {
+      const run = `chat` in open ? null : askedRun(open)
       const ask: ChatAsk = `chat` in open
         ? { chatId: open.chat, text }
-        : open.run === null
-        ? { text }
-        : { runId: open.run, text }
+        : run === null
+        ? { context: open.context, text }
+        : { context: open.context, runId: run, text }
       const sent = await dependencies.send(ask)
       asked.value = sent.turnId
       if (`chat` in open) void refresh()
@@ -224,7 +251,20 @@ export function createEngineChatStore(
     asked.value = null
   }
 
-  return { chat, list, error, missing, sending, sendError, asked, refresh, open, send, reset }
+  return {
+    chat,
+    list,
+    error,
+    missing,
+    sending,
+    sendError,
+    asked,
+    refresh,
+    readHistory,
+    open,
+    send,
+    reset,
+  }
 }
 
 export type EngineChatStore = ReturnType<typeof createEngineChatStore>

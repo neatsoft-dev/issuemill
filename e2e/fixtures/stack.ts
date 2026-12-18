@@ -47,7 +47,7 @@ async function browseApp(context: BrowserContext, email: string, headers: Record
   await gotoApp(
     page,
     "/chat",
-    page.locator("[data-e2e=chat-list], [data-e2e=chat-list-empty]").first(),
+    page.locator("[data-e2e=chat-input]"),
   )
   await page.waitForLoadState("networkidle")
 }

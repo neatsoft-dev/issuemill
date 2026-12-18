@@ -21,6 +21,9 @@ export const CHAT_CONTEXTS = {
   run: ChatContext.Run,
 } as const
 
+/** A wire name of {@link ChatContext}: `none`, `recent` or `run`. */
+export type ChatContextName = keyof typeof CHAT_CONTEXTS
+
 /** The wire name of `context`, as the reads answer it. */
 export const chatContextName = (context: ChatContext) => ChatContext[context].toLowerCase()
 

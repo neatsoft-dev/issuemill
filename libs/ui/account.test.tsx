@@ -379,12 +379,12 @@ describe("AppFrame", () => {
     expect(column()).not.toContain("max-w-3xl")
   })
 
-  it("lists exactly Now, Projects, Runs, Spend and Limits in the rail, the first four in the phone bar, then Account with Limits", async () => {
+  it("lists exactly Now, Projects, Runs, Spend, Limits and Chat in the rail, the first four in the phone bar, then Account with Limits and Chat", async () => {
     await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
     const rail = '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"]'
-    expect(railLabels()).toEqual(["Now", "Projects", "Runs", "Spend", "Limits"])
+    expect(railLabels()).toEqual(["Now", "Projects", "Runs", "Spend", "Limits", "Chat"])
     expect([...document.querySelectorAll(rail)].map((link) => link.getAttribute("href")))
-      .toEqual(["/", "/projects", "/runs", "/spend", "/limits"])
+      .toEqual(["/", "/projects", "/runs", "/spend", "/limits", "/chat"])
     const tabs = '[data-e2e=rail-shell-tabbar] [data-e2e="rail-shell-entry"]'
     expect([...document.querySelectorAll(tabs)].map((tab) => tab.getAttribute("href")))
       .toEqual(["/", "/projects", "/runs", "/spend"])
@@ -393,6 +393,8 @@ describe("AppFrame", () => {
     expect(find("[data-e2e=rail-shell-dialog] h2").textContent).toBe("Account")
     const sheet = '[data-e2e=rail-shell-dialog] a[href="/limits"]'
     expect(document.querySelector(sheet)?.textContent).toContain("Limits")
+    const chat = '[data-e2e=rail-shell-dialog] a[href="/chat"]'
+    expect(document.querySelector(chat)?.textContent).toContain("Chat")
   })
 
   it("links to none of Seed's hidden features, in the rail, the phone sheet or the account menu", async () => {
@@ -458,6 +460,10 @@ describe("AppFrame", () => {
     ).toEqual(["/runs"])
     await rerender(at("/projects/shop"))
     expect(marked("true")).toEqual(["/projects"])
+    await rerender(at("/chat"))
+    expect(marked("page")).toEqual(["/chat"])
+    await rerender(at("/chat/01a1cd00-0000-7000-8000-0000000000c1"))
+    expect(marked("true")).toEqual(["/chat"])
     // A hidden page of Seed's marks nothing, Now included.
     await rerender(at(NOTE_PATHS.list))
     expect(document.querySelectorAll(current)).toHaveLength(0)

@@ -9,7 +9,7 @@ import { Window } from "happy-dom"
 import { type ComponentChildren, render } from "preact"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
-import type { ChatAnswer, ChatListRow, EngineChat } from "@domain/engine"
+import type { ChatAnswer, ChatContextName, ChatListRow, EngineChat } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
@@ -23,6 +23,7 @@ import {
   NewChatScreen,
   type NewChatScreenProps,
 } from "./chat-screen.tsx"
+import { newChatPath } from "./progressive.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
 const own = {
@@ -57,8 +58,11 @@ afterEach(async () => {
   if (root) await act(() => render(null, root!))
   document.body.innerHTML = ``
   root = null
+  picked.length = 0
 })
 
+/** Every context the owner picked on the screen under test. */
+const picked: ChatContextName[] = []
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 const CHAT = `01a1cd00-0000-7000-8000-0000000000c1`
 const TURN = `01a1cd00-0000-7000-8000-0000000000d1`
@@ -107,6 +111,7 @@ function Harness(
         onAsk: (text) => asked.push(text),
         pending: false,
         sendError: null,
+        onContext: (context) => picked.push(context),
       })}
     </FormatContext.Provider>
   )
@@ -126,6 +131,8 @@ async function mount(screen: (ask: ChatAskProps) => ComponentChildren): Promise<
 const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) => (
   <NewChatScreen
     about={null}
+    context="none"
+    offerRun={false}
     chats={[]}
     error={null}
     onRetry={() => {}}
@@ -138,6 +145,8 @@ const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) 
 const oneChat = (over: Partial<ChatScreenProps> = {}) => (ask: ChatAskProps) => (
   <ChatScreen
     chat={chat([answer()])}
+    chats={[]}
+    chatHref={(id) => `/chat/${id}`}
     error={null}
     missing={null}
     onRetry={() => {}}
@@ -158,6 +167,19 @@ async function type(value: string) {
     input().dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
   })
 }
+
+const opener = () => one(`chat-history-open`) as unknown as HTMLButtonElement
+
+/** Opens the history from its button in the page header. */
+async function openHistory() {
+  await act(() => opener().click())
+}
+
+/** The segments of the context choice, with whether each is chosen. */
+const segments = () =>
+  [...document.querySelectorAll<HTMLElement>(`[data-e2e=chat-context] [role=radio]`)].map((s) =>
+    `${s.textContent}${s.getAttribute(`aria-checked`) === `true` ? ` (chosen)` : ``}`
+  )
 
 async function submit() {
   const form = input().closest(`form`)!
@@ -236,6 +258,8 @@ describe(`new chat`, () => {
       costMicros: 420_000,
     }
     await mount(newChat({ about: { href: `/runs/${RUN}`, title: `Fix CI` }, chats: [row] }))
+    expect(one(`chat-list`)).toBeNull()
+    await openHistory()
     expect(one(`chat-about`)?.textContent).toBe(`About Fix CI`)
     expect(one(`chat-about`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${RUN}`)
     expect(one(`chat-row`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/chat/${CHAT}`)
@@ -249,12 +273,14 @@ describe(`new chat`, () => {
     expect(one(`chat-read-only`)).not.toBeNull()
   })
 
-  it(`tells how to start a chat about this run when it has none`, async () => {
+  it(`says where chats about this run, or the person's chats, appear when there are none`, async () => {
     await mount(newChat({ about: { href: `/runs/${RUN}`, title: `Fix CI` }, chats: [] }))
-    expect(one(`chat-list-empty`)?.textContent).toContain(`Ask a question about this run above`)
+    await openHistory()
+    expect(one(`chat-list-empty`)?.textContent).toContain(`Chats about this run appear here.`)
     await act(() => render(null, root!))
     await mount(newChat({ chats: [] }))
-    expect(one(`chat-list-empty`)?.textContent).toContain(`Ask about a run or about all runs`)
+    await openHistory()
+    expect(one(`chat-list-empty`)?.textContent).toContain(`Your chats appear here.`)
   })
 })
 
@@ -322,6 +348,151 @@ describe(`one chat`, () => {
   })
 })
 
+describe(`context choice`, () => {
+  const pick = (name: string) =>
+    act(() =>
+      [...document.querySelectorAll<HTMLElement>(`[data-e2e=chat-context] [role=radio]`)]
+        .find((segment) => segment.textContent === name)!.click()
+    )
+
+  it(`starts a new chat with None chosen, and offers no run without one`, async () => {
+    await mount(newChat())
+    expect(segments()).toEqual([`None (chosen)`, `Recent runs`])
+    expect(document.querySelector(`[data-e2e=chat-context]`)?.textContent).toContain(
+      `What the answer can read`,
+    )
+  })
+
+  it(`chooses This run on a page that names a run, and asks for Recent runs through its callback`, async () => {
+    await mount(newChat({ context: `run`, offerRun: true }))
+    expect(segments()).toEqual([`None`, `Recent runs`, `This run (chosen)`])
+    await pick(`Recent runs`)
+    expect(picked).toEqual([`recent`])
+    await pick(`This run`)
+    expect(picked).toEqual([`recent`])
+  })
+
+  it(`disables the choice while a question is sending`, async () => {
+    await mount((ask) => newChat()({ ...ask, pending: true }))
+    expect((one(`chat-context`) as unknown as HTMLFieldSetElement).disabled).toBe(true)
+    await act(() => render(null, root!))
+    await mount(newChat())
+    expect((one(`chat-context`) as unknown as HTMLFieldSetElement).disabled).toBe(false)
+  })
+
+  it(`draws no choice for a person who may not ask`, async () => {
+    await mount((ask) => newChat()({ ...ask, canAsk: false }))
+    expect(one(`chat-context`)).toBeNull()
+  })
+
+  it(`shows an open chat's own context, offers This run only when the chat is about a run`, async () => {
+    await mount(oneChat())
+    expect(segments()).toEqual([`None`, `Recent runs`, `This run (chosen)`])
+    await act(() => render(null, root!))
+    await mount(oneChat({ chat: { ...chat([answer()]), context: `recent`, about: null } }))
+    expect(segments()).toEqual([`None`, `Recent runs (chosen)`])
+  })
+
+  it(`asks for a new chat when another context is picked on a chat with turns, and edits nothing`, async () => {
+    const asked = await mount(oneChat())
+    await pick(`None`)
+    expect(picked).toEqual([`none`])
+    expect(asked).toEqual([])
+  })
+
+  it(`warns on a chat with turns, tied to the choice, that another choice starts a new chat`, async () => {
+    await mount(newChat())
+    expect(document.body.textContent).not.toContain(`starts a new chat`)
+    expect(one(`chat-context`)?.getAttribute(`aria-describedby`)).toBeNull()
+    await act(() => render(null, root!))
+    await mount(oneChat())
+    const note = document.getElementById(one(`chat-context`)!.getAttribute(`aria-describedby`)!)
+    expect(note?.textContent).toBe(`Another choice starts a new chat.`)
+  })
+
+  it(`says the answer is read-only and claims no run data under None`, async () => {
+    await mount(newChat())
+    expect(document.body.textContent).toContain(`The answer is read-only. It changes nothing.`)
+    expect(document.body.textContent).not.toContain(`run database`)
+  })
+
+  it(`names a recent-context chat's subtitle truthfully, and gives a None chat none`, async () => {
+    await mount(oneChat({ chat: { ...chat([answer()]), context: `recent`, about: null } }))
+    expect(one(`chat-about`)?.textContent).toBe(`About recent runs`)
+    await act(() => render(null, root!))
+    await mount(oneChat({ chat: { ...chat([answer()]), context: `none`, about: null } }))
+    expect(one(`chat-about`)).toBeNull()
+  })
+
+  it(`keeps the choice while the last question waits for its run`, async () => {
+    await mount(oneChat({ chat: chat([answer(), null]) }))
+    expect(one(`chat-busy`)).not.toBeNull()
+    expect(segments()).toHaveLength(3)
+  })
+})
+
+describe(`history`, () => {
+  const rows = (): ChatListRow[] => [{
+    id: CHAT,
+    runId: null,
+    context: `none`,
+    createdAt: `2026-11-29T10:00:00.000Z`,
+    firstQuestion: `Why so slow?`,
+    lastAskedAt: `2026-11-29T10:00:00.000Z`,
+    turns: 1,
+    costMicros: null,
+  }]
+
+  it(`lists no chat until it opens, then tells the app so, on a new chat's page and on a chat's`, async () => {
+    let opened = 0
+    await mount(newChat({ chats: rows(), onHistory: () => opened++ }))
+    expect(one(`chat-list`)).toBeNull()
+    await openHistory()
+    expect(opened).toBe(1)
+    expect(one(`chat-row`)?.textContent).toContain(`Why so slow?`)
+    await act(() => render(null, root!))
+    await mount(oneChat({ chats: rows(), onHistory: () => opened++ }))
+    expect(one(`chat-list`)).toBeNull()
+    await openHistory()
+    expect(opened).toBe(2)
+    expect(one(`chat-row`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/chat/${CHAT}`)
+  })
+
+  it(`closes with its Close button and gives focus back to its opener`, async () => {
+    await mount(oneChat({ chats: rows() }))
+    opener().focus()
+    await openHistory()
+    expect(one(`chat-history`)).not.toBeNull()
+    const close = [...document.querySelectorAll<HTMLElement>(`[data-e2e=chat-history] button`)]
+      .find((button) =>
+        button.textContent === `Close` || button.getAttribute(`aria-label`) === `Close`
+      )!
+    await act(() => close.click())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(one(`chat-list`)).toBeNull()
+    expect(document.activeElement).toBe(opener())
+  })
+
+  it(`closes when a chat's link is followed through the router`, async () => {
+    const followed: string[] = []
+    await mount(oneChat({ chats: rows(), navigate: (href) => followed.push(href) }))
+    await openHistory()
+    await act(() => one(`chat-row`)!.querySelector(`a`)!.click())
+    expect(followed).toEqual([`/chat/${CHAT}`])
+    expect(one(`chat-list`)).toBeNull()
+  })
+})
+
+describe(`new chat address`, () => {
+  it(`leaves out the context a page has by default and keeps the run named`, () => {
+    expect(newChatPath(`none`, null)).toBe(`/chat`)
+    expect(newChatPath(`run`, RUN)).toBe(`/chat?run=${RUN}`)
+    expect(newChatPath(`recent`, null)).toBe(`/chat?context=recent`)
+    expect(newChatPath(`none`, RUN)).toBe(`/chat?run=${RUN}&context=none`)
+    expect(newChatPath(`recent`, RUN)).toBe(`/chat?run=${RUN}&context=recent`)
+  })
+})
+
 describe(`read failures`, () => {
   /** The box spans the column with its text at the start edge, and Try again sits right under it. */
   async function expectLinedUp(box: string) {
@@ -338,9 +509,26 @@ describe(`read failures`, () => {
   it(`lines up the chats list's failure with its Try again, which retries`, async () => {
     let retried = 0
     await mount(newChat({ chats: null, error: `down`, onRetry: () => retried++ }))
+    await openHistory()
     await expectLinedUp(`chat-list-error`)
     await act(() => (one(`chat-list-error`)!.nextElementSibling as HTMLElement).click())
     expect(retried).toBe(1)
+  })
+
+  it(`retries the history's list on a chat's page, not the chat`, async () => {
+    let chatRetried = 0
+    let historyRead = 0
+    await mount(oneChat({
+      chats: null,
+      error: `down`,
+      onRetry: () => chatRetried++,
+      onHistory: () => historyRead++,
+    }))
+    await openHistory()
+    expect(historyRead).toBe(1)
+    await act(() => (one(`chat-list-error`)!.nextElementSibling as HTMLElement).click())
+    expect(historyRead).toBe(2)
+    expect(chatRetried).toBe(0)
   })
 
   it(`lines up a chat's failure with its Try again, which retries`, async () => {

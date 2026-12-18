@@ -482,9 +482,9 @@ question and nothing else. A new chat with a `runId` is `run`; without one it is
 `context` says `recent`. A new chat whose `context` is `run` without a `runId`, or is not `run`
 beside a `runId`, is 400 `CHAT_INVALID`, and so is a `context` that is not `none`, `recent` or
 `run`. A follow-up keeps its chat's context; a `context` it names that differs is 400
-`CHAT_INVALID` too, and writes nothing. (The SPA names none yet, so its chats are `none` until it
-offers a choice.) The same guards as `engine.run.stop`: an administrator only, with the
-second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
+`CHAT_INVALID` too, and writes nothing. (The SPA's chat screen offers the choice: a new chat names
+its context, and a follow-up names none.) The same guards as `engine.run.stop`: an administrator
+only, with the second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
 retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
 characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine,
 or a run of a group the writer is not in, answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat,
@@ -583,10 +583,11 @@ below operator gets the engine's 404.
 
 The SPA shows them on two pages (`apps/spa/src/views/ChatView.tsx`, the screens in
 `libs/ui/chat-screen.tsx`), behind the same operator gate; they read only these two routes and
-ask only through `engine.chat.send`. `/chat` starts a new chat about all runs, `/chat?run=<id>`
-one about that run, and lists the recent chats (those about that run with `?run`). A run's page
-opens it with "Ask about this run" (the header's "More actions" and the palette), and the palette
-with "Go to chat"; it has no rail entry. `/chat/<id>` is one chat: each question, then its
+ask only through `engine.chat.send`. `/chat` starts a new chat that reads no run (context `none`),
+`/chat?context=recent` one that reads the recent runs, and `/chat?run=<id>` one about that run; the
+recent chats open from the header's History button (those about that run with `?run`). A run's
+page opens it with "Ask about this run" (the header's "More actions" and the palette); Chat is
+also the rail's sixth item, `g c` and the palette's "Go to chat". `/chat/<id>` is one chat: each question, then its
 answer with its cost, an "Open run" link to the run that answered and its tool calls collapsed
 under "1 tool call". While the last question waits for its run or the run goes, the follow-up
 form steps aside, since the API would refuse it (`CHAT_BUSY`), and the page updates on the

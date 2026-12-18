@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { isHiddenPath, RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { CHAT_PATH, isHiddenPath, RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { SHORTCUT_GROUPS } from "@ui/shortcuts.tsx"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
@@ -39,10 +39,10 @@ function rows(onOverview = false) {
 }
 
 describe("SPA keyboard shortcuts", () => {
-  it("goes to Now, Projects, Runs, Spend, Limits and the profile with g n, g p, g r, g s, g l and g ,", () => {
+  it("goes to Now, Projects, Runs, Spend, Limits, Chat and the profile with g n, g p, g r, g s, g l, g c and g ,", () => {
     const { list, seen } = rows()
     const goTo = list.filter((row) => row.group === SHORTCUT_GROUPS.goTo)
-    expect(goTo.map((row) => row.keys)).toEqual(["g n", "g p", "g r", "g s", "g l", "g ,"])
+    expect(goTo.map((row) => row.keys)).toEqual(["g n", "g p", "g r", "g s", "g l", "g c", "g ,"])
     for (const row of goTo) row.run!()
     expect(seen.navigated).toEqual([
       RINGMASTER_PATHS.now,
@@ -50,6 +50,7 @@ describe("SPA keyboard shortcuts", () => {
       RINGMASTER_PATHS.runs,
       RINGMASTER_PATHS.spend,
       RINGMASTER_PATHS.limits,
+      CHAT_PATH,
       SCREEN_PATHS.profile,
     ])
   })
