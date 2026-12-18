@@ -146,7 +146,7 @@ for runtime in $RUNTIMES; do
     kill -0 "${PIDS[-1]}" 2>/dev/null || { echo "worker stopped"; tail -n 40 "$SCRATCH/worker.log"; exit 1; }
     sleep 0.5
   done
-  grep -q "Worker started" "$SCRATCH/worker.log" || { echo "worker did not start within 60 s"; exit 1; }
+  grep -q "Worker started" "$SCRATCH/worker.log" || { echo "worker did not start within 60 s"; tail -n 40 "$SCRATCH/worker.log"; exit 1; }
   echo "worker: started"
 
   "${website[@]}" >"$SCRATCH/website.log" 2>&1 &

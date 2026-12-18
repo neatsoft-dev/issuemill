@@ -10,9 +10,14 @@ import { createCacheService } from "./cache-service.ts"
 // `RedisKvStore` requires a non-empty key prefix. "api" is this app's own namespace: every key
 // this cache writes reads `api:<prefix>_<id>`. A rollback to unprefixed keys: docs/handoff.md,
 // trap 11.
-/** The API's one Valkey connection, shared by the cache and the auth rate limits. */
+/**
+ * The API's one Valkey connection, shared by the cache and the auth rate limits. A failed connect
+ * stops start-up with an error that names the address; the store's own error is its `cause`.
+ */
 export const kv = await RedisKvStore.connect(config.kv.hostname, config.kv.port, "api", {
   password: config.kv.password,
+}).catch((error) => {
+  throw new Error(`KV connect to ${config.kv.hostname}:${config.kv.port} failed`, { cause: error })
 })
 console.log(`✅ Connected to KV`)
 const cacheService = createCacheService(kv)
