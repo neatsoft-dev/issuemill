@@ -12,6 +12,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
@@ -40,7 +41,7 @@ export interface WaitingOutcome {
   opened: number
   /** GitHub asks closed: their item left, or its project is no longer read. */
   closed: number
-  /** Run decisions closed because their item moved on ({@link closeStaleDecisions}). */
+  /** Run decisions and actions closed because their item moved on ({@link closeStaleDecisions}). */
   stale: number
   /** One line per failure: a repository it could not read, or the step itself. */
   errors: string[]
@@ -233,15 +234,27 @@ export async function closeGithubAsksOutside(
  * has no `queue_items` row, or only a dropped or done one. The old engine closed a decision once
  * its queue item was no longer `blocked` on that run; here an item still queued, waiting, claimed
  * or blocked is the closest sign the answer can still steer it, because a decision does not record
- * which run's block it answers. A decision that names no issue stays open: nothing tells when it
- * moved on. Answers how many it closed.
+ * which run's block it answers.
+ *
+ * An action (the run's `needs_owner`) is a to-do that can outlive its item, so it closes only when
+ * its issue has no row or only a dropped one, or when the run ended blocked and the item moved on
+ * since: the block was lifted another way. An action of a run that ended done stays open.
+ *
+ * An ask that names no issue stays open: nothing tells when it moved on. Answers how many it
+ * closed.
  */
 export async function closeStaleDecisions(sql: postgres.Sql, at: Date): Promise<number> {
   const closed = await sql`UPDATE asks SET closed_at = ${at}
-    WHERE kind = 'decision' AND source LIKE 'run:%' AND closed_at IS NULL AND issue IS NOT NULL
+    WHERE kind IN ('decision', 'action') AND source LIKE 'run:%' AND closed_at IS NULL
+      AND issue IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM queue_items q
         WHERE q.issue = asks.issue
           AND q.status NOT IN (${QueueStatus.Dropped}, ${QueueStatus.Done}))
+      AND (kind = 'decision'
+        OR NOT EXISTS (SELECT 1 FROM queue_items q
+          WHERE q.issue = asks.issue AND q.status <> ${QueueStatus.Dropped})
+        OR EXISTS (SELECT 1 FROM runs r
+          WHERE asks.source = 'run:' || r.id AND r.status = ${RunStatus.Blocked}))
     RETURNING id`
   return closed.length
 }

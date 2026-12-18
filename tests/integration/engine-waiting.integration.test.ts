@@ -6,6 +6,7 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
@@ -524,11 +525,16 @@ Deno.test(`a project no longer read loses its rows and check, and its asks close
   })
 })
 
-/** Adds an open decision sourced `source` on `issue`, and answers its id. */
-async function decision(sql: postgres.Sql, source: string, issue: string | null) {
+/** Adds an open ask of `kind` sourced `source` on `issue`, and answers its id. */
+async function ask(
+  sql: postgres.Sql,
+  source: string,
+  issue: string | null,
+  kind = `decision`,
+) {
   const id = uuidV7()
   await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, created_at)
-    VALUES (${id}, 'shop', ${issue}, ${source}, 'decision', ${`Which? ${id}`},
+    VALUES (${id}, 'shop', ${issue}, ${source}, ${kind}, ${`Which? ${id}`},
       ${sql.json([{ label: `A`, detail: `` }])}, ${NOW})`
   return id
 }
@@ -536,16 +542,19 @@ async function decision(sql: postgres.Sql, source: string, issue: string | null)
 /** Queues `issue` with `status`. */
 const queued = (sql: postgres.Sql, issue: string, status: QueueStatus) =>
   sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
-      updated_at)
-    VALUES (${uuidV7()}, ${issue}, 'shop', 'x', 'p1', 1, ${status}, ${NOW}, ${NOW})`
+      updated_at, run_id, lease_until)
+    VALUES (${uuidV7()}, ${issue}, 'shop', 'x', 'p1', 1, ${status}, ${NOW}, ${NOW},
+      ${status === QueueStatus.Claimed ? uuidV7() : null}, ${
+    status === QueueStatus.Claimed ? NOW : null
+  })`
 
 Deno.test(`a run's decision closes once its item is done and stays open while it is blocked`, async () => {
   await withSchema(async (sql) => {
     const run = `run:${uuidV7()}`
     await queued(sql, `${SHOP}#2`, QueueStatus.Done)
     await queued(sql, `${SHOP}#3`, QueueStatus.Blocked)
-    const done = await decision(sql, run, `${SHOP}#2`)
-    const blocked = await decision(sql, run, `${SHOP}#3`)
+    const done = await ask(sql, run, `${SHOP}#2`)
+    const blocked = await ask(sql, run, `${SHOP}#3`)
     expect((await checkWaiting(deps(sql, github()), NOW)).stale).toBe(1)
     const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND kind = 'decision'`
     expect(open.map((row) => row.id)).toEqual([blocked])
@@ -560,13 +569,13 @@ Deno.test(`a run's decision closes once its issue has no queue item or a dropped
     await queued(sql, `${SHOP}#2`, QueueStatus.Dropped)
     await queued(sql, `${SHOP}#3`, QueueStatus.Queued)
     await queued(sql, `${SHOP}#4`, QueueStatus.Waiting)
-    const gone = await decision(sql, run, `${SHOP}#1`)
-    const dropped = await decision(sql, run, `${SHOP}#2`)
+    const gone = await ask(sql, run, `${SHOP}#1`)
+    const dropped = await ask(sql, run, `${SHOP}#2`)
     const keep = [
-      await decision(sql, run, `${SHOP}#3`),
-      await decision(sql, run, `${SHOP}#4`),
-      await decision(sql, run, null),
-      await decision(sql, `ask:session`, `${SHOP}#1`),
+      await ask(sql, run, `${SHOP}#3`),
+      await ask(sql, run, `${SHOP}#4`),
+      await ask(sql, run, null),
+      await ask(sql, `ask:session`, `${SHOP}#1`),
     ]
     const outcome = await checkWaiting(deps(sql, github()), NOW)
     expect(outcome.stale).toBe(2)
@@ -577,6 +586,50 @@ Deno.test(`a run's decision closes once its issue has no queue item or a dropped
     // A second pass closes nothing more, and leaves the first close time.
     expect((await checkWaiting(deps(sql, github()), later(1))).stale).toBe(0)
     expect(await sql`SELECT id, closed_at FROM asks WHERE closed_at IS NOT NULL`).toEqual(closed)
+  })
+})
+
+/** Adds a run that ended with `status`, and answers the `source` its asks carry. */
+async function ended(sql: postgres.Sql, status: RunStatus) {
+  const id = uuidV7()
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status)
+    VALUES (${id}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code/shop', 600, 1000000, 10,
+      ${NOW}, ${NOW}, ${status})`
+  return `run:${id}`
+}
+
+Deno.test(`a run's action closes only when its item is gone or dropped, or its blocked run's item moved on`, async () => {
+  await withSchema(async (sql) => {
+    const done = await ended(sql, RunStatus.Done)
+    const blocked = await ended(sql, RunStatus.Blocked)
+    await queued(sql, `${SHOP}#2`, QueueStatus.Dropped)
+    await queued(sql, `${SHOP}#3`, QueueStatus.Done)
+    await queued(sql, `${SHOP}#4`, QueueStatus.Done)
+    await queued(sql, `${SHOP}#5`, QueueStatus.Queued)
+    await queued(sql, `${SHOP}#6`, QueueStatus.Waiting)
+    await queued(sql, `${SHOP}#7`, QueueStatus.Claimed)
+    await queued(sql, `${SHOP}#8`, QueueStatus.Blocked)
+    await queued(sql, `${SHOP}#9`, QueueStatus.Queued)
+    const closing = [
+      await ask(sql, done, `${SHOP}#1`, `action`),
+      await ask(sql, done, `${SHOP}#2`, `action`),
+      await ask(sql, blocked, `${SHOP}#3`, `action`),
+    ]
+    const staying = [
+      await ask(sql, done, `${SHOP}#4`, `action`),
+      await ask(sql, done, `${SHOP}#5`, `action`),
+      await ask(sql, done, `${SHOP}#6`, `action`),
+      await ask(sql, done, `${SHOP}#7`, `action`),
+      await ask(sql, done, `${SHOP}#8`, `action`),
+      await ask(sql, blocked, `${SHOP}#9`, `action`),
+      await ask(sql, done, null, `action`),
+    ]
+    expect((await checkWaiting(deps(sql, github()), NOW)).stale).toBe(3)
+    const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND kind = 'action'`
+    expect(open.map((row) => row.id).sort()).toEqual(staying.sort())
+    const closed = await sql`SELECT id FROM asks WHERE closed_at IS NOT NULL`
+    expect(closed.map((row) => row.id).sort()).toEqual(closing.sort())
   })
 })
 

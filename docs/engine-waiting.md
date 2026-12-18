@@ -73,7 +73,8 @@ prints the step under `waiting`:
 ```
 
 `opened` counts the asks opened, opened again or given new options or context; `closed` the asks
-closed because their item left or their project is no longer read.
+closed because their item left or their project is no longer read; `stale` the run decisions and
+actions closed because their item moved on (below).
 
 ## The mirror into asks
 
@@ -93,11 +94,19 @@ a second read of the same GitHub state changes nothing.
 The old engine closed a run's open decision once its queue item was no longer `blocked` on that
 run. A decision in the new queue (`queue_items`) does not record which run's block it answers, so
 the rule is: an open `decision` ask sourced `run:<id>` whose issue has no `queue_items` row, or only
-a `dropped` or `done` one, closes, because its item moved on. An item still queued, waiting, claimed
-or blocked can still take the answer. A
-decision that names no issue stays open: nothing tells when it moved on. A run's asks name the
-run's issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the decision of a run
-without one stays open this way.
+a `dropped` or `done` one, closes, because its item moved on. An item still queued, waiting,
+claimed or blocked can still take the answer.
+
+An `action` ask (the run's `needs_owner`) is a to-do that can outlive its item: a run that ends
+`done` often asks for a step after the merge, such as a key rotation. So an action sourced
+`run:<id>` closes only when its issue has no row or only a `dropped` one, or when that run ended
+`blocked` and the item has since gone `dropped` or `done`, because the block was lifted another
+way. An action of a run that ended `done`, or in any other status, stays open while its item is
+`done`.
+
+An ask that names no issue stays open: nothing tells when it moved on. A run's asks name the run's
+issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the ask of a run without one
+stays open this way.
 
 ## The tables
 
