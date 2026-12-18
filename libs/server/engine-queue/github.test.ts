@@ -1385,10 +1385,27 @@ Deno.test(`open issue texts list the newest 100 open issues of any author withou
       body: `fixes the spec`,
       author: `acme`,
       mergedAt: null,
+      closedAt: null,
       mergeCommit: null,
     },
-    { number: 6, title: `Issue 6`, body: ``, author: null, mergedAt: null, mergeCommit: null },
-    { number: 7, title: `Issue 7`, body: ``, author: `x`, mergedAt: null, mergeCommit: null },
+    {
+      number: 6,
+      title: `Issue 6`,
+      body: ``,
+      author: null,
+      mergedAt: null,
+      closedAt: null,
+      mergeCommit: null,
+    },
+    {
+      number: 7,
+      title: `Issue 7`,
+      body: ``,
+      author: `x`,
+      mergedAt: null,
+      closedAt: null,
+      mergeCommit: null,
+    },
   ])
   expect(fake.calls[0]).toEqual([
     `gh`,
@@ -1407,6 +1424,48 @@ Deno.test(`open issue texts list the newest 100 open issues of any author withou
   await expect(github.openIssueTexts(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
 })
 
+Deno.test(`closed issue texts list the author's closed issues matching the title with their close time`, async () => {
+  const { fake, github } = setup()
+  const closed = (number: number, closedAt: unknown, body: unknown = `names a pipeline`) => ({
+    number,
+    title: `Red main: ci failed`,
+    body,
+    author: { login: `acme` },
+    closedAt,
+  })
+  fake.raw.set(
+    `issue list -R acme/shop`,
+    JSON.stringify([closed(9, `2026-12-15T10:00:00Z`), closed(8, null, null)]),
+  )
+  const text = { title: `Red main: ci failed`, author: `acme`, mergedAt: null, mergeCommit: null }
+  expect(await github.closedIssueTexts(`acme/shop`, `Red main:`, `acme`)).toEqual([
+    { number: 9, ...text, body: `names a pipeline`, closedAt: `2026-12-15T10:00:00Z` },
+    { number: 8, ...text, body: ``, closedAt: null },
+  ])
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `issue`,
+    `list`,
+    `-R`,
+    `acme/shop`,
+    `--state`,
+    `closed`,
+    `--author`,
+    `acme`,
+    `--search`,
+    `"Red main:" in:title`,
+    `--limit`,
+    `30`,
+    `--json`,
+    `number,title,body,author,closedAt`,
+  ])
+  fake.raw.clear()
+  fake.failing.add(`acme/shop`)
+  await expect(github.closedIssueTexts(`acme/shop`, `Red main:`, `acme`)).rejects.toThrow(
+    `gh issue list failed`,
+  )
+})
+
 Deno.test(`merged pull texts list the newest 50 merged PRs with their merge time and commit`, async () => {
   const { fake, github } = setup()
   const pull = (number: number, mergedAt: unknown, mergeCommit: unknown = { oid: `f00d` }) => ({
@@ -1420,8 +1479,8 @@ Deno.test(`merged pull texts list the newest 50 merged PRs with their merge time
   fake.pulls.set(`acme/shop`, [pull(9, `2026-12-15T10:00:00Z`), pull(8, null, null)])
   const text = { title: `fix: spec 9`, body: `names a spec`, author: `acme` }
   expect(await github.mergedPullTexts(`acme/shop`)).toEqual([
-    { number: 9, ...text, mergedAt: `2026-12-15T10:00:00Z`, mergeCommit: `f00d` },
-    { number: 8, ...text, title: `fix: spec 8`, mergedAt: null, mergeCommit: null },
+    { number: 9, ...text, mergedAt: `2026-12-15T10:00:00Z`, closedAt: null, mergeCommit: `f00d` },
+    { number: 8, ...text, title: `fix: spec 8`, mergedAt: null, closedAt: null, mergeCommit: null },
   ])
   expect(fake.calls[0].slice(1, 9)).toEqual([
     `pr`,

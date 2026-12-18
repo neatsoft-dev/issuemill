@@ -5,6 +5,7 @@ import { ghCli, type MainCommit } from "./github.ts"
 import { classifyLog, type LogReading, MAX_TESTS, type Pipeline } from "./ci-flake.ts"
 import type { Texted } from "./github.ts"
 import {
+  coveringIssue,
   failingTestsOf,
   FIX_LABELS,
   type LiveRedDeps,
@@ -686,6 +687,7 @@ const texted = (number: number, over: Partial<Texted> = {}): Texted => ({
   body: `It fails in \`orders > keeps the total\` and \`cart > empties\`.`,
   author: `acme`,
   mergedAt: null,
+  closedAt: null,
   mergeCommit: null,
   ...over,
 })
@@ -923,4 +925,116 @@ Deno.test(`a red main whose merged PR list cannot be read files its fix issue`, 
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
   expect(s.log).toContainEqual(`red-main: merged PRs of ${REPO} not read, filing: HTTP 502`)
+})
+
+const RED = (() => {
+  const call = readMain({ commits: RED_MAIN })
+  if (call.kind !== `red`) throw new Error(`not a red main`)
+  return call.red
+})()
+const NO_LINK_RED = { ...RED, url: null }
+const closedFix = (number: number, over: Partial<Texted> = {}) =>
+  texted(number, {
+    title: `Red main: ci failed on main at aaaaaaa`,
+    body: `## Evidence\n\n- Pipeline: ${PIPELINE}\n- Newest red commit: ${RED_SHA}\n`,
+    closedAt: new Date(NOW - HOUR).toISOString(),
+    ...over,
+  })
+
+Deno.test(`an owner's fix issue closed an hour ago naming the same pipeline covers it`, () => {
+  expect(coveringIssue(RED, [closedFix(7)], `acme`, NOW)?.number).toBe(7)
+  expect(coveringIssue(RED, [closedFix(7, { body: `- Pipeline: ${PIPELINE}\r\n` })], `acme`, NOW))
+    .not.toBeNull()
+})
+
+Deno.test(`a fix issue closed 25 hours ago, or with no close time, covers nothing`, () => {
+  const old = new Date(NOW - 25 * HOUR).toISOString()
+  expect(coveringIssue(RED, [closedFix(7, { closedAt: old })], `acme`, NOW)).toBeNull()
+  expect(coveringIssue(RED, [closedFix(7, { closedAt: null })], `acme`, NOW)).toBeNull()
+})
+
+Deno.test(`a fix issue naming another pipeline, even one the address prefixes, covers nothing`, () => {
+  const named = (url: string) => closedFix(7, { body: `- Pipeline: ${url}` })
+  const longer = `https://ci.example.com/repos/19/pipeline/12031/1`
+  const prefix = `https://ci.example.com/repos/19/pipeline/1203/`
+  expect(coveringIssue(RED, [named(longer)], `acme`, NOW)).toBeNull()
+  expect(coveringIssue(RED, [named(prefix)], `acme`, NOW)).toBeNull()
+  expect(coveringIssue({ ...RED, url: longer }, [named(PIPELINE)], `acme`, NOW)).toBeNull()
+  expect(coveringIssue(RED, [named(`${PIPELINE} and more`)], `acme`, NOW)).toBeNull()
+})
+
+Deno.test(`a closed issue of another author or without the fix title covers nothing`, () => {
+  expect(coveringIssue(RED, [closedFix(7, { author: `stranger` })], `acme`, NOW)).toBeNull()
+  expect(coveringIssue(RED, [closedFix(7, { author: null })], `acme`, NOW)).toBeNull()
+  expect(coveringIssue(RED, [closedFix(7, { title: `Fix main: x` })], `acme`, NOW)).toBeNull()
+})
+
+Deno.test(`a red main with no link is covered by the same newest red commit only`, () => {
+  const body = (sha: string) =>
+    closedFix(7, { body: `- Pipeline: no check named a link\n- Newest red commit: ${sha}` })
+  expect(coveringIssue(NO_LINK_RED, [body(RED_SHA)], `acme`, NOW)?.number).toBe(7)
+  expect(coveringIssue(NO_LINK_RED, [body(OLDER_RED)], `acme`, NOW)).toBeNull()
+  expect(
+    coveringIssue(
+      NO_LINK_RED,
+      [closedFix(7, { body: `- Pipeline: no check named a link` })],
+      `acme`,
+      NOW,
+    ),
+  )
+    .toBeNull()
+})
+
+Deno.test(`of several covering fix issues the newest number is chosen`, () => {
+  const closed = [closedFix(7), closedFix(12), closedFix(9)]
+  expect(coveringIssue(RED, closed, `acme`, NOW)?.number).toBe(12)
+})
+
+const covering = (closed: Texted[] | Error) => ({
+  closedIssueTexts: () =>
+    closed instanceof Error ? Promise.reject(closed) : Promise.resolve(closed),
+})
+
+Deno.test(`a red main whose pipeline a fix issue closed an hour ago covers files none and names it`, async () => {
+  const s = setup(RED_MAIN, [], { github: covering([closedFix(948)]) })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#948` }))
+  expect(writes(s.fake)).toEqual([])
+  expect(s.log).toContainEqual(
+    `red-main: fix issue ${REPO}#948, closed 2026-12-15T11:00:00.000Z, already covers ${PIPELINE} of main of ${REPO}; nothing filed`,
+  )
+})
+
+Deno.test(`a red main on a newer pipeline than the closed fix issue's files a new one`, async () => {
+  const newer = `https://ci.example.com/repos/19/pipeline/1300/1`
+  const s = setup([redCommit(RED_SHA, newer), greenCommit()], [], {
+    github: covering([closedFix(948)]),
+  })
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ pipeline: 1300, issue: `${REPO}#1` }))
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`a red main files when the closed fix issue is too old`, async () => {
+  const closedAt = new Date(NOW - 25 * HOUR).toISOString()
+  const s = setup(RED_MAIN, [], { github: covering([closedFix(948, { closedAt })]) })
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+})
+
+Deno.test(`a red main whose closed fix issues cannot be read files and logs it`, async () => {
+  const s = setup(RED_MAIN, [], { github: covering(new Error(`HTTP 502`)) })
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(s.log).toContainEqual(`red-main: closed fix issues of ${REPO} not read, filing: HTTP 502`)
+})
+
+Deno.test(`an open fix issue is adopted without reading the closed ones`, async () => {
+  const s = setup(RED_MAIN, [], {
+    github: { closedIssueTexts: () => Promise.reject(new Error(`must not be read`)) },
+  })
+  openIssue(s.fake, 40, `Red main: ci failed on main at 1234567`)
+  await s.pass()
+  expect(s.store.rows.get(REPO)).toEqual(row({ issue: `${REPO}#40` }))
+  expect(s.log.some((line) => line.includes(`not read`))).toBe(false)
 })

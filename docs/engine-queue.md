@@ -1431,6 +1431,7 @@ a live project nothing reads `engine_red_mains`.
 | Red, spec being fixed  | None, or no fix issue                   | The owner's open issue naming the failing tests adopted         |
 | Red, spec just fixed   | None, or no fix issue                   | Row claimed, no issue filed, one line                           |
 | Red                    | Fix issue open                          | Nothing                                                         |
+| Red, pipeline just triaged | None, no fix issue, or its fix issue closed | The owner's `Red main:` issue closed in the last 24 h naming the same pipeline recorded, nothing filed, one line |
 | Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed                                      |
 | Red                    | Its fix issue's state cannot be read    | Nothing filed this pass                                         |
 | Green                  | Fix issue open, or its state unread     | Fix issue closed with a comment, then the row deleted           |
@@ -1478,6 +1479,18 @@ files as the table's first row says.
   counts. An
   issue or PR by anyone else never counts, so nobody else can silence the filer. A list that
   cannot be read files, with one line.
+
+A red main whose pipeline a fix issue closed lately is not filed again. When no open `Red main:`
+issue is adopted, the step reads the owner's 30 newest closed issues whose title matches `Red
+main:` (`gh issue list --state closed`) and takes the newest that the owner opened, whose title
+starts with `Red main:`, that closed in the last 24 hours and whose body has the line `- Pipeline:
+<the red pipeline's address>` (the line `- Newest red commit: <sha>` when no check named a link),
+compared as a whole line, so `.../pipeline/2797/1` never matches `.../pipeline/27971/1`. That
+issue is the row's issue, nothing is filed and the step logs one line; the next pass finds it again
+for as long as it closed less than 24 hours ago. This covers a main whose deciding commit falls back
+to an old red pipeline while a cron pipeline on the new head still runs, after the green main closed
+the fix issue and deleted the row. A newer failed pipeline, on any commit, files a new issue. A list
+that cannot be read files, with one line. The closed issue gets no comment.
 
 ### Trouble pushes
 

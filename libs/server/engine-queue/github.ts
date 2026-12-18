@@ -296,6 +296,7 @@ const Texted = type({
   "body?": `string | null`,
   author: Login,
   "mergedAt?": Time.or(`null`),
+  "closedAt?": Time.or(`null`),
   "mergeCommit?": type({ oid: `string` }).or(`null`),
 })
 
@@ -308,6 +309,8 @@ export interface Texted {
   author: string | null
   /** When a PR merged; `null` for an issue. */
   mergedAt: string | null
+  /** When an issue was closed; `null` for an open issue or a PR. */
+  closedAt: string | null
   /** The commit a PR merged as on its base branch; `null` for an issue or when GitHub names none. */
   mergeCommit: string | null
 }
@@ -318,6 +321,7 @@ const texted = (item: typeof Texted.infer): Texted => ({
   body: item.body ?? ``,
   author: item.author?.login ?? null,
   mergedAt: item.mergedAt ?? null,
+  closedAt: item.closedAt ?? null,
   mergeCommit: item.mergeCommit?.oid ?? null,
 })
 
@@ -944,6 +948,12 @@ export interface GitHub {
    * search API; the caller filters. Throws when `gh` fails.
    */
   openIssueTexts(repo: string): Promise<Texted[]>
+  /**
+   * The 30 issues of `repo` that `author` opened, that were closed and whose title may start with
+   * `prefix`, with their text and close time; GitHub's title search is only a filter, so the caller
+   * filters. Throws when `gh` fails.
+   */
+  closedIssueTexts(repo: string, prefix: string, author: string): Promise<Texted[]>
   /**
    * The newest 50 merged PRs of `repo` with their text and merge time, any author, without the
    * search API; the caller filters. Throws when `gh` fails.
@@ -1659,6 +1669,28 @@ export function ghCli(exec: Exec): GitHub {
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--limit`, `100`]
       return (await gh([...list, `--json`, `number,title,body,author`], Texted.array()))
         .map(texted)
+    },
+    async closedIssueTexts(repo, prefix, author) {
+      const [checked] = parts(`${repo}#1`)
+      return (await gh(
+        [
+          `issue`,
+          `list`,
+          `-R`,
+          checked,
+          `--state`,
+          `closed`,
+          `--author`,
+          author,
+          `--search`,
+          `"${prefix}" in:title`,
+          `--limit`,
+          `30`,
+          `--json`,
+          `number,title,body,author,closedAt`,
+        ],
+        Texted.array(),
+      )).map(texted)
     },
     async mergedPullTexts(repo) {
       const [checked] = parts(`${repo}#1`)

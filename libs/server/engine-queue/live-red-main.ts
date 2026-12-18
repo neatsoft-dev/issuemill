@@ -5,9 +5,10 @@
  * fix issue per streak, and no push; a green one ends the streak and closes its fix issue.
  * Merge on green holds every PR of a repository with a row, except the fix issue's
  * (`merge-green.ts`). {@link livePlan} decides, {@link liveRedMains} acts. Every step is safe to
- * repeat: the row is claimed first, and an open fix issue is adopted before one is filed. A red main only on CI load ({@link loadOnly}) and one whose failing
- * tests the owner's open issue or just-merged PR names ({@link namingIssue}, {@link namingPull})
- * file no issue. Outcomes are log lines; nothing throws out of a pass.
+ * repeat: the row is claimed first, and an open fix issue is adopted before one is filed. A red
+ * main only on CI load ({@link loadOnly}), one whose failing tests the owner's open issue or
+ * just-merged PR names ({@link namingIssue}, {@link namingPull}), and one whose pipeline a fix issue
+ * closed in the last 24 hours already names ({@link coveringIssue}) file no issue. Outcomes are log lines; nothing throws out of a pass.
  *
  * @module
  */
@@ -253,6 +254,28 @@ export function namingPull(
   ) ?? null
 }
 
+/**
+ * The newest of `closed` that already covers `red`: the owner's, titled {@link FIX_TITLE}, closed
+ * in the last 24 hours, and with a whole body line naming the same pipeline (`- Pipeline: <url>`),
+ * or, when `red` has no link, the same newest red commit. A line is compared whole, so one
+ * pipeline's address never matches another it prefixes. Pure; a body is untrusted text.
+ */
+export function coveringIssue(
+  red: RedRead,
+  closed: readonly Texted[],
+  owner: string,
+  now: number,
+): Texted | null {
+  const line = red.url ? `- Pipeline: ${red.url}` : `- Newest red commit: ${red.commit}`
+  return closed
+    .filter((issue) =>
+      issue.author === owner && issue.title.startsWith(FIX_TITLE) && issue.closedAt !== null &&
+      now - Date.parse(issue.closedAt) <= FIXED_WITHIN_MS &&
+      issue.body.split(`\n`).some((text) => text.trim() === line)
+    )
+    .sort((a, b) => b.number - a.number)[0] ?? null
+}
+
 /** The engine's own red mains, in `tick_red_mains`. */
 export interface RedStore {
   read(repo: string): Promise<RedMain | null>
@@ -289,6 +312,7 @@ export interface LiveRedDeps {
     | `mainCommits`
     | `issueState`
     | `openIssueByTitle`
+    | `closedIssueTexts`
     | `openIssueTexts`
     | `mergedPullTexts`
     | `createIssue`
@@ -416,10 +440,11 @@ interface Filed {
 }
 
 /**
- * The fix issue of `red`: an open `Red main:` issue the owner opened is adopted; else, with failing
- * `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
- * all merged in the last 24 hours as a commit newer than the red one files nothing; else one is filed. A failed issue or PR list
- * files, with a log line.
+ * The fix issue of `red`: an open `Red main:` issue the owner opened is adopted; else the owner's
+ * `Red main:` issue closed in the last 24 hours that names the same pipeline ({@link coveringIssue})
+ * is the row's issue and nothing is filed; else, with failing `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
+ * all merged in the last 24 hours as a commit newer than the red one files nothing; else one is
+ * filed. A failed issue or PR list files, with a log line.
  */
 async function fileFix(
   repo: string,
@@ -432,6 +457,20 @@ async function fileFix(
   const owner = install().owner
   const open = await github.openIssueByTitle(repo, FIX_TITLE, owner)
   if (open) return { issue: open, line: `adopted fix issue ${open} for main of ${repo}` }
+  const closed = await github.closedIssueTexts(repo, FIX_TITLE, owner).catch((error) => {
+    log(`closed fix issues of ${repo} not read, filing: ${messageOf(error)}`)
+    return []
+  })
+  const covering = coveringIssue(red, closed, owner, deps.now())
+  if (covering) {
+    const issue = `${repo}#${covering.number}`
+    const at = new Date(Date.parse(covering.closedAt!)).toISOString()
+    return {
+      issue,
+      line: `fix issue ${issue}, closed ${at}, already covers ${pipelineText(red)} of main of ` +
+        `${repo}; nothing filed`,
+    }
+  }
   if (tests.length > 0) {
     const issues = await github.openIssueTexts(repo).catch((error) => {
       log(`open issues of ${repo} not read, filing: ${messageOf(error)}`)
