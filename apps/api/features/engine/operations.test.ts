@@ -38,6 +38,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -63,6 +64,7 @@ import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineCeilingSetHandler,
+  createEngineChatRetryHandler,
   createEngineChatSendHandler,
   createEngineGroupLimitHandler,
   createEngineLoadLimitsSetHandler,
@@ -114,6 +116,16 @@ const CHAT_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e01`
 const BUSY_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e02`
 const UNKNOWN_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e03`
 const TURN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e11`
+/** Turns a retry meets: one it retries, one not its chat's last or answered `done`, one with no ended run. */
+const INVALID_TURN = `01a1cc62-8ac8-75b4-ba95-0229c4530e12`
+const BUSY_TURN = `01a1cc62-8ac8-75b4-ba95-0229c4530e13`
+const THEIR_TURN = `01a1cc62-8ac8-75b4-ba95-0229c4530e14`
+const RETRY_OUTCOMES: Record<string, `retried` | `invalid` | `busy`> = {
+  [TURN_ID]: `retried`,
+  [INVALID_TURN]: `invalid`,
+  [BUSY_TURN]: `busy`,
+  [THEIR_TURN]: `retried`,
+}
 const TEST_PUSH_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530f01`
 const STOP_NOW: RunStop = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
@@ -151,6 +163,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const stops: [string, boolean, Audit, Date][] = []
   const messages: [string, string, Audit, Date][] = []
   const chats: [ChatQuestion, Audit, Date][] = []
+  const retries: [string, Audit][] = []
   const answered = new Set<string>()
   const undone = new Set<string>()
   const pending = new Map<string, RunStop>()
@@ -330,6 +343,19 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       }
       return Promise.resolve(sent)
     },
+    retryChat: (turnId: string, actor: Audit, scope: GroupScope) => {
+      retries.push([turnId, actor])
+      if (turnId === THEIR_TURN && !inScope(scope, OTHER_GROUP)) {
+        return Promise.resolve({ outcome: `chat_not_found` as const })
+      }
+      const outcome = RETRY_OUTCOMES[turnId]
+      if (outcome === undefined) return Promise.resolve({ outcome: `chat_not_found` as const })
+      return Promise.resolve(
+        outcome === `retried`
+          ? { outcome, chatId: CHAT_ID, turnId }
+          : { outcome } as { outcome: `invalid` | `busy` },
+      )
+    },
     addProject: (name: string, account: string, actor: Audit) => {
       adds.push([name, account, actor])
       if (registered.has(name)) return Promise.resolve(STATES[name] ?? `exists`)
@@ -499,6 +525,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))
   bus.register(EngineRunMessageCommand, createEngineRunMessageHandler(dependencies))
   bus.register(EngineChatSendCommand, createEngineChatSendHandler(dependencies))
+  bus.register(EngineChatRetryCommand, createEngineChatRetryHandler(dependencies))
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
@@ -521,6 +548,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       undoAnswer: (command) => bus.execute(command),
       stopRun: (command) => bus.execute(command),
       messageRun: (command) => bus.execute(command),
+      retryChat: (command) => bus.execute(command),
       sendChat: (command) => bus.execute(command),
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
@@ -565,6 +593,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     stops,
     messages,
     chats,
+    retries,
     adds,
     sets,
     groupLimitSets,
@@ -587,6 +616,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       stops,
       messages,
       chats,
+      retries,
       adds,
       sets,
       pauseSets,
@@ -632,6 +662,7 @@ describe(`engine operations`, () => {
       undoAnswer: () => Promise.reject(new Error(`not sent`)),
       stopRun: () => Promise.reject(new Error(`not sent`)),
       messageRun: () => Promise.reject(new Error(`not sent`)),
+      retryChat: () => Promise.reject(new Error(`not sent`)),
       sendChat: () => Promise.reject(new Error(`not sent`)),
       addProject: () => Promise.reject(new Error(`not sent`)),
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
@@ -655,6 +686,7 @@ describe(`engine operations`, () => {
       [`engine.run.stop`, `command`],
       [`engine.run.message`, `command`],
       [`engine.chat.send`, `command`],
+      [`engine.chat.retry`, `command`],
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
       [`engine.pause.set`, `command`],
@@ -789,6 +821,7 @@ const WRITES = [
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
   [`engine.run.message`, json({ id: RUN_ID, text: `Skip the docs.` })],
   [`engine.chat.send`, json({ runId: RUN_ID, text: `Why did it stop?` })],
+  [`engine.chat.retry`, json({ turnId: TURN_ID })],
   [`engine.project.add`, json({ name: `shop`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
@@ -1139,6 +1172,32 @@ describe(`engine refusals over POST /api/call`, () => {
     const run = await call(`engine.chat.send`, json({ runId: `42`, text: `hi` }))
     expect(run.status).toBe(404)
     expect(chats).toEqual([])
+  })
+
+  it(`retries a chat turn, lowercased, and answers the chat's and the turn's ids`, async () => {
+    const { call, retries } = harness()
+    const response = await call(`engine.chat.retry`, json({ turnId: TURN_ID.toUpperCase() }))
+    expect(await response.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
+    expect(retries.map(([turnId]) => turnId)).toEqual([TURN_ID])
+    expect(retries[0][1].userId).toBe(USER)
+  })
+
+  it(`answers each refusal of a chat retry with its own status and reason, recording only what reached the store`, async () => {
+    const { call, retries } = harness()
+    const cases = [
+      [json({ turnId: INVALID_TURN }), 400, `CHAT_INVALID`],
+      [json({ turnId: BUSY_TURN }), 409, `CHAT_BUSY`],
+      [json({ turnId: UNKNOWN_CHAT }), 404, `CHAT_NOT_FOUND`],
+      [json({ turnId: `42` }), 404, `CHAT_NOT_FOUND`],
+      [json({}), 400, `CHAT_INVALID`],
+      [json({ turnId: TURN_ID, extra: 1 }), 400, `CHAT_INVALID`],
+      [`"text"`, 400, `CHAT_INVALID`],
+    ] as const
+    for (const [body, status, code] of cases) {
+      expect(await refusal(await call(`engine.chat.retry`, body)), body)
+        .toMatchObject(refused(status, code))
+    }
+    expect(retries.map(([turnId]) => turnId)).toEqual([INVALID_TURN, BUSY_TURN, UNKNOWN_CHAT])
   })
 
   it(`answers 500 when the store fails, and hides why`, async () => {
@@ -1495,6 +1554,7 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
       [`engine.run.message`, json({ id: THEIR_RUN, text: `hi` }), `RUN_NOT_FOUND`],
       [`engine.chat.send`, json({ runId: THEIR_RUN, text: `hi` }), `RUN_NOT_FOUND`],
       [`engine.chat.send`, json({ chatId: THEIR_CHAT, text: `hi` }), `CHAT_NOT_FOUND`],
+      [`engine.chat.retry`, json({ turnId: THEIR_TURN }), `CHAT_NOT_FOUND`],
       [
         `engine.chat.send`,
         json({ chatId: THEIR_CHAT, runId: THEIR_RUN, text: `hi` }),

@@ -577,3 +577,201 @@ Deno.test(`the context migration makes a chat with no run recent and a chat with
     })
   })
 })
+
+/** `engine.chat.retry` on `app` as `userId` (or signed out), with its headers. */
+function retrier(app: postgres.Sql, userId: number | null) {
+  const call = engineCalls(app, userId, () => NOW)
+  return (payload: unknown, headers: Readonly<Record<string, string>> = sameOriginHeaders) =>
+    call(`engine.chat.retry`, payload, { headers })
+}
+
+/** A run of the new engine that ended with `status`. */
+async function endedWith(sql: postgres.Sql, status: RunStatus): Promise<string> {
+  const id = uuidV7()
+  await insertRun(sql, { ...RUN, id })
+  if (status !== RunStatus.Running) await closeRun(sql, id, status, NOW)
+  return id
+}
+
+/** A new chat by `userId` whose one turn was answered by a run that ended with `status`. */
+async function answeredChat(
+  sql: postgres.Sql,
+  app: postgres.Sql,
+  userId: number,
+  status: RunStatus,
+) {
+  const first = await (await asker(app, userId)({ text: `What failed?` })).json() as {
+    chatId: string
+    turnId: string
+  }
+  const runId = await endedWith(sql, status)
+  await answer(sql, first.turnId, runId)
+  return { ...first, runId }
+}
+
+const turnRow = async (sql: postgres.Sql, id: string) =>
+  (await sql<{ run_id: string | null; retry_id: string | null }[]>`
+    SELECT run_id, retry_id FROM chat_turns WHERE id = ${id}`)[0]
+
+const auditKinds = async (sql: postgres.Sql) =>
+  (await sql<{ event_kind: string }[]>`SELECT event_kind FROM audit_events ORDER BY id`)
+    .map((row) => row.event_kind)
+
+Deno.test(`a retry of the last turn, whose run ended with any status but done, clears its run, sets a retry id, audits it and announces one change`, async () => {
+  const statuses = [
+    RunStatus.Failed,
+    RunStatus.Timeout,
+    RunStatus.Budget,
+    RunStatus.Turns,
+    RunStatus.Stopped,
+    RunStatus.Parked,
+    RunStatus.Blocked,
+    RunStatus.Waiting,
+    RunStatus.Limited,
+  ]
+  for (const status of statuses) {
+    await withSchema(async (sql, app, schema) => {
+      const admin = await account(sql, UserRole.ADMIN)
+      const chat = await answeredChat(sql, app, admin, status)
+      const listener = postgres({
+        ...buildPostgresOptions(requireDbConnection()),
+        max: 1,
+        onnotice: () => {},
+      })
+      const notices: string[] = []
+      try {
+        await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+          if (JSON.parse(payload).schema === schema) notices.push(payload)
+        })
+        const response = await retrier(app, admin)({ turnId: chat.turnId })
+        expect(response.status, RunStatus[status]).toBe(200)
+        expect(await response.json()).toEqual({ chatId: chat.chatId, turnId: chat.turnId })
+        const row = await turnRow(sql, chat.turnId)
+        expect(row.run_id).toBeNull()
+        expect(row.retry_id).toMatch(UUID)
+        expect(row.retry_id).not.toBe(chat.runId)
+        const [audit] = (await written(sql)).audit.slice(-1)
+        expect(audit).toEqual({
+          event_kind: `chat.question_retried`,
+          actor_user_id: admin,
+          entity_type: `chat`,
+          entity_id: chat.chatId,
+          details: { chatId: chat.chatId, turnId: chat.turnId, replacedRunId: chat.runId },
+        })
+        expect(JSON.stringify(audit)).not.toContain(`What failed?`)
+        expect(await sql`SELECT 1 FROM runs WHERE id = ${chat.runId}`).toHaveLength(1)
+        const deadline = Date.now() + 5000
+        while (notices.length < 1 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        expect(notices.map((payload) => JSON.parse(payload).changed)).toEqual([1])
+      } finally {
+        await listener.end({ timeout: 5 })
+      }
+    })
+  }
+})
+
+Deno.test(`a retry of a turn answered done, or that is not its chat's last, answers 400 CHAT_INVALID and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const done = await answeredChat(sql, app, admin, RunStatus.Done)
+    const failed = await answeredChat(sql, app, admin, RunStatus.Failed)
+    // A follow-up after the failed turn makes it not the last.
+    const next = await (await asker(app, admin)({ chatId: failed.chatId, text: `Again?` })).json()
+    await sql`UPDATE chat_turns SET asked_at = asked_at + interval '1 minute' WHERE id = ${next.turnId}`
+    const before = await written(sql)
+    for (const turnId of [done.turnId, failed.turnId]) {
+      const response = await retrier(app, admin)({ turnId })
+      expect(response.status).toBe(400)
+      expect((await response.json()).error.reason).toBe(`CHAT_INVALID`)
+    }
+    expect(await written(sql)).toEqual(before)
+    expect((await turnRow(sql, failed.turnId)).retry_id).toBeNull()
+  })
+})
+
+Deno.test(`a retry of a turn with no run linked yet, or whose run still runs, answers 409 CHAT_BUSY and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const unlinked = await (await asker(app, admin)({ text: `What failed?` })).json()
+    const running = await answeredChat(sql, app, admin, RunStatus.Running)
+    const before = await written(sql)
+    for (const turnId of [unlinked.turnId, running.turnId]) {
+      const response = await retrier(app, admin)({ turnId })
+      expect(response.status).toBe(409)
+      expect((await response.json()).error.reason).toBe(`CHAT_BUSY`)
+    }
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a second retry of the same turn, after the first or at the same time, is 409 CHAT_BUSY and changes nothing: one new run is charged`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const chat = await answeredChat(sql, app, admin, RunStatus.Failed)
+    const retry = retrier(app, admin)
+    const both = await Promise.all([retry({ turnId: chat.turnId }), retry({ turnId: chat.turnId })])
+    expect(both.map((response) => response.status).sort()).toEqual([200, 409])
+    const once = await turnRow(sql, chat.turnId)
+    const after = await retry({ turnId: chat.turnId })
+    expect(after.status).toBe(409)
+    expect((await after.json()).error.reason).toBe(`CHAT_BUSY`)
+    expect(await turnRow(sql, chat.turnId)).toEqual(once)
+    expect((await auditKinds(sql)).filter((kind) => kind === `chat.question_retried`)).toHaveLength(
+      1,
+    )
+  })
+})
+
+Deno.test(`a retry of an unknown turn, no UUID, another person's chat or a chat of a group the administrator is not in answers 404 CHAT_NOT_FOUND and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const other = await account(sql, UserRole.ADMIN)
+    const mine = await answeredChat(sql, app, admin, RunStatus.Failed)
+    const run = await otherGroupRun(sql, RunStatus.Failed)
+    const chat = await sendChat(
+      app,
+      { chatId: null, runId: run.id, context: ChatContext.Run, text: `Why?` },
+      { userId: admin, requestId: null },
+      null,
+      NOW,
+    )
+    if (chat.outcome !== `sent`) throw new Error(`the chat was not opened: ${chat.outcome}`)
+    await answer(sql, chat.turnId, await endedWith(sql, RunStatus.Failed))
+    const before = await written(sql)
+    const cases = [
+      [admin, uuidV7()],
+      [admin, `42`],
+      [other, mine.turnId],
+      [admin, chat.turnId],
+    ] as const
+    for (const [who, turnId] of cases) {
+      const response = await retrier(app, who)({ turnId })
+      expect(response.status, turnId).toBe(404)
+      expect((await response.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    }
+    expect(await written(sql)).toEqual(before)
+    expect((await turnRow(sql, mine.turnId)).retry_id).toBeNull()
+  })
+})
+
+Deno.test(`below administrator, without a same-origin request, signed out, or with an extra key, a retry is refused and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    const operator = await account(sql, UserRole.OPERATOR)
+    const chat = await answeredChat(sql, app, admin, RunStatus.Failed)
+    const before = await written(sql)
+    const body = { turnId: chat.turnId }
+    const refused = await retrier(app, operator)(body)
+    expect(refused.status).toBe(403)
+    expect((await refused.json()).error.reason).toBe(`ENGINE_ADMIN_ONLY`)
+    expect((await retrier(app, admin)(body, crossSiteHeaders)).status).toBe(403)
+    expect((await retrier(app, null)(body, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    const extra = await retrier(app, admin)({ ...body, extra: 1 })
+    expect(extra.status).toBe(400)
+    expect((await extra.json()).error.reason).toBe(`CHAT_INVALID`)
+    expect(await written(sql)).toEqual(before)
+    expect((await turnRow(sql, chat.turnId)).retry_id).toBeNull()
+  })
+})

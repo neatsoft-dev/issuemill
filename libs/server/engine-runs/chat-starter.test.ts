@@ -10,6 +10,7 @@ import {
   CHAT_POLL_MS,
   CHAT_TEMPLATE,
   type ChatDeps,
+  chatInput,
   chatLoop,
   chatPass,
   type ChatTurn,
@@ -33,6 +34,7 @@ const TEMPLATES = {
 const ASKED = new Date(`2026-11-29T10:00:00.000Z`)
 const TURN: ChatTurn = {
   id: `0197a1b2-c3d4-7e5f-8a9b-00000000c001`,
+  runId: `0197a1b2-c3d4-7e5f-8a9b-00000000c001`,
   chatId: `0197a1b2-c3d4-7e5f-8a9b-00000000c0c0`,
   text: `Why did this run fail?`,
   askedAt: ASKED,
@@ -226,9 +228,23 @@ Deno.test(`two chat runs running start nothing this pass`, async () => {
 Deno.test(`one chat run running starts only one more`, async () => {
   const { state, deps } = world()
   state.running = 1
-  state.unanswered = [TURN, { ...TURN, id: `0197a1b2-c3d4-7e5f-8a9b-00000000c002` }]
+  const second = `0197a1b2-c3d4-7e5f-8a9b-00000000c002`
+  state.unanswered = [TURN, { ...TURN, id: second, runId: second }]
   await chatPass(deps)
   expect(state.started.map((input) => input.id)).toEqual([TURN.id])
+})
+
+Deno.test(`a retried turn starts one run under its retry id, which a failed start records too`, async () => {
+  const { state, deps } = world()
+  const retried = { ...TURN, runId: `0197a1b2-c3d4-7e5f-8a9b-00000000c0aa` }
+  state.unanswered = [retried]
+  expect(chatInput(retried, `brief`, null, deps.cwd).id).toBe(retried.runId)
+  expect(await chatPass(deps)).toEqual([`chat: started run ${retried.runId}`])
+  expect(state.started.map((input) => input.id)).toEqual([retried.runId])
+  state.started = []
+  state.outcome = { code: 1, body: { success: false, error: `no account` } }
+  expect(await chatPass(deps)).toEqual([`chat: run ${retried.runId} could not start: no account`])
+  expect(state.failures.map(([input]) => input.id)).toEqual([retried.runId])
 })
 
 Deno.test(`a run an earlier pass started but did not link is linked first and says so`, async () => {

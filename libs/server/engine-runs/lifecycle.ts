@@ -34,7 +34,9 @@ import type { StreamState } from "./stream.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import {
   DEFAULT_ACCOUNT,
+  failureHold,
   type FollowUpCause,
+  limitHold,
   noSignIn,
   Provider,
   PROVIDER_NAMES,
@@ -256,7 +258,9 @@ function pathWith(dir: string, path = ``): string {
  * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
  * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
- * to is refused.
+ * to is refused. A read or planning run is also refused while its account has a hold
+ * (`engine_account_holds`) that has not ended, saying until when: it would only meet the
+ * provider's refusal. Writes and leads are not: the queue and the dispatcher hold those back.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   const project = codeProject(input.issue ?? null, input.cwd)
@@ -274,6 +278,14 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   if (pool) {
     const hold = await readAccountGroupHold(deps.sql, account, deps.now())
     if (hold) return fail(hold)
+  }
+  if (input.mode === RunMode.Read || input.mode === RunMode.Plan) {
+    const [held] = await deps.sql<{ until: Date; failures: boolean }[]>`
+      SELECT until, failures_wait_ms IS NOT NULL AS failures FROM engine_account_holds
+       WHERE account = ${account} AND until > ${deps.now()}`
+    if (held) {
+      return fail((held.failures ? failureHold : limitHold)(account, held.until.toISOString()))
+    }
   }
   const agents = await hostAgents(deps, account)
   if (agents.length > 1) return fail(`${noSignIn(account)}: ${underTwoAgents(agents)}`)

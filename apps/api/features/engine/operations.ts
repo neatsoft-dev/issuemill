@@ -22,6 +22,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatRetryCommand,
   EngineChatSendCommand,
   type EngineChatSendResult,
   EngineGroupLimitCommand,
@@ -50,6 +51,7 @@ export interface EngineOperationDependencies {
   answer(command: EngineAnswerCommand): Promise<WaitingAnswer>
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   requestTestPush(command: EnginePushTestCommand): Promise<TestPushRequest>
+  retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
@@ -111,6 +113,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.sendChat(
           new EngineChatSendCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.chat.retry": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.retryChat(
+          new EngineChatRetryCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.add": {

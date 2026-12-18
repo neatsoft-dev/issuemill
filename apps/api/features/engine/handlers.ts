@@ -8,6 +8,7 @@ import {
   CeilingBody,
   CHAT_CONTEXTS,
   ChatContext,
+  ChatRetryBody,
   ChatSendBody,
   EngineError,
   GroupLimitBody,
@@ -34,7 +35,11 @@ import {
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/answers.ts"
-import type { ChatQuestion, SendChatOutcome } from "@server/engine-runs/chat-request.ts"
+import type {
+  ChatQuestion,
+  RetryChatOutcome,
+  SendChatOutcome,
+} from "@server/engine-runs/chat-request.ts"
 import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
@@ -59,6 +64,7 @@ import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -112,6 +118,15 @@ export interface EngineHandlerDependencies {
   /** Records a test push request at `at`, or answers the one that waits already. */
   requestTestPush(actor: AnswerActor, at: Date): Promise<TestPushRequest>
   /** The role of the live, unblocked person `userId`; `null` when there is none. */
+  /**
+   * Has turn `turnId` of a chat of `actor`'s answered again, with its audit row; a chat about a
+   * run of a group outside `scope` is `chat_not_found`.
+   */
+  retryChat(
+    turnId: string,
+    actor: AnswerActor,
+    scope: GroupScope,
+  ): Promise<RetryChatOutcome>
   roleOf(userId: number): Promise<UserRole | null>
   /**
    * What person `userId` may see and change (docs/engine-projects.md, "Groups"): the live groups
@@ -456,6 +471,38 @@ export function createEngineChatSendHandler(
       case `chat_not_found`:
         throw new EngineError(`CHAT_NOT_FOUND`)
       case `run_mismatch`:
+        throw new EngineError(`CHAT_INVALID`)
+      case `busy`:
+        throw new EngineError(`CHAT_BUSY`)
+    }
+  }
+}
+
+/**
+ * `engine.chat.retry`: has the chat starter answer a question again, with `{ turnId }`, and answers
+ * `{ chatId, turnId }`. A payload that is no {@link ChatRetryBody} is `CHAT_INVALID`; a `turnId`
+ * that is no UUID, no turn, a turn of a chat someone else started or about a run of a group the
+ * writer is not in is `CHAT_NOT_FOUND`; a turn that is not its chat's last, or was answered `done`,
+ * is `CHAT_INVALID`; a turn with no run linked yet, or whose run still runs, is `CHAT_BUSY`.
+ * Each refusal writes nothing.
+ */
+export function createEngineChatRetryHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineChatRetryCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = ChatRetryBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`CHAT_INVALID`)
+    const id = Uuid(body.turnId)
+    if (id instanceof type.errors) throw new EngineError(`CHAT_NOT_FOUND`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.retryChat(id.toLowerCase(), actor, scope)
+    switch (result.outcome) {
+      case `retried`:
+        return { chatId: result.chatId, turnId: result.turnId }
+      case `chat_not_found`:
+        throw new EngineError(`CHAT_NOT_FOUND`)
+      case `invalid`:
         throw new EngineError(`CHAT_INVALID`)
       case `busy`:
         throw new EngineError(`CHAT_BUSY`)

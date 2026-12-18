@@ -428,3 +428,53 @@ Deno.test(`a start that failed after recording its run keeps that run and links 
     expect(await runOf(sql, turnId)).toBe(turnId)
   })
 })
+
+/** A turn whose first run failed, retried: no run linked, `retry_id` set; answers both ids. */
+async function retriedTurn(sql: postgres.Sql, text = `Why?`) {
+  const failed = uuidV7()
+  await insertRun(sql, { ...RUN, id: failed, name: `chat`, startedAt: NOW })
+  await closeRun(sql, failed, RunStatus.Failed, NOW)
+  const turnId = await turn(sql, await chat(sql, null), 1, text, failed)
+  const retryId = uuidV7()
+  await sql`UPDATE chat_turns SET run_id = NULL, retry_id = ${retryId} WHERE id = ${turnId}`
+  return { turnId, failed, retryId }
+}
+
+Deno.test(`a retried turn starts one run under its retry id, links it and keeps the replaced run`, async () => {
+  await withSchema(async (sql) => {
+    const { turnId, failed, retryId } = await retriedTurn(sql)
+    const { deps, started } = ports(sql)
+    expect(await chatPass(deps)).toEqual([`chat: started run ${retryId}`])
+    expect(started.map((input) => input.id)).toEqual([retryId])
+    expect(await runOf(sql, turnId)).toBe(retryId)
+    expect((await getRun(sql, failed))?.status).toBe(RunStatus.Failed)
+    expect(await chatPass(deps)).toEqual([])
+    expect(started).toHaveLength(1)
+  })
+})
+
+Deno.test(`a run a retry started before a crash is linked by its retry id and never started again`, async () => {
+  await withSchema(async (sql) => {
+    const { turnId, retryId } = await retriedTurn(sql)
+    await insertRun(sql, { ...RUN, id: retryId, name: `chat`, startedAt: NOW })
+    const { deps, started } = ports(sql)
+    expect(await chatPass(deps)).toEqual([`chat: linked 1 run(s) started by an earlier pass`])
+    expect(started).toEqual([])
+    expect(await runOf(sql, turnId)).toBe(retryId)
+  })
+})
+
+Deno.test(`a retried turn whose start fails records the failed run under its retry id beside the old one`, async () => {
+  await withSchema(async (sql) => {
+    const { turnId, failed, retryId } = await retriedTurn(sql)
+    const { deps, failing } = ports(sql)
+    failing.error = `no eligible account in the group pool for read`
+    await chatPass(deps)
+    expect((await getRun(sql, retryId))?.status).toBe(RunStatus.Failed)
+    expect((await runEvents(sql, retryId)).map(({ detail }) => detail)).toEqual([
+      failing.error,
+    ])
+    expect(await runOf(sql, turnId)).toBe(retryId)
+    expect((await runEvents(sql, failed)).length).toBe(0)
+  })
+})

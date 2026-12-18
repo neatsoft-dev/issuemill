@@ -523,7 +523,8 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
 [homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;
 `libs/server/engine-runs/chat-starter.ts`). Every 5 seconds a pass:
 
-1. links every unanswered turn whose run already exists. A chat run's id is its turn's id, so a
+1. links every unanswered turn whose run already exists. A chat run's id is its turn's id (its
+   `retry_id` after a retry), so a
    starter that crashed between a start and its link starts no second run: the next pass finds
    the run by the turn's id and links it. A second starter that races for the same turn fails to
    record the same id, and its pass logs one line.
@@ -556,11 +557,26 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
    they asked, and a fresh brief on every shrunk scope would need each session's scope stored.
 5. links the run to the turn and announces the change in one transaction.
 
+`engine.chat.retry` with `{ turnId }` asks a chat's last question again after its run ended
+without `done`. It answers `{ chatId, turnId }` and has the same guards as `engine.chat.send`. A
+`turnId` that is no UUID, no turn, a turn of a chat someone else started or of a group the writer
+is not in is 404 `CHAT_NOT_FOUND`; a turn that is not its chat's last, or whose answer is `done`,
+400 `CHAT_INVALID`; a turn with no run linked yet, or whose run still runs, 409 `CHAT_BUSY`. In one
+transaction that locks the chat's row it clears the turn's `run_id`, sets a new `retry_id`
+(`chat_turns.retry_id`, `t_2026_12_18_100000_chat_retry.sql`), writes a `chat.question_retried`
+audit row (who, the chat's and the turn's ids and the replaced run's id, never the text) and a
+change notice. The starter then starts one run under `coalesce(retry_id, id)`, so one retry is one
+run, and the old run stays in the runs. A second retry of the same turn is 409 `CHAT_BUSY` and
+writes nothing. The chat's cost in `GET /api/engine/chats` counts the turn's current attempt only;
+the spend still counts every run.
+
 The run answers in its `summary`, with status `done`. Its end, as every run's end, announces a
 change (`closeRun`), so an open page shows the answer without a reload. A start that fails (no
 sign-in token, a project without an account) records a failed `chat` run with the reason as its
-error event and links it, so the owner sees why and can ask again, and the turn is not tried every
-pass. No pause and no daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
+error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
+is not tried every pass. A read run on an account with a hold that has not ended (a limit refusal
+or two failed leads) is refused the same way, with the hold's message, so a chat never reaches
+the provider while the account is held. No pause and no daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
 It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
 (`settleRun`), and the failure hold counts only lead runs.
 
@@ -572,7 +588,9 @@ below operator gets the engine's 404.
   `context` is `none`, `recent` or `run`. `about` is the run asked about (`{ id, name, issue,
   title, status }`), `null` unless the context is `run`. `turns` holds the newest 200, oldest first, each `{ id, text, askedAt, answer }`;
   `answer` is `null` until a run answers, else `{ runId, status, startedAt, endedAt, costMicros,
-  text, error, tools }`: `text` the run's `summary` (`null` while it runs or when it gave none),
+  text, error, tools, unavailable }`: `unavailable` is true when the run failed without ever
+  starting the provider (it has no `start` event), so the question can be retried at no cost;
+  `text` the run's `summary` (`null` while it runs or when it gave none),
   `error` its newest error event, `tools` its newest 50 tool calls, oldest first. An id that is no
   UUID, or no chat, answers 404 `CHAT_NOT_FOUND`.
 - `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last, each `{ id, runId,

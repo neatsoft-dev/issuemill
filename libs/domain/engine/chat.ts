@@ -43,8 +43,16 @@ export const ChatSendBody = type({
 })
 
 /**
+ * The payload of `engine.chat.retry` (docs/engine-runs.md, "Chat questions"): the turn whose
+ * answering run ended without an answer, which the handler reads. Any other key is refused.
+ */
+export const ChatRetryBody = type({ "+": `reject`, turnId: `unknown` })
+
+/**
  * Why a chat question was refused: a body that is no {@link ChatSendBody} or a run other than the
- * chat's, an unknown chat, or a chat whose last question is not answered yet.
+ * chat's, an unknown chat, or a chat whose last question is not answered yet. A retry's `CHAT_INVALID`
+ * is a turn that is not its chat's last or was answered `done`; its `CHAT_BUSY`, a turn with no
+ * ended run to replace.
  */
 export type ChatErrorCode = `CHAT_INVALID` | `CHAT_NOT_FOUND` | `CHAT_BUSY`
 
@@ -99,6 +107,9 @@ export const CHAT_IMAGE_MESSAGES: Record<ChatImageErrorCode, string> = {
 /** The audit kind of a chat question; its details hold the chat's and the turn's ids. */
 export const CHAT_QUESTION_ASKED_EVENT = `chat.question_asked`
 
+/** The audit kind of a chat retry; its details hold the chat's, turn's and replaced run's ids. */
+export const CHAT_QUESTION_RETRIED_EVENT = `chat.question_retried`
+
 /** A chat answers at most this many of its newest turns. */
 export const CHAT_TURNS_MAX = 200
 
@@ -143,6 +154,11 @@ export interface ChatAnswer {
   error: string | null
   /** The newest {@link CHAT_TOOLS_MAX} tool calls, oldest first. */
   tools: ChatTool[]
+  /**
+   * The run failed before it launched (no sign-in, no account free, a limit): it has no `start`
+   * event, and `error` says why. A run that launched and then failed is not unavailable.
+   */
+  unavailable: boolean
 }
 
 /** One question of a chat and its answer, `null` until a run answers it. */

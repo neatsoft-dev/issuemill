@@ -7,7 +7,11 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { CHAT_QUESTION_ASKED_EVENT, type ChatContext } from "@domain/engine"
+import {
+  CHAT_QUESTION_ASKED_EVENT,
+  CHAT_QUESTION_RETRIED_EVENT,
+  type ChatContext,
+} from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import {
   type GroupScope,
@@ -113,4 +117,63 @@ export async function sendChat(
     await announceEngineChange(db, question.chatId === null ? 2 : 1)
     return { outcome: `sent`, chatId, turnId }
   }) as SendChatOutcome
+}
+
+/** What a chat retry came to: the chat's and the turn's ids, or why nothing was written. */
+export type RetryChatOutcome =
+  | { outcome: `retried`; chatId: string; turnId: string }
+  | { outcome: `chat_not_found` | `invalid` | `busy` }
+
+/**
+ * Has the chat starter answer turn `turnId` again, in a new run. One transaction locks the
+ * turn's chat row, as a follow-up does, and checks the turn like {@link sendChat} checks a chat:
+ * it must exist and its chat be `actor`'s and in `scope` (`chat_not_found`). It must be its
+ * chat's last turn, answered by a run that did not end `done` (`invalid`); a turn with no run
+ * linked yet, or whose run still runs, is `busy`. It then clears the turn's `run_id` and sets a
+ * new `retry_id`, only where `run_id` is still the ended run read under the lock, and writes a
+ * `chat.question_retried` audit row (the ids and the replaced run's, never the text) and a change
+ * notice. The replaced run stays in `runs`. A second retry finds no run linked: `busy`, writes
+ * nothing, so a retry is charged once.
+ */
+export async function retryChat(
+  sql: postgres.Sql,
+  turnId: string,
+  actor: StopActor,
+  scope: GroupScope | null,
+): Promise<RetryChatOutcome> {
+  return await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const [chat] = await db<
+      ({ chatId: string; userId: number | null; chatRunId: string | null } & RunOwner)[]
+    >`
+      SELECT c.id AS "chatId", c.user_id AS "userId", c.run_id AS "chatRunId", r.issue, r.cwd,
+        r.account
+        FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN runs r ON r.id = c.run_id
+       WHERE t.id = ${turnId} FOR UPDATE OF c`
+    if (!chat || chat.userId !== actor.userId) return { outcome: `chat_not_found` }
+    if (chat.chatRunId !== null && !inScope(scope, await readRunGroup(db, chat))) {
+      return { outcome: `chat_not_found` }
+    }
+    const [last] = await db<{ id: string; runId: string | null; status: number | null }[]>`
+      SELECT t.id, t.run_id AS "runId", r.status FROM chat_turns t
+      LEFT JOIN runs r ON r.id = t.run_id
+      WHERE t.chat_id = ${chat.chatId}
+      ORDER BY t.asked_at DESC, t.id DESC LIMIT 1`
+    if (last.id !== turnId) return { outcome: `invalid` }
+    if (last.runId === null || last.status === RunStatus.Running) return { outcome: `busy` }
+    if (last.status === RunStatus.Done) return { outcome: `invalid` }
+    const retried = await db`
+      UPDATE chat_turns SET run_id = NULL, retry_id = ${uuidV7()}
+       WHERE id = ${turnId} AND run_id = ${last.runId}`
+    if (retried.count !== 1) return { outcome: `busy` }
+    await db`
+      INSERT INTO audit_events (
+        event_kind, actor_user_id, request_id, entity_type, entity_id, details
+      ) VALUES (
+        ${CHAT_QUESTION_RETRIED_EVENT}, ${actor.userId}, ${actor.requestId}, ${CHAT_ENTITY},
+        ${chat.chatId}, ${db.json({ chatId: chat.chatId, turnId, replacedRunId: last.runId })}
+      )`
+    await announceEngineChange(db, 1)
+    return { outcome: `retried`, chatId: chat.chatId, turnId }
+  }) as RetryChatOutcome
 }

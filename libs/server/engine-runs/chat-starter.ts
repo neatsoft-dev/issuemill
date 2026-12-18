@@ -2,8 +2,9 @@
  * The chat starter (docs/engine-runs.md, "Chat questions"): `deno task engine:chat` runs
  * {@link chatPass} every {@link CHAT_POLL_MS}. A pass starts one read run per unanswered chat turn,
  * at most {@link CHAT_RUNNING_MAX} at once, through the run lifecycle, and links each run to its
- * turn. The run's id is its turn's id, so a crash between the start and the link starts no second
- * run: the next pass finds the run by that id and links it. A follow-up resumes the Claude session
+ * turn. The run's id is its turn's id, or its `retry_id` once the owner retried the turn, so a
+ * crash between the start and the link starts no second run: the next pass finds the run by that
+ * id and links it. A follow-up resumes the Claude session
  * of its chat's newest earlier answer. Every machine access is a port, so the tests start no run.
  *
  * @module
@@ -61,6 +62,8 @@ export const RECENT_RUNS = 30
 /** An unanswered turn, with its chat's run. */
 export interface ChatTurn {
   id: string
+  /** The id of the run that answers this attempt: the turn's `retry_id`, else its own id. */
+  runId: string
   chatId: string
   text: string
   askedAt: Date
@@ -89,7 +92,7 @@ export interface RunData {
 /** What a pass needs from the machine. */
 export interface ChatDeps {
   /**
-   * Links every unanswered turn whose run exists (the run's id is the turn's) and announces the
+   * Links every unanswered turn whose run exists (the run's id is {@link ChatTurn.runId}) and announces the
    * change in the same transaction; answers how many it linked.
    */
   linkStarted(): Promise<number>
@@ -244,7 +247,7 @@ export async function chatBrief(
 }
 
 /**
- * The read run that answers `turn`: its id is the turn's, and it may run nothing but the read
+ * The read run that answers `turn`: its id is the attempt's (`turn.runId`), and it may run nothing but the read
  * tools (`allow: []`), so no text in its brief can reach a shell or the database. A chat of
  * context `none` has no tool at all (`noTools`).
  */
@@ -254,7 +257,7 @@ export const chatInput = (
   resume: string | null,
   cwd: string,
 ): StartInput => ({
-  id: turn.id,
+  id: turn.runId,
   name: CHAT_NAME,
   mode: RunMode.Read,
   model: `opus`,
@@ -273,7 +276,8 @@ export const chatInput = (
  * One pass: links the runs already started for unanswered turns (a crash's), then starts a run
  * for each oldest unanswered turn while fewer than {@link CHAT_RUNNING_MAX} chat runs run, and
  * links it. A start that fails is recorded as a failed run with its reason and linked too, so the
- * owner sees why and can ask again, and the turn is not tried every pass. No pause or daily budget
+ * owner sees why and can retry the turn (`engine.chat.retry`), and the turn is not tried every
+ * pass. No pause or daily budget
  * stops it: the owner asked, and the run's own budget bounds it. Answers one line per start; a
  * failed query throws.
  */
@@ -288,10 +292,10 @@ export async function chatPass(deps: ChatDeps): Promise<string[]> {
     const input = chatInput(turn, brief, resume, deps.cwd)
     const { body } = await deps.start(input)
     if (body.success) {
-      lines.push(`chat: started run ${turn.id}${resume ? ` resuming ${resume}` : ``}`)
+      lines.push(`chat: started run ${turn.runId}${resume ? ` resuming ${resume}` : ``}`)
     } else {
       await deps.recordFailure(input, body.error)
-      lines.push(`chat: run ${turn.id} could not start: ${body.error}`)
+      lines.push(`chat: run ${turn.runId} could not start: ${body.error}`)
     }
     await deps.linkStarted()
   }
@@ -333,8 +337,9 @@ export function chatReads(
   return {
     linkStarted: () =>
       sql.begin(async (tx) => {
-        const linked = await tx`UPDATE chat_turns t SET run_id = t.id
-          WHERE t.run_id IS NULL AND EXISTS (SELECT 1 FROM runs r WHERE r.id = t.id)`
+        const linked = await tx`UPDATE chat_turns t SET run_id = coalesce(t.retry_id, t.id)
+          WHERE t.run_id IS NULL
+            AND EXISTS (SELECT 1 FROM runs r WHERE r.id = coalesce(t.retry_id, t.id))`
         await announceEngineChange(tx, linked.count)
         return linked.count
       }),
@@ -345,7 +350,7 @@ export function chatReads(
     },
     unanswered: async (limit) =>
       await sql<ChatTurn[]>`
-        SELECT t.id, t.chat_id AS "chatId", t.text, t.asked_at AS "askedAt",
+        SELECT t.id, coalesce(t.retry_id, t.id) AS "runId", t.chat_id AS "chatId", t.text, t.asked_at AS "askedAt",
           c.run_id AS "chatRunId", c.user_id AS "askerId", c.context
         FROM chat_turns t JOIN chats c ON c.id = t.chat_id
         WHERE t.run_id IS NULL ORDER BY t.asked_at, t.id LIMIT ${limit}`,

@@ -28,8 +28,10 @@ const numberOrNull = (value: number | string | null) => value === null ? null : 
 /**
  * Chat `id` as of `now`, or `null` when there is no such chat: the run it asks about, and its
  * newest {@link CHAT_TURNS_MAX} turns oldest first, each with its answering run's status, times,
- * cost, `summary` as the answer, newest error and newest {@link CHAT_TOOLS_MAX} tool calls. `id`
- * must be a UUID: the route checks it first. Texts are cut to {@link MAX_TEXT} in the query.
+ * cost, `summary` as the answer, newest error and newest {@link CHAT_TOOLS_MAX} tool calls, and
+ * `unavailable` when the run failed with no `start` event (it never launched). A retried turn has
+ * no answer until its new run is linked. `id` must be a UUID: the route checks it first. Texts are
+ * cut to {@link MAX_TEXT} in the query.
  */
 export async function readChat(
   sql: postgres.Sql,
@@ -67,12 +69,15 @@ export async function readChat(
         endedAt: Date | null
         costMicros: string | number | null
         resultJson: string | null
+        launched: boolean
       }[]
     >`
       SELECT * FROM (
         SELECT t.id, t.text, t.asked_at AS "askedAt", t.run_id AS "runId", r.status,
           r.started_at AS "startedAt", r.ended_at AS "endedAt", r.cost_micros AS "costMicros",
-          r.result::text AS "resultJson"
+          r.result::text AS "resultJson",
+          EXISTS (SELECT 1 FROM run_events e
+                   WHERE e.run_id = r.id AND e.kind = ${RunEventKind.Start}) AS launched
         FROM chat_turns t LEFT JOIN runs r ON r.id = t.run_id
         WHERE t.chat_id = ${id}
         ORDER BY t.asked_at DESC, t.id DESC LIMIT ${CHAT_TURNS_MAX}
@@ -126,6 +131,7 @@ export async function readChat(
           text: parseReport(turn.resultJson)?.summary ?? null,
           error: errors.get(turn.runId) ?? null,
           tools: tools.get(turn.runId) ?? [],
+          unavailable: turn.status === RunStatus.Failed && !turn.launched,
         } satisfies ChatAnswer,
       })),
     }
@@ -135,7 +141,9 @@ export async function readChat(
 /**
  * The {@link CHATS_MAX} chats asked in last as of `now`, those about run `runId` only when it is
  * not `null`: each with its first question cut to {@link CHAT_FIRST_QUESTION_MAX} characters, its
- * last question's time, its number of turns and the sum of its answering runs' costs.
+ * last question's time, its number of turns and the sum of its answering runs' costs. A turn
+ * counts the run linked to it now, so a run a retry replaced no longer counts here (Spend still
+ * counts it once).
  */
 export async function readChats(
   sql: postgres.Sql,

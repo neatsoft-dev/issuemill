@@ -28,6 +28,7 @@ import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
 import {
   accountOutsideGroup,
   failureHold,
+  limitHold,
   noAccount,
   PAUSE_SET_EVENT,
   Provider,
@@ -1894,6 +1895,29 @@ async function heldBefore(
     VALUES (${account}, ${until}, ${uuidV7()}, ${wait}, ${new Date(until.getTime() - 60_000)})`
   return until
 }
+
+Deno.test(`a read run on a held account is refused with the hold's message and leaves nothing, a lapsed hold does not refuse, and a write run is not refused`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const limit = await heldBefore(w, null, 60_000)
+    expect((await start(w.deps, INPUT)).body).toEqual({
+      success: false,
+      error: limitHold(`personal`, limit.toISOString()),
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+    await started(w, { ...INPUT, mode: RunMode.Write })
+    // A hold the failed leads set refuses in its own words.
+    await sql`DELETE FROM engine_account_holds`
+    const failed = await heldBefore(w, 15, 60_000)
+    expect((await start(w.deps, { ...INPUT, mode: RunMode.Plan })).body).toEqual({
+      success: false,
+      error: failureHold(`personal`, failed.toISOString()),
+    })
+    await sql`UPDATE engine_account_holds SET until = ${new Date(w.clock.at - 1000)}`
+    await started(w)
+  })
+})
 
 const pauseAudits = (sql: postgres.Sql) =>
   sql<{ actorUserId: number | null; details: Record<string, string | null> }[]>`

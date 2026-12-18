@@ -191,6 +191,12 @@ export class EngineChatSendCommand implements Command<EngineWritePayload, Engine
   constructor(public data: EngineWritePayload) {}
 }
 
+/** An administrator has a chat question answered again (docs/engine-runs.md, "Chat questions"). */
+export class EngineChatRetryCommand implements Command<EngineWritePayload, EngineChatSendResult> {
+  __resultType?: EngineChatSendResult
+  constructor(public data: EngineWritePayload) {}
+}
+
 /** A project "Add project" registered: its name, its repository `<owner>/<name>`, its account. */
 export interface EngineProjectAddResult {
   name: string

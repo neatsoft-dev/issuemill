@@ -169,6 +169,7 @@ Deno.test(`an answering run that runs has no text and no end yet`, async () => {
       text: null,
       error: null,
       tools: [],
+      unavailable: false,
     })
   })
 })
@@ -212,6 +213,31 @@ Deno.test(`a failed answering run answers its newest error`, async () => {
     const answer = (await readBoth(sql, app, id))?.turns[0].answer
     expect(answer).toMatchObject({ status: `failed`, text: null })
     expect(answer?.error).toBe(`the project has no account`)
+    expect(answer?.unavailable).toBe(true)
+  })
+})
+
+Deno.test(`an answer is unavailable only when its run failed with no start event`, async () => {
+  await withSchema(async (sql, app) => {
+    const id = await chat(sql, null, 1)
+    const cases = [
+      [RunStatus.Failed, false, true],
+      [RunStatus.Failed, true, false],
+      [RunStatus.Done, false, false],
+      [RunStatus.Done, true, false],
+      [RunStatus.Running, true, false],
+    ] as const
+    for (const [index, [status, launched]] of cases.entries()) {
+      const answering = await run(sql, 2 + index, status)
+      if (launched) await events(sql, answering, RunEventKind.Start, [`brief`], 2 + index)
+      await turn(sql, id, `question ${index}`, 2 + index, answering)
+    }
+    await turn(sql, id, `no run yet`, 20, null)
+    const turns = (await readBoth(sql, app, id))!.turns
+    expect(turns.map((t) => t.answer?.unavailable ?? null)).toEqual([
+      ...cases.map(([, , unavailable]) => unavailable),
+      null,
+    ])
   })
 })
 

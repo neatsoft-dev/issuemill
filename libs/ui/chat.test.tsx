@@ -77,6 +77,7 @@ const answer = (over: Partial<ChatAnswer> = {}): ChatAnswer => ({
   text: `It waited on CI for 40 minutes.`,
   error: null,
   tools: [{ at: `2026-11-29T10:00:30.000Z`, detail: `Read runs table` }],
+  unavailable: false,
   ...over,
 })
 

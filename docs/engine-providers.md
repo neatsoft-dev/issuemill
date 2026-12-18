@@ -32,7 +32,9 @@ the set changes. Remove one of the two folders to offer it again.
 - A read or planning run (a chat, a planning pass, the retro) always starts Claude Code: on the
   project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
   single available Claude account in its own group. Its brief and its tool
-  limits (`--allowedTools`, `dontAsk`) are Claude Code's.
+  limits (`--allowedTools`, `dontAsk`) are Claude Code's. `start` refuses it, with the hold's
+  message and no run, while its account has a hold that has not ended (`engine_account_holds`);
+  a write or lead run is not refused by it.
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
 

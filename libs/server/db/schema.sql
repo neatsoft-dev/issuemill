@@ -3170,6 +3170,8 @@ CREATE TABLE chat_turns (
     asked_at TIMESTAMPTZ(3) NOT NULL,
     -- The read run that answers the turn; NULL until one starts.
     run_id UUID REFERENCES runs (id),
+    -- The id of the run a retry made the starter start (NULL: the turn's own id).
+    retry_id UUID,
     CONSTRAINT chat_turns_text_check CHECK (char_length(text) BETWEEN 1 AND 4000)
 );
 
