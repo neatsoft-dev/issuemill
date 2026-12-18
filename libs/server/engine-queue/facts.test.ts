@@ -29,7 +29,7 @@ function ran(stdout: string, code = 0, stderr = ``): RunCommandResult {
 
 interface World {
   deps: FactsDeps
-  calls: { argv: string[]; cwd?: string }[]
+  calls: { argv: string[]; cwd?: string; clean?: true }[]
   /** The body each `gh pr edit` wrote. */
   written: string[]
 }
@@ -81,8 +81,8 @@ function world(options: {
     scan: (text) =>
       Promise.resolve(!(options.flagged ?? []).some((name) => text.includes(`**${name}**`))),
     factTimeoutMs: 20,
-    exec: (argv, { cwd, signal }) => {
-      calls.push({ argv, cwd })
+    exec: (argv, { cwd, signal, clean }) => {
+      calls.push({ argv, cwd, clean })
       const line = argv.join(` `)
       if (line.startsWith(`git -C ${TREE} ls-files`)) {
         return Promise.resolve(ran(``, options.tracked ? 0 : 1))
@@ -270,7 +270,11 @@ Deno.test(`it runs each fact in the worktree and writes its command, exit code a
   const outcome = await main([`7`, FILE], w.deps)
   expect(outcome).toEqual({ code: 0, text: `facts written: 4 at ${HEAD} to acme/ringmaster#7` })
   const fact = w.calls.find((c) => c.argv[0] === `grep`)!
-  expect(fact).toEqual({ argv: [`grep`, `-c`, `x`, `a.ts`], cwd: TREE })
+  expect(fact).toEqual({ argv: [`grep`, `-c`, `x`, `a.ts`], cwd: TREE, clean: true })
+  // The git and gh steps keep the engine's environment.
+  const steps = w.calls.filter((c) => c.argv[0] === `git` || c.argv[0] === `gh`)
+  expect(steps.length).toBeGreaterThan(0)
+  expect(steps.some((c) => c.clean)).toBe(false)
   const [body] = w.written
   expect(body.startsWith(`<!-- agent -->\n\nIntro.\n\n${BEGIN}\n`)).toBe(true)
   expect(body).toContain(`**count** · \` grep -c x a.ts \` · exit 0\n\n\`\`\`text\n3\n\`\`\``)

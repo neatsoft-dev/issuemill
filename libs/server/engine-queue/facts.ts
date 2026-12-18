@@ -33,7 +33,7 @@ export const BEGIN = `<!-- facts -->`
 export const END = `<!-- /facts -->`
 
 /** How long one fact's command may run before it is killed. */
-export const FACT_TIMEOUT_MS = 60_000
+export const FACT_TIMEOUT_MS = 180_000
 
 /** How long one `git` or `gh` call may take. */
 export const STEP_TIMEOUT_MS = 60_000
@@ -45,10 +45,13 @@ export const MAX_CHARS = 3_000
 /** How the command is called. */
 export const USAGE = `usage: engine:facts <pr-number> <facts-file> [--worktree <dir>]`
 
-/** Runs a program from an argument list, in `cwd` when given, killed when `signal` aborts. */
+/**
+ * Runs a program from an argument list, in `cwd` when given, killed when `signal` aborts. With
+ * `clean`, the program gets a minimal environment, not the caller's.
+ */
 export type FactExec = (
   argv: string[],
-  options: { signal: AbortSignal; cwd?: string },
+  options: { signal: AbortSignal; cwd?: string; clean?: true },
 ) => Promise<RunCommandResult>
 
 /** What the command needs from the machine. */
@@ -375,7 +378,7 @@ export function checkClaims(body: string, names: ReadonlySet<string>, head: stri
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
   const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
   const timeout = AbortSignal.timeout(ms)
-  const out = await deps.exec(fact.argv, { cwd, signal: timeout })
+  const out = await deps.exec(fact.argv, { cwd, signal: timeout, clean: true })
   const status = out.signal && timeout.aborted
     ? `timed out after ${ms / 1000} s`
     : out.signal

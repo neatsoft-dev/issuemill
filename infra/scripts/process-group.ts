@@ -24,9 +24,11 @@ export const KILL_GRACE_MS = 5_000
 /**
  * A spawner that runs `program` as the leader of a new process group, whose id is the child's pid,
  * and signals the group on abort with `kill`, which takes a negated group id as `Deno.kill` does.
+ * With `env`, the child gets exactly that environment, none of the parent's.
  */
 export function groupSpawnerWith(
   kill: (pid: number, signal: Deno.Signal) => void,
+  env?: Record<string, string>,
 ): CommandSpawner {
   /** Signals the group `pid` leads; a group already gone is no error. */
   const killGroup = (pid: number, signal: Deno.Signal) => {
@@ -38,7 +40,11 @@ export function groupSpawnerWith(
   }
   return (program, { signal, ...options }) => ({
     async output() {
-      const child = new Deno.Command(program, { ...options, detached: true }).spawn()
+      const child = new Deno.Command(program, {
+        ...options,
+        ...(env && { env, clearEnv: true }),
+        detached: true,
+      }).spawn()
       let late: ReturnType<typeof setTimeout> | undefined
       const onAbort = () => {
         killGroup(child.pid, `SIGTERM`)

@@ -19,12 +19,34 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { main as factsCli } from "../../libs/server/engine-queue/facts.ts"
 import { tmpParent } from "./engine-experiment.ts"
-import { groupSpawner } from "./process-group.ts"
+import { groupSpawner, groupSpawnerWith } from "./process-group.ts"
 
 /** The `engine:facts` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`] as const
 
 const fs = runtimeFileSystem
+
+/** The only variables a fact command inherits: the engine's own (`.env`) never reach it. */
+export const FACT_ENV_NAMES = [
+  `HOME`,
+  `PATH`,
+  `LANG`,
+  `LC_ALL`,
+  `USER`,
+  `TMPDIR`,
+  `XDG_RUNTIME_DIR`,
+  `DENO_DIR`,
+] as const
+
+/** The {@link FACT_ENV_NAMES} that `get` finds set; an unset one is left out, not empty. */
+export function factEnv(get: (name: string) => string | undefined): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const name of FACT_ENV_NAMES) {
+    const value = get(name)
+    if (value !== undefined) env[name] = value
+  }
+  return env
+}
 
 /** Runs the facts and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
@@ -33,10 +55,12 @@ export async function main(args: string[]): Promise<number> {
     console.log(`facts not written: neither INIT_CWD nor PWD is set`)
     return 1
   }
+  const cleanSpawner = groupSpawnerWith(Deno.kill, factEnv(processEnv.get))
   const scanDir = await fs.makeTempDir!(tmpParent(processEnv))
   try {
     const outcome = await factsCli(args, {
-      exec: (argv, { signal, cwd }) => runCommand(argv, { signal, cwd, spawn: groupSpawner }),
+      exec: (argv, { signal, cwd, clean }) =>
+        runCommand(argv, { signal, cwd, spawn: clean ? cleanSpawner : groupSpawner }),
       async readText(path) {
         const text = await fs.readText(path)
         if (text === null) throw new Error(`cannot read ${path}`)

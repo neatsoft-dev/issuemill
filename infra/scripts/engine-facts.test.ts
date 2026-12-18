@@ -2,7 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
-import { PERMISSIONS } from "./engine-facts.ts"
+import { FACT_ENV_NAMES, factEnv, PERMISSIONS } from "./engine-facts.ts"
 
 Deno.test(`the engine:facts task holds exactly the permissions its script names`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
@@ -24,4 +24,33 @@ Deno.test(`the lead brief calls engine-facts with the engine env and the task's 
       `--env-file=/opt/ringmaster/infra/envs/.env ${rest.join(` `)} ` +
       `/opt/ringmaster/infra/scripts/engine-facts.ts\`.`,
   )
+})
+
+Deno.test(`a fact command's environment holds the allowlisted names that are set, and no others`, () => {
+  const parent: Record<string, string> = {
+    HOME: `/home/x`,
+    PATH: `/usr/bin`,
+    LANG: `C`,
+    DB_PASS: `secret`,
+    STRIPE_SECRET_KEY: `secret`,
+  }
+  expect(factEnv((name) => parent[name])).toEqual({ HOME: `/home/x`, PATH: `/usr/bin`, LANG: `C` })
+})
+
+Deno.test(`an allowlisted name unset in the parent is absent, not an empty string`, () => {
+  expect(factEnv(() => undefined)).toEqual({})
+  expect(factEnv((name) => (name === `PATH` ? `` : undefined))).toEqual({ PATH: `` })
+})
+
+Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTIME_DIR and DENO_DIR`, () => {
+  expect([...FACT_ENV_NAMES]).toEqual([
+    `HOME`,
+    `PATH`,
+    `LANG`,
+    `LC_ALL`,
+    `USER`,
+    `TMPDIR`,
+    `XDG_RUNTIME_DIR`,
+    `DENO_DIR`,
+  ])
 })

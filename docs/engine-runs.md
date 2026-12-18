@@ -357,10 +357,12 @@ first lines: bash -c 'grep -n BEGIN libs/server/engine-queue/facts.ts | head -3'
 ```
 
 The command runs each fact in the worktree (`--worktree`, else the folder it was called from), one
-at a time, each killed after 60 seconds with its whole process group (a pipe inside `bash -c`
-included), and writes its name, command, status and output between `<!-- facts -->` and
+at a time, each killed after 180 seconds with its whole process group (a pipe inside `bash -c`
+included). A fact command gets only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
+`XDG_RUNTIME_DIR` and `DENO_DIR`, each when the engine has it set, never the engine's own
+environment (its `.env` secrets). The command writes its name, command, status and output between `<!-- facts -->` and
 `<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
-out after 60 s`, `killed by <signal>` or `did not start: <why>`. The output is stripped of terminal
+out after 180 s`, `killed by <signal>` or `did not start: <why>`. The output is stripped of terminal
 colours and keeps its end, where a test run's summary is: the last 40 lines, of those the last whole
 lines within 3,000 characters. They are masked together with the four non-blank lines before the
 cut, so a secret whose name is cut away from its value is still hidden. A marker counts only on a line of

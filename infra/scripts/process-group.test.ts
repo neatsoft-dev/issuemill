@@ -126,3 +126,13 @@ Deno.test(`an abort after the command has ended sends no signal`, async () => {
   expect(out.success).toBe(true)
   expect(signals).toEqual([])
 })
+
+Deno.test(`a spawner given an env runs the child with only that env, none of the parent's`, async () => {
+  const out = await runCommand([`/usr/bin/env`], {
+    spawn: groupSpawnerWith(Deno.kill, { KEPT_BY_TEST: `yes` }),
+  })
+  const lines = out.stdout.split(`\n`)
+  expect(lines).toContain(`KEPT_BY_TEST=yes`)
+  // The test's own process has a PATH (it found `bash`); the child must not inherit it.
+  expect(lines.some((line) => line.startsWith(`PATH=`))).toBe(false)
+})
