@@ -12,6 +12,7 @@ import type { MainCommit } from "../../libs/server/engine-queue/github.ts"
 import {
   afterDeploy,
   afterSkip,
+  childEnv,
   decide,
   exitCode,
   type Facts,
@@ -1285,7 +1286,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     return Promise.resolve(ok(answers[key] ?? ``))
   }
   const deps: UpdateDeps = {
-    ...updateDeps(paths, exec, fs),
+    ...updateDeps(paths, exec, fs, parentEnv),
     github: { mainCommits: () => Promise.resolve([{ oid: NEW, state: `SUCCESS`, contexts: [] }]) },
   }
   expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
@@ -1313,7 +1314,7 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
     seen.push([argv.join(` `), options.cwd])
     return Promise.resolve(argv[1] === `clone` ? no(128, `Permission denied`) : ok())
   }
-  await updatePass(updateDeps(paths, exec, fs))
+  await updatePass(updateDeps(paths, exec, fs, parentEnv))
   expect(seen.filter(([key]) => key.startsWith(PUSH)).map(([, cwd]) => cwd)).toEqual([INSTALL])
 })
 
@@ -1376,4 +1377,92 @@ Deno.test(`the update unit removes the deploy marker however its pass ends`, asy
   expect(values(unit, `ExecStopPost`)).toEqual([
     `-/usr/bin/rm -f %h/.local/state/issuemill/deploying`,
   ])
+})
+
+/** An environment that holds a secret no child may get, besides every variable some child gets. */
+const PARENT_ENV = new Map([
+  [`PATH`, `/bin`],
+  [`HOME`, `/h`],
+  [`SSH_AUTH_SOCK`, `/run/ssh`],
+  [`GH_TOKEN`, `ghp_x`],
+  [`DBUS_SESSION_BUS_ADDRESS`, `unix:path=/run/bus`],
+  [`XDG_RUNTIME_DIR`, `/run/user/1`],
+  [`DB_HOST`, `127.0.0.1`],
+  [`DB_PORT`, `5442`],
+  [`ENGINE_SECRET`, `s3cret`],
+])
+const parentEnv = { get: (name: string) => PARENT_ENV.get(name) }
+
+/** What `exec` receives for the one command `start` runs through the deps. */
+async function childOf(
+  start: (deps: UpdateDeps) => Promise<unknown>,
+): Promise<{ env?: Record<string, string>; clearEnv?: boolean }> {
+  const seen: { env?: Record<string, string>; clearEnv?: boolean }[] = []
+  const exec = (_argv: readonly string[], { env, clearEnv }: RunCommandOptions = {}) => {
+    seen.push({ clearEnv, env })
+    return Promise.resolve(ok())
+  }
+  const paths = { checkout: CLONE, installation: INSTALL, key: null, state: `/h/s`, marker: `/h/m` }
+  await start(updateDeps(paths, exec, memoryFileSystem({}), parentEnv)).catch(() => {})
+  expect(seen).toHaveLength(1)
+  return seen[0]
+}
+
+const ran = (argv: string[]) => childOf((deps) => deps.run(argv, 1000))
+
+Deno.test(`git gets PATH, HOME and SSH_AUTH_SOCK only`, async () => {
+  expect(await ran([`git`, `fetch`])).toMatchObject({
+    clearEnv: true,
+    env: { PATH: `/bin`, HOME: `/h`, SSH_AUTH_SOCK: `/run/ssh` },
+  })
+  expect(Object.keys((await ran([`git`, `fetch`])).env!)).toHaveLength(3)
+})
+
+Deno.test(`gh gets the token and the keyring's session bus besides PATH and HOME`, async () => {
+  const child = await childOf((deps) => deps.github.mainCommits(`owner/repo`))
+  expect(child).toEqual({
+    clearEnv: true,
+    env: {
+      PATH: `/bin`,
+      HOME: `/h`,
+      GH_TOKEN: `ghp_x`,
+      DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/bus`,
+      XDG_RUNTIME_DIR: `/run/user/1`,
+    },
+  })
+})
+
+Deno.test(`deno task env:decrypt gets PATH and HOME only`, async () => {
+  expect(await ran([`deno`, `task`, `env:decrypt`])).toEqual({
+    clearEnv: true,
+    env: { PATH: `/bin`, HOME: `/h` },
+  })
+})
+
+Deno.test(`deno task deploy gets PATH, HOME and SSH_AUTH_SOCK only`, async () => {
+  expect(await ran([`deno`, `task`, `deploy`])).toEqual({
+    clearEnv: true,
+    env: { PATH: `/bin`, HOME: `/h`, SSH_AUTH_SOCK: `/run/ssh` },
+  })
+})
+
+Deno.test(`engine:push gets PATH, HOME, DB_HOST and DB_PORT only`, async () => {
+  expect(await ran([`deno`, `task`, `--config=${INSTALL}/deno.jsonc`, `engine:push`, `x`])).toEqual(
+    {
+      clearEnv: true,
+      env: { PATH: `/bin`, HOME: `/h`, DB_HOST: `127.0.0.1`, DB_PORT: `5442` },
+    },
+  )
+})
+
+Deno.test(`any other command gets PATH and HOME only`, async () => {
+  expect(await ran([`deno`, `task`, `other`])).toEqual({
+    clearEnv: true,
+    env: { PATH: `/bin`, HOME: `/h` },
+  })
+})
+
+Deno.test(`a variable unset in the parent is left out, never set empty`, async () => {
+  const env = childEnv([`git`, `fetch`], { get: (name) => name === `PATH` ? `/bin` : undefined })
+  expect(env).toEqual({ PATH: `/bin` })
 })

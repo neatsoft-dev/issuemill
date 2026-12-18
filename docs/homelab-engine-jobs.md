@@ -366,7 +366,10 @@ before it gathers or deploys; with no key there, the clone keeps the one it has.
 copy leaves the clone clean. The state file below does not depend on the checkout, so the first
 pass in a new clone does not redeploy the deployed commit. Every push of a pass runs the
 installation's `engine:push` from the installation, never from the clone, so a clone that cannot
-be made or decrypted still sends `issuemill: update stuck`.
+be made or decrypted still sends `issuemill: update stuck`. The pass holds the whole installation
+`.env`, but each command it starts gets only its own variables (`childEnv` in
+`infra/scripts/engine-update.ts`): `PATH` and `HOME`, plus `SSH_AUTH_SOCK` for `git` and the
+deploy, `GH_TOKEN` and the keyring's session bus for `gh`, and `DB_HOST` and `DB_PORT` for the push.
 
 Each pass, `deno task engine:update`:
 

@@ -23,7 +23,11 @@ import { type } from "arktype"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import { type EnvReader, exitProcess, processEnv, processId } from "@spy4x/platform/server/process"
-import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
+import {
+  runCommand,
+  type RunCommandOptions,
+  type RunCommandResult,
+} from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import {
   type DeployMarker,
@@ -647,19 +651,51 @@ export function updatePaths(env: EnvReader): UpdatePaths {
   }
 }
 
-/** What a pass needs from this host: `exec` runs each command, `fs` reads and writes files. */
+/** The variables each program or `deno task` gets besides `PATH` and `HOME`. */
+const CHILD_ENV: Record<string, string[]> = {
+  git: [`SSH_AUTH_SOCK`],
+  gh: [`GH_TOKEN`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`],
+  deploy: [`SSH_AUTH_SOCK`],
+  // `--env-file` never overrides a variable already set, so the installation's own `DB_HOST`
+  // (the Compose network's) would lose to these two from `engine-db-env.sh`.
+  "engine:push": [`DB_HOST`, `DB_PORT`],
+}
+
+/**
+ * The environment a child of the pass gets, which starts empty: the process holds the whole
+ * installation `.env`, and a leak in any child (a log line, a crash dump) would carry every secret.
+ * Only the variables the child needs pass, and one unset in `env` is left out.
+ */
+export function childEnv(argv: readonly string[], env: EnvReader): Record<string, string> {
+  const task = argv[0] === `deno` && argv[1] === `task`
+    ? argv.slice(2).find((word) => !word.startsWith(`-`))
+    : undefined
+  const names = [`PATH`, `HOME`, ...CHILD_ENV[task ?? argv[0]] ?? []]
+  return Object.fromEntries(names.flatMap((name) => {
+    const value = env.get(name)
+    return value === undefined ? [] : [[name, value]]
+  }))
+}
+
+/**
+ * What a pass needs from this host: `exec` runs each command with {@link childEnv} only, `fs`
+ * reads and writes files.
+ */
 export function updateDeps(
   paths: UpdatePaths,
   exec: typeof runCommand = runCommand,
   fs: FileSystemPort = runtimeFileSystem,
+  env: EnvReader = processEnv,
 ): UpdateDeps {
+  const start = (argv: readonly string[], options: RunCommandOptions) =>
+    exec(argv, { ...options, clearEnv: true, env: childEnv(argv, env) })
   return {
     checkout: paths.checkout,
     installation: paths.installation,
     key: paths.key,
     fs,
-    run: (argv, ms, cwd = paths.checkout) => exec(argv, { cwd, signal: AbortSignal.timeout(ms) }),
-    github: ghCli((argv, { signal }) => exec(argv, { cwd: paths.checkout, signal })),
+    run: (argv, ms, cwd = paths.checkout) => start(argv, { cwd, signal: AbortSignal.timeout(ms) }),
+    github: ghCli((argv, { signal }) => start(argv, { cwd: paths.checkout, signal })),
     readState: () => readUpdateState(fs, paths.state),
     writeState: async (state) => {
       await atomicWriteJson(fs, paths.state, state, { pid: processId() ?? 0, sequence: 0 })
@@ -703,7 +739,7 @@ export function exitCode(result: PassResult): number {
 export async function main(env: EnvReader = processEnv): Promise<number> {
   let result: PassResult
   try {
-    result = await updatePass(updateDeps(updatePaths(env)))
+    result = await updatePass(updateDeps(updatePaths(env), undefined, undefined, env))
   } catch (error) {
     result = { success: false, error: error instanceof Error ? error.message : String(error) }
   }
