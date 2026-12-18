@@ -149,6 +149,16 @@ Deno.test(`the retro run may scan a body only with the exact gitleaks command`, 
   expect(brief.match(/gitleaks stdin[^`]*/g)).toEqual([`gitleaks stdin --redact <<'EOF'`])
 })
 
+Deno.test(`the retro run may list failed units only with the exact read-only form`, async () => {
+  // The brief's health check reads every failed user unit at once, so an unknown unit cannot fail
+  // unseen. A `:*` rule would also let other `list-units` flags through.
+  expect(RETRO_ALLOW.filter((tool) => tool.includes(`list-units`))).toEqual([
+    `Bash(systemctl --user list-units --all --no-pager --state=failed)`,
+  ])
+  const brief = await Deno.readTextFile(new URL(`./retro-brief.md`, import.meta.url))
+  expect(brief).toContain(`\`systemctl --user list-units --all --no-pager --state=failed\``)
+})
+
 Deno.test(`the retro run may close an issue whose target was met`, () => {
   expect(RETRO_ALLOW).toContain(`Bash(gh issue close:*)`)
 })

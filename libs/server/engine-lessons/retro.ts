@@ -59,6 +59,7 @@ export const RETRO_COMMANDS =
 export const RETRO_ALLOW = [
   `Bash(docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql:*)`,
   `Bash(systemctl --user list-timers:*)`,
+  `Bash(systemctl --user list-units --all --no-pager --state=failed)`,
   `Bash(systemctl --user status:*)`,
   `Bash(journalctl --user:*)`,
   `Bash(gh issue list:*)`,

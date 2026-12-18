@@ -13,6 +13,9 @@ an accidental write but not a deliberate one. Run one `SELECT` per command, neve
 a second `-c` or a backslash command such as `\!`, and never insert, update or delete a row.
 
 Read the engine's timers and units with `systemctl --user list-timers --all --no-pager`,
+`systemctl --user list-units --all --no-pager --state=failed` (once per run: every failed
+`issuemill-engine-*` and other loaded user unit; an `issuemill-run-*` unit is unloaded when it
+stops, so a failed run shows in the table `runs`, not here),
 `systemctl --user status issuemill-engine-dispatcher.service --no-pager` (any
 `issuemill-engine-*` unit) and
 `journalctl --user -u issuemill-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
