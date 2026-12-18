@@ -40,7 +40,14 @@ import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
-import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
+import {
+  emptyParkHeld,
+  emptyParkHold,
+  type EndedRun,
+  idleHold,
+  projectHeld,
+  projectHold,
+} from "./holds.ts"
 import {
   afterMerge,
   finishesAfterMerge,
@@ -109,7 +116,7 @@ import {
 } from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
 import { scheduledItems } from "./rank.ts"
-import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
+import { ceilingFull, noLeadRoom, noSlotIn, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
 import { ownInputs } from "./own-settings.ts"
 import { NO_FOCUS, NO_QUEUED_ITEM, noneStarted, stopReason } from "./stops.ts"
@@ -164,6 +171,19 @@ export const UNREAD_PULLS = `gh could not read the pull requests it names`
  */
 export const PIPELINES_MAX = 5
 
+/**
+ * The most items a pass keeps on standby ({@link TickResult.standby}): queued items that only a
+ * full ceiling or their project's lead limit held back, for the dispatcher to start when a slot
+ * frees (spy4x/issuemill#1318).
+ */
+export const STANDBY_MAX = 2
+
+/**
+ * The most items a pass checks for standby, kept or not, so a queue of items that fail a check
+ * costs at most this many extra GitHub reads per pass.
+ */
+export const STANDBY_TRIES = 4
+
 /** What the tick needs. */
 export interface TickDeps {
   sql: postgres.Sql
@@ -203,11 +223,18 @@ export interface TickResult {
   focus: FocusState[]
   /**
    * The load hold on this pass: `null` when the load was read and does not hold, `undefined` when
-   * it was not read because a pause or the ceiling ended the pass first.
+   * it was not read because a pause or the ceiling ended the pass first. A pass the ceiling
+   * stopped may read the load for its standby items alone, and still answers `undefined`.
    */
   hold: LoadHold | null | undefined
   /** The load signals this pass read, each at most once, for the lead briefs of the same pass. */
   signals: LoadSignals
+  /**
+   * Up to {@link STANDBY_MAX} queued items, in walk order, that only a full ceiling or their
+   * project's lead limit held back, each as the `start` decision the pass would have written for
+   * it. The pass writes nothing for them: see {@link tick}.
+   */
+  standby: Decision[]
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -345,7 +372,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * and a `would_hold_release` row per held queued release. Then a project that just went live has its
  * old queue holds carried into the new queue (`carry-over.ts`); no live project's old hold is read.
  * Then the stops (paused,
- * the overall ceiling), each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
+ * the overall ceiling), each one `stopped` row that ends the pass; a ceiling stop with a live
+ * project then walks the queue rows it read for standby items only ({@link TickResult.standby},
+ * `stoppedStandby`), writing nothing. Then the load hold (`load-hold.ts`): a held pass plans
  * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
  * `tick_load_holds`. The focus's parked lead runs it would continue (`parked.ts`, `focus.ts`):
@@ -376,9 +405,13 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * that finishes a merge never waits on either),
  * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
  * counts as finishing a merge. Every start or would-be start takes a slot in its project and under
- * the ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the
- * parked runs outside the focus continue, and a pass that would start no queued item ends with a
- * `stopped` row. Answers `null` when another tick holds the lock.
+ * the ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row, after
+ * which the walk only looks for standby items. Otherwise the parked runs outside the focus
+ * continue, and a pass that would start no queued item ends with a `stopped` row. A live project's
+ * queued item that only the ceiling or its project's lead limit held back, and that passes every
+ * check a start goes through, is kept on standby: up to {@link STANDBY_MAX}, after at most
+ * {@link STANDBY_TRIES} tries, read-only (docs/engine-queue.md, "Standby items"). Answers `null`
+ * when another tick holds the lock.
  * Throws, writing nothing, when the mirror or a GitHub list cannot be read, or when
  * `deps.signal` has aborted before the pass saves its rows.
  */
@@ -418,7 +451,10 @@ export async function dryTick(deps: TickDeps): Promise<TickResult | null> {
   return await onePass({ ...deps, pins: undefined }, true)
 }
 
-/** One pass of {@link tick}, or of {@link dryTick} when `dry`. */
+/**
+ * One pass of {@link tick}, or of {@link dryTick} when `dry`, with the standby items its walk, or
+ * for a pass the ceiling stopped `stoppedStandby`, found without writing anything.
+ */
 async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null> {
   const now = deps.now()
   const tickId = uuidV7()
@@ -467,6 +503,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     }
     lines.push(...await carryOldHolds(tx, rows, mirrored.held, now))
     const started: Slot[] = []
+    const standby: Decision[] = []
     const reason = stopReason(inputs)
     const signals = readOnce(deps.signals)
     // A pass the pause or the ceiling stops reads no load: `undefined`, not `null` (not held).
@@ -495,6 +532,12 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     const others = inputs.parked.filter((run) => !ofFocus(run))
     if (reason) {
       stop(reason)
+      // Only the ceiling stops a pass that is not paused; its queue rows may still hold standby.
+      // With no focus, a walking pass would start nothing (`NO_FOCUS`), so none is looked for.
+      if (!inputs.paused && inputs.focus.length > 0) {
+        const at = { tx, rows, github: deps.github, conditions: deps.conditions, signals }
+        await stoppedStandby(at, inputs, live, now, focus, overlap, standby)
+      }
     } else if (await continueRuns(inputs.parked.filter(ofFocus))) {
       // The ceiling ended the pass: the old engine reads no focus and plans nothing then.
     } else if (started.length > 0 && ceilingFull(inputs, started)) {
@@ -549,6 +592,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
         headroom,
         overlap,
         lines,
+        standby,
       }, decide)
       // A full ceiling ended the pass with its own row, in the queue or among these continuations.
       if (counts && !await continueRuns(others)) {
@@ -607,7 +651,18 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       decisions,
       stop: ended?.reason ?? room.stop,
     })
-    const result = { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold, signals }
+    const result = {
+      tickId,
+      decisions,
+      lines,
+      waiting,
+      toMerge,
+      room,
+      focus: read,
+      hold,
+      signals,
+      standby,
+    }
     if (dry) throw new DryPass(result)
     return result
   }) as Promise<TickResult | null>
@@ -616,6 +671,76 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     if (error instanceof DryPass) return error.result
     throw error
   })
+}
+
+/** No wake: a pass the ceiling stopped reads no condition. */
+const NO_WAKES: Wakes = { published: new Set(), woken: new Map(), unsettled: new Set(), lines: [] }
+
+/**
+ * The standby items of a pass the ceiling stopped before its walk: {@link pass} in standby-only
+ * mode over the queue rows the pass already read, with no queue build, landing, wake, planner or
+ * parked run, so it writes nothing. It runs only with a queued item of a live project. What it
+ * does not read fails closed, leaving an item out: no wakes, no stale claims, no GitHub
+ * `updatedAt`, no repository renames (`canon` is the identity), and only the claims the mirror and
+ * the rows name pass over an `in-progress` label. The load hold is read on the pass's own
+ * `signals`, as a walking pass reads it, and only holds standby back: the pass records none.
+ */
+async function stoppedStandby(
+  at: {
+    tx: postgres.TransactionSql
+    rows: Rows
+    github: GitHub
+    conditions: ConditionReads
+    signals: LoadSignals
+  },
+  inputs: Inputs,
+  live: ReadonlySet<string>,
+  now: Date,
+  focus: ReadonlySet<string>,
+  overlap: (issue: string) => Promise<string | null>,
+  standby: Decision[],
+): Promise<void> {
+  const { tx, rows } = at
+  const queued = [...rows.items.values()].filter((item) =>
+    item.status === QueueStatus.Queued && live.has(item.project)
+  )
+  if (queued.length === 0) return
+  const hold = await heldBy(inputs.loadLimits, at.signals)
+  const releasing = await unfinishedReleases(tx, live)
+  const claimed = [...rows.items.values()].filter((item) => item.runId !== null)
+    .map((item) => item.issue)
+  await pass(
+    rows,
+    at.github,
+    {
+      ...inputs,
+      merging: [...inputs.merging, ...releasing],
+      releasing: [...inputs.releasing, ...releasing],
+      mergeAfter: [...inputs.mergeAfter, ...afterMerge(rows)],
+    },
+    live,
+    {
+      registered: await registeredProjects(tx),
+      canon: (ref) => ref,
+      started: [],
+      ours: resumable([...inputs.claimed, ...claimed], [], inputs.running),
+      stale: new Set(),
+      updated: new Map(),
+      now,
+      held: hold
+        ? { hold, cap: inputs.loadLimits.finishCap, finishing: inputs.finishing, letThrough: [] }
+        : null,
+      conditions: at.conditions,
+      wakes: NO_WAKES,
+      focus,
+      headroom: hold ? null : await headroomHold(inputs.loadLimits, at.signals),
+      overlap,
+      lines: [],
+      standby,
+      only: true,
+    },
+    () => {},
+  )
 }
 
 /**
@@ -768,6 +893,10 @@ interface PassState {
   overlap: (issue: string) => Promise<string | null>
   /** The pass's output lines, for a read that failed open. */
   lines: string[]
+  /** Where the walk puts the items it keeps on standby ({@link TickResult.standby}). */
+  standby: Decision[]
+  /** The walk only looks for standby items: it writes nothing, as past a full ceiling. */
+  only?: boolean
 }
 
 /** How {@link pass} went through the queue, for the row that ends the pass. */
@@ -795,8 +924,14 @@ function passEnd(
 /**
  * Records each item already waiting as a `skipped` row that takes no slot and counts in no total,
  * then decides each queued item, the focus's first and each group in the `scheduledItems` order:
- * see {@link tick}.
- * Answers `null` when a full ceiling ended the pass, with its `stopped` row written.
+ * see {@link tick}. An item that only a full ceiling or its live project's lead limit holds back
+ * is checked as if its slot were free ({@link standbyStart}) and, when it would start, added to
+ * `state.standby`, at most {@link STANDBY_MAX} items after at most {@link STANDBY_TRIES} tries. A
+ * full ceiling writes its `stopped` row, then the walk goes on in standby-only mode
+ * (`state.only` starts it there): every check still applies, and nothing is decided, changed or
+ * counted.
+ * Answers `null` when a full ceiling ended the pass, with its `stopped` row written, or when the
+ * walk was standby-only from the start.
  */
 async function pass(
   rows: Rows,
@@ -804,8 +939,13 @@ async function pass(
   inputs: Inputs,
   live: ReadonlySet<string>,
   state: PassState,
-  decide: Decide,
+  write: Decide,
 ): Promise<PassCounts | null> {
+  // Standby-only: past a full ceiling, or from the start for a pass the ceiling stopped.
+  let only = state.only === true
+  const decide: Decide = (decision) => {
+    if (!only) write(decision)
+  }
   let starts = 0
   let skipped = 0
   let heldForFocus = 0
@@ -831,7 +971,12 @@ async function pass(
   const releasing = new Set(inputs.releasing)
   const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
   const loadHeld = state.held
+  const standby: QueueItem[] = []
+  let tries = 0
   for (const item of queued) {
+    if (only && (standby.length >= STANDBY_MAX || tries >= STANDBY_TRIES)) break
+    // Before the old queue's requeue read: only a live project's item can be kept.
+    if (only && !live.has(item.project)) continue
     // First of all, before any GitHub read: no run can start for it, so it takes no slot.
     if (!state.registered.has(item.project)) {
       decide({ kind: DecisionKind.Skipped, reason: notRegistered(item.project), ...of(item) })
@@ -907,7 +1052,8 @@ async function pass(
       skipped++
       continue
     }
-    const resting = emptyParkHold(inputs.endedRuns.get(item.issue) ?? [], state.now)
+    const ended = inputs.endedRuns.get(item.issue) ?? []
+    const resting = emptyParkHold(ended, state.now)
     if (resting) {
       decide({ kind: DecisionKind.Skipped, reason: emptyParkHeld(resting), ...of(item) })
       skipped++
@@ -922,97 +1068,159 @@ async function pass(
     }
     const passesLimit = mergeRun?.after === true
     const room = noLeadRoom(item, rows.items.values(), inputs, state.started, passesLimit)
-    if (room?.total) {
-      decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
-      return null
+    if (room?.total && !only) {
+      write({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
+      only = true
     }
-    if (room) {
+    if (room && !room.total) {
       decide({ kind: DecisionKind.Skipped, reason: room.why, ...of(item) })
       skipped++
+    }
+    const at: Ahead = { handoff, direct, finishing, passesLimit, wake, mergeRun, ended }
+    if (room || only) {
+      // Exclusive items, shadow projects, a lead limit of 0 and any other reason than a missing
+      // slot stay out.
+      const kept = room !== null && live.has(item.project) && !item.exclusive &&
+        (inputs.limits.get(item.project) ?? 0) > 0 &&
+        noSlotIn(room.why, item.project) !== null && standby.length < STANDBY_MAX &&
+        tries < STANDBY_TRIES && (!loadHeld ||
+          loadHeld.finishing + loadHeld.letThrough.length + standby.length < loadHeld.cap)
+      if (kept) {
+        tries++
+        const start = await standbyStart(item, rows, github, inputs, live, state, standby, at)
+        if (start) {
+          standby.push(item)
+          state.standby.push(start)
+        }
+      }
       continue
     }
-    const ours = state.ours.has(item.issue)
-    // Its issue closed with the merge, and the run only does the steps after it.
-    const found = finishesAfterMerge(item)
-      ? { stale: false }
-      : await check(github, state.conditions, item, ours, state.now, direct, state.canon)
-    if (
-      `kind` in found &&
-      (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)
-    ) {
-      item.status = found.kind === DecisionKind.Dropped ? QueueStatus.Dropped : QueueStatus.Waiting
-      if (found.kind === DecisionKind.Dropped) item.handoff = null
-      item.reason = found.reason
-      item.waitsOn = found.waitsOn ?? []
+    const { decision, lines } = await startCheck(item, github, live, state, state.started, at)
+    state.lines.push(...lines)
+    if (decision.kind === DecisionKind.Dropped || decision.kind === DecisionKind.Waiting) {
+      item.status = decision.kind === DecisionKind.Dropped
+        ? QueueStatus.Dropped
+        : QueueStatus.Waiting
+      if (decision.kind === DecisionKind.Dropped) item.handoff = null
+      item.reason = decision.reason
+      item.waitsOn = decision.waitsOn
       rows.changed.add(item.issue)
-      decide({ kind: found.kind, reason: found.reason, ...of(item), waitsOn: item.waitsOn })
+      decide(decision)
       continue
     }
-    if (`kind` in found) {
-      decide({ kind: found.kind, reason: found.reason, ...of(item) })
+    decide(decision)
+    if (decision.kind !== DecisionKind.Start && decision.kind !== DecisionKind.WouldStart) {
       skipped++
       continue
     }
-    // A parked item whose pipeline still runs can only wait, so it takes no slot and no cap place.
-    const pending = handoff ? await github.pendingChecks(handoff) : []
-    if (pending.length > 0) {
-      decide({
-        kind: DecisionKind.Skipped,
-        reason: `${CHECKS_RUNNING} ${pending.join(`, `)}`,
-        ...of(item),
-      })
-      skipped++
-      continue
-    }
-    // A continuation decided earlier in the pass works on its issue as a running run does.
-    const mine = item.issue.toLowerCase()
-    const taken = state.started.find((slot) => slot.issue?.toLowerCase() === mine)
-    if (taken?.issue) {
-      decide({ kind: DecisionKind.Skipped, reason: anotherRunWorks(taken.issue), ...of(item) })
-      skipped++
-      continue
-    }
-    const overlap = await state.overlap(item.issue)
-    if (overlap) {
-      decide({ kind: DecisionKind.Skipped, reason: overlap, ...of(item) })
-      skipped++
-      continue
-    }
-    // New work on a live project only: a run that continues a handoff or a merge is past this.
-    const fresh = live.has(item.project) && handoff === undefined && !direct
-    const ownerHeld = fresh ? await ownerHold(github, item.issue) : null
-    if (ownerHeld?.line) state.lines.push(ownerHeld.line)
-    if (ownerHeld?.reason) {
-      decide({ kind: DecisionKind.Skipped, reason: ownerHeld.reason, ...of(item) })
-      skipped++
-      continue
-    }
-    const ended = inputs.endedRuns.get(item.issue) ?? []
-    const covered = fresh ? await coveredHold(github, item.issue, ended, state.now) : null
-    if (covered?.line) state.lines.push(covered.line)
-    if (covered?.reason) {
-      decide({ kind: DecisionKind.Skipped, reason: covered.reason, ...of(item) })
-      skipped++
-      continue
-    }
-    const stale = state.stale.has(item.issue) || found.stale
-    const why = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
-    const { line, reason } = await referencedReason(fresh, github, item.issue, why)
-    if (line) state.lines.push(line)
-    const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
-    const cause = followUpCause(mergeRun, handoff)
-    decide({
-      kind,
-      reason,
-      ...of(item),
-      ...(finishing ? { finishing: true } : {}),
-      ...(cause ? { cause } : {}),
-      ...(stale ? { stale } : {}),
-      ...(passesLimit ? { mergeRun: true } : {}),
-    })
     state.started.push(item)
     loadHeld?.letThrough.push(item.issue)
     starts++
   }
-  return { starts, skipped, heldForFocus }
+  return only ? null : { starts, skipped, heldForFocus }
+}
+
+/** What {@link pass} knows of an item when it asks for its lead slot. */
+interface Ahead {
+  handoff: string | undefined
+  /** The item finishes a merge ({@link mergeRunOf}). */
+  direct: boolean
+  finishing: boolean
+  /** No project limit holds the item back (`MergeRun.after`). */
+  passesLimit: boolean
+  wake: ReturnType<Wakes[`woken`][`get`]>
+  mergeRun: ReturnType<typeof mergeRunOf>
+  /** The issue's ended runs, so its own claim or PR holds nothing ({@link coveredHold}). */
+  ended: readonly EndedRun[]
+}
+
+/**
+ * The decision {@link pass} writes for `item` once it has a lead slot, and the pass's lines for
+ * the reads that failed open; it changes nothing. In order: its issue read live ({@link check}),
+ * which may drop it, make it wait or skip it; a pull request of its handoff with checks running; a
+ * run in `slots` on its issue; a running run that works on it; the owner's hold on new work; else
+ * `start` (its project is live) or `would_start`, with the merged-reference note.
+ */
+async function startCheck(
+  item: QueueItem,
+  github: GitHub,
+  live: ReadonlySet<string>,
+  state: PassState,
+  slots: readonly Slot[],
+  at: Ahead,
+): Promise<{ decision: Decision; lines: string[] }> {
+  const lines: string[] = []
+  const skip = (reason: string) => ({
+    decision: { kind: DecisionKind.Skipped, reason, ...of(item), waitsOn: [] },
+    lines,
+  })
+  const ours = state.ours.has(item.issue)
+  // Its issue closed with the merge, and the run only does the steps after it.
+  const found = finishesAfterMerge(item)
+    ? { stale: false }
+    : await check(github, state.conditions, item, ours, state.now, at.direct, state.canon)
+  if (`kind` in found) {
+    const waitsOn = found.kind === DecisionKind.Skipped ? [] : found.waitsOn ?? []
+    return { decision: { kind: found.kind, reason: found.reason, ...of(item), waitsOn }, lines }
+  }
+  // A parked item whose pipeline still runs can only wait, so it takes no slot and no cap place.
+  const pending = at.handoff ? await github.pendingChecks(at.handoff) : []
+  if (pending.length > 0) return skip(`${CHECKS_RUNNING} ${pending.join(`, `)}`)
+  // A continuation decided earlier in the pass works on its issue as a running run does.
+  const mine = item.issue.toLowerCase()
+  const taken = slots.find((slot) => slot.issue?.toLowerCase() === mine)
+  if (taken?.issue) return skip(anotherRunWorks(taken.issue))
+  const overlap = await state.overlap(item.issue)
+  if (overlap) return skip(overlap)
+  // New work on a live project only: a run that continues a handoff or a merge is past this.
+  const fresh = live.has(item.project) && at.handoff === undefined && !at.direct
+  const ownerHeld = fresh ? await ownerHold(github, item.issue) : null
+  if (ownerHeld?.line) lines.push(ownerHeld.line)
+  if (ownerHeld?.reason) return skip(ownerHeld.reason)
+  const covered = fresh ? await coveredHold(github, item.issue, at.ended, state.now) : null
+  if (covered?.line) lines.push(covered.line)
+  if (covered?.reason) return skip(covered.reason)
+  const stale = state.stale.has(item.issue) || found.stale
+  const why = startReason(item, stale, wokenReason(at.wake) ?? landedReason(item))
+  const { line, reason } = await referencedReason(fresh, github, item.issue, why)
+  if (line) lines.push(line)
+  const cause = followUpCause(at.mergeRun, at.handoff)
+  const decision: Decision = {
+    kind: live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart,
+    reason,
+    ...of(item),
+    waitsOn: [],
+    ...(at.finishing ? { finishing: true } : {}),
+    ...(cause ? { cause } : {}),
+    ...(stale ? { stale } : {}),
+    ...(at.passesLimit ? { mergeRun: true } : {}),
+  }
+  return { decision, lines }
+}
+
+/**
+ * The `start` decision `item` would get if a lead slot were free, or `null`: the room it would
+ * have with no ceiling and no limit for its project, over this pass's starts and the items already
+ * on standby, so an exclusive item still holds it; then {@link startCheck}. It only reads: no
+ * decision, no line, no change to `item` or any row.
+ */
+async function standbyStart(
+  item: QueueItem,
+  rows: Rows,
+  github: GitHub,
+  inputs: Inputs,
+  live: ReadonlySet<string>,
+  state: PassState,
+  standby: readonly Slot[],
+  at: Ahead,
+): Promise<Decision | null> {
+  const slots = [...state.started, ...standby]
+  const free = {
+    running: inputs.running,
+    ceiling: null,
+    limits: new Map([...inputs.limits, [item.project, Infinity]]),
+  }
+  if (noLeadRoom(item, rows.items.values(), free, slots, at.passesLimit)) return null
+  const { decision } = await startCheck(item, github, live, state, slots, at)
+  return decision.kind === DecisionKind.Start ? decision : null
 }

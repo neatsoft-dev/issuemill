@@ -6224,3 +6224,240 @@ Deno.test(`with no live project, a pass keeps the rank order whatever the run ho
     ])
   })
 })
+
+/** The `stopped` row of a pass the mirrored ceiling of 1 ends after one start. */
+const CEILING_STOP = [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`]
+
+/** Shop live under a mirrored ceiling of 1 with lead limit `leads`, signed in. */
+async function liveUnderCeiling(sql: postgres.Sql, leads = 5) {
+  await liveShop(sql, leads)
+  await ownUsage(sql)
+  await meta(sql, `max_leads`, `1`)
+}
+
+/** Adds shop's issue `n` to the new queue as `queued` at rank `n`, `exclusive` or not. */
+const ownQueued = (sql: postgres.Sql, n: number, exclusive = false) =>
+  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, exclusive,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${`${SHOP}#${n}`}, 'shop', 't', 'p1', ${n}, ${QueueStatus.Queued},
+      ${exclusive}, ${NOW}, ${NOW})`
+
+/** A lead run of the old engine running in `project`, which counts under the ceiling. */
+const leadIn = (sql: postgres.Sql, project: string) =>
+  sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status, project)
+    VALUES (${uuidV7()}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code', NULL, 600, 1000000,
+      10, '[]', ${NOW}, 'running', ${project})`
+
+Deno.test(`standby: the item a full ceiling stops at is kept as the start it would be, rows unchanged`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    const result = await tick(deps(sql, github(P1(1), P1(2))))
+    expect(rowsOf(result?.decisions)).toEqual([...STARTS, CEILING_STOP])
+    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
+    expect(result?.standby).toEqual([{
+      kind: DecisionKind.Start,
+      reason: START,
+      project: `shop`,
+      issue: `${SHOP}#2`,
+      rank: 2,
+      waitsOn: [],
+    }])
+    expect((await items(sql)).map((row) => [row.issue, row.status])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Queued],
+      [`${SHOP}#2`, QueueStatus.Queued],
+    ])
+  })
+})
+
+Deno.test(`standby: a pass the ceiling stops before the walk keeps a queued item and writes only its stop`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    await leadIn(sql, `seed`)
+    await ownQueued(sql, 1)
+    const fake = github(P1(1))
+    const result = await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Stopped, null, `a lead run is active`],
+    ])
+    expect(rowsOf(result?.standby)).toEqual(STARTS)
+    expect(result?.hold).toBeUndefined()
+    expect(await loadHolds(sql)).toEqual([])
+    // No queue build: GitHub lists no repository.
+    expect(fake.calls.some((call) => call.includes(`list`))).toBe(false)
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Queued, null],
+    ])
+  })
+})
+
+Deno.test(`standby: an item its project's lead limit skips is kept, with the same skipped row`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    const result = await tick(deps(sql, github(P1(1), P1(2))))
+    expect(rowsOf(result?.decisions)).toEqual([
+      ...STARTS,
+      [DecisionKind.Skipped, `${SHOP}#2`, `shop has 1 of 1 lead runs`],
+    ])
+    // A live project's skipped row is not stored (`insertDecisions`).
+    expect(await held(sql)).toEqual(STARTS)
+    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SHOP}#2`, START]])
+  })
+})
+
+Deno.test(`standby: a shadow project's item at its lead limit is neither read nor kept`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const fake = github(P1(1), P1(2))
+    const result = await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.Skipped, `${SHOP}#2`, `shop has 1 of 1 lead runs`],
+    ])
+    expect(result?.standby).toEqual([])
+    expect(fake.calls.filter((argv) => argv.includes(`view`) && argv.includes(`2`))).toEqual([])
+  })
+})
+
+Deno.test(`standby: an exclusive item is not kept`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    await leadIn(sql, `seed`)
+    await ownQueued(sql, 1, true)
+    const result = await tick(deps(sql, github(issue(1, [`p1-critical`, `exclusive`]))))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Stopped, null, `a lead run is active`],
+    ])
+    expect(result?.standby).toEqual([])
+  })
+})
+
+Deno.test(`standby: a paused engine keeps nothing, even at a full ceiling`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    await leadIn(sql, `seed`)
+    await ownPause(sql)
+    await ownQueued(sql, 1)
+    const fake = github(P1(1))
+    const result = await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Stopped, null, `paused: owner away`],
+    ])
+    expect(result?.standby).toEqual([])
+    expect(fake.calls).toEqual([])
+  })
+})
+
+Deno.test(`standby: a closed or blocked item after the ceiling is not kept and its queue row stays`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    const fake = github(P1(1), P1(2), P1(3))
+    fake.views.set(`${SHOP}#2`, { ...fake.view(P1(2), SHOP), state: `CLOSED` })
+    fake.views.set(`${SHOP}#3`, { ...fake.view(P1(3), SHOP), body: `Needs first: #11` })
+    fake.views.set(`${SHOP}#11`, fake.view(issue(11), SHOP))
+    const result = await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
+    expect(result?.standby).toEqual([])
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
+      [`${SHOP}#1`, QueueStatus.Queued, null],
+      [`${SHOP}#2`, QueueStatus.Queued, null],
+      [`${SHOP}#3`, QueueStatus.Queued, null],
+    ])
+  })
+})
+
+Deno.test(`standby: an item another running run works on is not kept`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    await run(sql, { mode: 1, issue: `${SHOP}#2` })
+    const result = await tick(deps(sql, github(P1(1), P1(2))))
+    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
+    expect(result?.standby).toEqual([])
+  })
+})
+
+Deno.test(`standby: of three items that would start after the ceiling only the first two are kept`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    const result = await tick(deps(sql, github(P1(1), P1(2), P1(3), P1(4))))
+    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
+    expect(rowsOf(result?.standby)).toEqual([
+      [DecisionKind.Start, `${SHOP}#2`, START],
+      [DecisionKind.Start, `${SHOP}#3`, START],
+    ])
+  })
+})
+
+Deno.test(`standby: the walk tries four items at most, so a fifth that would start is not kept`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    const fake = github(P1(1), P1(2), P1(3), P1(4), P1(5), P1(6))
+    for (const n of [2, 3, 4, 5]) {
+      fake.views.set(`${SHOP}#${n}`, { ...fake.view(P1(n), SHOP), state: `CLOSED` })
+    }
+    const result = await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([...STARTS, CEILING_STOP])
+    expect(result?.standby).toEqual([])
+  })
+})
+
+Deno.test(`standby: a live project whose lead limit is 0 has no item kept, even with a focus`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql, 0)
+    // Seed is the focus, so the walk after the ceiling stop runs.
+    await project(sql, SEED, 1)
+    await leadIn(sql, `seed`)
+    await ownQueued(sql, 1)
+    const result = await tick(deps(sql, github(P1(1))))
+    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `a lead run is active`]])
+    expect(result?.standby).toEqual([])
+  })
+})
+
+Deno.test(`standby: a pass the ceiling stops with no focus keeps none and reads nothing`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql, 0)
+    await leadIn(sql, `seed`)
+    await ownQueued(sql, 1)
+    const fake = github(P1(1))
+    const result = await tick(deps(sql, fake))
+    expect(result?.room.stop).toBe(`a lead run is active`)
+    expect(result?.standby).toEqual([])
+    expect(fake.calls).toEqual([])
+  })
+})
+
+Deno.test(`standby: a stopped pass reads nothing for a shadow project's waiting old queue row`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    await project(sql, SEED, 1)
+    await leadIn(sql, `seed`)
+    await ownQueued(sql, 1)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at)
+      VALUES (${uuidV7()}, ${`${SEED}#2`}, 'seed', 't', 'p1', 2, ${QueueStatus.Queued}, ${NOW},
+        ${NOW})`
+    await oldItem(sql, `${SEED}#2`, { status: `waiting`, waitsOn: [`${SEED}#4`], rank: 2 })
+    const fake = github(P1(1))
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.standby)).toEqual(STARTS)
+    expect(fake.calls.filter((argv) => argv.join(` `).includes(`seed`))).toEqual([])
+  })
+})
+
+Deno.test(`standby: under a load hold a pass the ceiling stops keeps no new work and records no hold`, async () => {
+  await withSchema(async (sql) => {
+    await liveUnderCeiling(sql)
+    await leadIn(sql, `seed`)
+    await ownQueued(sql, 1)
+    const result = await tick(deps(sql, github(P1(1)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Stopped, null, `a lead run is active`],
+    ])
+    expect(result?.standby).toEqual([])
+    expect(result?.hold).toBeUndefined()
+    expect(await loadHolds(sql)).toEqual([])
+  })
+})

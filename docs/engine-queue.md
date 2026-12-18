@@ -228,7 +228,7 @@ Any other database error still fails the whole pass, which starts nothing.
    after it was recorded when it has no version, its old queue row has an `unblock:` source, and
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
 2. **The stops**, in the old engine's order: paused, the overall ceiling
-   reached. No dollar amount stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
+   reached. No dollar amount stops a whole pass. The first that holds is one `stopped` row, and the pass ends; a ceiling stop still looks for [standby items](#standby-items), writing nothing. No usage
    percentage stops a pass or holds a project. An account with no sign-in or a refusal still
    running holds only its projects, whose items record `its account is held: …`
    ([Accounts](#accounts)). A group whose projects spent its daily
@@ -515,7 +515,8 @@ Any other database error still fails the whole pass, which starts nothing.
      closed-unmerged pull requests do not count. A failed read adds no note, so the item starts
      as before, and is a line of the output's `queue`. A `would_start` reads nothing.
 
-   A full ceiling ends the pass with a `stopped` row. Otherwise the parked runs outside the focus
+   A full ceiling ends the pass with a `stopped` row; the walk goes on only to find
+   [standby items](#standby-items), writing nothing. Otherwise the parked runs outside the focus
    continue, as step 3 decides them. A pass that would start no queued item then ends with a
    `stopped` row too, `<n> queued item(s) held for the focus: <why>` when the lower limits kept
    items back; a gate-sweep row does not count as a start.
@@ -657,6 +658,24 @@ one, which never runs (`dispatcher: a waiting merge chain is dropped for a newer
 the newer tick read fresher candidates. A chain that fails is one `dispatcher: merge chain failed`
 line, and the next one still runs. On a stop, no chain starts (`dispatcher: stopping, no merge chain
 starts`), a waiting one never runs, and the dispatcher exits once the chain in hand finishes.
+
+### Standby items
+
+A pass also answers up to 2 standby items (`STANDBY_MAX`, `tick.ts`): queued items of a live
+project that only a full ceiling or their project's lead limit held back, each as the `start`
+decision it would have got. An item is checked for standby as if its slot were free: an exclusive
+item, a project in shadow mode or with a lead limit of 0, a pause, the load hold (a finishing item still passes up to the
+hold's cap), a closed or blocked issue, another run on it, and every other reason the walk skips an
+item for still leave it out. The walk checks at most 4
+items for standby (`STANDBY_TRIES`), so it adds at most that many items' GitHub reads to a pass. A
+full ceiling no longer ends the walk at once: it writes its `stopped` row as before, then the walk
+goes on only to find standby items, skipping a shadow project's item before any read. A pass the
+ceiling stops before its walk looks for them, unless the focus is empty, among the queue rows it
+already read, with no queue build, landing, wake or planning run; what it does
+not read (wakes, stale claims, renamed repositories) leaves an item out rather than in. Finding
+standby items only reads: every pass writes the same decision rows and queue rows as before, and
+a pass the ceiling stops records no load hold. Nothing starts them yet; the dispatcher will start
+them when a slot frees ([spy4x/issuemill#1318](https://github.com/spy4x/issuemill/issues/1318)).
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
