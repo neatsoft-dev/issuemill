@@ -2,7 +2,15 @@ import type { APIRequestContext, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
-import { LANGUAGES, shotPath, THEMES, type Walk, WALK_ENV, WIDTHS } from "./fixtures/screen-walk.ts"
+import {
+  LANGUAGES,
+  shotPath,
+  THEMES,
+  type Walk,
+  WALK_ENV,
+  type WalkRole,
+  WIDTHS,
+} from "./fixtures/screen-walk.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 
 /**
@@ -18,13 +26,13 @@ const appBase = "http://app.localhost"
 const adminBase = "http://admin.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
+const SET_ROLE = { operator: 2, admin: 4 }
 
-const raw = process.env[WALK_ENV]
+const raw = Deno.env.get(WALK_ENV)
 const walk: Walk | undefined = raw ? JSON.parse(raw) : undefined
 
-/** A new account, signed out, promoted to operator when `operator` is set. */
-async function account(request: APIRequestContext, operator: boolean): Promise<string> {
+/** A new account, signed out, promoted to operator or administrator when `role` is one. */
+async function account(request: APIRequestContext, role: WalkRole): Promise<string> {
   const email = `e2e-walk-${uuidV7().slice(-8)}@example.com`
   const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
     headers,
@@ -33,9 +41,9 @@ async function account(request: APIRequestContext, operator: boolean): Promise<s
   expect(response.ok(), await response.text()).toBe(true)
   const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
-  if (operator) {
+  if (role === `operator` || role === `admin`) {
     const promoted = await request.post(`${appBase}/api/test/set-role`, {
-      data: { login: email, role: OPERATOR },
+      data: { login: email, role: SET_ROLE[role] },
     })
     expect(promoted.ok(), await promoted.text()).toBe(true)
   }
@@ -71,7 +79,7 @@ if (walk) {
     test.setTimeout(600_000)
     const base = walk.app === `spa` ? appBase : adminBase
     for (const language of LANGUAGES) {
-      const email = walk.role === `guest` ? null : await account(request, walk.role === `operator`)
+      const email = walk.role === `guest` ? null : await account(request, walk.role)
       const device = await browser.newContext({
         locale: language === `ar` ? `ar-EG` : `en-US`,
         timezoneId: `Etc/UTC`,

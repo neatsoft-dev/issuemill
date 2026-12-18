@@ -39,12 +39,13 @@ reads, and the process cap to allow when you run it under one.
 dark, at 390, 360 and 1440 px, on the same stack of its own, and prints the folder under
 `e2e/results/screens/`. Use it instead of writing a spec to look at a screen.
 
-| To look at                 | Command                                       |
-| -------------------------- | --------------------------------------------- |
-| An SPA page, as a new user | `deno task screens /notes`                    |
-| Now, as the operator       | `deno task screens / --as operator`           |
-| A page nobody signed in to | `deno task screens /sign-in --as guest`       |
-| An admin page, as operator | `deno task screens /users --admin`            |
+| To look at                           | Command                                 |
+| ------------------------------------ | --------------------------------------- |
+| An SPA page, as a new user           | `deno task screens /notes`              |
+| Now, as the operator                 | `deno task screens / --as operator`     |
+| A page nobody signed in to           | `deno task screens /sign-in --as guest` |
+| An admin page, as operator           | `deno task screens /users --admin`      |
+| A page only an administrator can use | `deno task screens /chat --as admin`    |
 
 ## The two passes
 

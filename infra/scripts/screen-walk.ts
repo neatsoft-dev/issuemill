@@ -1,8 +1,9 @@
 /**
- * `deno task screens <route> [--admin] [--as guest|user|operator]`: saves one route of the SPA or
- * the admin app as screenshots in English and Arabic, light and dark, at 390, 360 and 1440 px, into
- * a new folder under `e2e/results/screens/` that it prints. It runs `e2e/screen-walk.e2e.ts` on the
- * stack of its own that `deno task e2e:local` starts, so a screen needs no spec to be looked at.
+ * `deno task screens <route> [--admin] [--as guest|user|operator|admin]`: saves one route of the
+ * SPA or the admin app as screenshots in English and Arabic, light and dark, at 390, 360 and 1440
+ * px, into a new folder under `e2e/results/screens/` that it prints. It runs
+ * `e2e/screen-walk.e2e.ts` on the stack of its own that `deno task e2e:local` starts, so a screen
+ * needs no spec to be looked at.
  */
 import { fromFileUrl } from "@std/path"
 import { parseWalkArgs, WALK_ENV, WALK_USAGE } from "../../e2e/fixtures/screen-walk.ts"

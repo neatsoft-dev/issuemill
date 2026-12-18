@@ -5,8 +5,8 @@
  * {@link parseWalkArgs} and hands the result to `e2e/screen-walk.e2e.ts` in {@link WALK_ENV}.
  */
 
-/** Who looks at the route: nobody signed in, a new account, or a new operator. */
-export type WalkRole = `guest` | `user` | `operator`
+/** Who looks at the route: nobody signed in, a new account, operator or administrator. */
+export type WalkRole = `guest` | `user` | `operator` | `admin`
 
 /** Which app serves the route. */
 export type WalkApp = `spa` | `admin`
@@ -29,12 +29,14 @@ export const THEMES = [`light`, `dark`] as const
 /** Two phone widths and a desktop width. */
 export const WIDTHS = [390, 360, 1440] as const
 
-export const WALK_USAGE = `Usage: deno task screens <route> [--admin] [--as guest|user|operator]
+export const WALK_USAGE =
+  `Usage: deno task screens <route> [--admin] [--as guest|user|operator|admin]
   <route>   the path to open, such as /notes
   --admin   open it in the admin app; the default role is then operator
-  --as      who is signed in: guest (nobody), user (the SPA's default) or operator`
+  --as      who is signed in: guest (nobody), user (the SPA's default), operator or admin
+            (an administrator, who sees /chat's question form)`
 
-const ROLES: WalkRole[] = [`guest`, `user`, `operator`]
+const ROLES: WalkRole[] = [`guest`, `user`, `operator`, `admin`]
 
 /**
  * Reads the task's arguments into a walk whose screenshots go to a new folder under `root`, named
@@ -51,7 +53,7 @@ export function parseWalkArgs(args: string[], root: string, now: Date): Walk {
     if (arg === `--admin`) app = `admin`
     else if (arg === `--as`) {
       const value = args[++i]
-      if (!ROLES.includes(value as WalkRole)) fail(`--as takes guest, user or operator`)
+      if (!ROLES.includes(value as WalkRole)) fail(`--as takes guest, user, operator or admin`)
       role = value as WalkRole
     } else if (arg.startsWith(`/`) && !route) route = arg
     else fail(`unknown argument "${arg}"`)

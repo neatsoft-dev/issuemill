@@ -25,6 +25,12 @@ Deno.test("--admin walks the admin app as an operator", () => {
 Deno.test("--as picks who is signed in", () => {
   expect(parseWalkArgs([`/sign-in`, `--as`, `guest`], ROOT, NOW).role).toBe(`guest`)
   expect(parseWalkArgs([`/notes`, `--as`, `operator`], ROOT, NOW).role).toBe(`operator`)
+  expect(parseWalkArgs([`/chat`, `--as`, `admin`], ROOT, NOW).role).toBe(`admin`)
+})
+
+Deno.test("--admin accepts --as admin", () => {
+  const walk = parseWalkArgs([`--admin`, `/users`, `--as`, `admin`], ROOT, NOW)
+  expect([walk.app, walk.role]).toEqual([`admin`, `admin`])
 })
 
 Deno.test("refuses a missing route, an unknown role or argument, and a user in the admin app", () => {
