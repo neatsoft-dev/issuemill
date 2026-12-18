@@ -311,8 +311,11 @@ Any other database error still fails the whole pass, which starts nothing.
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
    queued again. An item held on its manual children (reason `its open children are all manual:
    …`, step 7) is queued again instead once any one child that call found is closed or no longer
-   `manual`; a child it did not find counts as unchanged. A blocker GitHub cannot find counts as open. An open pull request counts as
-   closed when it was last updated over 7 days ago. An open blocker counts as finished
+   `manual`; a child it did not find counts as unchanged. A blocker GitHub cannot find counts as open. An open pull request last updated over 7
+   days ago counts as closed once: only for a row last written before the pull request went
+   stale (its last update plus 7 days). A row written after that, such as by a run that looked at
+   the stale pull request and chose to wait again, keeps waiting until its issue changes or the
+   blocker closes, is finished or is updated again. An open blocker counts as finished
    when its own queue row is dropped and a PR the newest ended run on it (in `runs` or
    `engine_runs`) named in `prs` merged (`finished-blockers.ts`): a library issue can stay open on
    the waiting issue's own work. Only such blockers cost a `gh pr view`, and a failed read counts

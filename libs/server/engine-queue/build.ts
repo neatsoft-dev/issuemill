@@ -27,6 +27,7 @@ import {
   NOT_BEFORE_REF,
   PIPELINES_REF,
   projectOf,
+  PULL_HOLD_MS,
   pullFresh,
   repoOf,
   startDateArrived,
@@ -90,7 +91,10 @@ export function updatedTimes(lists: readonly RepoIssues[]): Map<string, number> 
  * Why the issues a waiting row waits on queue it again, or `null`. It gets only the row's issue
  * refs (no start date, JSR version or pipelines hold), at least one.
  */
-export type IssuesReason = (refs: string[]) => string | null | Promise<string | null>
+export type IssuesReason = (
+  refs: string[],
+  since?: Date | null,
+) => string | null | Promise<string | null>
 
 /**
  * The old engine's rule ({@link requeueReason}): an issue `gh issue view` shows as not open, asked
@@ -111,7 +115,11 @@ export type Finished = ReadonlyMap<string, string>
  * The queue's own rule: every issue the row waits on is closed in `states`, this tick's
  * {@link refreshBlockers}, or is in `finished`, or is an open pull request no longer fresh at
  * `now` ({@link pullFresh}: updated in the last 7 days), so an abandoned pull request never holds the row for good.
- * A ref `states` lacks counts as open, and no `states` (a failed refresh) queues nothing again.
+ * A stale pull request releases the row only once: when the row's last write (`since`) is earlier
+ * than the moment it went stale (its `updatedAt` plus {@link PULL_HOLD_MS}). A row written after
+ * that moment already looked at it and chose to wait again, so it keeps waiting until its issue
+ * changes, the blocker closes or is finished, or an update makes the blocker fresh. A null `since`
+ * (or none) releases as before. A ref `states` lacks counts as open, and no `states` (a failed refresh) queues nothing again.
  * The reason names each finished blocker and its PR, so a library issue left open on the waiting
  * issue's own work no longer holds it.
  */
@@ -120,12 +128,13 @@ export const allIssuesClosed = (
   now: Date,
   finished: Finished = new Map(),
 ): IssuesReason =>
-(refs) => {
+(refs, since) => {
   if (!states) return null
   const open = refs.filter((ref) => states.get(ref.toLowerCase())?.open !== false)
   const stale = open.filter((ref) => {
     const at = states.get(ref.toLowerCase())?.updatedAt
-    return at !== undefined && !pullFresh(at, now)
+    return at !== undefined && !pullFresh(at, now) &&
+      (!since || since.getTime() < Date.parse(at) + PULL_HOLD_MS)
   })
   const held = open.filter((ref) => !stale.includes(ref))
   if (held.length === 0) {
@@ -153,7 +162,8 @@ export const UNNAMED_WAIT_MS = 24 * 60 * 60 * 1000
  * its start date has arrived at `now` while every JSR version it waits on is in `published`, or a
  * JSR version it waits on is in `published`; else, when it
  * waits on issues, what `issues` says of them ({@link anyIssueClosed} for the old engine's queue,
- * {@link allIssuesClosed} for this one). GitHub is never asked about a start date, a JSR version or
+ * {@link allIssuesClosed} for this one, which gets the row's last write so a stale blocker
+ * releases the row only once). GitHub is never asked about a start date, a JSR version or
  * a pipelines hold: a met hold wakes its row through the condition wakes (`wakes.ts`).
  */
 export async function requeueReason(
@@ -184,7 +194,7 @@ export async function requeueReason(
     }
   }
   const refs = issueRefs(row.waitsOn)
-  return refs.length > 0 ? await issues(refs) : null
+  return refs.length > 0 ? await issues(refs, row.updatedAt) : null
 }
 
 /** The entries of `waitsOn` that name an issue: no start date, JSR version or pipelines hold. */

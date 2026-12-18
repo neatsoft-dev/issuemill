@@ -183,6 +183,33 @@ Deno.test(`an open pull request untouched for over 7 days no longer holds a wait
   expect(wake([`acme/seed#20`, `acme/seed#21`])).toBe(null)
 })
 
+Deno.test(`a stale open pull request releases a waiting row once, not after the row was written since`, async () => {
+  const day = 86_400_000
+  // The pull request was last updated 8 days ago, so it went stale 1 day ago.
+  const states = new Map([
+    [`acme/seed#20`, {
+      open: true,
+      title: null,
+      updatedAt: new Date(NOW.getTime() - 8 * day).toISOString(),
+    }],
+  ])
+  const reasonFor = (writtenAgo: number | null) =>
+    requeueReason(
+      allIssuesClosed(states, NOW),
+      item(`acme/seed#1`, {
+        status: QueueStatus.Waiting,
+        waitsOn: [`acme/seed#20`],
+        updatedAt: writtenAgo === null ? null : new Date(NOW.getTime() - writtenAgo),
+      }),
+      new Map(),
+      new Set(),
+      NOW,
+    )
+  expect(await reasonFor(2 * day)).toBe(`acme/seed#20 untouched for over 7 days`)
+  expect(await reasonFor(day / 2)).toBe(null)
+  expect(await reasonFor(null)).toBe(`acme/seed#20 untouched for over 7 days`)
+})
+
 Deno.test(`a waiting item is queued on its start date, and GitHub is not asked about it`, async () => {
   const waiting = (number: number, date: string) =>
     item(`acme/seed#${number}`, { status: QueueStatus.Waiting, waitsOn: [`not before ${date}`] })
