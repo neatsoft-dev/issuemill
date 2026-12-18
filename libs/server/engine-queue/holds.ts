@@ -50,17 +50,29 @@ export interface EndedRun {
 const anyValid = (raw: unknown, entry: typeof Merge | typeof Watch) =>
   Array.isArray(raw) && raw.some((each) => !(entry(each) instanceof type.errors))
 
+/** The `prs` entries of a run's answer, `[]` when it holds no list. */
+const prsOf = (result: unknown): unknown[] => {
+  const prs = (result as { prs?: unknown } | null | undefined)?.prs
+  return Array.isArray(prs) ? prs : []
+}
+
 /**
  * Whether a run parked with nothing to show: no PR, no valid merge or pipeline watch for the tick
- * to wait on, and no tag or release named in its summary or handoff. A `null` result reads as
- * `{}`, as the old `JSON.parse(result ?? '{}')`, and fields are read from any other value as the
- * old code reads them, so a non-object answer is an empty park too.
+ * to wait on, and no tag or release named in its summary or handoff. A PR counts only when the
+ * issue's `previous` ended run did not list it: a PR named again with no merge or watch stored is
+ * no new work (a run that keeps pushing to one open PR normally stores a merge or watch). A `null`
+ * result reads as `{}`, as the old `JSON.parse(result ?? '{}')`, and fields are read from any
+ * other value as the old code reads them, so a non-object answer is an empty park too.
  */
-export function emptyPark(run: Pick<EndedRun, `status` | `result`>): boolean {
+export function emptyPark(
+  run: Pick<EndedRun, `status` | `result`>,
+  previous?: Pick<EndedRun, `result`>,
+): boolean {
   if (run.status !== `parked`) return false
   const result = (run.result ?? {}) as Record<string, unknown>
-  const prs = result.prs as { length?: unknown } | null | undefined
-  return !prs?.length && !anyValid(result.merge, Merge) && !anyValid(result.watch, Watch) &&
+  const seen = prsOf(previous?.result)
+  const prs = prsOf(result).filter((pr) => !seen.includes(pr))
+  return !prs.length && !anyValid(result.merge, Merge) && !anyValid(result.watch, Watch) &&
     !RELEASE_WORDS.test(`${result.summary ?? ``}\n${result.handoff ?? ``}`)
 }
 
@@ -72,7 +84,7 @@ export function emptyPark(run: Pick<EndedRun, `status` | `result`>): boolean {
  */
 export function emptyParkHold(runs: readonly EndedRun[], now: Date): Date | null {
   const last = runs.slice(0, EMPTY_PARK_RUNS)
-  const streak = last.findIndex((run) => !emptyPark(run))
+  const streak = last.findIndex((run, i) => !emptyPark(run, last[i + 1]))
   const parks = streak === -1 ? last.length : streak
   if (parks === 0) return null
   const ended = (last[0].endedAt ?? last[0].startedAt).getTime()

@@ -71,6 +71,27 @@ Deno.test(`a park with a PR is not empty and holds nothing`, () => {
   expect(emptyPark(park({ result: { prs: [] } }))).toBe(true)
 })
 
+const MERGED_PR = `https://github.com/acme/shop/pull/1434`
+const parkNaming = (...prs: string[]) => park({ result: { prs } })
+
+Deno.test(`parks in a row that each name the same PR, with no merge or watch, hold the issue`, () => {
+  // The shape of the runs that looped on one issue: the PR had merged before they started.
+  const runs = Array.from({ length: 5 }, () => parkNaming(MERGED_PR))
+  expect(emptyParkHold(runs, NOW)).toEqual(after(8 * 60))
+})
+
+Deno.test(`a park naming a PR its previous run did not name is not empty`, () => {
+  expect(emptyParkHold([parkNaming(MERGED_PR, `${MERGED_PR}0`), parkNaming(MERGED_PR)], NOW))
+    .toBe(null)
+  expect(emptyParkHold([parkNaming(`${MERGED_PR}0`), parkNaming(MERGED_PR)], NOW)).toBe(null)
+})
+
+Deno.test(`a park that names the same PR as its previous run but stores a merge is not empty`, () => {
+  const merge = [{ pr: `acme/shop#12`, head: HEAD }]
+  const run = park({ result: { prs: [MERGED_PR], merge } })
+  expect(emptyParkHold([run, parkNaming(MERGED_PR)], NOW)).toBe(null)
+})
+
 Deno.test(`a park with a valid merge entry is not empty; an invalid one still is`, () => {
   expect(emptyPark(park({ result: { merge: [{ pr: `acme/shop#12`, head: HEAD }] } })))
     .toBe(false)

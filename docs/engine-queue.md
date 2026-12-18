@@ -411,7 +411,8 @@ Any other database error still fails the whole pass, which starts nothing.
      [Idle holds](#idle-holds)) has not ended (reason
      `its project is held until <ISO time>`, or `until unpaused`); else its last ended runs (up to
      6, any name or mode, newest first; for a live project's issue the own `runs` only) parked
-     with nothing done: no PR, no valid merge or pipeline
+     with nothing done: no PR it did not list before (a PR the
+     issue's previous ended run listed too counts as nothing), no valid merge or pipeline
      watch in the answer, and no tag or release named in its summary or handoff. `n` such parks in
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
