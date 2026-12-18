@@ -1,7 +1,12 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { CHAT_IMAGE_EXPIRY_MINUTES, CHAT_IMAGE_PENDING_MAX, type ChatImage } from "@domain/engine"
+import {
+  CHAT_IMAGE_EXPIRY_MINUTES,
+  CHAT_IMAGE_PENDING_MAX,
+  ChatContext,
+  type ChatImage,
+} from "@domain/engine"
 import {
   deleteChatImage,
   keepChatImage,
@@ -45,7 +50,8 @@ const idsOf = async (sql: postgres.Sql) =>
 async function attach(sql: postgres.Sql, id: string, userId: number) {
   const chat = uuidV7()
   const turn = uuidV7()
-  await sql`INSERT INTO chats (id, user_id, created_at) VALUES (${chat}, ${userId}, ${NOW})`
+  await sql`INSERT INTO chats (id, user_id, created_at, context)
+    VALUES (${chat}, ${userId}, ${NOW}, ${ChatContext.Recent})`
   await sql`
     INSERT INTO chat_turns (id, chat_id, text, user_id, asked_at)
     VALUES (${turn}, ${chat}, ${`what is this`}, ${userId}, ${NOW})`
