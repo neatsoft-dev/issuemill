@@ -18,8 +18,8 @@ Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 - Work only your one issue: never run a wave, start implementers for other issues, or touch the
   owner's freelance repositories or anything outside the issue. An issue whose `Why now` says
   another issue waits on it is yours to build, in any of the owner's repositories.
-- Never refuse your issue because an earlier milestone has open issues: the queue applied
-  milestone order. Only an open blocker makes it `waiting`: one that its "Needs first" or
+- Never refuse your issue because an earlier milestone has open issues: the queue applied that
+  order. Only an open blocker makes it `waiting`: one that its "Needs first" or
   "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
   these names with `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`. A
   `Not before: YYYY-MM-DD` date (UTC) that has arrived is no reason to wait.
@@ -56,7 +56,7 @@ Settle these in the brief:
   (`gh pr list --repo <owner>/<repo> --json number,headRefName,files`), so the implementer keeps
   its edits there small and merges `origin/main` once that PR lands. A PR whose comments carry a
   `gate-passed` marker lands first. A new migration takes a number neither `main` nor an open PR
-  uses. Search open and merged PRs by the issue number and by the failing test's or symptom's name
+  uses. Search open and merged PRs by the issue number and the failing test's or symptom's name
   (`gh pr list --repo <owner>/<repo> --state all --search "<name>"`). A PR other than your own claim
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
   merged, close the issue with a comment that links it and end `done`.
@@ -93,31 +93,32 @@ Settle these in the brief:
 
 - The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
   (global "Build less").
-- Commit and push after each step that passes its checks. You and it push with
+- Commit and push after each passing step. You and it push with
   `run_in_background` inside `timeout 2400` (4200 with a full check) and wait on its output in the
-  same turn under a deadline. Run the full repository check once, after the scoped tests pass; a
+  same turn under a deadline. Run the full check once, after the scoped tests pass; a
   `FULL_CHECK=1` push counts. The host is loaded when `Load`
   shows user CPU pressure above 40% or a CI backlog above 4 pending, or when `uptime`'s 1-minute
   load exceeds `nproc` before a test run. Loaded → run each scoped test once plus format, lint and
   type check, leave the full check, whole integration files and browser tests to CI, and say so
-  in the PR body. Brief reviewers the same.
+  in the PR body. Brief reviewers the same. Before review, run the guards task the repo's
+  `AGENTS.md` names, if any, loaded or not.
 - Before the first review, list in the PR body each branch of every decision the diff adds or
   changes, each path that returns or throws a failure, and, for untrusted input, the worst input
   accepted and its cost in time and memory. Each item gets a test.
-- Never add, loosen or make an exception to a check or a rule (a lint allowance, a private-names
+- Never add, loosen or waive a check or a rule (a lint allowance, a private-names
   entry, a rule's wording) in the issue's PR: name the need in the report, and you land that change
   first (global "Rules about rules").
 - Check each claim before reporting: re-read every claim in the PR body and new comments against
   the code or a measurement, give each fact they state its own line in the facts file, and grep
   every path and test name they name. Each "What changed" or "Checks" bullet ends with
   `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the docs
-  for the issue number and for lists the change makes untrue, and `git grep` docs and code comments
+  for the issue number and for lists the change makes untrue, and `git grep` docs and comments
   for the replaced behaviour's names and phrases; fix each hit in the same PR. After a conflict,
   check each comment still sits above its line. Claim an end-to-end mutation red on its target
   assertion, never a timeout, after two runs, or one when loaded. Create sign-up's test data
   through the real sign-up path.
 - You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
-  files (a `.woodpecker` one too) with Write and Edit, running a multi-line script from a file,
+  files (`.woodpecker` too) with Write and Edit, running a multi-line script from a file,
   never `deno eval`, and searching another checkout with `git -C <path> grep`. A test container
   follows the `tests` skill, "Test services". Never name a `.age` directory or a path in it; a
   worktree's env comes the `git-flow` skill's way ("Env setup"), and a value still missing or
@@ -166,7 +167,7 @@ renamed test, a library child, a new member of an exported `ts-libs` or `preact-
 - A conflict resolved after the gate passed goes to a re-review briefed with
   `git show --remerge-diff <merge commit>` and the tests covering the conflicted files only; then
   comment the new head's gate marker and write that head into `merge`.
-- Never wait on CI in this run: a pushed release tag or a started deploy pipeline ends `parked`
+- Never wait on CI: a pushed release tag or a started deploy pipeline ends `parked`
   with `watch`.
 - A done-when about live data → `Refs #<n>` in the PR body, not `Closes #<n>`. After the merge,
   apply the fix to the existing rows (a re-import, a backfill), run the done-when's check on the
@@ -184,10 +185,10 @@ renamed test, a library child, a new member of an exported `ts-libs` or `preact-
   ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test,
   rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item,
   duplicate-work, library-chain, tooling-bug.
-  Read the open lessons below first and avoid what they describe.
+  Read the open lessons below first and avoid repeating them.
 - A choice between options → decide it by global "Autonomy". Only its "Ask only when" cases and
   the secret-token question (global "TS style") end `blocked` with `decision` filled.
-- Your session compacted twice → stop where you are, note it, and end `parked` with the `wave`
+- Your session compacted twice → note it and end `parked` with the `wave`
   skill's full handoff ("The handoff") in `handoff`.
 - Past 90 minutes since this run started or resumed (a nudge arrives) → start no new subagent or
   review round: let the step in hand finish, push, comment on the issue and end `parked` with the

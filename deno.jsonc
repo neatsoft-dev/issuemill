@@ -436,6 +436,11 @@
       "command": "deno run --allow-run=git --allow-read infra/scripts/clock-check.ts",
       "description": "Fails on a new upper bound on a duration measured from the clock in a tracked test file, beyond infra/scripts/clock-check.allow"
     },
+    "guards": {
+      "command": "deno task test tests/*.test.ts",
+      "description": "The fast repo-wide guards: the focused-test and clock-bound checks and the top-level tests/*.test.ts. Run before asking for review",
+      "dependencies": ["only:check", "clock:check"]
+    },
     "fmt:fix": {
       "command": "deno fmt",
       "description": "Formats every file"

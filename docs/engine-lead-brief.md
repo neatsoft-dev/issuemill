@@ -114,6 +114,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   fix round, cheaper than local reruns. The pre-push hook runs the full check only with
   `FULL_CHECK=1` or a change to `deno.jsonc`, a `deno.json` or `deno.lock`; otherwise it runs a
   scoped check of the changed files.
+- **The guards task.** Repo-wide guards (private names, clock bounds, file size) fail in CI after
+  the gate passed, and a brief cannot list each repo's guards from memory. One task per repo runs
+  them all, and the brief says to run it before review
+  ([#1440](https://github.com/spy4x/issuemill/issues/1440)).
 - **The decision list in the PR body.** A review rejected for an untested case costs a fix round
   and a second review as long as the first.
 - **Edge cases, callers and reuse in the brief.** In a 10-task blind benchmark of implementers,

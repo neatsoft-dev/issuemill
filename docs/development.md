@@ -50,6 +50,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `ts:check`                   | Type check                                                                                      |
 | `only:check`                 | Fails on a focused test (`.only`) in a tracked test file, naming its file and line              |
 | `clock:check`                | Fails on a new upper bound on a duration measured from the clock in a test (below the table)    |
+| `guards`                     | The fast repo-wide guards: `only:check`, `clock:check` and `tests/*.test.ts`; run before review |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
