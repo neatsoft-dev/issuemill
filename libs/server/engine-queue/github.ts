@@ -176,8 +176,8 @@ const PrStateView = type({ state: `"OPEN" | "MERGED" | "CLOSED"` })
 
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
-  `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
-  `baseRefName,headRefName,isCrossRepository,closingIssuesReferences`
+  `author,state,headRefOid,title,isDraft,mergeable,mergeStateStatus,comments,` +
+  `statusCheckRollup,body,baseRefName,headRefName,isCrossRepository,closingIssuesReferences`
 
 /** A pull request as merge on green reads it. A check run has a `name`, a status a `context`. */
 export const MergeView = type({
@@ -187,6 +187,7 @@ export const MergeView = type({
   headRefOid: `string`,
   isDraft: `boolean`,
   mergeable: `string`,
+  mergeStateStatus: `string`,
   "body?": `string | null`,
   /** The branch it merges into, and its own branch, which may live in a fork. */
   baseRefName: `string`,

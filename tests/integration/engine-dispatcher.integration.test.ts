@@ -2156,6 +2156,7 @@ function gatePassedGh() {
     state: `OPEN`,
     isDraft: false,
     mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
     baseRefName: `main`,
     headRefName: `feat/thing`,
     isCrossRepository: false,

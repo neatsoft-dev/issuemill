@@ -23,6 +23,7 @@ import {
   mergeCandidates,
   mergeGreen,
   mergeRefused,
+  MERGING_OFF,
   NO_CI,
   NO_RULE,
   readLog,
@@ -93,6 +94,7 @@ const view = (over: Record<string, unknown> = {}) => ({
   headRefOid: HEAD,
   isDraft: false,
   mergeable: `MERGEABLE`,
+  mergeStateStatus: `CLEAN`,
   baseRefName: `main`,
   headRefName: `feat/thing`,
   isCrossRepository: false,
@@ -3578,5 +3580,393 @@ Deno.test(`a sweep that reposts one stale status while another workflow is queue
   expect(log).toEqual([
     `merge-green: ${PR} held: 2 check(s) are not green; ` +
     `reposted ci/woodpecker/pr/ci as success from pipeline 19/3153`,
+  ])
+})
+
+// PRs behind main on repositories requiring up-to-date branches (`mergeStateStatus: "BEHIND"`).
+
+/** {@link PR} as GitHub calls its merge state `BEHIND`, with `over` on the fresh read. */
+const behind = (over: Record<string, unknown> = {}) => (gh: FakeGh) =>
+  void gh.mergeViews.set(PR, view({ mergeStateStatus: `BEHIND`, ...over }))
+
+Deno.test(`a green gate-passed PR with mergeStateStatus BEHIND merges origin/main and moves the gate marker`, async () => {
+  expect(verdict(candidate(), view({ mergeStateStatus: `BEHIND` }), { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Behind })
+  const { heads, leads, log, merges, writes } = await run([candidate()], behind())
+  expect(merges.calls).toEqual([{
+    pr: PR,
+    head: HEAD,
+    base: `main`,
+    branch: `feat/thing`,
+    fork: false,
+  }])
+  expect(writes.filter((argv) => argv[2] === `merge`)).toEqual([])
+  const comments = posted(writes)
+  expect(comments).toHaveLength(1)
+  expect(comments[0].body).toContain(
+    `<!-- agent -->\nThe engine merged \`origin/main\` into this branch because it is behind the ` +
+      `base branch; the merge applied cleanly. The reviewer gate passed on ${HEAD}.`,
+  )
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`at most one BEHIND PR per repository is updated in one pass, while other repositories still update`, async () => {
+  const six = `${REPO}#6`
+  const seven = `${REPO}#7`
+  const other = `acme/seed#8`
+  const { log, merges, writes } = await run(
+    [
+      candidate(),
+      candidate({ pr: six, item: `${REPO}#2` }),
+      candidate({ pr: seven, item: `${REPO}#3` }),
+      candidate({ pr: other, item: `acme/seed#4` }),
+    ],
+    (gh) => {
+      gh.mergeViews.set(PR, view({ mergeStateStatus: `BEHIND` }))
+      gh.mergeViews.set(six, view({ mergeStateStatus: `BEHIND` }))
+      gh.mergeViews.set(seven, view({ mergeStateStatus: `BEHIND` }))
+      gh.mergeViews.set(other, view({ mergeStateStatus: `BEHIND` }))
+      gh.mainCommits.set(`acme/seed`, GREEN_MAIN)
+      gh.closingPulls.set(`acme/seed`, [])
+    },
+  )
+  expect(merges.calls.map((call) => call.pr)).toEqual([PR, other])
+  expect(writes.filter((argv) => argv[2] === `merge`)).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+    `merge-green: ${six} held: waiting for another behind PR in ${REPO} to update first`,
+    `merge-green: ${seven} held: waiting for another behind PR in ${REPO} to update first`,
+    `merge-green: ${other} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`a CLEAN PR in the same repository merges before a BEHIND PR updates`, async () => {
+  const six = `${REPO}#6`
+  const seven = `${REPO}#7`
+  const order: string[] = []
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges: {
+      calls: [] as MergeMainPull[],
+      mergeMain: (pull: MergeMainPull) => {
+        fakes.merges!.calls.push(pull)
+        order.push(`mergeMain:${pull.pr}`)
+        return Promise.resolve({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+      },
+    },
+  }
+  onMerge(fakes.gh, (merged) => order.push(`merge:${merged}`))
+  const { writes } = await run(
+    [
+      candidate({ pr: six, item: `${REPO}#2` }),
+      candidate(),
+      candidate({ pr: seven, item: `${REPO}#3` }),
+    ],
+    (gh) => {
+      gh.mergeViews.set(PR, view())
+      gh.mergeViews.set(six, view({ mergeStateStatus: `BEHIND` }))
+      gh.mergeViews.set(seven, view({ mergeStateStatus: `BEHIND` }))
+    },
+    undefined,
+    fakes,
+  )
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(order).toEqual([`merge:${PR}`, `mergeMain:${six}`])
+})
+
+Deno.test(`a CLEAN PR made BEHIND by an earlier merge in the same pass merges origin/main instead of failing merge`, async () => {
+  const next = `${REPO}#6`
+  const { merges, writes, log } = await run(
+    [candidate(), candidate({ pr: next, item: `${REPO}#2` })],
+    (gh) => {
+      gh.mergeViews.set(next, view())
+      onMerge(gh, () => void gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` })))
+    },
+  )
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(merges.calls.map((call) => call.pr)).toEqual([next])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: ${next} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`a PR whose gh pr merge fails as out of date merges origin/main and moves the gate marker`, async () => {
+  const error = `GraphQL: Head branch is out of date. Review and try the merge again.`
+  expect(mergeRefused(error)).toBe(true)
+  expect(mergeRefused(`X Pull request ${PR} is not up to date with the base branch`)).toBe(true)
+  const { heads, leads, log, merges, writes } = await run([candidate()], (gh) => {
+    gh.mergeErrors.set(PR, error)
+  })
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(merges.calls.map((call) => call.pr)).toEqual([PR])
+  expect(heads.rows.size).toBe(0)
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`a BEHIND PR from a fork is handed to mergeMain as a fork, stops safely, and does not block other PRs`, async () => {
+  const next = `${REPO}#6`
+  const fakes = mergingTo(
+    stopped(`its head branch lives in a fork, which the engine never pushes`),
+  )
+  const { leads, merges, writes } = await run(
+    [candidate()],
+    behind({ isCrossRepository: true }),
+    undefined,
+    fakes,
+  )
+  expect(merges.calls[0].fork).toBe(true)
+  expect(writes).toEqual([])
+  expect(leads.started).toHaveLength(1)
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect([...fakes.heads.rows.keys()]).toEqual([`${PR}@${HEAD}:${RedAct.Stuck}`])
+
+  // On a second pass, the fork head is already claimed and does not start a second lead run,
+  // while another BEHIND PR in the same repo can still update.
+  const second = await run(
+    [candidate(), candidate({ pr: next, item: `${REPO}#2` })],
+    (gh) => {
+      behind({ isCrossRepository: true })(gh)
+      gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+    },
+    undefined,
+    { ...fakes, merges: fakeMergeMain() },
+  )
+  expect(second.leads.started).toHaveLength(1)
+  expect(second.merges.calls.map((call) => call.pr)).toEqual([next])
+  expect(second.log[0]).toBe(
+    `merge-green: ${PR} held: a lead run already took its stuck head aaaaaaa`,
+  )
+})
+
+Deno.test(`a BEHIND PR whose checks are red or pending, or whose main is red, does not merge main as behind`, async () => {
+  const red = await run([candidate()], behind({ statusCheckRollup: [check(`ci`, `FAILURE`)] }))
+  expect(red.merges.calls).toEqual([])
+  const pending = await run([candidate()], behind({ statusCheckRollup: [check(`ci`, null)] }))
+  expect(pending.merges.calls).toEqual([])
+  const redMain = await run([candidate()], (gh) => {
+    behind()(gh)
+    gh.mainCommits.set(REPO, [commit(`FAILURE`)])
+  })
+  expect(redMain.merges.calls).toEqual([])
+  // The PR fixing red main still updates when BEHIND.
+  const fixPr = await run([candidate({ fixesRedMain: true })], (gh) => {
+    behind()(gh)
+    gh.mainCommits.set(REPO, [commit(`FAILURE`)])
+  })
+  expect(fixPr.merges.calls.map((call) => call.pr)).toEqual([PR])
+})
+
+Deno.test(`a BEHIND PR held by failure pause, shadow mode, issue closure, or merging off behaves safely`, async () => {
+  const paused = await run([candidate({ failurePause: FAILURE_PAUSE })], behind())
+  expect(paused.merges.calls).toEqual([])
+  expect(paused.log).toEqual([
+    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
+  ])
+
+  const six = `${REPO}#6`
+  const shadow = await run(
+    [candidate({ live: false }), candidate({ pr: six, item: `${REPO}#2`, live: false })],
+    (gh) => {
+      behind()(gh)
+      gh.mergeViews.set(six, view({ mergeStateStatus: `BEHIND` }))
+    },
+  )
+  expect(shadow.merges.calls).toEqual([])
+  expect(shadow.writes).toEqual([])
+  expect(shadow.log).toEqual([
+    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
+    `merge-green: ${six} held: waiting for another behind PR in ${REPO} to update first`,
+  ])
+
+  const closedIssue = await run([candidate()], (gh) => {
+    behind({ closingIssuesReferences: [closingRef(1)] })(gh)
+    gh.restIssues.set(`${REPO}#1`, openRest(1, `not_planned`))
+  })
+  expect(closedIssue.merges.calls).toEqual([])
+  expect(closedIssue.log).toEqual([
+    `merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`,
+  ])
+
+  const mergingOff = await run([candidate({ checks: NO_RULE })], behind())
+  expect(mergingOff.merges.calls).toEqual([])
+  expect(mergingOff.log).toEqual([`merge-green: ${PR} held: ${MERGING_OFF}`])
+})
+
+Deno.test(`a BEHIND PR whose merge of main adds nothing is held without blocking another BEHIND PR`, async () => {
+  const next = `${REPO}#6`
+  const calls: MergeMainPull[] = []
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    merges: {
+      calls,
+      mergeMain: (pull) => {
+        calls.push(pull)
+        return Promise.resolve(
+          calls.length === 1
+            ? { kind: MainMerged.Nothing }
+            : { kind: MainMerged.Pushed, head: OTHER, lock: false },
+        )
+      },
+    },
+  }
+  const { leads, log, writes } = await run(
+    [candidate(), candidate({ pr: next, item: `${REPO}#2` })],
+    (gh) => {
+      behind()(gh)
+      gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+    },
+    undefined,
+    fakes,
+  )
+  expect(calls.map((call) => call.pr)).toEqual([PR, next])
+  expect(writes.filter((argv) => argv[2] === `merge`)).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} held: GitHub says it is BEHIND, but origin/main is in its branch at ` +
+    `aaaaaaa already`,
+    `merge-green: ${next} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`a stop during merges counts deferred BEHIND PRs as left for the next pass`, async () => {
+  const stop = new AbortController()
+  const next = `${REPO}#6`
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    signal: stop.signal,
+  }
+  const { log, merges, writes } = await run(
+    [candidate({ pr: next, item: `${REPO}#2` }), candidate()],
+    (gh) => {
+      gh.mergeViews.set(PR, view())
+      gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+      onMerge(gh, () => stop.abort())
+    },
+    undefined,
+    fakes,
+  )
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(merges.calls).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: stopping, 1 PR(s) left for the next pass`,
+  ])
+})
+
+Deno.test(`a CLEAN PR made UNKNOWN by an earlier merge and then BEHIND after the wait merges origin/main`, async () => {
+  const next = `${REPO}#6`
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    wait: () => {
+      fakes.gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+      return Promise.resolve()
+    },
+  }
+  const { log, merges, writes } = await run(
+    [candidate(), candidate({ pr: next, item: `${REPO}#2` })],
+    (gh) => {
+      gh.mergeViews.set(next, view())
+      unknownAfterMerge(gh)
+    },
+    undefined,
+    fakes,
+  )
+  expect(mergesOf(writes)).toEqual([mergeOf(`5`)])
+  expect(merges.calls.map((call) => call.pr)).toEqual([next])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: ${next} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`a deferred BEHIND PR whose gate marker disappears or head moves during an earlier merge is held`, async () => {
+  const next = `${REPO}#6`
+  for (
+    const [over, why] of [
+      [{ comments: [] }, `its head has no passed gate`],
+      [{ headRefOid: OTHER }, `its head moved after the gate`],
+    ] as const
+  ) {
+    const { log, merges, writes } = await run(
+      [candidate({ pr: next, item: `${REPO}#2` }), candidate()],
+      (gh) => {
+        gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+        onMerge(
+          gh,
+          () => void gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND`, ...over })),
+        )
+      },
+    )
+    expect(merges.calls).toEqual([])
+    expect(posted(writes)).toEqual([])
+    expect(log).toEqual([
+      `merge-green: ${PR} merged at aaaaaaa`,
+      `merge-green: ${next} held: ${why}`,
+    ])
+  }
+})
+
+Deno.test(`a deferred BEHIND PR closed during an earlier merge is held without merging main`, async () => {
+  const next = `${REPO}#6`
+  const { log, merges, writes } = await run(
+    [candidate({ pr: next, item: `${REPO}#2` }), candidate()],
+    (gh) => {
+      gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+      onMerge(
+        gh,
+        () => void gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND`, state: `CLOSED` })),
+      )
+    },
+  )
+  expect(merges.calls).toEqual([])
+  expect(posted(writes)).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: ${next} held: it is CLOSED`,
+  ])
+})
+
+Deno.test(`a deferred BEHIND PR is held without merging main when an earlier merge turns main red`, async () => {
+  const next = `${REPO}#6`
+  const { log, merges, writes } = await run(
+    [candidate({ pr: next, item: `${REPO}#2` }), candidate()],
+    (gh) => {
+      gh.mergeViews.set(next, view({ mergeStateStatus: `BEHIND` }))
+      onMerge(gh, () => void gh.mainCommits.set(REPO, [commit(`FAILURE`)]))
+    },
+  )
+  expect(merges.calls).toEqual([])
+  expect(posted(writes)).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: ${next} held: main is red at ddddddd`,
   ])
 })

@@ -6,7 +6,9 @@
  * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`), except one
  * red only in files it does not change while main is green, which gets its base branch merged in
  * first. A PR GitHub calls `CONFLICTING` gets its base branch merged in, or a lead run
- * (`merge-main.ts`); one that is only behind main merges as it is. A PR of a
+ * (`merge-main.ts`); one that is only behind main merges as it is unless GitHub calls its
+ * `mergeStateStatus` `BEHIND`, which merges its base branch in after the pass's merges (at most
+ * one per repository per pass). A PR of a
  * project in shadow mode is read and judged the same way, and only its log line says what would
  * happen. Outcomes are log lines: nothing throws out of a pass, and one PR's failure never stops
  * the next.
@@ -135,6 +137,9 @@ const STUCK_SOURCE = `merge-green: stuck`
  */
 export const MAX_MERGE_FAILURES = 12
 
+/** What `gh pr merge` prints when GitHub refuses the merge because the branch is behind its base. */
+const BEHIND_ERROR = /not up to date|out of date/i
+
 /**
  * What `gh pr merge` prints when GitHub refuses the merge for the PR itself: `gh`'s "is not
  * mergeable" (a conflict, a branch policy, a head behind its base), a check or review a rule
@@ -144,7 +149,7 @@ export const MAX_MERGE_FAILURES = 12
  * unknown text does not count either: a missed count costs one sweep, a wrong one a lead run.
  */
 const REFUSED =
-  /not mergeable|status check|approving review|review is required|rule violation|protected branch|branch was modified|merge conflict/i
+  /not mergeable|status check|approving review|review is required|rule violation|protected branch|branch was modified|merge conflict|not up to date|out of date/i
 
 /** Whether `error`, a failed merge, is GitHub refusing it for the PR ({@link REFUSED}). Pure. */
 export const mergeRefused = (error: string): boolean => REFUSED.test(error)
@@ -297,6 +302,11 @@ export enum MergeAct {
   Red,
   /** GitHub calls it `CONFLICTING`: merge its base branch into it (`merge-main.ts`). */
   MergeMain,
+  /**
+   * Green and mergeable, but GitHub calls `mergeStateStatus` `BEHIND`: merge its base branch into
+   * it after the pass's merges (`merge-main.ts`).
+   */
+  Behind,
 }
 
 /** The decision on one PR. */
@@ -307,6 +317,7 @@ export type Verdict =
   | { act: MergeAct.Merge }
   | { act: MergeAct.Red; urls: string[] }
   | { act: MergeAct.MergeMain }
+  | { act: MergeAct.Behind }
 
 /** The default branch as read for this PR, or why it could not be read. */
 export type MainRead = { commits: readonly MainCommit[] } | { error: string }
@@ -471,7 +482,8 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
   if (checks === NO_CI) return hold(checks)
   if (checks) return { act: MergeAct.Hold, why: checks, checks: true }
   const why = mainHold(main, pr)
-  return why ? hold(why) : { act: MergeAct.Merge }
+  if (why) return hold(why)
+  return view.mergeStateStatus === `BEHIND` ? { act: MergeAct.Behind } : { act: MergeAct.Merge }
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -932,6 +944,45 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeD
 }
 
 /**
+ * What to do about `pr`, read fresh as `view`, which is green and mergeable but behind its base
+ * branch (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date): merge its base
+ * branch into its branch (`merge-main.ts`), at most one PR per repository per pass
+ * (`behindUpdated`) so multiple behind PRs do not stampede CI. A pushed merge moves the gate
+ * marker to the new head and claims the repository's pass slot. A merge that adds nothing holds it
+ * without claiming the slot, and a stopped merge starts a stuck lead run once per head
+ * ({@link settleStuck}) without claiming it. A shadow PR only says what would happen and claims
+ * the slot.
+ */
+async function settleBehind(
+  pr: MergeCandidate,
+  view: MergeView,
+  deps: MergeDeps,
+  behindUpdated: Set<string>,
+): Promise<string> {
+  const repo = repoOf(pr.pr)
+  if (behindUpdated.has(repo)) return behindHeld(repo)
+  const head = pr.head.slice(0, 7)
+  const base = `origin/${view.baseRefName}`
+  if (!pr.live) {
+    behindUpdated.add(repo)
+    return `would merge main (${base}) into its branch at ${head}`
+  }
+  if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) {
+    return `held: a lead run already took its stuck head ${head}`
+  }
+  const { merged, line } = await mergeBase(pr, view, `it is behind the base branch`, deps)
+  if (line !== null) {
+    behindUpdated.add(repo)
+    return line
+  }
+  if (merged.kind === MainMerged.Nothing) {
+    return `held: GitHub says it is BEHIND, but ${base} is in its branch at ${head} already`
+  }
+  const why = `it is behind ${base} and the engine could not merge it in: ${merged.why}`
+  return await settleStuck(pr, why, deps)
+}
+
+/**
  * What to do about `pr`, whose every red pipeline, `pipelines`, was canceled: restart them once per
  * head ({@link RedAct.Restarted}, claimed first), as a passing fault is in {@link settleRed}. All
  * restarted gives the pending clock back, so the new pipelines get the full wait; a refused one
@@ -1117,25 +1168,55 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
   return { reposted, queued, notes }
 }
 
+const behindHeld = (repo: string) =>
+  `held: waiting for another behind PR in ${repo} to update first`
+
+/**
+ * Settles a PR whose {@link verdict} is {@link MergeAct.Behind} (or whose merge failed as out of
+ * date), checking the repository's pass slot (`behindUpdated`) first so remaining behind PRs in
+ * the same repository hold without extra GitHub reads.
+ */
+async function settleBehindPull(
+  pr: MergeCandidate,
+  view: MergeView,
+  deps: MergeDeps,
+  behindUpdated: Set<string>,
+): Promise<string[]> {
+  const repo = repoOf(pr.pr)
+  if (behindUpdated.has(repo)) return [`${pr.pr} ${behindHeld(repo)}`]
+  if (pr.failurePause) {
+    return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
+  }
+  const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
+  const why = await issuesHold(deps.github, pr, issues)
+  if (why) return [`${pr.pr} held: ${why}`]
+  if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
+  return [`${pr.pr} ${await settleBehind(pr, view, deps, behindUpdated)}`]
+}
+
 /**
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
  * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
- * even when that lacks main's newest commits. A live
- * head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them hold
- * it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}), goes
- * to {@link settleStuck}; any other failed merge only holds it. During the engine's failure pause
- * ({@link MergeCandidate.failurePause}) a red or conflicting PR is only held, and a stuck one finds
- * no room for a lead run. A shadow PR only says what it would do. A failure throws, for
- * {@link mergeGreen} to log. A read `defer` lists answers that {@link Defer} instead of acting,
- * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, or one that would
- * merge, before any issue read.
+ * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
+ * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
+ * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
+ * goes to {@link settleStuck}; any other failed merge only holds it. During the engine's failure
+ * pause ({@link MergeCandidate.failurePause}) a red, conflicting or behind PR is only held, and a
+ * stuck one finds no room for a lead run. A shadow PR only says what it would do. A failure throws,
+ * for {@link mergeGreen} to log. A read `defer` lists answers that {@link Defer} instead of acting,
+ * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, one that would
+ * merge, or one that is `BEHIND`, before any issue read. When `outOfDate` is true, an earlier merge
+ * attempt in the same pass already failed as out of date, so a re-read that still lets it merge
+ * updates the branch instead of calling `gh pr merge` a second time.
  */
 async function settlePull(
   pr: MergeCandidate,
   deps: MergeDeps,
   defer: readonly Defer[],
+  behindUpdated = new Set<string>(),
+  outOfDate = false,
 ): Promise<string[] | Defer> {
   const view = await deps.github.mergeView(pr.pr)
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
@@ -1153,7 +1234,8 @@ async function settlePull(
     return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps, rollup)}`]
   }
   // A restart or a merge of main is new work, which the failure pause holds; a merge is not.
-  const starts = decided.act === MergeAct.Red || decided.act === MergeAct.MergeMain
+  const starts = decided.act === MergeAct.Red || decided.act === MergeAct.MergeMain ||
+    decided.act === MergeAct.Behind
   if (starts && pr.failurePause) {
     return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
   }
@@ -1169,6 +1251,10 @@ async function settlePull(
     await deps.github.dropWip(pr.pr, decided.title)
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
+  if (decided.act === MergeAct.Behind || outOfDate) {
+    if (decided.act === MergeAct.Behind && defer.includes(Defer.Behind)) return Defer.Behind
+    return await settleBehindPull(pr, view, deps, behindUpdated)
+  }
   if (defer.includes(Defer.Merge)) return Defer.Merge
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps.github, pr, issues)
@@ -1177,6 +1263,13 @@ async function settlePull(
   if (!pr.live) return [`${pr.pr} would merge at ${head}`]
   const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   if (error !== null) {
+    if (BEHIND_ERROR.test(error)) {
+      if (defer.includes(Defer.Behind)) return Defer.OutOfDate
+      if (pr.failurePause) {
+        return [`${pr.pr} held: the engine paused itself, so it starts no work: ${pr.failurePause}`]
+      }
+      return [`${pr.pr} ${await settleBehind(pr, view, deps, behindUpdated)}`]
+    }
     if (!mergeRefused(error)) return [`${pr.pr} held: gh could not merge it, not counted: ${error}`]
     const { count } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.MergeFailed)
     const tries = `${count} of ${MAX_MERGE_FAILURES} tries at ${head}`
@@ -1249,6 +1342,7 @@ async function issuesHold(
  * repository's other PRs `UNKNOWN` for minutes: a PR that would merge is read again after that
  * first round, right before its merge, and a PR GitHub calls `UNKNOWN` is read again after the
  * others, all such PRs behind one {@link UNKNOWN_WAIT_MS} wait, so each adds no wait of its own.
+ * PRs that are `BEHIND` run after the merges, at most one updated per repository per pass.
  * Never throws.
  */
 export async function mergeGreen(
@@ -1272,29 +1366,53 @@ export async function mergeGreen(
   const settled = refused ? open.filter((pr) => !pr.live) : open
   const merging: MergeCandidate[] = []
   const unknown: MergeCandidate[] = []
+  const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
+  const record = (pr: MergeCandidate, deferred: Defer | null) => {
+    if (!deferred) return
+    if (deferred === Defer.Merge) merging.push(pr)
+    else if (deferred === Defer.Unknown) unknown.push(pr)
+    else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
+  }
   for (const [index, pr] of settled.entries()) {
-    if (stopped(settled.length - index + merging.length + unknown.length, deps)) return
-    const deferred = await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge])
-    if (deferred) (deferred === Defer.Merge ? merging : unknown).push(pr)
+    if (stopped(settled.length - index + merging.length + unknown.length + behind.length, deps)) {
+      return
+    }
+    record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
   }
   for (const [index, pr] of merging.entries()) {
-    if (stopped(merging.length - index + unknown.length, deps)) return
-    if (await settleOrLog(pr, deps, [Defer.Unknown])) unknown.push(pr)
+    if (stopped(merging.length - index + unknown.length + behind.length, deps)) return
+    record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind]))
   }
-  if (unknown.length === 0 || stopped(unknown.length, deps)) return
-  await deps.wait(UNKNOWN_WAIT_MS)
-  for (const [index, pr] of unknown.entries()) {
-    if (stopped(unknown.length - index, deps)) return
-    await settleOrLog(pr, deps, [])
+  if (unknown.length > 0) {
+    if (stopped(unknown.length + behind.length, deps)) return
+    await deps.wait(UNKNOWN_WAIT_MS)
+    for (const [index, pr] of unknown.entries()) {
+      if (stopped(unknown.length - index + behind.length, deps)) return
+      record(pr, await settleOrLog(pr, deps, [Defer.Behind]))
+    }
+  }
+  const behindUpdated = new Set<string>()
+  for (const [index, { pr, outOfDate }] of behind.entries()) {
+    if (stopped(behind.length - index, deps)) return
+    const repo = repoOf(pr.pr)
+    if (behindUpdated.has(repo)) {
+      deps.log(oneLine(`${SOURCE}: ${pr.pr} ${behindHeld(repo)}`))
+      continue
+    }
+    await settleOrLog(pr, deps, [], behindUpdated, outOfDate)
   }
 }
 
-/** Why {@link settlePull} answered without acting, for {@link mergeGreen} to read the PR again. */
+/** Why {@link settlePull} answered without acting, for {@link mergeGreen} to act on later. */
 enum Defer {
   /** GitHub called it `UNKNOWN`: read again after the pass's one {@link UNKNOWN_WAIT_MS} wait. */
   Unknown = 1,
   /** It would merge: read again once every PR of the pass was read, right before its merge. */
   Merge = 2,
+  /** It is behind its base branch: re-read and merge main after the pass's merges. */
+  Behind = 3,
+  /** Its merge failed as out of date: re-read and merge main after the pass's merges. */
+  OutOfDate = 4,
 }
 
 /** Whether `deps.signal` aborted; if so it logs the `left` PRs the next pass takes. */
@@ -1305,10 +1423,16 @@ function stopped(left: number, deps: MergeDeps): boolean {
 }
 
 /** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */
-async function settleOrLog(pr: MergeCandidate, deps: MergeDeps, defer: readonly Defer[]) {
+async function settleOrLog(
+  pr: MergeCandidate,
+  deps: MergeDeps,
+  defer: readonly Defer[],
+  behindUpdated = new Set<string>(),
+  outOfDate = false,
+): Promise<Defer | null> {
   const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
-  const lines = await settlePull(pr, deps, defer).catch(failed)
-  if (!Array.isArray(lines)) return lines
-  for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
+  const result = await settlePull(pr, deps, defer, behindUpdated, outOfDate).catch(failed)
+  if (!Array.isArray(result)) return result
+  for (const line of result) deps.log(oneLine(`${SOURCE}: ${line}`))
   return null
 }

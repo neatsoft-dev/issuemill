@@ -869,6 +869,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
+| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges, at most one per repository per pass |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
@@ -876,8 +877,13 @@ A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commi
 `statusCheckRollup`, and a check run counts only once it is `COMPLETED`. A green check concludes
 `SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
 does not hold a merge. A head that lacks main's newest commits but does not conflict merges as it
-is, without another CI run: the owner chose merge speed over the rare case of two green PRs that
-break main together, which the fix-first rule on a red main then handles. A live PR's fix issue is the one in its repository's own `tick_red_mains`
+is, without another CI run, when the repository allows it (`mergeStateStatus` is not `BEHIND`):
+the owner chose merge speed over the rare case of two green PRs that break main together, which the
+fix-first rule on a red main then handles. When a repository requires branches to be up to date
+(`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
+`origin/<base>` into the PR's branch and moves its gate marker instead, at most one behind PR per
+repository per pass (after any merges in that pass) so multiple behind PRs do not stampede CI; a
+behind PR whose merge of main stops starts a stuck lead run once per head. A live PR's fix issue is the one in its repository's own `tick_red_mains`
 row ([below](#a-red-main-of-a-live-project)); a shadow PR's is the mirrored `engine_red_mains`
 row's. A PR counts as the fix when its own item is the fix issue or the fix issue's stored merge
 entries name it, since one PR can fix both its own issue and the red main. The merge passes `--match-head-commit`, so GitHub refuses it when a push

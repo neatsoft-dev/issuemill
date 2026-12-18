@@ -59,6 +59,7 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
     headRefOid: head.headRefOid,
     isDraft: false,
     mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
     baseRefName: `main`,
     headRefName: `feat/thing`,
     isCrossRepository: false,

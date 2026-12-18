@@ -578,6 +578,7 @@ const MERGE_VIEW = {
   headRefOid: `a`.repeat(40),
   isDraft: false,
   mergeable: `MERGEABLE`,
+  mergeStateStatus: `CLEAN`,
   baseRefName: `main`,
   headRefName: `feat/thing`,
   isCrossRepository: false,
@@ -672,8 +673,8 @@ Deno.test(`the fresh read of a pull request asks for every field the merge and i
     `-R`,
     `acme/shop`,
     `--json`,
-    `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
-    `baseRefName,headRefName,isCrossRepository,closingIssuesReferences`,
+    `author,state,headRefOid,title,isDraft,mergeable,mergeStateStatus,comments,` +
+    `statusCheckRollup,body,baseRefName,headRefName,isCrossRepository,closingIssuesReferences`,
   ]])
 })
 
