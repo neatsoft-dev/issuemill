@@ -38,7 +38,7 @@ them gives none, and the reason asks for an answer on the issue instead. An opti
 with the rest moved to the front of the detail; without one, its first sentence is the label when
 it is at most 80 characters.
 
-A `question` or `manual` row also carries what its body asks of the owner, so the answer panel
+A `question` or `manual` row also carries what its body asks of the owner, so the decision dock
 shows it without a trip to GitHub: the body's `## In short` section, where the agents' issue
 shape states the question or the owner's step, else its first paragraph before any heading.
 Whole-line HTML comments (the `<!-- agent -->` mark) and bold marks are dropped, line breaks stay,

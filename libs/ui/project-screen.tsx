@@ -362,7 +362,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   const queue = queueOrder(overview.queue.open)
   const relations = queueRelations(queue, project, t)
   const recent = overview.runs.slice(0, RECENT_RUNS_SHOWN)
-  // The project's page has no answer panel: a "Needs you" row opens its run or its GitHub item.
+  // The project's page has no answer form: a "Needs you" row opens its run or its GitHub item.
   const needsTargets = waiting.map((row): CursorRow => {
     const { page, github } = waitingTarget(row, runHref)
     return { page, github }

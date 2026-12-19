@@ -70,7 +70,7 @@ export async function answerRow(
     // Before the answered check, so a writer outside the group learns nothing of the row.
     if (!inScope(scope, await readProjectGroup(db, row.project))) return { outcome: `not_waiting` }
     if (row.answer !== null) return { outcome: `answered_already` }
-    // The row's options, validated by readWaiting, are the ones the answer panel offered.
+    // The row's options, validated by readWaiting, are the ones the decision dock offered.
     const options = row.options.map((choice) => choice.label)
     const label = `optionLabel` in input ? input.optionLabel : undefined
     const choice = answerChoice(row.kind, options, option, input.note ?? null, label)

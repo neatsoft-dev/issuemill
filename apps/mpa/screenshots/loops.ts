@@ -111,7 +111,7 @@ const PLANS: Record<FeatureLoop[`name`], LoopPlan> = {
       const row = page.locator(`[data-e2e=now-needs-row]`).filter({ hasText: PARKED_QUESTION })
       await sleep(200)
       await clickLike(page, pointer, row.getByRole(`button`).first())
-      const panel = page.locator(`[data-e2e=now-answer-panel]`)
+      const panel = page.locator(`[data-e2e=decision-dock]`)
       const field = panel.getByLabel(`Your answer`)
       await seen(take, field)
       // Focused without a pointer trip, so the loop stays within 8 seconds.
@@ -119,11 +119,9 @@ const PLANS: Record<FeatureLoop[`name`], LoopPlan> = {
       await page.keyboard.type(LOOP_ANSWER, { delay: 30 })
       await sleep(250)
       await clickLike(page, pointer, panel.getByRole(`button`, { name: `Send answer` }))
-      // The panel says the answer is saved and moves on to the next ask; back on Now, the row
-      // shows the answer.
+      // The dock says the answer is saved and moves on to the next ask; the row shows the answer.
       await seen(take, panel.locator(`[data-e2e=now-answer-status]`).getByText(`Answer saved.`))
       await sleep(250)
-      await clickLike(page, pointer, panel.getByRole(`button`, { name: `Back` }))
       await seen(take, row.filter({ hasText: `Answered:` }))
       await sleep(500)
     },

@@ -94,7 +94,7 @@ them.
 ## Needs you
 
 In the SPA, the rows Now's "Needs you" lists for this run ([engine-asks.md](engine-asks.md#answers-to-needs-you))
-sit after the header, before the report. Each is Now's answer panel body, inline: a decision with
+sit after the header, before the report. Each is the decision dock's answer body, inline: a decision with
 its options and a note, any other ask with **Mark done**. No option is preselected. The answer,
 Undo (in the toast, or Ctrl+Z), the messages and a refusal are Now's. An answered row reads
 "Answered: Ship today · 14:32" and moves below the waiting ones; the page reads the run again. The

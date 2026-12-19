@@ -8,7 +8,7 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
  * The decision dock (spy4x/ringmaster#473): on Projects it shows the oldest decision; answering
  * it makes the row leave and Undo on the dock's line brings it back. A decision opened meanwhile
  * raises the count over the socket, with no reload, and leaves the question being read in place.
- * Now has no dock, since its own list answers there.
+ * Now has the dock too (spy4x/issuemill#1411), and a run page's dock skips that run's own rows.
  */
 
 const appBase = "http://app.localhost"
@@ -159,7 +159,7 @@ test.describe("the decision dock", () => {
     }
   })
 
-  test("on Projects it answers a decision with Undo, counts a new one over the socket, and Now has none", async ({ page, request }) => {
+  test("on Projects it answers a decision with Undo, counts a new one over the socket, and Now has it too", async ({ page, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
     const email = `e2e-decision-dock-${tag}@example.com`
@@ -246,10 +246,11 @@ test.describe("the decision dock", () => {
       await expect(question).toHaveText(`Dock ship ${tag}?`)
       await expect.poll(() => dockCount(toggle)).toBe(1)
 
-      // Now answers in its own list, so it has no dock.
+      // Now has the dock too, and no modal.
       await page.locator(`a[href="/"]`).first().click()
       await expect(page.locator("[data-e2e=now-needs-row]").first()).toBeVisible()
-      await expect(toggle).toHaveCount(0)
+      await expect(toggle).toHaveCount(1)
+      await expect(page.locator("dialog[open]")).toHaveCount(0)
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
@@ -310,6 +311,53 @@ test.describe("the decision dock", () => {
       expect(await dockCount(toggle)).toBe(2)
       await page.locator("[data-e2e=decision-dock-filter-all]").check({ force: true })
       await expect(position).toHaveText(`1 of 2`)
+    } finally {
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
+  test("a run page shows one answer form per row: the dock skips the run's own rows", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-decision-dock-run-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpAdmin(request, email)
+      const own = await openRun(request, `e2e-own-${tag}`)
+      const other = await openRun(request, `e2e-other-${tag}`)
+      asks.push(
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Own ship ${tag}?`,
+          options: [{ label: `Ship today`, detail: `` }, { label: `Wait`, detail: `` }],
+          runId: own,
+          minutesAgo: 20,
+        }),
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Other ship ${tag}?`,
+          options: [{ label: `Yes`, detail: `` }],
+          runId: other,
+          minutesAgo: 30,
+        }),
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await keepOnlyAsks(page, tag)
+      await signIn(page, email, password)
+      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
+      const section = page.locator("[data-e2e=engine-run-needs-you]")
+      await gotoApp(page, `/runs/${own}`, section)
+      // The dock reads the other run's decision; the open run's own row shows in the page only.
+      await expect(question).toHaveText(`Other ship ${tag}?`)
+      await expect(section.getByRole(`heading`, { level: 3 })).toHaveText(`Own ship ${tag}?`)
+      await expect(page.getByRole(`heading`, { name: `Own ship ${tag}?` })).toHaveCount(1)
+      await expect(page.locator("[data-e2e=decision-dock-position]")).toHaveCount(0)
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })

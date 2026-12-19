@@ -635,7 +635,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
 }
 
 /**
- * The run's rows of Now's "Needs you", answered in place: a waiting row as the answer panel's body
+ * The run's rows of Now's "Needs you", answered in place: a waiting row as the dock's answer body
  * ({@link AnswerBody}), an answered one as a line that says with what and when, waiting rows
  * first, as on Now. A row's own keys (`1`–`9`, `e`, `n`) work only while focus is in that row, so
  * they never reach another row or the page ({@link useRowKeys}); its buttons' `hotkey` never

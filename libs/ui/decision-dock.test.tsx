@@ -9,18 +9,13 @@ import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
 import { render } from "preact"
+import { FakeTime } from "@std/testing/time"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import { needsYouCount, waitingKey, type WaitingRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
-import {
-  DecisionDock,
-  type DecisionDockProps,
-  dockOnPage,
-  dockRows,
-  dockVisible,
-} from "./decision-dock.tsx"
+import { DecisionDock, type DecisionDockProps, dockRows, dockVisible } from "./decision-dock.tsx"
 import type { NowAnswer } from "./now-answer-panel.tsx"
 
 const NOW = Date.parse(`2026-11-12T10:00:00.000Z`)
@@ -110,7 +105,6 @@ function Host({ props, calls }: { props: Props; calls: Calls }) {
         onUndo={() => calls.undos++}
         onAnsweredElsewhere={() => calls.elsewhere++}
         singleKeys
-        focusRequest={0}
         runHref={(id) => `/runs/${id}`}
         {...props}
         open={open}
@@ -196,11 +190,7 @@ describe(`what the dock holds`, () => {
     expect(dockRows(rows, RUN).map((row) => row.title)).toEqual([`Other run`])
   })
 
-  it(`is on every page but Now`, () => {
-    expect(dockOnPage(`/`)).toBe(false)
-    for (const path of [`/projects`, `/runs`, `/runs/${RUN}`, `/spend`, `/limits`]) {
-      expect(dockOnPage(path)).toBe(true)
-    }
+  it(`is not visible while nothing waits`, () => {
     expect(dockVisible([], true, null)).toBe(false)
   })
 })
@@ -504,6 +494,35 @@ describe(`answering in the dock`, () => {
     expect(document.activeElement).toBe(question())
     expect(one(`now-answer-status`)!.textContent).toBe(`Answer saved.`)
   })
+
+  it(`marks a manual step done with e, and answers a question with its typed text, trimmed`, async () => {
+    const step = ask({ title: `Step`, kind: `manual`, options: [], context: `` })
+    const typed = ask({ title: `Typed`, kind: `question`, options: [] })
+    const dock = await mount({ rows: [step, typed] })
+    await focus(question()!)
+    await press(`e`, question()!)
+    await dock.set({ rows: [typed] })
+    const field = document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)!
+    await act(() => {
+      field.value = `  Use Postgres  `
+      field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+    const send = [...document.querySelectorAll(`[data-e2e=dock-body] button`)].find((button) =>
+      button.textContent?.includes(`Send answer`)
+    )!
+    await act(() => (send as HTMLElement).click())
+    expect(dock.calls.answers).toEqual([
+      { title: `Step`, answer: {} },
+      { title: `Typed`, answer: { note: `Use Postgres` } },
+    ])
+  })
+
+  it(`says nothing is posted on an outsider's item, and offers Mark done`, async () => {
+    await mount({ rows: [ask({ kind: `outside`, options: [], context: `` })] })
+    const text = one(`dock-body`)!.textContent!
+    expect(text).toContain(`Nothing is posted on an outsider's item.`)
+    expect(text).toContain(`Mark done`)
+  })
 })
 
 describe(`the dock's state and keys`, () => {
@@ -519,9 +538,89 @@ describe(`the dock's state and keys`, () => {
 
   it(`expands and focuses the question on Answer next (a)`, async () => {
     const dock = await mount({ open: false })
-    await dock.set({ focusRequest: 1 })
+    await dock.set({ focusRequest: { key: null } })
     expect(dock.calls.opened).toEqual([true])
     expect(document.activeElement).toBe(question())
+  })
+
+  describe(`a request while the dock is open`, () => {
+    const blinking = () => one(`dock`)!.querySelector(`.outline-accent-600`) !== null
+
+    it(`keeps it open, focuses the question and blinks the panel for about a second`, async () => {
+      using time = new FakeTime()
+      const dock = await mount({ rows: [ask(), ask({ title: `Second` })] })
+      await focus(toggle())
+      await dock.set({ focusRequest: { key: null } })
+      expect(dock.calls.opened).toEqual([])
+      expect(document.activeElement).toBe(question())
+      expect(blinking()).toBe(true)
+      // A repeat press restarts the time: the first one's end does not clear the second's blink.
+      await act(() => time.tickAsync(600))
+      await dock.set({ focusRequest: { key: null } })
+      await act(() => time.tickAsync(600))
+      expect(blinking()).toBe(true)
+      await act(() => time.tickAsync(600))
+      expect(blinking()).toBe(false)
+    })
+
+    it(`shows an outline whose colour fades out by a transition, never an animation, only where motion is welcome`, async () => {
+      const dock = await mount()
+      const panel = () => one(`dock`)!.querySelector(`[class*="outline-color"]`)!
+      expect(panel().className).toContain(`motion-safe:transition-[outline-color]`)
+      expect(panel().className).toContain(`outline-transparent`)
+      await dock.set({ focusRequest: { key: null } })
+      const classes = panel().className
+      expect(classes).toContain(`outline-2`)
+      expect(classes).toContain(`outline-accent-600`)
+      expect(classes).not.toContain(`outline-transparent`)
+      expect(classes).not.toContain(`animate-`)
+    })
+
+    it(`does not blink a collapsed dock it expands`, async () => {
+      const dock = await mount({ open: false })
+      await dock.set({ focusRequest: { key: null } })
+      expect(blinking()).toBe(false)
+    })
+
+    it(`does nothing while no row waits`, async () => {
+      const dock = await mount({ rows: [] })
+      await dock.set({ focusRequest: { key: null } })
+      expect([dock.calls.opened, one(`dock`)]).toEqual([[], null])
+    })
+  })
+
+  describe(`a request for one row`, () => {
+    const rows = [
+      ask({ title: `Third`, since: ago(10) }),
+      ask({ title: `Second`, since: ago(20), kind: `manual`, options: [] }),
+      ask({ title: `First`, since: ago(30) }),
+    ]
+
+    it(`opens a collapsed dock on that row and focuses its question`, async () => {
+      const dock = await mount({ rows, open: false })
+      await dock.set({ focusRequest: { key: waitingKey(rows[2]) } })
+      expect(dock.calls.opened).toEqual([true])
+      expect([question()?.textContent, document.activeElement]).toEqual([`First`, question()])
+    })
+
+    it(`moves an open dock to that row, and to All when its kind is filtered out`, async () => {
+      const dock = await mount({ rows })
+      await act(() => one(`decision-dock-filter-manual`)!.click())
+      expect(question()?.textContent).toBe(`Second`)
+      await dock.set({ focusRequest: { key: waitingKey(rows[0]) } })
+      expect(question()?.textContent).toBe(`Third`)
+      expect((one(`decision-dock-filter-all`) as HTMLInputElement).checked).toBe(true)
+    })
+
+    it(`changes nothing for a row that no longer waits`, async () => {
+      const dock = await mount({ rows })
+      await dock.set({ focusRequest: { key: waitingKey(ask()) } })
+      expect([question()?.textContent, document.activeElement === question()]).toEqual([
+        `Third`,
+        false,
+      ])
+      expect(one(`dock`)!.querySelector(`.outline-accent-600`)).toBeNull()
+    })
   })
 
   it(`collapses on Escape in an empty note and puts focus on the toggle`, async () => {

@@ -2300,8 +2300,6 @@ export default {
     "Not live: showing this run as of {time}. Live updates resume once the server answers.",
   "OfflineCopy.page":
     "Not live: showing this page as of {time}. Live updates resume once the server answers.",
-  "AnswerPanel.previous": "Previous ask",
-  "AnswerPanel.next": "Next ask",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} or {second})",
   "AnswerPanel.runOn": "run on {issue}",

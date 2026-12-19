@@ -4,7 +4,7 @@ import { useLocation, useRoute } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { singleKeys } from "@platform/shortcuts.ts"
-import { DecisionDock, dockRows, dockVisible } from "@ui/decision-dock.tsx"
+import { DecisionDock, dockRows, dockVisible, type FocusRequest } from "@ui/decision-dock.tsx"
 import { useAppText } from "@ui/i18n.ts"
 import { RUN_PATH, runPath } from "@ui/progressive.tsx"
 import { dockSetting } from "../state/decision-dock.ts"
@@ -23,18 +23,18 @@ import { UNDO_KEYS } from "./use-undo-toast.ts"
 
 const network = createOnlineStatus()
 
-/** Raised by `a` (Answer next) on a page with the dock: it expands and focuses its question. */
-const focusRequest = signal(0)
+/** Raised by Answer next (`a`) or a link to one row: the dock expands or blinks, and focuses it. */
+const focusRequest = signal<FocusRequest | null>(null)
 
-/** What `a` does while the dock holds a row; `null` while it holds none, and on Now. */
-export const dockActions = signal<{ answerNext(): void } | null>(null)
+/** What Answer next and a link to a row (by its `waitingKey`) do; `null` while the dock holds none. */
+export const dockActions = signal<{ answerNext(): void; openRow(key: string): void } | null>(null)
 
 /**
  * Wires the decision dock to the rail's read of all projects (`needsYouStore`, which the socket's
  * hints refresh), the shared answer and Undo controller and this device's dock setting. `AppShell`
- * mounts it for the operator on every page but Now. On a run's page it leaves out that run's rows,
+ * mounts it for the operator on every page. On a run's page it leaves out that run's rows,
  * which the page answers in place. While Undo is offered, Ctrl+Z (⌘Z on a Mac) takes the answer
- * back on every page it is mounted on.
+ * back.
  */
 export function DecisionDockView() {
   const [location, navigate] = useLocation()
@@ -73,7 +73,12 @@ export function DecisionDockView() {
   })
   const holds = (shown?.length ?? 0) > 0
   useEffect(() => {
-    dockActions.value = holds ? { answerNext: () => focusRequest.value++ } : null
+    dockActions.value = holds
+      ? {
+        answerNext: () => focusRequest.value = { key: null },
+        openRow: (key) => focusRequest.value = { key },
+      }
+      : null
   }, [holds])
   useEffect(() => () => dockActions.value = null, [])
 

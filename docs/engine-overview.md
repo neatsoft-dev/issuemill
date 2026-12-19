@@ -79,16 +79,15 @@ every app language; durations stay English until #539):
    keeps its link. The title counts only what waits ("Needs you · 3"),
    and reads "Answered" when nothing does.
 
-**Answer next** (`a`), the page's primary action while something waits, opens the oldest unanswered
-row in the answer panel (`libs/ui/now-answer-panel.tsx`, spy4x/ringmaster-prototype#250); a click or Enter on
-an unanswered row opens that row. The panel is a dialog from 640 px up and the whole page below.
-It shows one row as a `DecisionCard`, "2 of 5", its kind, project, run, age and GitHub link, its
-question focused, and under it the row's context: for a GitHub question or manual step, what the
-issue's body asks ([engine-waiting.md](engine-waiting.md#what-it-reads)), as plain text.
-**Previous ask** and **Next ask** show their key where the pointer is fine and list every key in
-their tooltip and `aria-keyshortcuts`: `k` and `j` anywhere in the panel but a text field, and
-Alt+↑ and Alt+↓ (⌥↑ and ⌥↓ on a Mac) everywhere, also while typing a note and with single-key
-shortcuts off. The row:
+**Answer next** (`a`), the page's primary action while something waits, takes the owner to the
+decision dock (spy4x/issuemill#1411): a collapsed dock expands with its question focused, and an
+open one stays open, takes focus and blinks for a second (a static ring under reduced motion). A
+click or Enter on an unanswered row, and the palette's Answer and Mark done, open the dock on that
+row, and on All when the chosen kind hides it. Now has no modal. The dock shows one row as the
+answer body (`libs/ui/now-answer-panel.tsx`, spy4x/ringmaster-prototype#250), "2 of 5", its kind,
+project, run, age and GitHub link, its question focused, and under it the row's context: for a
+GitHub question or manual step, what the issue's body asks
+([engine-waiting.md](engine-waiting.md#what-it-reads)), as plain text. The row:
 
 - a decision, and a GitHub question whose body names valid options: its options, the recommended
   one first and none chosen, by click or `1`–`9`, or the owner's own words (`n`);
@@ -97,16 +96,16 @@ shortcuts off. The row:
   author's item says "Kept here only. Nothing is posted on an outsider's item."
 
 An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
-the card disabled meanwhile. Saved, the row says so at once and the panel moves to the next
-unanswered row (`j` and `k` move too, Escape closes); with none left it closes, and focus goes to
-**Answer next** or the page's title. "Answer saved." or "Marked done." offers **Undo** for 10
-seconds: on a line in the panel while it is open, since toasts sit under the panel's top layer,
-and in a toast once it is closed. Ctrl+Z (⌘Z on a Mac) does the same while Undo is offered, except
-in a field; its hint shows only with a fine pointer. Undo is the command `engine.answer.undo`. A row answered or closed elsewhere meanwhile says "This was
-already answered or closed. Nothing changed." and reads again; any other error shows in the panel.
+the card disabled meanwhile. Saved, the row says so at once and the dock moves to the next
+unanswered row. "Answer saved." or "Marked done." offers **Undo** for 10 seconds: on the dock's
+line while it is open, and in a toast once it is collapsed. Ctrl+Z (⌘Z on a Mac) does the same
+while Undo is offered, except in a field, and undoes once; its hint shows only with a fine pointer.
+Undo is the command `engine.answer.undo`. A row answered or closed elsewhere meanwhile says "This
+was already answered or closed. Nothing changed." and reads again; any other error shows in the
+dock.
 
-**The decision dock** (`libs/ui/decision-dock.tsx`, spy4x/ringmaster#473) answers on every other
-operator page. It is preact-components' `Dock` at the bottom, titled "Needs your answer", and holds
+**The decision dock** (`libs/ui/decision-dock.tsx`, spy4x/ringmaster#473) answers on every
+operator page, Now included. It is preact-components' `Dock` at the bottom, titled "Needs your answer", and holds
 every unanswered row of every project and kind, newest first (blocked rows and the rest answer with
 "Mark done", as on Now). Once two kinds wait, chips above the answer filter it by kind ("All" and
 each kind, with its counts; not kept, and All again when the chosen kind has no rows left), and
@@ -127,7 +126,7 @@ and answering is off. Now, the dock and a run's page share one answer and Undo c
 (`apps/spa/src/views/answer-undo.ts`).
 
 `j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an
-unanswered one in the answer panel, else its run's page, else its GitHub address, in a new tab as a
+unanswered one in the decision dock, else its run's page, else its GitHub address, in a new tab as a
 click opens it. `o` opens it on GitHub, only at `https://github.com/`. Focus landing in a row (Tab,
 a click) moves the highlight there, so one row is highlighted. They match the physical key, so they work on any layout, and
 do nothing in a field, with a modifier, or with single-key shortcuts turned off.

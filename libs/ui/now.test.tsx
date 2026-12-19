@@ -167,7 +167,8 @@ async function mount(
             runHref={(id) => `/runs/${id}`}
             onOpenUrl={(url) => calls.opened.push(url)}
             navigate={(href) => calls.navigated.push(href)}
-            onAnswer={() => {}}
+            onAnswerNext={() => {}}
+            onOpenRow={() => {}}
             {...props}
           />
         </FormatContext.Provider>

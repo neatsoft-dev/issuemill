@@ -2247,8 +2247,6 @@ export default {
     "ライブ更新は停止中です。{time}時点のこの実行を表示しています。サーバーが応答すると、ライブ更新が再開します。",
   "OfflineCopy.page":
     "ライブ更新は停止中です。{time}時点のこのページを表示しています。サーバーが応答すると、ライブ更新が再開します。",
-  "AnswerPanel.previous": "前の確認事項",
-  "AnswerPanel.next": "次の確認事項",
   "AnswerPanel.withKey": "{label}（{key}）",
   "AnswerPanel.withKeys": "{label}（{first} または {second}）",
   "AnswerPanel.runOn": "{issue} の実行",

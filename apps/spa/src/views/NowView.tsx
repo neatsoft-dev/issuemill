@@ -2,17 +2,14 @@ import { signal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
 import { useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
-import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
-import type { WaitingRow } from "@domain/engine"
+import { waitingKey, type WaitingRow } from "@domain/engine"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { NowScreen } from "@ui/now-screen.tsx"
 import { runPath } from "@ui/progressive.tsx"
 import { connectionDisplay } from "../modules.ts"
-import { engineAnswers as answers } from "../state/engine-answers.ts"
 import { engineOverviewStore as store } from "../state/engine-overview.ts"
 import { sessionState } from "../state/session.ts"
-import { answer, leaveNow, lineChanged, lineStatus, undo } from "./answer-undo.ts"
-import { UNDO_KEYS } from "./use-undo-toast.ts"
+import { dockActions } from "./DecisionDockView.tsx"
 
 const network = createOnlineStatus()
 
@@ -22,15 +19,12 @@ function openUrl(url: string): void {
 }
 
 /**
- * Now's "Needs you" rows and what opens the answer panel on one of them, by its `waitingKey`,
+ * Now's "Needs you" rows and what opens the decision dock on one of them, by its `waitingKey`,
  * while Now is open: the palette's Answer and Mark done commands. `null` on every other page.
  */
 export const nowPageActions = signal<
   { rows: readonly WaitingRow[]; openAsk(key: string): void } | null
 >(null)
-
-/** What opens the mounted screen's answer panel on an ask; `null` while none is mounted. */
-let askOpener: ((key: string) => void) | null = null
 
 /**
  * Wires Now (`/`) to the engine overview store, which the project pages share: it reads while the
@@ -39,9 +33,8 @@ let askOpener: ((key: string) => void) | null = null
  * again, so the device's copy answers and the page says it shows one. Only the operator gets
  * here (`HomePage` in `app.tsx`).
  *
- * Answers go through the shared controller (`answer-undo.ts`), whose line is the answer panel's.
- * While Undo is offered, Ctrl+Z (⌘Z on a Mac, the physical Z key) takes the last answer back, in
- * the answer panel too, but never while typing in a field, which keeps its own undo.
+ * Answering is the decision dock's (`DecisionDockView`), which `AppShell` mounts on Now too: Answer
+ * next and a click on a row hand the question to it, and it binds Ctrl+Z.
  */
 export function NowView() {
   const [, navigate] = useLocation()
@@ -50,15 +43,11 @@ export function NowView() {
   // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
   const online = network.online.value
   useEffect(() => void (online || store.refresh()), [online])
-  useEffect(() => leaveNow, [])
-  useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
-    enabled: answers.offer.value !== null,
-  })
   // Until the open above runs, the store may still hold a project's page.
   const mine = store.scope.value === null
   const rows = mine ? store.overview.value?.waiting.rows : undefined
   useEffect(() => {
-    nowPageActions.value = { rows: rows ?? [], openAsk: (key) => askOpener?.(key) }
+    nowPageActions.value = { rows: rows ?? [], openAsk: (key) => dockActions.value?.openRow(key) }
   }, [rows])
   useEffect(() => () => nowPageActions.value = null, [])
   return (
@@ -73,12 +62,8 @@ export function NowView() {
       onOpenUrl={openUrl}
       navigate={navigate}
       singleKeys={singleKeys.on.value}
-      onAnswer={(row, input) => void answer(row, input)}
-      answering={answers.answering.value}
-      status={lineStatus()}
-      onUndo={() => void undo()}
-      onPanelChange={lineChanged}
-      onAskOpener={(open) => askOpener = open}
+      onAnswerNext={() => dockActions.value?.answerNext()}
+      onOpenRow={(row) => dockActions.value?.openRow(waitingKey(row))}
     />
   )
 }

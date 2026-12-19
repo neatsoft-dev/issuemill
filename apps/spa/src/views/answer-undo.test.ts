@@ -1,6 +1,6 @@
 /**
- * The shared answer and Undo controller: where the Undo offer stands, on the open line (Now's
- * panel or the expanded dock) or in the one toast, as the line opens and closes and the page
+ * The shared answer and Undo controller: where the Undo offer stands, on the open line (the
+ * expanded dock) or in the one toast, as the line opens and closes and the page
  * changes.
  */
 import { expect } from "@std/expect"

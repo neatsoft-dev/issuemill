@@ -1012,7 +1012,7 @@ describe(`A project's sections`, () => {
     expect(text(`project-running`)).toContain(`Running now`)
     expect(all(`now-running-row`).length).toBe(2)
     expect(all(`now-needs-row`).length).toBe(1)
-    // No answer panel here: the row opens its run.
+    // No answer form here: the row opens its run.
     expect(one(`now-needs-row`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${OLD_RUN}`)
   })
 

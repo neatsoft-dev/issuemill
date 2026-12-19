@@ -63,9 +63,9 @@ export const RUNNING_ISSUE = `acme/ringmaster#164`
 export const REPORTED_ISSUE = `acme/shop#88`
 /** The parked run whose question the phone answers on Now. */
 export const PARKED_ISSUE = `acme/shop#91`
-/** The parked run's question, as Now's answer panel shows it. */
+/** The parked run's question, as Now's decision dock shows it. */
 export const PARKED_QUESTION = `Should money left in a budget roll over to the next month?`
-/** The answer the pictures type into the answer panel. */
+/** The answer the pictures type into the decision dock. */
 export const PARKED_ANSWER =
   `Yes, roll it over, but cap it at one month's budget. Show the carried amount on its own line.`
 

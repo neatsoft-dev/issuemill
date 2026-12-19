@@ -2557,8 +2557,6 @@ export default {
     "Данные не обновляются: показываем этот запуск по состоянию на {time}. Обновления возобновятся, как только сервер ответит.",
   "OfflineCopy.page":
     "Данные не обновляются: показываем эту страницу по состоянию на {time}. Обновления возобновятся, как только сервер ответит.",
-  "AnswerPanel.previous": "Предыдущий пункт",
-  "AnswerPanel.next": "Следующий пункт",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} или {second})",
   "AnswerPanel.runOn": "запуск по {issue}",

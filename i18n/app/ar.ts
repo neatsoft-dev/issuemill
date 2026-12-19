@@ -2623,8 +2623,6 @@ export default {
     "ليس عرضًا مباشرًا: نعرض هذا التشغيل كما كان في {time}. تُستأنف التحديثات المباشرة عندما يستجيب الخادم.",
   "OfflineCopy.page":
     "ليس عرضًا مباشرًا: نعرض هذه الصفحة كما كانت في {time}. تُستأنف التحديثات المباشرة عندما يستجيب الخادم.",
-  "AnswerPanel.previous": "الطلب السابق",
-  "AnswerPanel.next": "الطلب التالي",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} أو {second})",
   "AnswerPanel.runOn": "التشغيل على {issue}",

@@ -61,7 +61,6 @@ import { overviewPageActions } from "./OverviewView.tsx"
 import { noteEditorPageActions } from "./NoteEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
 import { DecisionDockView, dockActions } from "./DecisionDockView.tsx"
-import { dockOnPage } from "@ui/decision-dock.tsx"
 import { projectPageActions } from "./ProjectView.tsx"
 import { runsPageActions } from "./RunsView.tsx"
 import { runPageActions } from "./RunView.tsx"
@@ -233,7 +232,7 @@ function NewNoteLayer({ navigate }: { navigate: (href: string) => void }) {
 /**
  * Wires the signed-in `AppFrame` to this app's router, stores and `signOut`: Now's count of what
  * needs the owner, the name and address for the account menu, the command palette, the keyboard
- * shortcuts and, for the operator on every page but Now, the decision dock. The New note dialog
+ * shortcuts and, for the operator, the decision dock. The New note dialog
  * stays mounted for Seed's notes pages, which open it themselves.
  */
 export function AppShell(
@@ -356,8 +355,7 @@ export function AppShell(
         />
       )}
       <NewNoteLayer navigate={navigate} />
-      {/* Now lists and answers the same rows, so the dock is on every other page. */}
-      {operator && dockOnPage(location) && <DecisionDockView />}
+      {operator && <DecisionDockView />}
     </AppFrame>
   )
 }

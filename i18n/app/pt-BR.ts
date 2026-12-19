@@ -2468,8 +2468,6 @@ export default {
     "Não está ao vivo: mostrando esta execução como estava às {time}. As atualizações ao vivo voltam quando o servidor responder.",
   "OfflineCopy.page":
     "Não está ao vivo: mostrando esta página como estava às {time}. As atualizações ao vivo voltam quando o servidor responder.",
-  "AnswerPanel.previous": "Pedido anterior",
-  "AnswerPanel.next": "Próximo pedido",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} ou {second})",
   "AnswerPanel.runOn": "execução em {issue}",

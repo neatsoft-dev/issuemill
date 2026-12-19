@@ -1,8 +1,8 @@
 /**
  * Now (spy4x/ringmaster-prototype#195): the operator's home. Its first line says whether anything needs the
  * owner; under it come today's spend, the alarms he can act on, the runs going now and "Needs you".
- * **Answer next** (`a`), or Enter on a "Needs you" row, opens the answer panel
- * ({@link AnswerPanel}): one unanswered row at a time, moving on to the next after each answer.
+ * **Answer next** (`a`), or Enter on a "Needs you" row, hands the question to the decision dock
+ * (`decision-dock.tsx`), which answers one row at a time.
  *
  * @module
  */
@@ -35,7 +35,6 @@ import { perHundred } from "./engine-overview-screen.tsx"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { useAppText } from "./i18n.ts"
-import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
   failedBody,
   firstLine,
@@ -78,30 +77,15 @@ export interface NowScreenProps {
   onOpenUrl: (url: string) => void
   /** Follows an in-app link without a page load. */
   navigate?: Navigate
-  /** Whether single-key shortcuts (`a`, `j`, `k`, `o`, and the panel's keys) are on. */
+  /** Whether single-key shortcuts (`a`, `j`, `k`, `o`) are on. */
   singleKeys?: boolean
-  /** Saves an answer to a "Needs you" row; the row comes back with its `answer` once it is saved. */
-  onAnswer: (row: WaitingRow, answer: NowAnswer) => void
-  /** The answer being saved, or the last one that failed, and the row it is for. */
-  answering?: AnswerState | null
-  /**
-   * What the panel says about the last answer while it is open: its confirmation with Undo, or
-   * what an Undo came to. The app's toasts sit under the panel, so they cannot say it there.
-   */
-  status?: AnswerStatus | null
-  /** Takes the last answer back, from the panel's Undo. */
-  onUndo?: () => void
-  /** Called with `true` when the answer panel opens and `false` when it closes. */
-  onPanelChange?: (open: boolean) => void
-  /**
-   * Called once mounted with what opens the answer panel on the unanswered row with a
-   * {@link waitingKey}, focused in it as **Answer next** does, and with `null` once unmounted: for a
-   * command palette's pick. A key no row waits under opens nothing.
-   */
-  onAskOpener?: (open: ((key: string) => void) | null) => void
+  /** Answer next: the decision dock expands, or blinks while it is open, on its next question. */
+  onAnswerNext: () => void
+  /** Enter or a click on an unanswered "Needs you" row: the decision dock opens on that row. */
+  onOpenRow: (row: WaitingRow) => void
 }
 
-/** Where the answer to one row stands: saving, or failed with what to show in the panel. */
+/** Where the answer to one row stands: saving, or failed with what to show in the dock. */
 export interface AnswerState {
   /** The row's {@link waitingKey}. */
   key: string
@@ -109,56 +93,20 @@ export interface AnswerState {
   error: string | null
 }
 
-/** The row the answer panel shows, and where it sat in the list when last seen. */
-interface OpenAsk {
-  key: string
-  index: number
-}
-
 /**
  * Now: the first line, today's spend, alarms, banners, running runs and Needs you, with
- * **Answer next** and the answer panel over them.
+ * **Answer next**, which hands the question to the decision dock.
  */
 export function NowScreen(props: NowScreenProps): JSX.Element {
-  const { overview, failure, online, answering, singleKeys = true } = props
+  const { overview, failure, online, singleKeys = true } = props
   const t = useAppText()
-  const rows = overview?.waiting.rows ?? []
-  const queue = unanswered(rows)
-  const [open, setOpen] = useState<OpenAsk | null>(null)
-  const current = open === null ? null : currentAsk(queue, open)
-  const shownKey = current === null ? null : waitingKey(current.row)
-  const header = useRef<HTMLDivElement>(null)
-  const wasOpen = useRef(false)
-  // The panel follows the row it shows; once that row is answered or gone it shows the next one.
-  useEffect(() => {
-    if (open === null) return
-    if (current === null) setOpen(null)
-    else if (shownKey !== open.key || current.index !== open.index) {
-      setOpen({ key: shownKey!, index: current.index })
-    }
-  })
-  // The panel closed with nothing focused, or on a row it answered: focus goes back to Now.
-  useEffect(() => {
-    if (wasOpen.current && current === null) focusAfterPanel(header.current)
-    if (wasOpen.current !== (current !== null)) props.onPanelChange?.(current !== null)
-    wasOpen.current = current !== null
-  })
-  const openAsk = (entry: QueueEntry) => setOpen({ key: waitingKey(entry.row), index: entry.index })
-  const latest = useRef(queue)
-  latest.current = queue
-  useEffect(() => {
-    props.onAskOpener?.((key) => {
-      const entry = latest.current.find((waiting) => waitingKey(waiting.row) === key)
-      if (entry) openAsk(entry)
-    })
-    return () => props.onAskOpener?.(null)
-  }, [])
-  const answerNext = overview !== null && overview.projects.length > 0 && queue.length > 0
+  const waits = overview?.waiting.rows.some((row) => row.answer === null) ?? false
+  const answerNext = overview !== null && overview.projects.length > 0 && waits
     ? (
       <PageAction
         label={t.t(`Now.answerNext`)}
         Icon={IconChatBubble}
-        onClick={() => openAsk(queue[0])}
+        onClick={props.onAnswerNext}
         hotkey={singleKeys ? `a` : undefined}
         dataE2E="now-answer-next"
       />
@@ -166,23 +114,15 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
     : undefined
   return (
     <Stack gap="lg">
-      <div ref={header}>
-        <PageHeader
-          title={t.t(`Now.title`)}
-          subtitle={t.t(`Now.subtitle`)}
-          titleDataE2E="now-title"
-          action={answerNext}
-        />
-      </div>
+      <PageHeader
+        title={t.t(`Now.title`)}
+        subtitle={t.t(`Now.subtitle`)}
+        titleDataE2E="now-title"
+        action={answerNext}
+      />
       <Connection {...props} />
       {overview !== null
-        ? (
-          <NowBody
-            {...props}
-            overview={overview}
-            onOpenAsk={(row) => openAsk({ row, index: rows.indexOf(row) })}
-          />
-        )
+        ? <NowBody {...props} overview={overview} />
         : !online
         ? (
           <Card data-e2e="now-offline-empty">
@@ -192,73 +132,8 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
         : failure !== null
         ? <SectionErrors failure={failure} onRetry={props.onRetry} />
         : <Loading />}
-      {overview !== null && current !== null
-        ? (
-          <AnswerPanel
-            row={current.row}
-            position={current.position + 1}
-            total={queue.length}
-            now={Date.parse(overview.now)}
-            pending={answering?.key === shownKey && answering.pending}
-            error={answering?.key === shownKey ? answering.error : null}
-            status={props.status ?? null}
-            onUndo={props.onUndo}
-            singleKeys={singleKeys}
-            runHref={props.runHref}
-            navigate={props.navigate}
-            onAnswer={(answer) => props.onAnswer(current.row, answer)}
-            onMove={(step) => {
-              const next = queue[current.position + step]
-              if (next) openAsk(next)
-            }}
-            onClose={() => setOpen(null)}
-          />
-        )
-        : null}
     </Stack>
   )
-}
-
-/** An unanswered "Needs you" row and its place in the whole list. */
-interface QueueEntry {
-  row: WaitingRow
-  index: number
-}
-
-/** The rows that wait unanswered, oldest first: the panel's queue. */
-function unanswered(rows: readonly WaitingRow[]): QueueEntry[] {
-  return rows.flatMap((row, index) => row.answer === null ? [{ row, index }] : [])
-}
-
-/**
- * The row the panel shows: the open one while it waits, else the first unanswered row at or after
- * the place it had, else the first one; `null` when nothing waits.
- */
-function currentAsk(
-  queue: readonly QueueEntry[],
-  open: OpenAsk,
-): (QueueEntry & { position: number }) | null {
-  if (queue.length === 0) return null
-  const same = queue.findIndex((entry) => waitingKey(entry.row) === open.key)
-  const position = same >= 0
-    ? same
-    : Math.max(0, queue.findIndex((entry) => entry.index >= open.index))
-  return { ...queue[position], position }
-}
-
-/**
- * Where focus goes when the panel closes and left it nowhere (on the page's body, or on a row that
- * is gone): Answer next while something still waits, else Now's heading.
- */
-function focusAfterPanel(header: HTMLElement | null): void {
-  const active = header?.ownerDocument.activeElement
-  if (!header || (active && active !== header.ownerDocument.body && active.isConnected)) return
-  const next = header.querySelector<HTMLElement>(`[data-e2e="now-answer-next"]`)
-  if (next) return next.focus()
-  const heading = header.querySelector<HTMLElement>(`h1`)
-  if (!heading) return
-  heading.tabIndex = -1
-  heading.focus()
 }
 
 /**
@@ -389,7 +264,7 @@ function SectionErrors(
 }
 
 function NowBody(
-  props: NowScreenProps & { overview: EngineOverview; onOpenAsk: (row: WaitingRow) => void },
+  props: NowScreenProps & { overview: EngineOverview },
 ): JSX.Element {
   const { overview, failure, online, runHref, onOpenUrl, navigate, singleKeys = true } = props
   // Live only online and on the server's answer: the device's copy never passes for live.
@@ -425,7 +300,7 @@ function NowBody(
   ]
   const open = (row: CursorRow | undefined) => {
     if (!row) return
-    if (row.ask) props.onOpenAsk(row.ask)
+    if (row.ask) props.onOpenRow(row.ask)
     else if (row.page !== null) navigate ? navigate(row.page) : onOpenUrl(row.page)
     else if (row.github !== null) onOpenUrl(row.github)
   }
@@ -591,7 +466,7 @@ function NowBody(
                     now={now}
                     target={rows[overview.running.length + index]}
                     navigate={navigate}
-                    onOpenAsk={props.onOpenAsk}
+                    onOpenAsk={props.onOpenRow}
                     cursor={{
                       ...rowProps,
                       onFocusIn: follow(overview.running.length + index),

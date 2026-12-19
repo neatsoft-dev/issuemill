@@ -6,12 +6,12 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
- * Answering on Now (spy4x/ringmaster#250): `a` opens the oldest ask in the answer panel, `1`
- * chooses a decision's first option and the panel moves on to the next ask, `e` marks a manual
- * step done, and Ctrl+Z (⌘Z on a Mac) takes that back while its toast shows. At 390 px the panel
- * is the whole page, with its question focused and no axe-core violation. On a phone, the panel
- * says "Answer saved." and offers Undo itself, and a question's row shows the typed answer. The
- * command palette finds an ask by an alias (spy4x/ringmaster#252) and opens the panel on it.
+ * Answering on Now (spy4x/issuemill#1411): Now has no modal; its decision dock answers. Answer
+ * next expands a collapsed dock, and `a` on an open one outlines it (without a fade under
+ * reduced motion) with its question focused. A row opens the dock on that row, `1` and `e` answer,
+ * and Ctrl+Z (⌘Z on a Mac) takes back one answer, not two. On a phone the dock opens on a tapped
+ * row, offers Undo itself, covers neither Answer next nor the page, and has no axe-core violation.
+ * The command palette finds an ask by an alias (spy4x/ringmaster#252) and opens the dock on it.
  * After `j j j`, Tab into the rows moves the highlight to the focused row, so only one shows.
  */
 
@@ -27,7 +27,7 @@ async function openAsk(request: APIRequestContext, data: Record<string, unknown>
 }
 
 test.describe("answering on Now", () => {
-  test("a and 1 answer the oldest decision and move on, e marks a step done and Ctrl+Z takes it back, and at 390 px the panel is the page", async ({ page, request }) => {
+  test("Answer next expands the dock, a blinks the open one, a row opens it, and Ctrl+Z takes back one answer", async ({ page, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
     const email = `e2e-now-answer-${tag}@example.com`
@@ -40,7 +40,6 @@ test.describe("answering on Now", () => {
       })
       expect(run.ok(), await run.text()).toBe(true)
       const runId = ((await run.json()) as { id: string }).id
-      // A month old, so they are older than anything another spec on this stack left waiting.
       asks.push(
         await openAsk(request, {
           kind: `decision`,
@@ -63,45 +62,63 @@ test.describe("answering on Now", () => {
       const decision = rows.filter({ hasText: `Ship ${tag}?` })
       const step = rows.filter({ hasText: `Rotate the key ${tag}` })
       await gotoApp(page, `/`, decision)
-      const panel = page.locator("[data-e2e=now-answer-panel]")
-      const question = panel.getByRole(`heading`, { level: 2 })
+      const dock = page.locator("[data-e2e=decision-dock]")
+      const toggle = page.locator("[data-e2e=dock-toggle]")
+      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
+      const blink = page.locator(`[data-e2e=dock] .outline-accent-600`)
+      await expect(page.locator("dialog[open]")).toHaveCount(0)
 
+      // A desktop's first visit shows the dock open. Collapsed, Answer next expands it.
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
+      await toggle.click()
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
+      await page.locator("[data-e2e=now-answer-next]").click()
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
+      await expect(question).toBeFocused()
+      await expect(blink).toHaveCount(0)
+
+      // Open already, `a` keeps it open, focuses the question and blinks it briefly.
       await page.locator("body").click({ position: { x: 1, y: 1 } })
       await page.keyboard.press(`a`)
+      await expect(question).toBeFocused()
+      await expect(blink).toHaveCount(1)
+      // Drawn, not only classed: the panel's shadow once hid a ring here.
+      await expect(blink).toHaveCSS(`outline-style`, `solid`)
+      await expect(blink).not.toHaveCSS(`outline-color`, `rgba(0, 0, 0, 0)`)
+      await expect(blink).toHaveCount(0)
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
+
+      // Under reduced motion the same time shows an outline that goes without a transition.
+      await page.emulateMedia({ reducedMotion: `reduce` })
+      await page.locator("body").click({ position: { x: 1, y: 1 } })
+      await page.keyboard.press(`a`)
+      await expect(blink).toHaveCount(1)
+      await expect(blink).not.toHaveCSS(`transition-property`, /outline-color/)
+      await expect(blink).toHaveCSS(`animation-name`, `none`)
+      await expect(blink).toHaveCount(0)
+      await page.emulateMedia({ reducedMotion: `no-preference` })
+
+      // A row opens the dock on that row, its question focused; `1` answers it.
+      await decision.click()
       await expect(question).toHaveText(`Ship ${tag}?`)
       await expect(question).toBeFocused()
       await page.keyboard.press(`1`)
       await expect(decision).toContainText(/Answered: Ship today · \d{1,2}:\d{2}( [AP]M)?$/)
-      // While the panel is open it confirms the answer itself, since a toast sits under it.
-      await expect(panel.locator("[data-e2e=now-answer-status]")).toHaveText(
+      await expect(dock.locator("[data-e2e=now-answer-status]")).toHaveText(
         /^Answer saved\. (Ctrl\+Z|⌘Z) undoes it\.$/,
         { useInnerText: true },
       )
       await expect(page.locator("[data-e2e=now-answer-toast]")).toHaveCount(0)
-      // The panel moved on to the next ask, its question focused.
+
+      // `e` marks the step done; Ctrl+Z undoes that one answer and leaves the first.
+      await step.click()
       await expect(question).toHaveText(`Rotate the key ${tag}`)
       await expect(question).toBeFocused()
-
       await page.keyboard.press(`e`)
       await expect(step).toContainText(/Answered: Done · \d{1,2}:\d{2}( [AP]M)?$/)
-      await expect(page.locator("[data-e2e=now-answer-toast]")).toContainText(`Marked done.`)
       await page.keyboard.press(`ControlOrMeta+z`)
-      await expect(page.locator("[data-e2e=now-answer-toast]")).toHaveCount(0)
       await expect(step).not.toContainText(`Answered:`)
       await expect(decision).toContainText(`Answered: Ship today`)
-
-      await page.keyboard.press(`Escape`)
-      await expect(panel).toHaveCount(0)
-      await page.setViewportSize({ width: 390, height: 844 })
-      await page.keyboard.press(`a`)
-      await expect(question).toHaveText(`Rotate the key ${tag}`)
-      await expect(question).toBeFocused()
-      const box = (await panel.boundingBox())!
-      expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 390, 844])
-      const { violations } = await new AxeBuilder({ page })
-        .include("[data-e2e=now-answer-panel]").withTags(WCAG_TAGS).analyze()
-      expect(violations.flatMap((each) => each.nodes.map((node) => `${each.id}: ${node.target}`)))
-        .toEqual([])
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
@@ -113,7 +130,7 @@ test.describe("answering on Now", () => {
     }
   })
 
-  test("the palette finds Answer by reply and Mark done by resolve, and opens the panel on the picked ask, focused", async ({ page, request }) => {
+  test("the palette finds Answer by reply and Mark done by resolve, and opens the dock on the picked ask, focused", async ({ page, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
     const email = `e2e-now-palette-${tag}@example.com`
@@ -150,8 +167,8 @@ test.describe("answering on Now", () => {
       await gotoApp(page, `/`, step)
       const palette = page.locator("[data-e2e=palette]")
       const options = palette.getByRole(`option`)
-      const panel = page.locator("[data-e2e=now-answer-panel]")
-      const question = panel.getByRole(`heading`, { level: 2 })
+      const dock = page.locator("[data-e2e=decision-dock]")
+      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
 
       // "reply" finds the decision's Answer command, and not the step's Mark done.
       await page.keyboard.press(`ControlOrMeta+k`)
@@ -166,7 +183,7 @@ test.describe("answering on Now", () => {
       // close event, a task after Escape.
       await expect(palette.locator(`:focus`)).toHaveCount(0)
 
-      // "resolve" finds Mark done; picking it opens the panel on the step, its question focused.
+      // "resolve" finds Mark done; picking it opens the dock on the step, its question focused.
       await page.keyboard.press(`ControlOrMeta+k`)
       await expect(palette).toBeVisible()
       await page.keyboard.type(`resolve`)
@@ -174,10 +191,10 @@ test.describe("answering on Now", () => {
       await expect(palette).toBeHidden()
       await expect(question).toHaveText(`Rotate the key ${tag}`)
       await expect(question).toBeFocused()
-      // Nothing was written: the owner presses Mark done in the panel.
+      // Nothing was written: the owner presses Mark done in the dock.
       await expect(step).not.toContainText(`Answered:`)
       await page.keyboard.press(`Tab`)
-      await expect(panel.locator(`:focus`)).toHaveCount(1)
+      await expect(dock.locator(`:focus`)).toHaveCount(1)
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
@@ -189,7 +206,7 @@ test.describe("answering on Now", () => {
     }
   })
 
-  test("on a touch phone the panel offers Undo after an answer, and a question's row shows the typed answer", async ({ browser, request }) => {
+  test("on a touch phone a row opens the dock without covering Answer next, the dock offers Undo, and a question's row shows the typed answer", async ({ browser, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
     const email = `e2e-now-touch-${tag}@example.com`
@@ -226,31 +243,50 @@ test.describe("answering on Now", () => {
         hasText: `Which database ${tag}?`,
       })
       await gotoApp(page, `/`, row)
-      const panel = page.locator("[data-e2e=now-answer-panel]")
-      const question = panel.getByRole(`heading`, { level: 2 })
-      const status = panel.locator("[data-e2e=now-answer-status]")
+      const dock = page.locator("[data-e2e=decision-dock]")
+      const toggle = page.locator("[data-e2e=dock-toggle]")
+      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
+      const status = dock.locator("[data-e2e=now-answer-status]")
+      const next = page.locator("[data-e2e=now-answer-next]")
       const typed = `Use Postgres ${tag}`
+
+      // A phone's first visit shows the dock collapsed; Answer next expands it.
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
+      await next.tap()
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
+      await expect(question).toBeVisible()
+      await toggle.tap()
+      await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
+
       const answerQuestion = async () => {
-        await page.locator("[data-e2e=now-answer-next]").tap()
+        await row.tap()
         await expect(question).toHaveText(`Which database ${tag}?`)
-        await panel.getByLabel(`Your answer`).fill(typed)
-        await panel.getByRole(`button`, { name: `Send answer` }).tap()
-        await expect(question).toHaveText(`Rotate the key ${tag}`)
+        await dock.getByLabel(`Your answer`).fill(typed)
+        await dock.getByRole(`button`, { name: `Send answer` }).tap()
+        await expect(question).not.toHaveText(`Which database ${tag}?`)
       }
 
       await answerQuestion()
-      // No keyboard on a phone, so no key hint; and the toast is not shown under the panel.
+      // The open dock covers neither Answer next nor the rest of the page's controls.
+      const dockBox = (await page.locator("[data-e2e=dock-body]").boundingBox())!
+      const nextBox = (await next.boundingBox())!
+      expect(nextBox.y + nextBox.height, `Answer next ends above the dock`).toBeLessThanOrEqual(
+        dockBox.y,
+      )
+      await page.screenshot({ path: test.info().outputPath(`now-dock-390.png`) })
+      const { violations } = await new AxeBuilder({ page })
+        .include("[data-e2e=decision-dock]").withTags(WCAG_TAGS).analyze()
+      expect(violations.flatMap((each) => each.nodes.map((node) => `${each.id}: ${node.target}`)))
+        .toEqual([])
+      // No keyboard on a phone, so no key hint.
       await expect(status).toHaveText(`Answer saved.`, { useInnerText: true })
-      await expect(page.locator("[data-e2e=now-answer-toast]")).toHaveCount(0)
-      await panel.locator("[data-e2e=now-answer-status-undo]").tap()
+      await dock.locator("[data-e2e=now-answer-status-undo]").tap()
       await expect(status).toHaveText(`Undone. It needs you again.`)
-      await panel.getByRole(`button`, { name: `Back` }).tap()
-      await expect(panel).toHaveCount(0)
-      await expect(row).toBeVisible()
       await expect(row).not.toContainText(`Answered:`)
 
+      await toggle.tap()
       await answerQuestion()
-      await panel.getByRole(`button`, { name: `Back` }).tap()
+      await toggle.tap()
       await expect(row).toContainText(new RegExp(`Answered: ${typed} · \\d{1,2}:\\d{2}( [AP]M)?$`))
     } finally {
       await context.close()

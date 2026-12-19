@@ -1,7 +1,7 @@
 /**
  * The rules that pick which alarms and banners Now shows, from the SPA overhaul's spec
  * (spy4x/ringmaster-prototype#58), and the sentences Now builds from several messages. Every word
- * Now shows is in the `i18n/app` catalogs: Now's own under `Now.*`, the answer flow's (the panel,
+ * Now shows is in the `i18n/app` catalogs: Now's own under `Now.*`, the answer flow's (the dock,
  * its Undo and an answered row) under `AnswerPanel.*`.
  *
  * @module

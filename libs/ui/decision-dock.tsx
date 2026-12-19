@@ -1,7 +1,7 @@
 /**
  * The decision dock (spy4x/ringmaster#473): everything that waits on the owner, of every kind,
- * across all projects and newest first, in preact-ui's `Dock` on every signed-in page but Now,
- * answered one at a time with the answer panel's form ({@link AnswerBody}). A filter narrows it to
+ * across all projects and newest first, in preact-ui's `Dock` on every signed-in page, answered
+ * one at a time with the answer form ({@link AnswerBody}). A filter narrows it to
  * one kind, and Previous and Next wrap around.
  *
  * A new item never expands a collapsed dock, never replaces the item being read and never takes
@@ -32,7 +32,7 @@ import {
   type NowAnswer,
 } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
+import type { Navigate } from "./progressive.tsx"
 
 /**
  * The rows the dock holds, newest first (rows that wait since the same time keep their order): the
@@ -44,9 +44,6 @@ export function dockRows(rows: readonly WaitingRow[], skipRun: string | null = n
     .filter((row) => row.answer === null && (skipRun === null || row.runId !== skipRun))
     .sort((a, b) => Date.parse(b.since) - Date.parse(a.since))
 }
-
-/** Whether the page at `path` has the dock: every signed-in page but Now, which lists the rows. */
-export const dockOnPage = (path: string): boolean => path !== RINGMASTER_PATHS.now
 
 /**
  * Whether the dock shows: while a row waits, and, once the last one is answered, while the
@@ -61,6 +58,25 @@ export function dockVisible(
   if (rows === null) return false
   return rows.length > 0 || (open && (saving || status?.undo === true))
 }
+
+/** What {@link DecisionDockProps.focusRequest} asks for: the next row, or the row with `key`. */
+export interface FocusRequest {
+  key: string | null
+}
+
+/** How long the open dock's panel shows its outline after a request. */
+const BLINK_MS = 1000
+
+/**
+ * The panel's outline says "here" on a dock that is open already, in the accent, which marks
+ * "current". It is an outline, not a ring, because the library panel's `shadow-popover` sets
+ * `box-shadow` after `ring-2` and would hide a ring. The outline is always drawn, transparent
+ * until a request, so where motion is safe its colour fades out over 200 ms when it goes.
+ */
+const PANEL =
+  `outline-2 -outline-offset-2 motion-safe:transition-[outline-color] motion-safe:duration-200`
+const IDLE = `${PANEL} outline-transparent`
+const BLINK = `${PANEL} outline-accent-600`
 
 export interface DecisionDockProps {
   /**
@@ -97,8 +113,12 @@ export interface DecisionDockProps {
   onAnsweredElsewhere?: () => void
   /** Whether single-key shortcuts are on; they act only while focus is inside the dock. */
   singleKeys: boolean
-  /** Raised by `a` (Answer next): the dock expands and its question takes focus. */
-  focusRequest: number
+  /**
+   * Raised by Answer next (`a`) with a `key` of `null`, or by a link to one row with that row's
+   * {@link waitingKey}: the dock expands, or blinks while expanded, and the question takes focus.
+   * A new object is a new request; a row that no longer waits changes nothing.
+   */
+  focusRequest?: FocusRequest | null
   runHref: (id: string) => string
   navigate?: Navigate
 }
@@ -141,7 +161,13 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
     const rank = (k: string) => WAITING_KIND_ORDER.indexOf(k) >>> 0
     return rank(a) - rank(b)
   })
-  const filter = kinds.length > 1 && kinds.includes(kind) ? kind : ``
+  // A request for one row reads that row, in All when its kind is filtered out; nothing if it is gone.
+  const request = useRef(props.focusRequest)
+  const asked = props.focusRequest === request.current ? null : props.focusRequest?.key ?? null
+  const target = asked === null ? undefined : all.find((row) => waitingKey(row) === asked)
+  if (target) current.current = asked
+  const keep = kinds.includes(kind) && (!target || target.kind === kind)
+  const filter = kinds.length > 1 && keep ? kind : ``
   const list = filter === `` ? all : all.filter((row) => row.kind === filter)
   // Forget a choice the dock fell back from, so a new row of that kind never turns it back on.
   useEffect(() => {
@@ -196,14 +222,19 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
     props.onAnsweredElsewhere?.()
   })
 
-  // `a`: expand, then put focus on the question.
-  const request = useRef(props.focusRequest)
+  // A request: expand, or blink while expanded already, then put focus on the question.
+  const [blinking, setBlinking] = useState(false)
+  const blinkTimer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(blinkTimer.current), [])
   useEffect(() => {
     if (request.current === props.focusRequest) return
     request.current = props.focusRequest
-    if (row === null) return
+    if (!props.focusRequest || (asked === null ? row === null : !target)) return
     focusNext.current = `question`
-    if (!open) onOpenChange(true)
+    if (!open) return onOpenChange(true)
+    setBlinking(true)
+    clearTimeout(blinkTimer.current)
+    blinkTimer.current = setTimeout(() => setBlinking(false), BLINK_MS)
   }, [props.focusRequest])
 
   useEffect(() => {
@@ -294,6 +325,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
       <Dock
         open={open}
         onOpenChange={onOpenChange}
+        class={blinking ? BLINK : IDLE}
         label={t.t(`DecisionDock.title`)}
         // No badge for 0: "All answered." already says it, and a 0 badge carries no meaning.
         count={all.length > 0 ? all.length : undefined}

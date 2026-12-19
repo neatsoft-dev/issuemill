@@ -2550,8 +2550,6 @@ export default {
     "Pas en direct : vous voyez cette page telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
   "OfflineCopy.run":
     "Pas en direct : vous voyez cette exécution telle qu’elle était à {time}. Le direct reprend dès que le serveur répond.",
-  "AnswerPanel.previous": "Demande précédente",
-  "AnswerPanel.next": "Demande suivante",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} ou {second})",
   "AnswerPanel.runOn": "exécution sur {issue}",

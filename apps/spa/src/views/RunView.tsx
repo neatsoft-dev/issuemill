@@ -188,7 +188,7 @@ async function stop(
  * on every hint that a run's tables changed, so the status, the activity line, the cost and the
  * timeline follow the run. A run of the new engine that goes can be stopped from here, and the
  * run's "Needs you" rows are answered here through the shared answer and Undo, whose offer is a
- * toast; Ctrl+Z is bound by the decision dock's view, mounted on every page but Now. A person
+ * toast; Ctrl+Z is bound by the decision dock's view, mounted on every page. A person
  * below operator goes to the app's home.
  */
 export function RunView({ id }: { id: string }) {

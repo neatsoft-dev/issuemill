@@ -26,12 +26,12 @@ export interface CursorRow {
   page: string | null
   /** The row's GitHub address, only ever `https://github.com/…`. */
   github: string | null
-  /** An unanswered "Needs you" row, which Enter opens in the answer panel. */
+  /** An unanswered "Needs you" row, which Enter opens in the decision dock. */
   ask?: WaitingRow
 }
 
 /**
- * Where a "Needs you" row leads: an unanswered one to the answer panel, an answered one to its
+ * Where a "Needs you" row leads: an unanswered one to the decision dock, an answered one to its
  * run's page, else its GitHub address.
  */
 export function waitingTarget(row: WaitingRow, runHref: (id: string) => string): CursorRow {
@@ -128,7 +128,7 @@ export function CursorRowBox(
 
 /**
  * A "Needs you" row: its kind, title, project, age and when it was pushed, on one line from `sm`.
- * An unanswered row is a button that opens the answer panel; an answered one says what it was
+ * An unanswered row is a button that opens the decision dock; an answered one says what it was
  * answered with and when, and links to its run, or to GitHub in a new tab.
  */
 export function WaitingLine(

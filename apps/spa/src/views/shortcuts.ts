@@ -43,9 +43,9 @@ export interface SpaShortcutPorts {
 }
 
 /**
- * Now's answer keys, listed only: the answer panel binds `j`, `k`, Alt with an arrow (`MOVE_KEYS`,
+ * Now's answer keys, listed only: the decision dock binds `j`, `k`, Alt with an arrow (`MOVE_KEYS`,
  * which also work while typing a note) and its card's `1` to `9`, `e` and `n` (`1` stands for all
- * nine), and Now's view the undo keys. Answer next (`a`) is a General key, on Now and the dock.
+ * nine) and the undo keys. Answer next (`a`) is a General key, on Now and the dock.
  */
 const NOW_ROWS = [
   { keys: "1", description: `Shortcuts.chooseOption` },
@@ -229,13 +229,13 @@ export function isolate(text: string): string {
   return `⁨${text.replace(/[⁦-⁩]/g, ``)}⁩`
 }
 
-/** The palette command id that opens the answer panel on the ask with `key`. */
+/** The palette command id that opens the decision dock on the ask with `key`. */
 export const NOW_ASK_COMMAND = `now-ask:`
 
 /**
  * Now's commands while it is open, over its unanswered rows: Answer next while any waits, then
  * Answer for each decision or question and Mark done for each other row, every one opening the
- * answer panel on its ask. Each is found by its English label, with the whole title, and the
+ * decision dock on its ask. Each is found by its English label, with the whole title, and the
  * spec's other words for it.
  */
 function nowCommands(t: Translator<string>, rows: readonly WaitingRow[]): PageCommand[] {

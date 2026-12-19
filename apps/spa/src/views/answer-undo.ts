@@ -1,7 +1,7 @@
 /**
- * The one answer and Undo controller of the SPA, shared by Now's answer panel, the decision dock
+ * The one answer and Undo controller of the SPA, shared by the decision dock
  * and a run's page. A saved answer offers Undo for {@link ANSWER_UNDO_MS}: on the status line of
- * the surface that is open (Now's panel, or the expanded dock), else in one toast. Closing that
+ * the surface that is open (the expanded dock), else in one toast. Closing that
  * surface, or leaving its page, moves the rest of the offer to the toast.
  *
  * @module
@@ -60,7 +60,7 @@ export function createAnswerUndo(
   answers: ReturnType<typeof createEngineAnswers>,
   list: ToastStore,
 ) {
-  /** Whether a surface with a status line is open: Now's answer panel or the expanded dock. */
+  /** Whether a surface with a status line is open: the expanded dock. */
   const lineOpen = signal(false)
   /** What the line says when it offers no Undo: what an Undo or a refused answer came to. */
   const lineNote = signal<string | null>(null)
@@ -203,17 +203,7 @@ export function createAnswerUndo(
     lineNote.value = text
   }
 
-  /** Ends the offer and quiets the line when Now is left: Now's own Undo ends with its page. */
-  function leaveNow(): void {
-    clearTimeout(lineTimer)
-    const current = saved.peek()
-    if (current) answers.dismiss(current.id)
-    lineOpen.value = false
-    lineNote.value = null
-    list.remove(ANSWER_UNDO_TOAST)
-  }
-
-  return { answer, undo, lineChanged, lineStatus, lineSaving, offerInToast, noteOnLine, leaveNow }
+  return { answer, undo, lineChanged, lineStatus, lineSaving, offerInToast, noteOnLine }
 }
 
 /** The app's controller, over its answers and its one toast list. */
@@ -225,5 +215,4 @@ export const {
   lineSaving,
   offerInToast,
   noteOnLine,
-  leaveNow,
 } = createAnswerUndo(engineAnswers, toasts)
