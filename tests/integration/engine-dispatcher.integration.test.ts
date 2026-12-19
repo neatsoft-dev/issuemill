@@ -2502,6 +2502,10 @@ Deno.test(`a red head's act is claimed once and can be released`, async () => {
     await heads.release(GATE_PR, GATE_HEAD, RedAct.Lead)
     expect(await claim(RedAct.Lead)).toBe(true)
     expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Lead)).toBe(true)
+    // spy4x/issuemill#1498: the row remembers the item it was claimed for.
+    expect(await sql`SELECT act, item FROM ci_red_heads WHERE act = ${RedAct.Lead}`).toEqual([
+      { act: RedAct.Lead, item: GATE_PR },
+    ])
   })
 })
 

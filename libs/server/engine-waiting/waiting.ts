@@ -20,6 +20,9 @@ import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
 /** The tick reads GitHub at most this often. */
 export const WAITING_EVERY_MS = 10 * 60_000
 
+/** The open PRs `waitingPulls` asks for (`gh pr list --limit`): a list this long may be cut. */
+const WAITING_PULLS_LIMIT = 100
+
 /** The longest error kept for a repository, in characters. */
 const ERROR_MAX = 300
 
@@ -41,7 +44,10 @@ export interface WaitingOutcome {
   opened: number
   /** GitHub asks closed: their item left, or its project is no longer read. */
   closed: number
-  /** Run decisions and actions closed because their item moved on ({@link closeStaleDecisions}). */
+  /**
+   * Run decisions and actions closed because their item moved on ({@link closeStaleDecisions}),
+   * and red-CI actions closed because their PR left the open list ({@link closeGoneRedActions}).
+   */
   stale: number
   /** One line per failure: a repository it could not read, or the step itself. */
   errors: string[]
@@ -86,7 +92,7 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
     lock?.release()
   }
   try {
-    out.stale = await closeStaleDecisions(deps.sql, now)
+    out.stale += await closeStaleDecisions(deps.sql, now)
   } catch (error) {
     out.errors.push(`waiting: could not close stale decisions: ${message(error)}`)
   }
@@ -132,11 +138,13 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
             ON CONFLICT (project, url) DO NOTHING`
         }
         const synced = await syncGithubAsks(tx, project, rows, now)
+        const gone = await closeGoneRedActions(tx, repo, pulls, now)
         await saveCheck(tx, repo, now, null)
-        return synced
+        return { ...synced, gone }
       })
       out.opened += synced.opened
       out.closed += synced.closed
+      out.stale += synced.gone
       out.repos++
       out.rows += rows.length
     } catch (error) {
@@ -217,6 +225,32 @@ export async function syncGithubAsks(
   return { opened, closed: closed.length }
 }
 
+/**
+ * Closes the open actions of `repo`'s red-CI lead runs (spy4x/issuemill#1498) whose item has red
+ * heads, none of which is a PR in `pulls`, the repository's open list: each PR merged or closed.
+ * A list of {@link WAITING_PULLS_LIMIT} may be cut, so then it closes nothing. A run without
+ * a `ci_red_heads` row for its item, an old row without `item` included, stays open. Answers how
+ * many it closed.
+ */
+export async function closeGoneRedActions(
+  sql: postgres.Sql | postgres.TransactionSql,
+  repo: string,
+  pulls: readonly { number: number }[],
+  at: Date,
+): Promise<number> {
+  if (pulls.length >= WAITING_PULLS_LIMIT) return 0
+  const open = pulls.map((pull) => `${repo}#${pull.number}`)
+  const closed = await sql`UPDATE asks SET closed_at = ${at}
+    WHERE kind = 'action' AND closed_at IS NULL AND starts_with(issue, ${`${repo}#`})
+      AND EXISTS (SELECT 1 FROM runs r
+        WHERE asks.source = 'run:' || r.id AND r.cause = 'red-ci'
+          AND EXISTS (SELECT 1 FROM ci_red_heads h WHERE h.item = r.issue)
+          AND NOT EXISTS (SELECT 1 FROM ci_red_heads h
+            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])))
+    RETURNING id`
+  return closed.length
+}
+
 /** Closes the open GitHub asks of every project not in `projects`: the tick no longer reads them. */
 export async function closeGithubAsksOutside(
   sql: postgres.Sql,
@@ -241,7 +275,8 @@ export async function closeGithubAsksOutside(
  * since: the block was lifted another way. An action of a run that ended done stays open.
  *
  * A red CI lead can start without a queue item. Its missing row says nothing about whether the
- * owner has acted on the red PR.
+ * owner has acted on the red PR, so every action of a red-CI run stays open then.
+ * {@link closeGoneRedActions} closes them once their PR left the open list.
  *
  * An ask that names no issue stays open: nothing tells when it moved on. Answers how many it
  * closed.
@@ -254,7 +289,7 @@ export async function closeStaleDecisions(sql: postgres.Sql, at: Date): Promise<
         WHERE q.issue = asks.issue
           AND q.status NOT IN (${QueueStatus.Dropped}, ${QueueStatus.Done}))
       AND NOT (kind = 'action'
-        AND EXISTS (SELECT 1 FROM runs r WHERE r.id = asks.run_id AND r.cause = 'red-ci')
+        AND EXISTS (SELECT 1 FROM runs r WHERE asks.source = 'run:' || r.id AND r.cause = 'red-ci')
         AND NOT EXISTS (SELECT 1 FROM queue_items q WHERE q.issue = asks.issue))
       AND (kind = 'decision'
         OR NOT EXISTS (SELECT 1 FROM queue_items q

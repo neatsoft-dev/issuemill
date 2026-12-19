@@ -505,8 +505,8 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
             VALUES (${pr}, ${head}, ${RedAct.Retaken}, ${now()})`
         }
       }
-      const rows = await tx`INSERT INTO ci_red_heads (pr, head, act, at)
-        VALUES (${pr}, ${head}, ${act}, ${now()}) ON CONFLICT DO NOTHING RETURNING act`
+      const rows = await tx`INSERT INTO ci_red_heads (pr, head, act, at, item)
+        VALUES (${pr}, ${head}, ${act}, ${now()}, ${item}) ON CONFLICT DO NOTHING RETURNING act`
       return rows.length === 1
     }),
   async has(pr, head, act) {

@@ -612,6 +612,110 @@ Deno.test(`a run's action closes only when its item is gone or dropped, or its b
   })
 })
 
+/**
+ * Adds a red-CI lead run on `issue` that ended `status`, answers the `source` its asks carry, and
+ * writes one `ci_red_heads` row per `prs` entry for the item.
+ */
+async function redCi(sql: postgres.Sql, issue: string, prs: string[], status = RunStatus.Done) {
+  const source = await ended(sql, status)
+  await sql`UPDATE runs SET issue = ${issue}, cause = 'red-ci' WHERE id = ${source.slice(4)}`
+  for (const pr of prs) {
+    await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
+      VALUES (${pr}, ${uuidV7()}, 2, ${NOW}, ${issue})`
+  }
+  return source
+}
+
+Deno.test(`a red-CI run's actions stay open without a queue row, its decision does not (#1498)`, async () => {
+  await withSchema(async (sql) => {
+    await queued(sql, `${SHOP}#2`, QueueStatus.Dropped)
+    const done = await redCi(sql, `${SHOP}#1`, [])
+    const droppedRun = await redCi(sql, `${SHOP}#2`, [])
+    const blocked = await redCi(sql, `${SHOP}#3`, [], RunStatus.Blocked)
+    const decision = await redCi(sql, `${SHOP}#4`, [])
+    const keep = [
+      await ask(sql, done, `${SHOP}#1`, `action`),
+      await ask(sql, blocked, `${SHOP}#3`, `action`),
+    ]
+    const closing = [
+      await ask(sql, droppedRun, `${SHOP}#2`, `action`),
+      await ask(sql, decision, `${SHOP}#4`, `decision`),
+    ]
+    expect((await checkWaiting(deps(sql, github()), NOW)).stale).toBe(2)
+    const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND source LIKE 'run:%'`
+    expect(open.map((row) => row.id).sort()).toEqual(keep.sort())
+    const closed = await sql`SELECT id FROM asks WHERE closed_at IS NOT NULL`
+    expect(closed.map((row) => row.id).sort()).toEqual(closing.sort())
+  })
+})
+
+Deno.test(`a red-CI action closes once every PR its item went red on left the open list (#1498)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    await queued(sql, `${SHOP}#6`, QueueStatus.Queued)
+    await queued(sql, `${SHOP}#5`, QueueStatus.Queued)
+    await queued(sql, `${SHOP}#7`, QueueStatus.Queued)
+    const gone = await ask(
+      sql,
+      await redCi(sql, `${SHOP}#1`, [`${SHOP}#99`]),
+      `${SHOP}#1`,
+      `action`,
+    )
+    const keep = [
+      await ask(sql, await redCi(sql, `${SHOP}#2`, [`${SHOP}#12`]), `${SHOP}#2`, `action`),
+      await ask(
+        sql,
+        await redCi(sql, `${SHOP}#3`, [`${SHOP}#99`, `${SHOP}#12`]),
+        `${SHOP}#3`,
+        `action`,
+      ),
+      await ask(sql, await redCi(sql, `${SHOP}#4`, []), `${SHOP}#4`, `action`),
+      await ask(sql, await redCi(sql, `${SHOP}#6`, [`${SHOP}#99`]), `${SHOP}#6`, `decision`),
+      await ask(sql, await ended(sql, RunStatus.Done), `${SHOP}#5`, `action`),
+      await ask(
+        sql,
+        await redCi(sql, `acme/other#99`, [`acme/other#99`]),
+        `acme/other#99`,
+        `action`,
+      ),
+    ]
+    const other = await ended(sql, RunStatus.Done)
+    await sql`UPDATE runs SET issue = ${`${SHOP}#7`}, cause = 'merge' WHERE id = ${other.slice(4)}`
+    await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
+      VALUES (${`${SHOP}#99`}, ${uuidV7()}, 2, ${NOW}, ${`${SHOP}#7`})`
+    keep.push(await ask(sql, other, `${SHOP}#7`, `action`))
+    const fake = github()
+    expect((await checkWaiting(deps(sql, fake), NOW)).stale).toBe(1)
+    const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND source LIKE 'run:%'`
+    expect(open.map((row) => row.id).sort()).toEqual(keep.sort())
+    const closed = await sql`SELECT id FROM asks WHERE closed_at IS NOT NULL AND kind = 'action'`
+    expect(closed.map((row) => row.id)).toEqual([gone])
+    // A second read closes nothing more.
+    expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).stale).toBe(0)
+  })
+})
+
+Deno.test(`a red-CI action stays open when the repository lists 100 open PRs or its read failed (#1498)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const keep = await ask(
+      sql,
+      await redCi(sql, `${SHOP}#1`, [`${SHOP}#999`]),
+      `${SHOP}#1`,
+      `action`,
+    )
+    const fake = github()
+    fake.waitingPulls.set(SHOP, Array.from({ length: 100 }, (_, i) => ghPull(SHOP, i + 1)))
+    expect((await checkWaiting(deps(sql, fake), NOW)).stale).toBe(0)
+    fake.waitingPulls.set(SHOP, [])
+    fake.failing.add(SHOP)
+    const failed = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
+    expect([failed.stale, failed.errors.length]).toEqual([0, 1])
+    const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND source LIKE 'run:%'`
+    expect(open.map((row) => row.id)).toEqual([keep])
+  })
+})
+
 Deno.test(`a database failure becomes an error line and never throws`, async () => {
   await withFreshSchema(async (sql) => {
     await sql`DROP TABLE waiting_checks`

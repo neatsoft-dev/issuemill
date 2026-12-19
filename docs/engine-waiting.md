@@ -104,8 +104,12 @@ An `action` ask (the run's `needs_owner`) is a to-do that can outlive its item: 
 way. An action of a run that ended `done`, or in any other status, stays open while its item is
 `done`.
 
-A lead run for failed CI (`red-ci`) can start without a queue item. Its actions stay open when
-the row is absent, so the next tick still shows the request for the owner to fix or merge the PR.
+A lead run for failed CI (`red-ci`) can start without a queue item. Every action of such a run
+stays open when the row is absent, not only the "still red" ask, so the next tick still shows the
+request for the owner to fix or merge the PR. Such an action closes on the next GitHub read (every
+10 minutes) once every PR the red heads record for its item (`ci_red_heads.item`) is merged or
+closed, that is, absent from the repository's open list. A repository with 100 or more open PRs
+closes none, because the list may be cut. An item with no red head row stays open.
 
 An ask that names no issue stays open: nothing tells when it moved on. A run's asks name the run's
 issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the ask of a run without one

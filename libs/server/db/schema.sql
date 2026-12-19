@@ -3137,6 +3137,9 @@ CREATE TABLE ci_red_heads (
     act INT2 NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
     count INT4 NOT NULL DEFAULT 1,
+    -- The queue item the act was claimed for, so a red-CI run's action without a queue row closes
+    -- once that item's PRs left the open list (docs/engine-waiting.md). Null on older rows.
+    item TEXT,
     PRIMARY KEY (pr, head, act),
     CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 12)
 );

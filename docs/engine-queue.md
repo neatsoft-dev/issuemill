@@ -1197,7 +1197,7 @@ was canceled, they are restarted once per head, like a passing fault (act 1, wri
 the pending clock is given back; a restart Woodpecker refuses is named on the line (act 3). A head
 canceled again after that restart, or whose restart was refused, waits like one whose checks are still running, and after 2 hours
 a stuck lead run takes it. `ci_red_heads` holds one row per
-PR, head and act, so a head is restarted once and gets one lead run, two after one that ended: the
+PR, head and act (and the item it was claimed for, #1498), so a head is restarted once and gets one lead run, two after one that ended: the
 row is written before the restart or rerun, and one the CI refuses is not tried again; its own
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start
 gives its row back. One whose run ended, with any status (a run at the usage limit ends failed at
