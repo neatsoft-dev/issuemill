@@ -2682,7 +2682,7 @@ CREATE TABLE queue_plan (
 CREATE TABLE pushes (
     id UUID PRIMARY KEY,
     at TIMESTAMPTZ(3) NOT NULL,
-    -- 1 urgent, 2 good, 3 ask, 4 digest, 5 test.
+    -- 1 urgent, 2 good, 3 ask, 4 digest, 5 test, 6 notice.
     kind INT2 NOT NULL,
     -- The title sent: `Push held back` when the secret scan held the text back.
     title TEXT NOT NULL,
@@ -2690,7 +2690,8 @@ CREATE TABLE pushes (
     run_id UUID REFERENCES runs (id) ON DELETE SET NULL,
     -- Sent to the live topic after the handover; FALSE while it is the test topic.
     live BOOLEAN NOT NULL,
-    CONSTRAINT pushes_kind_check CHECK (kind BETWEEN 1 AND 5)
+    notice_title_hash TEXT,
+    CONSTRAINT pushes_kind_check CHECK (kind BETWEEN 1 AND 6)
 );
 
 CREATE INDEX pushes_by_kind ON pushes (kind, at);

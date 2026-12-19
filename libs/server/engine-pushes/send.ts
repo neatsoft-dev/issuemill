@@ -6,10 +6,11 @@
  * @module
  */
 import type postgres from "postgres"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { deliver, type DeliverDeps } from "./deliver.ts"
 import { GOOD_PER_DAY, type Push, PushKind, type PushOutcome } from "./push.ts"
-import { goodSent, recordPush } from "./store.ts"
+import { goodSent, noticeSent, recordPush } from "./store.ts"
 
 /** What sending and recording need. */
 export interface PushDeps extends DeliverDeps {
@@ -26,32 +27,49 @@ export async function sendPush(
   push: Push,
   runId: string | null,
 ): Promise<PushOutcome> {
+  let sentDetail = ``
   try {
+    if (push.kind === PushKind.Notice) {
+      const hash = await sha256Hex(push.title)
+      return await deps.sql.begin(async (tx) => {
+        if (await noticeSent(tx, hash, deps.now)) {
+          return { sent: false, detail: `held: this notice already went out today` }
+        }
+        return await send(tx, hash)
+      })
+    }
     if (push.kind === PushKind.Good) {
       const { start, end } = localDayBounds(deps.now())
       if (await goodSent(deps.sql, start, end) >= GOOD_PER_DAY) {
         return { sent: false, detail: `held: ${GOOD_PER_DAY} good-news pushes went out today` }
       }
     }
+    return await send(deps.sql, null)
+  } catch (error) {
+    const message = (error as Error).message
+    if (sentDetail) return { sent: true, detail: `${sentDetail}, not recorded: ${message}` }
+    return { sent: false, detail: `the push failed: ${message}` }
+  }
+
+  /** Remember delivery even if the insert or its transaction later fails. */
+  async function send(
+    sql: postgres.Sql | postgres.TransactionSql,
+    noticeTitleHash: string | null,
+  ): Promise<PushOutcome> {
     const delivery = await deliver(deps, push)
     if (!delivery.sent) return { sent: false, detail: delivery.reason }
     // Not live is the test topic on the owner's instances, and the person's own on a fresh install.
     const topic = delivery.live ? `the live topic` : `ENGINE_NTFY_TOPIC`
-    const detail = `sent to ${topic}${delivery.heldBack ? `, text held back` : ``}`
-    const sent = {
+    sentDetail = `sent to ${topic}${delivery.heldBack ? `, text held back` : ``}`
+    await recordPush(sql, {
       at: deps.now(),
       kind: push.kind,
       title: delivery.title,
       runId,
       live: delivery.live,
-    }
-    const recorded = await recordPush(deps.sql, sent).then(
-      () => ``,
-      (error) => `, not recorded: ${(error as Error).message}`,
-    )
-    return { sent: true, detail: `${detail}${recorded}` }
-  } catch (error) {
-    return { sent: false, detail: `the push failed: ${(error as Error).message}` }
+      noticeTitleHash,
+    })
+    return { sent: true, detail: sentDetail }
   }
 }
 

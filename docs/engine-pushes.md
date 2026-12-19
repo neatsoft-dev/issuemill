@@ -53,7 +53,9 @@ too.
 ## What a push goes through
 
 1. **The daily cap.** Good news past 3 pushes an engine day (midnight to midnight in the engine's
-   time zone, as the dashboard counts days) is held back and not sent.
+   time zone, as the dashboard counts days) is held back and not sent. Notices for decisions and
+   warnings have a separate limit. Each exact title goes out once per engine day across all runs,
+   even if the body changes. A failed delivery can be retried.
 2. **The guard** above.
 3. **The secret scan.** The title and body are written to a private file (mode 600) in the runs
    folder and scanned with `gitleaks detect --no-git`; the file is removed after. A finding, or a
@@ -64,7 +66,8 @@ too.
    header-safe, so a non-ASCII character arrives as `?` ([spy4x/ts-libs#928](https://github.com/spy4x/ts-libs/issues/928)). A body is cut to 4096 bytes, where ntfy would
    turn it into an attachment.
 5. **The record.** A push ntfy took is a row in `pushes` (`2026_12_16_0009_engine_pushes.sql`):
-   when, its kind, the title sent, its run, and whether it went to the live topic.
+   when, its kind, the title sent, its run, and whether it went to the live topic. For notices,
+   the row also holds a SHA-256 digest of the full original title for duplicate checks.
 
 A push never fails the command that sends it: what went wrong is in its outcome.
 

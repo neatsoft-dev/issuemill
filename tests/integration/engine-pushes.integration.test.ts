@@ -9,7 +9,7 @@ import { getRun, runEvents } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
-import { GOOD_PER_DAY, type Push, PushKind } from "@server/engine-pushes/push.ts"
+import { GOOD_PER_DAY, HELD_BACK, type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { pusher, sendPush } from "@server/engine-pushes/send.ts"
 import {
   ACCOUNTS,
@@ -143,6 +143,84 @@ Deno.test(`good news past three a day is held back, urgent pushes are not`, asyn
     w.clock.at = new Date(`2026-11-12T17:00:00.000Z`).getTime()
     expect((await w.deps.push(GOOD, null)).sent).toBe(true)
     expect(await rows(sql)).toHaveLength(GOOD_PER_DAY + 2)
+  })
+})
+
+const NOTICE: Push = { ...GOOD, kind: PushKind.Notice }
+
+Deno.test(`a notice gets through after three good pushes and leaves good news capped`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    for (let i = 0; i < GOOD_PER_DAY; i++) expect((await w.deps.push(GOOD, null)).sent).toBe(true)
+    expect((await w.deps.push(NOTICE, null)).sent).toBe(true)
+    expect(w.ntfy.taken.at(-1)?.priority).toBe(`3`)
+    expect((await w.deps.push(GOOD, null)).sent).toBe(false)
+    expect(w.ntfy.taken).toHaveLength(GOOD_PER_DAY + 1)
+    expect((await rows(sql)).at(-1)?.kind).toBe(PushKind.Notice)
+  })
+})
+
+Deno.test(`a notice goes out once per full title across runs until local midnight`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const notice = { ...NOTICE, title: `a`.repeat(300) }
+    expect((await w.deps.push(notice, await runWith(w, {}))).sent).toBe(true)
+    w.clock.at = Date.parse(`2026-11-12T16:59:00Z`)
+    const changed = { ...notice, body: `updated` }
+    expect(await w.deps.push(changed, await runWith(w, {}))).toEqual({
+      sent: false,
+      detail: `held: this notice already went out today`,
+    })
+    expect(w.ntfy.taken).toHaveLength(1)
+    expect((await w.deps.push({ ...notice, title: notice.title + `b` }, null)).sent).toBe(true)
+    w.clock.at = Date.parse(`2026-11-12T17:00:00Z`)
+    expect((await w.deps.push(notice, null)).sent).toBe(true)
+    expect(w.ntfy.taken).toHaveLength(3)
+  })
+})
+
+Deno.test(`a failed notice can be retried and concurrent retries deliver once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.ntfy.status = 403
+    expect((await w.deps.push(NOTICE, null)).sent).toBe(false)
+    expect(await rows(sql)).toEqual([])
+    w.ntfy.status = 200
+    const attempts = w.ntfy.taken.length
+    const outcomes = await Promise.all([w.deps.push(NOTICE, null), w.deps.push(NOTICE, null)])
+    expect(outcomes.filter((result) => result.sent)).toHaveLength(1)
+    expect(w.ntfy.taken).toHaveLength(attempts + 1)
+    expect(await rows(sql)).toHaveLength(1)
+  })
+})
+
+Deno.test(`a notice whose scan fails sends and records only the replacement text`, async () => {
+  await withSchema(async (sql) => {
+    const ntfy = fakeNtfy()
+    const push = pusher({
+      sql,
+      env: envOf(TEST_TOPIC),
+      now: () => T0,
+      fetch: ntfy.fetch,
+      readAccounts: () => Promise.resolve(ACCOUNTS),
+      scan: () => Promise.reject(new Error(`scan failed`)),
+    })
+    expect((await push(NOTICE, null)).sent).toBe(true)
+    expect(ntfy.taken[0]).toMatchObject(HELD_BACK)
+    const records = await sql`SELECT * FROM pushes`
+    expect(records[0].title).toBe(HELD_BACK.title)
+    expect(JSON.stringify(records)).not.toContain(NOTICE.title)
+    expect(JSON.stringify(records)).not.toContain(NOTICE.body)
+  })
+})
+
+Deno.test(`a notice reports delivery even if recording it fails`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const result = await w.deps.push(NOTICE, `invalid-run-id`)
+    expect(result.sent).toBe(true)
+    expect(result.detail).toContain(`not recorded`)
+    expect(await rows(sql)).toEqual([])
   })
 })
 

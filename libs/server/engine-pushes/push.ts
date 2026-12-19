@@ -1,6 +1,6 @@
 /**
  * A push of the new engine (docs/engine-pushes.md): its kind, its text and what came of it. The
- * kinds and limits are the old engine's.
+ * first four kinds are the old engine's.
  *
  * @module
  */
@@ -17,6 +17,8 @@ export enum PushKind {
   Digest = 4,
   /** A test push the owner asked for (docs/engine-pushes.md, "Test pushes"): priority default. */
   Test = 5,
+  /** Decisions and warnings: priority default, once per title per engine day. */
+  Notice = 6,
 }
 
 /** One push to send. */
