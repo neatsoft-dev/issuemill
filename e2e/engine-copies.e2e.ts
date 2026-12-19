@@ -124,8 +124,9 @@ test.describe("the engine's pages on the device", () => {
       await page.evaluate(async () => {
         await navigator.serviceWorker.ready
       })
-      for (const { path, ready, offline } of [...pages, ...copied]) {
+      for (const { path, ready, loading, offline } of [...pages, ...copied]) {
         await gotoApp(page, path, page.locator(ready).first())
+        await expect(page.locator(loading), `${path} has read everything`).toHaveCount(0)
         await expect(page.locator(offline), `${path} is live online`).toHaveCount(0)
         if (path === `/limits/groups`) {
           await expect(page.locator(VERDICT), `the verdict over the server's answer`).toBeVisible()
@@ -148,14 +149,7 @@ test.describe("the engine's pages on the device", () => {
       try {
         for (const { path, ready, loading } of pages) {
           await gotoApp(page, path, page.locator(ready).first())
-          if (path === `/limits`) {
-            // Only Pushes reads live status separately. Every cached section must be ready.
-            await expect(page.locator(loading)).toHaveCount(1)
-            await expect(page.locator(`[data-e2e=limits-pushes]`).locator(loading))
-              .toHaveAccessibleName(`Loading pushes`)
-          } else {
-            await expect(page.locator(loading), path).toHaveCount(0)
-          }
+          await expect(page.locator(loading), path).toHaveCount(0)
         }
         expect(held, `the reloads asked the server`).toBeGreaterThanOrEqual(pages.length)
       } finally {

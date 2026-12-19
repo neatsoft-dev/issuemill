@@ -7,7 +7,7 @@
 import { signal } from "@preact/signals"
 import type { EnginePushStatus, TestPushRequest } from "@domain/engine"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
-import { callCommand } from "../modules.ts"
+import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import {
   type EngineReadFailure,
@@ -18,6 +18,7 @@ import {
   refusedRead,
 } from "./engine-read.ts"
 import { refusalWords } from "./limits-actions.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the push state and the latest test push. */
 export const ENGINE_PUSHES_PATH = `/api/engine/pushes`
@@ -46,15 +47,19 @@ export const enginePushesHttp: EnginePushesDependencies = {
  * (`refused` drops what was shown), whether a test push ask is on its way, and why the last one was
  * refused. It reads only while the page is open (`open` returns the close), so a change hint costs
  * nothing elsewhere; an answer older than a later read, or one that arrives after the close or a
- * reset, is dropped. One ask at a time: a second press while one is on its way sends nothing.
+ * reset, is dropped. One ask at a time: a second press while one is on its way sends nothing. The
+ * device's last copy shows at once, unless an answer is shown, until the server's answer replaces it.
  */
 export function createEnginePushesStore(
   dependencies: EnginePushesDependencies = enginePushesHttp,
+  device: LocalReads = noLocalReads,
 ) {
   const status = signal<EnginePushStatus | null>(null)
   const failure = signal<ReadFailure | null>(null)
   const testPending = signal(false)
   const testMessage = signal<string | null>(null)
+  /** Whether the status shown is an answer or a copy, so a copy never replaces an answer. */
+  let shown = false
   let opened = 0
   let reads = 0
   // Counts resets, so an ask that answers after the person signed out changes nothing.
@@ -65,14 +70,28 @@ export function createEnginePushesStore(
     const read = ++reads
     const current = () => read === reads && opened > 0
     try {
-      const result = await dependencies.read()
-      if (!result.ok) refusedRead(result)
+      const answer = await device.through(
+        READ_KEYS.enginePushes,
+        async () => {
+          const result = await dependencies.read()
+          return result.ok ? result.status : refusedRead(result)
+        },
+        (copy) => {
+          if (!current() || (copy && shown)) return false
+          status.value = copy?.value ?? null
+        },
+      )
       if (!current()) return
-      status.value = result.status
-      failure.value = null
+      status.value = answer.value
+      shown = true
+      // A copy is the answer when the server could not be reached.
+      failure.value = answer.fresh ? null : `unreachable`
     } catch (cause) {
       if (!current()) return
-      if (failedRead(cause).refused) status.value = null
+      if (failedRead(cause).refused) {
+        status.value = null
+        shown = false
+      }
       failure.value = failureOf(cause)
     }
   }
@@ -110,6 +129,7 @@ export function createEnginePushesStore(
   function reset(): void {
     reads++
     resets++
+    shown = false
     status.value = null
     failure.value = null
     testPending.value = false
@@ -122,4 +142,4 @@ export function createEnginePushesStore(
 export type EnginePushesStore = ReturnType<typeof createEnginePushesStore>
 
 /** The app's one Pushes store, read by the Limits page. */
-export const enginePushesStore = createEnginePushesStore()
+export const enginePushesStore = createEnginePushesStore(enginePushesHttp, localReads)

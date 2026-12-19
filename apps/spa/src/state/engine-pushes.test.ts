@@ -7,6 +7,8 @@ import {
   type EnginePushesDependencies,
   type EnginePushesRead,
 } from "./engine-pushes.ts"
+import { memoryDevice } from "./memory-reads.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 const STATUS: EnginePushStatus = {
   state: {
@@ -169,5 +171,94 @@ describe(`engine pushes store`, () => {
     await settled()
     expect(store.status.value).toBeNull()
     expect(store.failure.value).toBeNull()
+  })
+})
+
+describe(`engine pushes store on the device`, () => {
+  const OLD: EnginePushStatus = { ...STATUS, state: { ...STATUS.state!, live: false } }
+
+  /** A store over a device in memory, whose reads wait until the test settles them. */
+  function onDevice() {
+    const device = memoryDevice()
+    const reads: ((read: EnginePushesRead) => void)[] = []
+    const store = createEnginePushesStore({
+      read: () => new Promise((settle) => reads.push(settle)),
+      test: () => Promise.reject(new Error(`unused`)),
+    }, device.device)
+    return { ...device, store, reads }
+  }
+
+  it(`shows the device's copy at once, before the server answers`, async () => {
+    const { store, save } = onDevice()
+    save(READ_KEYS.enginePushes, OLD)
+    store.open()
+    await settled()
+    expect(store.status.value).toEqual(OLD)
+  })
+
+  it(`replaces the copy with the server's answer and keeps that answer on the device`, async () => {
+    const { store, reads, save, copies } = onDevice()
+    save(READ_KEYS.enginePushes, OLD)
+    store.open()
+    await settled()
+    reads[0]({ ok: true, status: STATUS })
+    await settled()
+    expect(store.status.value).toEqual(STATUS)
+    expect(copies.get(READ_KEYS.enginePushes)?.value).toEqual(STATUS)
+  })
+
+  it(`keeps the answer on the device when there was no copy`, async () => {
+    const { store, reads, copies } = onDevice()
+    store.open()
+    reads[0]({ ok: true, status: STATUS })
+    await settled()
+    expect(store.status.value).toEqual(STATUS)
+    expect(copies.get(READ_KEYS.enginePushes)?.value).toEqual(STATUS)
+  })
+
+  it(`keeps the copy shown and says the server was unreachable when the read fails`, async () => {
+    const { store, reads, save } = onDevice()
+    save(READ_KEYS.enginePushes, OLD)
+    store.open()
+    await settled()
+    reads[0]({ ok: false, error: `Bad gateway`, status: 502 })
+    await settled()
+    expect(store.status.value).toEqual(OLD)
+    expect(store.failure.value).toBe(`unreachable`)
+  })
+
+  it(`drops the copy shown, and the copy on the device, when the server refuses this person`, async () => {
+    const { store, reads, save, copies } = onDevice()
+    save(READ_KEYS.enginePushes, OLD)
+    store.open()
+    await settled()
+    reads[0]({ ok: false, error: `Only an administrator.`, status: 403, code: `ENGINE_ADMIN_ONLY` })
+    await settled()
+    expect(store.status.value).toBeNull()
+    expect(store.failure.value).toBe(`refused`)
+    expect(copies.has(READ_KEYS.enginePushes)).toBe(false)
+  })
+
+  it(`never lets the copy replace an answer already shown`, async () => {
+    const { store, reads, save } = onDevice()
+    store.open()
+    reads[0]({ ok: true, status: STATUS })
+    await settled()
+    save(READ_KEYS.enginePushes, OLD)
+    void store.refresh()
+    await settled()
+    expect(store.status.value).toEqual(STATUS)
+  })
+
+  it(`drops a copy that arrives after the page closed or the store reset`, async () => {
+    const { store, save } = onDevice()
+    save(READ_KEYS.enginePushes, OLD)
+    store.open()()
+    await settled()
+    expect(store.status.value).toBeNull()
+    store.open()
+    store.reset()
+    await settled()
+    expect(store.status.value).toBeNull()
   })
 })

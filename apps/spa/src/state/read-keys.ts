@@ -29,6 +29,8 @@ export const READ_KEYS = {
   engineSpend: (from: string, to: string) => `engine-spend:${from}:${to}`,
   /** Spend for the current month, which the engine picks in its own zone. */
   engineSpendCurrent: "engine-spend:current",
+  /** The Limits page's Pushes group: whether the engine's pushes are on, and the latest test. */
+  enginePushes: "engine-pushes",
   /** One run's page. */
   engineRun: (runId: string) => `engine-run:${runId}`,
   /** One chat with its answers. */
