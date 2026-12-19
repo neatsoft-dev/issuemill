@@ -82,9 +82,10 @@ const REPLACED = [`killed`, `skipped`]
 /** The most pages {@link pipelinesMet} reads for one entry: 500 pipelines. */
 export const PIPELINE_PAGES = 10
 /** The part of Woodpecker's repository lookup read. */
-const PipelineRepo = type({ id: `number.integer` })
+export const PipelineRepo = type({ id: `number.integer` })
 /** The part of a page of Woodpecker's pipeline list read. */
-const PipelinePage = type({
+export const PipelinePage = type({
+  "commit?": `string`,
   number: `number.integer`,
   "event?": `string`,
   "status?": `string`,
@@ -219,6 +220,7 @@ export async function woodpecker(
     await response.body?.cancel()
     return null
   }
+  if (response.status === 204) return true
   return await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES })
 }
 

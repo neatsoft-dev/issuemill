@@ -1399,6 +1399,28 @@ async function settlePull(
     (error) => ({ error: messageOf(error) }),
   )
   const decided = verdict(pr, view, main)
+  // A mergeable PR is read twice in one pass. Clean up on the first read only.
+  if (
+    pr.live && defer.includes(Defer.Merge) && view.state === `OPEN` &&
+    view.author?.login === install().owner && view.headRefOid === pr.head &&
+    !view.title.startsWith(WIP) &&
+    view.statusCheckRollup?.some(({ context }) =>
+      context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
+    )
+  ) {
+    try {
+      const refused = await deps.ci.cancelStaleWip(
+        repoOf(pr.pr),
+        Number(pr.pr.split(`#`)[1]),
+        pr.head,
+      )
+      for (const number of refused) {
+        deps.log(`${SOURCE}: ${pr.pr} could not cancel wip pipeline ${number}`)
+      }
+    } catch {
+      deps.log(`${SOURCE}: ${pr.pr} could not cancel stale wip pipelines`)
+    }
+  }
   const head = pr.head.slice(0, 7)
   if (decided.act === MergeAct.Hold) {
     const lost = decided.why === NO_CHECKS ? await wakeLostPipeline(pr, view, deps) : null

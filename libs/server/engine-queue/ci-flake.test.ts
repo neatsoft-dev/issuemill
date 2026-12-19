@@ -1193,6 +1193,66 @@ Deno.test(`an oom-killed step beside a step ending on a network fault is restart
   expect(ci.logReads).toEqual([`3/41/8`])
 })
 
+Deno.test(`stale wip cleanup cancels only live wip-only pipelines of the same PR and head`, async () => {
+  const head = `a`.repeat(40)
+  const ref = `refs/pull/5/head`
+  const row = (number: number, status = `pending`, commit = head, pull = ref) => ({
+    number,
+    status,
+    commit,
+    ref: pull,
+  })
+  const rows = [
+    row(1),
+    row(2, `running`),
+    row(3, `success`),
+    row(4, `pending`, `b`.repeat(40)),
+    row(5, `pending`, head, `refs/pull/50/head`),
+    row(6),
+    row(7),
+    row(8),
+    row(9),
+  ]
+  const flows = [[`wip`], [`wip`], [`wip`], [`wip`], [`wip`], [`wip`, `ci-browser`], [`lint`], [
+    `ci`,
+  ], [`wip`]]
+  const { ci, calls } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+    const n = Number(url.split(`/`).at(-1))
+    if (url.endsWith(`/cancel`)) {
+      if (url.endsWith(`/1/cancel`)) return new Response(null, { status: 403 })
+      return new Response(null, { status: 204 })
+    }
+    return Response.json({
+      ...rows[n - 1],
+      status: n === 9 ? `killed` : rows[n - 1].status,
+      workflows: flows[n - 1].map((name) => ({ name })),
+    })
+  })
+  const posts = () => calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
+  rows[5].commit = rows[7].commit = `b`.repeat(40)
+  await ci.cancelStaleWip(REPO, 5, head)
+  expect(posts()).toEqual([])
+  rows[5].commit = rows[7].commit = head
+  expect(await ci.cancelStaleWip(REPO, 5, head)).toEqual([1])
+  expect(posts()).toEqual([`${API}/pipelines/1/cancel`, `${API}/pipelines/2/cancel`])
+})
+
+for (const failure of [`lookup`, `list`, `detail`]) {
+  Deno.test(`stale wip cleanup reports a failed ${failure} read to the sweep`, async () => {
+    const head = `a`.repeat(40)
+    const { ci } = host((url) => {
+      if (failure !== `lookup` && url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+      if (failure === `detail` && url.startsWith(`${API}/pipelines?`)) {
+        return Response.json([{ number: 1, ref: `refs/pull/5/head`, commit: head }])
+      }
+      throw new Error(`offline`)
+    })
+    await expect(ci.cancelStaleWip(REPO, 5, head)).rejects.toThrow()
+  })
+}
+
 Deno.test(`full CI waits only above six pending workflows of its own repository`, async () => {
   const pending = [...Array(7).fill(REPO), ...Array(6).fill(`org/app`)]
     .map((repo) => ({ labels: { repo } }))

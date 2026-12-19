@@ -66,6 +66,7 @@ export function fakeCi(): FakeCi {
     reads: [],
     logReads: [],
     restarts: [],
+    cancelStaleWip: () => Promise.resolve([]),
     pipeline: (ref) => {
       fake.reads.push(key(ref))
       return Promise.resolve(fake.pipelines.get(key(ref)) ?? null)

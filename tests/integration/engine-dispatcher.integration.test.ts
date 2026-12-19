@@ -2201,6 +2201,39 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
   })
 })
 
+Deno.test(`a pass logs a refused stale wip cancellation and still merges the green PR`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    fake.mergeViews.set(GATE_PR, {
+      ...fake.mergeViews.get(GATE_PR) as object,
+      statusCheckRollup: [
+        { context: `ci/woodpecker/pr/wip`, state: `PENDING`, targetUrl: pipelineUrl(41) },
+        { context: `ci/woodpecker/pr/ci`, state: `SUCCESS`, targetUrl: pipelineUrl(42) },
+      ],
+    })
+    const cancellations: [string, number, string][] = []
+    const ci = {
+      ...fakeCi(),
+      cancelStaleWip(repo: string, pr: number, head: string) {
+        cancellations.push([repo, pr, head])
+        return Promise.resolve([41])
+      },
+    }
+    const log: string[] = []
+    await startingPass(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+      starter(sql, () => Promise.resolve()).deps,
+      (text) => log.push(text),
+      ci,
+    )
+    expect(cancellations).toEqual([[`acme/shop`, 9, GATE_HEAD]])
+    expect(log).toContain(`merge-green: ${GATE_PR} could not cancel wip pipeline 41`)
+    expect(fake.calls.filter(isMerge)).toHaveLength(1)
+    expect(log).toContain(`merge-green: ${GATE_PR} merged at aaaaaaa`)
+  })
+})
+
 Deno.test(`a pass starts the lead run its tick decided before it merges a gate-passed PR`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)

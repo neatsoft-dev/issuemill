@@ -18,7 +18,16 @@
  * @module
  */
 import { type } from "arktype"
-import { type ConditionHost, pipelineAddress, pipelineUrl, tokenOf, woodpecker } from "./wakes.ts"
+import {
+  type ConditionHost,
+  PIPELINE_PAGES,
+  pipelineAddress,
+  PipelinePage,
+  PipelineRepo,
+  pipelineUrl,
+  tokenOf,
+  woodpecker,
+} from "./wakes.ts"
 
 /**
  * The passing faults a restart can cure. `timing` is a test that missed a clock bound
@@ -562,8 +571,19 @@ const Queue = type({ pending: type({ labels: { repo: `string` } }).array() })
 /** The part of a Woodpecker repository read: its time limit in minutes. */
 const Repo = type({ timeout: `number.integer > 0` })
 
-/** What merge on green reads from Woodpecker, and its one write. */
+/** A fresh detail read confirms the pipeline identity and its complete workflow list. */
+const PullPipeline = type({
+  number: `number.integer > 0`,
+  ref: `string`,
+  commit: `string`,
+  status: `string`,
+  workflows: type({ name: `string` }).array(),
+})
+
+/** Woodpecker operations used by merge on green. */
 export interface CiPipelines {
+  /** Stop redundant wip runs and return the numbers Woodpecker refused. */
+  cancelStaleWip(repo: string, pr: number, head: string): Promise<number[]>
   /** One repository label per pending workflow, or null when the queue is unreadable. */
   pendingRepos?(): Promise<string[] | null>
   /**
@@ -580,7 +600,7 @@ export interface CiPipelines {
 /**
  * This machine's Woodpecker, through `host` and the token in the accounts file. A missing token, a
  * network error, a timeout, a redirect, a non-2xx answer, one too long or of another shape is a
- * failed read or a refused restart; nothing throws.
+ * failed read or a refused write. Cleanup throws on failed reads so the sweep can log them.
  */
 export function hostCiPipelines(host: ConditionHost): CiPipelines {
   const call = async (path: string, method = `GET`) => {
@@ -592,6 +612,44 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     }
   }
   return {
+    async cancelStaleWip(repo, pr, head) {
+      const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
+      const found = PipelineRepo(await call(`repos/lookup/${path}`))
+      if (found instanceof type.errors) throw new Error(`Woodpecker repository lookup failed`)
+      const base = `repos/${found.id}/pipelines`
+      const prefix = `refs/pull/${pr}/`
+      const matches = (row: { ref?: string; commit?: string }) =>
+        row.commit === head && (row.ref === prefix + `head` || row.ref === prefix + `merge`)
+      const active = (status?: string) => status === `pending` || status === `running`
+      const seen = new Set<number>()
+      const wip: number[] = []
+      let full = false
+      for (let page = 1; page <= PIPELINE_PAGES; page++) {
+        const rows = PipelinePage(
+          await call(`${base}?ref=${encodeURIComponent(prefix)}&perPage=50&page=${page}`),
+        )
+        if (rows instanceof type.errors) throw new Error(`Woodpecker pipeline list failed`)
+        for (const row of rows) {
+          if (!matches(row) || seen.has(row.number) || (full && !active(row.status))) continue
+          seen.add(row.number)
+          const run = PullPipeline(await call(`${base}/${row.number}`))
+          if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
+          if (run.number !== row.number || !matches(run)) continue
+          if (run.workflows.some(({ name }) => name === `ci` || name === `ci-browser`)) full = true
+          if (active(run.status) && run.workflows.length === 1 && run.workflows[0].name === `wip`) {
+            wip.push(row.number)
+          }
+        }
+        if (rows.length < 50) break
+      }
+      const refused: number[] = []
+      if (full) {
+        for (const number of wip) {
+          if (await call(`${base}/${number}/cancel`, `POST`) === null) refused.push(number)
+        }
+      }
+      return refused
+    },
     async pendingRepos() {
       const queue = Queue(await call(`queue/info`))
       return queue instanceof type.errors ? null : queue.pending.map(({ labels }) => labels.repo)

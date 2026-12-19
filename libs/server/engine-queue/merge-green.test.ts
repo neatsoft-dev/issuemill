@@ -4208,6 +4208,29 @@ Deno.test(`a shadow PR whose red head a lead run took is not held early and reco
   expect(asks.asked).toEqual([])
 })
 
+Deno.test(`stale wip cleanup waits for the title change and full CI and cannot block a merge`, async () => {
+  const attempts: unknown[] = []
+  const wip = woodpecker(`wip`, 1)
+  const both = [wip, woodpecker(`ci`, 2, `SUCCESS`)]
+  const sweep = (title: string, statusCheckRollup = both, live = true, headRefOid = HEAD) =>
+    run([candidate({ live })], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ title, statusCheckRollup, headRefOid }))
+      ci.cancelStaleWip = (...args) => {
+        attempts.push(args)
+        return Promise.reject(new Error(`offline`))
+      }
+    })
+  await sweep(`[WIP] feature`)
+  await sweep(`feature`, [wip])
+  await sweep(`feature`, both, false)
+  await sweep(`feature`, both, true, OTHER)
+  expect(attempts).toEqual([])
+  const { log } = await sweep(`feature`)
+  expect(attempts).toEqual([[REPO, 5, HEAD]])
+  expect(log).toContain(`merge-green: ${PR} could not cancel stale wip pipelines`)
+  expect(log).toContain(`merge-green: ${PR} merged at aaaaaaa`)
+})
+
 Deno.test(`#1460: close the landed PR and only its issue shared with the landing PR`, async () => {
   const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER })
   const { fake, writes, leads } = await run(
