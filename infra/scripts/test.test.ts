@@ -2,6 +2,7 @@ import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import {
   changesOf,
+  checkFlags,
   failuresOf,
   filesLine,
   filesRun,
@@ -11,6 +12,7 @@ import {
   GROUPS,
   relatedFlags,
   runAllReason,
+  runEnv,
   runPaths,
   selectable,
   splitArgs,
@@ -33,6 +35,18 @@ async function related(
   })
   return { ...result, calls }
 }
+
+Deno.test("limits deno to 4 jobs only when CI is true", () => {
+  expect(runEnv((name) => ({ CI: `true` })[name])).toEqual({ DENO_JOBS: `4` })
+  expect(runEnv(() => undefined)).toBeUndefined()
+  expect(runEnv((name) => ({ CI: `false` })[name])).toBeUndefined()
+})
+
+Deno.test("skips type-checking only when CHECK_WORKSPACE_TYPES is true", () => {
+  expect(checkFlags((name) => ({ CHECK_WORKSPACE_TYPES: `true` })[name])).toEqual([`--no-check`])
+  expect(checkFlags(() => undefined)).toEqual([])
+  expect(checkFlags((name) => ({ CHECK_WORKSPACE_TYPES: `false` })[name])).toEqual([])
+})
 
 Deno.test("runs every test when a change is one the import graph cannot see", () => {
   const view = { path: `apps/spa/src/views/AuthView.tsx`, deleted: false }

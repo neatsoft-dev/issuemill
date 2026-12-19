@@ -614,6 +614,20 @@ export function failuresOf(output: string): string {
   return kept.flat().join(`\n`).replace(/\n{3,}/g, `\n\n`).trim()
 }
 
+/** The environment a test run adds: fewer jobs in CI. `env` stands in for the process's in tests. */
+export function runEnv(
+  env = (name: string) => Deno.env.get(name),
+): Record<string, string> | undefined {
+  // Two groups share memory with the type checker in CI.
+  return env(`CI`) === `true` ? { DENO_JOBS: `4` } : undefined
+}
+
+/** The flags `CHECK_WORKSPACE_TYPES=true` adds. `env` stands in for the process's in tests. */
+export function checkFlags(env = (name: string) => Deno.env.get(name)): string[] {
+  // During `deno task check`, ts:check already checks every test file.
+  return env(`CHECK_WORKSPACE_TYPES`) === `true` ? [`--no-check`] : []
+}
+
 /**
  * Runs `deno <args>` and returns whether it passed, and its stdout and then its stderr. A run still
  * going after two minutes is named once, so a hung test shows where it hangs.
@@ -625,8 +639,7 @@ async function capture(args: string[]): Promise<{ success: boolean; output: stri
   )
   const { success, stdout, stderr } = await new Deno.Command(`deno`, {
     args,
-    // Two groups share memory with the type checker in CI.
-    env: Deno.env.get(`CI`) === `true` ? { DENO_JOBS: `4` } : undefined,
+    env: runEnv(),
   }).output()
   clearTimeout(slow)
   const decoder = new TextDecoder()
@@ -780,8 +793,7 @@ if (import.meta.main) {
   const { flags: given, paths } = splitArgs(Deno.args)
   const extra = given.filter((arg) => arg !== `--verbose`)
   if (paths.length) Deno.exit(await runPaths(paths, extra))
-  // During `deno task check`, ts:check already checks every test file.
-  if (Deno.env.get(`CHECK_WORKSPACE_TYPES`) === `true`) extra.push(`--no-check`)
+  extra.push(...checkFlags())
   const { flags, note } = await relatedFlags()
   if (note) console.log(`test: ${note}`)
   Deno.exit(await runAll(extra, verbose, flags))
