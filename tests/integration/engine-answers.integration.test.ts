@@ -766,3 +766,47 @@ Deno.test(`Mark done of a live project's blocked item, and Undo, which lets it w
     expect(await nowRows(app)).toEqual([[`blocked`, title, null]])
   })
 })
+
+/** Inserts one ask of `shop` into `table`, with the id and the source the caller names. */
+async function insertAsk(
+  sql: postgres.Sql,
+  table: `asks` | `engine_asks`,
+  id: string,
+  source: string,
+  closedAt: string | null = null,
+) {
+  await sql`INSERT INTO ${sql(table)} (id, project, issue, run_id, source, kind, question,
+      options, context, created_at, closed_at)
+    VALUES (${id}, 'shop', NULL, NULL, ${source}, 'action', ${`Question ${id}`}, '[]'::jsonb, '',
+      ${LIVE_SINCE}, ${closedAt})`
+}
+
+Deno.test(`Now lists an open ask:session ask of the asks table, and not a closed one`, async () => {
+  await withSchema(async (sql, app) => {
+    const open = uuidV7()
+    await insertAsk(sql, `asks`, open, `ask:session`)
+    await insertAsk(sql, `asks`, uuidV7(), `ask:session`, LIVE_SINCE)
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => row.askId)).toEqual([open])
+  })
+})
+
+Deno.test(`Now lists an ask once when engine_asks and asks both hold its id`, async () => {
+  await withSchema(async (sql, app) => {
+    const id = uuidV7()
+    await insertAsk(sql, `engine_asks`, id, `ask:session`)
+    await insertAsk(sql, `asks`, id, `ask:session`)
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => row.askId)).toEqual([id])
+  })
+})
+
+Deno.test(`Now hides a mirrored ask whose asks row of the same id is closed`, async () => {
+  await withSchema(async (sql, app) => {
+    const id = uuidV7()
+    await insertAsk(sql, `engine_asks`, id, `ask:session`)
+    await insertAsk(sql, `asks`, id, `ask:session`, LIVE_SINCE)
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => row.askId)).toEqual([])
+  })
+})

@@ -9,12 +9,14 @@ on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new d
 push.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
-`asks` table every open GitHub ask (source `github:`), a run's own open action, which stands for
+`asks` table every open GitHub ask (source `github:`), every open ask raised outside a run (source
+`ask:session`), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
 blocked queue items are a live project's `queue_items` (status blocked) and any other project's
 `engine_queue` rows, never both: a live project is one whose `queue_projects` row is out of shadow
-mode. What Now lists is answered in Now's answer panel
+mode. A mirrored ask whose id is also in `asks` is read from `asks` only: it shows once, and not
+at all while its `asks` row is closed. What Now lists is answered in Now's answer panel
 ([engine-overview.md](engine-overview.md#now)), every row also in the decision
 dock on every other page, or in place on its run's page
 ([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
@@ -97,7 +99,7 @@ its index entry under Postgres's limit in any script. Ids are UUID version 7.
 
 ## Answers to "Needs you"
 
-Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks, actions and decisions
+Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and session asks, actions and decisions
 whose item is blocked on the run that asked, and blocked queue items, can be answered: a decision with
 one of its options, a note, or both; a GitHub question with one of its parsed options, or else as
 any other ask; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
