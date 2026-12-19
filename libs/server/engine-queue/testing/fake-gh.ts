@@ -604,7 +604,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       ? failed(`HTTP 403: run ${args[2]} cannot be rerun`)
       : done(``)
   }
-  if (args[0] === `pr` && [`edit`, `merge`, `comment`].includes(args[1])) {
+  if (args[0] === `pr` && [`edit`, `merge`, `comment`, `close`].includes(args[1])) {
     const ref = `${args[4]}#${args[2]}`
     const error = args[1] === `merge` ? fake.mergeErrors.get(ref) : undefined
     if (error) return failed(error)

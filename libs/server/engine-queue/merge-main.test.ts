@@ -3,6 +3,10 @@ import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
+import { ghCli } from "./github.ts"
+import { mergeGreen, NO_RULE } from "./merge-green.ts"
+import { fakeAsks, fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW } from "./testing/fake-ci.ts"
+import { fakeGh } from "./testing/fake-gh.ts"
 import { MainMerged, mergeMainer, type MergeMainPull } from "./merge-main.ts"
 import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
 
@@ -40,7 +44,7 @@ const ok = (stdout = ``): RunCommandResult => ({ success: true, code: 0, stdout,
  * their branch and push it; `deno install` runs `install`, by default a lock that settles at once.
  * Every command is recorded.
  */
-async function rig() {
+async function rig(initial = `a\n`) {
   const home = await Deno.makeTempDir()
   setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   const main = join(home, `sync`, `code`, `shop`)
@@ -62,7 +66,7 @@ async function rig() {
     return head
   }
   await git(main, `commit`, `-q`, `--allow-empty`, `-m`, `first`)
-  await commit(`main`, { "a.txt": `a\n`, "b.txt": `b\n`, "deno.lock": `lock 0\n` })
+  await commit(`main`, { "a.txt": initial, "b.txt": `b\n`, "deno.lock": `lock 0\n` })
   await git(main, `branch`, BRANCH, `main`)
   const state = {
     calls: [] as string[][],
@@ -320,5 +324,134 @@ for (
     const merged = await merge({ ...pull, ...over })
     expect(merged.kind).toBe(MainMerged.Stopped)
     expect(calls).toEqual([])
+  })
+}
+
+Deno.test(`#1460: a squash already on main identifies the landing commit without pushing`, async () => {
+  const r = await rig()
+  try {
+    const files = { "a.txt": `landed\n` }
+    const head = await r.branch(files)
+    const commit = await r.onMain({ ...files, "b.txt": `stacked\n` })
+    await r.onMain({ "b.txt": `later\n` })
+    expect(await r.merge(head, { detectLanded: true })).toEqual({ kind: MainMerged.Landed, commit })
+    expect(r.pushes()).toBe(0)
+    expect(await r.leftovers()).toEqual(CLEAN)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`#1460: choosing main's lock alone cannot prove a PR landed`, async () => {
+  const r = await rig()
+  try {
+    const head = await r.branch({ "deno.lock": `branch\n` })
+    await r.onMain({ "deno.lock": `main\n` })
+    expect(await r.merge(head, { detectLanded: true })).toEqual({
+      kind: MainMerged.Pushed,
+      head: await r.remote(),
+      lock: true,
+    })
+    expect(r.pushes()).toBe(1)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`#1460: a conflicting squash includes the PR's line and changes the next one`, async () => {
+  const r = await rig(`one\ntwo\nthree\n`)
+  try {
+    const head = await r.branch({ "a.txt": `one\nTWO\nthree\n`, "b.txt": `also needed\n` })
+    const commit = await r.onMain({ "a.txt": `one\nTWO\nTHREE\n`, "b.txt": `also needed\n` })
+    await r.onMain({ "other": `later\n` })
+    const gh = fakeGh()
+    const leads = fakeLeads()
+    const repo = `acme/shop`
+    const author = { login: `acme` }
+    const view = {
+      title: `thing`,
+      author,
+      state: `OPEN`,
+      headRefOid: head,
+      isDraft: false,
+      mergeable: `CONFLICTING`,
+      mergeStateStatus: `DIRTY`,
+      baseRefName: `main`,
+      headRefName: BRANCH,
+      isCrossRepository: false,
+      closingIssuesReferences: [],
+      comments: [{ author, body: `<!-- agent -->\n<!-- gate-passed ${head} -->` }],
+      statusCheckRollup: [{ name: `ci`, conclusion: `SUCCESS` }],
+    }
+    gh.mergeViews.set(PR, view)
+    gh.mergeViews.set(`${repo}#7`, { ...view, state: `MERGED` })
+    gh.pulls.set(repo, [{ number: 7, author, title: `stack`, mergeCommit: { oid: commit } }])
+    gh.mainCommits.set(repo, [{ oid: commit, state: `SUCCESS`, contexts: [] }])
+    const log: string[] = []
+    await mergeGreen([{
+      pr: PR,
+      head,
+      item: `${repo}#1`,
+      title: view.title,
+      fixesRedMain: false,
+      redFix: null,
+      live: true,
+      builtFor: null,
+      checks: { ...NO_RULE, merging: true },
+      failurePause: null,
+      stopped: null,
+    }], {
+      github: ghCli(gh.exec),
+      oldEngineState: () => Promise.resolve(`inactive\n`),
+      deployRefusal: () => Promise.resolve(null),
+      ci: fakeCi(),
+      redHeads: fakeRedHeads(),
+      ask: fakeAsks().ask,
+      room: { why: () => Promise.resolve(null), take: () => {} },
+      startLead: leads.startLead,
+      mergeMain: (pull) => r.merge(head, pull),
+      checkouts: null,
+      now: () => ROOM_NOW,
+      wait: () => Promise.resolve(),
+      log: (line) => log.push(line),
+    })
+    expect(log[0]).toContain(`closed: already landed in ${repo}#7`)
+    expect(gh.calls.some((args) => args.slice(1, 4).join(` `) === `pr close 12`)).toBe(true)
+    expect(leads.started).toEqual([])
+    await r.onMain({ "b.txt": `b\n` })
+    expect((await r.merge(head, { detectLanded: true })).kind).toBe(MainMerged.Stopped)
+    await r.onMain({ "a.txt": `one\nDIFFERENT\nTHREE\n`, "b.txt": `also needed\n` })
+    expect((await r.merge(head, { detectLanded: true })).kind).toBe(MainMerged.Stopped)
+    expect(r.pushes()).toBe(0)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+for (
+  const [what, initial, pr, main] of [
+    [
+      `a sorted import insertion leaves the import the PR replaced`,
+      `import a\nimport c\nimport d\n`,
+      `import a\nimport b\nimport d\n`,
+      `import a\nimport b\nimport c\n`,
+    ],
+    [
+      `swapped lines put the PR's replacement at the same index by accident`,
+      `one\ntwo\nthree\nfour\nfive\n`,
+      `one\none\nthree\nfour\nfive\n`,
+      `two\none\nTHREE\nfour\nfive\n`,
+    ],
+  ]
+) {
+  Deno.test(`#1460: ${what}`, async () => {
+    const r = await rig(initial)
+    try {
+      const head = await r.branch({ "a.txt": pr })
+      await r.onMain({ "a.txt": main })
+      expect((await r.merge(head, { detectLanded: true })).kind).toBe(MainMerged.Stopped)
+    } finally {
+      await r.cleanup()
+    }
   })
 }

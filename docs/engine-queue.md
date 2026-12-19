@@ -1838,12 +1838,27 @@ with the pin bump (`scratch-tree.ts`).
 | What the merge finds                                                         | Result                                   |
 | ---------------------------------------------------------------------------- | ---------------------------------------- |
 | A head branch in a fork, `main`, `master` or its base, or an unsafe name     | A lead run, before any command runs      |
-| The merge applies cleanly                                                    | Pushed, with a comment moving the gate   |
+| The owner's merged PR already contains all the changes                        | Closed with the landing PR named         |
+| The merge applies cleanly without a verified landing                          | Pushed, with a comment moving the gate   |
 | Only the root `deno.lock` conflicts: the base's lock, `deno install` settles it | Pushed, with the same comment          |
-| Any other file conflicts                                                     | A lead run, naming the files             |
+| Any other file conflicts without a verified landing                           | A lead run, naming the files             |
 | `deno install` changes any other file, or the lock does not settle           | A lead run                               |
-| The merge adds nothing                                                       | Held                                     |
+| The PR head already includes the base tip                                    | Held                                     |
 | A step fails: the fetch, the worktree, the merge, the push or its hook       | A lead run, naming the step              |
+
+For a clean merge that leaves the base tree unchanged, the engine walks back up to 50 first-parent
+commits to find where the PR landed. For a code conflict it compares every path the PR changed
+since the common ancestor against the base tip, then walks back while all changes are present.
+It accepts identical file contents and modes. For regular text files of up to 1 MB with unchanged
+line counts and modes, it compares Git's zero-context hunks from the common ancestor. Each hunk
+must replace as many lines as it removes. Every replacement in the PR must match the replacement
+of the same ancestor line on main. A squash can also replace adjacent lines.
+
+On the default branch, if one of the 50 most recently merged PRs belongs to the owner and matches
+the landing commit and base, the engine rechecks the head and gate and closes the redundant PR
+with a comment naming the landing PR. It closes only open issues by the owner that both PRs close.
+If it cannot verify the landing, the usual push or conflict handling applies. Taking the base lock
+alone never proves a landing.
 
 The push is bounded, keeps the pre-push hook and is never forced; it goes onto the gate's head, so a
 branch that moved since refuses it. A clean merge of main keeps the gate (the owner's decision on

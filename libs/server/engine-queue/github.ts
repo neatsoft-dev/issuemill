@@ -3,6 +3,7 @@
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
  * shape throws, naming the command. These methods write to GitHub, the same list as
  * `GITHUB_WRITES` (`read-only.ts`):
+ * - {@link GitHub.closePull}: merge on green for a PR already landed through another PR.
  * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed},
  *   {@link GitHub.redeliverPull}, {@link GitHub.triggerPipeline} and {@link GitHub.postStatus}:
  *   only merge on green (`merge-green.ts`), the last four for a red GitHub Actions run, a
@@ -925,6 +926,8 @@ export interface GitHub {
   mergePull(ref: string, head: string): Promise<void>
   /** Comments `body` on the pull request `ref`; throws when `gh` fails. */
   commentPull(ref: string, body: string): Promise<void>
+  /** Closes an already landed PR with a comment, keeping its branch. */
+  closePull(ref: string, body: string): Promise<void>
   /**
    * Re-runs the failed jobs of the GitHub Actions run `run` (its numeric id) in `repo`:
    * `gh run rerun <run> --failed`. Throws on a malformed `repo` or `run` before any `gh` call, and
@@ -1732,6 +1735,10 @@ export function ghCli(exec: Exec): GitHub {
         `--match-head-commit`,
         head,
       ])
+    },
+    closePull(ref, body) {
+      const [repo, n] = parts(ref)
+      return write([`pr`, `close`, n, `--repo`, repo, `--comment`, body])
     },
     commentPull(ref, body) {
       const [repo, n] = parts(ref)

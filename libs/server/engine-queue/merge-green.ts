@@ -934,19 +934,68 @@ async function askOwner(
 }
 
 /**
+ * Credit only a merged PR whose commit introduced the change on the default branch.
+ * Recheck the gate before closing. GitHub normally closes shared issues at merge time.
+ */
+async function closeLanded(
+  pr: MergeCandidate,
+  view: MergeView,
+  commit: string,
+  github: GitHub,
+) {
+  const repo = repoOf(pr.pr)
+  const landing = await (async () => {
+    if (view.baseRefName !== await github.defaultBranch(repo)) return null
+    const match = (await github.mergedPullTexts(repo)).find((pull) => pull.mergeCommit === commit)
+    if (!match || match.author !== install().owner) return null
+    const ref = `${repo}#${match.number}`
+    const landed = await github.mergeView(ref)
+    if (landed.state !== `MERGED` || landed.baseRefName !== view.baseRefName) return null
+    return { ref, landed }
+  })().catch(() => null)
+  if (!landing) return null
+  const { ref, landed } = landing
+  const fresh = await github.mergeView(pr.pr)
+  if (
+    fresh.baseRefName !== view.baseRefName || fresh.headRefName !== view.headRefName ||
+    verdict(pr, fresh, { commits: [] }).act !== MergeAct.MergeMain
+  ) return `held: the PR changed while checking its landing commit`
+  const body = `<!-- agent -->\nThe changes already landed in ${ref} (${commit.slice(0, 7)}).`
+  const shared = new Set(prIssues(ref, landed.closingIssuesReferences, null, pr.listedAs))
+  for (const issue of prIssues(pr.pr, fresh.closingIssuesReferences, pr.builtFor, pr.listedAs)) {
+    if (!shared.has(issue)) continue
+    const read = await github.viewIssue(issue)
+    if (read.state === `OPEN` && read.author.login === install().owner) {
+      await github.closeIssue(issue, body)
+    }
+  }
+  await github.closePull(pr.pr, body)
+  return `closed: already landed in ${ref}`
+}
+
+/**
  * Merges the base branch of `pr`, read as `view`, into its branch (`merge-main.ts`), as `merged`. A
  * pushed merge keeps the gate: its comment, which says the engine did it because `because`, carries
  * the gate marker of the new head, for the next sweep to find. Then `line` says what was pushed and
  * whether the comment went through; else it is `null`.
  */
 async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, deps: MergeDeps) {
-  const merged = await deps.mergeMain({
+  const pull = {
     pr: pr.pr,
     head: pr.head,
     base: view.baseRefName,
     branch: view.headRefName,
     fork: view.isCrossRepository,
-  })
+  }
+  let merged = await deps.mergeMain(
+    view.mergeable === `CONFLICTING` ? { ...pull, detectLanded: true } : pull,
+  )
+  if (merged.kind === MainMerged.Landed) {
+    const line = await closeLanded(pr, view, merged.commit, deps.github)
+    if (line) return { merged, line }
+    merged = await deps.mergeMain(pull)
+    if (merged.kind === MainMerged.Landed) throw new Error(`unexpected landing without detection`)
+  }
   if (merged.kind !== MainMerged.Pushed) return { merged, line: null }
   const base = `origin/${view.baseRefName}`
   const how = merged.lock

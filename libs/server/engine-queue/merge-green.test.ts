@@ -74,7 +74,11 @@ function fakeMergeMain(answer: MainMerge = { kind: MainMerged.Pushed, head: OTHE
   const calls: MergeMainPull[] = []
   const mergeMain: MergeMain = (pull) => {
     calls.push(pull)
-    return Promise.resolve(answer)
+    return Promise.resolve(
+      answer.kind === MainMerged.Landed && !pull.detectLanded
+        ? { kind: MainMerged.Pushed, head: OTHER, lock: false }
+        : answer,
+    )
   }
   return { calls, mergeMain }
 }
@@ -3148,6 +3152,7 @@ Deno.test(`a clean merge of main is pushed, and its comment moves the gate marke
     head: HEAD,
     base: `main`,
     branch: `feat/thing`,
+    detectLanded: true,
     fork: false,
   }])
   const comments = posted(writes)
@@ -4137,4 +4142,90 @@ Deno.test(`a shadow PR whose red head a lead run took is not held early and reco
   expect(log[0]).toContain(`would start a lead run on acme/rostok#1`)
   expect([...heads.rows.keys()]).toEqual([row(RedAct.Lead)])
   expect(asks.asked).toEqual([])
+})
+
+Deno.test(`#1460: close the landed PR and only its issue shared with the landing PR`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER })
+  const { fake, writes, leads } = await run(
+    [candidate()],
+    (gh) => {
+      conflicting({ closingIssuesReferences: [closingRef(1), closingRef(2)] })(gh)
+      gh.pulls.set(REPO, [{
+        number: 7,
+        author: { login: `acme` },
+        title: `stack`,
+        mergeCommit: { oid: OTHER },
+      }])
+      gh.mergeViews.set(
+        `${REPO}#7`,
+        view({
+          state: `MERGED`,
+          closingIssuesReferences: [closingRef(1), closingRef(3)],
+        }),
+      )
+      for (const n of [1, 2, 3]) gh.views.set(`${REPO}#${n}`, gh.view(issue(n), REPO))
+    },
+    undefined,
+    fakes,
+  )
+  expect(leads.started).toEqual([])
+  expect(writes.map((args) => args.slice(1, 4))).toEqual([[`pr`, `close`, `5`]])
+  expect(writes[0].at(-1)).toContain(`${REPO}#7`)
+  expect(
+    fake.calls.filter((args) => args[1] === `issue` && args[2] === `close`).map((args) => args[3]),
+  ).toEqual([`1`])
+})
+
+for (const author of [null, `outsider`]) {
+  Deno.test(`#1460: push when the landing PR is ${author ? `by an outsider` : `missing`}`, async () => {
+    const { writes, leads, merges } = await run(
+      [candidate()],
+      (gh) => {
+        conflicting()(gh)
+        if (author) {
+          gh.pulls.set(REPO, [{
+            number: 7,
+            author: { login: author },
+            title: `stack`,
+            mergeCommit: { oid: OTHER },
+          }])
+          gh.mergeViews.set(`${REPO}#7`, view({ state: `MERGED` }))
+        }
+      },
+      undefined,
+      mergingTo({ kind: MainMerged.Landed, commit: OTHER }),
+    )
+    expect(leads.started).toEqual([])
+    expect(merges.calls.map((pull) => pull.detectLanded)).toEqual([true, undefined])
+    expect(writes.map((args) => args[2])).toEqual([`comment`])
+    expect(gatePassedHead(posted(writes))).toBe(OTHER)
+  })
+}
+
+Deno.test(`#1460: a new head during the scratch merge keeps the PR open`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER })
+  const { writes, leads, log } = await run(
+    [candidate()],
+    (gh) => {
+      conflicting()(gh)
+      gh.pulls.set(REPO, [{
+        number: 7,
+        author: { login: `acme` },
+        title: `stack`,
+        mergeCommit: { oid: OTHER },
+      }])
+      gh.mergeViews.set(`${REPO}#7`, view({ state: `MERGED` }))
+      const inner = gh.exec.bind(gh)
+      gh.exec = async (argv, options) => {
+        const out = await inner(argv, options)
+        if (argv[2] === `list`) conflicting({ headRefOid: OTHER })(gh)
+        return out
+      }
+    },
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log[0]).toContain(`the PR changed`)
 })

@@ -60,6 +60,7 @@ export const GITHUB_WRITES = [
   `dropWip`,
   `mergePull`,
   `commentPull`,
+  `closePull`,
   `rerunFailed`,
   `closeIssue`,
   `createIssue`,
