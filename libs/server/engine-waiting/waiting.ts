@@ -13,7 +13,7 @@ import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
 
@@ -100,17 +100,16 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
 }
 
 /**
- * Every registered project's repository, the mirrored ones by position and then the ones added in
- * this instance by name, then the tooling repositories (`ENGINE_TOOLING_REPOS`), once each.
+ * Read queue projects first, then added projects and tooling repositories. An added project's
+ * full repository takes precedence because asks are grouped by project name alone.
  */
 async function waitingRepos(sql: postgres.Sql): Promise<string[]> {
-  const rows = await sql<{ repo: string }[]>`
-    SELECT repo FROM (
-      SELECT repo, position, name, 0 AS added FROM engine_projects
-      UNION ALL
-      SELECT repo, 0, name, 1 FROM projects_added
-    ) p ORDER BY added, position, name`
-  return [...new Set([...rows.map((row) => row.repo), ...install().toolingRepos])]
+  const rows = await sql<{ project: string; repo: string | null }[]>`
+    SELECT coalesce(q.project, a.name) AS project, a.repo
+    FROM queue_projects q FULL JOIN projects_added a ON a.name = q.project
+    ORDER BY q.project NULLS LAST, a.name`
+  const repos = rows.map(({ project, repo }) => repo ?? ownerRepo(project))
+  return [...new Set([...repos, ...install().toolingRepos])]
 }
 
 const projectOf = (repo: string) => repo.split(`/`)[1]

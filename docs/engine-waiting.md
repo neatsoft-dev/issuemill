@@ -10,13 +10,14 @@ card lists the open asks this mirror writes instead, their options and context w
 freshness banners read `waiting_checks` ([engine-overview.md](engine-overview.md#now)).
 
 **You need:** what the [tick](engine-queue.md) needs: this instance's Postgres with its migrations
-applied, the mirror filling `engine_projects`, and `gh` signed in on the `PATH`.
+applied and `gh` signed in on the `PATH`.
 
 ## What it reads
 
-Every registered project's repository (`engine_projects`, in the mirror's order, then
-`projects_added` by name), then
-`<owner>/dotfiles` and `spy4x/ringmaster-prototype`, once each, whatever their lead limit. For each, two `gh`
+The tick reads live and shadow projects from `queue_projects` by name, then any remaining
+`projects_added` entries by name, then the configured tooling repositories, once each. It uses
+the full repository name from `projects_added` when present, otherwise the configured checkout
+or the installation owner's repository. Lead limits do not affect the list. For each, two `gh`
 calls, both read-only: the open issues with their bodies (at most 200) and the open pull requests
 with their checks and comments (at most 100). Every answer is checked against its expected shape
 and every call has the tick's 60-second deadline.

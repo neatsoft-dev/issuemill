@@ -28,10 +28,10 @@ const RINGMASTER = `acme/ringmaster`
 
 const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
-/** Registers `repo` as the mirror copies it, with no lead limit. */
+/** Registers a live queue project without a mirror row. */
 async function project(sql: postgres.Sql, repo: string) {
-  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-    VALUES (${repo.split(`/`)[1]}, ${repo}, ${NOW}, 0)`
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES (${repo.split(`/`)[1]}, false, ${NOW})`
 }
 
 const url = (repo: string, kind: `issues` | `pull`, n: number) =>
@@ -268,13 +268,23 @@ Deno.test(`a project added in this instance only is read too`, async () => {
   })
 })
 
-Deno.test(`a project both mirrored and added here is read once`, async () => {
+Deno.test(`a tooling repository also queued and added here is read once`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, DOTFILES)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', ${DOTFILES})`
+    const fake = github()
+    expect((await checkWaiting(deps(sql, fake), NOW)).repos).toBe(2)
+    expect(listed(fake)).toEqual([DOTFILES, RINGMASTER])
+  })
+})
+
+Deno.test(`a queued project added under another owner reads only that repository`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', ${SHOP})`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'other/shop')`
     const fake = github()
-    expect((await checkWaiting(deps(sql, fake), NOW)).repos).toBe(3)
-    expect(listed(fake)).toEqual([SHOP, DOTFILES, RINGMASTER])
+    await checkWaiting(deps(sql, fake), NOW)
+    expect(listed(fake)).toEqual([`other/shop`, DOTFILES, RINGMASTER])
   })
 })
 
@@ -351,9 +361,10 @@ Deno.test(`an answer of the wrong shape fails only its repository's read`, async
   })
 })
 
-Deno.test(`a second read of the same GitHub state changes nothing`, async () => {
+Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#1551)`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', ${SHOP})`
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     const snapshot = async () => ({
@@ -361,8 +372,12 @@ Deno.test(`a second read of the same GitHub state changes nothing`, async () => 
       asks: await sql`SELECT *, xmin::text AS version FROM asks ORDER BY id`,
     })
     const before = await snapshot()
+    expect(await asks(sql)).toEqual(EXPECTED_ASKS)
+    await sql`DELETE FROM projects_added WHERE name = 'shop'`
+    await sql`UPDATE queue_projects SET shadow = true WHERE project = 'shop'`
     const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
     expect([outcome.read, outcome.opened, outcome.closed]).toEqual([true, 0, 0])
+    expect(listed(fake)).toEqual([SHOP, DOTFILES, RINGMASTER, SHOP, DOTFILES, RINGMASTER])
     // `xmin` changes with any write to a row, even one that writes the same values.
     expect(await snapshot()).toEqual(before)
   })
@@ -493,7 +508,7 @@ Deno.test(`a project no longer read loses its rows and check, and its asks close
     await project(sql, SHOP)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
-    await sql`DELETE FROM engine_projects`
+    await sql`DELETE FROM queue_projects WHERE project = 'shop'`
     const at = later(WAITING_EVERY_MS)
     const outcome = await checkWaiting(deps(sql, fake), at)
     expect([outcome.repos, outcome.closed]).toEqual([2, 7])
@@ -732,6 +747,7 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
   await withSchema(async (sql) => {
     await project(sql, SHOP)
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     const fake = github()
     const tickDeps = {
       ...deps(sql, fake),

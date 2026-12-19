@@ -68,9 +68,7 @@ lock, and the second answers 409.
 
 It never writes the mirrored `engine_projects` or `engine_project_limits`, which the mirror
 overwrites, nor the old engine's file. A project with no lead limit, set here or mirrored, has lead
-limit 0. The dispatcher, the queue mirror and the waiting list read only `engine_projects`, so they
-do nothing for an added project; Now and the project's page list it, since they read
-`projects_added` too.
+limit 0. Now, the project's page and the [waiting list](engine-waiting.md) read `projects_added` too.
 
 A demo server has no checkouts, so it refuses every name there ([demo.md](demo.md)).
 
