@@ -8,7 +8,11 @@ import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { readSignals, startingPass as passUntilStarts } from "@server/engine-queue/dispatcher.ts"
+import {
+  readSignals,
+  startingPass as passUntilStarts,
+  startRoom,
+} from "@server/engine-queue/dispatcher.ts"
 import { ghCli, MERGE_PR_FIELDS } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
 import { LeadState, RedAct } from "@server/engine-queue/merge-green.ts"
@@ -3062,3 +3066,53 @@ Deno.test(`a pass stopped during a merge, after its starts, finishes it and runs
     expect(pass.bumped).toBe(false)
   })
 })
+
+for (const limit of [`ceiling`, `project`]) {
+  Deno.test(`standby and tick starts share the last slot under the ${limit} limit`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await freshUsage(sql, NOW)
+      await queueRow(sql, QueueStatus.Queued)
+      await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (1, 1)`
+      await run(sql, uuidV7(), RunMode.Lead)
+      const started: string[] = []
+      const { deps } = starter(sql, async (input) => {
+        started.push(input.issue!)
+        await run(sql, input.id!, RunMode.Lead)
+      })
+      let standby: (() => Promise<void>)[] = []
+      await passUntilStarts(
+        { ...tickDeps(sql, NOW), replaceStandby: (items) => standby = items },
+        deps,
+        () => {},
+      )
+      expect(standby.length).toBe(1)
+      await sql`DELETE FROM engine_runs`
+      const lines: string[] = []
+      deps.log = (line) => lines.push(line)
+      deps.deployRefusal = () => Promise.resolve(`deploying`)
+      await standby[0]()
+      expect(lines).toEqual([])
+      deps.deployRefusal = () => Promise.resolve(null)
+      await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+      await standby[0]()
+      expect(started).toEqual([])
+      await sql`DELETE FROM engine_pause`
+      if (limit === `project`) await sql`UPDATE engine_ceiling SET max_leads = 0`
+      else await sql`UPDATE engine_project_limits SET max_leads = 2`
+      const other = `acme/shop#2`
+      await sql`UPDATE queue_items SET issue = ${other}`
+      await queueRow(sql, QueueStatus.Queued)
+      const decision = {
+        kind: DecisionKind.Start,
+        issue: other,
+        project: `shop`,
+        rank: 2,
+        reason: `next`,
+        waitsOn: [],
+      }
+      await Promise.all([standby[0](), startDecided([decision], deps, startRoom(sql, deps))])
+      expect(started.length).toBe(1)
+    })
+  })
+}

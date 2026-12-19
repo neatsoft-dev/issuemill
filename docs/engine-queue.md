@@ -674,8 +674,15 @@ ceiling stops before its walk looks for them, unless the focus is empty, among t
 already read, with no queue build, landing, wake or planning run; what it does
 not read (wakes, stale claims, renamed repositories) leaves an item out rather than in. Finding
 standby items only reads: every pass writes the same decision rows and queue rows as before, and
-a pass the ceiling stops records no load hold. Nothing starts them yet; the dispatcher will start
-them when a slot frees ([spy4x/issuemill#1318](https://github.com/spy4x/issuemill/issues/1318)).
+a pass the ceiling stops records no load hold.
+
+Each tick replaces the dispatcher's standby list, even when the new list is empty. Polling continues
+during a pass. When a lead's rest ends with a free slot, the dispatcher tries the standby items in
+order before starting a pass. If a pass is still running, it queues one follow-up pass.
+
+Each standby item passes the start guard and must still be queued. Tick, standby and merge starts
+share one lock from the fresh check of the pause, ceiling, project limits and running runs through
+the launch. The conditional queue claim still lets only one starter take the item.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the

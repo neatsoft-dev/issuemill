@@ -58,6 +58,8 @@ export type BriefItem = Pick<QueueItem, `issue` | `title` | `source` | `reason` 
 
 /** What the starter needs from the machine. */
 export interface StarterDeps {
+  /** Standby items silently skip a refusal or a lost claim. Launch failures still reach the log. */
+  standby?: true
   /** What `systemctl --user is-active` printed for {@link OLD_ENGINE_UNIT}; throws if it never ran. */
   oldEngineState(): Promise<string>
   /**
@@ -496,11 +498,15 @@ async function startOne(
   try {
     const id = uuidV7()
     const item = await deps.readItem(issue)
-    if (!item) return deps.log(`starter: ${issue} skipped: its queue row is gone`)
+    if (!item) {
+      if (!deps.standby) deps.log(`starter: ${issue} skipped: its queue row is gone`)
+      return
+    }
     const now = deps.now()
     const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
     if (!await deps.claim(issue, id, leaseUntil, now)) {
-      return deps.log(`starter: ${issue} skipped: it is no longer queued`)
+      if (!deps.standby) deps.log(`starter: ${issue} skipped: it is no longer queued`)
+      return
     }
     const input = {
       ...leadInput(item, brief, start, facts),
@@ -563,6 +569,8 @@ export async function startUnqueued(
 export async function startDecided(
   decisions: readonly Decision[],
   deps: StarterDeps,
+  withRoom: (decision: Decision, start: () => Promise<void>) => Promise<void> = (_, start) =>
+    start(),
 ): Promise<void> {
   const leads = decisions.flatMap((decision) => {
     if (decision.kind === DecisionKind.Start && decision.issue) {
@@ -575,25 +583,32 @@ export async function startDecided(
       const finishing = decision.finishing === true
       return [
         (brief: string, facts: PassFacts) =>
-          startOne(deps, decision.issue!, finishing, cause, start, brief, facts),
+          withRoom(
+            decision,
+            () => startOne(deps, decision.issue!, finishing, cause, start, brief, facts),
+          ),
       ]
     }
     if (decision.kind === DecisionKind.Continue && decision.parked) {
       return [
-        (brief: string, facts: PassFacts) => continueOne(deps, decision.parked!, brief, facts),
+        (brief: string, facts: PassFacts) =>
+          withRoom(decision, () => continueOne(deps, decision.parked!, brief, facts)),
       ]
     }
     return []
   })
   const plans = decisions.flatMap((decision) =>
     decision.kind === DecisionKind.Plan && decision.plan
-      ? [(brief: string) => planOne(deps, decision.plan!, brief)]
+      ? [(brief: string) => withRoom(decision, () => planOne(deps, decision.plan!, brief))]
       : []
   )
   const count = leads.length + plans.length
   if (count === 0) return
   const refused = await guard(deps)
-  if (refused) return deps.log(`starter: refused ${count} start(s): ${refused}`)
+  if (refused) {
+    if (!deps.standby) deps.log(`starter: refused ${count} start(s): ${refused}`)
+    return
+  }
   if (leads.length) {
     const brief = await briefOf(() => deps.leadBrief(), `lead`)
     if (brief instanceof Error) {

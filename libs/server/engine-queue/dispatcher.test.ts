@@ -239,10 +239,10 @@ Deno.test(`the loop runs one pass at a time and goes on after a failure`, async 
       if (now === 0) throw new Error(`tick failed`)
     },
     now: () => now,
-    sleep: (ms) => {
+    sleep: async (ms) => {
+      await settle()
       now += ms
       if (now >= 4 * POLL_MS) controller.abort()
-      return Promise.resolve()
     },
     log: (text) => log.push(text),
   }, controller.signal)
@@ -377,9 +377,9 @@ Deno.test(`every poll beats the watchdog first, and a failed beat stops nothing`
       return Promise.resolve()
     },
     now: () => 0,
-    sleep: () => {
+    sleep: async () => {
+      await settle()
       if (++sleeps === 2) controller.abort()
-      return Promise.resolve()
     },
     log: (text) => seen.push(text),
   }, controller.signal)
@@ -554,10 +554,10 @@ async function passLog(
       seen.push(`pass ends`)
     },
     now: () => now,
-    sleep: (ms) => {
+    sleep: async (ms) => {
+      await settle()
       if (++sleeps === (options.polls ?? 1)) controller.abort()
       now += ms
-      return Promise.resolve()
     },
     log: (text) => seen.push(text),
     beat,
@@ -726,9 +726,11 @@ function chainLoop(
     read: () => Promise.resolve(signals([], true, `settings ${++polls}`)),
     pass: () => passes[passed++](() => controller.abort()),
     now: () => polls * POLL_MS,
-    sleep: () => {
-      if (passed >= passes.length) controller.abort()
-      return Promise.resolve()
+    sleep: async () => {
+      if (passed >= passes.length) {
+        await settle()
+        controller.abort()
+      }
     },
     log: (text) => seen.push(text),
   }, controller.signal)
@@ -840,4 +842,35 @@ Deno.test(`a merge chain's room counts a run the pass started or took once, not 
   room.take(`acme/shop#5`)
   fresh = [leadOn(`acme/shop#1`), leadOn(`acme/shop#5`)]
   expect(await room.why(`acme/shop#6`)).toBe(ceilingReached(2, 2))
+})
+
+Deno.test(`a freed slot starts the latest standby during a slow pass and queues one pass`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  let polls = 0
+  let passes = 0
+  const slow = Promise.withResolvers<void>()
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () =>
+      Promise.resolve(signals(++polls < 3 ? [`lead`] : [], true, polls === 1 ? `a` : `b`)),
+    pass: async (replace) => {
+      const n = ++passes
+      seen.push(`pass ${n}`)
+      replace([() => Promise.resolve(void seen.push(`standby ${n}`))])
+      if (n === 2) {
+        await slow.promise
+        seen.push(`pass 2 ends`)
+      }
+      if (n === 3) controller.abort()
+    },
+    now: () => polls * POLL_MS,
+    sleep: async () => {
+      if (polls === 5) slow.resolve()
+      if (polls >= 10) controller.abort()
+      await Promise.resolve()
+    },
+    log: (line) => seen.push(line),
+  }, controller.signal)
+  expect(seen).toEqual([`pass 1`, `pass 2`, `standby 2`, `pass 2 ends`, `pass 3`])
 })

@@ -303,11 +303,11 @@ export async function main(signal: AbortSignal): Promise<number> {
       refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
       pushes,
       read: () => readSignals(sql),
-      pass: async () => {
+      pass: async (replaceStandby) => {
         await sweep()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          tick,
+          { ...tick, replaceStandby },
           starter,
           console.log,
           hostCiReads(),

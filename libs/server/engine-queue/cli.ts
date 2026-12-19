@@ -79,6 +79,7 @@ export async function runTick(
   /** The pass in one short line for the dispatcher's journal ({@link tickLine}). */
   line: string
   decisions: readonly Decision[]
+  standby: readonly Decision[]
   toMerge: readonly MergeCandidate[]
   room: RoomState | null
   focus: readonly FocusState[]
@@ -87,6 +88,7 @@ export async function runTick(
 }> {
   const none = {
     decisions: [],
+    standby: [],
     toMerge: [],
     room: null,
     focus: [],
@@ -109,6 +111,7 @@ export async function runTick(
       outcome: { code: 0, body: { success: true, output } },
       line: tickLine(result),
       decisions: result.decisions,
+      standby: result.standby,
       toMerge: result.toMerge,
       room: result.room,
       focus: result.focus,

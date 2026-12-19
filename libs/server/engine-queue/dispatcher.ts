@@ -30,11 +30,11 @@ import {
 import type { ReleaseBumps } from "./release-bump.ts"
 import { projectOf } from "./refs.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
-import { ceilingFull } from "./room.ts"
+import { ceilingFull, noLeadRoom } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
-import { anotherRunWorks } from "./queue.ts"
-import { liveProjects, redHeads } from "./store.ts"
+import { anotherRunWorks, type Decision, DecisionKind, QueueStatus } from "./queue.ts"
+import { liveProjects, readItems, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { stoppingGitHub } from "./read-only.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
@@ -182,6 +182,9 @@ export function decide(memo: Memo, signals: Signals, now: number): { pass: boole
   }
 }
 
+type Standby = (() => Promise<void>)[]
+type ReplaceStandby = (items: Standby) => void
+
 /** What the loop needs from the machine. */
 export interface DispatcherDeps {
   /** Brings the usage reading up to date, so the pass this poll may start can trust it. */
@@ -194,7 +197,7 @@ export interface DispatcherDeps {
   /** This poll's signals; throws when the mirror cannot be read. */
   read(): Promise<Signals>
   /** Run one pass to its end, and answer the after part it leaves for the merge chain, if any. */
-  pass(): Promise<AfterPass | null | void>
+  pass(replace: ReplaceStandby): Promise<AfterPass | null | void>
   now(): number
   /** Waits `ms`, or less when the loop's signal aborts. */
   sleep(ms: number): Promise<void>
@@ -225,16 +228,19 @@ function beatFailed(deps: DispatcherDeps, error: unknown): void {
  * Runs one pass, beating every {@link PASS_BEAT_EVERY_MS} while it runs, until it has run
  * {@link PASS_BEAT_LIMIT_MS}. The timer stops when the pass ends or throws.
  */
-async function beatingPass(deps: DispatcherDeps): Promise<AfterPass | null | void> {
+async function beatingPass(
+  deps: DispatcherDeps,
+  replace: ReplaceStandby,
+): Promise<AfterPass | null | void> {
   const { beat, every } = deps
-  if (!beat || !every) return await deps.pass()
+  if (!beat || !every) return await deps.pass(replace)
   const started = deps.now()
   const stop = every(PASS_BEAT_EVERY_MS, () => {
     if (deps.now() - started >= PASS_BEAT_LIMIT_MS) return stop()
     beat().catch((error) => beatFailed(deps, error))
   })
   try {
-    return await deps.pass()
+    return await deps.pass(replace)
   } finally {
     stop()
   }
@@ -330,12 +336,12 @@ export function chainRoom(
 }
 
 /**
- * Poll and start passes until `signal` aborts, one pass at a time: the next poll waits for the
- * pass to end, and an abort during a pass stops the loop after it. A pass ends after its starts and
+ * Poll and start passes until `signal` aborts, one pass at a time: polls keep running and
+ * coalesce requests during a pass into one follow-up. A pass ends after its starts and
  * hands what it leaves, its merges, release steps and pushes, to the merge chain
  * ({@link afterChain}), so the next pass and its tick can start while they run. Once `signal`
- * aborts, the loop returns only after the after part in hand finishes. Each poll first beats the
- * watchdog, then refreshes the usage reading; a failed beat or refresh is logged and that poll goes
+ * aborts, the loop returns only after the after part in hand finishes. Outside a pass the poll beats
+ * the watchdog. Each poll refreshes usage. A failed beat or refresh is logged and that poll goes
  * on, and an abort during the refresh ends the loop. Then it does the push work, whose failure is
  * logged too. A pass beats the watchdog while it runs ({@link beatingPass}); the chain needs no
  * beat, since the polls go on beating. A failed pass is logged and the loop goes on. A failed read
@@ -354,43 +360,119 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
 /** The poll loop of {@link dispatch}, which hands each pass's after part to `chain`. */
 async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterChain) {
   let memo = START
+  let standby: Standby = []
+  let running: Promise<void> | null = null
+  let pending = false
+  const failed = (error: unknown) =>
+    deps.log(`dispatcher: ${error instanceof Error ? error.message : String(error)}`)
+  const passes = async () => {
+    do {
+      pending = false
+      try {
+        const after = await beatingPass(deps, (items) => standby = items)
+        if (after) chain.due(after)
+      } catch (error) {
+        failed(error)
+      }
+    } while (pending && !signal.aborted)
+    running = null
+  }
   /** The message of the read failure last logged; undefined while reads succeed. */
   let readFailure: string | undefined
-  while (!signal.aborted) {
-    await deps.beat?.().catch((error) => beatFailed(deps, error))
-    try {
-      await deps.refreshUsage()
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      deps.log(`dispatcher: usage not refreshed: ${reason}`)
-    }
-    if (signal.aborted) break
-    await deps.pushes?.().catch((error) =>
-      deps.log(`dispatcher: push work failed: ${error instanceof Error ? error.message : error}`)
-    )
-    let signals: Signals
-    try {
-      signals = await deps.read()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (message !== readFailure) deps.log(`dispatcher: ${message}`)
-      readFailure = message
-      if (!signal.aborted) await deps.sleep(POLL_MS)
-      continue
-    }
-    if (readFailure !== undefined) deps.log(`dispatcher: signals readable again`)
-    readFailure = undefined
-    try {
-      const next = decide(memo, signals, deps.now())
-      memo = next.memo
-      if (next.pass) {
-        const after = await beatingPass(deps)
-        if (after) chain.due(after)
+  try {
+    while (!signal.aborted) {
+      // During a pass only its bounded timer beats, so a hung tick still trips the watchdog.
+      if (!running) await deps.beat?.().catch((error) => beatFailed(deps, error))
+      try {
+        await deps.refreshUsage()
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        deps.log(`dispatcher: usage not refreshed: ${reason}`)
       }
-    } catch (error) {
-      deps.log(`dispatcher: ${error instanceof Error ? error.message : String(error)}`)
+      if (signal.aborted) break
+      await deps.pushes?.().catch((error) =>
+        deps.log(`dispatcher: push work failed: ${error instanceof Error ? error.message : error}`)
+      )
+      let signals: Signals
+      try {
+        signals = await deps.read()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (message !== readFailure) deps.log(`dispatcher: ${message}`)
+        readFailure = message
+        if (!signal.aborted) await deps.sleep(POLL_MS)
+        continue
+      }
+      if (readFailure !== undefined) deps.log(`dispatcher: signals readable again`)
+      readFailure = undefined
+      const now = deps.now()
+      const next = decide(memo, signals, now)
+      const rested = memo.restUntil !== null && now >= memo.restUntil
+      memo = next.memo
+      if (next.pass && !signal.aborted) {
+        if (signals.free && rested) {
+          const current = standby
+          for (const start of current) {
+            if (signal.aborted || current !== standby) break
+            await start().catch(failed)
+          }
+        }
+        if (signal.aborted) break
+        if (running) pending = true
+        else running = passes()
+      }
+      if (!signal.aborted) await deps.sleep(POLL_MS)
     }
-    if (!signal.aborted) await deps.sleep(POLL_MS)
+  } finally {
+    await running
+  }
+}
+
+// All passes and merge chains in the dispatcher share this queue through the lifecycle start.
+let lastStart = Promise.resolve()
+
+/** Serialize a fresh room check and its start. A failed start must not poison the next one. */
+export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
+  return <T>(
+    candidate: Pick<Decision, `issue` | `project` | `mergeRun`> & { kind?: DecisionKind },
+    start: () => Promise<T>,
+  ) => {
+    const result = lastStart.then(async () => {
+      const { project, issue } = candidate
+      if (!project) return
+      const free = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
+        if (await readOwnPause(tx, starter.now()) || !(await liveProjects(tx)).has(project)) {
+          return false
+        }
+        if ((await tx`SELECT 1 FROM project_stops WHERE project = ${project}`).length) return false
+        const items = await readItems(tx)
+        const item = items.find((row) => row.issue === issue)
+        const queued = candidate.kind === DecisionKind.Start
+        if (queued && item?.status !== QueueStatus.Queued) return false
+        const own = await readOwnCeiling(tx)
+        const ceiling = own === undefined
+          ? ceilingOf((await tx`SELECT value FROM engine_meta WHERE key = 'max_leads'`)[0]?.value)
+          : own
+        const limits = new Map((await readOwnLimits(tx)).map((row) => [row.project, row.max_leads]))
+        const running = (await readRunningRows(tx)).map(runningRunOf)
+        if (issue && running.some((run) => run.issue?.toLowerCase() === issue.toLowerCase())) {
+          return false
+        }
+        const slot = {
+          project,
+          issue,
+          exclusive: item?.exclusive ?? false,
+          source: queued && item ? item.source : ``,
+        }
+        return !noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)
+      }).catch((error) => {
+        starter.log(`starter: room unreadable: ${error instanceof Error ? error.message : error}`)
+        return false
+      })
+      if (free) return await start()
+    })
+    lastStart = result.then(() => {}, () => {})
+    return result
   }
 }
 
@@ -411,7 +493,7 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
  * merge in hand finishes and the merge wait ends early.
  */
 export async function startingPass(
-  deps: TickDeps,
+  deps: TickDeps & { replaceStandby?: ReplaceStandby },
   starter: StarterDeps,
   log: (text: string) => void,
   ci: CiPipelines = NO_CI,
@@ -434,7 +516,11 @@ export async function startingPass(
   // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
   const starts = tick.signals ? { ...starter, signals: tick.signals } : starter
   if (stopped(`the starts`)) return null
-  await startDecided(tick.decisions, starts)
+  const withRoom = startRoom(deps.sql, starter)
+  deps.replaceStandby?.(
+    tick.standby.map((item) => () => startDecided([item], { ...starter, standby: true }, withRoom)),
+  )
+  await startDecided(tick.decisions, starts, withRoom)
   return () =>
     afterPass(tick, { deps, starter, starts, log, ci, push, mergeMain, checkouts, bumps, signal })
 }
@@ -514,7 +600,12 @@ async function afterPass(
       await recordAsk(deps.sql, deps.now(), ask)
     },
     room: room ? chainRoom(room, running) : NO_ROOM,
-    startLead: (item, cause) => startUnqueued(starts, item, cause),
+    startLead: async (item, cause) =>
+      await startRoom(deps.sql, starter)(
+        { project: projectOf(item.issue), issue: item.issue },
+        () => startUnqueued(starts, item, cause),
+      ) ??
+        { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
     checkouts,
     now: deps.now,
