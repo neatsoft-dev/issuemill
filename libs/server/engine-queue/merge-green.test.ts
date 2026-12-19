@@ -4262,6 +4262,30 @@ Deno.test(`stale wip cleanup waits for the title change and full CI and cannot b
   expect(log).toContain(`merge-green: ${PR} merged at aaaaaaa`)
 })
 
+Deno.test(`stale wip cleanup makes no call once wip finished or for another author's PR`, async () => {
+  const attempts: unknown[] = []
+  const sweep = (statusCheckRollup: unknown[], author = `acme`) =>
+    run([candidate()], (gh, { ci }) => {
+      gh.mergeViews.set(
+        PR,
+        view({ title: `feature`, statusCheckRollup, author: { login: author } }),
+      )
+      ci.cancelStaleWip = (...args) => {
+        attempts.push(args)
+        return Promise.resolve([])
+      }
+    })
+  const ci = woodpecker(`ci`, 2, `SUCCESS`)
+  for (const state of [`SUCCESS`, `FAILURE`, `ERROR`]) {
+    await sweep([woodpecker(`wip`, 1, state), ci])
+  }
+  await sweep([ci])
+  await sweep([woodpecker(`wip`, 1), ci], `someone`)
+  expect(attempts).toEqual([])
+  await sweep([woodpecker(`wip`, 1), ci])
+  expect(attempts).toEqual([[REPO, 5, HEAD]])
+})
+
 Deno.test(`#1460: close the landed PR and only its issue shared with the landing PR`, async () => {
   const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER })
   const { fake, writes, leads } = await run(

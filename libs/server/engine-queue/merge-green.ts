@@ -1402,11 +1402,12 @@ async function settlePull(
     (error) => ({ error: messageOf(error) }),
   )
   const decided = verdict(pr, view, main)
-  // A mergeable PR is read twice in one pass. Clean up on the first read only.
+  // A mergeable PR is read twice in one pass. Clean up on the first read only, while wip runs.
   if (
     pr.live && defer.includes(Defer.Merge) && view.state === `OPEN` &&
     view.author?.login === install().owner && view.headRefOid === pr.head &&
     !view.title.startsWith(WIP) &&
+    view.statusCheckRollup?.some((check) => isWip(check) && checkState(check) === `PENDING`) &&
     view.statusCheckRollup?.some(({ context }) =>
       context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
     )

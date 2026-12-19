@@ -578,7 +578,7 @@ const PullPipeline = type({
   ref: `string`,
   commit: `string`,
   status: `string`,
-  workflows: type({ name: `string` }).array(),
+  [`workflows?`]: type({ name: `string` }).array(),
 })
 
 /** Woodpecker operations used by merge on green. */
@@ -639,8 +639,9 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
           const run = PullPipeline(await call(`${base}/${row.number}`))
           if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
           if (run.number !== row.number || !matches(run)) continue
-          if (run.workflows.some(({ name }) => name === `ci` || name === `ci-browser`)) full = true
-          if (active(run.status) && run.workflows.length === 1 && run.workflows[0].name === `wip`) {
+          const workflows = run.workflows ?? []
+          if (workflows.some(({ name }) => name === `ci` || name === `ci-browser`)) full = true
+          if (active(run.status) && workflows.length === 1 && workflows[0].name === `wip`) {
             wip.push(row.number)
           }
         }

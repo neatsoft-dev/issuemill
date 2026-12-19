@@ -1239,6 +1239,41 @@ Deno.test(`stale wip cleanup cancels only live wip-only pipelines of the same PR
   expect(posts()).toEqual([`${API}/pipelines/1/cancel`, `${API}/pipelines/2/cancel`])
 })
 
+Deno.test(`stale wip cleanup skips a pipeline whose fresh read names another head or number`, async () => {
+  const head = `a`.repeat(40)
+  const ref = `refs/pull/5/head`
+  const rows = [1, 2, 3].map((number) => ({ number, status: `pending`, commit: head, ref }))
+  const { ci, calls } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+    if (url.endsWith(`/cancel`)) return new Response(null, { status: 204 })
+    const n = Number(url.split(`/`).at(-1))
+    const flows = n === 3 ? [`ci`] : [`wip`]
+    const fresh = n === 1 ? { commit: `b`.repeat(40) } : n === 2 ? { number: 9 } : {}
+    return Response.json({ ...rows[n - 1], ...fresh, workflows: flows.map((name) => ({ name })) })
+  })
+  expect(await ci.cancelStaleWip(REPO, 5, head)).toEqual([])
+  expect(calls.filter(({ init }) => init?.method === `POST`)).toEqual([])
+})
+
+Deno.test(`stale wip cleanup skips a pipeline without workflows and still reads the others`, async () => {
+  const head = `a`.repeat(40)
+  const ref = `refs/pull/5/head`
+  const rows = [1, 2, 3].map((number) => ({ number, status: `pending`, commit: head, ref }))
+  const { ci, calls } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+    if (url.endsWith(`/cancel`)) return new Response(null, { status: 204 })
+    const n = Number(url.split(`/`).at(-1))
+    if (n === 1) return Response.json(rows[0])
+    return Response.json({ ...rows[n - 1], workflows: [{ name: n === 2 ? `wip` : `ci` }] })
+  })
+  expect(await ci.cancelStaleWip(REPO, 5, head)).toEqual([])
+  expect(calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)).toEqual([
+    `${API}/pipelines/2/cancel`,
+  ])
+})
+
 for (const failure of [`lookup`, `list`, `detail`]) {
   Deno.test(`stale wip cleanup reports a failed ${failure} read to the sweep`, async () => {
     const head = `a`.repeat(40)
