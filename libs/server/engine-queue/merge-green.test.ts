@@ -72,13 +72,12 @@ const FAILURE_PAUSE = failurePauseReason(`0195f0a0-0000-7000-8000-000000000002`)
 /** A merge of main that answers `answer` and records every PR it was asked to merge. */
 function fakeMergeMain(answer: MainMerge = { kind: MainMerged.Pushed, head: OTHER, lock: false }) {
   const calls: MergeMainPull[] = []
-  const mergeMain: MergeMain = (pull) => {
+  const mergeMain: MergeMain = async (pull) => {
     calls.push(pull)
-    return Promise.resolve(
-      answer.kind === MainMerged.Landed && !pull.detectLanded
-        ? { kind: MainMerged.Pushed, head: OTHER, lock: false }
-        : answer,
-    )
+    return answer.kind === MainMerged.Landed &&
+        !await pull.confirmLanding?.(answer.commit).catch(() => false)
+      ? { kind: MainMerged.Pushed, head: OTHER, lock: false }
+      : answer
   }
   return { calls, mergeMain }
 }
@@ -3206,7 +3205,7 @@ Deno.test(`a clean merge of main is pushed, and its comment moves the gate marke
     head: HEAD,
     base: `main`,
     branch: `feat/thing`,
-    detectLanded: true,
+    confirmLanding: expect.any(Function),
     fork: false,
   }])
   const comments = posted(writes)
@@ -4261,7 +4260,7 @@ for (const author of [null, `outsider`]) {
       mergingTo({ kind: MainMerged.Landed, commit: OTHER }),
     )
     expect(leads.started).toEqual([])
-    expect(merges.calls.map((pull) => pull.detectLanded)).toEqual([true, undefined])
+    expect(merges.calls).toHaveLength(1)
     expect(writes.map((args) => args[2])).toEqual([`comment`])
     expect(gatePassedHead(posted(writes))).toBe(OTHER)
   })
@@ -4293,4 +4292,36 @@ Deno.test(`#1460: a new head during the scratch merge keeps the PR open`, async 
   expect(writes).toEqual([])
   expect(leads.started).toEqual([])
   expect(log[0]).toContain(`the PR changed`)
+})
+
+Deno.test(`#1496: a head that moves after the landing check keeps the PR and its issue open`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER })
+  const { writes, leads, log } = await run(
+    [candidate()],
+    (gh) => {
+      conflicting({ closingIssuesReferences: [closingRef(1)] })(gh)
+      gh.pulls.set(REPO, [{
+        number: 7,
+        author: { login: `acme` },
+        title: `stack`,
+        mergeCommit: { oid: OTHER },
+      }])
+      gh.mergeViews.set(
+        `${REPO}#7`,
+        view({ state: `MERGED`, closingIssuesReferences: [closingRef(1)] }),
+      )
+      gh.views.set(`${REPO}#1`, gh.view(issue(1), REPO))
+      const inner = gh.exec.bind(gh)
+      gh.exec = async (argv, options) => {
+        const out = await inner(argv, options)
+        if (argv[1] === `issue` && argv[2] === `view`) conflicting({ headRefOid: OTHER })(gh)
+        return out
+      }
+    },
+    undefined,
+    fakes,
+  )
+  expect(writes).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: the PR changed while checking its landing commit`])
 })

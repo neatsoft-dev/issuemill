@@ -951,18 +951,21 @@ async function askOwner(
   return `held: asked the owner about its red head ${head} after two lead runs`
 }
 
+/** The merged PR a landing commit came from: its reference and its view. */
+type Landing = { ref: string; landed: MergeView }
+
 /**
- * Credit only a merged PR whose commit introduced the change on the default branch.
- * Recheck the gate before closing. GitHub normally closes shared issues at merge time.
+ * The merged PR that introduced `commit` on the default branch, when it is the owner's and on the
+ * same base as `view`; else `null`, a lookup error included. Read-only.
  */
-async function closeLanded(
+async function findLanding(
   pr: MergeCandidate,
   view: MergeView,
   commit: string,
   github: GitHub,
-) {
+): Promise<Landing | null> {
   const repo = repoOf(pr.pr)
-  const landing = await (async () => {
+  return await (async () => {
     if (view.baseRefName !== await github.defaultBranch(repo)) return null
     const match = (await github.mergedPullTexts(repo)).find((pull) => pull.mergeCommit === commit)
     if (!match || match.author !== install().owner) return null
@@ -971,23 +974,40 @@ async function closeLanded(
     if (landed.state !== `MERGED` || landed.baseRefName !== view.baseRefName) return null
     return { ref, landed }
   })().catch(() => null)
-  if (!landing) return null
+}
+
+/**
+ * Close `pr`, whose work landed in `landing` (see {@link findLanding}) as `commit`. Recheck the
+ * gate, then read the head again right before the first write: a moved head keeps the PR open and
+ * writes nothing. The PR closes before its issues, so a PR kept open never loses them. GitHub
+ * normally closes shared issues at merge time.
+ */
+async function closeLanded(
+  pr: MergeCandidate,
+  view: MergeView,
+  commit: string,
+  landing: Landing,
+  github: GitHub,
+) {
   const { ref, landed } = landing
+  const held = `held: the PR changed while checking its landing commit`
   const fresh = await github.mergeView(pr.pr)
   if (
     fresh.baseRefName !== view.baseRefName || fresh.headRefName !== view.headRefName ||
     verdict(pr, fresh, { commits: [] }).act !== MergeAct.MergeMain
-  ) return `held: the PR changed while checking its landing commit`
+  ) return held
   const body = `<!-- agent -->\nThe changes already landed in ${ref} (${commit.slice(0, 7)}).`
   const shared = new Set(prIssues(ref, landed.closingIssuesReferences, null, pr.listedAs))
+  const toClose: string[] = []
   for (const issue of prIssues(pr.pr, fresh.closingIssuesReferences, pr.builtFor, pr.listedAs)) {
     if (!shared.has(issue)) continue
     const read = await github.viewIssue(issue)
-    if (read.state === `OPEN` && read.author.login === install().owner) {
-      await github.closeIssue(issue, body)
-    }
+    if (read.state === `OPEN` && read.author.login === install().owner) toClose.push(issue)
   }
+  const last = await github.mergeView(pr.pr)
+  if (last.state !== `OPEN` || last.headRefOid !== pr.head) return held
   await github.closePull(pr.pr, body)
+  for (const issue of toClose) await github.closeIssue(issue, body)
   return `closed: already landed in ${ref}`
 }
 
@@ -1005,14 +1025,18 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
     branch: view.headRefName,
     fork: view.isCrossRepository,
   }
-  let merged = await deps.mergeMain(
-    view.mergeable === `CONFLICTING` ? { ...pull, detectLanded: true } : pull,
+  const found: Landing[] = []
+  const confirmLanding = async (commit: string) => {
+    const landing = await findLanding(pr, view, commit, deps.github)
+    if (landing) found.push(landing)
+    return !!landing
+  }
+  const merged = await deps.mergeMain(
+    view.mergeable === `CONFLICTING` ? { ...pull, confirmLanding } : pull,
   )
   if (merged.kind === MainMerged.Landed) {
-    const line = await closeLanded(pr, view, merged.commit, deps.github)
-    if (line) return { merged, line }
-    merged = await deps.mergeMain(pull)
-    if (merged.kind === MainMerged.Landed) throw new Error(`unexpected landing without detection`)
+    if (!found[0]) throw new Error(`landing answered without a confirmed landing`)
+    return { merged, line: await closeLanded(pr, view, merged.commit, found[0], deps.github) }
   }
   if (merged.kind !== MainMerged.Pushed) return { merged, line: null }
   const base = `origin/${view.baseRefName}`

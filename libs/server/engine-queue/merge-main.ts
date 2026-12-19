@@ -49,8 +49,12 @@ export interface MergeMainPull {
   branch: string
   /** Whether its head branch lives in another repository. */
   fork: boolean
-  /** Check a conflicting PR for work already on the default branch. */
-  detectLanded?: boolean
+  /**
+   * Check a conflicting PR for work already on the default branch. Answers whether `commit`, the
+   * one the work landed in, is a landing to close for; a throw counts as no. Only a true answer
+   * makes the merge answer {@link MainMerged.Landed}, else it goes on as if not asked.
+   */
+  confirmLanding?: (commit: string) => Promise<boolean>
 }
 
 /** What a merge of the base branch came to. */
@@ -263,11 +267,13 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
         throw new StepStop(`the merge of ${base} failed: ${tail}`)
       }
       if (conflicted.length > 1 || conflicted[0] !== LOCK) {
-        if (pull.detectLanded) {
+        if (pull.confirmLanding) {
           const commit = await landingCommit(steps, tree, baseRef, pull.head, true).catch(() =>
             null
           )
-          if (commit) return { kind: MainMerged.Landed, commit }
+          if (commit && await pull.confirmLanding(commit).catch(() => false)) {
+            return { kind: MainMerged.Landed, commit }
+          }
         }
         throw new StepStop(`these files conflict: ${namesOf(conflicted)}`)
       }
@@ -296,7 +302,7 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
     }
     const head = (await step(`reading the merge`, git(`rev-parse`, `HEAD`))).trim()
     if (!SHA.test(head)) throw new StepStop(`the merge commit could not be read`)
-    if (pull.detectLanded && !lock) {
+    if (pull.confirmLanding && !lock) {
       const trees = await step(
         `comparing trees`,
         git(`rev-parse`, `HEAD^{tree}`, `${baseRef}^{tree}`),
@@ -304,7 +310,9 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
       const [mergedTree, baseTree] = trees.trim().split(`\n`)
       if (SHA.test(mergedTree) && mergedTree === baseTree) {
         const commit = await landingCommit(steps, tree, baseRef, pull.head).catch(() => null)
-        if (commit) return { kind: MainMerged.Landed, commit }
+        if (commit && await pull.confirmLanding(commit).catch(() => false)) {
+          return { kind: MainMerged.Landed, commit }
+        }
       }
     }
     // A branch that already holds the base: pushing nothing would only hold the same head again.

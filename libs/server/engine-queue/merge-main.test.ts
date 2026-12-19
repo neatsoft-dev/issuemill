@@ -108,6 +108,7 @@ async function rig(initial = `a\n`) {
 }
 
 const CLEAN = { trees: 1, kept: 0, refs: `` }
+const yes = () => Promise.resolve(true)
 
 Deno.test(`a clean merge of main is pushed as a merge commit on the gate's head`, async () => {
   const r = await rig()
@@ -334,7 +335,10 @@ Deno.test(`#1460: a squash already on main identifies the landing commit without
     const head = await r.branch(files)
     const commit = await r.onMain({ ...files, "b.txt": `stacked\n` })
     await r.onMain({ "b.txt": `later\n` })
-    expect(await r.merge(head, { detectLanded: true })).toEqual({ kind: MainMerged.Landed, commit })
+    expect(await r.merge(head, { confirmLanding: yes })).toEqual({
+      kind: MainMerged.Landed,
+      commit,
+    })
     expect(r.pushes()).toBe(0)
     expect(await r.leftovers()).toEqual(CLEAN)
   } finally {
@@ -347,7 +351,7 @@ Deno.test(`#1460: choosing main's lock alone cannot prove a PR landed`, async ()
   try {
     const head = await r.branch({ "deno.lock": `branch\n` })
     await r.onMain({ "deno.lock": `main\n` })
-    expect(await r.merge(head, { detectLanded: true })).toEqual({
+    expect(await r.merge(head, { confirmLanding: yes })).toEqual({
       kind: MainMerged.Pushed,
       head: await r.remote(),
       lock: true,
@@ -419,9 +423,9 @@ Deno.test(`#1460: a conflicting squash includes the PR's line and changes the ne
     expect(gh.calls.some((args) => args.slice(1, 4).join(` `) === `pr close 12`)).toBe(true)
     expect(leads.started).toEqual([])
     await r.onMain({ "b.txt": `b\n` })
-    expect((await r.merge(head, { detectLanded: true })).kind).toBe(MainMerged.Stopped)
+    expect((await r.merge(head, { confirmLanding: yes })).kind).toBe(MainMerged.Stopped)
     await r.onMain({ "a.txt": `one\nDIFFERENT\nTHREE\n`, "b.txt": `also needed\n` })
-    expect((await r.merge(head, { detectLanded: true })).kind).toBe(MainMerged.Stopped)
+    expect((await r.merge(head, { confirmLanding: yes })).kind).toBe(MainMerged.Stopped)
     expect(r.pushes()).toBe(0)
   } finally {
     await r.cleanup()
@@ -442,6 +446,12 @@ for (
       `one\none\nthree\nfour\nfive\n`,
       `two\none\nTHREE\nfour\nfive\n`,
     ],
+    [
+      `a squash that joins two lines and adds one elsewhere shifts its edits off the PR's`,
+      `a\nb\nc\nd\ne\nf\n`,
+      `a\nb\nd\nd\ne\nf\n`,
+      `a\nX\nd\ne\nY\nf\n`,
+    ],
   ]
 ) {
   Deno.test(`#1460: ${what}`, async () => {
@@ -449,7 +459,41 @@ for (
     try {
       const head = await r.branch({ "a.txt": pr })
       await r.onMain({ "a.txt": main })
-      expect((await r.merge(head, { detectLanded: true })).kind).toBe(MainMerged.Stopped)
+      expect((await r.merge(head, { confirmLanding: yes })).kind).toBe(MainMerged.Stopped)
+    } finally {
+      await r.cleanup()
+    }
+  })
+}
+
+for (
+  const [what, confirm] of [
+    [`declines`, () => Promise.resolve(false)],
+    [`throws`, () => Promise.reject(new Error(`no`))],
+  ] as const
+) {
+  Deno.test(`#1496: a callback that ${what} leaves a conflicting landed PR stopped on its files`, async () => {
+    const r = await rig(`one\ntwo\nthree\n`)
+    try {
+      const head = await r.branch({ "a.txt": `one\nTWO\nthree\n` })
+      await r.onMain({ "a.txt": `one\nTWO\nTHREE\n` })
+      const merged = await r.merge(head, { confirmLanding: confirm })
+      expect(merged).toEqual({ kind: MainMerged.Stopped, why: `these files conflict: "a.txt"` })
+      expect(r.pushes()).toBe(0)
+    } finally {
+      await r.cleanup()
+    }
+  })
+
+  Deno.test(`#1496: a callback that ${what} pushes the merge of a clean landed PR`, async () => {
+    const r = await rig()
+    try {
+      const files = { "a.txt": `landed\n` }
+      const head = await r.branch(files)
+      await r.onMain({ ...files, "b.txt": `stacked\n` })
+      const merged = await r.merge(head, { confirmLanding: confirm })
+      expect(merged).toEqual({ kind: MainMerged.Pushed, head: await r.remote(), lock: false })
+      expect(r.pushes()).toBe(1)
     } finally {
       await r.cleanup()
     }
