@@ -348,6 +348,10 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.woodpecker`],
     paths: [`tests/ci-git-fetch.test.ts`],
   },
+  {
+    flags: [`--allow-read=.woodpecker,infra/ci`, `--allow-run=sh`],
+    paths: [`tests/ci-tools.test.ts`],
+  },
   // Reads every file git tracks (docs/ids.md), which `git ls-files` lists.
   {
     flags: [`--allow-read=.`, `--allow-write=tests`, `--allow-run=git`],

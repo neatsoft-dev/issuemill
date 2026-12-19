@@ -1,0 +1,101 @@
+import { expect } from "@std/expect"
+import { parse } from "@std/yaml"
+import { encodeHex } from "@std/encoding/hex"
+
+const file = `infra/ci/tools.dockerfile`
+const source = await Deno.readTextFile(`.woodpecker/ci-tools.yml`)
+const { when, clone, steps } = parse(source) as {
+  when: unknown
+  clone: unknown
+  steps: Record<string, { commands: string[]; depends_on?: string[]; image: string }>
+}
+
+Deno.test(`only tools tags select publication and the clone supplies main and the tag`, async () => {
+  expect(when).toEqual([{ event: `tag`, ref: `refs/tags/ci-tools-*` }])
+  const release = parse(await Deno.readTextFile(`.woodpecker/release.yml`)) as { clone: unknown }
+  expect(clone).toEqual(release.clone)
+})
+
+Deno.test(`the guard accepts only the exact Dockerfile hash on main`, async () => {
+  const hash = encodeHex(await crypto.subtle.digest(`SHA-256`, await Deno.readFile(file)))
+  for (
+    const [tag, onMain, allowed] of [
+      [`ci-tools-${hash}`, true, true],
+      [`ci-tools-${hash}`, false, false],
+      [`ci-tools-${"0".repeat(64)}`, true, false],
+    ] as const
+  ) {
+    const output = await new Deno.Command(`sh`, {
+      args: [
+        `-ec`,
+        `git() { test "$*" = "merge-base --is-ancestor tagged refs/remotes/origin/main" && ${onMain}; }
+${steps.guard.commands.join("\n").replaceAll("$$", "$")}`,
+      ],
+      clearEnv: true,
+      env: { CI_COMMIT_TAG: tag, CI_COMMIT_SHA: `tagged` },
+    }).output()
+    expect({ tag, onMain, allowed: output.success }).toEqual({ tag, onMain, allowed })
+  }
+})
+
+Deno.test(`only crane gets credentials and pushes the hash after a successful isolated build`, () => {
+  expect(Object.keys(steps)).toEqual([`guard`, `build`, `publish`])
+  for (const step of Object.values(steps)) expect(step.image).toMatch(/@sha256:[a-f0-9]{64}$/)
+  expect(source).not.toMatch(/privileged:|volumes:|failure:|status:/)
+  expect(source.split(`  publish:`)[0]).not.toContain(`from_secret`)
+  expect(steps.build.depends_on).toEqual([`guard`])
+  expect(steps.build.commands.join(` `)).toContain(`--context "$$PWD/infra/ci"`)
+  expect(steps.build.commands.join(` `)).toContain(`--no-push --tar-path "$$PWD/tools.tar"`)
+  expect(steps.publish.depends_on).toEqual([`build`])
+  expect(steps.publish.image).toContain(`gcr.io/go-containerregistry/crane:`)
+  expect(steps.publish).toMatchObject({
+    environment: {
+      DOCKERHUB_USERNAME: { from_secret: `DOCKERHUB_USERNAME` },
+      DOCKERHUB_TOKEN: { from_secret: `DOCKERHUB_TOKEN` },
+    },
+  })
+})
+
+Deno.test(`crane logs in before pushing only the hash tag and stops on login failure`, async () => {
+  for (const login of [true, false]) {
+    const result = await new Deno.Command(`sh`, {
+      args: [
+        `-ec`,
+        `crane() { echo "$*"; test "$1" != auth || ${login}; }
+${steps.publish.commands.join("\n").replaceAll("$$", "$")}`,
+      ],
+      clearEnv: true,
+      env: { CI_COMMIT_TAG: `ci-tools-abc`, DOCKERHUB_USERNAME: `user`, DOCKERHUB_TOKEN: `` },
+    }).output()
+    expect(result.success).toBe(login)
+    expect(new TextDecoder().decode(result.stdout).trim().split("\n")).toEqual([
+      `auth login index.docker.io -u user --password-stdin`,
+      ...login ? [`push tools.tar antonshubin/template-ci-tools:abc`] : [],
+    ])
+  }
+})
+
+Deno.test(`the tools image copies only from pinned stages and smoke tests the installed tools`, async () => {
+  const dockerfile = await Deno.readTextFile(file)
+  expect(dockerfile.match(/^FROM .+@sha256:[a-f0-9]{64}\b/gm)).toHaveLength(3)
+  expect(dockerfile).not.toMatch(/^(ADD|COPY (?!--from=))/im)
+  expect(dockerfile).toContain(`ENTRYPOINT []`)
+  for (
+    const command of [
+      `deno --version`,
+      `node --version`,
+      `npm --version`,
+      `npx --version`,
+      `git --version`,
+      `restic version`,
+      `pg_dump --version`,
+      `psql --version`,
+      `pg_restore --version`,
+      `pg_isready --version`,
+      `unzip -v`,
+      `curl --version`,
+      `rsync --version`,
+      `ssh -V`,
+    ]
+  ) expect(dockerfile).toContain(command)
+})

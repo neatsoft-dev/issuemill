@@ -22,7 +22,7 @@
 # The four browser steps run in Seed's CI image, `antonshubin/template-ci`, built from Seed's
 # infra/ci/playwright.dockerfile and published by Seed's ci-image.yml: Playwright with Deno, unzip,
 # nginx and Lighthouse CI already in it, so a step downloads none of them. This repository builds
-# no image of its own. Image 1 holds Playwright 1.57.0, the version `deno task e2e` runs
+# no browser image of its own. Image 1 holds Playwright 1.57.0, the version `deno task e2e` runs
 # (deno.jsonc), and Deno 2.9.7, the version ci.yml uses; both must stay equal to this repository's,
 # because the browser build inside the image is tied to its Playwright version
 # (docs/woodpecker-ci-setup.md, "The CI image").

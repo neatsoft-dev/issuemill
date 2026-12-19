@@ -245,7 +245,7 @@ image, so there is no worker image. How to cut a release: [Publish a release](re
 The four browser steps of `ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`) run
 in Seed's CI image, `antonshubin/template-ci`, pinned by tag and digest: the Playwright image, plus
 `unzip`, `nginx`, Deno and a Deno cache (`DENO_DIR=/opt/deno`) that already holds Lighthouse CI.
-A step that runs in it downloads none of them. This repository builds no image of its own: Seed's
+A step that runs in it downloads none of them. Seed's
 `infra/ci/playwright.dockerfile` defines it, and Seed's `.woodpecker/ci-image.yml` publishes it on
 a `ci-image-<n>` tag. Image 1 holds Playwright 1.57.0, Deno 2.9.7 and Lighthouse CI 0.15.1.
 
@@ -259,13 +259,32 @@ The digest is on Docker Hub:
 curl -s https://hub.docker.com/v2/repositories/antonshubin/template-ci/tags/1 | jq -r .digest
 ```
 
+## Publish the CI tools image
+
+The separate public image `antonshubin/template-ci-tools` contains command-line tools for
+non-browser steps. To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),
+including the digest of any changed base image. Keep the build context (`infra/ci`) free of
+application files. After review and merge, tag the exact recipe on main from the repository root:
+
+```bash
+git fetch origin main
+hash=$(git show origin/main:infra/ci/tools.dockerfile | sha256sum | cut -d' ' -f1)
+git tag "ci-tools-$hash" origin/main && git push origin "refs/tags/ci-tools-$hash"
+```
+
+[The workflow](../.woodpecker/ci-tools.yml) checks ancestry and the hash before building and
+testing the tools. Only crane receives the release login. The guard catches mistakes, since the
+tagged commit itself supplies the workflow. Never move a tag. After publication, get the digest
+with `crane digest "antonshubin/template-ci-tools:$hash"`. Adopt the image in a separate change
+using `antonshubin/template-ci-tools:<hash>@sha256:<digest>`.
+
 ## Changing the Deno version
 
 Change the tag in every `image: denoland/deno:<version>` line of `ci.yml` and `wip.yml`, and the
 release URL and SHA-256 in `runtimes`, then pin a Seed CI image with the same Deno version in the
 four browser steps of `ci-browser.yml` (above). `ready` in `ci-browser.yml` pins the Deno image by
 tag and digest: update both. Keep them equal to `DENO_VERSION` in `infra/envs/.env.example` and
-`Dockerfile.base`.
+`Dockerfile.base`. Bump the CI tools image above with the same Deno version.
 
 ## Running the steps locally
 
