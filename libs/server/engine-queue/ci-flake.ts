@@ -567,7 +567,8 @@ export function pipelineRef(url: string): PipelineRef | null {
   return id ? { id, number } : null
 }
 
-const Queue = type({ pending: type({ labels: { repo: `string` } }).array() })
+const Queue = type({ "pending?": `unknown[] | null`, "waiting_on_deps?": `unknown[] | null` })
+const Labelled = type({ labels: { repo: `string` } })
 /** The part of a Woodpecker repository read: its time limit in minutes. */
 const Repo = type({ timeout: `number.integer > 0` })
 
@@ -584,7 +585,10 @@ const PullPipeline = type({
 export interface CiPipelines {
   /** Stop redundant wip runs and return the numbers Woodpecker refused. */
   cancelStaleWip(repo: string, pr: number, head: string): Promise<number[]>
-  /** One repository label per pending workflow, or null when the queue is unreadable. */
+  /**
+   * One repository label per pending or waiting-on-dependencies workflow (running ones are not
+   * counted), or null when the queue is unreadable. An entry without a repo label is skipped.
+   */
   pendingRepos?(): Promise<string[] | null>
   /**
    * The pipeline with its repository's `timeout`, or `null` when it cannot be read. A repository
@@ -652,7 +656,11 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     },
     async pendingRepos() {
       const queue = Queue(await call(`queue/info`))
-      return queue instanceof type.errors ? null : queue.pending.map(({ labels }) => labels.repo)
+      if (queue instanceof type.errors) return null
+      return [...queue.pending ?? [], ...queue.waiting_on_deps ?? []].flatMap((entry) => {
+        const labelled = Labelled(entry)
+        return labelled instanceof type.errors ? [] : [labelled.labels.repo]
+      })
     },
     async pipeline({ id, number }) {
       const read = Pipeline(await call(`repos/${id}/pipelines/${number}`))

@@ -1973,12 +1973,15 @@ The row stays: the next streak counts only runs started after it.
 
 ## Set the load limits
 
-`ENGINE_CI_PENDING_REPO_LIMIT` sets a separate limit for starting full CI. It defaults to 6
-when unset or invalid. Above the limit, the merge sweep leaves that repository’s
-`[WIP]` titles and missing-check body edits for the next sweep. At or below the limit it proceeds.
-Set 0 to wait until that repository has no pending workflows. The sweep reads Woodpecker's
-`queue/info` once on demand and counts pending workflows by their `repo` label. If the read
-fails, the sweep proceeds.
+`ENGINE_CI_PENDING_REPO_LIMIT` sets a separate limit for starting full CI. It defaults to 6 when
+unset or blank; a value that is not a whole number of 0 or more stops the engine, naming the
+variable. The merge sweep reads Woodpecker's `queue/info` once on demand and counts the pending and
+waiting-on-dependencies workflows per `repo` label, skipping entries without one. A PR counts as
+its required `ci/woodpecker/` checks, at least one (GitHub Actions checks never use that server). It
+proceeds when its workflows fit within the limit on top of the repository's queued and
+already-admitted ones, or when the repository has none queued; otherwise the sweep leaves that
+repository's `[WIP]` titles and missing-check body edits for the next sweep. Set 0 to start one PR
+only when the repository has no workflows queued. If the read fails, the sweep counts from zero.
 
 The command `engine.load_limits.set` sets the engine's own load-hold limits, all five at once:
 

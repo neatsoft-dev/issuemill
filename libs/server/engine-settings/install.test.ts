@@ -314,11 +314,15 @@ Deno.test(`invalid group pools cannot silently route projects to default account
   }
 })
 
-Deno.test(`the full CI limit defaults to six and accepts zero`, () => {
+Deno.test(`the full CI limit defaults to six, accepts zero and refuses a malformed one`, () => {
   expect(readInstall(env(BASE)).ciPendingRepoLimit).toBe(6)
   const limit = (value: string) =>
     readInstall(env({ ...BASE, ENGINE_CI_PENDING_REPO_LIMIT: value })).ciPendingRepoLimit
   expect(limit(`0`)).toBe(0)
   expect(limit(`12`)).toBe(12)
-  expect(limit(`-1`)).toBe(6)
+  expect(limit(``)).toBe(6)
+  expect(limit(`  `)).toBe(6)
+  for (const bad of [`-1`, `abc`, `1.5`, `6x`]) {
+    expect(() => limit(bad)).toThrow(`ENGINE_CI_PENDING_REPO_LIMIT`)
+  }
 })

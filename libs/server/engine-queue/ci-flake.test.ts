@@ -1253,33 +1253,94 @@ for (const failure of [`lookup`, `list`, `detail`]) {
   })
 }
 
-Deno.test(`full CI waits only above six pending workflows of its own repository`, async () => {
-  const pending = [...Array(7).fill(REPO), ...Array(6).fill(`org/app`)]
-    .map((repo) => ({ labels: { repo } }))
-  const { calls, ci } = host(() => Response.json({ pending, running: pending }))
-  const pace = fullCiPace(ci)
-  expect(await pace(`Spy4x/Seed#1`)).toContain(`7 pending`)
-  expect(await pace(`Org/App#2`)).toBeUndefined()
-  expect(await pace(`org/empty#3`)).toBeUndefined()
-  expect(calls.map(({ url }) => url)).toEqual([`https://ci.example.com/api/queue/info`])
+const CI = `ci/woodpecker/pr/ci`
+const BROWSER = `ci/woodpecker/pr/ci-browser`
+const BOTH = [CI, BROWSER]
+const queued = (repo: string, count: number) =>
+  Array.from({ length: count }, () => ({ labels: { repo } }))
+
+for (
+  const [queuedCount, required, proceeds] of [
+    [0, BOTH, true],
+    [4, BOTH, true],
+    [5, BOTH, false],
+    [5, [], true],
+    [6, [], false],
+    [0, [`check`, `e2e (1/3)`, `e2e (2/3)`], true],
+    [5, [`check`, `e2e (1/3)`, `e2e (2/3)`], true],
+  ] as const
+) {
+  Deno.test(
+    `full CI with ${queuedCount} queued and ${required.length} required checks ${
+      proceeds ? `proceeds` : `is held`
+    } at limit 6`,
+    async () => {
+      const { calls, ci } = host(() => Response.json({ pending: queued(REPO, queuedCount) }))
+      const held = await fullCiPace(ci)(`Spy4x/Seed#1`, required)
+      const n = required.length || 1
+      if (proceeds) expect(held).toBeUndefined()
+      else expect(held).toContain(`${queuedCount} pending workflows and its ${n} would`)
+      expect(calls.map(({ url }) => url)).toEqual([`https://ci.example.com/api/queue/info`])
+    },
+  )
+}
+
+Deno.test(`full CI counts only the queue of its own repository`, async () => {
+  const { ci } = host(() => Response.json({ pending: queued(`org/app`, 9) }))
+  expect(await fullCiPace(ci)(`${REPO}#1`, BOTH)).toBeUndefined()
 })
 
-Deno.test(`an unreadable queue lets full CI through for the sweep`, async () => {
-  const { calls, ci } = host(() => Response.error())
+Deno.test(`ten Seed PRs in one sweep start three and hold seven`, async () => {
+  const { calls, ci } = host(() => Response.json({ pending: [] }))
   const pace = fullCiPace(ci)
-  expect(await pace(`${REPO}#1`)).toBeUndefined()
-  expect(await pace(`${REPO}#2`)).toBeUndefined()
+  const held = []
+  for (let number = 1; number <= 10; number++) held.push(await pace(`${REPO}#${number}`, BOTH))
+  expect(held.filter((reason) => reason === undefined)).toHaveLength(3)
+  expect(held.slice(3).every((reason) => reason?.includes(`6 pending`))).toBe(true)
   expect(calls).toHaveLength(1)
 })
 
-Deno.test(`a zero full CI limit lets an empty repository start`, async () => {
-  setInstall({ ...TEST_INSTALL, ciPendingRepoLimit: 0 })
-  try {
-    const { ci } = host(() => Response.json({ pending: [{ labels: { repo: REPO } }] }))
-    const pace = fullCiPace(ci)
-    expect(await pace(`${REPO}#1`)).toBeDefined()
-    expect(await pace(`org/empty#2`)).toBeUndefined()
-  } finally {
-    setInstall(TEST_INSTALL)
+for (const limit of [0, 1]) {
+  Deno.test(`a full CI limit of ${limit} lets an empty repository start one PR, then holds`, async () => {
+    setInstall({ ...TEST_INSTALL, ciPendingRepoLimit: limit })
+    try {
+      const { ci } = host(() => Response.json({ pending: queued(`org/busy`, 1) }))
+      const pace = fullCiPace(ci)
+      expect(await pace(`${REPO}#1`, BOTH)).toBeUndefined()
+      expect(await pace(`${REPO}#2`, BOTH)).toBeDefined()
+      expect(await pace(`org/busy#3`, BOTH)).toBeDefined()
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+}
+
+Deno.test(`an unreadable queue counts from zero for the sweep`, async () => {
+  const { calls, ci } = host(() => Response.error())
+  const pace = fullCiPace(ci)
+  expect(await pace(`${REPO}#1`, BOTH)).toBeUndefined()
+  expect(await pace(`${REPO}#2`, BOTH)).toBeUndefined()
+  expect(await pace(`${REPO}#3`, BOTH)).toBeUndefined()
+  expect(await pace(`${REPO}#4`, BOTH)).toBeDefined()
+  expect(calls).toHaveLength(1)
+})
+
+Deno.test(`the queue read counts pending and waiting-on-dependencies workflows with a repo`, async () => {
+  const noRepo = [{ labels: null }, { labels: {} }, { labels: { repo: 5 } }, {}]
+  const answers: [unknown, string[] | null][] = [
+    [{ pending: queued(REPO, 2), waiting_on_deps: queued(`org/app`, 1) }, [REPO, REPO, `org/app`]],
+    [{ pending: queued(REPO, 1), waiting_on_deps: null }, [REPO]],
+    [{ pending: queued(REPO, 1) }, [REPO]],
+    [{ waiting_on_deps: queued(REPO, 1) }, [REPO]],
+    [{ pending: null, running: queued(REPO, 3) }, []],
+    [{ pending: [...noRepo, ...queued(REPO, 2)], waiting_on_deps: noRepo }, [REPO, REPO]],
+    [null, null],
+    [`x`, null],
+    [{ pending: `x` }, null],
+    [{ pending: [], waiting_on_deps: `x` }, null],
+  ]
+  for (const [answer, repos] of answers) {
+    const { ci } = host(() => Response.json(answer))
+    expect(await ci.pendingRepos?.(), JSON.stringify(answer)).toEqual(repos)
   }
 })

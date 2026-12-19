@@ -2173,12 +2173,13 @@ const WIP_TRIGGERED = `${WIP_HOLD}; triggered a pipeline at aaaaaaa by editing t
 const GREEN_WIP = woodpecker(`wip`, 1, `SUCCESS`)
 const PENDING_WIP = woodpecker(`wip`, 1)
 
-const BACKLOG = `merge-green: ${PR} held: 7 pending workflows exceed the repository limit of 6`
+const BACKLOG =
+  `merge-green: ${PR} held: 7 pending workflows and its 2 would exceed the repository limit of 6`
 
-Deno.test(`at the limit only one held PR in a repository starts full CI per sweep`, async () => {
+Deno.test(`with room for one PR's two workflows only one held PR in a repository starts full CI per sweep`, async () => {
   const prs = [5, 6, 7, 8].map((number) => `${REPO}#${number}`)
   const { writes } = await run(prs.map((pr) => listed({ pr })), (gh, { ci }) => {
-    ci.pendingRepos = () => Promise.resolve(Array(6).fill(REPO))
+    ci.pendingRepos = () => Promise.resolve(Array(4).fill(REPO))
     for (const pr of prs) gh.mergeViews.set(pr, view({ title: `[WIP] feat: thing` }))
   })
   expect(writes).toHaveLength(1)

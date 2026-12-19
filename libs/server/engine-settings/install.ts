@@ -103,7 +103,7 @@ const ABSOLUTE = /^\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\n\r\0]*$/
 /**
  * The settings in `env`. Throws, naming the variable, when `ENGINE_OWNER` or `ENGINE_CODE_ROOT` is
  * missing or any setting is malformed. `ENGINE_TOOLING_REPOS`, `ENGINE_MEMORY_DIR` and
- * `ENGINE_WOODPECKER_URL` may be empty.
+ * `ENGINE_WOODPECKER_URL` may be empty. An empty `ENGINE_CI_PENDING_REPO_LIMIT` reads 6.
  */
 export function readInstall(env: EnvReader): Install {
   const owner = env.get(`ENGINE_OWNER`)?.trim() ?? ``
@@ -153,9 +153,11 @@ export function readInstall(env: EnvReader): Install {
     throw new Error(`ENGINE_GROUP_POOLS must list unique groups with accounts including claude`)
   }
   const woodpeckerUrl = readWoodpeckerUrl(env)
-  const limit = type(`string.integer.parse`).to(`number.integer >= 0`)(
-    env.get(`ENGINE_CI_PENDING_REPO_LIMIT`)?.trim(),
-  )
+  const rawLimit = env.get(`ENGINE_CI_PENDING_REPO_LIMIT`)?.trim()
+  const limit = rawLimit ? type(`string.integer.parse`).to(`number.integer >= 0`)(rawLimit) : 6
+  if (limit instanceof type.errors) {
+    throw new Error(`ENGINE_CI_PENDING_REPO_LIMIT must be a whole number of 0 or more`)
+  }
   return {
     owner,
     checkouts,
@@ -165,7 +167,7 @@ export function readInstall(env: EnvReader): Install {
     memoryDir,
     timeZone,
     woodpeckerUrl,
-    ciPendingRepoLimit: limit instanceof type.errors ? 6 : limit,
+    ciPendingRepoLimit: limit,
     ...(pools.length ? { groupPools: pools } : {}),
   }
 }

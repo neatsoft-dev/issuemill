@@ -713,7 +713,7 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
   if (!pr.live) return `would redeliver its lost webhook at ${head}`
   const claimed = await deps.redHeads.has(pr.pr, pr.head, RedAct.Redelivered)
   if (!claimed) {
-    const held = await deps.pace(pr.pr)
+    const held = await deps.pace(pr.pr, pr.checks.required)
     if (held) return { held }
   }
   if (claimed || !await deps.redHeads.claim(pr.pr, pr.head, RedAct.Redelivered, pr.item)) {
@@ -748,7 +748,7 @@ async function triggerLost(
   if (!pr.live) return { note: `would trigger a pipeline at ${head}`, sent: false }
   const claimed = await deps.redHeads.has(pr.pr, pr.head, RedAct.Triggered)
   if (!claimed) {
-    const held = await deps.pace(pr.pr)
+    const held = await deps.pace(pr.pr, pr.checks.required)
     if (held) return { held }
   }
   if (claimed || !await deps.redHeads.claim(pr.pr, pr.head, RedAct.Triggered, pr.item)) {
@@ -1447,7 +1447,7 @@ async function settlePull(
   }
   if (decided.act === MergeAct.DropWip) {
     if (!pr.live) return [`${pr.pr} would drop ${WIP}`]
-    const held = await deps.pace(pr.pr)
+    const held = await deps.pace(pr.pr, pr.checks.required)
     if (held) return [`${pr.pr} ${held}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
     await deps.github.dropWip(pr.pr, decided.title)

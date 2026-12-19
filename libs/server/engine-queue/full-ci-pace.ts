@@ -4,13 +4,17 @@ import { repoOf } from "./refs.ts"
 
 /**
  * Share one queue snapshot across the merge sweep. The returned function answers with a reason
- * when held, or reserves one workflow and returns undefined when the PR may proceed.
+ * when held, or reserves the PR's workflows and returns undefined when it may proceed.
+ *
+ * A PR starts one workflow per required `ci/woodpecker/` check, at least one. Other required
+ * checks (GitHub Actions ones such as `check` and `e2e (1/3)`) never use the shared
+ * Woodpecker. A repository with nothing queued or admitted always proceeds.
  */
 export function fullCiPace(ci: CiPipelines) {
   const limit = install().ciPendingRepoLimit
   const counts = new Map<string, number>()
   let read = false
-  return async (pr: string) => {
+  return async (pr: string, required: readonly string[]) => {
     if (!read) {
       read = true
       const pending = await ci.pendingRepos?.().catch(() => null)
@@ -21,9 +25,10 @@ export function fullCiPace(ci: CiPipelines) {
     }
     const key = repoOf(pr).toLowerCase()
     const count = counts.get(key) ?? 0
-    if (count > limit) {
-      return `held: ${count} pending workflows exceed the repository limit of ${limit}`
+    const n = Math.max(1, required.filter((name) => name.startsWith(`ci/woodpecker/`)).length)
+    if (count > 0 && count + n > limit) {
+      return `held: ${count} pending workflows and its ${n} would exceed the repository limit of ${limit}`
     }
-    counts.set(key, count + 1)
+    counts.set(key, count + n)
   }
 }
