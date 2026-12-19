@@ -61,6 +61,7 @@ export const PRICES: Record<string, Price> = {
   "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.20 },
   "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.20 },
   "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15 },
+  "gemini-helium": { input: 1.50, output: 7.50, cacheRead: 0.075 },
   "gemini-4-hydrogen": { input: 1.50, output: 7.50, cacheRead: 0.075 },
   // Gemini 3 list prices as of 2026-12-01, kept for older runs that ran on them. Flash's price
   // doubles on 2026-12-31 (to $1.50, $0.15 and $7.50).

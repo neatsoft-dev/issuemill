@@ -93,10 +93,11 @@ Deno.test(`agyModel maps Claude tiers to Gemini and passes a gemini name through
   expect(agyModel(`opus`)).toBe(OPUS)
   expect(agyModel(`claude-opus-5-5`)).toBe(OPUS)
   expect(agyModel(CARBON)).toBe(CARBON)
-  expect(agyModel(`sonnet`)).toBe(`gemini-4-hydrogen-medium`)
-  expect(agyModel(`claude-sonnet-5-5`)).toBe(`gemini-4-hydrogen-medium`)
-  expect(agyModel(`haiku`)).toBe(`gemini-4-hydrogen-medium`)
+  expect(agyModel(`sonnet`)).toBe(`gemini-helium-medium`)
+  expect(agyModel(`claude-sonnet-5-5`)).toBe(`gemini-helium-medium`)
+  expect(agyModel(`haiku`)).toBe(`gemini-helium-medium`)
   expect(agyModel(`gemini-4-neon-low`)).toBe(`gemini-4-neon-low`)
+  expect(agyModel(`gemini-helium-high`)).toBe(`gemini-helium-high`)
 })
 
 Deno.test(`agyUsage keeps the input as agy reports it, without the cache reads`, () => {

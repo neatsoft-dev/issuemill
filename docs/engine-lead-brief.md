@@ -126,9 +126,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   callers and what to reuse ([#1331](https://github.com/spy4x/issuemill/issues/1331)).
 - **The smallest diff.** In the same benchmark, Carbon's 299-line diffs cost it 4.2x Neon's price
   and a lower quality score; every extra line is read by a reviewer and kept forever.
-- **The implementer trial, until 2026-12-22.** `sonnet` in Claude Code and Hydrogen (`flash`) in
-  Antigravity implement for one week, and each arm's statistics, kept apart, decide whether it
-  stays; the memory repository's `experiments/hydrogen-sonnet-trial/` collects and compares them.
+- **The implementer tier.** Antigravity uses Helium (`flash` / `gemini-helium-medium`) as its
+  default implementer after beating Hydrogen 15–5 on cross-vendor blind votes (`15%` cheaper,
+  `37%` faster). `sonnet` in Claude Code stays on trial until 2026-12-22; the memory repository's
+  `experiments/hydrogen-sonnet-trial/` collects and compares them.
   `preact-components`, security work and `implementer-xhigh` keep the strong tier, because a
   defect there costs more than the saving. Blind judges of one vendor favoured their own vendor's
   work 7–3 and 6–4, so a reviewer from another vendor catches what a same-vendor one forgives.

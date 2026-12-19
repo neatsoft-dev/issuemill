@@ -53,9 +53,10 @@ Deno.test(`each Gemini 4 tier is priced, whatever its effort suffix`, () => {
     output_tokens: 1_000_000,
     cache_read_input_tokens: 1_000_000,
   }
-  // Carbon $4 + $20 + $0.20, Neon $3 + $15 + $0.15, Hydrogen $1.50 + $7.50 + $0.075.
+  // Carbon $4 + $20 + $0.20, Neon $3 + $15 + $0.15, Helium/Hydrogen $1.50 + $7.50 + $0.075.
   expect(callCost(`gemini-4-carbon-medium`, call)).toBe(24_200_000)
   expect(callCost(`gemini-4-neon-high`, call)).toBe(18_150_000)
+  expect(callCost(`gemini-helium-medium`, call)).toBe(9_075_000)
   expect(callCost(`gemini-4-hydrogen-low`, call)).toBe(9_075_000)
 })
 
