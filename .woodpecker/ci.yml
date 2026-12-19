@@ -188,8 +188,11 @@ steps:
           }
           '
       # The test files run four at a time. Each works in a schema, database or key prefix of its
-      # own, so they never meet; one after another they took 15 to 18 minutes.
-      - DENO_JOBS=4 deno task test:integration --parallel
+      # own, so they never meet; one after another they took 15 to 18 minutes. `--no-check`: the
+      # `check` step this one depends on already type-checked `tests` (about 45 seconds here).
+      # Woodpecker's log stamps each command's line with its start time, so apt, install, the wait
+      # for services and the tests each show their own time.
+      - DENO_JOBS=4 deno task test:integration --parallel --no-check
     depends_on: [check]
 
   backup-restore:
