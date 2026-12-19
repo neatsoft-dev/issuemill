@@ -2562,6 +2562,31 @@ const MAIN_MERGED_ROW = `${PR}@:${RedAct.MainMerged}`
 
 const MERGED_MAIN = `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}`
 
+// #1573
+for (
+  const [act, setup] of [
+    [`merging main`, untouchedBy],
+    [`restarting CI`, redOn([`error: ECONNRESET`])],
+  ] as const
+) {
+  Deno.test(`a full CI backlog holds a red PR before ${act}`, async () => {
+    const { ci, heads, leads, log, merges } = await run(
+      [candidate()],
+      (gh, fakes) => {
+        fakes.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+        setup(gh, fakes)
+      },
+      undefined,
+      mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }),
+    )
+    expect(merges.calls).toEqual([])
+    expect(ci.restarts).toEqual([])
+    expect(leads.started).toEqual([])
+    expect([...heads.rows.keys()]).toEqual([])
+    expect(log).toEqual([BACKLOG])
+  })
+}
+
 Deno.test(`a PR red only in untouched files while main is green gets main merged in, not a restart`, async () => {
   const { ci, heads, leads, log, merges, writes } = await run(
     [candidate()],

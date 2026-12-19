@@ -830,6 +830,7 @@ async function heldForMain(
  * usual); and a PR gets one such merge, not one per head ({@link RedAct.MainMerged}), so a later
  * untouched red restarts and goes to a lead run. A merge that adds nothing or stopped restarts as
  * usual and gives that record back.
+ * A live PR reserves one CI slot for the merge or restart, including a fallback restart.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -854,10 +855,14 @@ async function settleRed(
     const at = `commits` in main ? deciding(main.commits) : null
     const green = `commits` in main && at !== null && main.commits[at].state === MAIN_GREEN
     let stopped = ``
+    const restarted = await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted)
+    if (pr.live && !restarted) {
+      const held = await deps.pace(pr.pr)
+      if (held) return held
+    }
     // A fix on a green main that the branch lacks is the likely cause: CI runs again on the merge.
     if (
-      call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green &&
-      !await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted) &&
+      call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green && !restarted &&
       !await deps.redHeads.has(pr.pr, PER_PR, RedAct.MainMerged) &&
       view.baseRefName === await deps.github.defaultBranch(repo).catch(() => null)
     ) {
