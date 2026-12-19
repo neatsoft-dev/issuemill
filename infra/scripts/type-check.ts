@@ -1,6 +1,7 @@
 const sourceRoots = [
   "apps",
   "e2e",
+  "i18n",
   "infra/scripts",
   "libs",
   "media/demo/recipe",

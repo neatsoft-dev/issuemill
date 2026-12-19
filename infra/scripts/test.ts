@@ -623,14 +623,18 @@ async function capture(args: string[]): Promise<{ success: boolean; output: stri
     () => console.log(`Still running after 2 min: deno ${args.join(` `)}`),
     120_000,
   )
-  const { success, stdout, stderr } = await new Deno.Command(`deno`, { args }).output()
+  const { success, stdout, stderr } = await new Deno.Command(`deno`, {
+    args,
+    // Two groups share memory with the type checker in CI.
+    env: Deno.env.get(`CI`) === `true` ? { DENO_JOBS: `4` } : undefined,
+  }).output()
   clearTimeout(slow)
   const decoder = new TextDecoder()
   return { success, output: decoder.decode(stdout) + decoder.decode(stderr) }
 }
 
 /**
- * Groups run at once. Each already runs its files on every core (`--parallel`); two at a time
+ * Groups run at once. Each already runs its files in parallel (`--parallel`); two at a time
  * hides the small groups' start-up behind the large one without starving it.
  */
 const JOBS = 2
@@ -776,6 +780,8 @@ if (import.meta.main) {
   const { flags: given, paths } = splitArgs(Deno.args)
   const extra = given.filter((arg) => arg !== `--verbose`)
   if (paths.length) Deno.exit(await runPaths(paths, extra))
+  // During `deno task check`, ts:check already checks every test file.
+  if (Deno.env.get(`CHECK_WORKSPACE_TYPES`) === `true`) extra.push(`--no-check`)
   const { flags, note } = await relatedFlags()
   if (note) console.log(`test: ${note}`)
   Deno.exit(await runAll(extra, verbose, flags))

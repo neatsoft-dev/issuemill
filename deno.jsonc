@@ -413,7 +413,7 @@
 
     // #region Checks
     "check": {
-      "command": "bash infra/scripts/heavy.sh deno task check:all",
+      "command": "bash infra/scripts/heavy.sh env CHECK_WORKSPACE_TYPES=true deno task check:all",
       "description": "Runs check:all, in a heavy.sh slot when the machine has one"
     },
     "check:all": {
@@ -462,7 +462,7 @@
       "description": "Type check; prints only errors"
     },
     "test": {
-      "command": "deno run --allow-run=deno,git --allow-env=CI,CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH infra/scripts/test.ts",
+      "command": "deno run --allow-run=deno,git --allow-env=CI,CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH,CHECK_WORKSPACE_TYPES infra/scripts/test.ts",
       "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files; CI=true or --verbose prints everything"
     },
     "test:integration": {
