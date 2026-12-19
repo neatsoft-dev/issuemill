@@ -50,11 +50,10 @@ import {
   RED,
   UNFINISHED,
 } from "../../libs/server/engine-queue/merge-green.ts"
+import { type ConditionHost, keepPushPipelines } from "../../libs/server/engine-queue/wakes.ts"
+import { accountsFile } from "./engine-run.ts"
 
-/**
- * The `engine:update` task's permissions; the test next to this file holds the task to them. The
- * pass itself reaches nothing over the network: `git`, `gh` and `deno task deploy` do.
- */
+/** Fixed permissions. The task also grants network access to the configured Woodpecker host. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh,deno`] as const
 
 /** The one repository this job deploys. A constant: never read from GitHub text. */
@@ -329,6 +328,7 @@ export interface UpdateDeps {
   fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `rename` | `remove` | `mkdirp`>
   /** Runs `argv` in `cwd`, by default the clone, and kills it after `ms`. */
   run(argv: string[], ms: number, cwd?: string): Promise<RunCommandResult>
+  ci: ConditionHost
   github: Pick<GitHub, `mainCommits`>
   readState(): Promise<UpdateState>
   writeState(state: UpdateState): Promise<void>
@@ -559,6 +559,18 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 
 /** One pass: gather, decide, act, record. Never throws. */
 export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
+  try {
+    if (await keepPushPipelines(deps.ci, REPO)) {
+      await push(
+        deps,
+        [],
+        `issuemill: Woodpecker updated`,
+        `Removed push from Cancel previous pipelines for ${REPO} so merges can deploy.`,
+      )
+    }
+  } catch {
+    deps.log(`Could not check or repair Woodpecker push cancellation for ${REPO}`)
+  }
   let state: UpdateState | null = null
   try {
     state = await deps.readState()
@@ -695,6 +707,11 @@ export function updateDeps(
     key: paths.key,
     fs,
     run: (argv, ms, cwd = paths.checkout) => start(argv, { cwd, signal: AbortSignal.timeout(ms) }),
+    ci: {
+      accountsFile: accountsFile(env),
+      readText: (path) => fs.readText(path),
+      fetch: (input, init) => fetch(input, init),
+    },
     github: ghCli((argv, { signal }) => start(argv, { cwd: paths.checkout, signal })),
     readState: () => readUpdateState(fs, paths.state),
     writeState: async (state) => {

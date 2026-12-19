@@ -214,6 +214,11 @@ function host(
       const command = argv.slice(0, 4).join(` `)
       return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
     },
+    ci: {
+      accountsFile: `/accounts`,
+      readText: () => Promise.resolve(`WOODPECKER_CI_TOKEN=test-token`),
+      fetch: () => Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] })),
+    },
     github: {
       mainCommits(repo) {
         expect(repo).toBe(REPO)
@@ -238,6 +243,58 @@ function host(
     now: () => clock.now,
   }
   return { deps, ran, cwds, written, clock, markers, lines, fs }
+}
+
+/** Record the requests and answer the lookup, repository read and optional patch in order. */
+function withCi(events: string[], failure?: `GET` | `PATCH`) {
+  const fake = host()
+  const requests: string[] = []
+  fake.deps.ci.fetch = (url, init) => {
+    requests.push(`${init?.method} ${url}`)
+    if (requests.length === 1) return Promise.resolve(Response.json({ id: 15 }))
+    if (init?.method === failure) return Promise.resolve(new Response(null, { status: 503 }))
+    if (init?.method === `PATCH`) {
+      requests.push(String(init.body))
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return Promise.resolve(Response.json({ cancel_previous_pipeline_events: events }))
+  }
+  return { ...fake, requests }
+}
+
+const CI_READS = [
+  `GET https://ci.example.com/api/repos/lookup/${REPO}`,
+  `GET https://ci.example.com/api/repos/15`,
+]
+
+Deno.test(`#1538: the update keeps push pipelines and reports the repair once`, async () => {
+  const { deps, ran, requests } = withCi([`pull_request`, `push`, `tag`])
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(requests).toEqual([
+    ...CI_READS,
+    `PATCH https://ci.example.com/api/repos/15`,
+    JSON.stringify({ cancel_previous_pipeline_events: [`pull_request`, `tag`] }),
+  ])
+  const pushes = ran.filter((command) => command.startsWith(PUSH))
+  expect(pushes).toHaveLength(1)
+  expect(pushes[0]).toContain(`Removed push from Cancel previous pipelines`)
+})
+
+Deno.test(`the update checks Woodpecker but leaves a list without push alone`, async () => {
+  const { deps, ran, requests } = withCi([`pull_request`])
+  await updatePass(deps)
+  expect(requests).toEqual(CI_READS)
+  expect(ran.some((command) => command.startsWith(PUSH))).toBe(false)
+})
+
+for (const method of [`GET`, `PATCH`] as const) {
+  Deno.test(`a failed Woodpecker ${method} is logged and the update still deploys`, async () => {
+    const { deps, ran, lines, requests } = withCi([`push`], method)
+    expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+    expect(lines.some((line) => line.includes(`Woodpecker`))).toBe(true)
+    expect(requests).toHaveLength(method === `GET` ? 2 : 3)
+    expect(ran.some((command) => command.startsWith(PUSH))).toBe(false)
+  })
 }
 
 const DEPLOY_STEPS = [
@@ -1322,7 +1379,14 @@ Deno.test(`the engine:update task may run git, gh and deno and no other program`
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:update`].command.replace(/--env-file=\$\(.*?\) /, ``).split(
+  const command = config.tasks[`engine:update`].command
+  expect(command).toContain(
+    `-E=ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts --woodpecker)`,
+  )
+  const words = command.replace(/\$\(deno run .*? --woodpecker\) /, ``).replace(
+    /--env-file=\$\(.*?\) /,
+    ``,
+  ).split(
     ` `,
   )
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))

@@ -8,7 +8,7 @@
  *
  * @module
  */
-import { type EnvReader, processEnv } from "@spy4x/platform/server/process"
+import { type EnvReader, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { ntfyHost } from "../../libs/server/engine-pushes/settings.ts"
 import { readWoodpeckerUrl } from "../../libs/server/engine-settings/install.ts"
 import { hostReadAccounts } from "./engine-run.ts"
@@ -43,7 +43,10 @@ export async function readNetHosts(env: EnvReader, read: () => Promise<string>):
   return netHosts(env, accounts)
 }
 
-if (import.meta.main) {
+if (import.meta.main && processArgs().includes(`--woodpecker`)) {
+  const host = woodpeckerHost(processEnv)
+  if (host) console.log(`--allow-net=${host}`)
+} else if (import.meta.main) {
   const hosts = await readNetHosts(processEnv, hostReadAccounts(processEnv))
   if (hosts) console.log(hosts)
 }

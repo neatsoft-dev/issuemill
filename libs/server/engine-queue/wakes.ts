@@ -207,12 +207,17 @@ export async function woodpecker(
   token: string,
   path: string,
   method = `GET`,
+  body?: string,
 ): Promise<unknown> {
   const origin = install().woodpeckerUrl
   if (!origin) throw new Error(`no Woodpecker is set (ENGINE_WOODPECKER_URL)`)
   const response = await host.fetch(`${origin}/api/${path}`, {
     method,
-    headers: { Authorization: `Bearer ${token}` },
+    body,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { "Content-Type": `application/json` } : {}),
+    },
     redirect: `error`,
     signal: AbortSignal.timeout(CI_TIMEOUT_MS),
   })
@@ -222,6 +227,33 @@ export async function woodpecker(
   }
   if (response.status === 204) return true
   return await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES })
+}
+
+async function pipelineRepo(host: ConditionHost, token: string, repo: string) {
+  const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
+  return PipelineRepo(await woodpecker(host, token, `repos/lookup/${path}`))
+}
+
+const Cancellation = type({ cancel_previous_pipeline_events: `string[]` })
+
+/** Remove only push from the cancellation list. A failed read must never overwrite the list. */
+export async function keepPushPipelines(host: ConditionHost, repo: string): Promise<boolean> {
+  const token = await tokenOf(host)
+  if (!token) throw new Error(`no Woodpecker token`)
+  const found = await pipelineRepo(host, token, repo)
+  if (found instanceof type.errors) throw new Error(`repository lookup failed`)
+  const path = `repos/${found.id}`
+  const record = Cancellation(await woodpecker(host, token, path))
+  if (record instanceof type.errors) throw new Error(`repository read failed`)
+  const events = record.cancel_previous_pipeline_events
+  if (!events.includes(`push`)) return false
+  const body = JSON.stringify({
+    cancel_previous_pipeline_events: events.filter((e) => e !== `push`),
+  })
+  if (await woodpecker(host, token, path, `PATCH`, body) === null) {
+    throw new Error(`repository update failed`)
+  }
+  return true
 }
 
 /**
@@ -293,8 +325,7 @@ async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean
   try {
     const token = await tokenOf(host)
     if (!token) return null
-    const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
-    const found = PipelineRepo(await woodpecker(host, token, `repos/lookup/${path}`))
+    const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
     const green = new Set<number>()
     for (let page = 1; page <= PIPELINE_PAGES; page++) {
@@ -330,8 +361,7 @@ export async function tagPipeline(
   try {
     const token = await tokenOf(host)
     if (!token) return null
-    const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
-    const found = PipelineRepo(await woodpecker(host, token, `repos/lookup/${path}`))
+    const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
     const list = PipelinePage(
       await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&event=tag`),

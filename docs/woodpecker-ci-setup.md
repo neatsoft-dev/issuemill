@@ -223,7 +223,8 @@ reads them.
    its database only, so set it again on a rebuilt CI server, with the API too:
    `tools/woodpecker-api.sh repos/<repo id> -X PATCH -H 'Content-Type: application/json' -d
    '{"cancel_previous_pipeline_events":["pull_request","pull_request_metadata"]}'` from the
-   dotfiles repository.
+   dotfiles repository. Every five minutes the engine update checks this repository and removes
+   `push` if it returns. It leaves the other events alone and sends one push about the change.
 
 ## Releases
 
