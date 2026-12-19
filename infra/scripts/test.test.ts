@@ -306,3 +306,16 @@ Deno.test("prints a failed test with its output, and drops the tests that passed
     `error: Error: boom`,
   ])
 })
+
+Deno.test("title edits trace changed files present in the checkout and fall back on uncertain inputs", async () => {
+  const edit = (files: string) =>
+    related({
+      CI_PIPELINE_EVENT: `pull_request_metadata`,
+      CI_COMMIT_TARGET_BRANCH: `main`,
+      CI_PIPELINE_FILES: files,
+    }, `apps/a.ts\0other.ts\0`)
+  expect((await edit(`["apps/a.ts"]`)).flags).toEqual([`--related=apps/a.ts`])
+  for (const files of [`[]`, `broken`, `["apps/a.ts","deno.lock"]`, `["old.ts","apps/a.ts"]`]) {
+    expect((await edit(files)).flags).toEqual([])
+  }
+})

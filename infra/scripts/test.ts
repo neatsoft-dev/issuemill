@@ -13,6 +13,8 @@
  *   (`relatedFlags` below), and fails when git cannot list the pull request's changes.
  */
 
+import { changedFiles } from "./ci-files.ts"
+
 /** One `deno test` run: its permission flags and the files and folders it tests. */
 export interface TestGroup {
   flags: string[]
@@ -429,6 +431,7 @@ export const RUN_ALL = [
   `libs/server/blog/seed-posts`,
   `e2e/fixtures`,
   `apps/mpa/testdata`,
+  `infra/scripts/ci-files.ts`,
   `infra/scripts/test.ts`,
   `infra/scripts/test-integration.ts`,
 ]
@@ -490,8 +493,9 @@ export async function git(args: string[]): Promise<string> {
  * already passed. The tip is `refs/remotes/origin/<target>`, which Woodpecker's clone step
  * fetches on a `pull_request` event (`fetch_target_branch` in `.woodpecker/ci.yml`): only that
  * step holds this private repository's GitHub login, so this function uses no network.
- * A `pull_request_metadata` event (a title edit) runs every test, since its clone fetches no
- * target branch. On a pull request, a git failure throws rather than quietly running every
+ * Title edits have no target ref. Use the forge list only when every path still exists
+ * in this checkout. Missing paths may be deletions, renames or a stale list.
+ * On a pull request, a git failure throws rather than quietly running every
  * test, so a broken clone shows up as a red step. `env` and `run` stand in for the process's in
  * tests.
  */
@@ -499,12 +503,21 @@ export async function relatedFlags(
   env = (name: string) => Deno.env.get(name),
   run = git,
 ): Promise<{ flags: string[]; note?: string }> {
-  const target = env(`CI_PIPELINE_EVENT`) === `pull_request` && env(`CI_COMMIT_TARGET_BRANCH`)
+  const event = env(`CI_PIPELINE_EVENT`)
+  const target = env(`CI_COMMIT_TARGET_BRANCH`)
   if (!target) return { flags: [] }
-  const ref = `refs/remotes/origin/${target}`
   let changes: Change[]
   try {
-    changes = changesOf(await run([`diff`, `--name-status`, `--no-renames`, `-z`, ref, `HEAD`]))
+    if (event === `pull_request_metadata`) {
+      const files = changedFiles(env(`CI_PIPELINE_FILES`))
+      if (!files) return { flags: [] }
+      const tracked = new Set((await run([`ls-files`, `-z`])).split(`\0`))
+      if (files.some((file) => !file || !tracked.has(file))) return { flags: [] }
+      changes = files.map((path) => ({ path, deleted: false }))
+    } else if (event === `pull_request`) {
+      const ref = `refs/remotes/origin/${target}`
+      changes = changesOf(await run([`diff`, `--name-status`, `--no-renames`, `-z`, ref, `HEAD`]))
+    } else return { flags: [] }
   } catch (error) {
     throw new Error(
       `cannot find the files this pull request changed: ${(error as Error).message}`,

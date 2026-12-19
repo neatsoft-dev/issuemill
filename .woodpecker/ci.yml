@@ -12,8 +12,8 @@
 # title is a `pull_request_metadata` event with the reason `edited`, so it starts this workflow and
 # ci-browser.yml without a push; every step that runs on `pull_request` therefore has a twin
 # condition for `pull_request_metadata`, or a title edit would report `ci/woodpecker/pr/ci` or
-# `ci/woodpecker/pr/ci-browser` green after a short run. A body edit is `edited` too and re-runs
-# both workflows on a ready pull request: rare, and accepted. A commit pushed while the title
+# `ci/woodpecker/pr/ci-browser` green after a short run. Skip edits already covered by the preceding
+# live or green full pipeline for this head and target. A commit pushed while the title
 # starts with `[WIP]` gets neither status. The repository is private, so GitHub offers no branch
 # protection on it: only the merge rule in AGENTS.md ("Merging"), which requires both statuses
 # green on the head, keeps such a head from merging. Putting `[WIP]` back without a push runs
@@ -34,7 +34,13 @@ when:
     evaluate: 'not (CI_COMMIT_MESSAGE startsWith "[WIP]")'
   # `CI_PIPELINE_EVENT_REASON` joins the reasons with commas; GitHub sends one per event.
   - event: pull_request_metadata
-    evaluate: 'CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]")'
+    evaluate: >-
+      CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&
+      not (CI_PREV_COMMIT_SHA == CI_COMMIT_SHA && CI_PREV_COMMIT_REF == CI_COMMIT_REF &&
+      CI_PREV_COMMIT_REFSPEC == CI_COMMIT_REFSPEC &&
+      CI_PREV_PIPELINE_EVENT in ["pull_request", "pull_request_metadata"] &&
+      CI_PREV_PIPELINE_STATUS in ["pending", "running", "success"] &&
+      not (CI_PREV_COMMIT_MESSAGE startsWith "[WIP]"))
   - event: push
     branch: main
   - event: tag
@@ -92,7 +98,7 @@ variables:
 
 # The clone takes the whole history, for `secrets`, and on a `pull_request` event also fetches the
 # target branch into `refs/remotes/origin/<target>`, for `relatedFlags` in infra/scripts/test.ts
-# (a `pull_request_metadata` event gets no target branch, so it tests everything). Woodpecker's
+# (a title edit uses CI_PIPELINE_FILES instead). Woodpecker's
 # default clone fetches one commit without its trees, and only the clone step holds the GitHub
 # login of this private repository, so a later step cannot fetch anything itself. It is the
 # default clone image with three settings changed; Woodpecker hands the login only to that image
@@ -112,13 +118,23 @@ steps:
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
     # their own; the Deno image has no git. On a pull request, `deno task test` also diffs the head
     # against the target branch the clone fetched and runs only the test files whose imports reach
-    # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot; every other
-    # event runs them all.
+    # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot. A title
+    # edit uses CI_PIPELINE_FILES instead. Other events run them all.
     image: denoland/deno:2.9.7
     commands:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
-      - deno task check
+      - |
+          if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
+             [ "$${CI_PREV_PIPELINE_EVENT}" = pull_request ] &&
+             [ "$${CI_PREV_PIPELINE_STATUS}" = success ] &&
+             [ "$${CI_PREV_COMMIT_SHA}" = "$${CI_COMMIT_SHA}" ] &&
+             [ "$${CI_PREV_COMMIT_REF}" = "$${CI_COMMIT_REF}" ] &&
+             [ "$${CI_PREV_COMMIT_REFSPEC}" = "$${CI_COMMIT_REFSPEC}" ]; then
+            echo "check passed on this PR head"
+          else
+            deno task check
+          fi
 
   secrets:
     # Scans the commits for secrets with gitleaks (#123), beside `check`, on every event `check`
@@ -181,7 +197,16 @@ steps:
     # own pg_dump, in databases it creates and drops. The image has no restic; Debian's package is
     # of the same 0.18 line as the one in the backup image (infra/backup/Dockerfile).
     image: postgres:18.6
-    when: *stack_when
+    when:
+      - event: pull_request
+        path: &backup_paths
+          - infra/backup/**
+          - libs/server/db/schema.sql
+          - .woodpecker/ci.yml
+      - event: pull_request_metadata
+        path: *backup_paths
+      - event: cron
+      - event: tag
     environment:
       PGHOST: postgres
       PGUSER: tester
@@ -195,7 +220,16 @@ steps:
     # The unit tests of the alert rules (infra/configs/alerts.test.yml), run by vmalert-tool of the
     # vmalert version in infra/compose/compose.shared.yml.
     image: victoriametrics/vmalert-tool:v1.146.0@sha256:4360dc66ac7e758d15a9704a3ab2348f8f3f47bbc0798642985d7945973a34ff
-    when: *stack_when
+    when:
+      - event: pull_request
+        path: &alert_paths
+          - infra/configs/alerts.yml
+          - infra/configs/alerts.test.yml
+          - .woodpecker/ci.yml
+      - event: pull_request_metadata
+        path: *alert_paths
+      - event: cron
+      - event: tag
     commands:
       - /vmalert-tool-prod unittest --files=infra/configs/alerts.test.yml
     depends_on: [check]

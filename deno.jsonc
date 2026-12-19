@@ -462,11 +462,11 @@
       "description": "Type check; prints only errors"
     },
     "test": {
-      "command": "deno run --allow-run=deno,git --allow-env=CI,CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH,CHECK_WORKSPACE_TYPES infra/scripts/test.ts",
+      "command": "deno run --allow-run=deno,git --allow-env=CI,CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH,CI_PIPELINE_FILES,CHECK_WORKSPACE_TYPES infra/scripts/test.ts",
       "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files; CI=true or --verbose prints everything; CHECK_WORKSPACE_TYPES=true skips type-checking, which ts:check already did"
     },
     "test:integration": {
-      "command": "deno run --allow-run=deno,git --allow-env=CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH infra/scripts/test-integration.ts",
+      "command": "deno run --allow-run=deno,git --allow-env=CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH,CI_PIPELINE_FILES infra/scripts/test-integration.ts",
       "description": "Integration tests against your Postgres and Valkey. Paths run only those files; none runs tests/integration"
     },
     "test:engine-systemd": {

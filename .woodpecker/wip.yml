@@ -29,13 +29,23 @@ steps:
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
     # their own; the Deno image has no git. On a pull request, `deno task test` also diffs the head
     # against the target branch the clone fetched and runs only the test files whose imports reach
-    # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot; every other
-    # event runs them all.
+    # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot. A title
+    # edit uses CI_PIPELINE_FILES instead. Other events run them all.
     image: denoland/deno:2.9.7
     commands:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
-      - deno task check
+      - |
+          if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
+             [ "$${CI_PREV_PIPELINE_EVENT}" = pull_request ] &&
+             [ "$${CI_PREV_PIPELINE_STATUS}" = success ] &&
+             [ "$${CI_PREV_COMMIT_SHA}" = "$${CI_COMMIT_SHA}" ] &&
+             [ "$${CI_PREV_COMMIT_REF}" = "$${CI_COMMIT_REF}" ] &&
+             [ "$${CI_PREV_COMMIT_REFSPEC}" = "$${CI_COMMIT_REFSPEC}" ]; then
+            echo "check passed on this PR head"
+          else
+            deno task check
+          fi
 
   secrets:
     # Scans the commits for secrets with gitleaks; ci.yml says how.

@@ -35,7 +35,13 @@ when:
     evaluate: 'not (CI_COMMIT_MESSAGE startsWith "[WIP]")'
   # `CI_PIPELINE_EVENT_REASON` joins the reasons with commas; GitHub sends one per event.
   - event: pull_request_metadata
-    evaluate: 'CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]")'
+    evaluate: >-
+      CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&
+      not (CI_PREV_COMMIT_SHA == CI_COMMIT_SHA && CI_PREV_COMMIT_REF == CI_COMMIT_REF &&
+      CI_PREV_COMMIT_REFSPEC == CI_COMMIT_REFSPEC &&
+      CI_PREV_PIPELINE_EVENT in ["pull_request", "pull_request_metadata"] &&
+      CI_PREV_PIPELINE_STATUS in ["pending", "running", "success"] &&
+      not (CI_PREV_COMMIT_MESSAGE startsWith "[WIP]"))
   - event: tag
   - event: cron
 
@@ -84,9 +90,6 @@ steps:
     depends_on: []
 
   browser:
-    # Three checks that share the checkout, one after another in this one step (see the top of
-    # this file):
-    # - build: the SPA builds for production (apps/spa/dist).
     # - e2e-mpa: the MPA's browser tests. With JavaScript turned off, a visitor subscribes to the
     #   newsletter, confirms and unsubscribes through the mailed links. e2e/mpa/run.sh migrates,
     #   starts the API, the worker and the MPA, on a host apart from the app's, in a database of
@@ -98,7 +101,7 @@ steps:
     #   e2e/spa/run.sh installs the built SPA into this container's own nginx
     #   (`SPA_SERVER=nginx`) instead of building the image, in a database of its own
     #   (`template_e2e_spa`).
-    # Why not three steps: build and e2e-spa both build the SPA into apps/spa/dist; the run
+    # Run in sequence. The nginx test builds the SPA itself. Both run
     # scripts keep the API's vapid.json in the repository root while they run; and each starts a
     # worker on the one Valkey service, where a worker would take another stack's jobs.
     image: antonshubin/template-ci:1@sha256:6d174ea92c9434daf036f0d9b25cffa7b60c0b56c8563e9f6e8bae200215000d
@@ -115,7 +118,6 @@ steps:
     commands:
       - deno --version
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
-      - deno task build
       # Postgres first runs a temporary server that listens on a unix socket only, so a TCP
       # connection means the real one is up (docs/handoff.md, trap 3). Valkey has no such phase.
       - |
@@ -148,8 +150,8 @@ steps:
     # A stage of its own in this workflow, after `browser` and `ready` and before the e2e steps,
     # because lab performance falls when other work shares the CPU: beside `integration`, the home
     # page scored 0.74 to 0.97 on code that scores 0.99 on an idle machine. ci.yml's steps run in
-    # another workflow and may still share the host with it. It builds the MPA itself, so it
-    # measures no leftover of an earlier step.
+    # another workflow and may still share the host with it. Reuse the MPA built by browser in this
+    # checkout, building it here when browser was skipped.
     # A pull request measures only the pages in apps/mpa/lighthouse/quick.ts
     # (`LIGHTHOUSE_PAGES=quick`, spy4x/seed#876), also three times each against the median: one run
     # each failed pages no change touched on a loaded host (spy4x/ringmaster#554). The median still
@@ -170,6 +172,7 @@ steps:
       - event: pull_request
         path: &lighthouse_paths
           - apps/mpa/**
+          - infra/scripts/ci-files.ts
           - libs/ui/**
           - libs/domain/**
           - libs/server/blog/**
@@ -196,7 +199,7 @@ steps:
       # retried: a real build error fails at once.
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
       - timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts || { sleep 10; timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; } || { sleep 30; timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; }
-      - deno task mpa:build
+      - test -f apps/mpa/dist/server.js || deno task mpa:build
       # The commands share one shell, so the variable reaches the next one.
       - case "$${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata) export LIGHTHOUSE_PAGES=quick ;; esac
       - deno task lighthouse

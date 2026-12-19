@@ -27,15 +27,18 @@ title starts with `[WIP]` has neither `ci/woodpecker/pr/ci` nor `ci/woodpecker/p
 repository is private, so GitHub offers no branch protection on it (the API answers 403, "Upgrade
 to GitHub Pro"): only the merge rule in [AGENTS.md](../AGENTS.md#merging), which waits for both
 statuses to be green, keeps such a commit from merging. Agents follow it; GitHub does not enforce
-it. Putting `[WIP]` back without a push runs nothing and keeps the earlier statuses. Editing the
-body of a ready pull request is also `edited` and re-runs both workflows; that is rare and
-accepted.
+it. Putting `[WIP]` back without a push runs nothing and keeps the earlier statuses.
+For title and body edits, both workflows skip a duplicate when the
+previous pipeline on the target branch covers the same PR ref, refspec and commit and is pending,
+running or green with a ready title. An intervening pipeline can hide that match. A successful
+`pull_request` on that same head and target also lets the edit reuse `check` even after a WIP run.
+Both required statuses still come from the full run.
 
 ```
 ci.yml (Postgres and Valkey services)       ci-browser.yml (its own Postgres and Valkey)
 
 secrets                                     ready
-check ──┬── integration                     browser (build, e2e-mpa, e2e-spa)
+check ──┬── integration                     browser (e2e-mpa, e2e-spa)
         ├── backup-restore                      │
         ├── alert-rules                     lighthouse (website changes, nightly, tag)
         └── runtimes                        ┌───┴───────────┐
@@ -73,7 +76,9 @@ the host with it.
   holds this private repository's GitHub login; when git cannot list the changes, the step fails.
   A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the migrations,
   `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
-  and so does a title edit (`pull_request_metadata`), whose clone fetches no target branch. Test groups that read the source tree from disk or run a program
+  as does an edit with missing or invalid file data. Edits use Woodpecker’s `CI_PIPELINE_FILES`
+  because the clone fetches no target branch. A path absent from the checkout runs all tests.
+  Test groups that read the source tree from disk or run a program
   always run whole. A push to `main`, a tag and the nightly run test everything.
   CI has no `heavy.sh` limiter, so `check` runs at once ([development.md](development.md)).
 - `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
@@ -98,12 +103,12 @@ the host with it.
   `synchronous_commit` and `full_page_writes` off: its data is thrown away with the run.
 - `backup-restore` runs `infra/backup/restore.test.sh` in the `postgres:18.6` image against the same
   Postgres service: it backs a database up with restic, restores it into an empty one and compares
-  them (docs/backups.md).
-- `browser` runs three checks, one after another:
-  - build: `deno task build` (the SPA production build);
+  them (docs/backups.md). On PRs it runs for changes to `infra/backup/`, the database schema or
+  `ci.yml`. The alert tests run for changes to the rules, their tests or `ci.yml`.
+- `browser` runs two checks in sequence:
   - e2e-mpa: the website's browser tests (`e2e/mpa/run.sh`);
-  - e2e-spa: the SPA behind nginx (`e2e/spa/run.sh`).
-- `lighthouse` builds the website and runs `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`).
+  - e2e-spa: the production SPA build behind nginx (`e2e/spa/run.sh`).
+- `lighthouse` reuses the browser step’s website build when present and runs `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`).
   The dependency install and the esbuild download before the build get three attempts each, so a
   dropped download does not fail the step; the build itself is not retried. The website's pages,
   served behind nginx with gzip, must score at least 95 for performance and 100 for accessibility,

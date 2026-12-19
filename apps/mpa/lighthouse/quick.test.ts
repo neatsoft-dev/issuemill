@@ -1,8 +1,8 @@
+import { changedFiles } from "../../../infra/scripts/ci-files.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { fromFileUrl } from "@std/path"
 import {
-  changedFiles,
   feedsPages,
   type LighthouseConfig,
   PERFORMANCE,

@@ -389,7 +389,7 @@ Deno.test("the Lighthouse step tries the install and the esbuild fetch three tim
   const commands = list((await browserWorkflow()).steps?.lighthouse?.commands).map((line) =>
     line.trim()
   )
-  const build = commands.indexOf(`deno task mpa:build`)
+  const build = commands.indexOf(`test -f apps/mpa/dist/server.js || deno task mpa:build`)
   expect(build).toBeGreaterThanOrEqual(2)
   expect(commands.slice(build - 2, build)).toEqual([
     threeAttempts(`deno install --frozen`),
@@ -547,7 +547,10 @@ Deno.test("a pull request that changes Markdown and any other file, the nightly 
   for (const [event, changed] of cases) {
     const ran = await ranInCi(event, changed)
     // The nightly run's e2e-full runs every spec of the smoke set.
-    const stack = STACK.filter((name) => name !== `e2e-smoke` || event !== `cron`)
+    const stack = STACK.filter((name) =>
+      (name !== `e2e-smoke` || event !== `cron`) &&
+      (event !== `pull_request` || ![`backup-restore`, `alert-rules`].includes(name))
+    )
     expect({ event, changed, missing: stack.filter((name) => !ran.includes(name)) })
       .toEqual({ event, changed, missing: [] })
   }
@@ -602,7 +605,14 @@ Deno.test("ci.yml and ci-browser.yml run on a pull request or a title edit only 
         { event: `pull_request`, evaluate: `not (${WIP_TITLE})` },
         {
           event: `pull_request_metadata`,
-          evaluate: `CI_PIPELINE_EVENT_REASON contains "edited" && not (${WIP_TITLE})`,
+          evaluate: [
+            `CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&`,
+            `not (CI_PREV_COMMIT_SHA == CI_COMMIT_SHA && CI_PREV_COMMIT_REF == CI_COMMIT_REF &&`,
+            `CI_PREV_COMMIT_REFSPEC == CI_COMMIT_REFSPEC &&`,
+            `CI_PREV_PIPELINE_EVENT in ["pull_request", "pull_request_metadata"] &&`,
+            `CI_PREV_PIPELINE_STATUS in ["pending", "running", "success"] &&`,
+            `not (CI_PREV_COMMIT_MESSAGE startsWith "[WIP]"))`,
+          ].join(` `),
         },
       ],
     })
@@ -678,4 +688,46 @@ Deno.test("every deno install in every workflow file gets three attempts of at m
   expect(installs.map(({ file }) => file)).toEqual(
     expect.arrayContaining([`ci.yml`, `ci-browser.yml`, `wip.yml`]),
   )
+})
+
+Deno.test("backup and alert tests run only for their inputs on both PR events", async () => {
+  for (const event of [`pull_request`, `pull_request_metadata`]) {
+    for (
+      const [file, expected] of [
+        [`apps/api/x.ts`, []],
+        [`infra/backup/backup.sh`, [`backup-restore`]],
+        [`libs/server/db/schema.sql`, [`backup-restore`]],
+        [`infra/configs/alerts.yml`, [`alert-rules`]],
+        [`infra/configs/alerts.test.yml`, [`alert-rules`]],
+        [`.woodpecker/ci.yml`, [`alert-rules`, `backup-restore`]],
+      ] as const
+    ) {
+      const ran = await ranInCi(event, [`README.md`, file])
+      expect(ran.filter((name) => [`backup-restore`, `alert-rules`].includes(name)).sort()).toEqual(
+        expected,
+      )
+    }
+  }
+})
+
+Deno.test("the nginx test builds the SPA once", async () => {
+  const browser = (await browserWorkflow()).steps!.browser
+  expect(runs(browser, `deno task build`)).toBe(false)
+  expect(runs(browser, `SPA_SERVER=nginx e2e/spa/run.sh`)).toBe(true)
+})
+
+Deno.test("only a successful PR check on the same head and target can replace check on edit", async () => {
+  const commands = (await workflow()).steps!.check.commands!
+  expect(commands.at(-1)?.trim()).toEqual([
+    `if [ "$\${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&`,
+    `   [ "$\${CI_PREV_PIPELINE_EVENT}" = pull_request ] &&`,
+    `   [ "$\${CI_PREV_PIPELINE_STATUS}" = success ] &&`,
+    `   [ "$\${CI_PREV_COMMIT_SHA}" = "$\${CI_COMMIT_SHA}" ] &&`,
+    `   [ "$\${CI_PREV_COMMIT_REF}" = "$\${CI_COMMIT_REF}" ] &&`,
+    `   [ "$\${CI_PREV_COMMIT_REFSPEC}" = "$\${CI_COMMIT_REFSPEC}" ]; then`,
+    `  echo "check passed on this PR head"`,
+    `else`,
+    `  deno task check`,
+    `fi`,
+  ].join(`\n`))
 })
