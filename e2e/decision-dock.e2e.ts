@@ -136,12 +136,12 @@ test.describe("the decision dock", () => {
 
       // After the dock's last answer, "All answered." stands with no "0" badge on the toggle.
       await expect.poll(() => dockCount(toggle)).toBe(2)
-      await expect(question).toHaveText(`Clear here ${tag}?`)
+      await expect(question).toHaveText(`Clear other ${tag}?`)
       // Focus first: the options gain their number keys when focus enters the dock, which
       // remounts them, so a click from outside the dock is lost on the way.
       await question.focus()
       await dock.getByRole(`button`, { name: new RegExp(`Yes ${tag}`) }).click()
-      await expect(question).toHaveText(`Clear other ${tag}?`)
+      await expect(question).toHaveText(`Clear here ${tag}?`)
       await dock.getByRole(`button`, { name: new RegExp(`Yes ${tag}`) }).click()
       await expect(dock.locator("[data-e2e=now-answer-status]")).toHaveText(/^All answered\./, {
         useInnerText: true,

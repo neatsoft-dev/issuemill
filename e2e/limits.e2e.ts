@@ -502,14 +502,17 @@ test.describe("the Limits page", () => {
       })
       expect(usage.ok(), await usage.text()).toBe(true)
       await signIn(page, email, password)
-      // Tall enough that no row sits under the phone's fixed tab bar (axe-core's target-size): an
-      // administrator sees every unassigned account, each with its two numbers lines.
-      await page.setViewportSize({ width: 390, height: 3600 })
+      await page.setViewportSize({ width: 390, height: 844 })
       const row = page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
       await gotoApp(page, `/limits`, row)
       await expect(row.locator("[data-e2e=limits-account-no-group]")).toHaveText(
         "No group: it is offered to no project until you assign it.",
       )
+      // Show every row above the fixed phone tab bar for axe's target-size check.
+      await expect(page.locator("[data-e2e=limits-pushes-status]")).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      const height = await page.evaluate(() => document.documentElement.scrollHeight)
+      await page.setViewportSize({ width: 390, height })
       expect(await violationsInMain(page), `Limits with an unassigned account`).toEqual([])
 
       const trigger = page.locator(`[data-e2e=limits-account-assign-${account}]`)

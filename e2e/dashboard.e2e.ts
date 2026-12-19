@@ -250,7 +250,7 @@ test.describe("the operator's Now", () => {
     }
   })
 
-  test("the old dashboard addresses redirect, and the rail opens Projects, Runs, Spend and Limits with their titles", async ({ page, request }) => {
+  test("the old dashboard addresses redirect, and the rail opens Projects, Runs, Spend, Limits and Chat with their titles", async ({ page, request }) => {
     test.setTimeout(60_000)
     const email = `e2e-rail-${uuidV7().slice(-8)}@example.com`
     try {
@@ -266,19 +266,20 @@ test.describe("the operator's Now", () => {
 
       const rail = page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`)
       // Now carries the count of what needs the owner after its name.
-      await expect(rail).toHaveText([/^Now\d*$/, "Projects", "Runs", "Spend", "Limits"])
+      await expect(rail).toHaveText([/^Now\d*$/, "Projects", "Runs", "Spend", "Limits", "Chat"])
       const heading = page.locator("[data-e2e=page-title]")
       for (
-        const [name, path] of [
+        const [name, path, pageTitle = heading] of [
           ["Projects", `/projects`],
           ["Runs", `/runs`],
           ["Spend", `/spend`],
           ["Limits", `/limits`],
-        ]
+          ["Chat", `/chat`, page.locator("[data-e2e=chat-title]")],
+        ] as const
       ) {
         await rail.filter({ hasText: name }).click()
         await expect(page).toHaveURL(path)
-        await expect(heading).toHaveText(name)
+        await expect(pageTitle).toHaveText(name)
         await expect(page.locator(`[data-e2e="rail-shell-rail"] a[href="${path}"]`))
           .toHaveAttribute("aria-current", "page")
       }
