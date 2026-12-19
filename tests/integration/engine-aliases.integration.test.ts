@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type Canon, mergeAliases, repoAliases } from "@server/engine-queue/aliases.ts"
 import type { Rows } from "@server/engine-queue/build.ts"
@@ -10,7 +8,7 @@ import { ghCli, type GitHub, REPO_IDENTITY_JQ } from "@server/engine-queue/githu
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { readItems, saveUnlessChanged } from "@server/engine-queue/store.ts"
 import { type FakeGh, fakeGh, fakeRepoId } from "@server/engine-queue/testing/fake-gh.ts"
-import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The repository aliases (`aliases.ts`) on a real Postgres: the repository id read and stored on
@@ -22,27 +20,8 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 
-/** Runs `body` on a fresh schema with every migration applied. */
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_aliases_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, migrationNames())
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema with every migration applied. */
+const { withSchema } = migratedSchema({ max: 4 })
 
 /** Registers `project` in `queue_projects`, live unless `shadow`. */
 const register = (sql: postgres.Sql, project: string, shadow = false) =>

@@ -1,10 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
 import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
 import {
@@ -25,7 +22,7 @@ import {
   SAMPLE_ROWS,
   VIEW_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The engine mirror and the view comparison (docs/engine-mirror.md) from a SQLite database of the
@@ -34,26 +31,7 @@ import { applyMigrations } from "./migrations.ts"
  * skipping.
  */
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_mirror_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 /**
  * Runs a pass over every table of the old file, the transcript tables included, so the fixtures
@@ -720,7 +698,7 @@ Deno.test("the comparison reports a row that differs, from both sides", async ()
 })
 
 Deno.test("a view whose columns differ is a difference of its own, and the next views are still compared", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const db = await mirroredViews(sql)
     // An old view with a column Postgres lacks, as v_goal had `red_main` before spy4x/ringmaster#360.
     const [{ sql: text }] = db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'v_goal'`)

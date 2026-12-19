@@ -30,7 +30,7 @@ import {
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 
 /**
@@ -42,31 +42,17 @@ import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engi
 
 const NOW = new Date(`2026-11-13T10:00:00.000Z`)
 
-/** Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_projects_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+/** Runs `body` on a reset schema: `sql` as the mirror connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({
+  max: 4,
+  appMax: 4,
+  seed: async (sql) => {
     // The host has a sign-in for these two, as the dispatcher records it.
     const claude = (account: string) => ({ account, provider: Provider.Claude })
     await saveOfferedAccounts(sql, [claude(`personal`), claude(`neatsoft`)], NOW)
     for (const name of [`personal`, `neatsoft`]) await accountInGroup(sql, name)
-    await body(sql, app, schema)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** A signed-in account of `role`, as the users table holds it. */
 async function account(sql: postgres.Sql, role: UserRole): Promise<number> {

@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "@server/engine-queue/github.ts"
@@ -16,7 +14,7 @@ import {
 } from "@server/engine-queue/release-tag.ts"
 import type { ScratchFiles, ScratchRun } from "@server/engine-queue/scratch-tree.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The merge of a release's bump PR and its tag (`release-tag.ts`) on a real Postgres: which
@@ -38,30 +36,15 @@ const RECIPE = {
   jsr: [`@spy4x/preact-ui`],
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_release_tag_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, migrationNames())
+const { withSchema } = migratedSchema({
+  max: 4,
+  seed: async (sql) => {
     for (const project of [`ringmaster-next`, `seed`]) {
       await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
         VALUES (${project}, ${project === `seed`}, true, ${NOW})`
     }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** The columns a test may set on a recorded release. */
 interface Fields {

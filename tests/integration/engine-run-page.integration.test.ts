@@ -1,9 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type postgres from "postgres"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
@@ -22,7 +19,7 @@ import {
   ORPHAN_RUN_ID,
   PLAN_RUN_ID,
 } from "@server/engine-run/testing/fixture.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * A run's page (docs/engine-run-page.md) read from a Postgres the mirror just filled from the old
@@ -33,33 +30,22 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-11T22:00:00.000Z`)
 
+const fixture = migratedSchema({ max: 4, appMax: 2 })
+
 /**
- * Runs `body` on a fresh schema the mirror filled from the fixture. `app` reads it the way the API
+ * Runs `body` on a reset schema the mirror filled from the fixture. `app` reads it the way the API
  * does, through a client with `postgres.camel`, which renames columns and the keys of JSON values.
  */
 async function withMirror(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
 ): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_run_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, ...options, max: 4 })
-  const app = postgres({ ...settings, ...options, max: 2, transform: postgres.camel })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+  await fixture.withSchema(async (sql, app) => {
     const db = createOldEngine()
     insertRunPageFixture(db)
     const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     if (!result.success) throw new Error(`the pass failed: ${result.error}`)
     await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+  })
 }
 
 Deno.test(`a running run, read through the API's camelCase client, gives the old page's facts and timeline`, async () => {

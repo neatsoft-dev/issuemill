@@ -1,7 +1,5 @@
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { OutboxEvent } from "@spy4x/server/outbox"
 import {
@@ -34,7 +32,7 @@ import {
 } from "@server/blog/blog-post-bluesky-job.ts"
 import { type HashnodePostClient, hashnodePoster } from "@server/blog/blog-post-hashnode-job.ts"
 import { type LinkedinPostClient, linkedinPoster } from "@server/blog/blog-post-linkedin-job.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The automatic posts to Telegram, Mastodon, Bluesky, Hashnode and LinkedIn against a real
@@ -54,27 +52,7 @@ const ADDRESSES: Record<BlogPostJobKind, string> = {
   linkedin: `https://www.linkedin.com/in/seed`,
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `auto_post_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 5,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 5, camel: true })
 
 async function operator(sql: postgres.Sql): Promise<SharingActor> {
   const [{ id }] = await sql<{ id: number }[]>`

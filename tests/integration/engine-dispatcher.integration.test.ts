@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
@@ -76,7 +74,7 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "@server/engine-queue/testing/fake-ci.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { onAccount } from "./engine-groups.ts"
 
 /**
@@ -95,26 +93,7 @@ const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const AFTER_LEASE = new Date(NOW.getTime() + LEAD_LEASE_MS)
 const ISSUE = `acme/shop#1`
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_dispatcher_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 /** Registers `repo` on `personal`, with a lead limit row of `leads` unless it is `null`. */
 async function project(sql: postgres.Sql, repo: string, leads: number | null) {
@@ -224,7 +203,7 @@ Deno.test(`with no live project, the signals ignore the own pause and lead limit
 })
 
 Deno.test(`with a live project, a read without the own pause table throws`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await project(sql, `acme/shop`, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('shop', FALSE, ${NOW})`
@@ -234,7 +213,7 @@ Deno.test(`with a live project, a read without the own pause table throws`, asyn
 })
 
 Deno.test(`a read of a mirror without its tables throws`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`DROP TABLE engine_project_limits CASCADE`
     await expect(readSignals(sql)).rejects.toThrow(`engine_project_limits`)
   })
@@ -429,7 +408,7 @@ Deno.test(`a pass that starts a lead run reads each load signal once, for the ti
 })
 
 Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothing`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`DROP TABLE tick_decisions`
     const log: string[] = []
     const started: StartInput[] = []
@@ -1872,7 +1851,7 @@ Deno.test(`a write a changed row refuses is undone alone, and any other error is
 })
 
 Deno.test(`a pass fails when a save fails with an error other than a changed row`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await liveShop(sql)
     await sql.unsafe(`
       CREATE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -13,7 +13,7 @@ import { addEvent, closeRun, getRun, insertRun, runEvents } from "@server/engine
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { UserRole } from "@domain/identity"
 import { accountInGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The chat starter's pass (docs/engine-runs.md, "Chat questions") on a real Postgres with every
@@ -31,28 +31,7 @@ const TEMPLATES = {
   general: `GENERAL {{question}}`,
 }
 
-async function withSchema(
-  body: (sql: postgres.Sql, schema: string) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_chat_starter_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, schema)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 4 })
 
 /** A pass's ports on `sql`, with a `start` that records the run as `start` does, or fails. */
 function ports(sql: postgres.Sql) {
@@ -146,7 +125,7 @@ const runOf = async (sql: postgres.Sql, turnId: string) =>
     .run_id
 
 Deno.test(`a first turn about a run starts a read run on its data, links it and announces it`, async () => {
-  await withSchema(async (sql, schema) => {
+  await withSchema(async (sql, _app, schema) => {
     const asked = await endedRun(sql, 4, `the tests were red`)
     await addEvent(sql, asked, RunEventKind.Note, `reading the CI log`, NOW)
     const turnId = await turn(sql, await chat(sql, asked), 1, `Why did it fail?`)
@@ -188,7 +167,7 @@ Deno.test(`a first turn about a run starts a read run on its data, links it and 
 })
 
 Deno.test(`a run's end announces one change, so the answer shows live, and a second close none`, async () => {
-  await withSchema(async (sql, schema) => {
+  await withSchema(async (sql, _app, schema) => {
     await insertRun(sql, { ...RUN, startedAt: NOW })
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),

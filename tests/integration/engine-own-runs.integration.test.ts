@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { readKpis, readTodayMicros } from "@server/engine-overview/kpis.ts"
@@ -41,7 +39,7 @@ import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
@@ -56,26 +54,7 @@ const ISSUE = `acme/shop#1`
 const OTHER_ISSUE = `acme/shop#2`
 const BUSY_ISSUE = `acme/shop#9`
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_own_runs_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 4 })
 
 /** Registers shop off shadow mode on `personal` with a lead limit of `leads`. */
 async function liveShop(sql: postgres.Sql, leads: number) {

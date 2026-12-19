@@ -15,7 +15,6 @@ import {
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
@@ -27,7 +26,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Setting a project live or back to shadow mode (`engine.project.live`), stopping a project or
@@ -53,48 +52,41 @@ interface World {
   notices: () => Promise<unknown[]>
 }
 
-/** Runs `body` on a fresh schema where `dotfiles` has a page and no `queue_projects` row. */
+const fixture = migratedSchema({ max: 4, appMax: 4 })
+
+/** Runs `body` on a reset schema where `dotfiles` has a page and no `queue_projects` row. */
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_live_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', 'acme/dotfiles')`
-    const seen: { changed: number; schema: string }[] = []
-    // Only this schema's hints: integration files running in parallel announce on the same channel.
-    await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
-      const notice = JSON.parse(payload)
-      if (notice.schema === schema) seen.push(notice)
-    })
-    /** Every notice so far: once a marker sent now arrives, every earlier commit's has too. */
-    const notices = async () => {
-      const marker = { changed: -1, schema }
-      await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, ${JSON.stringify(marker)})`
-      const deadline = Date.now() + 5000
-      while (!seen.some((notice) => notice.changed === -1)) {
-        if (Date.now() > deadline) throw new Error(`the marker notice never arrived`)
-        await new Promise((resolve) => setTimeout(resolve, 10))
+  await fixture.withSchema(async (sql, app, schema) => {
+    const settings = buildPostgresOptions(requireDbConnection())
+    const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
+    try {
+      await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', 'acme/dotfiles')`
+      const seen: { changed: number; schema: string }[] = []
+      // Only this schema's hints: integration files running in parallel announce on the same channel.
+      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+        const notice = JSON.parse(payload)
+        if (notice.schema === schema) seen.push(notice)
+      })
+      /** Every notice so far: once a marker sent now arrives, every earlier commit's has too. */
+      const notices = async () => {
+        const marker = { changed: -1, schema }
+        await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, ${JSON.stringify(marker)})`
+        const deadline = Date.now() + 5000
+        while (!seen.some((notice) => notice.changed === -1)) {
+          if (Date.now() > deadline) throw new Error(`the marker notice never arrived`)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        const found = seen.filter((notice) => notice.changed !== -1)
+        seen.length = 0
+        return found
       }
-      const found = seen.filter((notice) => notice.changed !== -1)
-      seen.length = 0
-      return found
+      const id = await account(sql, UserRole.ADMIN)
+      const call = engineCalls(app, id, () => NOW)
+      await body({ sql, app, admin: id, call, notices })
+    } finally {
+      await listener.end({ timeout: 5 })
     }
-    const id = await account(sql, UserRole.ADMIN)
-    const call = engineCalls(app, id, () => NOW)
-    await body({ sql, app, admin: id, call, notices })
-  } finally {
-    await listener.end({ timeout: 5 })
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+  })
 }
 
 /** A signed-in account of `role`, as the users table holds it. */

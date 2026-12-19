@@ -22,6 +22,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
 import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -37,35 +38,10 @@ const NOW = new Date(`2026-11-28T10:05:00.000Z`)
 const UUID = /^[0-9a-f-]{36}$/
 
 /**
- * Runs `body` on a fresh schema: `sql` as the engine connects, `app` as the API does (camel). The
+ * Runs `body` on a reset schema: `sql` as the engine connects, `app` as the API does (camel). The
  * API's connections carry the schema as their application name, so a test can see them wait.
  */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_chat_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { options: `-c search_path=${schema}` }
-  const sql = postgres({ ...settings, max: 4, connection: options, onnotice: () => {} })
-  const app = postgres({
-    ...settings,
-    max: 8,
-    transform: postgres.camel,
-    connection: { ...options, application_name: schema },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app, schema)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, appMax: 8 })
 
 /** A signed-in account of `role`, as the users table holds it. */
 async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
@@ -562,7 +538,7 @@ Deno.test(`a question and a follow-up about a run of a group the administrator i
 })
 
 Deno.test(`the context migration makes a chat with no run recent and a chat with a run run`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await insertRun(sql, RUN)
     await sql`ALTER TABLE chats DROP CONSTRAINT chats_context_check`
     await sql`ALTER TABLE chats DROP COLUMN context`

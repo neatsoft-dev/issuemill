@@ -1,9 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type postgres from "postgres"
 import { compareTables } from "@server/engine-mirror/compare.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import { PR_STATS_TABLE } from "@server/engine-mirror/tables.ts"
@@ -27,7 +24,7 @@ import {
   OLD_PR_STATS,
   OLD_STORED,
 } from "@server/engine-import/testing/old-pr-stats.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The PR stats refresh (docs/engine-import.md, "PR stats") against a real Postgres with every
@@ -45,26 +42,7 @@ const OPEN = {
   mergeCommit: null,
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_pr_stats_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 /** `minute` past 08:00 on 2026-11-02. */
 const at = (minute: number) => new Date(Date.parse(`2026-11-02T08:00:00.000Z`) + minute * 60_000)
@@ -312,7 +290,7 @@ Deno.test("a repository name that could pass as a gh flag, or a number that is n
 })
 
 Deno.test("never-read PRs go first by first link then URL in byte order, then the least recently read, up to the limit", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     // Read once already, #1 before #2.
     await linkPr(sql, `o/r`, 1, 0)
     await linkPr(sql, `o/r`, 2, 0)
@@ -454,7 +432,7 @@ Deno.test("a gh call that hangs is aborted by its timeout and the PR waits for a
 })
 
 Deno.test("an import pass whose PR stats step fails still reads main CI and succeeds", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await linkPr(sql, `o/r`, 1, 1)
     const files = memoryFiles()
     const pass = (fake: Gh, minutes = 0) =>
@@ -651,7 +629,7 @@ Deno.test("a merge commit that is no full lowercase sha never reaches gh", async
 })
 
 Deno.test("main CI breaks a tie of merge times by URL in byte order", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     // The same merge time: `O` (0x4F) before `o` (0x6F) by bytes. The column takes ICU's collation,
     // which puts `o` first, so only `COLLATE "C"` gives the bytes' order; the views go first.
     await sql`DO $$ DECLARE v record; BEGIN
@@ -694,7 +672,7 @@ Deno.test("a status call that hangs is aborted by its timeout and the merge stay
 })
 
 Deno.test("a main CI refresh that cannot read its table reports the error", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`ALTER TABLE engine_pr_stats RENAME TO engine_pr_stats_gone`
     const result = await refreshMainCi({ sql, gh: gh({}), now: NOW })
     expect(result.success).toBe(false)

@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main as lessonCli } from "@server/engine-lessons/cli.ts"
 import {
@@ -22,7 +20,7 @@ import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The engine's lessons and its retro (docs/engine-lessons.md) on a real Postgres with every
@@ -35,26 +33,7 @@ const DAY = 86_400_000
 const RUNS_DIR = `/state/runs`
 const TEMPLATE = `# Retro\n\nRead {{database}}; logs in {{state}}.\n`
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_lessons_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 /** `engine:lesson` with `args` at `now`, inside run `runId` when given. */
 function lesson(sql: postgres.Sql, args: string[], now = T0, runId?: string) {
@@ -356,7 +335,7 @@ Deno.test(`finish records one denied lesson per refused command, and a rerun add
 })
 
 Deno.test(`finish still closes a run whose denied lessons cannot be stored, and says why`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const { id, deps } = await runWithDenials(sql, [
       { tool_name: `Bash`, tool_input: { command: `git push --force` } },
     ])

@@ -1,7 +1,6 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import { migratedSchema } from "./migrated-schema.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildGroup, removeGroup } from "../load/group-db.ts"
 import { finishedDescription, planTier, type TierPlan } from "../load/group-plan.ts"
@@ -16,7 +15,6 @@ import { finishedDescription, planTier, type TierPlan } from "../load/group-plan
  * they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = `libs/server/db/migrations`
 const PLAN: TierPlan = {
   ...planTier(`S`),
   notes: 120,
@@ -30,31 +28,7 @@ const PLAN: TierPlan = {
 }
 const quiet = () => {}
 
-/** Runs `body` against a fresh schema with every migration applied, and drops the schema after. */
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: quiet })
-  const schema = `load_group_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: quiet,
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 2, camel: true })
 
 /** A person who signed up: an identity, a profile, a password key and the address it proved. */
 async function signedUp(sql: postgres.Sql, email: string): Promise<number> {

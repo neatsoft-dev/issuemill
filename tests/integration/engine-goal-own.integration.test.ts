@@ -1,9 +1,7 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * `v_session_kind` and `v_goal` count the new engine's own tables (`runs`, `queue_items`) beside
@@ -19,26 +17,7 @@ import { applyMigrations } from "./migrations.ts"
 const DAY = `2026-11-20`
 const NOON = new Date(`${DAY}T05:00:00.000Z`)
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_goal_own_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 2 })
 
 /** A run of the new engine; `status` and `mode` as `RunStatus` and `RunMode` number them. */
 async function ownRun(

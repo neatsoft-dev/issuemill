@@ -6,39 +6,17 @@
  *
  * @module
  */
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
 import { insertDecisions } from "@server/engine-queue/store.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /** The day the fixtures live on, and a time of it. */
 export const DAY = `2026-11-12`
 export const at = (time: string) => new Date(`${DAY}T${time}:00.000Z`)
 
-/** Runs `body` on a schema of its own with every migration applied, dropped afterwards. */
-export async function withEngineSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_shadow_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+export const { withSchema: withEngineSchema, withFreshSchema } = migratedSchema({ max: 2 })
 
 /** A decision on `issue` of shop, a `would_start` at rank 2 unless `over` says otherwise. */
 export const pick = (issue: string, over: Partial<Decision> = {}): Decision => ({

@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import {
   readDatabaseFacts,
   readLastBackup,
@@ -7,10 +7,8 @@ import {
   readQueueCounts,
 } from "@server/jobs/admin-system.ts"
 import { JOB_AGGREGATE } from "@server/jobs/jobs.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The operator area's System page (#429) against a real Postgres with every migration applied: the
@@ -20,27 +18,7 @@ import { applyMigrations } from "./migrations.ts"
  * they are missing rather than skipping.
  */
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `admin_system_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, camel: true })
 
 interface Row {
   kind?: string
@@ -112,7 +90,7 @@ Deno.test("system: reads the last backup the backup service recorded", async () 
 })
 
 Deno.test("system: describes the database and its newest migration", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     // The migration runner makes this table itself, as `schema.sql` shows it.
     await sql`
       CREATE TABLE migrations (

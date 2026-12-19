@@ -1,12 +1,9 @@
 /// <reference lib="deno.ns" />
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { causeKey, sqlStandstillStore } from "@server/engine-queue/standstill.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
@@ -22,26 +19,7 @@ const ago = (ms: number) => new Date(NOW.getTime() - ms)
 const X = { key: causeKey(`3 of 3 lead runs`), text: `3 of 3 lead runs` }
 const Y = { key: causeKey(`held: CPU`), text: `held: CPU` }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_standstill_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 2 })
 
 Deno.test(`a stretch opens with its cause, appends a cause, records its push and ends`, async () => {
   await withSchema(async (sql) => {

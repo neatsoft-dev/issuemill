@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import { ghCli } from "@server/engine-queue/github.ts"
@@ -14,7 +12,7 @@ import type { Pusher } from "@server/engine-pushes/send.ts"
 import { sendRunPushes } from "@server/engine-runs/push-request.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * `engine:agent-run` (docs/engine-runs.md) on a real Postgres with every migration applied and a
@@ -33,26 +31,7 @@ const BLOCKER = {
   repository_url: `https://api.github.com/repos/spy4x/shop`,
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_agent_run_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 /** Starts a run over fakes and answers its id. */
 async function aRun(sql: postgres.Sql): Promise<string> {
@@ -114,7 +93,7 @@ Deno.test(`note outside a run is refused and writes nothing`, async () => {
 })
 
 Deno.test(`note with a malformed run id is refused`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const outcome = await run(sql, [`note`, `hello`], `not-a-run'; DROP TABLE runs; --`)
     expect(outcome.code).toBe(1)
     expect(outcome.body).toEqual({

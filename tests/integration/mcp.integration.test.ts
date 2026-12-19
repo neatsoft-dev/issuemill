@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Hono, type MiddlewareHandler } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -12,11 +12,9 @@ import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createApiTokens } from "../../apps/api/services/api-tokens.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import "@server/engine-settings/testing.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The MCP server (docs/mcp.md) against a real Postgres with every migration applied, through the
@@ -31,27 +29,7 @@ const NOW = new Date("2026-11-11T20:00:00.000Z")
 const TOKEN_KEY = "integration-test-only-api-token-key-0123456789"
 const MCP = "http://app.example.com/api/mcp"
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `mcp_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 10, camel: true })
 
 /** A person with a group of their own and a token in it; answers the token's secret. */
 async function personWithToken(

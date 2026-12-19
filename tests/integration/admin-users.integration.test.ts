@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Hono } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { AuthAuditEventType, GuestEventKind, UserRole } from "@domain/identity"
 import { ADMIN_NO_FILTER, type AdminUserFilter } from "@domain/identity"
 import { apiTokenRows } from "@server/api-tokens/api-tokens.ts"
@@ -8,15 +8,13 @@ import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createSignIn, type SignIn } from "../../apps/api/services/sign-in.ts"
 import { AdminActionKind, AdminActOutcome, createAdmin } from "../../apps/api/services/admin.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { USER_ROLE_ACTOR } from "../../apps/worker/user-role.ts"
 import { createKvStore } from "@spy4x/platform/rate-limit"
 import { createAuthRateLimits } from "../../apps/api/middlewares/auth-rate-limits.ts"
 import { readAdminStats } from "@server/auth/admin-stats.ts"
 import { setUserPicture } from "@server/auth/profile-pictures.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The operator area (#146) against a real Postgres with every migration applied: the user list's
@@ -32,27 +30,7 @@ const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
 const PASSWORD = "Passw0rd!"
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `admin_users_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 10, camel: true })
 
 function buildSignIn(sql: postgres.Sql): SignIn {
   return createSignIn({
@@ -670,7 +648,7 @@ Deno.test("an address gets no more reset links than Forgot password allows, whoe
 })
 
 Deno.test("a reset link is queued only together with its audit row", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const app = buildApp(sql)
     const operator = await signUp(app, "ops@example.com")
     const target = await signUp(app, "ada@example.com")

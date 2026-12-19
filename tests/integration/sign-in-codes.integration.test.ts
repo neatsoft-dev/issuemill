@@ -1,13 +1,11 @@
 import { expect } from "@std/expect"
 import { Hono, type MiddlewareHandler } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { PASSWORD_METHOD } from "@spy4x/server/auth/password"
 import { createPasswordHasher } from "@spy4x/server/sign-in"
 import type { EmailSender } from "@spy4x/email/sender"
 import type { EmailMessage } from "@spy4x/email/message"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   AuthAuditEventType,
@@ -44,7 +42,7 @@ import { createOutboxProcessor } from "../../libs/server/jobs/wiring.ts"
 import { MAILED_CODE_MAX_GUESSES } from "../../libs/server/auth/mailed-codes.ts"
 import { readAdminUserParts } from "../../libs/server/auth/admin-users.ts"
 import { expectVersion7Ids } from "./ids.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { notified, sessionsOfRows, subscribeNewest } from "./push-rows.ts"
 
 /**
@@ -70,27 +68,7 @@ const API = "http://app.example.com/api"
 /** A code alone on its line of a mail's text. */
 const CODE_LINE = /^([A-Za-z0-9_-]{8})$/m
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `code_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 10, camel: true })
 
 const passThrough: MiddlewareHandler<APIContext> = async (_c, next) => await next()
 const allowed = () => Promise.resolve({ allowed: true, remaining: 1, retryAfterMs: 0 } as never)

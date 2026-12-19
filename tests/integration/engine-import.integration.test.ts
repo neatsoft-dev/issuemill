@@ -1,9 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type postgres from "postgres"
 import { compareTables } from "@server/engine-mirror/compare.ts"
 import { TRANSCRIPT_TABLES } from "@server/engine-mirror/tables.ts"
 import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
@@ -26,7 +23,7 @@ import {
 } from "@server/engine-import/testing/fixture.ts"
 import { OLD_ROWS } from "@server/engine-import/testing/old-rows.ts"
 import { callCost } from "@server/engine-runs/cost.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The transcript import (docs/engine-import.md) against a real Postgres with every migration
@@ -43,26 +40,7 @@ async function currentSchema(sql: postgres.Sql): Promise<string> {
   return schema
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_import_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 4 })
 
 /** One pass at {@link SINCE}; it must succeed. */
 async function pass(sql: postgres.Sql, files: TranscriptFiles, extra: Partial<ImportOptions> = {}) {

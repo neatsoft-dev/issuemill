@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type EngineDeps, finish, start, watchOnce } from "@server/engine-runs/lifecycle.ts"
 import { RunMode } from "@domain/engine"
@@ -19,7 +17,7 @@ import {
   type FakeNtfy,
   fakeNtfy,
 } from "@server/engine-pushes/testing/fake-ntfy.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The engine's pushes (docs/engine-pushes.md) on a real Postgres with every
@@ -32,26 +30,7 @@ const RUNS_DIR = `/state/runs`
 const T0 = new Date(`2026-11-12T03:00:00.000Z`)
 const TEST_TOPIC = { ENGINE_NTFY_TOPIC: `engine-test` }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_pushes_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 interface World {
   deps: EngineDeps
@@ -272,7 +251,7 @@ Deno.test(`a run ending at exactly $100 sends no alert, one micro over it does`,
 })
 
 Deno.test(`sendPush answers a database failure instead of throwing`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const w = world(sql)
     await sql`DROP TABLE pushes`
     const outcome = await sendPush(

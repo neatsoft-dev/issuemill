@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { saveBlockerStates } from "@server/engine-queue/store.ts"
@@ -28,7 +26,7 @@ import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
 import { readGroupSections } from "@server/engine-report/groups.ts"
 import { readRedMains } from "@server/engine-report/red-mains.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The daily report (docs/engine-report.md) read from a real Postgres holding the mirror's tables:
@@ -39,26 +37,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_report_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 2 })
 
 /** A run's `result` column as the old engine writes it, from the fixture's answer. */
 const resultOf = (run: ReportRun) =>

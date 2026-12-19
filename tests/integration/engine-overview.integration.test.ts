@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { failureHold, limitHold, NO_FILTERS, RUNNING_MAX, weeklyPace } from "@domain/engine"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
@@ -29,7 +27,7 @@ import {
   insertProjectFixture,
   PROJECT_ROWS,
 } from "@server/engine-overview/testing/fixture.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The dashboard's read model (docs/engine-overview.md) on a Postgres the mirror just filled from
@@ -40,39 +38,10 @@ import { applyMigrations } from "./migrations.ts"
  */
 
 /**
- * Runs `body` on a fresh schema with every migration. `app` reads that schema the way the API
+ * Runs `body` on a reset schema with every migration. `app` reads that schema the way the API
  * does, through a client with `postgres.camel`, which renames columns and the keys of JSON values.
  */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_overview_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  const app = postgres({
-    ...settings,
-    max: 2,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 4, appMax: 2 })
 
 async function mirrored(sql: postgres.Sql, insert = insertOverviewFixture) {
   const db = createOldEngine()

@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { QUESTION_MAX, recordAsk } from "@server/engine-asks/ask.ts"
 import { main as askCli } from "@server/engine-asks/cli.ts"
@@ -16,7 +14,7 @@ import { ANSWER, resultLine } from "@server/engine-runs/testing/sample.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import { pusher } from "@server/engine-pushes/send.ts"
 import { ACCOUNTS, type FakeNtfy, fakeNtfy } from "@server/engine-pushes/testing/fake-ntfy.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { onAccount } from "./engine-groups.ts"
 
 /**
@@ -35,28 +33,13 @@ const DECISION = {
   context: `CI is green`,
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_asks_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+const { withSchema, withFreshSchema } = migratedSchema({
+  max: 4,
+  seed: async (sql) => {
     // A project runs only on an account of its group: these runs are in `seed`, on `personal`.
     await onAccount(sql, `seed`, `personal`)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 interface World {
   deps: EngineDeps
@@ -271,7 +254,7 @@ Deno.test(`a run that is not blocked records no decision, and blank fields recor
 })
 
 Deno.test(`a run's asks that cannot be stored leave the run closed with an error event`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const w = world(sql)
     const id = await runWith(w, { needs_owner: `Rotate the key` })
     await sql`DROP TABLE asks`

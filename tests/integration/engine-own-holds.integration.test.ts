@@ -1,9 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { Push } from "@server/engine-pushes/push.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
@@ -23,7 +21,7 @@ import { start } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { getRun } from "@server/engine-runs/store.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { accountInGroup, engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
@@ -43,29 +41,14 @@ const HEAD = `a`.repeat(40)
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
 const P1 = (n: number) => issue(n, [`p1-critical`])
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_own_holds_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+const { withSchema } = migratedSchema({
+  max: 4,
+  seed: async (sql) => {
     // A gate sweep and a waiting read that just ran, so a pass asks `gh` neither.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /**
  * Sets shop off shadow mode on `personal` with a lead limit of `leads`, planned, with a fresh

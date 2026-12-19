@@ -4,7 +4,6 @@ import postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import { pusher } from "@server/engine-pushes/send.ts"
@@ -17,7 +16,7 @@ import {
 import { ACCOUNTS, envOf, fakeNtfy } from "@server/engine-pushes/testing/fake-ntfy.ts"
 import { sameOriginWithoutCookieHeaders } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The push state and the test pushes (docs/engine-pushes.md, "Push state and test pushes") on a
@@ -39,44 +38,37 @@ interface World {
   notices: () => Promise<unknown[]>
 }
 
-/** Runs `body` on a fresh schema: `sql` as the dispatcher connects, `app` as the API does (camel). */
+const fixture = migratedSchema({ max: 4, appMax: 4 })
+
+/** Runs `body` on a reset schema: `sql` as the dispatcher connects, `app` as the API does (camel). */
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_push_state_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    const seen: { changed: number; schema: string }[] = []
-    await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
-      const notice = JSON.parse(payload)
-      if (notice.schema === schema) seen.push(notice)
-    })
-    /** Every notice so far; a marker sent now proves every earlier commit's notice arrived. */
-    const notices = async () => {
-      const marker = { changed: -1, schema }
-      await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, ${JSON.stringify(marker)})`
-      const deadline = Date.now() + 5000
-      while (!seen.some((notice) => notice.changed === -1)) {
-        if (Date.now() > deadline) throw new Error(`the marker notice never arrived`)
-        await new Promise((resolve) => setTimeout(resolve, 10))
+  await fixture.withSchema(async (sql, app, schema) => {
+    const settings = buildPostgresOptions(requireDbConnection())
+    const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
+    try {
+      const seen: { changed: number; schema: string }[] = []
+      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+        const notice = JSON.parse(payload)
+        if (notice.schema === schema) seen.push(notice)
+      })
+      /** Every notice so far; a marker sent now proves every earlier commit's notice arrived. */
+      const notices = async () => {
+        const marker = { changed: -1, schema }
+        await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, ${JSON.stringify(marker)})`
+        const deadline = Date.now() + 5000
+        while (!seen.some((notice) => notice.changed === -1)) {
+          if (Date.now() > deadline) throw new Error(`the marker notice never arrived`)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        const found = seen.filter((notice) => notice.changed !== -1)
+        seen.length = 0
+        return found
       }
-      const found = seen.filter((notice) => notice.changed !== -1)
-      seen.length = 0
-      return found
+      await body({ sql, app, admin: await account(sql, UserRole.ADMIN), notices })
+    } finally {
+      await listener.end({ timeout: 5 })
     }
-    await body({ sql, app, admin: await account(sql, UserRole.ADMIN), notices })
-  } finally {
-    await listener.end({ timeout: 5 })
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+  })
 }
 
 /** A signed-in account of `role`, as the users table holds it. */

@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "@server/engine-queue/github.ts"
@@ -10,7 +8,7 @@ import { queuedToOpen, releaseBumper, sqlBumpSaves } from "@server/engine-queue/
 import { releaseResolver } from "@server/engine-queue/release-stop.ts"
 import type { ScratchFiles, ScratchRun } from "@server/engine-queue/scratch-tree.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The bump of a recorded release (`release-bump.ts`) on a real Postgres: which `queue_releases`
@@ -30,30 +28,15 @@ const RECIPE = {
   jsr: [`@spy4x/preact-ui`],
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_release_bump_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, migrationNames())
+const { withSchema } = migratedSchema({
+  max: 4,
+  seed: async (sql) => {
     for (const project of [`ringmaster-next`, `seed`]) {
       await sql`INSERT INTO queue_projects (project, shadow, updated_at)
         VALUES (${project}, ${project === `seed`}, ${NOW})`
     }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** The number of the last source PR {@link release} recorded; each release gets the next one. */
 let sources = 0

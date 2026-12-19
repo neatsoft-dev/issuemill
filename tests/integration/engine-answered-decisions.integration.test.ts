@@ -27,7 +27,7 @@ import { tick } from "@server/engine-queue/tick.ts"
 import { recordRunAsks } from "@server/engine-runs/asks.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
 import { ANSWER, RUN } from "@server/engine-runs/testing/sample.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Answered decisions (docs/engine-queue.md, "Answered decisions") on a real Postgres with every
@@ -45,30 +45,16 @@ const LEAD_CWD = `/home/u/sync/code`
 const QUESTION = `Ship v2?`
 const OPTIONS = [{ label: `Ship`, detail: `today` }, { label: `Wait`, detail: `a week` }]
 
-/** Runs `body` on a fresh schema: `sql` as the tick connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_answered_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+/** Runs `body` on a reset schema: `sql` as the tick connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({
+  max: 4,
+  appMax: 4,
+  seed: async (sql) => {
     // Checks that just ran, so a pass does not repeat them on the fake `gh`.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES ('acme/shop', ${NOW})`
-    await body(sql, app, schema)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** A signed-in operator, as the audit rows name one. */
 async function operator(sql: postgres.Sql): Promise<AnswerActor> {

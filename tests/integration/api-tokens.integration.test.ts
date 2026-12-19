@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Hono, type MiddlewareHandler } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { CommandBus, QueryBus } from "@spy4x/platform/cqrs"
 import { createKvStore } from "@spy4x/platform/rate-limit"
 import type { EmailMessage } from "@spy4x/email/message"
@@ -43,8 +43,7 @@ import {
 import { issuePasswordReset } from "../../libs/server/auth/password-reset.ts"
 import { createTokenApiRoute } from "../../apps/api/routes/token-api.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import { migratedSchema } from "./migrated-schema.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { expectVersion7Ids } from "./ids.ts"
 import { checkedError } from "../../apps/api/_testing/api-error.ts"
@@ -66,30 +65,7 @@ const PASSWORD = "Passw0rd!"
 const WEB_APP_URL = "https://app.example.com"
 const API = "http://app.example.com/api"
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `api_tokens_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 10, camel: true })
 
 const passThrough: MiddlewareHandler = async (_c, next) => await next()
 const notCalled = () => Promise.reject(new Error("not part of this test"))
@@ -1076,7 +1052,7 @@ Deno.test("a password change that signs the other devices out, the page's defaul
 })
 
 Deno.test("a password change or reset whose token revoke fails changes nothing: the old password still works", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const app = await buildApp(sql)
     const ada = await signUp(app, "ada@example.com")
     const { secret } = await createToken(app, ada)
@@ -1246,7 +1222,7 @@ Deno.test("a revoked token no longer counts against the cap: the person can crea
 })
 
 Deno.test("the migration ends the tokens the old code left asleep: a removed member's and a trashed group's, each with its audit row", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const app = await buildApp(sql)
     const ada = await signUp(app, "ada@example.com")
     const bob = await signUp(app, "bob@example.com")

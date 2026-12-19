@@ -2,7 +2,7 @@ import { expect } from "@std/expect"
 import { decodeBase64Url, encodeBase64Url } from "@std/encoding/base64url"
 import { type } from "arktype"
 import { Hono, type MiddlewareHandler } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import {
   AuthAuditEventType,
   type PendingSignUp,
@@ -39,8 +39,7 @@ import {
 } from "../../libs/server/jobs/sign-in-method-mail.ts"
 import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import { migratedSchema } from "./migrated-schema.ts"
 import { EMAIL_CODE_METHOD } from "@spy4x/server/auth/email-code"
 import { issuePasswordReset } from "../../libs/server/auth/password-reset.ts"
 import { createSignedPayloadCodec } from "@spy4x/platform/signed-payload"
@@ -58,38 +57,13 @@ import { notified, sessionsOfRows, subscribeNewest } from "./push-rows.ts"
  * they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
 const PASSWORD = "Passw0rd!"
 const ORIGIN = "https://app.example.test"
 
-/** Runs `body` against a fresh schema with every migration applied, and drops the schema after. */
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `oauth_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 10, camel: true })
 
 /** A person as a provider knows them. The authorization `code` of the fake names one. */
 interface ProviderPerson {
@@ -872,7 +846,7 @@ Deno.test("a spent rate limit or a failure sends the person to the sign-in page 
 })
 
 Deno.test("a failure inside the callback is logged and shown as a sentence, not as an error page", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const app = buildApp(sql, { ada: ADA })
     const visitor = browser(app)
     await provenPasswordAccount(app, browser(app), "ada@example.com")

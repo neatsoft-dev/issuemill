@@ -1,14 +1,11 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type postgres from "postgres"
 import { sweepGates } from "@server/engine-queue/gate-sweep.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
-import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * `sweepGates` called directly on a real Postgres, with each kind of pause: the owner's stops it,
@@ -23,27 +20,8 @@ const GATE_PR = `acme/rostok#5`
 const OWNER_PAUSE = `owner away`
 const FAILURE_PAUSE = failurePauseReason(`019a0000-0000-7000-8000-000000000001`)
 
-/** Runs `body` on a fresh schema with every migration applied and no gate sweep recorded. */
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_gate_sweep_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, migrationNames())
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema with every migration applied and no gate sweep recorded. */
+const { withSchema } = migratedSchema({ max: 4 })
 
 /** A fake `gh` that lists the owner's open PR acme/rostok#5, closing #3, gate passed on its head. */
 function gatePassed(): FakeGh {

@@ -1,10 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { CEILING_SET_EVENT, type SettingChanges } from "@domain/engine"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
@@ -12,7 +10,7 @@ import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { readLoadLimits, setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Who changed each Limits setting last (docs/limits-page.md, "How it reads"): the projects read
@@ -23,30 +21,16 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-15T10:00:00.000Z`)
 
-/** Runs `body` on a fresh schema: `sql` plain, `app` as the API connects (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_setting_changes_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+/** Runs `body` on a reset schema: `sql` plain, `app` as the API connects (camel). */
+const { withSchema } = migratedSchema({
+  max: 4,
+  appMax: 4,
+  seed: async (sql) => {
     await sql`
       INSERT INTO projects_added (name, repo)
       VALUES ('alpha', 'acme/alpha'), ('beta', 'acme/beta'), ('gamma', 'acme/gamma')`
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** An account named `first last` (either may be `null`), with `email` as its sign-in when given. */
 async function account(

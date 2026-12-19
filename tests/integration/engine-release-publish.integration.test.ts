@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ghCli } from "@server/engine-queue/github.ts"
 import {
@@ -12,7 +10,7 @@ import {
   sqlPublishSaves,
 } from "@server/engine-queue/release-publish.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The build and publish of a release (`release-publish.ts`) on a real Postgres: which
@@ -38,30 +36,15 @@ const BODY = `<!-- agent -->\nReleased ${UI} 1.5.0 in code: https://github.com/$
   PR.replace(`#`, `/pull/`)
 }, tag v1.5.0.`
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_release_publish_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, migrationNames())
+const { withSchema } = migratedSchema({
+  max: 4,
+  seed: async (sql) => {
     for (const project of [`ringmaster-next`, `seed`]) {
       await sql`INSERT INTO queue_projects (project, shadow, updated_at)
         VALUES (${project}, ${project === `seed`}, ${NOW})`
     }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** The columns a test may set on a recorded release. */
 interface Fields {

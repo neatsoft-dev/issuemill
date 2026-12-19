@@ -5,7 +5,6 @@ import { UserRole } from "@domain/identity"
 import { RUN_STOP_ASKED_EVENT } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
@@ -31,7 +30,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
 import { joinEngineGroup, movedProjectRun, otherGroupRun } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Stopping a run from the API (docs/engine-runs.md, "From the API") through `engine.run.stop` on a real
@@ -43,27 +42,8 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-12T10:05:00.000Z`)
 
-/** Runs `body` on a fresh schema: `sql` as the engine connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_stop_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app, schema)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema: `sql` as the engine connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({ max: 4, appMax: 4 })
 
 /** A signed-in account of `role`, as the users table holds it. */
 async function account(sql: postgres.Sql, role: UserRole): Promise<number> {

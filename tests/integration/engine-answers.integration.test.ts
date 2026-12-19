@@ -23,7 +23,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Answers to "Needs you" (docs/engine-asks.md) through the operations on a real Postgres with every
@@ -46,27 +46,8 @@ const MOVED_RUN = `0190f5c2-0000-7000-8000-0000000000e3`
 const BLOCKED_ISSUE = `acme/shop#7`
 const BLOCKED_SINCE = `2026-11-12T09:00:00.000Z`
 
-/** Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_answers_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app, schema)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema: `sql` as the mirror connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({ max: 4, appMax: 4 })
 
 /** A signed-in account of `role`, as the users table holds it. */
 async function account(sql: postgres.Sql, role: UserRole): Promise<number> {

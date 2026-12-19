@@ -97,7 +97,7 @@ import {
   agyResultLine,
 } from "@server/engine-runs/testing/agy-stream.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
@@ -125,30 +125,14 @@ const INPUT: StartInput = {
   brief: `Reply with status done and summary 'hello'`,
 }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_runs_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    // One connection, as a run's supervisor has (`engine-run.ts`): a query sent to the pool from
-    // inside a transaction waits for that transaction's connection, and the test hangs.
-    max: 1,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+// Match the supervisor: a pool query inside a transaction would wait for its only connection.
+const { withSchema, withFreshSchema } = migratedSchema({
+  max: 1,
+  seed: async (sql) => {
     // A project runs only on an account of its group: these runs' projects are on `personal`.
     for (const project of [`seed`, `shop`]) await onAccount(sql, project, `personal`)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+  },
+})
 
 /** The engine's deps over fakes; the clock is `clock.at`, and `sleep` moves it. */
 interface World {
@@ -561,7 +545,7 @@ Deno.test(`a project with no account starts no run, never on personal, and anoth
 })
 
 Deno.test(`a project whose account is in another group starts no run, even with the database's tie gone`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const w = world(sql)
     await onAccount(sql, `client-app`, `neatsoft`)
     // Only a lost constraint lets the pair drift; the supervisor still refuses it.
@@ -2323,7 +2307,7 @@ Deno.test(`checks of one failed lead that race write its account's hold once and
 })
 
 Deno.test(`a failure hold that throws in finish leaves the run closed and records what failed`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
     await sql`DROP TABLE engine_account_holds`
@@ -2358,7 +2342,7 @@ Deno.test(`a lead whose unit died after a failed lead holds its account`, async 
 })
 
 Deno.test(`a failure hold that throws for a dead lead is recorded on it and the run stays closed`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
     await sql`DROP TABLE engine_account_holds`

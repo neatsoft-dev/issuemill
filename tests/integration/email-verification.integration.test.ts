@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Hono } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import * as OTPAuth from "@hectorm/otpauth"
 import { generateTotpSecret, SecondFactorStatus } from "@spy4x/server/sign-in"
 import { UserMFAStatus } from "@domain/identity"
@@ -11,9 +11,7 @@ import { TOTP_NEEDS_PROVEN_EMAIL } from "../../apps/api/services/totp.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import { issuePasswordReset } from "../../libs/server/auth/password-reset.ts"
 import { sendEmailCode } from "../../libs/server/auth/email-verification.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Proving an address with a code (#140), through the exact `createSignIn` and `AppDbBase` the API
@@ -21,37 +19,12 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
  * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
 const PASSWORD = "Passw0rd!"
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1 })
-  const schema = `email_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    // Names the connections so a lock count sees only this test's, not a parallel file's.
-    connection: { options: `-c search_path=${schema}`, application_name: schema },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 10, camel: true })
 
 /** A client of the sign-in with its own cookie jar, over the routes these tests need. */
 function client(signIn: SignIn) {

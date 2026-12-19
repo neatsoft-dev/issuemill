@@ -1,15 +1,13 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { PROJECT_REVIEW_SET_EVENT } from "@domain/engine"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readProjectReviews } from "@server/engine-review/settings.ts"
 import { setProjectReview } from "@server/engine-settings/review.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Turning a project's daily review on and off (`setProjectReview`, docs/engine-projects.md, "Turn
@@ -21,19 +19,13 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-12-02T10:00:00.000Z`)
 
-/** Runs `body` on a fresh schema with the projects `alpha` and `beta`: `sql` plain, `app` camel. */
+const fixture = migratedSchema({ max: 4, appMax: 4 })
+
+/** Runs `body` on a reset schema with the projects `alpha` and `beta`: `sql` plain, `app` camel. */
 async function withSchema(
   body: (sql: postgres.Sql, app: postgres.Sql, by: Actor) => Promise<void>,
 ): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_review_setting_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+  await fixture.withSchema(async (sql, app) => {
     await sql`
       INSERT INTO projects_added (name, repo) VALUES ('alpha', 'acme/alpha'), ('beta', 'acme/beta')`
     const [{ id }] = await sql<{ id: number }[]>`
@@ -41,12 +33,7 @@ async function withSchema(
       INSERT INTO users (id, first_name, role)
       SELECT id, 'Owner', ${UserRole.ADMIN} FROM auth_user RETURNING id`
     await body(sql, app, { userId: id, requestId: uuidV7() })
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+  })
 }
 
 interface Actor {

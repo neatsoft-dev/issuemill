@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Hono, type MiddlewareHandler } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createSignIn } from "../../apps/api/services/sign-in.ts"
 import {
@@ -17,8 +17,7 @@ import { createMutationGuards } from "../../apps/api/middlewares/mutation-guards
 import { createAuthRoute } from "../../apps/api/routes/auth.ts"
 import type { AuthRateLimits } from "../../apps/api/middlewares/auth-rate-limits.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import { migratedSchema } from "./migrated-schema.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { checkedError } from "../../apps/api/_testing/api-error.ts"
 import { wireGroupTransferHandler } from "../../apps/api/cqrs/command-handlers/group-transfer-wiring.ts"
@@ -38,7 +37,6 @@ import { insertUser } from "./group-team.ts"
  * they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
@@ -47,30 +45,7 @@ const WEB_APP_URL = "https://app.example.com"
 const API = "http://app.example.com/api"
 const MINUTE_MS = 60_000
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `password_lock_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 10, camel: true })
 
 const passThrough: MiddlewareHandler<APIContext> = async (_c, next) => await next()
 const notCalled = () => Promise.reject(new Error("this limit is not part of the test"))

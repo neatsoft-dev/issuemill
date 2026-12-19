@@ -1,8 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
@@ -13,7 +11,7 @@ import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { REASONS } from "@server/engine-waiting/classify.ts"
 import { checkWaiting, WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The tick's "Waiting on you" read (docs/engine-waiting.md) on a real Postgres with the mirror's,
@@ -28,26 +26,7 @@ const SHOP = `acme/shop`
 const DOTFILES = `acme/dotfiles`
 const RINGMASTER = `acme/ringmaster`
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_waiting_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 4,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 /** Registers `repo` as the mirror copies it, with no lead limit. */
 async function project(sql: postgres.Sql, repo: string) {
@@ -634,7 +613,7 @@ Deno.test(`a run's action closes only when its item is gone or dropped, or its b
 })
 
 Deno.test(`a database failure becomes an error line and never throws`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`DROP TABLE waiting_checks`
     await sql`DROP TABLE queue_items CASCADE`
     const outcome = await checkWaiting(deps(sql, github()), NOW)

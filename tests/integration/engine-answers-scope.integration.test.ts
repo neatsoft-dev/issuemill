@@ -1,16 +1,14 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { type AnswerInput, ENGINE_ERROR_MESSAGES } from "@domain/engine"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { type EngineCallAnswer, engineCalls } from "./engine-calls.ts"
 import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Groups and "Needs you" (docs/engine-projects.md, "Groups"): an answer or an Undo of a row whose
@@ -28,27 +26,8 @@ const NO_ANSWER = ENGINE_ERROR_MESSAGES.ANSWER_NOT_FOUND
 const SEES_UNASSIGNED = { groups: new Set<string>(), unassigned: true }
 const BLIND = { groups: new Set<string>(), unassigned: false }
 
-/** Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_answers_scope_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema: `sql` as the mirror connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({ max: 4, appMax: 4 })
 
 /** A signed-in administrator, in no group. */
 async function administrator(sql: postgres.Sql): Promise<number> {

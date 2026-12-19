@@ -1,9 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type AnswerActor, undoAnswer } from "@server/engine-asks/answers.ts"
 import { answerMarker, postAnswers, sqlCommentStore } from "@server/engine-queue/answer-comments.ts"
@@ -13,7 +11,7 @@ import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { tick } from "@server/engine-queue/tick.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub") on a real Postgres
@@ -28,27 +26,8 @@ const EARLIER = new Date(`2026-11-19T09:00:00.000Z`)
 const SHOP = `acme/shop`
 const clean = () => Promise.resolve(true)
 
-/** Runs `body` on a fresh schema: `sql` as the tick connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_answer_comments_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema: `sql` as the tick connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({ max: 4, appMax: 4 })
 
 /** A signed-in operator, as the audit rows name one. */
 async function operator(sql: postgres.Sql): Promise<AnswerActor> {

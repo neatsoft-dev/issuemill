@@ -5,7 +5,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { publishTimeZone, recordTimeZone, setInstall } from "@server/engine-settings/install.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * `engine_local_day` counts days in the connection's `issuemill.time_zone`, which the API makes the
@@ -18,27 +18,8 @@ import { applyMigrations } from "./migrations.ts"
 /** 18:00 UTC on 30 November: still the 30th in UTC, already 1 December in UTC+7. */
 const AT = new Date(`2026-11-30T18:00:00.000Z`)
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_time_zone_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql)
-  } finally {
-    setInstall(TEST_INSTALL)
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 2 })
+Deno.test.afterEach(() => setInstall(TEST_INSTALL))
 
 const dayOf = async (sql: postgres.Sql) =>
   (await sql<{ day: string }[]>`SELECT engine_local_day(${AT}) AS day`)[0].day

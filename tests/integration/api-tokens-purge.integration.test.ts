@@ -1,9 +1,8 @@
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { sha256Hex } from "@spy4x/platform/tokens"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import { migratedSchema } from "./migrated-schema.ts"
 import { API_TOKEN_PURGE_GRACE_DAYS, ApiTokenAccess } from "@domain/api-tokens"
 import { AuthAuditEventType } from "@domain/identity"
 import { purgeExpiredApiTokens } from "@server/api-tokens/purge-expired-api-tokens.ts"
@@ -17,32 +16,7 @@ import { team } from "./group-team.ts"
  * `DB_*` values (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
-
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `api_tokens_purge_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 10, camel: true })
 
 interface PurgeAudit {
   userId: number
@@ -218,7 +192,7 @@ Deno.test("purge: a run that finds nothing to delete writes no audit row", async
 })
 
 Deno.test("purge: when the audit row cannot be written, no token is deleted", async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const { groupId, owner } = await team(sql)
     await seed(sql, owner, groupId, { "long-expired": OLD })
     await sql`

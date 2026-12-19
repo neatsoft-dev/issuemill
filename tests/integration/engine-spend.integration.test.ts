@@ -1,11 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { type EngineSpend, rangeDays } from "@domain/engine"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import {
@@ -32,7 +29,7 @@ import {
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { accountInGroup, engineGroup, otherGroup } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The Spend page's read (docs/spend-page.md) through `GET /api/engine/spend` on a Postgres the
@@ -44,35 +41,24 @@ import { applyMigrations } from "./migrations.ts"
 /** FIXTURE_NOW's engine day (05:00 on 12 November in the engine's zone). */
 const TODAY = `2026-11-12`
 
+const fixture = migratedSchema({ max: 4, appMax: 2 })
+
 /**
- * Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). The
+ * Runs `body` on a reset schema: `sql` as the mirror connects, `app` as the API does (camel). The
  * old engine holds the across fixture and `extra` rows.
  */
 async function withSchema(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
   extra: Record<string, SqliteRow[]> = {},
 ): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_spend_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 2, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+  await fixture.withSchema(async (sql, app) => {
     const db = createOldEngine()
     insertAcrossFixture(db)
     insertSample(db, extra)
     const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     if (!result.success) throw new Error(`the pass failed: ${result.error}`)
     await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+  })
 }
 
 /** The engine route reading Spend from `app`, as `role`, or signed out. */

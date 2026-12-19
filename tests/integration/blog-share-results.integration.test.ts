@@ -1,7 +1,5 @@
 import { expect } from "@std/expect"
-import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { OutboxEvent } from "@spy4x/server/outbox"
 import { BLOG_SHARE_RESULTS_JOB, type BlogChannelKind, type BlogPostFields } from "@domain/blog"
@@ -13,7 +11,7 @@ import {
   type ShareResultsSetup,
   sharesToRead,
 } from "@server/blog/blog-share-results-job.ts"
-import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The sharing results job against a real Postgres: which copies it picks, and what it stores for a
@@ -26,27 +24,7 @@ const DAY = 86_400_000
 const NOW = new Date(`2026-11-06T10:17:00.000Z`)
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `share_results_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 5,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, migrationNames())
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 5, camel: true })
 
 /** A live English post. */
 async function livePost(sql: postgres.Sql, slug: string): Promise<string> {

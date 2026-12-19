@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Hono } from "hono"
-import postgres from "postgres"
+import type postgres from "postgres"
 import type { AuthStore } from "@spy4x/server/auth"
 import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { PASSWORD_METHOD } from "@spy4x/server/auth/password"
@@ -14,9 +14,7 @@ import { SignUpOutcome } from "../../apps/api/services/sign-up.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import { createOutboxProcessor } from "../../libs/server/jobs/wiring.ts"
 import { SIGN_UP_MAX_GUESSES } from "../../libs/server/auth/sign-up-requests.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { migratedSchema } from "./migrated-schema.ts"
 import { expectVersion7Ids } from "./ids.ts"
 
 /**
@@ -27,7 +25,6 @@ import { expectVersion7Ids } from "./ids.ts"
  * they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
@@ -35,30 +32,7 @@ const PASSWORD = "Passw0rd!"
 const OLD_PASSWORD = "the-owner's-own-password"
 const BRAND = { webAppUrl: "http://app.localhost" }
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1 })
-  const schema = `sign_up_test_${uuidV7().replaceAll("-", "")}`
-  const sql = postgres({
-    ...settings,
-    max: 10,
-    transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema } = migratedSchema({ max: 10, camel: true })
 
 /** The store methods that tell whether an account uses an address, or list an account's keys. */
 const LOOKUPS = new Set(["findKey", "findUserIdByProvenEmail", "listKeys", "findUser"])

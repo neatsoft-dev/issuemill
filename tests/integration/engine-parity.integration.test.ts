@@ -41,7 +41,14 @@ import { reportSection } from "@server/engine-parity/report.ts"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import { accountInGroup, engineGroup } from "./engine-groups.ts"
-import { at, DAY, pick, tickAt, withEngineSchema } from "./engine-shadow-fixtures.ts"
+import {
+  at,
+  DAY,
+  pick,
+  tickAt,
+  withEngineSchema,
+  withFreshSchema,
+} from "./engine-shadow-fixtures.ts"
 
 /**
  * The parity report (docs/engine-parity.md) read from a SQLite file of the old engine's shape and
@@ -1073,7 +1080,7 @@ Deno.test(`the releases read carry the first pass that saw each one failed or do
 })
 
 Deno.test(`an unreadable release row or a failed query throws`, async () => {
-  await withEngineSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const db = createOldEngine()
     insertRow(db, `releases`, oldRelease(1, `done`, at(`05:02`)))
     const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)

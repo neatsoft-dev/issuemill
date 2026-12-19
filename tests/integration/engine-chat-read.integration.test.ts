@@ -1,15 +1,13 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { CHAT_TOOLS_MAX, CHAT_TURNS_MAX } from "@domain/engine"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The owner's chats read back (docs/engine-runs.md, "Chat questions") on a real Postgres with
@@ -22,27 +20,8 @@ import { applyMigrations } from "./migrations.ts"
 const NOW = new Date(`2026-11-28T12:00:00.000Z`)
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 28, 10, minute))
 
-/** Runs `body` on a fresh schema: `sql` as the engine connects, `app` as the API does (camel). */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_chat_read_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, ...options, max: 4 })
-  const app = postgres({ ...settings, ...options, max: 2, transform: postgres.camel })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+/** Runs `body` on a reset schema: `sql` as the engine connects, `app` as the API does (camel). */
+const { withSchema } = migratedSchema({ max: 4, appMax: 2 })
 
 /** A run started at minute `start`, ended with `status` at `start + 1` unless running. */
 async function run(

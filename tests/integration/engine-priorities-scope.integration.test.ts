@@ -1,11 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import postgres from "postgres"
+import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import type { Priorities } from "@domain/engine"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { readPriorities, setPriorities } from "@server/engine-settings/priorities.ts"
@@ -17,7 +14,7 @@ import {
   onAccount,
   otherGroup,
 } from "./engine-groups.ts"
-import { applyMigrations } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Groups and the priorities (docs/engine-queue.md, "Set the priorities", issue
@@ -62,17 +59,11 @@ interface World {
   group: string
 }
 
-/** Runs `body` on a fresh schema holding {@link HOST_FULL}, set by the host. */
+const fixture = migratedSchema({ max: 4, appMax: 4 })
+
+/** Runs `body` on a reset schema holding {@link HOST_FULL}, set by the host. */
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const root = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_priorities_scope_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await root`CREATE SCHEMA ${root(schema)}`
-    await applyMigrations(sql)
+  await fixture.withSchema(async (sql, app) => {
     for (const name of HOST_FULL.order) {
       await sql`INSERT INTO projects_added (name, repo) VALUES (${name}, ${`acme/${name}`})`
     }
@@ -88,12 +79,7 @@ async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
     const group = await engineGroup(sql)
     await joinEngineGroup(sql, admin, group)
     await body({ sql, app, admin, group })
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await root`DROP SCHEMA IF EXISTS ${root(schema)} CASCADE`
-    await root.end({ timeout: 5 })
-  }
+  })
 }
 
 /** A signed-in administrator, in no group yet. */
