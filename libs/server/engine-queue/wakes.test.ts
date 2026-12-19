@@ -12,6 +12,7 @@ import {
   type ConditionHost,
   hostConditions,
   JSR_TIMEOUT_MS,
+  keepPushPipelines,
   MAX_WATCH_MS,
   mergeRunOf,
   PIPELINE_PAGES,
@@ -494,6 +495,50 @@ Deno.test(`without a Woodpecker no pipeline address is recognised and nothing is
   } finally {
     setInstall(TEST_INSTALL)
   }
+})
+
+const repoAnswer = (list: unknown) => (url: string) =>
+  json(url.includes(`lookup`) ? { id: 7 } : { cancel_previous_pipeline_events: list })
+
+Deno.test(`a null cancellation list counts as empty and sends no update`, async () => {
+  const { calls, host } = hostOf(repoAnswer(null))
+  expect(await keepPushPipelines(host, `acme/seed`)).toBe(false)
+  expect(calls.map((call) => call.init?.method)).toEqual([`GET`, `GET`])
+})
+
+Deno.test(`a cancellation list with push loses only push`, async () => {
+  const { calls, host } = hostOf(repoAnswer([`push`, `pull_request`]))
+  expect(await keepPushPipelines(host, `acme/seed`)).toBe(true)
+  expect(calls[2].init?.method).toBe(`PATCH`)
+  expect(calls[2].init?.body).toBe(`{"cancel_previous_pipeline_events":["pull_request"]}`)
+})
+
+Deno.test(`a repository answer without the cancellation list fails the read`, async () => {
+  const { host } = hostOf(repoAnswer(undefined))
+  await expect(keepPushPipelines(host, `acme/seed`)).rejects.toThrow(`repository read failed`)
+})
+
+Deno.test(`without a Woodpecker, an accounts file or a token the cancellation check asks nothing`, async () => {
+  const answer = repoAnswer([`push`])
+  const noUrl = hostOf(answer)
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    expect(await keepPushPipelines(noUrl.host, `acme/seed`)).toBe(false)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+  const homeless = hostOf(answer, { accountsFile: undefined })
+  expect(await keepPushPipelines(homeless.host, `acme/seed`)).toBe(false)
+  const tokenless = hostOf(answer, { readText: () => Promise.resolve(`OTHER=1\n`) })
+  expect(await keepPushPipelines(tokenless.host, `acme/seed`)).toBe(false)
+  expect([...noUrl.calls, ...homeless.calls, ...tokenless.calls]).toEqual([])
+})
+
+Deno.test(`an unreadable accounts file fails the cancellation check`, async () => {
+  const { host } = hostOf(repoAnswer([`push`]), {
+    readText: () => Promise.reject(new Error(`denied`)),
+  })
+  await expect(keepPushPipelines(host, `acme/seed`)).rejects.toThrow(`denied`)
 })
 
 Deno.test(`without a token a tag's pipeline is not looked up`, async () => {

@@ -234,18 +234,22 @@ async function pipelineRepo(host: ConditionHost, token: string, repo: string) {
   return PipelineRepo(await woodpecker(host, token, `repos/lookup/${path}`))
 }
 
-const Cancellation = type({ cancel_previous_pipeline_events: `string[]` })
+const Cancellation = type({ cancel_previous_pipeline_events: `string[] | null` })
 
-/** Remove only push from the cancellation list. A failed read must never overwrite the list. */
+/**
+ * Remove only push from the cancellation list, `true` when it changed. A failed read must never
+ * overwrite the list. A `null` list counts as empty. Without a Woodpecker URL or token it asks
+ * nothing and returns `false`; an unreadable accounts file throws.
+ */
 export async function keepPushPipelines(host: ConditionHost, repo: string): Promise<boolean> {
   const token = await tokenOf(host)
-  if (!token) throw new Error(`no Woodpecker token`)
+  if (!token) return false
   const found = await pipelineRepo(host, token, repo)
   if (found instanceof type.errors) throw new Error(`repository lookup failed`)
   const path = `repos/${found.id}`
   const record = Cancellation(await woodpecker(host, token, path))
   if (record instanceof type.errors) throw new Error(`repository read failed`)
-  const events = record.cancel_previous_pipeline_events
+  const events = record.cancel_previous_pipeline_events ?? []
   if (!events.includes(`push`)) return false
   const body = JSON.stringify({
     cancel_previous_pipeline_events: events.filter((e) => e !== `push`),

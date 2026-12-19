@@ -396,7 +396,8 @@ push pipeline when the next merge lands: the repository's **Cancel previous pipe
 leaves `push` off ([Activating a repository](woodpecker-ci-setup.md#activating-a-repository)).
 At the start of every pass the update checks that setting, removes only `push` if present and
 sends one push after a successful change. If the read or write fails, the pass logs the failure
-and continues with the deploy.
+and continues with the deploy. Without a Woodpecker URL or token the pass skips the check silently,
+and a `null` list counts as empty.
 With it on, a day of merges every ten minutes and an hour-long CI queue cancelled every push
 pipeline before it started, and nothing deployed
 ([#1034](https://github.com/spy4x/ringmaster/issues/1034)). Such a day shows as one hold, "the
