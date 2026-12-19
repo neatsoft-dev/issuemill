@@ -179,6 +179,14 @@ export const PIPELINES_MAX = 5
 export const STANDBY_MAX = 2
 
 /**
+ * The most new items a pass starts while a load signal is over its lower limit. Items that finish
+ * work (a handoff, a merge) are not new and do not count. Without it, the tick that ends an upper
+ * hold starts every waiting item at once, which fills the CI backlog again
+ * (spy4x/ringmaster#1507).
+ */
+export const HEADROOM_START_CAP = 2
+
+/**
  * The most items a pass checks for standby, kept or not, so a queue of items that fail a check
  * costs at most this many extra GitHub reads per pass.
  */
@@ -384,7 +392,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * (`wakes.ts`), read only by a pass that gets this far; the queue, built again from GitHub (waiting
  * items queued again first), with the woken items put in it. A pass the load hold does not hold
  * reads the lower limits: over one, only the focus gets planning runs and new work starts only for
- * the focus. The planning runs it would start (`planners.ts`), `would_plan` or `skipped`; then each
+ * the focus, at most {@link HEADROOM_START_CAP} new items. The planning runs it would start
+ * (`planners.ts`), `would_plan` or `skipped`; then each
  * queued item, the focus's first and each group by rank: `skipped` (its project has no
  * `queue_projects`, `engine_projects` or `projects_added` row, checked before all else and any
  * GitHub read; the old tick merges its PR or finishes its release in code, its row `queued` with
@@ -392,9 +401,10 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * `requeueWaiting`, checked next; its pipeline watch has not settled, checked next; its project is
  * in shadow mode and its old queue row is `done`, `blocked`, or `waiting` and not queued again,
  * checked next; outside the focus with
- * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
- * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
- * item without a handoff or a merge to finish while its project's milestone has work
+ * no handoff or merge to finish while over a lower limit, checked next; new while over a lower
+ * limit after {@link HEADROOM_START_CAP} new starts in the pass, checked next; its project is
+ * idle-held, or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling`
+ * or `tooling` item without a handoff or a merge to finish while its project's milestone has work
  * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its issue; its body
  * names more than {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one;
  * `gh` could not read its blockers or the pull requests it names; a pull request its handoff names
@@ -947,6 +957,7 @@ async function pass(
     if (!only) write(decision)
   }
   let starts = 0
+  let newStarts = 0
   let skipped = 0
   let heldForFocus = 0
   const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
@@ -1040,6 +1051,15 @@ async function pass(
       heldForFocus++
       continue
     }
+    if (state.headroom && !finishing && !only && newStarts >= HEADROOM_START_CAP) {
+      decide({
+        kind: DecisionKind.Skipped,
+        reason: `held: at most ${HEADROOM_START_CAP} new start(s) per pass while ${state.headroom}`,
+        ...of(item),
+      })
+      skipped++
+      continue
+    }
     const stop = projectHold(inputs, item.project)
     if (stop !== null) {
       decide({ kind: DecisionKind.Skipped, reason: stop, ...of(item) })
@@ -1116,6 +1136,7 @@ async function pass(
     state.started.push(item)
     loadHeld?.letThrough.push(item.issue)
     starts++
+    if (!finishing) newStarts++
   }
   return only ? null : { starts, skipped, heldForFocus }
 }

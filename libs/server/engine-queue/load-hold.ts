@@ -379,8 +379,8 @@ export const heldBy = (limits: LoadLimits, signals: LoadSignals): Promise<LoadHo
   overLimits(signals, limits.pressure, limits.ci)
 
 /**
- * Why work outside the focus waits this pass, or `null`: a signal over its lower limit, read as
- * {@link heldBy} reads the upper ones (the old `headroomHold`).
+ * Why work outside the focus waits and new starts are capped this pass, or `null`: a signal over
+ * its lower limit, read as {@link heldBy} reads the upper ones (the old `headroomHold`).
  */
 export async function headroomHold(
   limits: LoadLimits,

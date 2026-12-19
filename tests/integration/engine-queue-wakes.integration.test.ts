@@ -14,7 +14,7 @@ import {
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { readBriefItem } from "@server/engine-queue/store.ts"
-import { tick } from "@server/engine-queue/tick.ts"
+import { HEADROOM_START_CAP, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
@@ -996,6 +996,48 @@ Deno.test(`between the limits a focus item starts and another waits, with no loa
       [DecisionKind.Skipped, `${SEED}#2`, FOR_FOCUS],
     ])
     expect(await loadHolds(sql)).toEqual([])
+  })
+})
+
+/** A CI backlog over the default lower limit of 2 and under the upper limit of 4. */
+const BETWEEN_CI = signals(0, 3)
+const CAPPED =
+  `held: at most ${HEADROOM_START_CAP} new start(s) per pass while CI backlog 3 pending over 2`
+
+Deno.test(`between the limits a pass starts at most the cap of new focus items`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await tick(deps(sql, open(github(P1(1), P1(2), P1(3)), SEED), BETWEEN_CI))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SHOP}#3`, CAPPED],
+    ])
+  })
+})
+
+Deno.test(`between the limits a finishing item starts beside the capped new items`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
+    await tick(deps(sql, open(github(P1(1), P1(2), P1(3)), SEED), BETWEEN_CI))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.WouldStart, `${SHOP}#3`, START],
+    ])
+  })
+})
+
+Deno.test(`under the lower limits a pass starts every focus item with room`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await tick(deps(sql, open(github(P1(1), P1(2), P1(3)), SEED), signals(0, 0)))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SHOP}#2`, START],
+      [DecisionKind.WouldStart, `${SHOP}#3`, START],
+    ])
   })
 })
 

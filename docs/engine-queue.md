@@ -362,7 +362,9 @@ Any other database error still fails the whole pass, which starts nothing.
    up (40 gives 20, 4 gives 2, 1 gives 1). The signals are compared the way the load hold compares
    them, and each is read at most once per pass. Over a lower limit, only focus repositories get a
    planning run, and step 7 starts only focus items and items with a handoff or a merge to finish.
-   No finishing cap applies, and no row goes to `tick_load_holds`.
+   A pass starts at most 2 new items (`HEADROOM_START_CAP`), so the tick that ends a load hold
+   does not fill the backlog again at once; items with a handoff or a merge to finish are not
+   new and do not count. No finishing cap applies, and no row goes to `tick_load_holds`.
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
@@ -405,6 +407,9 @@ Any other database error still fails the whole pass, which starts nothing.
      ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
+   - `skipped`, checked next, while a signal is over its lower limit: the pass already started 2
+     new items, and this one has no handoff or merge to finish (reason `held: at most 2 new
+     start(s) per pass while <why>`);
    - `skipped`, checked next, on a pass with a live project: its project is stopped
      (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
      `its project is stopped: <reason>`);
