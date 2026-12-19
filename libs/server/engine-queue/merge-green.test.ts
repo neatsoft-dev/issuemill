@@ -404,9 +404,9 @@ Deno.test(`a PR whose item this pass starts a run on is not handed over`, () => 
 
 Deno.test(`a PR is built for the queue item whose stored merge entries name it`, () => {
   const items = [
-    { issue: `acme/rostok#2`, merges: [{ pr: `acme/rostok#9`, head: HEAD }] },
-    { issue: `acme/rostok#3`, merges: null },
-    { issue: `acme/rostok#4`, merges: [{ pr: PR, head: HEAD }] },
+    { issue: `acme/rostok#2`, merges: [{ pr: `acme/rostok#9`, head: HEAD }], waitsOn: [] },
+    { issue: `acme/rostok#3`, merges: null, waitsOn: [] },
+    { issue: `acme/rostok#4`, merges: [{ pr: PR, head: HEAD }], waitsOn: [] },
   ]
   expect(mergeCandidates([found], inputs(), LIVE, [], items)[0].builtFor).toBe(`acme/rostok#4`)
   expect(mergeCandidates([found], inputs(), LIVE, [], items.slice(0, 2))[0].builtFor).toBeNull()
@@ -419,7 +419,11 @@ Deno.test(`a renamed repository's PR is built for the item whose stored merge na
     item: `acme/tally#485`,
     listedAs: `acme/abacus`,
   }
-  const items = [{ issue: `acme/tally#481`, merges: [{ pr: `acme/abacus#485`, head: HEAD }] }]
+  const items = [{
+    issue: `acme/tally#481`,
+    merges: [{ pr: `acme/abacus#485`, head: HEAD }],
+    waitsOn: [],
+  }]
   expect(mergeCandidates([renamed], inputs(), LIVE, [], items)[0].builtFor).toBe(`acme/tally#481`)
 })
 
@@ -463,11 +467,36 @@ Deno.test(`a live PR reads the engine's own red main, never the mirrored one`, (
   expect(mergeCandidates([found], inputs(), LIVE, [], [], fixing)[0].fixesRedMain).toBe(true)
 })
 
+Deno.test(`a PR the fix issue waits on fixes the red main, even with no merge entry`, () => {
+  const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
+  const row = (waitsOn: string[]) => [{ issue: `acme/rostok#2`, merges: null, waitsOn }]
+  const fixes = (items: ReturnType<typeof row>, pr = found) =>
+    mergeCandidates([pr], inputs(), LIVE, [], items, own)[0].fixesRedMain
+  expect(fixes(row([PR]))).toBe(true)
+  expect(fixes(row([`acme/rostok#9`]))).toBe(false)
+  // Another item's wait does not count: only the fix issue's own row.
+  expect(fixes([...row([]), { issue: `acme/rostok#3`, merges: null, waitsOn: [PR] }])).toBe(false)
+  const renamed = {
+    ...found,
+    pr: `acme/tally#485`,
+    item: `acme/tally#485`,
+    listedAs: `acme/abacus`,
+  }
+  const renamedOwn = [{ repo: `acme/tally`, pipeline: 9, issue: `acme/tally#2` }]
+  expect(
+    mergeCandidates([renamed], inputs(), new Set([`tally`]), [], [{
+      issue: `acme/tally#2`,
+      merges: null,
+      waitsOn: [`acme/abacus#485`],
+    }], renamedOwn)[0].fixesRedMain,
+  ).toBe(true)
+})
+
 Deno.test(`a PR another item found first still fixes the red main when the fix issue's merges name it`, () => {
   const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
   const items = [
-    { issue: found.item, merges: [{ pr: PR, head: HEAD }] },
-    { issue: `acme/rostok#2`, merges: [{ pr: PR, head: HEAD }] },
+    { issue: found.item, merges: [{ pr: PR, head: HEAD }], waitsOn: [] },
+    { issue: `acme/rostok#2`, merges: [{ pr: PR, head: HEAD }], waitsOn: [] },
   ]
   expect(mergeCandidates([found], inputs(), LIVE, [], items, own)[0].fixesRedMain).toBe(true)
   expect(mergeCandidates([found], inputs(), LIVE, [], items.slice(0, 1), own)[0].fixesRedMain)
@@ -475,6 +504,7 @@ Deno.test(`a PR another item found first still fixes the red main when the fix i
   const elsewhere = [items[0], {
     issue: `acme/rostok#2`,
     merges: [{ pr: `acme/rostok#9`, head: HEAD }],
+    waitsOn: [],
   }]
   expect(mergeCandidates([found], inputs(), LIVE, [], elsewhere, own)[0].fixesRedMain).toBe(false)
 })

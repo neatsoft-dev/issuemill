@@ -931,7 +931,9 @@ repository per pass (after any merges in that pass) so multiple behind PRs do no
 behind PR whose merge of main stops starts a stuck lead run once per head. A live PR's fix issue is the one in its repository's own `tick_red_mains`
 row ([below](#a-red-main-of-a-live-project)); a shadow PR's is the mirrored `engine_red_mains`
 row's. A PR counts as the fix when its own item is the fix issue or the fix issue's stored merge
-entries name it, since one PR can fix both its own issue and the red main. The merge passes `--match-head-commit`, so GitHub refuses it when a push
+entries name it, since one PR can fix both its own issue and the red main, or when the fix issue
+waits on it (`waits_on`): a run that found an existing PR fixing main ends Waiting on that PR, and
+holding the PR for the red main would deadlock. The merge passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
 
