@@ -684,6 +684,16 @@ Each standby item passes the start guard and must still be queued. Tick, standby
 share one lock from the fresh check of the pause, ceiling, project limits and running runs through
 the launch. The conditional queue claim still lets only one starter take the item.
 
+A standby item is older than the tick that found it, so its fresh check also reads what the tick
+applied to its own starts: it refuses, silently, while the project's idle hold is in force or any
+load hold (CPU pressure, CI backlog) holds, and when the limits or a load signal cannot be read
+(`starter: room unreadable: …`). A tick's own start is not checked again: the tick let a finishing
+item through a hold up to its cap, and a standby item waits for the next tick instead. A launch
+holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
+`starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the next
+start goes on; the slow launch is not cancelled. A continuation is never exclusive here, as in the
+tick.
+
 Before each read, the dispatcher records the accounts whose token file is non-empty in
 `engine_accounts`; a failed recording is one `dispatcher: accounts not recorded` line, and the
 read below still runs. Then, for each Claude account a live project runs on with no reading younger

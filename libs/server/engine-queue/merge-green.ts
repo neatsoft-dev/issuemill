@@ -903,8 +903,8 @@ async function settleRed(
     await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
     await deps.redHeads.lead(pr.pr, pr.head, pr.item) === LeadState.Ended
   ) return await askOwner(pr, view, urls, deps)
-  const full = await deps.room.why(pr.item)
-  if (full) return `held: no room for a lead run: ${full}`
+  const noRoom = await roomHold(pr, deps)
+  if (noRoom) return noRoom
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) return tookHead(head)
   const started = await deps.startLead({
     issue: pr.item,
@@ -1052,8 +1052,8 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeD
   if (merged.kind === MainMerged.Nothing) {
     return `held: GitHub says it is CONFLICTING, but ${base} is in its branch at ${head} already`
   }
-  const full = await deps.room.why(pr.item)
-  if (full) return `held: no room for a lead run: ${full}`
+  const noRoom = await roomHold(pr, deps)
+  if (noRoom) return noRoom
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Conflict, pr.item)) return took
   const started = await deps.startLead({
     issue: pr.item,
@@ -1152,8 +1152,8 @@ async function settleCanceled(
 async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Promise<string> {
   const took = `held: a lead run already took its stuck head ${pr.head.slice(0, 7)}`
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) return took
-  const full = await deps.room.why(pr.item)
-  if (full) return `held: no room for a lead run: ${full}`
+  const noRoom = await roomHold(pr, deps)
+  if (noRoom) return noRoom
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Stuck, pr.item)) return took
   const started = await deps.startLead({
     issue: pr.item,
@@ -1299,6 +1299,18 @@ const behindHeld = (repo: string) =>
   `held: waiting for another behind PR in ${repo} to update first`
 
 /**
+ * Why no lead run starts on `pr`'s item now, as a log line, or `null`: the engine's failure pause
+ * first (the room answers it as its stop, which is no lack of room), else the room's reason.
+ */
+async function roomHold(pr: MergeCandidate, deps: MergeDeps): Promise<string | null> {
+  if (pr.failurePause) {
+    return `held: the engine paused itself, so it starts no work: ${pr.failurePause}`
+  }
+  const full = await deps.room.why(pr.item)
+  return full ? `held: no room for a lead run: ${full}` : null
+}
+
+/**
  * Settles a PR whose {@link verdict} is {@link MergeAct.Behind} (or whose merge failed as out of
  * date), checking the repository's pass slot (`behindUpdated`) first so remaining behind PRs in
  * the same repository hold without extra GitHub reads.
@@ -1330,8 +1342,8 @@ async function settleBehindPull(
  * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
  * goes to {@link settleStuck}; any other failed merge only holds it. During the engine's failure
- * pause ({@link MergeCandidate.failurePause}) a red, conflicting or behind PR is only held, and a
- * stuck one finds no room for a lead run. A shadow PR only says what it would do. A failure throws,
+ * pause ({@link MergeCandidate.failurePause}) a red, conflicting, behind or stuck PR is only held,
+ * and the line names the pause, not a lack of room. A shadow PR only says what it would do. A failure throws,
  * for {@link mergeGreen} to log. A read `defer` lists answers that {@link Defer} instead of acting,
  * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, one that would
  * merge, or one that is `BEHIND`, before any issue read. When `outOfDate` is true, an earlier merge
@@ -1352,8 +1364,8 @@ async function settlePull(
     if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
     // A head whose second lead run ended goes on to the owner's ask, which needs no room.
     if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
-      const full = await deps.room.why(pr.item)
-      if (full) return [`${pr.pr} held: no room for a lead run: ${full}`]
+      const noRoom = await roomHold(pr, deps)
+      if (noRoom) return [`${pr.pr} ${noRoom}`]
     }
   }
   const view = await deps.github.mergeView(pr.pr)

@@ -1,5 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
+import type postgres from "postgres"
 import {
   afterChain,
   type AfterPass,
@@ -7,6 +9,7 @@ import {
   decide,
   dispatch,
   IDLE_PASS_MS,
+  LAUNCH_DEADLINE_MS,
   type Memo,
   PASS_BEAT_EVERY_MS,
   PASS_BEAT_LIMIT_MS,
@@ -16,9 +19,11 @@ import {
   type Signals,
   signalsOf,
   START,
+  startRoom,
   WAITING_EVERY_MS,
 } from "./dispatcher.ts"
 import type { RoomState } from "./merge-green.ts"
+import type { StarterDeps } from "./starter.ts"
 import { anotherRunWorks } from "./queue.ts"
 import { ceilingReached } from "./room.ts"
 import { inputs, running as runningRun } from "./testing/inputs.ts"
@@ -873,4 +878,76 @@ Deno.test(`a freed slot starts the latest standby during a slow pass and queues 
     log: (line) => seen.push(line),
   }, controller.signal)
   expect(seen).toEqual([`pass 1`, `pass 2`, `standby 2`, `pass 2 ends`, `pass 3`])
+})
+
+Deno.test(`a paused engine starts no standby item once a lead's rest ends`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  const at = [
+    WAITING_EVERY_MS,
+    WAITING_EVERY_MS + POLL_MS,
+    2 * WAITING_EVERY_MS + REST_MS + POLL_MS,
+  ]
+  let polls = 0
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals(++polls === 1 ? [`lead`] : [], false, `a`)),
+    pass: (replace) => {
+      seen.push(`pass`)
+      replace([() => Promise.resolve(void seen.push(`standby`))])
+      return Promise.resolve()
+    },
+    now: () => at[polls - 1],
+    sleep: () => {
+      if (polls >= at.length) controller.abort()
+      return Promise.resolve()
+    },
+    log: (line) => seen.push(line),
+  }, controller.signal)
+  expect(seen).toEqual([`pass`, `pass`])
+})
+
+/** A room that is always free, so only the launch chain is under test. */
+const freeRoom = (log: string[]) =>
+  startRoom(
+    { begin: () => Promise.resolve(true) } as unknown as postgres.Sql,
+    { log: (line: string) => void log.push(line), now: () => new Date(0) } as StarterDeps,
+  )
+const LAUNCH = { project: `shop`, mergeRun: false }
+
+Deno.test(`a launch that settles fast lets the next start run at once and logs nothing later`, async () => {
+  using time = new FakeTime()
+  const log: string[] = []
+  const room = freeRoom(log)
+  const seen: string[] = []
+  await room({ ...LAUNCH, issue: `acme/shop#1` }, () => Promise.resolve(void seen.push(`one`)))
+  await room({ ...LAUNCH, issue: `acme/shop#2` }, () => Promise.resolve(void seen.push(`two`)))
+  expect(seen).toEqual([`one`, `two`])
+  await time.tickAsync(LAUNCH_DEADLINE_MS * 2)
+  expect(log).toEqual([])
+})
+
+Deno.test(`a launch that hangs past its deadline lets the next start run, with one log line`, async () => {
+  using time = new FakeTime()
+  const log: string[] = []
+  const room = freeRoom(log)
+  const hung = Promise.withResolvers<void>()
+  const seen: string[] = []
+  const first = room({ ...LAUNCH, issue: `acme/shop#1` }, () => hung.promise)
+  const second = room(
+    { ...LAUNCH, issue: `acme/shop#2` },
+    () => Promise.resolve(void seen.push(`two`)),
+  )
+  await time.tickAsync(LAUNCH_DEADLINE_MS - 1)
+  expect(seen).toEqual([])
+  await time.tickAsync(1)
+  await second
+  expect(seen).toEqual([`two`])
+  expect(log).toEqual([
+    `starter: the launch of acme/shop#1 ran past 5 minutes, so the next start goes on`,
+  ])
+  hung.resolve()
+  await first
+  await time.tickAsync(LAUNCH_DEADLINE_MS * 2)
+  expect(log.length).toBe(1)
 })

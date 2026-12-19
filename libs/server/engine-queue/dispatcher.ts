@@ -29,11 +29,21 @@ import {
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
 import { projectOf } from "./refs.ts"
+import { heldBy } from "./load-hold.ts"
+import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
+import { idleHold } from "./holds.ts"
+import { readOwnIdleHolds } from "./idle-hold.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull, noLeadRoom } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
-import { anotherRunWorks, type Decision, DecisionKind, QueueStatus } from "./queue.ts"
+import {
+  anotherRunWorks,
+  CONTINUE_KINDS,
+  type Decision,
+  DecisionKind,
+  QueueStatus,
+} from "./queue.ts"
 import { liveProjects, readItems, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { stoppingGitHub } from "./read-only.ts"
@@ -431,13 +441,25 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
 // All passes and merge chains in the dispatcher share this queue through the lifecycle start.
 let lastStart = Promise.resolve()
 
-/** Serialize a fresh room check and its start. A failed start must not poison the next one. */
+/**
+ * How long one launch (its room check and its start) holds the next start back: 5 minutes, with
+ * slack over a normal launch (a few seconds). Past it, the next start goes on and one line is
+ * logged; the hung launch is not cancelled.
+ */
+export const LAUNCH_DEADLINE_MS = 5 * 60_000
+
+/**
+ * Serialize a fresh room check and its start. A failed start must not poison the next one, and a
+ * launch that hangs holds the next only for {@link LAUNCH_DEADLINE_MS}. A standby `starter`
+ * (`StarterDeps.standby`) also refuses while its project's idle hold or a load hold is in force,
+ * and when either cannot be read: the tick applied them to its own starts moments before.
+ */
 export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
   return <T>(
     candidate: Pick<Decision, `issue` | `project` | `mergeRun`> & { kind?: DecisionKind },
     start: () => Promise<T>,
   ) => {
-    const result = lastStart.then(async () => {
+    const launch = async () => {
       const { project, issue } = candidate
       if (!project) return
       const free = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
@@ -461,17 +483,42 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const slot = {
           project,
           issue,
-          exclusive: item?.exclusive ?? false,
+          // A continuation is never exclusive, as in the tick (`parked.ts`).
+          exclusive: !CONTINUE_KINDS.some((kind) => kind === candidate.kind) &&
+            (item?.exclusive ?? false),
           source: queued && item ? item.source : ``,
         }
-        return !noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)
+        if (noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)) {
+          return false
+        }
+        return !starter.standby || await readOwnIdleHolds(tx)
+      }).then(async (idle) => {
+        if (typeof idle === `boolean`) return idle
+        if (idleHold(idle, project, starter.now())) return false
+        // The load signals are slow reads, so they come after the transaction.
+        return !await heldBy(await readLoadLimits(sql), starter.signals)
       }).catch((error) => {
         starter.log(`starter: room unreadable: ${error instanceof Error ? error.message : error}`)
         return false
       })
       if (free) return await start()
+    }
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => release = resolve)
+    const result = lastStart.then(() => {
+      const timer = setTimeout(() => {
+        starter.log(
+          `starter: the launch of ${candidate.issue ?? candidate.project} ran past ` +
+            `${LAUNCH_DEADLINE_MS / 60_000} minutes, so the next start goes on`,
+        )
+        release()
+      }, LAUNCH_DEADLINE_MS)
+      return launch().finally(() => {
+        clearTimeout(timer)
+        release()
+      })
     })
-    lastStart = result.then(() => {}, () => {})
+    lastStart = gate
     return result
   }
 }
@@ -518,7 +565,10 @@ export async function startingPass(
   if (stopped(`the starts`)) return null
   const withRoom = startRoom(deps.sql, starter)
   deps.replaceStandby?.(
-    tick.standby.map((item) => () => startDecided([item], { ...starter, standby: true }, withRoom)),
+    tick.standby.map((item) => () => {
+      const standby = { ...starter, standby: true as const }
+      return startDecided([item], standby, startRoom(deps.sql, standby))
+    }),
   )
   await startDecided(tick.decisions, starts, withRoom)
   return () =>

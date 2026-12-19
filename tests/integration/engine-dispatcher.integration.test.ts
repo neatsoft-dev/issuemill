@@ -3095,3 +3095,117 @@ for (const limit of [`ceiling`, `project`]) {
     })
   })
 }
+
+// A standby start re-checks the idle hold and the load hold the tick applied to its own starts.
+
+const OVER = { pressure: 50, ci: 5, pressureOther: 25, ciOther: 2, finishCap: 0 }
+
+/** Whether a start of {@link ISSUE} through a standby (or tick) room went on, under `over`. */
+async function launched(
+  sql: postgres.Sql,
+  over: Partial<StarterDeps> & { standby?: true },
+  kind = DecisionKind.Start,
+) {
+  const { deps } = starter(sql, () => Promise.resolve())
+  let started = 0
+  const candidate = { kind, issue: ISSUE, project: `shop`, mergeRun: false }
+  await startRoom(sql, { ...deps, ...over })(candidate, () => Promise.resolve(void started++))
+  return started === 1
+}
+
+const STANDBY = { standby: true } as const
+const signalsAt = (pressure: number | null, ci: number | null): LoadSignals => ({
+  pressure: () => Promise.resolve(pressure),
+  ciPending: () => Promise.resolve(ci),
+})
+const setLimits = (sql: postgres.Sql) =>
+  sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
+    VALUES (${OVER.pressure}, ${OVER.ci}, ${OVER.pressureOther}, ${OVER.ciOther}, ${OVER.finishCap}, 1)`
+
+async function queuedShop(sql: postgres.Sql) {
+  await liveShop(sql)
+  await queueRow(sql, QueueStatus.Queued)
+}
+
+Deno.test(`a standby start goes on with no idle hold and no load hold`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await setLimits(sql)
+    expect(await launched(sql, { ...STANDBY, signals: signalsAt(10, 0) })).toBe(true)
+  })
+})
+
+Deno.test(`a standby start is refused while its project's idle hold is in force`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${FUTURE})`
+    expect(await launched(sql, STANDBY)).toBe(false)
+  })
+})
+
+Deno.test(`a standby start goes on once its project's idle hold has expired`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${NOW})`
+    expect(await launched(sql, STANDBY)).toBe(true)
+  })
+})
+
+Deno.test(`a standby start is refused while the CPU pressure is over its limit`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await setLimits(sql)
+    expect(await launched(sql, { ...STANDBY, signals: signalsAt(51, 0) })).toBe(false)
+  })
+})
+
+Deno.test(`a standby start is refused while the CI backlog is over its limit`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await setLimits(sql)
+    expect(await launched(sql, { ...STANDBY, signals: signalsAt(10, 6) })).toBe(false)
+  })
+})
+
+Deno.test(`a standby start follows the mirrored limits when no own limits are set`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    // The default pressure limit (40) would refuse 51; the mirrored 60 lets it start.
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('cpu_pressure_percent', '60')`
+    expect(await launched(sql, { ...STANDBY, signals: signalsAt(51, 0) })).toBe(true)
+  })
+})
+
+Deno.test(`a standby start is refused, and logged, when a load signal cannot be read`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await setLimits(sql)
+    const lines: string[] = []
+    const broken = {
+      pressure: () => Promise.reject(new Error(`no pressure file`)),
+      ciPending: () => Promise.resolve(0),
+    }
+    const over = { ...STANDBY, signals: broken, log: (line: string) => void lines.push(line) }
+    expect(await launched(sql, over)).toBe(false)
+    expect(lines).toEqual([`starter: room unreadable: no pressure file`])
+  })
+})
+
+Deno.test(`a tick start is not re-checked against the load hold in startRoom`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await setLimits(sql)
+    expect(await launched(sql, { signals: signalsAt(99, 99) })).toBe(true)
+  })
+})
+
+Deno.test(`a continuation of an exclusive item runs beside another run of its project`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`UPDATE queue_items SET exclusive = TRUE`
+    await sql`UPDATE engine_project_limits SET max_leads = 2`
+    await run(sql, uuidV7(), RunMode.Lead)
+    expect(await launched(sql, {}, DecisionKind.Continue)).toBe(true)
+    expect(await launched(sql, {}, DecisionKind.Start)).toBe(false)
+  })
+})

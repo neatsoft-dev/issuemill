@@ -4176,6 +4176,17 @@ Deno.test(`a second lead run waits for room without reading GitHub, CI or logs (
   expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
 })
 
+Deno.test(`a red head whose first lead run ended names the failure pause, not a lack of room`, async () => {
+  const fakes = { ...leftBy(true, RedAct.Lead), room: failurePaused().room }
+  const pr = candidate({ failurePause: FAILURE_PAUSE })
+  const { heads, leads, log } = await run([pr], redOn(REAL), undefined, fakes)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
+  ])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
+})
+
 Deno.test(`a head whose second lead run ended asks the owner even with no room`, async () => {
   const fakes = { ...leftBy(true, RedAct.Lead, RedAct.Retaken), room: roomOf(0) }
   const { asks, log } = await run([candidate()], redOn(REAL), undefined, fakes)
