@@ -240,6 +240,9 @@ export async function closeGithubAsksOutside(
  * its issue has no row or only a dropped one, or when the run ended blocked and the item moved on
  * since: the block was lifted another way. An action of a run that ended done stays open.
  *
+ * A red CI lead can start without a queue item. Its missing row says nothing about whether the
+ * owner has acted on the red PR.
+ *
  * An ask that names no issue stays open: nothing tells when it moved on. Answers how many it
  * closed.
  */
@@ -250,6 +253,9 @@ export async function closeStaleDecisions(sql: postgres.Sql, at: Date): Promise<
       AND NOT EXISTS (SELECT 1 FROM queue_items q
         WHERE q.issue = asks.issue
           AND q.status NOT IN (${QueueStatus.Dropped}, ${QueueStatus.Done}))
+      AND NOT (kind = 'action'
+        AND EXISTS (SELECT 1 FROM runs r WHERE r.id = asks.run_id AND r.cause = 'red-ci')
+        AND NOT EXISTS (SELECT 1 FROM queue_items q WHERE q.issue = asks.issue))
       AND (kind = 'decision'
         OR NOT EXISTS (SELECT 1 FROM queue_items q
           WHERE q.issue = asks.issue AND q.status <> ${QueueStatus.Dropped})

@@ -104,6 +104,9 @@ An `action` ask (the run's `needs_owner`) is a to-do that can outlive its item: 
 way. An action of a run that ended `done`, or in any other status, stays open while its item is
 `done`.
 
+A lead run for failed CI (`red-ci`) can start without a queue item. Its actions stay open when
+the row is absent, so the next tick still shows the request for the owner to fix or merge the PR.
+
 An ask that names no issue stays open: nothing tells when it moved on. A run's asks name the run's
 issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the ask of a run without one
 stays open this way.

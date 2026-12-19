@@ -2587,7 +2587,7 @@ Deno.test(`a red head still red after two ended lead runs is asked to the owner 
     }
     const id = uuidV7()
     await runRow(sql, id, RunStatus.Done)
-    await sql`UPDATE runs SET issue = ${GATE_PR} WHERE id = ${id}`
+    await sql`UPDATE runs SET issue = ${GATE_PR}, cause = 'red-ci' WHERE id = ${id}`
     const started: StartInput[] = []
     const { deps } = starter(sql, (input) => {
       started.push(input)
