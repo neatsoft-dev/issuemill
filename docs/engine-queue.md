@@ -1018,8 +1018,11 @@ guard: it makes GitHub itself refuse a merge the engine should not make, by any 
 #### A head with no checks
 
 A gate-passed head with no checks at all, on a project that lists required checks, most likely lost
-its `pull_request` webhook, so nothing
-would ever start its pipeline. From ten minutes after the owner's gate comment on that head until
+its `pull_request` webhook. The same recovery applies when the project requires a `ci/woodpecker/`
+check and only unrelated checks have appeared, even a skipped or pending one. Red checks still
+take precedence, and any Woodpecker check, including wip, rules out a lost webhook.
+
+From ten minutes after the owner's gate comment on that head until
 the trigger at 15 minutes (below), merge on green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
 `redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
 the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), it takes the newest failed delivery of an `opened`, `synchronize` or
@@ -1046,7 +1049,7 @@ required checks, only on an installation whose status format maps `pull_request_
 and whose workflows run on that event, as this one's do. Each head is triggered once: its
 `ci_red_heads` row (act 10) is written before the edit, and an edit that fails gives the row back,
 so a later sweep tries again. A trigger gives the pending clock (act 7, below) back. A queued
-Woodpecker pipeline posts its pending statuses at once, so a head that still has no checks 15
+Woodpecker pipeline posts its pending statuses at once, so a head still missing its pipeline 15
 minutes after its trigger (`TRIGGER_GRACE_MS`) had no pipeline started: the stuck lead run starts
 then, not 2 hours later. A shadow PR only says it would trigger a pipeline.
 

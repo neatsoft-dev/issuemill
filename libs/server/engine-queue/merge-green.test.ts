@@ -1288,7 +1288,7 @@ Deno.test(`without a Woodpecker a head with no checks reads no webhook and redel
   }
 })
 
-Deno.test(`a head with checks never has its webhook redelivered`, async () => {
+Deno.test(`a pending check without a Woodpecker requirement gets no redelivery`, async () => {
   const { fake, log } = await run([candidate()], (fake) => {
     lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])(fake)
     fake.mergeViews.set(PR, { ...unchecked(), statusCheckRollup: [check(`ci`, null)] })
@@ -1446,7 +1446,49 @@ Deno.test(`a shadow PR with no checks for 15 minutes only says it would trigger 
   expect(log).toEqual([`${LOST_HELD}; would trigger a pipeline at aaaaaaa`])
 })
 
-Deno.test(`a head with checks never gets a pipeline triggered`, async () => {
+for (const conclusion of [`SKIPPED`, `SUCCESS`, null]) {
+  Deno.test(`a ${conclusion ?? `pending`} cla check alone still triggers missing Woodpecker once`, async () => {
+    const setup = (minutes: number) => (fake: FakeGh) => {
+      fake.mergeViews.set(PR, {
+        ...unchecked(minutes),
+        statusCheckRollup: [check(`cla`, conclusion)],
+      })
+    }
+    const early = await run([listed()], setup(TRIGGER_MINUTES - 1))
+    expect(early.fake.triggered).toEqual([])
+    const first = await run([listed()], setup(TRIGGER_MINUTES), undefined, sweepWith(early.heads))
+    expect(first.fake.triggered).toEqual([PR])
+    expect(first.log[0]).toContain(`its head has no Woodpecker checks`)
+    const again = await run(
+      [listed()],
+      setup(TRIGGER_MINUTES + 1),
+      undefined,
+      sweepWith(first.heads),
+    )
+    expect(again.fake.triggered).toEqual([])
+    for (const pass of [early, first, again]) {
+      expect(pass.writes).toEqual([])
+      expect(pass.leads.started).toEqual([])
+    }
+  })
+}
+
+Deno.test(`an unrelated failure still goes to red recovery when Woodpecker is missing`, () => {
+  const head = view({ statusCheckRollup: [check(`cla`, `FAILURE`)] })
+  expect(verdict(listed(), head, { commits: GREEN_MAIN })).toEqual({
+    act: MergeAct.Red,
+    urls: [``],
+  })
+})
+
+Deno.test(`a missing required check outside Woodpecker stays on the ordinary hold`, () => {
+  const pr = candidate({ checks: { ...MERGING, required: [`build`] } })
+  const head = view({ statusCheckRollup: [check(`cla`)] })
+  expect(verdict(pr, head, { commits: GREEN_MAIN }))
+    .toEqual({ act: MergeAct.Hold, why: `build not green`, checks: true })
+})
+
+Deno.test(`a pending Woodpecker status prevents a lost pipeline trigger`, async () => {
   const { fake } = await run([listed()], (fake) => {
     lostSetup(LOST_HOOKS, 31)(fake)
     fake.mergeViews.set(PR, { ...unchecked(31), statusCheckRollup: [status(CI, `PENDING`)] })
@@ -1550,6 +1592,19 @@ Deno.test(`a head triggered 15 minutes ago that still has no checks starts the s
   ])
   expect(heads.rows.has(row(RedAct.Stuck))).toBe(true)
   expect(log).toEqual([`merge-green: ${PR} started a lead run`])
+})
+
+Deno.test(`only a skipped cla check after the trigger grace starts a stuck lead run`, async () => {
+  const { fake, leads } = await run(
+    [listed()],
+    (gh) => {
+      gh.mergeViews.set(PR, { ...unchecked(60), statusCheckRollup: [check(`cla`, `SKIPPED`)] })
+    },
+    undefined,
+    triggeredAgo(GRACE_MINUTES),
+  )
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(fake.triggered).toEqual([])
 })
 
 Deno.test(`a head whose stuck lead run was taken already gets no second one`, async () => {

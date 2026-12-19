@@ -364,6 +364,8 @@ export const ONLY_WIP = `only its wip check ran`
 
 /** Why a head with no checks at all is held: its webhook may be lost ({@link wakeLostPipeline}). */
 const NO_CHECKS = `its head has no checks`
+const NO_WOODPECKER = `its head has no Woodpecker checks`
+const LOST_PIPELINE = [NO_CHECKS, NO_WOODPECKER]
 
 /**
  * How long a gate-passed head may have no checks, counted from its gate comment, before its
@@ -486,6 +488,12 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
   const rollup = view.statusCheckRollup ?? []
   const urls = redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
+  // Unrelated checks can report even when Woodpecker never received the webhook.
+  if (
+    rollup.length > 0 &&
+    pr.checks.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
+    !rollup.some(({ name, context }) => (name ?? context)?.startsWith(WOODPECKER_CONTEXT))
+  ) return { act: MergeAct.Hold, why: NO_WOODPECKER, checks: true }
   const checks = checksHold(rollup, pr.checks)
   if (checks === NO_CI) return hold(checks)
   if (checks) return { act: MergeAct.Hold, why: checks, checks: true }
@@ -1234,7 +1242,7 @@ async function holdChecks(
   // A queued pipeline posts its statuses at once, so no new check means no pipeline. Only a read
   // of act 10's age: its count is read nowhere (only MergeFailed's is), so tally may bump it.
   if (
-    (why === ONLY_WIP || why === NO_CHECKS) &&
+    (why === ONLY_WIP || LOST_PIPELINE.includes(why)) &&
     await deps.redHeads.has(pr.pr, pr.head, RedAct.Triggered)
   ) {
     const triggered = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Triggered)
@@ -1432,7 +1440,7 @@ async function settlePull(
   }
   const head = pr.head.slice(0, 7)
   if (decided.act === MergeAct.Hold) {
-    const lost = decided.why === NO_CHECKS ? await wakeLostPipeline(pr, view, deps) : null
+    const lost = LOST_PIPELINE.includes(decided.why) ? await wakeLostPipeline(pr, view, deps) : null
     if (lost && typeof lost !== `string`) return [`${pr.pr} ${lost.held}`]
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
