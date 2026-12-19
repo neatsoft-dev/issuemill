@@ -1,7 +1,5 @@
 # Every task
 
-> Also on the website: [seedsaas.com/docs/development](https://seedsaas.com/docs/development).
-
 Every `deno task` of the repository root, what it does, and where it is explained. The tasks
 themselves are in [`deno.jsonc`](../deno.jsonc).
 
@@ -24,6 +22,8 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `db:seed`                    | Adds the demo data and the development administrator                                           |
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
 | `db:upgrade-18`              | Once per server: moves the data from Postgres 16 to 18 ([guide](postgres-18-upgrade.md))        |
+| **Issuemill engine** | |
+| `engine:settings` | Prints settings or changes them as the owner, including account groups ([guide](homelab-engine-jobs.md#read-and-change-the-settings)) |
 | `engine:mirror`              | One pass of the engine mirror from the old SQLite file ([guide](engine-mirror.md))              |
 | `engine:import`              | One pass of the transcript import from `~/.claude/projects` ([guide](engine-import.md))         |
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
@@ -31,8 +31,12 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:issue`               | Files an issue or a comment with its body on standard input, after a `gitleaks` scan ([guide](engine-lessons.md#engineissue)) |
-| `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
+| `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
 | `engine:facts`               | Runs a PR's Facts commands from the lead's local file at its head and rewrites its body's Facts block, refusing an unbacked or stale claim ([guide](engine-runs.md#facts)) |
+| `engine:experiment` | Scans one experiment log entry with gitleaks and lands it by pull request in the memory repository ([guide](engine-lessons.md#engineexperiment)) |
+| `engine:review` | Runs the daily product review for enabled projects using their signals and review briefs ([guide](engine-review.md)) |
+| `engine:direction-review` | Starts weekly reviews of direction files to file issues for gaps in the projects they name ([guide](engine-direction-review.md)) |
+| `engine:chat` | Starts runs to answer pending questions, up to two at once. Use `--once` for one pass ([guide](homelab-engine-jobs.md#the-chat-starter)) |
 | `engine:retro`               | The daily retro: expires lessons, then starts one read-only retro run unless a stop holds ([guide](engine-lessons.md#engineretro)) |
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](engine-queue.md#when-a-pass-runs)) |
@@ -40,6 +44,9 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:report`              | The daily report of the window from the mirror's tables; `--store` stores it; it pushes nothing ([guide](engine-report.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's, the pushes' and the daily report's differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
+| `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
+| `engine:cutover` | Moves the live engine from ringmaster-next to Issuemill, or back with `--rollback` ([guide](homelab-engine-jobs.md#cutover-to-issuemill)) |
+| `engine:checkout-move` | Moves the main checkout and worktrees from ringmaster to issuemill, links the old paths and restarts the engine ([guide](homelab-engine-jobs.md#move-the-checkout)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | `check:all` in a slot of `heavy.sh` (below the table)                                           |
 | `check:all`                  | Lint, format check, type check, the focused-test and clock-bound checks and unit tests          |
@@ -54,6 +61,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
+| `test:runtimes` | Tests the API, worker and website on Deno, Node and Bun against a running Postgres and Valkey |
 | `test:backup`                | Backs a database up and restores it, in containers of its own                                   |
 | `test:files`                 | The file store against a Garage container of its own                                            |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
@@ -65,6 +73,10 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | **Apps**                     |                                                                                                 |
 | `build`                      | Builds the SPA for production                                                                   |
 | `api:dev`, `api:prod`        | Starts the API, with or without reloading on change. Compose runs them                          |
+| `server:build` | Bundles the API, worker, migration and health check in `dist/server` for Node and Bun |
+| `api:node`, `api:bun` | Runs the bundled API on Node or Bun |
+| `worker:node`, `worker:bun` | Runs the bundled worker on Node or Bun |
+| `mpa:node`, `mpa:bun` | Builds and serves the public website on Node or Bun |
 | `spa:dev`, `spa:build`       | Starts or builds the SPA                                                                        |
 | `admin:dev`, `admin:build`   | Starts or builds the admin app                                                                  |
 | `mpa:dev`, `mpa:build`       | Starts or builds the public website                                                             |
@@ -77,6 +89,8 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `deploy`                     | Copies the production files to the server and starts them ([deploy](deploy.md))                 |
 | `user:role`                  | Gives a person a role by their address ([apps](apps.md#the-admin-app))                          |
 | `operator:create`            | Creates an administrator without mail ([access](operator-access.md#the-first-operator))         |
+| `blog:cover` | Generates a post's SVG cover and link preview card from a slug and scene |
+| `blog:social` | Prints a Seed post's LinkedIn, Telegram and X copy by slug |
 | `linkedin:sign-in` | Signs in to LinkedIn and prints the env lines the worker posts with ([blog](blog.md#linkedin)) |
 | `subscribers:send`           | Queues an issue for a mailing list, in the worker container ([below](#mailing-list-issues))     |
 | `env:encrypt`, `env:decrypt` | Encrypts or decrypts the env files ([below](#env-files))                                        |

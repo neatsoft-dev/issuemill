@@ -1,20 +1,51 @@
-# Handoff: Deno platform template
+# Handoff for Issuemill
 
-> For whoever works on this repository next, human or AI. It describes how `main` is laid out,
-> the decisions already made and why, and the traps this codebase has. Read
-> [ADR 001](decisions/001-deno-platform-template.md),
-> [ADR 002](decisions/002-realtime-transport-and-sync.md) and
-> [ADR 003](decisions/003-swappable-transport-and-local-data.md) first - they are authoritative
-> and this file is not. What is still to build is in the
-> [open issues](https://github.com/spy4x/seed/issues), not here.
+Issuemill runs coding agents on GitHub issues on the owner's Linux machine. The panel shows
+what is running, what needs the owner's attention and what each run costs. Pick work from
+[Issuemill's issues](https://github.com/spy4x/issuemill/issues).
+This repository's engine starts the runs. The old engine is off
+([cutover history](https://github.com/spy4x/issuemill/issues/206)).
 
-## What this repository is
+## Map of the repository
 
-Issuemill, built on Seed, a SaaS starter: a public page, the product and its admin panel
-([products.md](products.md)). Code any project could reuse lives in the JSR packages of
-`spy4x/ts-libs` and `spy4x/preact-components`.
+Start with the [queue](engine-queue.md) for how an issue becomes a run, the
+[engine jobs](homelab-engine-jobs.md) for what runs when, and the
+[task list](development.md#tasks) for the commands. The jobs run as systemd user units on
+the host, separately from the Compose worker.
 
-## Ground rules
+| Where to look | What it does |
+| --- | --- |
+| `infra/systemd`, `infra/scripts/engine-*.ts` | Unit definitions and command entry points for the dispatcher, chat, reports, reviews and updates |
+| `libs/server/engine-queue`, `engine-settings` | Decide what can start and apply project settings and limits |
+| `libs/server/engine-runs` | Start and supervise [agent runs](engine-runs.md) |
+| `libs/server/engine-waiting`, `engine-asks`, `engine-pushes` | Find work waiting on the owner, record decisions and send notifications |
+| `libs/server/engine-lessons`, `engine-review`, `engine-report` | Track lessons, review projects and prepare daily reports |
+| `libs/server/engine-import`, `engine-mirror`, `engine-parity` | Import transcripts, copy old engine data and compare results |
+| `libs/server/engine-overview`, `engine-run` | Read panel data and individual run details from Postgres |
+| `libs/domain/engine` | Define the engine's shared commands, queries and data types |
+| `apps/api/features/engine`, `apps/api/routes/engine.ts` | Expose the engine to the panel |
+| `apps/spa/src/views`, `libs/ui` | Connect views such as `NowView.tsx` to the API and render screens |
+
+### What comes from Seed
+
+Issuemill takes [updates from Seed](products.md). The root `deno.jsonc` lists workspace members.
+
+| Folder | Role |
+| --- | --- |
+| `apps/api` | REST, the `/api/ws` socket, the call route, authentication, command and query dispatch, and the operator API |
+| `apps/spa` | The Preact and Vite product app. An IndexedDB copy and a queue of writes support offline work |
+| `apps/mpa` | Public website rendered by `@spy4x/preact-server`, usable without JavaScript or a session. Compose profile `mpa` |
+| `apps/admin` | Seed's operator area on `ADMIN_DOMAIN`, one module per area in `apps/admin/src/modules`. Compose profile `admin` |
+| `apps/worker` | Drains `outbox_events`, announces group changes, sweeps expired idempotency keys and runs delayed and repeating jobs. Compose runs it from the API image |
+| `libs/platform` | Interface languages and catalogs in `i18n.ts`, keyboard shortcuts in `shortcuts.ts` |
+| `libs/domain` | Aggregate policies, commands and queries, plus the API error body in `errors` |
+| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations and `schema.sql` live in `libs/server/db` |
+| `libs/ui` | Screens imported as `@ui/` by the SPA and admin app. The website shares the newsletter screens |
+
+Shared primitives come from `spy4x/ts-libs` and `spy4x/preact-components`.
+See [AGENTS.md](../AGENTS.md) for the UI boundaries.
+
+## Seed ground rules
 
 - **Deno, Node and Bun.** Seed's servers run on all three (#623). New code
   uses web standards, with runtime-specific calls behind `@spy4x/platform`
@@ -30,52 +61,14 @@ Issuemill, built on Seed, a SaaS starter: a public page, the product and its adm
 - Postgres is authoritative. The browser's local store is a disposable projection
   and never resolves a conflict.
 
-## Map of the repository
+## Seed architecture decisions
 
-What each folder holds; `deno.jsonc` lists the workspace members. Run `deno task check` for the
-state of the tests: this page keeps no count.
+[ADR 001](decisions/001-deno-platform-template.md) covers the platform.
+[ADR 002](decisions/002-realtime-transport-and-sync.md) supersedes its transport and sync rules.
+[ADR 003](decisions/003-swappable-transport-and-local-data.md) amends the transport per app.
 
-```
-apps/api      REST, the /api/ws socket, the call route, auth, CQRS dispatch, the operator API.
-apps/spa      Preact + Vite PWA: the product. Commands go over the socket (over HTTP with the
-              realtime module off), reads over REST; an IndexedDB copy and a queue of writes keep
-              it working offline.
-apps/mpa      Preact SSR (`@spy4x/preact-server`). The public website: server-rendered,
-              works without JavaScript, no session. Calls the API over HTTP (API_URL) for
-              the contact links only; in compose under the `mpa` profile.
-apps/admin    Preact + Vite. The operator area on its own host (ADMIN_DOMAIN), one module per
-              area (apps/admin/src/modules). In compose under the `admin` profile.
-apps/worker   Drains outbox_events and announces group changes (pg_notify); sweeps
-              expired idempotency keys; runs delayed and repeating jobs (below). Runs in compose
-              as `worker`, from the API's image.
-
-libs/platform  what the SPA and the admin app share: i18n.ts (the interface language and its
-               catalogs) and shortcuts.ts (keyboard shortcuts). Every other primitive comes
-               from spy4x/ts-libs on JSR (@spy4x/platform, @spy4x/server, @spy4x/realtime and
-               the rest).
-libs/domain    one member per aggregate: api-tokens, billing, catalog, contact-links,
-               groups, identity, notes, notifications, tags (enums, policy,
-               commands and queries), plus errors (the API's one error body).
-               May depend on platform only.
-libs/server    db (migrations and schema.sql), auth, files, jobs, mail and telegram, and one
-               Postgres member per aggregate: api-tokens, billing, catalog,
-               contact-links, groups, notes, notifications, tags.
-               Database access, outbox, key-value store, config, request logging and the sign-in
-               core come from @spy4x/server/*.
-libs/ui        The product screens (alias @ui/) of the SPA and the admin app; the MPA renders
-               none. See AGENTS.md.
-```
-
-## What is decided (and must not be quietly re-litigated)
-
-ADR 002 is recent and reverses part of ADR 001. In short:
-
-- `apps/spa` speaks **WebSocket** for mutations, queries and realtime. It uses
-  REST only for bootstrap and the auth endpoints that must exist before a socket
-  can open.
-- `apps/mpa` is the public website, not a second client of the product (spy4x/template#265): one home
-  page, `robots.txt` and `sitemap.xml`. It speaks REST only, for the contact links, and has no
-  session; its sign-in link opens the SPA at `DOMAIN`.
+- The SPA can use WebSocket or HTTP for calls. See [how calls travel](how-calls-travel.md).
+- The public website has no session. Its sign-in link opens the SPA.
 - **`apps/mpa` no longer runs on Fresh** (spy4x/seed#623, 2026-11-04). It runs on
   `@spy4x/preact-server` (spy4x/preact-components), a small layer with Fresh 2's API shape on web
   standards, built by Vite into `apps/mpa/dist/` ([website-server.md](website-server.md)). The
@@ -129,7 +122,19 @@ pointer. Do not edit accepted decisions in place.
 
 ## Traps in this codebase
 
-These cost real time to find. Do not rediscover them.
+### Engine decisions and live runs
+
+- `deno task engine:tick` records decisions. To inspect the queue without saving a pass, use
+  `deno task engine:tick --dry-run`. Only the [dispatcher](homelab-engine-jobs.md#the-engine-dispatcher)
+  starts the leads the tick selects, after the transaction commits.
+- A project defaults to shadow mode unless its `queue_projects` row sets `shadow = false`.
+  A `would_start` decision therefore produces no run. Check the
+  [project settings](engine-projects.md#set-a-project-live) before debugging the runner.
+- A merge can precede its migration. The [engine update](homelab-engine-jobs.md#the-engine-update)
+  deploys green commits from its own clone. Check [all pending migrations](homelab.md#after-a-merge-that-adds-a-migration)
+  before assuming the live database matches `main`.
+
+**Traps inherited from Seed**
 
 ### 1. Deno workspace test discovery
 

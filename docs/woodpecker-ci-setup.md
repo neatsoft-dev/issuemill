@@ -198,14 +198,12 @@ Woodpecker keeps crons on the server, not in the workflow files, so create it on
 The schedule takes five fields (minute, hour, day of month, month, day of week) or a descriptor such
 as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 
-## Deploy is not wired up
+## How a merge reaches the live instance
 
-Deploys run from a developer's machine with `deno task deploy` ([Deploy an
-update](deploy-updates.md)). `.woodpecker/deploy.yml.example` holds an old build and
-deploy pipeline. Woodpecker ignores it because of the extension, and its steps have never run:
-its header lists what would have to change first, among them that it waits for `ci` alone, since a
-push runs no `ci-browser.yml`. This guide documents no secrets or SSH keys for it, because nothing
-reads them.
+Woodpecker runs the checks. It does not deploy Issuemill. Once the checks on `main` are green,
+the engine update normally deploys the merge on its next pass, within about five minutes.
+If the database still lacks a migration, see
+[After a merge that adds a migration](homelab.md#after-a-merge-that-adds-a-migration).
 
 ## Activating a repository
 
