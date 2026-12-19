@@ -4107,13 +4107,23 @@ Deno.test(`a new head after the owner was asked takes the normal path`, async ()
   expect(asks.asked).toEqual([])
 })
 
-Deno.test(`a second lead run waits for room, recording nothing`, async () => {
+Deno.test(`a second lead run waits for room without reading GitHub, CI or logs (#1488)`, async () => {
   const fakes = { ...leftBy(true, RedAct.Lead), room: roomOf(0) }
-  const { heads, log } = await run([candidate()], redOn(REAL), undefined, fakes)
+  const { fake, ci, heads, log } = await run([candidate()], redOn(REAL), undefined, fakes)
   expect(log).toEqual([
     `merge-green: ${PR} held: no room for a lead run: rostok has 0 of 0 lead runs`,
   ])
+  expect([fake.calls.length, ci.reads.length, ci.logReads.length]).toEqual([0, 0, 0])
   expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
+})
+
+Deno.test(`a head whose second lead run ended asks the owner even with no room`, async () => {
+  const fakes = { ...leftBy(true, RedAct.Lead, RedAct.Retaken), room: roomOf(0) }
+  const { asks, log } = await run([candidate()], redOn(REAL), undefined, fakes)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: asked the owner about its red head aaaaaaa after two lead runs`,
+  ])
+  expect(asks.asked.length).toBe(1)
 })
 
 Deno.test(`a shadow PR whose red head a lead run took is not held early and records nothing`, async () => {

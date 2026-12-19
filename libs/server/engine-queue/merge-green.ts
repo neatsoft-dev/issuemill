@@ -1282,6 +1282,11 @@ async function settlePull(
     const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
     if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
     if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
+    // A head whose second lead run ended goes on to the owner's ask, which needs no room.
+    if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
+      const full = await deps.room.why(pr.item)
+      if (full) return [`${pr.pr} held: no room for a lead run: ${full}`]
+    }
   }
   const view = await deps.github.mergeView(pr.pr)
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
