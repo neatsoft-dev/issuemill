@@ -1954,6 +1954,13 @@ The row stays: the next streak counts only runs started after it.
 
 ## Set the load limits
 
+`ENGINE_CI_PENDING_REPO_LIMIT` sets a separate limit for starting full CI. It defaults to 6
+when unset or invalid. Above the limit, the merge sweep leaves that repository’s
+`[WIP]` titles and missing-check body edits for the next sweep. At or below the limit it proceeds.
+Set 0 to wait until that repository has no pending workflows. The sweep reads Woodpecker's
+`queue/info` once on demand and counts pending workflows by their `repo` label. If the read
+fails, the sweep proceeds.
+
 The command `engine.load_limits.set` sets the engine's own load-hold limits, all five at once:
 
 ```json

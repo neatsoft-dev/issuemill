@@ -81,6 +81,7 @@ Deno.test(`reads the owner, the tooling repositories and the folders`, () => {
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/srv/notes`,
     timeZone: `Europe/Berlin`,
+    ciPendingRepoLimit: 6,
     woodpeckerUrl: `https://ci.example.com`,
   })
 })
@@ -130,6 +131,7 @@ Deno.test(`no tooling repositories, the memory checkout in the code root and UTC
     codeRoot: `/home/u/sync/code`,
     memoryDir: `/home/u/sync/code/memory`,
     timeZone: `UTC`,
+    ciPendingRepoLimit: 6,
     woodpeckerUrl: null,
   })
   expect(readTimeZone(env({ ENGINE_TIME_ZONE: `  ` }))).toBe(`UTC`)
@@ -310,4 +312,13 @@ Deno.test(`invalid group pools cannot silently route projects to default account
       `ENGINE_GROUP_POOLS`,
     )
   }
+})
+
+Deno.test(`the full CI limit defaults to six and accepts zero`, () => {
+  expect(readInstall(env(BASE)).ciPendingRepoLimit).toBe(6)
+  const limit = (value: string) =>
+    readInstall(env({ ...BASE, ENGINE_CI_PENDING_REPO_LIMIT: value })).ciPendingRepoLimit
+  expect(limit(`0`)).toBe(0)
+  expect(limit(`12`)).toBe(12)
+  expect(limit(`-1`)).toBe(6)
 })

@@ -236,6 +236,7 @@ or malformed value stops it there with a message that names the variable.
 | `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts and the lead runs       |
 | `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |
 | `ENGINE_TIME_ZONE`     | no       | The IANA zone of the engine's calendar days, such as `Europe/Berlin`; UTC when empty      |
+| `ENGINE_CI_PENDING_REPO_LIMIT` | no | [Pending workflows per repository](engine-queue.md#set-the-load-limits) before full CI waits (default 6) |
 | `ENGINE_WOODPECKER_URL` | no      | Your Woodpecker's https origin, such as `https://ci.example.com`; empty turns it off      |
 
 `ENGINE_WOODPECKER_URL` is the only server the Woodpecker token (`WOODPECKER_CI_TOKEN` in the

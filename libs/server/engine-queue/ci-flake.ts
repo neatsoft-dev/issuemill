@@ -558,11 +558,14 @@ export function pipelineRef(url: string): PipelineRef | null {
   return id ? { id, number } : null
 }
 
+const Queue = type({ pending: type({ labels: { repo: `string` } }).array() })
 /** The part of a Woodpecker repository read: its time limit in minutes. */
 const Repo = type({ timeout: `number.integer > 0` })
 
 /** What merge on green reads from Woodpecker, and its one write. */
 export interface CiPipelines {
+  /** One repository label per pending workflow, or null when the queue is unreadable. */
+  pendingRepos?(): Promise<string[] | null>
   /**
    * The pipeline with its repository's `timeout`, or `null` when it cannot be read. A repository
    * that cannot be read leaves `timeout` out.
@@ -589,6 +592,10 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     }
   }
   return {
+    async pendingRepos() {
+      const queue = Queue(await call(`queue/info`))
+      return queue instanceof type.errors ? null : queue.pending.map(({ labels }) => labels.repo)
+    },
     async pipeline({ id, number }) {
       const read = Pipeline(await call(`repos/${id}/pipelines/${number}`))
       if (read instanceof type.errors) return null

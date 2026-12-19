@@ -38,6 +38,8 @@ export interface Install {
    * the Woodpecker-only parts off (the CI backlog, pipeline watches, restarts, webhook resends).
    */
   woodpeckerUrl: string | null
+  /** Pending workflows a repository may have before full CI waits for another sweep. */
+  ciPendingRepoLimit: number
   /** Ordered eligible accounts and the Claude fallback for each opted-in group. */
   groupPools?: typeof GroupPools.infer
 }
@@ -151,6 +153,9 @@ export function readInstall(env: EnvReader): Install {
     throw new Error(`ENGINE_GROUP_POOLS must list unique groups with accounts including claude`)
   }
   const woodpeckerUrl = readWoodpeckerUrl(env)
+  const limit = type(`string.integer.parse`).to(`number.integer >= 0`)(
+    env.get(`ENGINE_CI_PENDING_REPO_LIMIT`)?.trim(),
+  )
   return {
     owner,
     checkouts,
@@ -160,6 +165,7 @@ export function readInstall(env: EnvReader): Install {
     memoryDir,
     timeZone,
     woodpeckerUrl,
+    ciPendingRepoLimit: limit instanceof type.errors ? 6 : limit,
     ...(pools.length ? { groupPools: pools } : {}),
   }
 }

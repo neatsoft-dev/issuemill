@@ -19,6 +19,7 @@ export const TEST_INSTALL: Install = {
   codeRoot: `/home/u/sync/code`,
   memoryDir: `/home/u/sync/code/memory`,
   timeZone: `Asia/Ho_Chi_Minh`,
+  ciPendingRepoLimit: 6,
   woodpeckerUrl: `https://ci.example.com`,
 }
 

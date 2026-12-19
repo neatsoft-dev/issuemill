@@ -2144,6 +2144,60 @@ const WIP_TRIGGERED = `${WIP_HOLD}; triggered a pipeline at aaaaaaa by editing t
 const GREEN_WIP = woodpecker(`wip`, 1, `SUCCESS`)
 const PENDING_WIP = woodpecker(`wip`, 1)
 
+const BACKLOG = `merge-green: ${PR} held: 7 pending workflows exceed the repository limit of 6`
+
+Deno.test(`at the limit only one held PR in a repository starts full CI per sweep`, async () => {
+  const prs = [5, 6, 7, 8].map((number) => `${REPO}#${number}`)
+  const { writes } = await run(prs.map((pr) => listed({ pr })), (gh, { ci }) => {
+    ci.pendingRepos = () => Promise.resolve(Array(6).fill(REPO))
+    for (const pr of prs) gh.mergeViews.set(pr, view({ title: `[WIP] feat: thing` }))
+  })
+  expect(writes).toHaveLength(1)
+})
+
+Deno.test(`a full CI backlog delays webhook redelivery without claiming the head`, async () => {
+  const { fake, heads, log } = await run([listed()], (gh, { ci }) => {
+    ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])(gh)
+  })
+  expect(fake.redelivered).toEqual([])
+  expect(heads.rows.has(row(RedAct.Redelivered))).toBe(false)
+  expect(log).toEqual([BACKLOG])
+})
+
+Deno.test(`a full CI backlog keeps [WIP] on one repository and lets another start`, async () => {
+  const { writes, log } = await run([listed(), listed({ pr: NEXT })], (gh, { ci }) => {
+    ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+    gh.mainCommits.set(`acme/ringmaster`, GREEN_MAIN)
+    for (const pr of [PR, NEXT]) gh.mergeViews.set(pr, view({ title: `[WIP] feat: thing` }))
+  })
+  expect(log).toEqual([BACKLOG, `merge-green: ${NEXT} dropped [WIP], the full pipeline runs next`])
+  expect(writes).toEqual([
+    [`gh`, `pr`, `edit`, `7`, `--repo`, `acme/ringmaster`, `--title`, `feat: thing`],
+  ])
+})
+
+for (
+  const [name, pull] of [
+    [`no checks`, unchecked(TRIGGER_MINUTES)],
+    [`only its wip check`, view({ statusCheckRollup: [GREEN_WIP] })],
+  ] as const
+) {
+  Deno.test(`a full CI backlog delays the body edit for a head with ${name}`, async () => {
+    const fakes = pendingFor(PAST_STUCK)
+    fakes.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+    fakes.gh.mergeViews.set(PR, pull)
+    const { log } = await run([listed()], undefined, undefined, fakes)
+    expect(log).toEqual([BACKLOG])
+    expect(fakes.gh.triggered).toEqual([])
+    expect(fakes.leads.started).toEqual([])
+    expect(fakes.heads.rows.has(row(RedAct.Triggered))).toBe(false)
+    fakes.ci.pendingRepos = () => Promise.resolve([])
+    await run([listed()], undefined, undefined, fakes)
+    expect(fakes.gh.triggered).toEqual([PR])
+  })
+}
+
 Deno.test(`a non-WIP head with only its wip check for 10 minutes gets a pipeline triggered`, async () => {
   const { fake, heads, leads, log } = await staleSweep(WIP_MINUTES, staleOn([GREEN_WIP], null))
   expect(fake.triggered).toEqual([PR])

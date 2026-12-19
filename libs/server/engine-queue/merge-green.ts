@@ -30,6 +30,7 @@ import {
   redSteps,
 } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
+import { fullCiPace } from "./full-ci-pace.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import {
   checkState,
@@ -680,6 +681,10 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   log(line: string): void
 }
 
+interface MergeSweep extends MergeDeps {
+  pace: ReturnType<typeof fullCiPace>
+}
+
 /**
  * What to add to the hold of `pr`, whose head has no checks in the fresh read `view`, or `null`.
  * Once {@link REDELIVER_AFTER_MS} passed since the owner's gate comment on the head, its webhook
@@ -689,7 +694,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
  * a later sweep looks again. From {@link TRIGGER_AFTER_MS} on, {@link triggerLost} replaces the
  * redelivery. A shadow PR only says what would happen.
  */
-async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
+async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: MergeSweep) {
   const marker = `<!-- gate-passed ${pr.head} -->`
   const gate = (view.comments ?? []).findLast((comment) =>
     comment.author?.login === install().owner && comment.body.slice(0, TEXT_MAX).includes(marker)
@@ -697,10 +702,18 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
   const waited = deps.now().getTime() - Date.parse(gate?.createdAt ?? ``)
   // No gate time reads as NaN, which never reaches the wait.
   if (!(waited >= REDELIVER_AFTER_MS)) return null
-  if (waited >= TRIGGER_AFTER_MS) return (await triggerLost(pr, deps)).note
+  if (waited >= TRIGGER_AFTER_MS) {
+    const trigger = await triggerLost(pr, deps)
+    return `held` in trigger ? trigger : trigger.note
+  }
   const head = pr.head.slice(0, 7)
   if (!pr.live) return `would redeliver its lost webhook at ${head}`
-  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Redelivered, pr.item)) {
+  const claimed = await deps.redHeads.has(pr.pr, pr.head, RedAct.Redelivered)
+  if (!claimed) {
+    const held = await deps.pace(pr.pr)
+    if (held) return { held }
+  }
+  if (claimed || !await deps.redHeads.claim(pr.pr, pr.head, RedAct.Redelivered, pr.item)) {
     return `its webhook was redelivered once at ${head} already`
   }
   const sent = await deps.github.redeliverPull(pr.pr, pr.head).catch((error) => ({
@@ -726,11 +739,16 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
  */
 async function triggerLost(
   pr: MergeCandidate,
-  deps: MergeDeps,
-): Promise<{ note: string; sent: boolean }> {
+  deps: MergeSweep,
+): Promise<{ note: string; sent: boolean } | { held: string }> {
   const head = pr.head.slice(0, 7)
   if (!pr.live) return { note: `would trigger a pipeline at ${head}`, sent: false }
-  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Triggered, pr.item)) {
+  const claimed = await deps.redHeads.has(pr.pr, pr.head, RedAct.Triggered)
+  if (!claimed) {
+    const held = await deps.pace(pr.pr)
+    if (held) return { held }
+  }
+  if (claimed || !await deps.redHeads.claim(pr.pr, pr.head, RedAct.Triggered, pr.item)) {
     return { note: `a pipeline was triggered once at ${head} already`, sent: false }
   }
   const error = await deps.github.triggerPipeline(pr.pr, pr.head).then(() => null, messageOf)
@@ -815,7 +833,7 @@ async function settleRed(
   view: MergeView,
   main: MainRead,
   urls: string[],
-  deps: MergeDeps,
+  deps: MergeSweep,
 ): Promise<string> {
   const repo = repoOf(pr.pr)
   const onMain = await heldForMain(pr, main, urls, deps.ci)
@@ -1101,7 +1119,7 @@ async function settleBehind(
 async function settleCanceled(
   pr: MergeCandidate,
   pipelines: PipelineRef[],
-  deps: MergeDeps,
+  deps: MergeSweep,
 ): Promise<string> {
   const head = pr.head.slice(0, 7)
   const what = `${pipelines.length} canceled pipeline(s)`
@@ -1168,7 +1186,7 @@ async function holdChecks(
   pr: MergeCandidate,
   why: string,
   line: string,
-  deps: MergeDeps,
+  deps: MergeSweep,
   rollup: Rollup = [],
 ) {
   if (!pr.live) return line
@@ -1177,6 +1195,7 @@ async function holdChecks(
   // Woodpecker can start no pipeline for a title edit made while the wip pipeline runs.
   if (why === ONLY_WIP && waited >= WIP_TRIGGER_AFTER_MS) {
     const trigger = await triggerLost(pr, deps)
+    if (`held` in trigger) return trigger.held
     line = `${line}; ${trigger.note}`
     if (trigger.sent) return line
   }
@@ -1321,7 +1340,7 @@ async function settleBehindPull(
  */
 async function settlePull(
   pr: MergeCandidate,
-  deps: MergeDeps,
+  deps: MergeSweep,
   defer: readonly Defer[],
   behindUpdated = new Set<string>(),
   outOfDate = false,
@@ -1347,6 +1366,7 @@ async function settlePull(
   const head = pr.head.slice(0, 7)
   if (decided.act === MergeAct.Hold) {
     const lost = decided.why === NO_CHECKS ? await wakeLostPipeline(pr, view, deps) : null
+    if (lost && typeof lost !== `string`) return [`${pr.pr} ${lost.held}`]
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
     const rollup = view.statusCheckRollup ?? []
@@ -1366,6 +1386,8 @@ async function settlePull(
   }
   if (decided.act === MergeAct.DropWip) {
     if (!pr.live) return [`${pr.pr} would drop ${WIP}`]
+    const held = await deps.pace(pr.pr)
+    if (held) return [`${pr.pr} ${held}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
     await deps.github.dropWip(pr.pr, decided.title)
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
@@ -1466,8 +1488,9 @@ async function issuesHold(
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
-  deps: MergeDeps,
+  ports: MergeDeps,
 ): Promise<void> {
+  const deps = { ...ports, pace: fullCiPace(ports.ci) }
   const held = new Map<string, { count: number; why: string }>()
   for (const { item, stopped } of candidates) {
     if (stopped === null) continue
@@ -1544,7 +1567,7 @@ function stopped(left: number, deps: MergeDeps): boolean {
 /** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */
 async function settleOrLog(
   pr: MergeCandidate,
-  deps: MergeDeps,
+  deps: MergeSweep,
   defer: readonly Defer[],
   behindUpdated = new Set<string>(),
   outOfDate = false,

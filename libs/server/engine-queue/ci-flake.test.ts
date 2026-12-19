@@ -1,4 +1,6 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
+import { fullCiPace } from "./full-ci-pace.ts"
 import { expect } from "@std/expect"
 import {
   actionsRun,
@@ -1189,4 +1191,35 @@ Deno.test(`an oom-killed step beside a step ending on a network fault is restart
     faults: [`oom`, `network`],
   })
   expect(ci.logReads).toEqual([`3/41/8`])
+})
+
+Deno.test(`full CI waits only above six pending workflows of its own repository`, async () => {
+  const pending = [...Array(7).fill(REPO), ...Array(6).fill(`org/app`)]
+    .map((repo) => ({ labels: { repo } }))
+  const { calls, ci } = host(() => Response.json({ pending, running: pending }))
+  const pace = fullCiPace(ci)
+  expect(await pace(`Spy4x/Seed#1`)).toContain(`7 pending`)
+  expect(await pace(`Org/App#2`)).toBeUndefined()
+  expect(await pace(`org/empty#3`)).toBeUndefined()
+  expect(calls.map(({ url }) => url)).toEqual([`https://ci.example.com/api/queue/info`])
+})
+
+Deno.test(`an unreadable queue lets full CI through for the sweep`, async () => {
+  const { calls, ci } = host(() => Response.error())
+  const pace = fullCiPace(ci)
+  expect(await pace(`${REPO}#1`)).toBeUndefined()
+  expect(await pace(`${REPO}#2`)).toBeUndefined()
+  expect(calls).toHaveLength(1)
+})
+
+Deno.test(`a zero full CI limit lets an empty repository start`, async () => {
+  setInstall({ ...TEST_INSTALL, ciPendingRepoLimit: 0 })
+  try {
+    const { ci } = host(() => Response.json({ pending: [{ labels: { repo: REPO } }] }))
+    const pace = fullCiPace(ci)
+    expect(await pace(`${REPO}#1`)).toBeDefined()
+    expect(await pace(`org/empty#2`)).toBeUndefined()
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })
