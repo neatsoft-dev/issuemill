@@ -96,13 +96,13 @@ export async function checkoutMove(options: Options, ports: CheckoutMovePorts): 
     const type = result.stdout.trim()
     return type === `directory` ? Kind.Dir : type === `symbolic link` ? Kind.Link : Kind.File
   }
-  const push = async (title: string, body: string, urgent: boolean) => {
+  const push = async (title: string, body: string, kind: `--notice` | `--urgent`) => {
     const result = await run([
       `deno`,
       `task`,
       `--config=${home}/apps/${APP_DIR}/deno.jsonc`,
       `engine:push`,
-      ...(urgent ? [`--urgent`] : []),
+      kind,
       `--title`,
       title,
       body,
@@ -235,7 +235,7 @@ export async function checkoutMove(options: Options, ports: CheckoutMovePorts): 
       `issuemill: checkout moved`,
       `The checkout is in ${checkout.now} and its worktrees in ${trees.now}, with links at the ` +
         `old paths. The engine runs again.`,
-      false,
+      `--notice`,
     )
     return 0
   } catch (error) {
@@ -248,14 +248,14 @@ export async function checkoutMove(options: Options, ports: CheckoutMovePorts): 
         `issuemill: checkout move stopped`,
         `The checkout move stopped before it moved anything: ${error.message}. The engine runs ` +
           `again. Rerun the move when it is fixed.`,
-        true,
+        `--urgent`,
       )
     } else {
       await push(
         `issuemill: checkout move failed`,
         `The checkout move failed: ${error.message}. The engine stays stopped. Read the journal ` +
           `of ${UNIT_PREFIX}-checkout-move, fix it and rerun the move: it finishes the job.`,
-        true,
+        `--urgent`,
       )
     }
     return 1

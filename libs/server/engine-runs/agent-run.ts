@@ -15,8 +15,8 @@ import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
-import { pushArgs } from "@server/engine-pushes/cli.ts"
-import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
+import { PUSH_KINDS, pushArgs } from "@server/engine-pushes/cli.ts"
+import { NTFY_MAX_BYTES } from "@server/engine-pushes/push.ts"
 import { askPush } from "./push-request.ts"
 import { saveIssueLink, saveNote } from "./store.ts"
 
@@ -74,19 +74,13 @@ async function link(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   return { code: 0, body: { success: true, output: `${from} is blocked by ${to}` } }
 }
 
-const PUSH_KINDS: Record<string, PushKind> = {
-  [`--urgent`]: PushKind.Urgent,
-  [`--notice`]: PushKind.Notice,
-  [`--good`]: PushKind.Good,
-}
-
 /**
  * Asks for one push about the run in `ENGINE_RUN_ID`: `--urgent`, `--notice` or `--good` is
  * required. The title and body are checked as `engine:push` checks them; the run's supervisor
  * sends it.
  */
 async function push(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
-  let kind: PushKind | undefined
+  let flag: string | undefined
   const words: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -95,8 +89,8 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
       break
     }
     if (Object.hasOwn(PUSH_KINDS, arg)) {
-      if (kind !== undefined) return usage(`give only one push kind`)
-      kind = PUSH_KINDS[arg]
+      if (flag !== undefined) return usage(`give only one push kind`)
+      flag = arg
     } else if (arg.startsWith(`--`)) {
       return usage(`unknown flag ${arg.slice(0, 40)}`)
     } else {
@@ -107,21 +101,22 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
       break
     }
   }
-  if (kind === undefined) return usage(`push needs --urgent, --notice or --good`)
+  if (flag === undefined) return usage(`push needs --urgent, --notice or --good`)
   if (words.length !== 2) return usage(`push needs a title and a body`)
   const [title, body] = words
   if (!body.trim() || body === `-`) return usage(`the body is empty`)
   if (new TextEncoder().encode(body).length > NTFY_MAX_BYTES) {
     return refuse(`the body is over ${NTFY_MAX_BYTES} bytes`)
   }
+  let parsed
   try {
-    pushArgs([`--title`, title, ...(kind === PushKind.Urgent ? [`--urgent`] : []), `--`, body])
+    parsed = pushArgs([flag, `--title`, title, `--`, body])
   } catch (error) {
     return usage((error as Error).message)
   }
   const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
   if (id instanceof type.errors) return refuse(`push works only inside a run (no ENGINE_RUN_ID)`)
-  if (!await askPush(deps.sql, id.toLowerCase(), { kind, title, body }, deps.now())) {
+  if (!await askPush(deps.sql, id.toLowerCase(), parsed, deps.now())) {
     return refuse(`no running run ${id}`)
   }
   return { code: 0, body: { success: true, output: `asked: the run's supervisor sends it` } }

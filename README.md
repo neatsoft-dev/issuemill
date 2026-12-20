@@ -53,7 +53,7 @@ The engine tells you about real trouble with an [ntfy](https://ntfy.sh) push. Se
 `ENGINE_NTFY_TOKEN`, only when your server asks for one. Then send a test push:
 
 ```sh
-deno task engine:push --title "Test" "Pushes work"
+deno task engine:push --good --title "Test" "Pushes work"
 ```
 
 Without them no push goes out, and this command says why. An administrator can also open the

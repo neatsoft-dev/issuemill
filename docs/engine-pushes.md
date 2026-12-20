@@ -46,7 +46,7 @@ real topic to guard, so the push goes out.
 
 To try a push by hand, pick a topic nobody else uses, subscribe to it in the ntfy app, set
 `ENGINE_NTFY_TOPIC` to it, keep `ENGINE_PUSHES_LIVE=false`, and send one:
-`deno task engine:push --title "Test" "Pushes work"` ([`engine:push`](#enginepush)). Never set
+`deno task engine:push --good --title "Test" "Pushes work"` ([`engine:push`](#enginepush)). Never set
 `ENGINE_PUSHES_LIVE=true` outside the live instance: the owner would get that instance's pushes
 too.
 
@@ -95,12 +95,13 @@ never sent twice; the run goes on.
 ## engine:push
 
 ```sh
-deno task engine:push --title "Deploy done" "seed.example.com is on v2"
+deno task engine:push --good --title "Deploy done" "seed.example.com is on v2"
 printf "CI is red on main" | deno task engine:push --urgent --title "seed: alert" -
 ```
 
-`--urgent` sends an urgent push, otherwise it is good news. The body is the one word after the
-flags, or standard input for `-`, at most 4096 bytes. Inside a run (`ENGINE_RUN_ID` is set) the
+Choose exactly one kind. `--good` counts toward the daily good-news cap. `--notice` sends a
+warning or decision once per title per engine day. `--urgent` sends an urgent alert.
+The body is one argument or standard input for `-`, at most 4096 bytes. Inside a run (`ENGINE_RUN_ID` is set) the
 push records its run. It prints one JSON line: `{ "success": true, "output": "sent to
 ENGINE_NTFY_TOPIC" }` (`sent to the live topic` under `ENGINE_PUSHES_LIVE=true`), or the reason it
 sent nothing with exit code 1. A bad argument exits with 2 and sends nothing.

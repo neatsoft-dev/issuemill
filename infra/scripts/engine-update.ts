@@ -501,10 +501,15 @@ const READ_WHY = `Read why: journalctl --user -u ${engineUnit(`update`)}`
  * answers whether it went out. Fail-open. The clone is no place for it: a push is due exactly when
  * the clone cannot be made or its env file cannot be decrypted, as `engine-update-failed.sh` knows.
  */
-async function push(deps: UpdateDeps, flags: string[], title: string, body: string) {
+async function push(
+  deps: UpdateDeps,
+  kind: `--notice` | `--urgent`,
+  title: string,
+  body: string,
+) {
   const config = `--config=${deps.installation}/deno.jsonc`
   const result = await deps.run(
-    [`deno`, `task`, config, `engine:push`, ...flags, `--title`, title, body],
+    [`deno`, `task`, config, `engine:push`, kind, `--title`, title, body],
     DEADLINE_MS.push,
     deps.installation,
   )
@@ -549,7 +554,7 @@ async function recordSkip(
   const since = new Date(after.held.since).toISOString()
   const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
     READ_WHY
-  if (!(await push(deps, [`--urgent`], `issuemill: update stuck`, body))) {
+  if (!(await push(deps, `--urgent`, `issuemill: update stuck`, body))) {
     await deps.writeState(after)
   }
 }
@@ -563,7 +568,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
     if (await keepPushPipelines(deps.ci, REPO)) {
       await push(
         deps,
-        [],
+        `--notice`,
         `issuemill: Woodpecker updated`,
         `Removed push from Cancel previous pipelines for ${REPO} so merges can deploy.`,
       )
@@ -604,7 +609,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
     if (next.push) {
       const body = `The engine update could not deploy ${short} of ${REPO} ` +
         `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`
-      await push(deps, [`--urgent`], `issuemill: deploy failed`, body)
+      await push(deps, `--urgent`, `issuemill: deploy failed`, body)
     }
     if (failed === null) return { success: true, output: `deployed ${short}` }
     return {

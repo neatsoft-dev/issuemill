@@ -1,5 +1,5 @@
 /**
- * `deno task engine:push --title <t> [--urgent] <body>|-`: one push from any session
+ * `deno task engine:push --title <t> <--urgent|--notice|--good> <body>|-`: one push from any session
  * (docs/engine-pushes.md). Checks its arguments with arktype before anything is sent. Prints
  * nothing itself; the entry script prints the outcome as one JSON line.
  *
@@ -26,12 +26,19 @@ export interface PushCliOutcome {
 
 /** How the command is called. */
 export const USAGE =
-  `engine:push --title <title> [--urgent] [--] <body>|-   (- reads the body from stdin)`
+  `engine:push --title <title> <--urgent|--notice|--good> [--] <body>|-   (- reads the body from stdin)`
+
+/** The kinds accepted by both push commands. */
+export const PUSH_KINDS: Record<string, PushKind> = {
+  [`--urgent`]: PushKind.Urgent,
+  [`--notice`]: PushKind.Notice,
+  [`--good`]: PushKind.Good,
+}
 
 /** The arguments, as typed. A title is one line of visible text. */
 const PushArgs = type({
   title: /^(?=.*\S)[^\p{Cc}]{1,200}$/u,
-  urgent: `boolean`,
+  kind: `${PushKind.Urgent} | ${PushKind.Good} | ${PushKind.Notice}`,
   body: `string`,
 })
 
@@ -44,7 +51,7 @@ const RunId = type(`string.uuid`)
 /** Splits and checks the arguments; throws on a bad one. Every argument after `--` is a word. */
 export function pushArgs(args: readonly string[]): PushArgs {
   let title: string | undefined
-  let urgent = false
+  let kind: PushKind | undefined
   const words: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -52,15 +59,18 @@ export function pushArgs(args: readonly string[]): PushArgs {
       words.push(...args.slice(i + 1))
       break
     }
-    if (arg === `--urgent`) urgent = true
-    else if (arg === `--title`) {
+    if (Object.hasOwn(PUSH_KINDS, arg)) {
+      if (kind !== undefined) throw new Error(`give only one push kind`)
+      kind = PUSH_KINDS[arg]
+    } else if (arg === `--title`) {
       title = args[++i]
       if (title === undefined) throw new Error(`--title needs a value`)
     } else if (arg.startsWith(`--`)) throw new Error(`unknown flag ${arg.slice(0, 40)}`)
     else words.push(arg)
   }
+  if (kind === undefined) throw new Error(`push needs --urgent, --notice or --good`)
   if (words.length !== 1) throw new Error(`give one body, or - to read it from stdin`)
-  const checked = PushArgs({ title, urgent, body: words[0] })
+  const checked = PushArgs({ title, kind, body: words[0] })
   if (checked instanceof type.errors) throw new Error(checked.summary.slice(0, 300))
   return checked
 }
@@ -77,7 +87,7 @@ async function bodyText(source: string, deps: PushCliDeps): Promise<string> {
 }
 
 /**
- * Sends one push: urgent with `--urgent`, good news otherwise, about the run in `ENGINE_RUN_ID`
+ * Sends one push of the requested kind about the run in `ENGINE_RUN_ID`
  * when that holds a run id. A bad argument answers exit code 2 and sends nothing; a push that was
  * not sent answers exit code 1 with the reason.
  */
@@ -86,7 +96,7 @@ export async function main(args: readonly string[], deps: PushCliDeps): Promise<
   try {
     const parsed = pushArgs(args)
     const body = await bodyText(parsed.body, deps)
-    push = { kind: parsed.urgent ? PushKind.Urgent : PushKind.Good, title: parsed.title, body }
+    push = { ...parsed, body }
   } catch (error) {
     return { code: 2, body: { success: false, error: `${(error as Error).message}\n${USAGE}` } }
   }

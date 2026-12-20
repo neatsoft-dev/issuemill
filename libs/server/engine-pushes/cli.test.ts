@@ -24,22 +24,35 @@ function world(env: Record<string, string> = {}, stdin = ``) {
   return { deps, sent }
 }
 
-Deno.test(`a push is good news, or urgent with --urgent, about the run it runs in`, async () => {
-  const w = world({ ENGINE_RUN_ID: RUN_ID.toUpperCase() })
-  expect(await main([`--title`, `Done`, `All green`], w.deps)).toEqual({
-    code: 0,
-    body: { success: true, output: `sent to ENGINE_NTFY_TOPIC` },
-  })
-  await main([`--urgent`, `--title`, `Down`, `API is down`], w.deps)
-  expect(w.sent).toEqual([
-    { push: { kind: PushKind.Good, title: `Done`, body: `All green` }, runId: RUN_ID },
-    { push: { kind: PushKind.Urgent, title: `Down`, body: `API is down` }, runId: RUN_ID },
-  ])
+Deno.test(`#1612: missing, repeated, conflicting or unknown push kinds exit 2 without sending`, async () => {
+  const w = world()
+  for (const flags of [[], [`--good`, `--good`], [`--notice`, `--urgent`], [`--now`]]) {
+    const outcome = await main([...flags, `--title`, `Report`, `body`], w.deps)
+    expect(outcome.code).toBe(2)
+    expect(w.sent).toEqual([])
+  }
 })
+
+for (
+  const [flag, kind] of [
+    [`--good`, PushKind.Good],
+    [`--urgent`, PushKind.Urgent],
+    [`--notice`, PushKind.Notice],
+  ] as const
+) {
+  Deno.test(`${flag} sends the selected kind about the current run`, async () => {
+    const w = world({ ENGINE_RUN_ID: RUN_ID.toUpperCase() })
+    expect(await main([flag, `--title`, `Report`, `body`], w.deps)).toEqual({
+      code: 0,
+      body: { success: true, output: `sent to ENGINE_NTFY_TOPIC` },
+    })
+    expect(w.sent).toEqual([{ push: { kind, title: `Report`, body: `body` }, runId: RUN_ID }])
+  })
+}
 
 Deno.test(`the body comes from stdin for -, and a run id that is not one is ignored`, async () => {
   const w = world({ ENGINE_RUN_ID: `not-a-run` }, `line one\nline two`)
-  expect((await main([`--title`, `Report`, `-`], w.deps)).code).toBe(0)
+  expect((await main([`--good`, `--title`, `Report`, `-`], w.deps)).code).toBe(0)
   expect(w.sent).toEqual([{
     push: { kind: PushKind.Good, title: `Report`, body: `line one\nline two` },
     runId: null,
@@ -62,29 +75,29 @@ Deno.test(`bad arguments exit 2 and send nothing`, async () => {
     [`--title`, `t`, `é`.repeat(NTFY_MAX_BYTES)],
   ]
   for (const args of bad) {
-    const outcome = await main(args, w.deps)
+    const outcome = await main([`--good`, ...args], w.deps)
     expect(outcome.code).toBe(2)
     expect(outcome.body.success).toBe(false)
   }
   const big = world({}, `x`.repeat(NTFY_MAX_BYTES + 1))
-  expect((await main([`--title`, `t`, `-`], big.deps)).code).toBe(2)
+  expect((await main([`--good`, `--title`, `t`, `-`], big.deps)).code).toBe(2)
   expect([...w.sent, ...big.sent]).toEqual([])
 })
 
-Deno.test(`every argument after -- is a word, even one that starts with --`, () => {
-  expect(pushArgs([`--title`, `t`, `--`, `--not a flag`])).toEqual({
-    title: `t`,
-    urgent: false,
-    body: `--not a flag`,
-  })
-  expect(pushArgs([`--title`, `t`, `--`, `--urgent`]).urgent).toBe(false)
+Deno.test(`the title value and the body after -- are literal even when they name kinds`, async () => {
+  const w = world()
+  await main([`--title`, `--good`, `--notice`, `--`, `--urgent`], w.deps)
+  expect(w.sent).toEqual([{
+    push: { title: `--good`, kind: PushKind.Notice, body: `--urgent` },
+    runId: null,
+  }])
   expect(() => pushArgs([`--title`, `t`, `--now`, `--`, `body`])).toThrow(`unknown flag --now`)
 })
 
 Deno.test(`a push that was not sent exits 1 with the reason`, async () => {
   const w = world()
   w.deps.push = () => Promise.resolve({ sent: false, detail: `ENGINE_NTFY_TOPIC is not set` })
-  expect(await main([`--title`, `t`, `b`], w.deps)).toEqual({
+  expect(await main([`--good`, `--title`, `t`, `b`], w.deps)).toEqual({
     code: 1,
     body: { success: false, error: `ENGINE_NTFY_TOPIC is not set` },
   })

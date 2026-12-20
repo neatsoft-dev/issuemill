@@ -277,6 +277,7 @@ Deno.test(`#1538: the update keeps push pipelines and reports the repair once`, 
   ])
   const pushes = ran.filter((command) => command.startsWith(PUSH))
   expect(pushes).toHaveLength(1)
+  expect(pushes[0]).toContain(`${PUSH} --notice --title`)
   expect(pushes[0]).toContain(`Removed push from Cancel previous pipelines`)
 })
 

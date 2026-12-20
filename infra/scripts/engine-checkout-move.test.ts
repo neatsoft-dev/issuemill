@@ -92,7 +92,7 @@ class World {
     if (program === `git`) return this.git(args.slice(2))
     if (program === `deno`) {
       const title = args[args.indexOf(`--title`) + 1]
-      this.pushes.push(args.includes(`--urgent`) ? `urgent: ${title}` : title)
+      this.pushes.push(`${args[args.indexOf(`engine:push`) + 1]} ${title}`)
       return {}
     }
     return this.systemctl(args.slice(1))
@@ -235,7 +235,7 @@ Deno.test(`a fresh host stops the starters, waits, moves both folders, links, re
   expect(w.origin).toBe(`git@github.com:spy4x/issuemill.git`)
   expect(w.active()).toEqual([...STARTERS, `issuemill-engine-import.service`].sort())
   expect(w.files.has(RECORD)).toBe(false)
-  expect(w.pushes).toEqual([`issuemill: checkout moved`])
+  expect(w.pushes).toEqual([`--notice issuemill: checkout moved`])
   // Every starter was stopped, one by one, before the first move.
   const firstMove = w.calls.findIndex((call) => call.startsWith(`mv `))
   for (const name of STARTERS) {
@@ -325,7 +325,7 @@ Deno.test(`a rerun after a kill between the move and the link links, restarts th
   expect(w.calls.filter((call) => call.startsWith(`mv `))).toEqual([])
   expect(w.active()).toEqual([...stored, `issuemill-engine-import.service`].sort())
   expect(w.files.has(RECORD)).toBe(false)
-  expect(w.pushes).toEqual([`issuemill: checkout moved`])
+  expect(w.pushes).toEqual([`--notice issuemill: checkout moved`])
 })
 
 Deno.test(`a stored record is reused: its units stop and start, not the ones active now`, async () => {
@@ -341,6 +341,14 @@ Deno.test(`a stored record is reused: its units stop and start, not the ones act
   ])
 })
 
+Deno.test(`a failure during the move sends an urgent push`, async () => {
+  const w = new World()
+  const reply = w.reply.bind(w)
+  w.reply = (argv) => argv[0] === `mv` ? { code: 1, stderr: `move failed` } : reply(argv)
+  expect(await checkoutMove(OPTIONS, w.ports())).toBe(1)
+  expect(w.pushes).toEqual([`--urgent issuemill: checkout move failed`])
+})
+
 Deno.test(`the wait deadline starts the stopped units again, moves nothing and pushes urgently`, async () => {
   const w = new World()
   w.procs.push({ cwd: OLD_MAIN, until: 300 * MIN })
@@ -350,7 +358,7 @@ Deno.test(`the wait deadline starts the stopped units again, moves nothing and p
   expect(w.paths.get(OLD_MAIN)).toBe(`directory`)
   expect(w.active()).toEqual([...STARTERS, `issuemill-engine-import.service`].sort())
   expect(w.files.has(RECORD)).toBe(false)
-  expect(w.pushes).toEqual([`urgent: issuemill: checkout move stopped`])
+  expect(w.pushes).toEqual([`--urgent issuemill: checkout move stopped`])
 })
 
 Deno.test(`a process in worktrees/ringmaster-prototype does not hold the move`, async () => {
