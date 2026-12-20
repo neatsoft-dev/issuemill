@@ -24,6 +24,7 @@ import { item } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
+const REGISTERED = new Set([`shop`, `seed`, `oko`, `new`, `old`])
 const rowsOf = (...items: QueueItem[]): Rows => ({
   items: new Map(items.map((i) => [i.issue, i])),
   changed: new Set(),
@@ -362,7 +363,7 @@ Deno.test(`what a focus item waits on in another repository is queued first, thr
       waitsOn: [`acme/seed#7`, `acme/seed#8`],
     }),
   )
-  const lines = await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], NOW)
+  const lines = await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)
   expect(lines).toEqual([
     `queued acme/seed#7 first: acme/shop#2 waits on it`,
     `queued acme/oko#5 first: acme/shop#1 waits on it`,
@@ -374,6 +375,48 @@ Deno.test(`what a focus item waits on in another repository is queued first, thr
   })
   expect(rows.items.has(`acme/seed#8`)).toBe(false)
   expect(fake.calls.some((argv) => argv.includes(`stranger/x`))).toBe(false)
+})
+
+Deno.test(`a blocker of a project that is not registered is not queued`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/gone#4`, fake.view(issue(4), `acme/gone`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/gone#4`] }),
+  )
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([])
+  expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
+  expect([...rows.changed]).toEqual([])
+})
+
+Deno.test(`a queued unblock row of a project that is not registered is dropped, not kept as unblock`, async () => {
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/gone#4`] }),
+    item(`acme/gone#4`, { source: `unblock:acme/shop#1`, rank: 0 }),
+  )
+  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], REGISTERED, NOW)
+  expect(lines).toEqual([`dropped acme/gone#4: its project gone is not registered`])
+  expect(rows.items.get(`acme/gone#4`)).toMatchObject({
+    status: QueueStatus.Dropped,
+    reason: `no longer a candidate`,
+    source: `unblock:acme/shop#1`,
+  })
+  expect([...rows.changed]).toEqual([`acme/gone#4`])
+})
+
+Deno.test(`a dropped row of a project that is not registered stays dropped`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/gone#4`, fake.view(issue(4), `acme/gone`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/gone#4`] }),
+    item(`acme/gone#4`, { status: QueueStatus.Dropped, reason: `no longer a candidate` }),
+  )
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW))
+    .toEqual([])
+  expect(rows.items.get(`acme/gone#4`)).toMatchObject({
+    status: QueueStatus.Dropped,
+    source: `backlog`,
+  })
+  expect([...rows.changed]).toEqual([])
 })
 
 Deno.test(`a plan keeps a claimed item claimed and only gives it the new title`, () => {
@@ -403,7 +446,7 @@ Deno.test(`a claimed blocker is not turned into a queued unblock item`, async ()
     item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`] }),
     claimed,
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([])
   expect(rows.items.get(`acme/seed#7`)).toMatchObject({
     status: QueueStatus.Claimed,
     rank: 4,
@@ -415,7 +458,9 @@ Deno.test(`a claimed blocker is not turned into a queued unblock item`, async ()
 Deno.test(`a claimed unblock item no walk reaches is not released`, async () => {
   const source = `unblock:acme/shop#1`
   const rows = rowsOf(item(`acme/seed#7`, { status: QueueStatus.Claimed, rank: 0, source }))
-  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], REGISTERED, NOW)).toEqual(
+    [],
+  )
   expect(rows.items.get(`acme/seed#7`)).toMatchObject({ rank: 0, source })
   expect([...rows.changed]).toEqual([])
 })
@@ -429,7 +474,7 @@ Deno.test(`a blocker in the root's own repository is left to its plan, an unread
       waitsOn: [`acme/shop#3`, `acme/seed#4`],
     }),
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([])
   expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
 })
 
@@ -438,7 +483,7 @@ Deno.test(`an unblock item no waiting item reaches is released behind the queue`
     item(`acme/seed#1`, { rank: 7 }),
     item(`acme/oko#2`, { source: `unblock:acme/shop#1`, rank: 0 }),
   )
-  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], NOW)
+  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], REGISTERED, NOW)
   expect(lines).toEqual([`released acme/oko#2: acme/shop#1 no longer waits on it`])
   expect(rows.items.get(`acme/oko#2`)).toMatchObject({ source: `backlog`, rank: 8 })
 })
@@ -460,7 +505,7 @@ for (const status of [QueueStatus.Blocked, QueueStatus.Done]) {
       item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/oko#4`] }),
       item(`acme/oko#4`, { status, reason: `kept` }),
     )
-    expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], NOW)).toEqual([])
+    expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([])
     expect(rows.items.get(`acme/oko#4`)).toMatchObject({
       status,
       reason: `kept`,
@@ -485,7 +530,7 @@ Deno.test(`what a parked run waits on in another repository is queued first`, as
   const fake = fakeGh()
   fake.views.set(`acme/oko#4`, fake.view(issue(4), `acme/oko`))
   const rows = rowsOf(item(`acme/shop#1`, { rank: 0, waitsOn: [`acme/oko#4`] }))
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], NOW)).toEqual([
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([
     `queued acme/oko#4 first: acme/shop#1 waits on it`,
   ])
 })
@@ -493,7 +538,9 @@ Deno.test(`what a parked run waits on in another repository is queued first`, as
 Deno.test(`a done unblock item no walk reaches is not released to the backlog`, async () => {
   const done = { source: `unblock:acme/shop#1`, status: QueueStatus.Done, rank: 0 }
   const rows = rowsOf(item(`acme/oko#2`, done))
-  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`acme/shop`], REGISTERED, NOW)).toEqual(
+    [],
+  )
   expect(rows.items.get(`acme/oko#2`)).toMatchObject(done)
 })
 
@@ -693,7 +740,7 @@ Deno.test(`a blocker with a stale in-progress claim is queued first, a live clai
       waitsOn: [`acme/oko#4`, `acme/oko#5`],
     }),
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], NOW)).toEqual([
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)).toEqual([
     `queued acme/oko#4 first: acme/shop#1 waits on it`,
   ])
 })
@@ -745,7 +792,7 @@ Deno.test(`a focus item replan puts in waiting gets its blocker in another repos
   const github = ghCli(fake.exec)
   replan(rows, plan(`acme/shop#1`), NO_MERGES)
   await waitOnBlockers(rows, github, plan(`acme/shop#1`), NO_MERGES)
-  expect(await queueBlockers(rows, github, [`acme/shop`], NOW)).toEqual([
+  expect(await queueBlockers(rows, github, [`acme/shop`], REGISTERED, NOW)).toEqual([
     `queued acme/seed#4 first: acme/shop#1 waits on it`,
   ])
   expect(rows.items.get(`acme/seed#4`)).toMatchObject({
@@ -768,7 +815,7 @@ Deno.test(`a renamed repository's issue waits on a same-repository blocker GitHu
     status: QueueStatus.Waiting,
     waitsOn: [`acme/shop#3`],
   })
-  expect(await queueBlockers(rows, github, [`acme/shop`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, github, [`acme/shop`], REGISTERED, NOW)).toEqual([])
   expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
 })
 
@@ -864,7 +911,8 @@ Deno.test(`a blocker under its repository's new name is same-repository to the u
   const rows = rowsOf(
     item(`acme/old#6`, { status: QueueStatus.Waiting, waitsOn: [`acme/new#5`] }),
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/old`], NOW, RENAMED)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`acme/old`], REGISTERED, NOW, RENAMED))
+    .toEqual([])
   expect([...rows.items.keys()]).toEqual([`acme/old#6`])
 })
 

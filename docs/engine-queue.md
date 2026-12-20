@@ -353,8 +353,9 @@ Any other database error still fails the whole pass, which starts nothing.
    name ([Renamed repositories](#renamed-repositories)). Then
    each condition wake queues its issue. Every tick, planned or not, what
    a waiting focus item waits on in another repository is queued first as an unblock item (source
-   `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
-   copied onto the items.
+   `unblock:<item>`, rank 0), outside its project's lead limit, unless its project is not
+   registered (no run can start for it, so a queued unblock row it has is dropped as `no longer a
+   candidate`), and the `exclusive` label is copied onto the items.
 
    **The lower limits** are read next, unless the load hold holds the pass. They are
    `cpu_pressure_other_percent` and `ci_pending_other_limit`, in the same formats as the upper

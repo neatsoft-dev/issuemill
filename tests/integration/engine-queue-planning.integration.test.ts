@@ -31,6 +31,7 @@ import {
   github,
   items,
   JSR,
+  leftRow,
   liveShop,
   meta,
   NOW,
@@ -1053,6 +1054,13 @@ async function seedBlocks(sql: postgres.Sql, arrange: (fake: FakeGh) => Promise<
   ])
 }
 
+/**
+ * A queued row of unregistered seed's issue 4 that the plan keeps (it has a stored merge), since
+ * `queueBlockers` no longer queues one as a blocker.
+ */
+const seedParked = (sql: postgres.Sql) =>
+  leftRow(sql, `${SEED}#4`, { merges: [{ pr: `${SEED}#9`, head: `a`.repeat(40) }] })
+
 Deno.test(`an item of a project live in queue_projects starts`, async () => {
   await withSchema(async (sql) => {
     expect(
@@ -1112,7 +1120,7 @@ Deno.test(`an item of a project only projects_added holds would start`, async ()
 
 Deno.test(`an item of an unregistered project is skipped and takes no slot under the ceiling`, async () => {
   await withSchema(async (sql) => {
-    expect(await seedBlocks(sql, () => Promise.resolve())).toEqual([
+    expect(await seedBlocks(sql, () => seedParked(sql))).toEqual([
       [DecisionKind.Skipped, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
       [DecisionKind.WouldStart, `${SHOP}#2`],
@@ -1120,10 +1128,37 @@ Deno.test(`an item of an unregistered project is skipped and takes no slot under
   })
 })
 
+Deno.test(`an unblock item of an unregistered project is dropped and never skipped as not registered`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 5)
+    await planned(sql)
+    const fake = github(P1(1))
+    fake.blockedBy.set(`${SHOP}#1`, [
+      { number: 4, state: `open`, repository_url: `https://api.github.com/repos/${SEED}` },
+    ])
+    fake.views.set(`${SEED}#4`, fake.view(issue(4, [`p4-low`]), SEED))
+    await leftRow(sql, `${SEED}#4`)
+    await sql`UPDATE queue_items SET source = ${`unblock:${SHOP}#1`} WHERE issue = ${`${SEED}#4`}`
+    const skips: number[] = []
+    for (let tickNo = 0; tickNo < 3; tickNo++) {
+      await tick(deps(sql, fake))
+      skips.push((await decisions(sql)).filter((d) => d.reason === notRegistered(`seed`)).length)
+    }
+    expect(skips).toEqual([0, 0, 0])
+    expect((await items(sql)).find((row) => row.issue === `${SEED}#4`)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `no longer a candidate`,
+    })
+  })
+})
+
 Deno.test(`an item of an unregistered project is skipped even when it finishes a merge`, async () => {
   await withSchema(async (sql) => {
     expect(
-      await seedBlocks(sql, () => oldItem(sql, `${SEED}#4`, { merges: { pr: 12 } })),
+      await seedBlocks(sql, async () => {
+        await seedParked(sql)
+        await oldItem(sql, `${SEED}#4`, { merges: { pr: 12 } })
+      }),
     ).toEqual([
       [DecisionKind.Skipped, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
@@ -1135,7 +1170,10 @@ Deno.test(`an item of an unregistered project is skipped even when it finishes a
 Deno.test(`an item of an unregistered project is skipped even when it holds a handoff`, async () => {
   await withSchema(async (sql) => {
     expect(
-      await seedBlocks(sql, () => oldItem(sql, `${SEED}#4`, { handoff: `Next: open the PR.` })),
+      await seedBlocks(sql, async () => {
+        await seedParked(sql)
+        await oldItem(sql, `${SEED}#4`, { handoff: `Next: open the PR.` })
+      }),
     ).toEqual([
       [DecisionKind.Skipped, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],

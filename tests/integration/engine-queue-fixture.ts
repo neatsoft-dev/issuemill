@@ -253,6 +253,18 @@ export const held = async (sql: postgres.Sql) =>
 export const loadHolds = (sql: postgres.Sql) =>
   sql`SELECT tick_id, at, signal, value, lim, let_through FROM tick_load_holds ORDER BY at`
 
+/** Adds a queue row for `ref` that a run left, queued unless `over` says otherwise. */
+export const leftRow = (
+  sql: postgres.Sql,
+  ref: string,
+  over: { status?: QueueStatus; handoff?: string; merges?: unknown[] } = {},
+) =>
+  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff, merges,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'backlog', 0,
+      ${over.status ?? QueueStatus.Queued}, ${over.handoff ?? null},
+      ${over.merges ? sql.json(over.merges as never) : null}, ${NOW}, ${NOW})`
+
 /** Adds a queued row of the new queue on `ref`, as a run's end leaves it. */
 export const settledRow = (
   sql: postgres.Sql,

@@ -431,7 +431,9 @@ const BLOCKERS_LEFT = [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Don
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on in another
  * repository, so a focus project never stalls on another project's issue. Walks each waiting
  * item's `waitsOn`, each ref under its registered name (`canon`), and on through what those
- * blockers wait on. Each open `<owner>/` issue found
+ * blockers wait on. A blocker of a project not in `registered` is not walked or queued, since no
+ * run can start for it: a queued unblock row it already has is dropped (`no longer a candidate`),
+ * so the pass stops skipping it every tick. Each open `<owner>/` issue found
  * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
  * at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
@@ -446,6 +448,7 @@ export async function queueBlockers(
   rows: Rows,
   github: GitHub,
   focus: readonly string[],
+  registered: ReadonlySet<string>,
   now: Date,
   canon: Canon = asIs,
 ): Promise<string[]> {
@@ -463,6 +466,7 @@ export async function queueBlockers(
     const { root, waitsOn } = work.shift()!
     for (const ref of waitsOn.map(canon)) {
       if (!ISSUE_REF.test(ref) || !isOwnRef(ref) || seen.has(ref)) continue
+      if (!registered.has(projectOf(ref))) continue
       seen.add(ref)
       const row = items.get(ref)
       if (row && waits(row)) work.push({ root, waitsOn: row.waitsOn })
@@ -495,6 +499,17 @@ export async function queueBlockers(
     if (!isUnblock(item.source) || seen.has(item.issue)) continue
     if (item.status === QueueStatus.Claimed || item.status === QueueStatus.Done) continue
     const root = item.source.slice(UNBLOCK.length)
+    if (item.status === QueueStatus.Queued && !registered.has(item.project)) {
+      Object.assign(item, {
+        status: QueueStatus.Dropped,
+        reason: `no longer a candidate`,
+        waitsOn: [],
+        handoff: null,
+      })
+      changed.add(item.issue)
+      lines.push(`dropped ${item.issue}: its project ${item.project} is not registered`)
+      continue
+    }
     item.source = `backlog`
     item.rank = ++next
     changed.add(item.issue)

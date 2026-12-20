@@ -37,6 +37,7 @@ import {
   github,
   held,
   items,
+  leftRow,
   livePassInputs,
   liveShop,
   loadHolds,
@@ -459,18 +460,6 @@ Deno.test(`a new plan keeps an unlisted merge_after item queued and drops a merg
   })
 })
 
-/** Adds a queue row for `ref` that a run left, queued unless `over` says otherwise. */
-const leftRow = (
-  sql: postgres.Sql,
-  ref: string,
-  over: { status?: QueueStatus; handoff?: string; merges?: unknown[] } = {},
-) =>
-  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff, merges,
-      planned_at, updated_at)
-    VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'backlog', 0,
-      ${over.status ?? QueueStatus.Queued}, ${over.handoff ?? null},
-      ${over.merges ? sql.json(over.merges as never) : null}, ${NOW}, ${NOW})`
-
 /** What a run left on `ref`'s row. */
 async function leftOf(sql: postgres.Sql, ref: string) {
   const [row] = await sql`SELECT status, reason, handoff, merges FROM queue_items
@@ -548,6 +537,7 @@ async function tickBlockedBySeed(sql: postgres.Sql) {
 Deno.test(`a dropped blocker queued again starts without its old handoff`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('seed', ${SEED})`
     await leftRow(sql, `acme/seed#4`, { status: QueueStatus.Dropped, handoff: `H` })
     await tickBlockedBySeed(sql)
     expect((await leftOf(sql, `acme/seed#4`)).status).toBe(QueueStatus.Queued)
@@ -558,6 +548,7 @@ Deno.test(`a dropped blocker queued again starts without its old handoff`, async
 Deno.test(`a blocker the plan drops and the same pass queues again loses its handoff`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('seed', ${SEED})`
     await leftRow(sql, `acme/seed#4`, { handoff: `H` })
     const result = await tickBlockedBySeed(sql)
     expect(result?.lines).toContain(`queued acme/seed#4 first: acme/shop#1 waits on it`)
@@ -1503,5 +1494,51 @@ Deno.test(`standby: under a load hold a pass the ceiling stops keeps no new work
     expect(result?.standby).toEqual([])
     expect(result?.hold).toBeUndefined()
     expect(await loadHolds(sql)).toEqual([])
+  })
+})
+
+Deno.test(`standby: the walk past a full ceiling writes no skipped row for a stopped project's item`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await rankedPass(sql, 1, 0)
+    open(open(fake, SHOP, P1(1), P1(2)), SEED, P1(3))
+    await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('seed', 'broken CI', 1)`
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)).toEqual([[DecisionKind.Start, `${SHOP}#1`, START], [
+      DecisionKind.Stopped,
+      null,
+      `1 of 1 lead runs are active overall`,
+    ]])
+  })
+})
+
+Deno.test(`standby: items a project's exclusive item holds back do not use up the tries`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 5, 0)
+    await project(sql, SEED, 1, 1)
+    for (const repo of [SHOP, SEED]) await planned(sql, repo)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('shop', FALSE, ${NOW}), ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    await meta(sql, `max_leads`, `10`)
+    await leadIn(sql, `seed`)
+    for (let n = 1; n <= 5; n++) await ownQueued(sql, n, n === 1)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at)
+      VALUES (${uuidV7()}, ${`${SEED}#6`}, 'seed', 't', 'p1', 6, ${QueueStatus.Queued}, ${NOW},
+        ${NOW})`
+    const fake = open(
+      github(issue(1, [`p1-critical`, `exclusive`]), P1(2), P1(3), P1(4), P1(5)),
+      SEED,
+      P1(6),
+    )
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Start, `${SHOP}#1`, START],
+      ...[2, 3, 4, 5].map((
+        n,
+      ) => [DecisionKind.Skipped, `${SHOP}#${n}`, `shop runs alone: ${SHOP}#1`]),
+      [DecisionKind.Skipped, `${SEED}#6`, `seed has 1 of 1 lead runs`],
+    ])
+    expect(rowsOf(result?.standby)).toEqual([[DecisionKind.Start, `${SEED}#6`, START]])
   })
 })

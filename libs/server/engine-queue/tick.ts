@@ -568,7 +568,18 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       inputs.merging.push(...releasing)
       inputs.releasing.push(...releasing)
       const wakes = await readWakes(tx, deps.conditions, now)
-      const built = await buildQueue(tx, rows, deps.github, inputs, wakes, now, releasing, canon)
+      const registered = await registeredProjects(tx)
+      const built = await buildQueue(
+        tx,
+        rows,
+        deps.github,
+        inputs,
+        wakes,
+        now,
+        releasing,
+        canon,
+        registered,
+      )
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
@@ -588,7 +599,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
         for (const decision of await unrecordedRefusals(tx, planned)) decide(decision)
       }
       const counts = await pass(rows, deps.github, inputs, live, {
-        registered: await registeredProjects(tx),
+        registered,
         canon,
         started,
         ours: built.ours,
@@ -800,6 +811,7 @@ async function buildQueue(
   now: Date,
   releasing: readonly string[],
   canon: Canon,
+  registered: ReadonlySet<string>,
 ) {
   const { published } = wakes
   const focus: FocusState[] = []
@@ -872,7 +884,7 @@ async function buildQueue(
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
   }
-  lines.push(...await queueBlockers(rows, github, inputs.focus, now, canon))
+  lines.push(...await queueBlockers(rows, github, inputs.focus, registered, now, canon))
   syncExclusive(rows, [...focus, ...tooling])
   return { lines, focus, tooling, ours, stale }
 }
