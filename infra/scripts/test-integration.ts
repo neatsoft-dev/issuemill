@@ -10,7 +10,7 @@
  *
  * Exits with the exit code of `deno test`.
  */
-import { filesLine, filesRun, relatedFlags, splitArgs, testFiles } from "./test.ts"
+import { filesLine, filesRun, relatedFlags, runGroup, splitArgs, testFiles } from "./test.ts"
 
 /** What the tests read from disk; each is in `RUN_ALL`, so a change to it runs every test. */
 export const READS = [
@@ -42,22 +42,13 @@ if (import.meta.main) {
   const explicit = splitArgs(Deno.args).paths.length > 0
   const { flags: related, note } = explicit ? { flags: [], note: `` } : await relatedFlags()
   if (note) console.log(`test:integration: ${note}`)
-  const child = new Deno.Command(`deno`, {
-    args: integrationArgs(Deno.args, related),
-    env: { ENV: `test` },
-    stdin: `inherit`,
-    stdout: related.length ? `piped` : `inherit`,
-    stderr: `inherit`,
-  }).spawn()
+  const { code, output } = await runGroup(
+    integrationArgs(Deno.args, related),
+    related.length ? `related` : `integration`,
+  )
   if (related.length) {
-    // Shown as it comes, and kept to count the files that ran.
-    const [shown, kept] = child.stdout.tee()
-    const [output] = await Promise.all([
-      new Response(kept).text(),
-      shown.pipeTo(Deno.stdout.writable, { preventClose: true }),
-    ])
     const total = (await testFiles()).filter((file) => file.startsWith(`${FOLDER}/`)).length
     console.log(filesLine(`test:integration`, filesRun(output), total))
   }
-  Deno.exit((await child.status).code)
+  Deno.exit(code)
 }

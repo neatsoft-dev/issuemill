@@ -23,6 +23,60 @@ import {
 
 const PR = { CI_PIPELINE_EVENT: `pull_request`, CI_COMMIT_TARGET_BRANCH: `main` }
 
+// Exercise each entry point in a one-group checkout. The child's own exit bounds a broken runner.
+for (const mode of [`summary`, `scoped`, `integration`]) {
+  Deno.test(`${mode} deadline fails a hung test and names it with its last output`, async () => {
+    const dir = await Deno.makeTempDir()
+    try {
+      const file = `stuck.test.ts`
+      const runner = await Deno.readTextFile(new URL(`./test.ts`, import.meta.url))
+      await Deno.writeTextFile(
+        `${dir}/test.ts`,
+        runner.replace(`GROUP_SECONDS = 1800`, `GROUP_SECONDS = 1`).replace(
+          `if (import.meta.main)`,
+          `GROUPS.splice(0, GROUPS.length, { flags: [], paths: ["${file}"] })
+          if (import.meta.main)`,
+        ),
+      )
+      for (const name of [`ci-files.ts`, `test-integration.ts`]) {
+        await Deno.copyFile(new URL(name, import.meta.url), `${dir}/${name}`)
+      }
+      await Deno.writeTextFile(
+        `${dir}/${file}`,
+        `Deno.test("stuck", async () => {
+          // Fill stderr with module loader debug logs before the stdout marker.
+          for (let i = 0; i < 32; i++) await import("data:text/javascript,void " + i)
+          console.log("Check last marker")
+          setTimeout(() => Deno.exit(0), 4000)
+          return new Promise(() => {})
+        })`,
+      )
+      const init = await new Deno.Command(`git`, { cwd: dir, args: [`init`, `-q`] }).output()
+      expect(init.success).toBe(true)
+      const result = await new Deno.Command(`deno`, {
+        cwd: dir,
+        env: { CI: `false`, CI_PIPELINE_EVENT: `` },
+        args: [
+          `run`,
+          `--allow-run=git,timeout,deno`,
+          `--allow-env`,
+          mode === `integration` ? `test-integration.ts` : `test.ts`,
+          `--no-check`,
+          ...mode === `summary` ? [`--log-level=debug`] : [file],
+        ],
+      }).output()
+      const output = new TextDecoder().decode(result.stdout) +
+        new TextDecoder().decode(result.stderr)
+      expect(output).toContain(`Timed out after 1s: deno test`)
+      expect(output).toContain(file)
+      expect(output).toContain(`Check last marker`)
+      expect(result.success).toBe(false)
+    } finally {
+      await Deno.remove(dir, { recursive: true })
+    }
+  })
+}
+
 /** Calls `relatedFlags` with `env` and a git that prints `diff`, or throws it. */
 async function related(
   env: Record<string, string | undefined>,

@@ -259,6 +259,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
       `infra/scripts/clock-check.test.ts`,
+      `infra/scripts/test.test.ts`,
     ],
   },
   // The host's account files in a temp dir, and real `env` children started with a clean
@@ -277,10 +278,10 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
   },
-  // Runs the clock-bound check as a Deno subprocess in a temporary git repository.
+  // Run the clock check and the test runners as Deno subprocesses in temporary git repositories.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
-    paths: [`infra/scripts/clock-check.test.ts`],
+    paths: [`infra/scripts/clock-check.test.ts`, `infra/scripts/test.test.ts`],
   },
   // The deploy's units step runs under sh with a fake systemctl, in a temporary home.
   {
@@ -645,22 +646,52 @@ export function checkFlags(env = (name: string) => Deno.env.get(name)): string[]
   return env(`CHECK_WORKSPACE_TYPES`) === `true` ? [`--no-check`] : []
 }
 
-/**
- * Runs `deno <args>` and returns whether it passed, and its stdout and then its stderr. A run still
- * going after two minutes is named once, so a hung test shows where it hangs.
- */
-async function capture(args: string[]): Promise<{ success: boolean; output: string }> {
-  const slow = setTimeout(
+const GROUP_SECONDS = 1800
+
+/** Bound the whole process group, including children that keep output pipes open. */
+export async function runGroup(
+  args: string[],
+  mode: `capture` | `scoped` | `integration` | `related` = `scoped`,
+) {
+  const capture = mode === `capture`
+  const integration = mode === `integration` || mode === `related`
+  const started = performance.now()
+  const child = new Deno.Command(`timeout`, {
+    args: [`-s`, `KILL`, String(GROUP_SECONDS), `deno`, ...args],
+    env: integration ? { ENV: `test` } : capture ? runEnv() : undefined,
+    stdin: `inherit`,
+    stdout: mode === `integration` ? `inherit` : `piped`,
+    stderr: capture ? `piped` : `inherit`,
+  }).spawn()
+  const slow = capture && setTimeout(
     () => console.log(`Still running after 2 min: deno ${args.join(` `)}`),
     120_000,
   )
-  const { success, stdout, stderr } = await new Deno.Command(`deno`, {
-    args,
-    env: runEnv(),
-  }).output()
-  clearTimeout(slow)
-  const decoder = new TextDecoder()
-  return { success, output: decoder.decode(stdout) + decoder.decode(stderr) }
+  try {
+    let output = ``
+    let errors = ``
+    if (capture) {
+      const { stdout, stderr } = await child.output()
+      const decoder = new TextDecoder()
+      output = decoder.decode(stdout)
+      errors = decoder.decode(stderr)
+    } else if (mode !== `integration`) {
+      const [shown, kept] = child.stdout.tee()
+      const [text] = await Promise.all([
+        new Response(kept).text(),
+        shown.pipeTo(Deno.stdout.writable, { preventClose: true }),
+      ])
+      output = text
+    }
+    const { success, code } = await child.status
+    const timedOut = (code === 124 || code === 137) &&
+      performance.now() - started >= GROUP_SECONDS * 1000
+    if (timedOut) console.error(`Timed out after ${GROUP_SECONDS}s: deno ${args.join(` `)}`)
+    const timeoutOutput = timedOut ? output.slice(-4096) + errors.slice(-4096) : undefined
+    return { success, code, output: output + errors, timeoutOutput }
+  } finally {
+    if (slow) clearTimeout(slow)
+  }
 }
 
 /**
@@ -719,24 +750,16 @@ export function filterMissed(output: string): boolean {
   return passed + failed + ignored === 0 && /\| \d+ filtered out/.test(output.replace(ANSI, ``))
 }
 
-/** Runs `deno <args>`, printing its output as it comes, and returns its stdout too. */
-async function tee(args: string[]): Promise<{ success: boolean; output: string }> {
-  const child = new Deno.Command(`deno`, { args, stdout: `piped` }).spawn()
-  const [shown, kept] = child.stdout.tee()
-  const [, output, { success }] = await Promise.all([
-    shown.pipeTo(Deno.stdout.writable, { preventClose: true }),
-    new Response(kept).text(),
-    child.status,
-  ])
-  return { success, output }
-}
-
 /**
  * Runs the given paths, each with its group's permissions, printing everything as it comes. A
  * `--filter` that selects no test in any of them fails the run with `FILTER_MISSED`. `run` runs
  * `deno` with the given arguments.
  */
-export async function runPaths(paths: string[], extra: string[], run = tee): Promise<number> {
+export async function runPaths(
+  paths: string[],
+  extra: string[],
+  run: (args: string[]) => Promise<{ success: boolean; output: string }> = runGroup,
+): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
   for (const path of paths) {
     const group = groupOf(path)
@@ -774,17 +797,17 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
   }
   const started = performance.now()
   const args = (group: TestGroup) => testArgs(group, group.paths, extra, related)
-  const run = (group: TestGroup) => () => capture(args(group))
+  const run = (group: TestGroup) => () => runGroup(args(group), `capture`)
   const parallel = GROUPS.filter((group) => !group.serial)
   const serial = GROUPS.filter((group) => group.serial)
   const results = await pool(parallel.map(run), JOBS)
   for (const group of serial) results.push(await run(group)())
   const order = [...parallel, ...serial]
   let failed = 0
-  results.forEach(({ success, output }, index) => {
+  results.forEach(({ success, output, timeoutOutput }, index) => {
     if (verbose) console.log(output)
     if (success) return
-    if (!verbose) console.log(failuresOf(output))
+    if (!verbose) console.log(timeoutOutput ?? failuresOf(output))
     failed++
     console.log(`\nFailed: deno ${args(order[index]).join(` `)}\n`)
   })

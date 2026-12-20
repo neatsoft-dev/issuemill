@@ -84,6 +84,7 @@ printf '%s\\n' "$*" >> "$FAKE_SLEEP_LOG"
 const FAKE_TIMEOUT = `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"
 [ "$(wc -l < "$FAKE_TIMEOUT_LOG")" -gt "$FAKE_TIMEOUT_KILLS" ] || exit 124
+[ "$1" != -k ] || shift 2
 shift
 exec "$@"
 `
@@ -324,6 +325,14 @@ async function pushSameTree(repo: Repo, branch = `again`) {
   return repo.git([`push`, `origin`, branch], 1)
 }
 
+Deno.test(`a timed out part refuses the push and names the deadline`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    const push = await repo.git([`push`, `origin`, `feature`], 124)
+    expect(push.code).not.toBe(0)
+    expect(push.output).toContain(`test timed out after 1200s.`)
+  }))
+
 Deno.test(`a red check refuses the push and the branch never reaches the remote`, () =>
   withRepo(async (repo) => {
     await change(repo)
@@ -456,7 +465,11 @@ Deno.test(`an install that stalls is killed at its deadline, retried, and the pu
     repo.stalledInstall(1)
     const push = await repo.git([`push`, `origin`, `feature`], 0)
     expect(push.code).toBe(0)
-    expect(await repo.deadlines()).toEqual([DEADLINE, DEADLINE])
+    expect(await repo.deadlines()).toEqual([
+      DEADLINE,
+      DEADLINE,
+      ...PARTS.map((part) => `-k 5 1200 deno task ${part}`),
+    ])
     expect(await repo.installs()).toEqual([FROZEN_INSTALL])
     expect(await repo.sleeps()).toEqual([`10`])
     expect(await repo.calls()).toEqual(FULL_CHECK)
@@ -488,6 +501,7 @@ Deno.test(`a docs-only push runs no install, even with a stale deno.lock`, () =>
     expect(push.code).toBe(0)
     expect(await repo.installs()).toEqual([])
     expect(await repo.calls()).toEqual([FORMAT_CHECK])
+    expect(await repo.deadlines()).toEqual([`-k 5 1200 deno task fmt:check`])
   }))
 
 Deno.test(`a green check lets the push through`, () =>
@@ -577,6 +591,15 @@ Deno.test(`without origin/main the check runs, even for a branch with no change`
     expect(await repo.calls()).toEqual(FULL_CHECK)
   }))
 
+Deno.test(`a timed out Markdown check names the format deadline`, () =>
+  withRepo(async (repo) => {
+    await repo.git([`switch`, `-qc`, `feature`])
+    await commitFiles(repo, [`NOTES.md`])
+    const push = await repo.git([`push`, `origin`, `feature`], 124)
+    expect(push.code).not.toBe(0)
+    expect(push.output).toContain(`fmt:check timed out after 1200s`)
+  }))
+
 Deno.test(`root Markdown alone runs the format check and lets the push through`, () =>
   withRepo(async (repo) => {
     const push = await pushFiles(repo, [`NOTES.md`])
@@ -662,6 +685,14 @@ Deno.test(`a changed source file runs the scoped check: whole-repo parts, its ty
       ...SCOPED_CHECK,
       typeCheck(`lib/a.ts`),
       testRun(`lib/a.test.ts`),
+    ])
+    expect(await repo.deadlines()).toEqual([
+      DEADLINE,
+      `-k 5 1200 deno task fmt:check`,
+      `-k 5 1200 deno task lint:check`,
+      `-k 5 1200 deno task only:check`,
+      `-k 5 1200 deno check --quiet lib/a.ts`,
+      `-k 5 1200 deno task test lib/a.test.ts`,
     ])
     expect(await repo.slots()).toBe(0)
   }))

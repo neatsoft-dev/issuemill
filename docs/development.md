@@ -137,6 +137,12 @@ group, so a new test never skips silently. On a Woodpecker pull request, `deno t
 ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
 runs them all.
 
+Both tasks give each test group thirty minutes, including when you name files. GNU `timeout`
+stops the entire group with SIGKILL at the deadline. The runner prints the command
+that timed out and keeps the last output even in the short failure summary. The pre-push hook
+enforces a separate twenty-minute limit per check part. It sends SIGTERM
+first and SIGKILL five seconds later if needed.
+
 `deno task test:integration` runs `tests/integration`; give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
 Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Both tasks pass

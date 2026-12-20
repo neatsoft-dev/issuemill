@@ -121,9 +121,19 @@ if [ -n "$want" ]; then
   fi
 fi
 
+# The hook limits each check part independently of the test group deadline.
+export part_seconds=1200
+deadline_failure() {
+  case $1 in
+    124) echo "$2 timed out after ${part_seconds}s." ;;
+    137) echo "$2 was killed (deadline ${part_seconds}s)." ;;
+    *) return 1 ;;
+  esac
+}
 if [ "$needed" = format ]; then
-  deno task fmt:check
+  timeout -k 5 "$part_seconds" deno task fmt:check
   status=$?
+  deadline_failure "$status" fmt:check >&2 && exit "$status"
   [ $status -ne 0 ] && echo "Push refused: format check is red. Run \`deno task fmt:fix\`." >&2
   exit $status
 fi
@@ -152,7 +162,7 @@ trap 'find "$logs" -delete' EXIT
 run_part() {
   part=$1
   shift
-  { "$@" 2>&1; echo $? >"$logs/$part.status"; } | tee "$logs/$part.log"
+  { timeout -k 5 "$part_seconds" "$@" 2>&1; echo $? >"$logs/$part.status"; } | tee "$logs/$part.log"
 }
 
 # Only a full check records its tree.
@@ -167,7 +177,10 @@ if [ "$needed" = full ]; then
     logs=$1
     shift
     for part in "$@"; do
-      { deno task "$part" 2>&1; echo $? >"$logs/$part.status"; } | tee "$logs/$part.log"
+      {
+        timeout -k 5 "$part_seconds" deno task "$part" 2>&1
+        echo $? >"$logs/$part.status"
+      } | tee "$logs/$part.log"
     done
   ' sh "$logs" $parts
   # The loop's own code is tee's, so 75 comes from the limiter: it ran no part, and none is red.
@@ -236,6 +249,10 @@ if [ -n "$red" ]; then
     echo "Push refused: check is red in:$red."
     for part in $red; do
       echo "--- $part:"
+      if deadline_failure "$(cat "$logs/$part.status" 2>/dev/null)" "$part"; then
+        tail -n 20 "$logs/$part.log"
+        continue
+      fi
       lines=$(failure_lines "$part" | tail -n 60)
       [ -n "$lines" ] || lines=$(tail -n 20 "$logs/plain")
       printf '%s\n' "$lines"
