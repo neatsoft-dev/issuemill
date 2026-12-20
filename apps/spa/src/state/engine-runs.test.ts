@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { spy } from "@std/testing/mock"
 import { type EngineRunList, NO_FILTERS, type RunListRow } from "@domain/engine"
 import {
   createEngineRunsStore,
@@ -307,15 +308,98 @@ describe(`engine runs store on the device`, () => {
   function onDevice() {
     const device = memoryDevice()
     const pending: ((read: EngineRunsRead) => void)[] = []
+    const asks: RunsAsk[] = []
     const data = createEngineRunsStore(
-      { read: () => new Promise((settle) => pending.push(settle)) },
+      {
+        read: (ask) => {
+          asks.push(ask)
+          return new Promise((settle) => pending.push(settle))
+        },
+      },
       device.device,
     )
-    return { ...device, data, pending }
+    return { ...device, data, pending, asks }
   }
 
   const COPIED = Date.parse(`2026-11-12T09:00:00.000Z`)
   const BAD_GATEWAY: EngineRunsRead = { ok: false, status: 502, error: `Bad gateway` }
+
+  const rows = (start: number, length: number) => Array.from({ length }, (_, i) => row(start + i))
+
+  /** Page through 600 runs, recording every write to the device. */
+  async function deepList() {
+    const state = onDevice()
+    const { data, pending, copies } = state
+    const writes = spy(copies, `set`)
+    await data.setQuery(QUERY)
+    const close = data.open()
+    for (let i = 0; i < 12; i++) {
+      if (i) void data.loadMore()
+      pending[i](page(rows(i * 50, 50), `old-${i}`))
+      await tick()
+    }
+    return { ...state, writes, close }
+  }
+
+  it(`refreshes all 600 runs together and continues after the last distinct row`, async () => {
+    const { data, pending, asks } = await deepList()
+    const refreshing = data.refresh()
+    pending[12](page(rows(1, 500), `a`))
+    await tick()
+    expect(data.runs.value).toHaveLength(600)
+    expect(asks[13]).toEqual({ query: QUERY, limit: 100, cursor: `a` })
+    pending[13](page(rows(500, 100), `b`))
+    await tick()
+    expect(asks[14]).toEqual({ query: QUERY, limit: 1, cursor: `b` })
+    pending[14](page([row(600)], `c`))
+    await refreshing
+    expect(data.runs.value).toEqual(rows(1, 600))
+    void data.loadMore()
+    expect(asks[15]).toEqual({ query: QUERY, limit: 50, cursor: `c` })
+  })
+
+  it(`stops saving beyond 500 and writes only the refreshed prefix with its cursor once`, async () => {
+    const { data, pending, copies, writes } = await deepList()
+    expect(writes.calls).toHaveLength(10)
+    const refreshing = data.refresh()
+    pending[12](page(rows(1, 500), `a`))
+    await tick()
+    pending[13](page([row(501)]))
+    await refreshing
+    expect(data.runs.value).toHaveLength(501)
+    expect(data.meta.value?.next).toBeNull()
+    expect(writes.calls).toHaveLength(11)
+    expect(copies.get(keyOf(QUERY))?.value).toEqual(list(rows(1, 500), `a`))
+  })
+
+  for (const outcome of [`offline`, `refused`, `stalled`, `closed`, `reset`, `superseded`]) {
+    it(`discards a partial refresh when ${outcome}`, async () => {
+      const { data, pending, close, copies, asks } = await deepList()
+      const refreshing = data.refresh()
+      pending[12](page(rows(1, 500), `a`))
+      await tick()
+      expect(asks[13]?.cursor).toBe(`a`)
+      if (outcome === `closed`) close()
+      if (outcome === `reset`) data.reset()
+      if (outcome === `superseded`) void data.setQuery(BLOCKED)
+      if (outcome === `offline`) pending[13](BAD_GATEWAY)
+      else if (outcome === `refused`) pending[13]({ ok: false, status: 403, error: `Forbidden` })
+      else pending[13](page([row(501)], outcome === `stalled` ? `a` : null))
+      await refreshing
+      if (outcome === `refused`) {
+        expect(copies.has(keyOf(QUERY))).toBe(false)
+        expect(data.failure.value).toBe(`refused`)
+      } else if (outcome === `offline` || outcome === `stalled`) {
+        expect(data.failure.value).toBe(`unreachable`)
+      } else {
+        expect(data.failure.value).toBeNull()
+        expect((copies.get(keyOf(QUERY))?.value as EngineRunList).next).toBe(`old-9`)
+      }
+      expect(data.runs.value).toEqual(
+        outcome === `reset` || outcome === `refused` ? null : rows(0, 600),
+      )
+    })
+  }
 
   it(`shows a fresh answer as no copy, with no failure`, async () => {
     const { data, pending } = onDevice()

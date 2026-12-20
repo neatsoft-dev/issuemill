@@ -96,11 +96,11 @@ export type RunsMore = `idle` | `loading` | `failed`
  * changed costs nothing on any other page.
  *
  * A new query reads its first page; "Show more" appends the next one; a refresh (the mirror's hint,
- * Try again) reads from the start again as many runs as are shown, up to the most a page holds, and
+ * Try again) reads from the start again as many runs as are shown, one page at a time, and
  * replaces them. An answer older than a later read, one that arrives after the page closed or the
  * person signed out, and a page of "Show more" that a later read overtook, are dropped. A failed
- * read keeps the runs already shown, unless the server refused this person. The device keeps the
- * last answer of each query read from the start; it shows at once while the runs shown are another
+ * read keeps the runs already shown, unless the server refused this person. The device keeps
+ * up to one page per query from the start; it shows at once while the runs shown are another
  * query's or none, until the server's answer replaces it.
  */
 export function createEngineRunsStore(
@@ -140,11 +140,47 @@ export function createEngineRunsStore(
     }
     const sameFilters = () => JSON.stringify(answered.value) === JSON.stringify(asked.filters)
     try {
+      let full: EngineRunList | undefined
       const answer = await device.through(
         READ_KEYS.engineRuns(JSON.stringify(asked)),
         async () => {
-          const result = await dependencies.read({ query: asked, limit, cursor: null })
-          return result.ok ? result.list : refusedRead(result)
+          const result = await dependencies.read({
+            query: asked,
+            limit: Math.min(limit, RUN_PAGE_MAX),
+            cursor: null,
+          })
+          if (!current()) throw new Error(`Runs refresh cancelled`)
+          if (!result.ok) refusedRead(result)
+          const first = result.list
+          if (limit <= RUN_PAGE_MAX || !first.next) return first
+
+          // Only the first page and its matching cursor go to the device.
+          const rows = [...first.runs]
+          const seen = new Set(rows.map((run) => run.id))
+          const cursors = new Set<string>()
+          let last = first
+          while (rows.length < limit && last.next) {
+            cursors.add(last.next)
+            const next = await dependencies.read({
+              query: asked,
+              limit: Math.min(limit - rows.length, RUN_PAGE_MAX),
+              cursor: last.next,
+            })
+            if (!current()) throw new Error(`Runs refresh cancelled`)
+            if (!next.ok) refusedRead(next)
+            last = next.list
+            const before = rows.length
+            for (const run of last.runs) {
+              if (seen.has(run.id)) continue
+              seen.add(run.id)
+              rows.push(run)
+            }
+            if (last.next && (cursors.has(last.next) || rows.length === before)) {
+              throw new Error(`Runs cursor did not advance`)
+            }
+          }
+          full = { ...last, runs: rows }
+          return first
         },
         (copy) => {
           if (!current() || (copy && runs.value !== null && sameFilters())) return false
@@ -152,7 +188,11 @@ export function createEngineRunsStore(
         },
       )
       if (!current()) return
-      show(answer.value, copyTime(answer))
+      if (!answer.fresh && limit > RUN_PAGE_MAX && answer.value.runs.length < limit) {
+        failure.value = `unreachable`
+        return
+      }
+      show(full ?? answer.value, copyTime(answer))
       failure.value = null
     } catch (cause) {
       if (!current()) return
@@ -166,7 +206,7 @@ export function createEngineRunsStore(
   /** Reads again from the start, as many runs as are shown now. */
   function refresh(): Promise<void> {
     const shown = runs.value?.length ?? 0
-    return load(Math.min(RUN_PAGE_MAX, Math.max(RUN_PAGE_SIZE, shown)))
+    return load(Math.max(RUN_PAGE_SIZE, shown))
   }
 
   /** Shows `next`'s runs: a changed query reads its first page; the same query reads nothing. */
@@ -178,8 +218,7 @@ export function createEngineRunsStore(
 
   /**
    * Appends the next page, once the first has arrived and while nothing else is reading. The
-   * server answered, so the runs shown count as fresh, and the longer list replaces the device's
-   * copy of the query, so the next visit shows as many.
+   * server answered, so the runs shown count as fresh. Save the longer list while it fits one page.
    */
   async function loadMore(): Promise<void> {
     const cursor = meta.value?.next
@@ -199,6 +238,7 @@ export function createEngineRunsStore(
         readAt.value = null
         failure.value = null
         more.value = `idle`
+        if (runs.value.length > RUN_PAGE_MAX) return
         // `LocalReads` writes a copy only through a read: this one answers with the list shown.
         const longer: EngineRunList = { ...rest, runs: runs.value }
         await device.through(READ_KEYS.engineRuns(JSON.stringify(asked)), async () => longer)
