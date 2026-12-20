@@ -8,7 +8,16 @@
  * @module
  */
 import type postgres from "postgres"
-import { OTHER, projectOf, projectOfSlug, RepositoryName, WORKSPACE } from "@domain/engine"
+import {
+  CHECKOUT_DIR,
+  isRepo,
+  OLD_REPO,
+  OTHER,
+  projectOf,
+  projectOfSlug,
+  RepositoryName,
+  WORKSPACE,
+} from "@domain/engine"
 import { processEnv } from "@spy4x/platform/server/process"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { GroupPools } from "./group-pools.ts"
@@ -254,6 +263,10 @@ export async function startTimeZone(sql: postgres.Sql): Promise<void> {
 export function checkoutOf(repo: string): string {
   const { codeRoot, checkouts, projects } = install()
   const name = repo.slice(repo.indexOf(`/`) + 1)
+  // This repository under either name, as a slug or a bare project name.
+  if (isRepo(repo.includes(`/`) ? repo : `${OLD_REPO.split(`/`)[0]}/${repo}`)) {
+    return `${codeRoot}/${CHECKOUT_DIR}`
+  }
   const mapped = checkouts.get(name)
   if (
     !RepositoryName.allows(name) || (mapped && repo !== name && repo !== mapped.repo) ||
@@ -271,13 +284,22 @@ export function ownerRepo(project: string): string {
 
 /** The project of a run. An issue already gives the repository name, a folder may differ. */
 export function codeProject(issue: string | null, cwd: string): string {
-  const { codeRoot, projects } = install()
-  return projectOf(issue, cwd, codeRoot, projects)
+  return projectOf(issue, cwd, install().codeRoot, folderProjects())
+}
+
+/**
+ * The folder-to-project map for runs and sessions: the configured checkouts, and the checkout of
+ * this repository, whose folder is its new name but whose registered project is the old one. It is
+ * not part of `install().projects`, which {@link isOwnRef} reads.
+ */
+export function folderProjects(): ReadonlyMap<string, string> {
+  return new Map([...install().projects, [CHECKOUT_DIR, OLD_REPO.split(`/`)[1]]])
 }
 
 /** Match the local folder in session slugs, including worktrees named after the repository. */
 export function slugProject(slug: string | null, known: readonly string[]): string {
-  const { codeRoot, projects } = install()
+  const { codeRoot } = install()
+  const projects = folderProjects()
   const name = projectOfSlug(slug, [...known, ...projects.keys()], codeRoot)
   return projects.get(name) ?? name
 }

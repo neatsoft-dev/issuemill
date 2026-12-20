@@ -1208,7 +1208,7 @@ Deno.test(`the checkout is the update's own clone under HOME, not the main check
   expect(updatePaths(env({ HOME: `/h`, ENGINE_CODE_ROOT: `/srv/code` }))).toEqual({
     checkout: `/h/.local/share/issuemill/checkout`,
     installation: ROOT,
-    key: `/srv/code/ringmaster/.age/key.txt`,
+    key: `/srv/code/issuemill/.age/key.txt`,
     state: `/h/.local/state/issuemill/engine-update.json`,
     marker: `/h/.local/state/issuemill/deploying`,
   })

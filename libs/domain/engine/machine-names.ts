@@ -45,11 +45,14 @@ export const SHARE_DIR = `.local/share/${APP_DIR}`
 export const RUNS_DIR = `${STATE_DIR}/runs`
 
 /**
- * The main checkout's folder in `ENGINE_CODE_ROOT`, where sessions work. It keeps the old name: the
- * project registry derives a project's checkout from its repository's name, and this project's row
- * still names `spy4x/ringmaster` (docs/homelab-engine-jobs.md, "Cutover to Issuemill").
+ * The main checkout's folder in `ENGINE_CODE_ROOT`, where sessions work: the repository's new name.
+ * The project registry's row still names `spy4x/ringmaster` (spy4x/issuemill#1143 maps the old
+ * slug, no table-wide rename), so the checkout and the project name differ.
  */
-export const CHECKOUT_DIR = `ringmaster`
+export const CHECKOUT_DIR = `issuemill`
+
+/** The main checkout's folder before the move to {@link CHECKOUT_DIR}. */
+export const OLD_CHECKOUT_DIR = `ringmaster`
 
 /** The prefix of every systemd user unit of the engine. */
 export const UNIT_PREFIX = `issuemill`

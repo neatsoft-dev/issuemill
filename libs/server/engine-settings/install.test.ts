@@ -326,3 +326,57 @@ Deno.test(`the full CI limit defaults to six, accepts zero and refuses a malform
     expect(() => limit(bad)).toThrow(`ENGINE_CI_PENDING_REPO_LIMIT`)
   }
 })
+
+/** Runs `body` with this repository's installation: owner `acme`, code root `/c`. */
+function withIssuemillInstall(body: () => void) {
+  setInstall(readInstall(env({ ENGINE_OWNER: `acme`, ENGINE_CODE_ROOT: `/c` })))
+  try {
+    body()
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+}
+
+for (
+  const [repo, folder] of [
+    [`spy4x/ringmaster`, `/c/issuemill`],
+    [`spy4x/issuemill`, `/c/issuemill`],
+    [`Spy4x/RingMaster`, `/c/issuemill`],
+    [`ringmaster`, `/c/issuemill`],
+    [`issuemill`, `/c/issuemill`],
+    [`other/ringmaster`, `/c/ringmaster`],
+    [`acme/shop`, `/c/shop`],
+  ]
+) {
+  Deno.test(`checkoutOf(${repo}) is ${folder}`, () => {
+    withIssuemillInstall(() => expect(checkoutOf(repo)).toBe(folder))
+  })
+}
+
+for (
+  const [issue, cwd, project] of [
+    [null, `/c/issuemill`, `ringmaster`],
+    [null, `/c/worktrees/issuemill/feat/x`, `ringmaster`],
+    [null, `/c/shop`, `shop`],
+    [`spy4x/issuemill#5`, `/c/issuemill`, `issuemill`],
+  ] as const
+) {
+  Deno.test(`codeProject(${issue}, ${cwd}) is ${project}`, () => {
+    withIssuemillInstall(() => expect(codeProject(issue, cwd)).toBe(project))
+  })
+}
+
+for (
+  const slug of [`-c-issuemill`, `-c-worktrees-issuemill-feat-x`]
+) {
+  Deno.test(`slugProject(${slug}) is the registered project ringmaster`, () => {
+    withIssuemillInstall(() => expect(slugProject(slug, [])).toBe(`ringmaster`))
+  })
+}
+
+Deno.test(`both names of this repository stay the owner's own references`, () => {
+  withIssuemillInstall(() => {
+    expect(isOwnRef(`acme/issuemill#5`)).toBe(true)
+    expect(isOwnRef(`acme/ringmaster#5`)).toBe(true)
+  })
+})

@@ -343,7 +343,7 @@ an output (`libs/server/engine-queue/facts.ts`). The lead brief calls the script
 live checkout, as `engine-facts`.
 
 ```sh
-deno task engine:facts 603 ~/notes/facts-603.txt --worktree /srv/code/worktrees/ringmaster/feat/x
+deno task engine:facts 603 ~/notes/facts-603.txt --worktree /srv/code/worktrees/issuemill/feat/x
 ```
 
 The facts file is the lead's own, outside every worktree: one `name: command` per line, the name

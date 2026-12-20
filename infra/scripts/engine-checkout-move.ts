@@ -28,8 +28,8 @@ import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-comm
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import {
   APP_DIR,
-  CHECKOUT_DIR,
   engineUnit,
+  OLD_CHECKOUT_DIR,
   REPO,
   STATE_DIR,
   UNIT_PREFIX,
@@ -77,9 +77,9 @@ export async function checkoutMove(options: Options, ports: CheckoutMovePorts): 
   const { log } = ports
   // The project registry derives a checkout's folder from its repository's name.
   const name = REPO.split(`/`)[1]
-  const checkout = { old: `${codeRoot}/${CHECKOUT_DIR}`, now: `${codeRoot}/${name}` }
+  const checkout = { old: `${codeRoot}/${OLD_CHECKOUT_DIR}`, now: `${codeRoot}/${name}` }
   const trees = {
-    old: `${codeRoot}/worktrees/${CHECKOUT_DIR}`,
+    old: `${codeRoot}/worktrees/${OLD_CHECKOUT_DIR}`,
     now: `${codeRoot}/worktrees/${name}`,
   }
   const recordPath = `${home}/${STATE_DIR}/checkout-move.json`

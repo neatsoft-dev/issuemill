@@ -357,7 +357,7 @@ A systemd user timer brings `main` to this instance every 5 minutes, so a pull r
 merges changes how it runs within minutes.
 
 The update works in a clone of its own, `~/.local/share/issuemill/checkout`
-(`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/ringmaster`,
+(`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/issuemill`,
 where sessions and the owner work. No session or editor should open the clone. A file left in the
 main checkout, or a branch switch there, no longer stops a deploy, as it did for four days in
 [#866](https://github.com/spy4x/ringmaster/issues/866). The first pass makes the clone with
@@ -682,7 +682,9 @@ both folders, repairs the moved worktrees, points origin at `spy4x/issuemill`, s
 units again and sends a push. A pair it cannot judge (both names real, neither there, a link with
 no folder) refuses the run before anything stops. The deadline starts the units again and sends
 an urgent push. A rerun after a kill finishes the job; a rerun after success only checks the
-worktrees and origin.
+worktrees and origin. Since spy4x/issuemill#1263 the engine names the `issuemill` folder itself
+(its project stays `ringmaster` in the registry), so the old links can be removed once that
+version is deployed.
 
 Start it detached from the deployed app, so it outlives the session that starts it:
 

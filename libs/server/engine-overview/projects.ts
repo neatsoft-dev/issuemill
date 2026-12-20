@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { projectNames } from "@domain/engine"
-import { install } from "@server/engine-settings/install.ts"
+import { folderProjects, install } from "@server/engine-settings/install.ts"
 
 /**
  * The projects that have a page ({@link projectNames}): from the runs, the queue, the lead limits
@@ -21,6 +21,6 @@ export async function readProjectNames(
     queue.map((row) => row.issue),
     registered.map((row) => row.name),
     install().codeRoot,
-    install().projects,
+    folderProjects(),
   )
 }
