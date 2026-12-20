@@ -3454,6 +3454,88 @@ const closingRef = (n: number, repo = REPO) => ({
   repository: { name: repo.split(`/`)[1], owner: { login: repo.split(`/`)[0] } },
 })
 
+/** Repository reads in order, including any repeated reads after a merge. */
+function repoReads(fake: FakeGh) {
+  return {
+    main: fake.calls.filter((a) => a[4]?.includes(`history(first:`)).map((a) => a[8]),
+    pulls: fake.calls.filter((a) => a[2] === `list`).map((a) => a[4]),
+  }
+}
+
+Deno.test(`a sweep shares repository reads across holds, failed merges and dry runs`, async () => {
+  const batch = [
+    candidate({ checks: { ...MERGING, merging: false } }),
+    candidate({ pr: `${REPO}#6` }),
+    candidate({ pr: `${REPO}#7`, live: false }),
+    candidate({ pr: `${REPO}#8`, live: false }),
+  ]
+  const first = await run(batch, (gh) => {
+    for (const { pr } of batch) {
+      gh.mergeViews.set(pr, view({ closingIssuesReferences: [closingRef(1)] }))
+    }
+    gh.restIssues.set(`${REPO}#1`, openRest(1))
+    gh.mergeErrors.set(batch[1].pr, SIGNED_OUT)
+  })
+  expect(mergesOf(first.writes)).toEqual([mergeOf(`6`)])
+  expect(batch.map(({ pr }) => mergeReads(first.fake, pr))).toEqual([2, 2, 2, 2])
+  expect(first.fake.calls.filter((a) => a[2] === `repos/${REPO}/issues/1`)).toHaveLength(4)
+  expect(repoReads(first.fake)).toEqual({ main: [`name=rostok`], pulls: [REPO] })
+  const dry = batch.slice(1).map((pr) => ({ ...pr, live: false }))
+  await run(dry, undefined, undefined, first)
+  expect(repoReads(first.fake)).toEqual({
+    main: [`name=rostok`, `name=rostok`],
+    pulls: [REPO, REPO],
+  })
+})
+
+Deno.test(`a merge refreshes only that repository’s main and open PRs`, async () => {
+  const other = `acme/tally`
+  const batch = [
+    candidate({ pr: `${other}#5`, live: false }),
+    candidate(),
+    candidate({ pr: `${other}#6`, live: false }),
+    candidate({ pr: `${REPO}#6` }),
+  ]
+  const { fake, log } = await run(batch, (gh) => {
+    gh.mainCommits.set(other, GREEN_MAIN)
+    gh.closingPulls.set(other, [])
+    for (const { pr } of batch) {
+      const repo = pr.split(`#`)[0]
+      gh.mergeViews.set(pr, view({ closingIssuesReferences: [closingRef(1, repo)] }))
+      gh.restIssues.set(`${repo}#1`, {
+        ...openRest(1),
+        repository_url: `https://api.github.com/repos/${repo}`,
+      })
+    }
+    onMerge(gh, () =>
+      gh.closingPulls.set(REPO, [
+        { number: 9, author: { login: `acme` }, closingIssuesReferences: [closingRef(1)] },
+      ]))
+  })
+  expect(log.at(-1)).toContain(`held: ${REPO}#9 is open for the same issue`)
+  expect(repoReads(fake)).toEqual({
+    main: [`name=tally`, `name=rostok`, `name=rostok`],
+    pulls: [other, REPO, REPO],
+  })
+})
+
+Deno.test(`failed repository reads hold the PR and retry for the next candidate`, async () => {
+  for (const main of [true, false]) {
+    const { fake, log, writes } = await run([candidate(), candidate({ pr: `${REPO}#6` })], (gh) => {
+      for (const n of [5, 6]) {
+        gh.mergeViews.set(`${REPO}#${n}`, view({ closingIssuesReferences: [closingRef(1)] }))
+      }
+      gh.restIssues.set(`${REPO}#1`, openRest(1))
+      if (main) gh.mainCommits.delete(REPO)
+      else gh.closingPulls.delete(REPO)
+    })
+    expect(writes).toEqual([])
+    expect(log).toHaveLength(2)
+    for (const line of log) expect(line).toContain(`could not be read`)
+    expect(repoReads(fake)[main ? `main` : `pulls`]).toHaveLength(2)
+  }
+})
+
 /** A run over {@link PR} closing issue #1, whose REST read answers `rest`, then `setup`. */
 const closingRun = (
   rest: RestIssue | null,
