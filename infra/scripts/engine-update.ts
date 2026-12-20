@@ -573,8 +573,10 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
         `Removed push from Cancel previous pipelines for ${REPO} so merges can deploy.`,
       )
     }
-  } catch {
-    deps.log(`Could not check or repair Woodpecker push cancellation for ${REPO}`)
+  } catch (error) {
+    deps.log(
+      `Could not check or repair Woodpecker push cancellation for ${REPO}: ${message(error)}`,
+    )
   }
   let state: UpdateState | null = null
   try {

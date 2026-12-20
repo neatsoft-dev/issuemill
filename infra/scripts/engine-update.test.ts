@@ -292,7 +292,10 @@ for (const method of [`GET`, `PATCH`] as const) {
   Deno.test(`a failed Woodpecker ${method} is logged and the update still deploys`, async () => {
     const { deps, ran, lines, requests } = withCi([`push`], method)
     expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
-    expect(lines.some((line) => line.includes(`Woodpecker`))).toBe(true)
+    const step = method === `GET` ? `repository read failed` : `repository update failed`
+    expect(lines).toContain(
+      `Could not check or repair Woodpecker push cancellation for ${REPO}: ${step}`,
+    )
     expect(requests).toHaveLength(method === `GET` ? 2 : 3)
     expect(ran.some((command) => command.startsWith(PUSH))).toBe(false)
   })

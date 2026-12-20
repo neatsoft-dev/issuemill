@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { netHosts, readNetHosts } from "./engine-net-hosts.ts"
+import { netHosts, readNetHosts, woodpeckerNet } from "./engine-net-hosts.ts"
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 
@@ -71,4 +71,18 @@ Deno.test(`without ENGINE_NTFY_URL, an account tokens file that is missing, unre
     () => Promise.resolve(accounts(`ntfy.example.org`)),
   ]
   for (const read of cases) expect(await readNetHosts(env({}), read)).toBe(``)
+})
+
+Deno.test(`--woodpecker grants only a valid ENGINE_WOODPECKER_URL's host, with its port`, () => {
+  expect(woodpeckerNet(env({ ENGINE_WOODPECKER_URL: `https://ci.example.com:8443/` })))
+    .toBe(`--allow-net=ci.example.com:8443`)
+  expect(woodpeckerNet(env({
+    ENGINE_NTFY_URL: `https://ntfy.example.com`,
+    ENGINE_WOODPECKER_URL: `https://ci.example.com`,
+  }))).toBe(`--allow-net=ci.example.com`)
+  expect(woodpeckerNet(env({}))).toBe(``)
+  expect(woodpeckerNet(env({ ENGINE_NTFY_URL: `https://ntfy.example.com` }))).toBe(``)
+  expect(woodpeckerNet(env({ ENGINE_WOODPECKER_URL: `not a url` }))).toBe(``)
+  expect(woodpeckerNet(env({ ENGINE_WOODPECKER_URL: `https://ci.example.com,evil.example` })))
+    .toBe(``)
 })

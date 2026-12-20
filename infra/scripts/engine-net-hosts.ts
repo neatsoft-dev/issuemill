@@ -4,7 +4,9 @@
  * file (`ENGINE_ACCOUNTS_FILE`, or `infra/envs/.env.accounts`); and of `ENGINE_WOODPECKER_URL`
  * (docs/engine-runs.md, "The installation"); each only when it is set and valid, or nothing.
  * The `engine:tick` and `engine:dispatch` tasks append it to their network permission, which a
- * `deno task` command cannot read from `infra/envs/.env` itself.
+ * `deno task` command cannot read from `infra/envs/.env` itself. With `--woodpecker` it prints
+ * only `--allow-net=<host>` for a valid `ENGINE_WOODPECKER_URL`, or nothing: the `engine:update`
+ * task's network permission ({@link woodpeckerNet}).
  *
  * @module
  */
@@ -43,9 +45,15 @@ export async function readNetHosts(env: EnvReader, read: () => Promise<string>):
   return netHosts(env, accounts)
 }
 
+/** `--allow-net=<host>` for {@link woodpeckerHost} in `env`, or `` when it is `null`. */
+export function woodpeckerNet(env: EnvReader): string {
+  const host = woodpeckerHost(env)
+  return host ? `--allow-net=${host}` : ``
+}
+
 if (import.meta.main && processArgs().includes(`--woodpecker`)) {
-  const host = woodpeckerHost(processEnv)
-  if (host) console.log(`--allow-net=${host}`)
+  const net = woodpeckerNet(processEnv)
+  if (net) console.log(net)
 } else if (import.meta.main) {
   const hosts = await readNetHosts(processEnv, hostReadAccounts(processEnv))
   if (hosts) console.log(hosts)
