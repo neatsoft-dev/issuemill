@@ -2,7 +2,18 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { failureHold, limitHold, NO_FILTERS, RUNNING_MAX, weeklyPace } from "@domain/engine"
+import {
+  failureHold,
+  limitHold,
+  NO_FILTERS,
+  RunMode,
+  RUNNING_MAX,
+  weeklyPace,
+} from "@domain/engine"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { insertRun } from "@server/engine-runs/store.ts"
+import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
@@ -16,7 +27,7 @@ import {
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
-import { readRunList, readRunning, readRunPage } from "@server/engine-overview/runs.ts"
+import { readRunList, readRunning, readRunPage, readRuns } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
@@ -608,6 +619,72 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       `ar`,
     )
     expect(arabic.runs[0]?.id).toBe(folder)
+  })
+})
+
+Deno.test(`the Runs page and a project's runs card list the new engine's runs beside the old one's, at their cost or estimate`, async () => {
+  await withSchema(async (sql, app) => {
+    await mirrored(sql)
+    // Both after every mirrored run: one done with no cost yet, one running at a cost.
+    const estimated = `01a1b000-0000-7000-8000-0000000000e1`
+    const costed = `01a1b000-0000-7000-8000-0000000000e2`
+    await insertRun(sql, {
+      ...RUN,
+      id: estimated,
+      mode: RunMode.Lead,
+      issue: `acme/mig#3`,
+      startedAt: new Date(`2026-11-20T10:00:00.000Z`),
+    })
+    await insertRun(sql, {
+      ...RUN,
+      id: costed,
+      cwd: `/home/u/sync/code/worktrees/shop/feat/y`,
+      startedAt: new Date(`2026-11-20T11:00:00.000Z`),
+    })
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = '2026-11-20T10:30:00Z',
+        estimate_micros = 500
+      WHERE id = ${estimated}`
+    await sql`UPDATE runs SET cost_micros = 700, estimate_micros = 650 WHERE id = ${costed}`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/mig#3', 'mig', 'Add export', 'plan', 1, ${QueueStatus.Done},
+        '2026-11-01T00:00:00Z', '2026-11-20T10:30:00Z')`
+    const [{ count: old }] = await sql<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM engine_runs`
+
+    const runs = await readRunList(app)
+    expect(runs).toHaveLength(old + 2)
+    expect(runs.slice(0, 2)).toEqual([{
+      id: costed,
+      name: RUN.name,
+      mode: RUN.mode,
+      issue: null,
+      title: null,
+      project: `shop`,
+      status: `running`,
+      startedAt: `2026-11-20T11:00:00.000Z`,
+      endedAt: null,
+      costMicros: 700,
+    }, {
+      id: estimated,
+      name: RUN.name,
+      mode: RunMode.Lead,
+      issue: `acme/mig#3`,
+      title: `Add export`,
+      project: `mig`,
+      status: `done`,
+      startedAt: `2026-11-20T10:00:00.000Z`,
+      endedAt: `2026-11-20T10:30:00.000Z`,
+      costMicros: 500,
+    }])
+    const request = { filters: NO_FILTERS, since: null, limit: 50, after: null }
+    const page = await readRunPage(app, request, {})
+    expect(page.total).toBe(old + 2)
+    expect(page.runs.map((run) => run.id)).toContain(estimated)
+
+    expect((await readRuns(app))[0]).toMatchObject({ id: costed, parent: null, costMicros: 700 })
+    expect((await readRuns(app, `mig`)).map((run) => run.id)).toEqual([estimated])
+    expect((await readRuns(app, `shop`))[0]).toMatchObject({ id: costed, project: `shop` })
   })
 })
 

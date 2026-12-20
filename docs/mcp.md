@@ -1,7 +1,8 @@
 # MCP server
 
 The API runs a read-only [MCP](https://modelcontextprotocol.io) server over the engine mirror
-([engine-mirror.md](engine-mirror.md)), so an MCP client such as Claude Desktop can ask about
+([engine-mirror.md](engine-mirror.md)) and the new engine's runs
+([engine-runs.md](engine-runs.md)), so an MCP client such as Claude Desktop can ask about
 Issuemill's data: runs, the queue, what waits on you, and spend. It answers the same as the old
 dashboard for the same rows.
 
@@ -94,6 +95,10 @@ it worked in under `/srv/code` (a worktree counts as its repository), `workspace
 `/srv/code` itself, and `other` outside it. `list_runs` filters and `spend` groups by that
 project; `queue` filters by the repository name of each item's issue.
 
+`list_runs`, `get_run` and `spend` cover both engines' runs. A run of the new engine has no parent,
+costs its estimate until it has a cost, and `get_run` shows its timeline from `run_events`, named
+as on its run page.
+
 `queue` and `needs_me` read through Now's queries ([engine-overview.md](engine-overview.md)), so
 they answer by the same rules as the Now page. For `queue`, `limit` caps only `open`. The status
 counts cover every match, and `total` counts all matching blocked, waiting, claimed and queued
@@ -126,4 +131,4 @@ is stateless: no session id, and every answer is JSON, never a stream.
 ## Next
 
 - [API reference](token-api.md): personal tokens and their limits.
-- [Mirror the old engine's data](engine-mirror.md): where the tools' rows come from.
+- [Mirror the old engine's data](engine-mirror.md): where the old engine's rows come from.

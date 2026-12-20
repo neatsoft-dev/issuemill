@@ -297,12 +297,14 @@ Deno.test(`previous and next follow the Runs page's order, ties by id, and stop 
   })
 })
 
-Deno.test(`a run of the new engine finds its neighbours among the mirror's runs by its own start`, async () => {
+Deno.test(`previous and next step from an old run through a new engine's run to the next old run`, async () => {
   await withMirror(async (sql, app) => {
     // Between RUN_ID (20:52:52.552) and DONE_RUN_ID (21:00), which nothing else starts between.
     await insertRun(sql, { ...RUN, startedAt: new Date(`2026-11-11T20:55:00.000Z`) })
     const page = await readEngineRun(app, RUN.id, NOW)
     expect(page).toMatchObject({ id: RUN.id, previousId: RUN_ID, nextId: DONE_RUN_ID })
+    expect((await readEngineRun(app, RUN_ID, NOW))?.nextId).toBe(RUN.id)
+    expect((await readEngineRun(app, DONE_RUN_ID, NOW))?.previousId).toBe(RUN.id)
   })
 })
 

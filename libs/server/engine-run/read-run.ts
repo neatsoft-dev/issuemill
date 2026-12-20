@@ -17,7 +17,7 @@ import {
 } from "@domain/engine"
 import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
-import { readRunStats } from "@server/engine-overview/runs.ts"
+import { allRuns, readRunStats } from "@server/engine-overview/runs.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/mirror.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
@@ -136,8 +136,7 @@ export async function readEngineRun(
 /**
  * What the page shows around run `page`: its rows of Now's "Needs you", the very rows Now lists
  * (so an answer the page offers is one the API takes), and the runs that started just before and
- * just after it in the Runs page's order (`started_at`, then `id`). A run of the new engine, which
- * the mirror does not hold, finds its place in that order by its own start and id.
+ * just after it among both engines' runs, in the Runs page's order (`started_at`, then `id`).
  */
 export async function readAround(
   sql: postgres.Sql,
@@ -146,11 +145,13 @@ export async function readAround(
   const { rows } = await readWaiting(sql)
   const at = page.startedAt
   const [previous] = await sql<{ id: string }[]>`
-    SELECT id FROM engine_runs WHERE (started_at, id) < (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY started_at DESC, id DESC LIMIT 1`
+    SELECT r.id FROM ${allRuns(sql)}
+    WHERE (r.started_at, r.id) < (${at}::timestamptz, ${page.id}::uuid)
+    ORDER BY r.started_at DESC, r.id DESC LIMIT 1`
   const [next] = await sql<{ id: string }[]>`
-    SELECT id FROM engine_runs WHERE (started_at, id) > (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY started_at, id LIMIT 1`
+    SELECT r.id FROM ${allRuns(sql)}
+    WHERE (r.started_at, r.id) > (${at}::timestamptz, ${page.id}::uuid)
+    ORDER BY r.started_at, r.id LIMIT 1`
   return {
     needsYou: rows.filter((row) => row.runId === page.id),
     previousId: previous?.id ?? null,
@@ -212,7 +213,7 @@ async function readLinks(sql: postgres.Sql, issue: string | null): Promise<RunLi
 }
 
 /** The new engine's event kinds the timeline shows, under the old engine's names. */
-const TIMELINE: Partial<Record<RunEventKind, string>> = {
+export const TIMELINE: Partial<Record<RunEventKind, string>> = {
   [RunEventKind.StopRequest]: `stop-request`,
   [RunEventKind.StopNowRequest]: `stop-request`,
   // The old engine recorded its deadline wrap-up as a stop request too.

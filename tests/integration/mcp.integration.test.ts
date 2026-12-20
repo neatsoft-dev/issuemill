@@ -8,6 +8,11 @@ import { engineReader } from "@server/engine-mirror/tools.ts"
 import { RUN_EVENTS_MAX } from "@server/engine-mirror/read.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { addEvent, insertRun } from "@server/engine-runs/store.ts"
+import { RUN } from "@server/engine-runs/testing/sample.ts"
+import { RunMode } from "@domain/engine"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createApiTokens } from "../../apps/api/services/api-tokens.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
@@ -578,6 +583,124 @@ Deno.test("get_run answers at most its first 200 timeline events, oldest first",
     expect(detail.events).toHaveLength(RUN_EVENTS_MAX)
     expect(detail.events[0].detail).toBe("another run")
     expect(detail.events.at(-1).detail).toBe("note 199")
+  })
+})
+
+const N1 = "019a0000-0000-7000-8000-0000000000a1"
+const N2 = "019a0000-0000-7000-8000-0000000000a2"
+
+/**
+ * Two runs of the new engine beside {@link seedEngine}'s, both on local day 2026-11-12: N1 done on
+ * acme/mig#3 with no cost, so its estimate of 500 counts, and N2 running in seed's folder at a
+ * cost of 700, above its estimate.
+ */
+async function seedNewRuns(sql: postgres.Sql) {
+  await insertRun(sql, {
+    ...RUN,
+    id: N1,
+    mode: RunMode.Lead,
+    issue: "acme/mig#3",
+    cwd: "/home/u/sync/code/worktrees/mig/fix/x",
+    startedAt: new Date("2026-11-12T10:00:00.000Z"),
+  })
+  await insertRun(sql, {
+    ...RUN,
+    id: N2,
+    cwd: "/home/u/sync/code/seed",
+    startedAt: new Date("2026-11-12T11:00:00.000Z"),
+  })
+  const result = { summary: "Export added", needs_owner: null, prs: [], decision: null }
+  await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = '2026-11-12T10:30:00Z',
+      estimate_micros = 500, turns = 4, result = ${sql.json(result)}
+    WHERE id = ${N1}`
+  await sql`UPDATE runs SET cost_micros = 700, estimate_micros = 650 WHERE id = ${N2}`
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+      updated_at)
+    VALUES (${uuidV7()}, 'acme/mig#3', 'mig', 'Add export', 'plan', 1, ${QueueStatus.Done},
+      '2026-11-01T00:00:00Z', '2026-11-12T10:30:00Z')`
+}
+
+Deno.test("list_runs answers the new engine's runs beside the old one's, filtered before the limit", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    await seedNewRuns(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const ids = async (args: unknown) =>
+      (await tool(secret, "list_runs", args)).runs.map((row: { id: string }) => row.id)
+    expect(await ids({})).toEqual([R4, R3, N2, N1, R5, R2, R1])
+    expect(await ids({ status: "running" })).toEqual([R3, N2])
+    expect(await ids({ since: "2026-11-12T09:00:00Z", until: "2026-11-12T10:30:00Z" }))
+      .toEqual([N1])
+    // R4, R3 and N2 of seed are newer, so a filter after the limit would answer none.
+    expect((await tool(secret, "list_runs", { project: "mig", limit: 1 })).runs).toEqual([{
+      id: N1,
+      name: RUN.name,
+      project: "mig",
+      mode: RunMode.Lead,
+      issue: "acme/mig#3",
+      title: "Add export",
+      status: "done",
+      startedAt: "2026-11-12T10:00:00.000Z",
+      endedAt: "2026-11-12T10:30:00.000Z",
+      costMicros: 500,
+    }])
+    expect((await tool(secret, "list_runs", { project: "seed", limit: 3 })).runs.at(-1))
+      .toMatchObject({ id: N2, status: "running", costMicros: 700 })
+  })
+})
+
+Deno.test("get_run answers a new engine's run with its result and its timeline from run_events", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    await seedNewRuns(sql)
+    await addEvent(sql, N1, RunEventKind.Tool, "Bash", new Date("2026-11-12T10:05:00Z"))
+    await addEvent(sql, N1, RunEventKind.Note, "export written", new Date("2026-11-12T10:10:00Z"))
+    await addEvent(sql, N1, RunEventKind.End, "done", new Date("2026-11-12T10:30:00Z"))
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    expect((await tool(secret, "get_run", { id: N1 })).run).toEqual({
+      id: N1,
+      name: RUN.name,
+      project: "mig",
+      mode: RunMode.Lead,
+      issue: "acme/mig#3",
+      title: "Add export",
+      status: "done",
+      startedAt: "2026-11-12T10:00:00.000Z",
+      endedAt: "2026-11-12T10:30:00.000Z",
+      costMicros: 500,
+      model: RUN.model,
+      parent: null,
+      turns: 4,
+      result: { summary: "Export added", needsOwner: null, prs: [], decision: null },
+      events: [
+        { at: "2026-11-12T10:10:00.000Z", kind: "note", detail: "export written" },
+        { at: "2026-11-12T10:30:00.000Z", kind: "end", detail: "done" },
+      ],
+    })
+  })
+})
+
+Deno.test("spend counts the new engine's runs beside the old one's, by day and by project", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    await seedNewRuns(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    expect(await tool(secret, "spend")).toEqual({
+      zone: "Asia/Ho_Chi_Minh",
+      today: { day: "2026-11-12", micros: 3_001_200 },
+      since: "2026-11-12",
+      until: "2026-11-12",
+      totalMicros: 3_001_200,
+      days: [{ day: "2026-11-12", runs: 5, micros: 3_001_200 }],
+      projects: [
+        { project: "shop", runs: 1, micros: 2_500_000 },
+        { project: "seed", runs: 3, micros: 500_700 },
+        { project: "mig", runs: 1, micros: 500 },
+      ],
+    })
   })
 })
 

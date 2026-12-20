@@ -668,7 +668,8 @@ read and write runs and runs with no issue are never refused.
 The new engine's runs take lead slots in the [tick and the dispatcher](engine-queue.md#when-a-pass-runs),
 and show in [Now](engine-overview.md)'s running list and key figures. Spend counts a run's
 `cost_micros` or, while it has none, its `estimate_micros`, so a running run counts what it has
-spent so far. The Runs page still reads only the mirror. The daily charts read the
+spent so far. The Runs page, a run's previous and next links and the MCP tools list both
+engines' runs the same way. The daily charts read the
 [transcript import](engine-import.md), through `v_daily_spend`.
 
 ## Apart from the old instance

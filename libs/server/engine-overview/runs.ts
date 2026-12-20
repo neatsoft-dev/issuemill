@@ -36,6 +36,29 @@ interface RunRecord {
   title: string | null
 }
 
+const STATUS_CODES = Object.keys(STATUS_NAMES).map(Number)
+const STATUS_LABELS = Object.values(STATUS_NAMES)
+
+/**
+ * Both engines' runs in one row shape, to read `FROM` as `r`: the old engine's mirrored
+ * `engine_runs` and the new engine's `runs`, each with its queue item's `title`. A new run's
+ * status is named as {@link STATUS_NAMES} names it, its cost is its estimate until it has one (as
+ * {@link readNewRunFacts} counts it), and it has no `parent` and no `project` column, so read its
+ * project with `codeProject`. `new_engine` tells the two apart. No id is in both tables.
+ */
+export function allRuns(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
+  return sql`(
+    SELECT r.id, r.name, r.mode, r.model, r.cwd, r.project, r.parent, r.issue, r.started_at,
+      r.ended_at, r.status, r.cost_micros, r.turns, r.result, q.title, FALSE AS new_engine
+    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
+    UNION ALL
+    SELECT r.id, r.name, r.mode, r.model, r.cwd, NULL::text, NULL::uuid, r.issue, r.started_at,
+      r.ended_at, (${STATUS_LABELS}::text[])[array_position(${STATUS_CODES}::int2[], r.status)],
+      COALESCE(r.cost_micros, r.estimate_micros), r.turns, r.result, q.title, TRUE
+    FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
+  ) AS r`
+}
+
 /** Review rounds and CI wait of a run, from its transcript (`v_sessions`). */
 export interface RunStats {
   id: string
@@ -103,7 +126,7 @@ export async function readRunFacts(
 /**
  * Every run of the new engine that started at or after `since` (all of them without it) as a
  * {@link RunFact}, at its cost or, without one, at its estimate. Apart from {@link readRunFacts},
- * whose ids {@link readRuns} looks up in `engine_runs`.
+ * so a caller that wants both engines adds the two.
  */
 export async function readNewRunFacts(
   sql: postgres.Sql,
@@ -133,24 +156,23 @@ export async function readNewRunFacts(
 }
 
 /**
- * The last {@link RUNS_SHOWN} runs, of `project` when given, newest first, with their queue title
- * and parent's issue.
+ * The last {@link RUNS_SHOWN} runs of both engines ({@link allRuns}), of `project` when given,
+ * newest first, with their queue title and parent's issue.
  */
 export async function readRuns(
   sql: postgres.Sql,
   project: string | null = null,
 ): Promise<EngineRun[]> {
-  const ids = project === null ? null : (await readRunFacts(sql))
-    .filter((run) => run.project === project).slice(0, RUNS_SHOWN).map((run) => run.id)
-  if (ids?.length === 0) return []
-  const rows = await sql<RunRecord[]>`
+  // A project is picked from the issue and the folder, in code, so its runs are read whole first.
+  const rows = (await sql<RunRecord[]>`
     SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
       r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
-      r.cost_micros AS "costMicros", q.title
-    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
-      LEFT JOIN engine_runs p ON p.id = r.parent
-    WHERE ${ids === null ? sql`TRUE` : sql`r.id = ANY(${ids}::uuid[])`}
-    ORDER BY r.started_at DESC, r.id DESC LIMIT ${RUNS_SHOWN}`
+      r.cost_micros AS "costMicros", r.title
+    FROM ${allRuns(sql)} LEFT JOIN engine_runs p ON p.id = r.parent
+    ORDER BY r.started_at DESC, r.id DESC
+    ${project === null ? sql`LIMIT ${RUNS_SHOWN}` : sql``}`)
+    .filter((row) => project === null || codeProject(row.issue, row.cwd) === project)
+    .slice(0, RUNS_SHOWN)
   if (rows.length === 0) return []
   const byId = await readRunStats(sql, rows.map((row) => row.id))
   return rows.map((row) => toEngineRun(row, byId.get(row.id)))
@@ -203,8 +225,8 @@ export async function readRunStats(
 }
 
 /**
- * Every run, newest first, as the Runs page lists it, with its queue title. One query over the run
- * rows and the queue, nothing per row, so its memory grows with the run count only (about 300
+ * Every run of both engines ({@link allRuns}), newest first, as the Runs page lists it, with its
+ * queue title. One query over the run rows and the queues, nothing per row, so its memory grows with the run count only (about 300
  * bytes per run); {@link readRunPage} answers one page of them.
  */
 export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
@@ -224,8 +246,8 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
     >[]
   >`
     SELECT r.id, r.name, r.mode, r.cwd, r.issue, r.started_at AS "startedAt",
-      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", q.title
-    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
+      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", r.title
+    FROM ${allRuns(sql)}
     ORDER BY r.started_at DESC, r.id DESC`
   return rows.map((row) => ({
     id: row.id,

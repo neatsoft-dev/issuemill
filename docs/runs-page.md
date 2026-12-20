@@ -1,7 +1,8 @@
 # Runs
 
-Runs lists every run of the old engine for an operator, read from the
-[engine mirror](engine-mirror.md): running runs at the top, then the newest first. A search and
+Runs lists every run of both engines for an operator: the old engine's from the
+[engine mirror](engine-mirror.md) and the new engine's from its `runs` table
+([engine-runs.md](engine-runs.md)). Running runs come at the top, then the newest first. A search and
 filters narrow the list, and each row opens [the run's page](engine-run-page.md).
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
@@ -75,7 +76,8 @@ filter does. `next` is a signed cursor bound to the user, holding only the last 
 (running, started, id), so a run added or removed between pages shifts nothing. `counts` are the
 menu counts, each counted among the runs the other filters keep, and `choices` the menu options.
 
-The server reads every run's lean row in one query over `engine_runs` and the queue's titles, then
+The server reads every run's lean row in one query over `engine_runs`, `runs` and the queues'
+titles (a new run costs its estimate until it has a cost), then
 searches, filters, counts and sorts them in memory with the same functions the device used before
 (`libs/domain/engine/runs-filter.ts`), so the search keeps its issue aliases, typo tolerance and
 other-layout matching. This trades server work for wire size: every request still reads every row

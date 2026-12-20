@@ -1,5 +1,6 @@
 /**
- * Read-only queries over the mirrored engine tables (docs/engine-mirror.md), for the MCP tools
+ * Read-only queries over both engines' runs, the old engine's mirrored tables
+ * (docs/engine-mirror.md) and the new engine's `runs` and `run_events`, for the MCP tools
  * (docs/mcp.md). Each ports what the old dashboard shows (spy4x/ringmaster-prototype
  * `src/dashboard/data.ts`), so both answer the same.
  *
@@ -8,7 +9,10 @@
  * @module
  */
 import type postgres from "postgres"
-import { type Decision, OTHER, readRunResult, type RunMode } from "@domain/engine"
+import { type Decision, readRunResult, type RunMode } from "@domain/engine"
+import { allRuns } from "@server/engine-overview/runs.ts"
+import { TIMELINE, timelineDetail } from "@server/engine-run/read-run.ts"
+import type { RunEventKind } from "@server/engine-runs/run.ts"
 import { codeProject, engineTimeZone } from "@server/engine-settings/install.ts"
 
 const text = (value: string | null | undefined) => value?.trim() ? value : null
@@ -96,22 +100,24 @@ const runRow = (row: RunRecord): RunRow => ({
 })
 
 /**
- * Runs newest first, at most `filter.limit`. `since` and `until` bound the start, `until`
- * excluded. The project is the column the engine fills on every run (`projectOf` at its start).
+ * Runs of both engines ({@link allRuns}) newest first, at most `filter.limit`. `since` and `until`
+ * bound the start, `until` excluded. A new run has no project column, so the project filter runs
+ * in code on each row's project, before the rows are cut to the limit.
  */
 export async function listRuns(sql: postgres.Sql, filter: RunFilter): Promise<RunRow[]> {
+  const { project, status = null, since = null, until = null, limit } = filter
   const rows = await sql<RunRecord[]>`
-    SELECT r.id, r.name, r.mode, r.cwd, r.project, r.issue, q.title, r.status, r.started_at,
+    SELECT r.id, r.name, r.mode, r.cwd, r.project, r.issue, r.title, r.status, r.started_at,
       r.ended_at, r.cost_micros::text AS cost_micros
-    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
-    WHERE (${filter.project ?? null}::text IS NULL OR r.project = ${filter.project ?? null})
-      AND (${filter.status ?? null}::text IS NULL OR r.status = ${filter.status ?? null})
-      AND (${filter.since ?? null}::timestamptz IS NULL OR r.started_at >= ${filter.since ?? null})
-      AND (${filter.until ?? null}::timestamptz IS NULL OR r.started_at < ${filter.until ?? null})
+    FROM ${allRuns(sql)}
+    WHERE (${status}::text IS NULL OR r.status = ${status})
+      AND (${since}::timestamptz IS NULL OR r.started_at >= ${since})
+      AND (${until}::timestamptz IS NULL OR r.started_at < ${until})
     ORDER BY r.started_at DESC, r.id DESC
-    LIMIT ${filter.limit}
+    ${project === undefined ? sql`LIMIT ${limit}` : sql``}
   `
-  return rows.map(runRow)
+  return rows.map(runRow).filter((row) => project === undefined || row.project === project)
+    .slice(0, limit)
 }
 
 /**
@@ -140,21 +146,29 @@ export interface RunDetail extends RunRow {
   events: { at: string; kind: string; detail: string }[]
 }
 
-/** Run `id` with its first {@link RUN_EVENTS_MAX} timeline events; `null` when there is none. */
+/**
+ * Run `id` of either engine with its first {@link RUN_EVENTS_MAX} timeline events; `null` when
+ * there is none. A new run's events come from `run_events`, named and worded as its run page shows
+ * them ({@link TIMELINE}, {@link timelineDetail}).
+ */
 export async function getRun(sql: postgres.Sql, id: string): Promise<RunDetail | null> {
   const [row] = await sql<(RunRecord & {
     model: string
     parent: string | null
     turns: number | null
     result: string | null
+    newEngine: boolean
   })[]>`
-    SELECT r.id, r.name, r.mode, r.model, r.cwd, r.project, r.parent, r.issue, q.title, r.status,
-      r.started_at, r.ended_at, r.cost_micros::text AS cost_micros, r.turns, r.result::text AS result
-    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
+    SELECT r.id, r.name, r.mode, r.model, r.cwd, r.project, r.parent, r.issue, r.title, r.status,
+      r.started_at, r.ended_at, r.cost_micros::text AS cost_micros, r.turns,
+      r.result::text AS result, r.new_engine
+    FROM ${allRuns(sql)}
     WHERE r.id = ${id}
   `
   if (!row) return null
-  const events = await sql<{ at: Date; kind: string; detail: string }[]>`
+  const events = row.newEngine ? await readNewEvents(sql, id) : await sql<
+    { at: Date; kind: string; detail: string }[]
+  >`
     SELECT at, kind, detail FROM engine_events
     WHERE run_id = ${id} AND kind IN ${sql(TIMELINE_KINDS)}
     ORDER BY at, source_rowid
@@ -168,6 +182,24 @@ export async function getRun(sql: postgres.Sql, id: string): Promise<RunDetail |
     result: parseResult(fromJson(row.result)),
     events: events.map((event) => ({ ...event, at: event.at.toISOString() })),
   }
+}
+
+/** The first {@link RUN_EVENTS_MAX} timeline events of the new engine's run `id`, oldest first. */
+async function readNewEvents(
+  sql: postgres.Sql,
+  id: string,
+): Promise<{ at: Date; kind: string; detail: string }[]> {
+  const rows = await sql<{ at: Date; kind: RunEventKind; detail: string }[]>`
+    SELECT at, kind, detail FROM run_events
+    WHERE run_id = ${id} AND kind = ANY(${Object.keys(TIMELINE).map(Number)}::int2[])
+    ORDER BY at, id
+    LIMIT ${RUN_EVENTS_MAX}
+  `
+  return rows.map((e) => ({
+    at: e.at,
+    kind: TIMELINE[e.kind]!,
+    detail: timelineDetail(e.kind, e.detail),
+  }))
 }
 
 /** The local day, `YYYY-MM-DD` in {@link engineTimeZone}, of `now`, as `engine_local_day`. */
@@ -195,20 +227,31 @@ export interface RunSpend {
  * The cost of the runs that started on the local days from `since` to `until` (`YYYY-MM-DD`, both
  * included), by day and by project, days oldest first and projects costliest first. A day is
  * local midnight to local midnight in {@link engineTimeZone}, as the old dashboard's
- * today's spend and `engine_local_day` count it; a run without a cost counts as 0.
+ * today's spend and `engine_local_day` count it. Both engines' runs count ({@link allRuns}): an
+ * old run without a cost counts as 0, a new one as its estimate.
  */
 export async function readRunSpend(
   sql: postgres.Sql,
   since: string,
   until: string,
 ): Promise<RunSpend> {
-  const rows = await sql<{ day: string; project: string | null; runs: number; micros: string }[]>`
-    SELECT engine_local_day(started_at) AS day, project, count(*)::int AS runs,
-      COALESCE(sum(cost_micros), 0)::text AS micros
-    FROM engine_runs
-    WHERE started_at >= (${since}::date)::timestamp AT TIME ZONE ${engineTimeZone()}
-      AND started_at < (${until}::date + 1)::timestamp AT TIME ZONE ${engineTimeZone()}
-    GROUP BY 1, 2
+  // Grouped by issue and folder too, because a new run's project is read from them in code.
+  const rows = await sql<
+    {
+      day: string
+      project: string | null
+      issue: string | null
+      cwd: string
+      runs: number
+      micros: string
+    }[]
+  >`
+    SELECT engine_local_day(r.started_at) AS day, r.project, r.issue, r.cwd, count(*)::int AS runs,
+      COALESCE(sum(r.cost_micros), 0)::text AS micros
+    FROM ${allRuns(sql)}
+    WHERE r.started_at >= (${since}::date)::timestamp AT TIME ZONE ${engineTimeZone()}
+      AND r.started_at < (${until}::date + 1)::timestamp AT TIME ZONE ${engineTimeZone()}
+    GROUP BY 1, 2, 3, 4
   `
   const days = new Map<string, SpendRow>()
   const projects = new Map<string, SpendRow>()
@@ -221,7 +264,7 @@ export async function readRunSpend(
     const micros = Number(row.micros)
     totalMicros += micros
     add(days, row.day, row.runs, micros)
-    add(projects, row.project ?? OTHER, row.runs, micros)
+    add(projects, row.project ?? codeProject(row.issue, row.cwd), row.runs, micros)
   }
   return {
     since,
