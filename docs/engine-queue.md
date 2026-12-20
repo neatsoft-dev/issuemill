@@ -1165,7 +1165,8 @@ pipeline, its failed steps are read, service containers left out:
 | A pipeline unread                                                                    | A lead run                             |
 | A pipeline ended `killed` or `canceled` that ran its repository's whole time limit   | A lead run, no log read, no restart    |
 | A pipeline Woodpecker ended `killed` or `canceled`, no step in it `failure`/`error`  | Canceled, no log read                  |
-| Every red pipeline was canceled, and this head was not restarted                     | The canceled pipelines restarted       |
+| Every red pipeline was canceled, and another full run is active                      | Wait for the active run                |
+| Every red pipeline was canceled, with no active run or previous restart              | The canceled pipelines restarted       |
 | Every red pipeline was canceled, and this head was restarted before                  | Held, as checks that did not finish    |
 | Canceled pipelines beside failed ones                                                | Only the failed ones judged            |
 | Any other pipeline with no failed step listed                                        | A lead run                             |
@@ -1225,7 +1226,10 @@ pipeline that hits its time limit the same way as a
 cancel: `killed`, its running step `killed` with error `Canceled`. So the engine reads the
 repository's time limit too, and a pipeline that ran at least that long counts as timed out: a lead
 run takes it, since a restart would use another full CI slot. When every red pipeline of a head
-was canceled, they are restarted once per head, like a passing fault (act 1, written first), and
+was canceled, the engine waits for any active full run on that head to replace the errors.
+A running `ci` or `ci-browser` workflow counts toward the two-hour wait. If one is queued and
+neither is running, the engine clears the pending clock even when the pipeline says `running`.
+Without an active full run, the canceled pipelines restart once per head (act 1, written first), and
 the pending clock is given back; a restart Woodpecker refuses is named on the line (act 3). A head
 canceled again after that restart, or whose restart was refused, waits like one whose checks are still running, and after 2 hours
 a stuck lead run takes it. `ci_red_heads` holds one row per

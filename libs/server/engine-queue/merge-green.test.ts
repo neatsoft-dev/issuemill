@@ -2742,6 +2742,17 @@ for (
   })
 }
 
+// #1599
+Deno.test(`a full CI backlog does not delay a lead after a restart`, async () => {
+  const heads = fakeRedHeads()
+  await heads.claim(PR, HEAD, RedAct.Restarted, `acme/rostok#1`)
+  const fakes = sweepWith(heads)
+  fakes.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
+  const { ci, leads } = await run([listed()], redOn([`ECONNRESET`]), undefined, fakes)
+  expect(ci.restarts).toEqual([])
+  expect(leads.started.map(({ issue }) => issue)).toEqual([`acme/rostok#1`])
+})
+
 Deno.test(`a PR red only in untouched files while main is green gets main merged in, not a restart`, async () => {
   const { ci, heads, leads, log, merges, writes } = await run(
     [candidate()],
@@ -2976,6 +2987,7 @@ for (const active of [`running`, false, null] as const) {
 
 Deno.test(`a canceled duplicate beside a queued full run waits past 2 hours without a lead run`, async () => {
   const heads = fakeRedHeads(pendingSince(1))
+  await heads.tally(PR, HEAD, RedAct.Pending)
   const { ci, leads, log } = await run(
     [candidate()],
     (gh, fakes) => {

@@ -1197,9 +1197,18 @@ Deno.test(`only live ci or ci-browser pipelines on this PR head count as active 
   const head = `a`.repeat(40)
   const row = { number: 1, ref: `refs/pull/5/merge`, commit: head, status: `pending` }
   const workflows = [{ name: `ci`, state: `success` }]
+  const queued = { name: `ci-browser`, state: `pending` }
+  const running = { name: `ci`, state: `running` }
   for (
     const [detail, expected] of [
       [{ workflows }, `pending`],
+      [{ workflows: [{ name: `ci` }], status: `running` }, `running`],
+      [{ workflows: [queued, running], status: `running` }, `running`],
+      [{ workflows: [queued, ...workflows], status: `running` }, `pending`],
+      [
+        { workflows: [{ ...queued, name: `ci` }, { ...running, name: `lint` }], status: `running` },
+        `pending`,
+      ],
       [{ workflows: [{ name: `ci-browser`, state: `running` }], status: `running` }, `running`],
       [{ workflows, ref: `refs/pull/50/head` }, false],
       [{ workflows, commit: `b`.repeat(40) }, false],
@@ -1215,6 +1224,26 @@ Deno.test(`only live ci or ci-browser pipelines on this PR head count as active 
       return Response.json({ ...row, ...detail })
     })
     expect(await ci.activeFull(REPO, 5, head)).toBe(expected)
+  }
+})
+
+// #1599
+Deno.test(`a running full workflow wins over a queued duplicate in either order`, async () => {
+  const head = `a`.repeat(40)
+  const rows = [`pending`, `running`].map((status, i) => ({
+    number: i + 1,
+    ref: `refs/pull/5/head`,
+    commit: head,
+    status,
+    workflows: [{ name: `ci`, state: status }],
+  }))
+  for (const list of [rows, rows.toReversed()]) {
+    const { ci } = host((url) => {
+      if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+      if (url.startsWith(`${API}/pipelines?`)) return Response.json(list)
+      return Response.json(rows[Number(url.split(`/`).at(-1)) - 1])
+    })
+    expect(await ci.activeFull(REPO, 5, head)).toBe(`running`)
   }
 })
 

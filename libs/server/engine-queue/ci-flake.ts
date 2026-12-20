@@ -585,8 +585,8 @@ const PullPipeline = type({
 /** Woodpecker operations used by merge on green. */
 export interface CiPipelines {
   /**
-   * `running` when a full pipeline on this PR head runs, `pending` when the active ones are all
-   * queued, false when none is active, or null on a failed read.
+   * A running full workflow wins over queued ones on this PR head. Fall back to pipeline
+   * status when neither is visible. Return false when none is active, null on a failed read.
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
   /**
@@ -644,6 +644,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     const seen = new Set<number>()
     const redundant: number[] = []
     const activeFull: { number: number; status: string; unfinished: boolean }[] = []
+    let running = false
     for (let page = 1; page <= PIPELINE_PAGES; page++) {
       const rows = PipelinePage(
         await call(`${base}?ref=${encodeURIComponent(prefix)}&perPage=50&page=${page}`),
@@ -664,6 +665,9 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const workflows = flows.filter(({ name }) => name === `ci` || name === `ci-browser`)
         if (workflows.length) {
           if (active(run.status)) {
+            // A pipeline can be running while its remaining full workflow waits for a slot.
+            running ||= workflows.some(({ state }) => state === `running`) ||
+              (run.status === `running` && !workflows.some(({ state }) => state === `pending`))
             activeFull.push({
               number: run.number,
               status: run.status,
@@ -678,13 +682,13 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       }
       if (rows.length < 50) break
     }
-    return { base, activeFull, redundant }
+    return { base, activeFull, redundant, running }
   }
   return {
     async activeFull(repo, pr, head) {
       try {
-        const { activeFull } = await scan(repo, pr, head)
-        if (activeFull.some(({ status }) => status === `running`)) return `running`
+        const { activeFull, running } = await scan(repo, pr, head)
+        if (running) return `running`
         return activeFull.length > 0 && `pending`
       } catch {
         return null
