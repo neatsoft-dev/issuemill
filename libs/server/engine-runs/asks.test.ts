@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { QUESTION_MAX } from "@server/engine-asks/ask.ts"
+import { QUESTION_MAX } from "@server/engine-asks/+lib.ts"
 import { runAsks } from "./asks.ts"
 import { type Run, RunStatus } from "./run.ts"
 import { ANSWER, RUN } from "./testing/sample.ts"

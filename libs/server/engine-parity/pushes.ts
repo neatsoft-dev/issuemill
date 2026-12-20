@@ -5,7 +5,7 @@
  *
  * @module
  */
-import { askPush } from "@server/engine-asks/ask.ts"
+import { askPush } from "@server/engine-asks/+lib.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { GOOD_PER_DAY, PushKind } from "@server/engine-pushes/push.ts"
 import { redMainTitle } from "@server/engine-queue/red-main.ts"

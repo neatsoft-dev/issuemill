@@ -34,7 +34,7 @@ import {
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
-import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/answers.ts"
+import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/+lib.ts"
 import type {
   ChatQuestion,
   RetryChatOutcome,

@@ -14,7 +14,7 @@ import {
   insertRow,
   SAMPLE_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
-import { answerRow } from "@server/engine-asks/answers.ts"
+import { answerRow } from "@server/engine-asks/+lib.ts"
 import { readAnswers, readWaiting } from "@server/engine-overview/waiting.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import {
