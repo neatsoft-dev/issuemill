@@ -187,7 +187,9 @@ its project menu leave out another group's runs, and a run's page of one answers
 `RUN_NOT_FOUND`, its previous and next skipping them ([runs-page.md](runs-page.md),
 [engine-run-page.md](engine-run-page.md)); a stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
-([From the API](engine-runs.md#from-the-api)). A "Needs you" row and its answer belong to the
+([From the API](engine-runs.md#from-the-api)). The chats list and a chat's page leave out a chat
+about a run of another group (404 `CHAT_NOT_FOUND` by id), and show a chat about no run only to
+the person who started it ([Chat questions](engine-runs.md#chat-questions)). A "Needs you" row and its answer belong to the
 row's project's group; an answer to a row of another group answers 409 `ASK_NOT_WAITING` and an
 Undo of such an answer 404 `ANSWER_NOT_FOUND`, whether the row is answered or the answer undone,
 and neither writes anything ([engine-asks.md](engine-asks.md)). Limits and Projects

@@ -307,8 +307,11 @@ app.route(
     auth: signIn.auth,
     mutationGuards,
     limit: rateLimits.normal,
-    chat: (id, now) => readChat(sql, id, now),
-    chats: (now, run) => readChats(sql, run, now),
+    // A chat about a run shows to those who see the run, one about no run to its starter only.
+    chat: async (id, now, viewer) =>
+      readChat(sql, id, now, viewer.id, await readGroupScope(sql, viewer.id, viewer.role)),
+    chats: async (now, run, viewer) =>
+      readChats(sql, run, now, viewer.id, await readGroupScope(sql, viewer.id, viewer.role)),
     chatImagesFull: (userId, now) => chatImagesFull(sql, userId, now),
     stripChatImage,
     keepChatImage: (userId, image, now) => keepChatImage(sql, userId, image, now),

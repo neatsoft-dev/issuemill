@@ -186,13 +186,13 @@ function buildApp(
       images.stored.delete(id)
       return Promise.resolve(true)
     },
-    chat: (id, now) => {
-      calls.push([`chat`, id, now])
+    chat: (id, now, viewer) => {
+      calls.push([`chat`, id, now, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === CHAT_ID ? chat : null)
     },
-    chats: (now, run) => {
-      calls.push([`chats`, now, run])
+    chats: (now, run, viewer) => {
+      calls.push([`chats`, now, run, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(chatList)
     },
@@ -973,13 +973,13 @@ describe(`engine chat reads`, () => {
   const getChats = (app: ReturnType<typeof buildApp>[`app`], query = ``) =>
     app.request(`${API_URL}/engine/chats${query}`, { headers: sameOriginHeaders })
 
-  it(`answers a chat to an operator, read as of now`, async () => {
+  it(`answers a chat to an operator, read as of now and cut to the signed-in viewer`, async () => {
     const { app, calls, limited } = buildApp(operator)
     const response = await getChat(app, CHAT_ID)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(chat)
-    expect(calls).toEqual([[`chat`, CHAT_ID, NOW]])
+    expect(calls).toEqual([[`chat`, CHAT_ID, NOW, { id: 7, role: UserRole.OPERATOR }]])
     expect(limited).toHaveLength(1)
   })
 
@@ -992,7 +992,7 @@ describe(`engine chat reads`, () => {
     const error = await apiError(response)
     expect(error.message).toBe(CHAT_NOT_FOUND)
     expect(error.reason).toBe(`CHAT_NOT_FOUND`)
-    expect(calls).toEqual([[`chat`, unknown, NOW]])
+    expect(calls).toEqual([[`chat`, unknown, NOW, { id: 7, role: UserRole.OPERATOR }]])
   })
 
   it(`answers 404 CHAT_NOT_FOUND for a chat id that is no UUID and reads nothing`, async () => {
@@ -1016,13 +1016,13 @@ describe(`engine chat reads`, () => {
     expect(limited).toEqual([])
   })
 
-  it(`answers every chat to an operator when no run is given`, async () => {
+  it(`answers the chats of the signed-in viewer to an operator when no run is given`, async () => {
     const { app, calls } = buildApp(operator)
     const response = await getChats(app)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(chatList)
-    expect(calls).toEqual([[`chats`, NOW, null]])
+    expect(calls).toEqual([[`chats`, NOW, null, { id: 7, role: UserRole.OPERATOR }]])
   })
 
   it(`passes the run asked about to the chats' read`, async () => {
@@ -1030,7 +1030,7 @@ describe(`engine chat reads`, () => {
     const response = await getChats(app, `?run=${RUN_ID}`)
 
     expect(response.status).toBe(200)
-    expect(calls).toEqual([[`chats`, NOW, RUN_ID]])
+    expect(calls).toEqual([[`chats`, NOW, RUN_ID, { id: 7, role: UserRole.OPERATOR }]])
   })
 
   it(`answers 400 CHATS_QUERY_INVALID to a run that is no UUID or another key, and reads nothing`, async () => {

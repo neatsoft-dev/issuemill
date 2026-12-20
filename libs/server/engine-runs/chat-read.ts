@@ -21,6 +21,7 @@ import {
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { MAX_TEXT, parseReport } from "@server/engine-run/report.ts"
+import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-settings/groups.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "./run.ts"
 
 const numberOrNull = (value: number | string | null) => value === null ? null : Number(value)
@@ -31,33 +32,39 @@ const numberOrNull = (value: number | string | null) => value === null ? null : 
  * cost, `summary` as the answer, newest error and newest {@link CHAT_TOOLS_MAX} tool calls, and
  * `unavailable` when the run failed with no `start` event (it never launched). A retried turn has
  * no answer until its new run is linked. `id` must be a UUID: the route checks it first. Texts are
- * cut to {@link MAX_TEXT} in the query.
+ * cut to {@link MAX_TEXT} in the query. Also `null` when person `viewerId` may not see the chat: one
+ * about no run shows to its starter only, one about a run to those whose `scope` sees the run.
  */
 export async function readChat(
   sql: postgres.Sql,
   id: string,
   now: Date,
+  viewerId: number,
+  scope: GroupScope,
 ): Promise<EngineChat | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
     const [chat] = await db<
-      {
+      ({
         id: string
         createdAt: Date
         runId: string | null
+        userId: number | null
         context: ChatContext
         name: string | null
-        issue: string | null
         title: string | null
         status: RunStatus | null
-      }[]
+      } & RunOwner)[]
     >`
-      SELECT c.id, c.created_at AS "createdAt", c.run_id AS "runId", c.context, r.name, r.issue,
-        r.status,
+      SELECT c.id, c.created_at AS "createdAt", c.run_id AS "runId", c.user_id AS "userId",
+        c.context, r.name, r.issue, r.cwd, r.account, r.status,
         left(q.title, ${MAX_TEXT}) AS title
       FROM chats c LEFT JOIN runs r ON r.id = c.run_id LEFT JOIN queue_items q ON q.issue = r.issue
       WHERE c.id = ${id}`
     if (!chat) return null
+    if (chat.runId === null ? chat.userId !== viewerId : !(await readRunScope(db, scope))(chat)) {
+      return null
+    }
     const turns = await db<
       {
         id: string
@@ -143,15 +150,24 @@ export async function readChat(
  * not `null`: each with its first question cut to {@link CHAT_FIRST_QUESTION_MAX} characters, its
  * last question's time, its number of turns and the sum of its answering runs' costs. A turn
  * counts the run linked to it now, so a run a retry replaced no longer counts here (Spend still
- * counts it once).
+ * counts it once). Only the chats person `viewerId` may see ({@link readChat}): a run's group is
+ * known in code only, so the runs with chats are read first, one row each, and the list keeps the
+ * chats of those `scope` sees.
  */
 export async function readChats(
   sql: postgres.Sql,
   runId: string | null,
   now: Date,
+  viewerId: number,
+  scope: GroupScope,
 ): Promise<EngineChatList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
+    const sees = await readRunScope(db, scope)
+    const runs = await db<({ id: string } & RunOwner)[]>`
+      SELECT r.id, r.issue, r.cwd, r.account FROM runs r
+       WHERE r.id IN (SELECT run_id FROM chats) ${runId === null ? db`` : db`AND r.id = ${runId}`}`
+    const seen = runs.filter(sees).map((run) => run.id)
     const rows = await db<
       {
         id: string
@@ -175,7 +191,8 @@ export async function readChats(
       LEFT JOIN LATERAL (
         SELECT text FROM chat_turns WHERE chat_id = c.id ORDER BY asked_at, id LIMIT 1
       ) f ON true
-      ${runId === null ? db`` : db`WHERE c.run_id = ${runId}`}
+      WHERE (c.run_id = ANY(${seen}::uuid[]) OR (c.run_id IS NULL AND c.user_id = ${viewerId}))
+        ${runId === null ? db`` : db`AND c.run_id = ${runId}`}
       ORDER BY coalesce(s.last, c.created_at) DESC, c.id DESC LIMIT ${CHATS_MAX}`
     return {
       now: now.toISOString(),

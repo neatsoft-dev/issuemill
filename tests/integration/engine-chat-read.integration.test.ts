@@ -1,18 +1,22 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { CHAT_TOOLS_MAX, CHAT_TURNS_MAX } from "@domain/engine"
+import { CHAT_TOOLS_MAX, CHAT_TURNS_MAX, CHATS_MAX } from "@domain/engine"
+import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
+import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
+import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The owner's chats read back (docs/engine-runs.md, "Chat questions") on a real Postgres with
  * every migration applied: one chat with its turns and each answer's status, text, error and tool
- * calls, and the list of chats with its `run` filter. Each read is checked through the API's
+ * calls, and the list of chats with its `run` filter, each cut to what its viewer may see
+ * (https://github.com/spy4x/issuemill/issues/1134). Each read is checked through the API's
  * camelCase client and the plain one alike. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
  * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
@@ -20,8 +24,26 @@ import { migratedSchema } from "./migrated-schema.ts"
 const NOW = new Date(`2026-11-28T12:00:00.000Z`)
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 28, 10, minute))
 
+/** What an administrator in no group sees: the runs of no group, such as {@link RUN}'s account's. */
+const ADMIN: GroupScope = { groups: new Set(), unassigned: true }
+
 /** Runs `body` on a reset schema: `sql` as the engine connects, `app` as the API does (camel). */
 const { withSchema } = migratedSchema({ max: 4, appMax: 2 })
+
+/** A signed-in person of `role`, in no group; answers their id. */
+async function person(sql: postgres.Sql, role: UserRole | null, name = `Test`): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, ${name}, 'Person', ${role} FROM auth_user RETURNING id`
+  return id
+}
+
+/** The administrator who starts the chats of the tests before the groups' ones, made on first use. */
+async function owner(sql: postgres.Sql): Promise<number> {
+  const [found] = await sql<{ id: number }[]>`SELECT id FROM users WHERE first_name = 'Owner'`
+  return found?.id ?? await person(sql, UserRole.ADMIN, `Owner`)
+}
 
 /** A run started at minute `start`, ended with `status` at `start + 1` unless running. */
 async function run(
@@ -38,11 +60,20 @@ async function run(
   return id
 }
 
-/** A chat about `runId` created at minute `created`; answers its id. */
-async function chat(sql: postgres.Sql, runId: string | null, created: number): Promise<string> {
+/**
+ * A chat about `runId` created at minute `created` by `userId` ({@link owner} by default, `null`
+ * for a deleted starter); answers its id.
+ */
+async function chat(
+  sql: postgres.Sql,
+  runId: string | null,
+  created: number,
+  userId?: number | null,
+): Promise<string> {
   const id = uuidV7()
-  await sql`INSERT INTO chats (id, run_id, created_at, context)
-    VALUES (${id}, ${runId}, ${at(created)}, ${runId === null ? 2 : 3})`
+  const user = userId === undefined ? await owner(sql) : userId
+  await sql`INSERT INTO chats (id, run_id, user_id, created_at, context)
+    VALUES (${id}, ${runId}, ${user}, ${at(created)}, ${runId === null ? 2 : 3})`
   return id
 }
 
@@ -77,10 +108,14 @@ async function events(
     FROM unnest(${details}::text[]) WITH ORDINALITY AS d(detail, n) ORDER BY n`
 }
 
-/** Reads chat `id` through both clients, checks they agree, and answers the camelCase one. */
+/**
+ * Reads chat `id` as {@link owner} through both clients, checks they agree, and answers the
+ * camelCase one.
+ */
 async function readBoth(sql: postgres.Sql, app: postgres.Sql, id: string) {
-  const read = await readChat(app, id, NOW)
-  expect(await readChat(sql, id, NOW)).toEqual(read)
+  const viewer = await owner(sql)
+  const read = await readChat(app, id, NOW, viewer, ADMIN)
+  expect(await readChat(sql, id, NOW, viewer, ADMIN)).toEqual(read)
   return read
 }
 
@@ -112,10 +147,13 @@ Deno.test(`a chat about no run reads with no run, its turns oldest first, unansw
 Deno.test(`a chat of context none reads as none, in the chat and in the list`, async () => {
   await withSchema(async (sql, app) => {
     const id = uuidV7()
-    await sql`INSERT INTO chats (id, created_at, context) VALUES (${id}, ${at(0)}, 1)`
+    const viewer = await owner(sql)
+    await sql`INSERT INTO chats (id, user_id, created_at, context)
+      VALUES (${id}, ${viewer}, ${at(0)}, 1)`
     await turn(sql, id, `hi`, 1, null)
     expect((await readBoth(sql, app, id))?.context).toBe(`none`)
-    expect((await readChats(app, null, NOW)).chats.map((row) => row.context)).toEqual([`none`])
+    expect((await readChats(app, null, NOW, viewer, ADMIN)).chats.map((row) => row.context))
+      .toEqual([`none`])
   })
 })
 
@@ -251,9 +289,12 @@ Deno.test(`a chat answers its newest turns only, oldest first`, async () => {
 })
 
 Deno.test(`the chats list is empty without chats`, async () => {
-  await withSchema(async (_sql, app) => {
-    expect(await readChats(app, null, NOW)).toEqual({ now: NOW.toISOString(), chats: [] })
-    expect(await readChats(app, uuidV7(), NOW)).toEqual({ now: NOW.toISOString(), chats: [] })
+  await withSchema(async (sql, app) => {
+    const viewer = await owner(sql)
+    expect(await readChats(app, null, NOW, viewer, ADMIN))
+      .toEqual({ now: NOW.toISOString(), chats: [] })
+    expect(await readChats(app, uuidV7(), NOW, viewer, ADMIN))
+      .toEqual({ now: NOW.toISOString(), chats: [] })
   })
 })
 
@@ -268,8 +309,9 @@ Deno.test(`the chats list answers those asked in last first, with their first qu
     await turn(sql, older, `and then?`, 40, paidToo)
     const newer = await chat(sql, null, 30)
     await turn(sql, newer, `what ran?`, 30, unpaid)
-    const list = await readChats(app, null, NOW)
-    expect(await readChats(sql, null, NOW)).toEqual(list)
+    const viewer = await owner(sql)
+    const list = await readChats(app, null, NOW, viewer, ADMIN)
+    expect(await readChats(sql, null, NOW, viewer, ADMIN)).toEqual(list)
     expect(list.chats).toEqual([
       {
         id: older,
@@ -308,8 +350,132 @@ Deno.test(`the chats list keeps only the chats about the run asked for, newest f
     const general = await chat(sql, null, 4)
     await turn(sql, general, `four`, 4, null)
     const ids = async (runId: string | null) =>
-      (await readChats(app, runId, NOW)).chats.map((row) => row.id)
+      (await readChats(app, runId, NOW, await owner(sql), ADMIN)).chats.map((row) => row.id)
     expect(await ids(about)).toEqual([second, first])
     expect(await ids(null)).toEqual([general, other, second, first])
+  })
+})
+
+/** The groups' world: G1 (the engine's) and G2 (the other), a run of each and one of no group. */
+interface World {
+  sql: postgres.Sql
+  app: postgres.Sql
+  /** Runs on account `own` of G1, `client` of G2, and the default account of no group. */
+  runs: { g1: string; g2: string; none: string }
+  /** An operator below administrator and an administrator, both members of G1 only. */
+  operator: number
+  admin: number
+}
+
+/** Runs `body` on a reset schema holding the {@link World}. */
+async function withGroups(body: (world: World) => Promise<void>): Promise<void> {
+  await withSchema(async (sql, app) => {
+    const g1 = await engineGroup(sql)
+    await accountInGroup(sql, `own`, g1)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    const runs = { g1: uuidV7(), g2: uuidV7(), none: uuidV7() }
+    await insertRun(sql, { ...RUN, id: runs.g1, account: `own` })
+    await insertRun(sql, { ...RUN, id: runs.g2, account: `client` })
+    await insertRun(sql, { ...RUN, id: runs.none })
+    const operator = await person(sql, UserRole.OPERATOR)
+    const admin = await person(sql, UserRole.ADMIN)
+    await joinEngineGroup(sql, operator, g1)
+    await joinEngineGroup(sql, admin, g1)
+    await body({ sql, app, runs, operator, admin })
+  })
+}
+
+/**
+ * Whether person `viewer` of `role` sees chat `id`, in the list and by id, with the scope the API
+ * reads for them; both answers must agree.
+ */
+async function sees(
+  app: postgres.Sql,
+  id: string,
+  viewer: number,
+  role: UserRole | null,
+): Promise<boolean> {
+  const scope = await readGroupScope(app, viewer, role)
+  const listed = (await readChats(app, null, NOW, viewer, scope)).chats.some((row) => row.id === id)
+  const read = (await readChat(app, id, NOW, viewer, scope)) !== null
+  expect(read).toBe(listed)
+  return read
+}
+
+Deno.test(`a chat about no run shows to its starter, whatever their groups`, async () => {
+  await withGroups(async ({ sql, app, operator }) => {
+    const starter = await person(sql, UserRole.OPERATOR)
+    expect(await sees(app, await chat(sql, null, 1, starter), starter, UserRole.OPERATOR))
+      .toBe(true)
+    expect(await sees(app, await chat(sql, null, 2, operator), operator, UserRole.OPERATOR))
+      .toBe(true)
+  })
+})
+
+Deno.test(`a chat about no run started by another person shows to no one else, an administrator neither`, async () => {
+  await withGroups(async ({ sql, app, operator, admin }) => {
+    const id = await chat(sql, null, 1, operator)
+    expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(false)
+    expect(await sees(app, id, await person(sql, UserRole.OPERATOR), UserRole.OPERATOR)).toBe(false)
+  })
+})
+
+Deno.test(`a chat about no run whose starter was deleted shows to no one`, async () => {
+  await withGroups(async ({ sql, app, operator, admin }) => {
+    const id = await chat(sql, null, 1, null)
+    expect(await sees(app, id, operator, UserRole.OPERATOR)).toBe(false)
+    expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(false)
+  })
+})
+
+Deno.test(`a chat about a run of a group shows to a member of it, whoever started it`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    expect(await sees(app, await chat(sql, runs.g1, 1, admin), operator, UserRole.OPERATOR))
+      .toBe(true)
+  })
+})
+
+Deno.test(`a chat about a run of another group shows to no one outside it, an administrator neither`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    const id = await chat(sql, runs.g2, 1, operator)
+    expect(await sees(app, id, operator, UserRole.OPERATOR)).toBe(false)
+    expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(false)
+  })
+})
+
+Deno.test(`a chat about a run of no group shows to an administrator only`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    const id = await chat(sql, runs.none, 1, operator)
+    expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(true)
+    expect(await sees(app, id, operator, UserRole.OPERATOR)).toBe(false)
+  })
+})
+
+Deno.test(`a blocked or deleted person keeps their chats about no run and sees no chat about a run`, async () => {
+  await withGroups(async ({ sql, app, runs, operator }) => {
+    expect(await sees(app, await chat(sql, null, 1, operator), operator, null)).toBe(true)
+    expect(await sees(app, await chat(sql, runs.g1, 2, operator), operator, null)).toBe(false)
+  })
+})
+
+Deno.test(`the chats about a run the viewer does not see list empty`, async () => {
+  await withGroups(async ({ sql, app, runs, operator }) => {
+    await chat(sql, runs.g2, 1, operator)
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    expect((await readChats(app, runs.g2, NOW, operator, scope)).chats).toEqual([])
+  })
+})
+
+Deno.test(`the chats list keeps the viewer's chats behind more than a page of newer ones they do not see`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    const general = await chat(sql, null, 1, operator)
+    const run = await chat(sql, runs.g1, 2, admin)
+    await sql`INSERT INTO chats (id, run_id, user_id, created_at, context)
+      SELECT uuidv7(), CASE WHEN n % 2 = 0 THEN ${runs.g2}::uuid END, ${admin},
+        ${at(3)}::timestamptz + n * interval '1 second', CASE WHEN n % 2 = 0 THEN 3 ELSE 2 END
+      FROM generate_series(1, ${2 * CHATS_MAX}) n`
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    expect((await readChats(app, null, NOW, operator, scope)).chats.map((row) => row.id))
+      .toEqual([run, general])
   })
 })

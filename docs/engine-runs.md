@@ -598,8 +598,11 @@ below operator gets the engine's 404.
   starting the provider (it has no `start` event), so the question can be retried at no cost;
   `text` the run's `summary` (`null` while it runs or when it gave none),
   `error` its newest error event, `tools` its newest 50 tool calls, oldest first. An id that is no
-  UUID, or no chat, answers 404 `CHAT_NOT_FOUND`.
-- `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last, each `{ id, runId,
+  UUID, no chat, or a chat the reader may not see answers 404 `CHAT_NOT_FOUND`: a chat about no
+  run shows to the person who started it only (never once they are deleted), a chat about a run
+  to those who see the run ([Groups](engine-projects.md#groups)).
+- `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last that the reader may
+  see, as above, each `{ id, runId,
   context, createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to 200
   characters and the cost the sum of its answering runs' costs (`null` when none has one).
   `?run=<id>` keeps the chats about that run. A `run` that is no UUID, or any other key, answers

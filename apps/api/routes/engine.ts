@@ -124,10 +124,13 @@ export interface EngineRouteDependencies {
   mutationGuards: MutationGuards
   /** The normal per-user budget the session routes spend too. */
   limit: MiddlewareHandler<APIContext>
-  /** Reads chat `id` as of `now`; `null` when there is no such chat. */
-  chat(id: string, now: Date): Promise<EngineChat | null>
-  /** Reads the chats list as of `now`: those about run `run` only, or every chat for `null`. */
-  chats(now: Date, run: string | null): Promise<EngineChatList>
+  /** Reads chat `id` as of `now`; `null` when there is no such chat or `viewer` may not see it. */
+  chat(id: string, now: Date, viewer: EngineViewer): Promise<EngineChat | null>
+  /**
+   * Reads the chats list as of `now` that `viewer` may see: those about run `run` only, or every
+   * chat for `null`.
+   */
+  chats(now: Date, run: string | null, viewer: EngineViewer): Promise<EngineChatList>
   /** Whether the person has reached the cap on unexpired, unattached images. */
   chatImagesFull(userId: number, now: Date): Promise<boolean>
   /**
@@ -360,11 +363,11 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       if (query instanceof type.errors) {
         return errorResponse(c, `bad_request`, { message: CHATS_QUERY_INVALID })
       }
-      return c.json(await dependencies.chats(now(), query.run ?? null))
+      return c.json(await dependencies.chats(now(), query.run ?? null, viewerOf(c)))
     })
     .get(`/chats/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
-      const chat = id === null ? null : await dependencies.chat(id, now())
+      const chat = id === null ? null : await dependencies.chat(id, now(), viewerOf(c))
       return chat
         ? c.json(chat)
         : errorResponse(c, `not_found`, { message: CHAT_NOT_FOUND, reason: `CHAT_NOT_FOUND` })
