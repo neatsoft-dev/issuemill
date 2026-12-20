@@ -317,7 +317,7 @@ deno task engine:agent-run note "Waiting on CI"
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `note <text...>`                                  | Adds a `note` to the run's timeline, cut to 500 characters, and sets its activity, cut to 300        |
 | `link <owner/repo#n> --blocked-by <owner/repo#n>` | Makes the second issue block the first on GitHub, unless it already does, and records it in `issue_links` |
-| `push [--urgent] <title> <body>`                  | Asks for one push about the run, urgent with `--urgent`, else good news; the run's supervisor sends it |
+| `push <--urgent\|--notice\|--good> <title> <body>` | Asks for one push about the run (`--urgent`, `--notice` or `--good`); the run's supervisor sends it |
 | `lesson ...`                                      | The same as [`engine:lesson`](engine-lessons.md#enginelesson)                                        |
 
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.

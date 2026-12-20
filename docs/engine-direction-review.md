@@ -57,7 +57,7 @@ say). Each prints one line and makes the job exit 1, after the other files had t
 - **Tools:** `Read`, `Grep` and `Glob` inside the checkout, and `gh issue list`, `gh issue view`,
   `gh pr list`, `gh pr view` and `gh search` to read, as in the
   [daily review](engine-review.md#the-run); `gitleaks stdin --redact` to scan each body; the
-  engine's `engine:agent-run push`; and, for each entry `R` of the file's `repos:` line, only
+  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line, only
   `gh issue create --repo R …` and `gh issue comment --repo R …`. These rules do not confine a run
   on their own: `gh` honours a later second `--repo`, and an issue URL wins over `--repo`. Keeping
   a run to the named repositories rests on its brief, which allows only one `--repo` and a comment

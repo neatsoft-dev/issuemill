@@ -354,7 +354,7 @@ const pushEvents = (sql: postgres.Sql) =>
 Deno.test(`push records a request the run's supervisor sends once, about that run`, async () => {
   await withSchema(async (sql) => {
     const id = await aRun(sql)
-    const outcome = await run(sql, [`push`, `Deploy done`, `seed is on v2`], id)
+    const outcome = await run(sql, [`push`, `--good`, `Deploy done`, `seed is on v2`], id)
     expect(outcome).toEqual({
       code: 0,
       body: { success: true, output: `asked: the run's supervisor sends it` },
@@ -384,10 +384,23 @@ Deno.test(`push --urgent asks for an urgent push`, async () => {
   })
 })
 
+Deno.test(`push --notice asks for a notice push`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    expect((await run(sql, [`push`, `--notice`, `Decided: #10`, `Chose A`], id)).code).toBe(0)
+    const pusher = recordingPusher()
+    await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, id)
+    await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, id)
+    expect(pusher.calls).toEqual([
+      { push: { kind: PushKind.Notice, title: `Decided: #10`, body: `Chose A` }, runId: id },
+    ])
+  })
+})
+
 Deno.test(`a push the engine did not send is recorded as handled and not tried again`, async () => {
   await withSchema(async (sql) => {
     const id = await aRun(sql)
-    expect((await run(sql, [`push`, `Title`, `body`], id)).code).toBe(0)
+    expect((await run(sql, [`push`, `--good`, `Title`, `body`], id)).code).toBe(0)
     const held = recordingPusher({ sent: false, detail: `held: 3 good-news pushes went out today` })
     await sendRunPushes({ sql, push: held.push, now: () => T0 }, id)
     await sendRunPushes({ sql, push: held.push, now: () => T0 }, id)
@@ -403,7 +416,7 @@ Deno.test(`push for a run that ended or names no run is refused and writes nothi
     await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${T0} WHERE id = ${id}`
     const missing = uuidV7()
     for (const runId of [id, missing]) {
-      const outcome = await run(sql, [`push`, `Title`, `body`], runId)
+      const outcome = await run(sql, [`push`, `--good`, `Title`, `body`], runId)
       expect(outcome).toEqual({
         code: 1,
         body: { success: false, error: `no running run ${runId}` },
@@ -417,7 +430,7 @@ Deno.test(`a run's supervisor sends only its own run's pushes`, async () => {
   await withSchema(async (sql) => {
     const mine = await aRun(sql)
     const other = await aRun(sql)
-    expect((await run(sql, [`push`, `Other`, `body`], other)).code).toBe(0)
+    expect((await run(sql, [`push`, `--good`, `Other`, `body`], other)).code).toBe(0)
     const pusher = recordingPusher()
     await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, mine)
     expect(pusher.calls).toEqual([])

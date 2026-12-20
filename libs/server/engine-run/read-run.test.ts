@@ -102,8 +102,10 @@ describe(`timelineDetail`, () => {
   const REQUEST = `01a22c19-3e60-7003-b4cf-d385a54d6aa7`
 
   it(`shows a push request as its title and body`, () => {
-    const detail = JSON.stringify({ kind: PushKind.Good, title: `Merged #12`, body: `CI green` })
-    expect(timelineDetail(RunEventKind.PushRequest, detail)).toBe(`Merged #12\nCI green`)
+    for (const kind of [PushKind.Good, PushKind.Notice, PushKind.Urgent]) {
+      const detail = JSON.stringify({ kind, title: `Merged #12`, body: `CI green` })
+      expect(timelineDetail(RunEventKind.PushRequest, detail)).toBe(`Merged #12\nCI green`)
+    }
   })
 
   it(`shows a push request it cannot read, such as one cut short, as its stored text`, () => {

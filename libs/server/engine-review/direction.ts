@@ -199,8 +199,8 @@ export function directionBrief(procedure: string, notes: DirectionNotes, text: s
         }, put the work immediately after the marker. State the work only.`,
       ]
       : []),
-    `- Push once, at the end: \`${pushCommand()} "${title}" "<body>"\`. The body says how many ` +
-    `issues you filed. Please ${links}. Say how ` +
+    `- Push once, at the end: \`${pushCommand()} --notice "${title}" "<body>"\`. The body says how ` +
+    `many issues you filed. Please ${links}. Say how ` +
     `many gaps remain and which lines to reword or drop, by section and number only.`,
     `- Your final answer holds counts only: issues filed, gaps left, lines to reword.`,
     ...(notes.dry

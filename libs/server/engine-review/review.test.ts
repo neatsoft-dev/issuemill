@@ -171,7 +171,7 @@ Deno.test(`writes the day's bundle in each checkout first, and the brief is the 
   expect(brief).toContain(`Project \`seed\`, 2026-12-02.`)
   expect(brief).toContain(`\`.signals/2026-12-02/signals.md\``)
   expect(brief).toContain(`Do not run \`deno task signals\` again.`)
-  expect(brief).toContain(`\`${pushCommand()} "Decided: <issue title>"`)
+  expect(brief).toContain(`\`${pushCommand()} --notice "Decided: <issue title>"`)
   expect(brief).toContain(`\`gh issue create --repo acme/seed\``)
   expect(brief).toContain(`\`gh issue comment --repo acme/seed <number>\``)
   expect(brief).not.toContain(`dry run`)

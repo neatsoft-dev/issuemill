@@ -17,7 +17,7 @@ import { addEvent } from "./store.ts"
 
 /** A `PushRequest` event's detail, as {@link askPush} writes it. */
 export const StoredPush = type({
-  kind: `${PushKind.Urgent} | ${PushKind.Good}`,
+  kind: `${PushKind.Urgent} | ${PushKind.Good} | ${PushKind.Notice}`,
   title: `string`,
   body: `string`,
 })

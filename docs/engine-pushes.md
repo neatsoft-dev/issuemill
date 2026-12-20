@@ -105,7 +105,7 @@ push records its run. It prints one JSON line: `{ "success": true, "output": "se
 ENGINE_NTFY_TOPIC" }` (`sent to the live topic` under `ENGINE_PUSHES_LIVE=true`), or the reason it
 sent nothing with exit code 1. A bad argument exits with 2 and sends nothing.
 
-A run pushes with `agent-run push [--urgent] <title> <body>` instead
+A run pushes with `agent-run push <--urgent|--notice|--good> <title> <body>` instead
 ([engine-runs.md](engine-runs.md)): the command only records the push, and the run's supervisor
 sends it through the same path, so the run never reads the account tokens file.
 

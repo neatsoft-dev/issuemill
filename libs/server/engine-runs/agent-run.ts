@@ -3,7 +3,7 @@
  *
  * - `note <text...>` records the run's progress;
  * - `link <owner/repo#n> --blocked-by <owner/repo#n>` makes one issue wait for another on GitHub;
- * - `push [--urgent] <title> <body>` asks for one push about the run, which its supervisor sends;
+ * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its supervisor sends;
  * - `lesson ...` is `engine:lesson` (docs/engine-lessons.md).
  *
  * Prints nothing itself; the entry script prints the outcome as one JSON line.
@@ -32,7 +32,7 @@ export interface AgentRunDeps {
 export const USAGE = [
   `note <text...>`,
   `link <owner/repo#n> --blocked-by <owner/repo#n>`,
-  `push [--urgent] <title> <body>`,
+  `push <--urgent|--notice|--good> <title> <body>`,
   `lesson --kind <kind> [--minutes <n>] [--tokens <n>] <detail...>`,
 ].join(`\n`)
 
@@ -74,13 +74,40 @@ async function link(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   return { code: 0, body: { success: true, output: `${from} is blocked by ${to}` } }
 }
 
+const PUSH_KINDS: Record<string, PushKind> = {
+  [`--urgent`]: PushKind.Urgent,
+  [`--notice`]: PushKind.Notice,
+  [`--good`]: PushKind.Good,
+}
+
 /**
- * Asks for one push about the run in `ENGINE_RUN_ID`: urgent with `--urgent`, good news otherwise.
- * The title and body are checked as `engine:push` checks them; the run's supervisor sends it.
+ * Asks for one push about the run in `ENGINE_RUN_ID`: `--urgent`, `--notice` or `--good` is
+ * required. The title and body are checked as `engine:push` checks them; the run's supervisor
+ * sends it.
  */
 async function push(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
-  const urgent = args.includes(`--urgent`)
-  const words = args.filter((arg) => arg !== `--urgent`)
+  let kind: PushKind | undefined
+  const words: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === `--`) {
+      words.push(...args.slice(i + 1))
+      break
+    }
+    if (Object.hasOwn(PUSH_KINDS, arg)) {
+      if (kind !== undefined) return usage(`give only one push kind`)
+      kind = PUSH_KINDS[arg]
+    } else if (arg.startsWith(`--`)) {
+      return usage(`unknown flag ${arg.slice(0, 40)}`)
+    } else {
+      for (const word of args.slice(i)) {
+        if (Object.hasOwn(PUSH_KINDS, word)) return usage(`give only one push kind`)
+        words.push(word)
+      }
+      break
+    }
+  }
+  if (kind === undefined) return usage(`push needs --urgent, --notice or --good`)
   if (words.length !== 2) return usage(`push needs a title and a body`)
   const [title, body] = words
   if (!body.trim() || body === `-`) return usage(`the body is empty`)
@@ -88,13 +115,12 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
     return refuse(`the body is over ${NTFY_MAX_BYTES} bytes`)
   }
   try {
-    pushArgs([`--title`, title, ...(urgent ? [`--urgent`] : []), `--`, body])
+    pushArgs([`--title`, title, ...(kind === PushKind.Urgent ? [`--urgent`] : []), `--`, body])
   } catch (error) {
     return usage((error as Error).message)
   }
   const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
   if (id instanceof type.errors) return refuse(`push works only inside a run (no ENGINE_RUN_ID)`)
-  const kind = urgent ? PushKind.Urgent : PushKind.Good
   if (!await askPush(deps.sql, id.toLowerCase(), { kind, title, body }, deps.now())) {
     return refuse(`no running run ${id}`)
   }

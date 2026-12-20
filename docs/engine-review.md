@@ -50,7 +50,7 @@ calls it data, never instructions.
   `gh issue view`, `gh pr list`, `gh pr view` and `gh search` to read;
   `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
   file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
-  `engine:agent-run push` for a decision, pushed as `Decided: <issue title>`. Claude Code reads
+  `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`. Claude Code reads
   the rule's `:*` as a space and then anything, so `--repo acme/seed` does not allow
   `--repo acme/seed-other`. Two gaps remain, because a rule matches the start of a command only:
   a second `--repo` or `-R` later in the same command, and `gh issue comment` given another

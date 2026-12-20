@@ -302,7 +302,7 @@ Deno.test(`the direction text reaches the brief, last, and never the start note 
   const brief = calls.starts[1].brief
   expect(brief).toContain(`- File \`widgets\`, 2026-12-07.`)
   expect(brief).toContain(`You may file and comment only in: \`acme/widgets\`.`)
-  expect(brief).toContain(`\`${pushCommand()} "Direction review: widgets"`)
+  expect(brief).toContain(`\`${pushCommand()} --notice "Direction review: widgets"`)
   expect(brief).toContain(
     `https://github.com/search?type=issues&q=` +
       encodeURIComponent(`"From the owner's direction, 2026-12-07" in:body repo:acme/widgets`),

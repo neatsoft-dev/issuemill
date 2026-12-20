@@ -262,8 +262,8 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `- File and comment only in \`${notes.repo}\`, with \`--repo\` right after the command: ` +
     `\`gh issue create --repo ${notes.repo}\` and \`gh issue comment --repo ${notes.repo} ` +
     `<number>\`, then the other flags. Any other form is refused.`,
-    `- Notify the owner with \`${notes.push} "Decided: <issue title>" "<one sentence and the ` +
-    `link>"\` instead of \`deno task signals:notify\`.`,
+    `- Notify the owner with \`${notes.push} --notice "Decided: <issue title>" "<one sentence ` +
+    `and the link>"\` instead of \`deno task signals:notify\`.`,
     ...(notes.dry
       ? [
         `- This is a dry run: follow the brief's dry-run section. File, comment and notify nothing.`,
