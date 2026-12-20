@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { tickLine } from "./cli.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
-import type { WaitingOutcome } from "../engine-waiting/waiting.ts"
+import type { WaitingOutcome } from "../engine-waiting/+lib.ts"
 
 const decision = (kind: DecisionKind, reason = `why`): Decision => ({
   kind,

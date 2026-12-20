@@ -9,8 +9,7 @@ import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { tick } from "@server/engine-queue/tick.ts"
-import { REASONS } from "@server/engine-waiting/classify.ts"
-import { checkWaiting, WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
+import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**

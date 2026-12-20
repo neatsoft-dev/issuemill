@@ -14,7 +14,7 @@
  */
 import type postgres from "postgres"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
-import { saysGateFailed } from "@server/engine-waiting/classify.ts"
+import { saysGateFailed } from "@server/engine-waiting/+lib.ts"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"

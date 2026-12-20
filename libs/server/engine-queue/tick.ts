@@ -13,7 +13,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
-import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
+import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
 import { applyAnswers, applyDone, readyAnswers } from "./answered.ts"
