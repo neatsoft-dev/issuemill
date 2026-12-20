@@ -22,6 +22,8 @@ export interface FreshCacheOptions {
 export interface FreshCache<T> {
   /** Returns the last answer immediately if within the serving limit and not invalidated. */
   get(key: string): Promise<T>
+  /** Starts or joins a read for the current generation, even when the answer is young. */
+  refresh(key: string): Promise<T>
   /** Refresh on the next access, keeping recent answers usable until replaced. */
   markStale(): void
   /** Outdates every answer: the next `get` waits for a read that started after this call. */
@@ -103,6 +105,9 @@ export function createFreshCache<T>(
       if (age > options.maxServedAgeMs) return refresh(key, entry)
       if (entry.answer.generation !== generation || age > options.maxAgeMs) inBackground(key, entry)
       return Promise.resolve(entry.answer.value)
+    },
+    refresh(key) {
+      return refresh(key, entryOf(key))
     },
     markStale() {
       generation++

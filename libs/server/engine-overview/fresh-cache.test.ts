@@ -34,6 +34,50 @@ function setup() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe(`fresh cache`, () => {
+  it(`shares a cold refresh and reads again even when the answer is young`, async () => {
+    const { cache, reads } = setup()
+    const first = cache.refresh(`a`)
+    const joined = cache.refresh(`a`)
+    expect(reads).toHaveLength(1)
+    reads[0].resolve(1)
+    expect(await Promise.all([first, joined])).toEqual([1, 1])
+    const next = cache.refresh(`a`)
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await next).toBe(2)
+    expect(await cache.get(`a`)).toBe(2)
+  })
+
+  for (const outcome of [`succeeds`, `fails`]) {
+    it(`shares one refresh after a read started before a soft mark ${outcome}`, async () => {
+      const { cache, reads } = setup()
+      cache.warm(`a`)
+      cache.markStale()
+      const first = cache.refresh(`a`)
+      const joined = cache.refresh(`a`)
+      expect(reads).toHaveLength(1)
+      if (outcome === `fails`) reads[0].reject(new Error(`database down`))
+      else reads[0].resolve(1)
+      await settle()
+      expect(reads).toHaveLength(2)
+      if (outcome === `succeeds`) expect(await cache.get(`a`)).toBe(1)
+      reads[1].resolve(2)
+      expect(await Promise.all([first, joined])).toEqual([2, 2])
+    })
+  }
+
+  it(`rejects a failed refresh and lets the caller retry`, async () => {
+    const { cache, reads, errors } = setup()
+    const failed = cache.refresh(`a`)
+    reads[0].reject(new Error(`database down`))
+    await expect(failed).rejects.toThrow(`database down`)
+    expect(errors).toEqual([])
+    const retry = cache.refresh(`a`)
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await retry).toBe(2)
+  })
+
   it(`keeps a slow read across soft marks while one queued read serves waiting callers`, async () => {
     const { cache, reads, running } = setup()
     cache.warm(`a`)
