@@ -3,7 +3,7 @@
 ## Overview
 
 The pipeline is two workflows: `.woodpecker/ci.yml` (`check`, `secrets`, the steps that start the
-stack and the five image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
+stack and the eight image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
 `e2e-full`). Woodpecker reads every `*.yml` file in the `.woodpecker/` folder at the repository
 root as its own workflow and runs them at the same time, each in its own checkout with its own
 services, with no setting to change in its web interface. Every product copied from the template
@@ -12,7 +12,7 @@ gets the pipeline the moment its repository is activated in Woodpecker. They rep
 
 `ci.yml` runs on every pull request, every push to `main`, every tag and the nightly run on `main`
 (below); `ci-browser.yml` on all of them but a push to `main`. Only `release.yml` filters tags to
-`v<digit>*`. A push to `main` runs only `check`, `secrets` and the five image steps: its pull
+`v<digit>*`. A push to `main` runs only `check`, `secrets` and the four deployed images: its pull
 request already ran the rest. A push to any other branch runs nothing: open a pull request to run the pipeline.
 This is the one list of CI's steps; other pages link here.
 
@@ -44,7 +44,8 @@ check ──┬── integration                     browser (e2e-mpa, e2e-spa)
         └── runtimes                        ┌───┴───────────┐
 image-node, image-bun,                  e2e-smoke        e2e-full
 image-mpa-node, image-mpa-bun,      (pull request, tag)  (nightly)
-image-mpa-prod
+image-api, image-mpa-prod,
+image-spa-prod, image-admin-prod
 ```
 
 A pull request that changes no file of the website skips `lighthouse`; `e2e-smoke` then starts
@@ -129,16 +130,15 @@ the host with it.
   `docs/*.md`, the manifests, `deno.lock` and `ci-browser.yml` itself). A new import of the website
   from another folder adds that folder to the list. The e2e steps depend on it as optional, so they
   still run when it is skipped.
-- `image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun` build the Node and Bun images of
-  the API and the website with kaniko, pushing nothing. `image-mpa-prod` builds the website's
-  production image the same way, from `Dockerfile.base` and `apps/mpa/dockerfile.prod` joined into
-  one file, because a pull request has no published base image. A push to `main` and a tag always
-  build all five, the nightly run never;
-  a pull request only when it changes what decides whether an image builds: the six Dockerfiles,
-  `.dockerignore`, `deno.jsonc`, `deno.lock` and `ci.yml` (`image_when` under `variables` in
-  `ci.yml`). A source change that breaks a bundle is caught by the push to `main` after the merge
-  ([ringmaster#296](https://github.com/spy4x/ringmaster-prototype/issues/296)), to save CPU on the shared CI
-  host.
+- A push to `main` builds the four images the deploy host uses. `image-api`, `image-spa-prod`,
+  `image-admin-prod` and `image-mpa-prod` each join `Dockerfile.base` to the app's Dockerfile
+  so the build needs no published base. The nightly run builds the Node and Bun versions of the
+  API and website (`image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun`). A tag
+  builds all eight. Each step runs kaniko without pushing.
+- A pull request or title edit builds only the images whose Dockerfiles changed.
+  `Dockerfile.base` triggers the four deployed images. Changes to `.dockerignore`, `deno.jsonc`,
+  `deno.lock` or `.woodpecker/ci.yml` trigger all eight. Source-only changes wait for the push
+  to `main` or the nightly run to save CPU on the shared host.
 - `e2e-smoke` runs the product's smoke set on every pull request (except one that changes only
   Markdown, above) and tag:
   `deno task e2e:local --smoke --max-failures=3`, the script a developer runs, against the Postgres

@@ -8,17 +8,16 @@
  * outside the product (`markdown_only` and `internal_markdown` in the workflow): it skips the
  * steps that start the stack, and runs `browser` only when it changes a published guide;
  * ci-browser still runs its `ready` step, so the status the merge rule waits for arrives. A push
- * to `main` runs only `check`, `secrets` and the images, and creates no ci-browser workflow. The
+ * to `main` runs only `check`, `secrets` and the deployed images, and creates no ci-browser workflow. The
  * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks nobody
  * and no push cancels it.
  * `docs/browser-tests.md` and `docs/woodpecker-ci-setup.md` name the specs of the set. Lighthouse
  * measures in a stage of its own, with no other step of its workflow beside it. A pull request runs
  * it only when it changes a file the website is built from (#821); the nightly run and a tag always
  * run it, and the e2e steps run whether it ran or not. A pull request measures only the quick pages
- * (spy4x/seed#876). A pull request builds the five images only when it changes what decides whether
- * an image builds: the six Dockerfiles, `.dockerignore`, `deno.jsonc`, `deno.lock` and the
- * workflow. A source change that breaks a bundle is caught by the push to `main`, which, like a
- * tag, always builds them (https://github.com/spy4x/ringmaster/issues/296). A pull request titled
+ * (spy4x/seed#876). A pull request builds images whose Dockerfile or shared inputs change.
+ * Main builds the deployed images, the nightly run builds Node and Bun, and tags build both.
+ * A pull request titled
  * `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`, copies of ci.yml's), and removing
  * `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request (#81), in
  * both workflows. A release waits for both (`.woodpecker/release.yml`).
@@ -327,7 +326,19 @@ Deno.test("a pull request and its title edit measure the quick pages, and the ni
   expect(commands.filter((line) => line.includes(`LIGHTHOUSE_PAGES`))).toHaveLength(1)
 })
 
-const IMAGES = [`image-node`, `image-bun`, `image-mpa-node`, `image-mpa-bun`, `image-mpa-prod`]
+const PORTABLE = {
+  "image-node": `apps/api/dockerfile.node`,
+  "image-bun": `apps/api/dockerfile.bun`,
+  "image-mpa-node": `apps/mpa/dockerfile.node`,
+  "image-mpa-bun": `apps/mpa/dockerfile.bun`,
+}
+const DEPLOYED = {
+  "image-api": `apps/api/dockerfile`,
+  "image-spa-prod": `apps/spa/dockerfile.prod`,
+  "image-admin-prod": `apps/admin/dockerfile.prod`,
+  "image-mpa-prod": `apps/mpa/dockerfile.prod`,
+}
+const IMAGES = Object.keys({ ...PORTABLE, ...DEPLOYED })
 
 /** The image steps that run for `event` on `main` when `changed` files changed. */
 const imagesFor = async (event: string, changed: string[]) => {
@@ -335,7 +346,7 @@ const imagesFor = async (event: string, changed: string[]) => {
   return IMAGES.filter((name) => steps[name] && runsFor(steps[name], event, `main`, changed))
 }
 
-Deno.test("a pull request that changes only source builds no image, a push to main and a tag build all five, and the nightly run none", async () => {
+Deno.test("a source-only pull request or title edit builds no images and a tag builds all eight", async () => {
   const files = [
     `docs/screenshots/a.png`,
     `docs/billing.md`,
@@ -353,35 +364,26 @@ Deno.test("a pull request that changes only source builds no image, a push to ma
     `infra/compose/x.yml`,
   ]
   for (const file of files) {
-    expect({ file, images: await imagesFor(`pull_request`, [file]) }).toEqual({ file, images: [] })
+    for (const event of [`pull_request`, `pull_request_metadata`]) {
+      expect(await imagesFor(event, [file])).toEqual([])
+    }
   }
-  for (const event of [`push`, `tag`]) {
-    expect({ event, images: await imagesFor(event, [`apps/api/+main.ts`]) }).toEqual({
-      event,
-      images: IMAGES,
-    })
-  }
-  expect(await imagesFor(`cron`, [])).toEqual([])
+  expect(await imagesFor(`tag`, [`apps/api/+main.ts`])).toEqual(IMAGES)
 })
 
-Deno.test("a pull request that changes a Dockerfile, .dockerignore, the manifest, the lockfile or the workflow builds all five images", async () => {
-  const files = [
-    `apps/api/dockerfile.node`,
-    `apps/api/dockerfile.bun`,
-    `apps/mpa/dockerfile.node`,
-    `apps/mpa/dockerfile.bun`,
-    `apps/mpa/dockerfile.prod`,
-    `Dockerfile.base`,
-    `.dockerignore`,
-    `deno.jsonc`,
-    `deno.lock`,
-    `.woodpecker/ci.yml`,
-  ]
-  for (const file of files) {
-    expect({ file, images: await imagesFor(`pull_request`, [file]) }).toEqual({
-      file,
-      images: IMAGES,
-    })
+Deno.test("a pull request or title edit builds each image whose Dockerfile or shared inputs changed (#1559)", async () => {
+  for (const event of [`pull_request`, `pull_request_metadata`]) {
+    for (const [name, file] of Object.entries({ ...DEPLOYED, ...PORTABLE })) {
+      expect({ event, file, images: await imagesFor(event, [file]) }).toEqual({
+        event,
+        file,
+        images: [name],
+      })
+    }
+    expect(await imagesFor(event, [`Dockerfile.base`])).toEqual(Object.keys(DEPLOYED))
+    for (const file of [`.dockerignore`, `deno.jsonc`, `deno.lock`, `.woodpecker/ci.yml`]) {
+      expect(await imagesFor(event, [file])).toEqual(IMAGES)
+    }
   }
 })
 
@@ -397,29 +399,33 @@ Deno.test("the Lighthouse step tries the install and the esbuild fetch three tim
   ])
 })
 
-Deno.test("image-mpa-prod builds the joined base and website Dockerfiles, pushes nothing and holds no secret or volume", async () => {
-  const steps = (await workflow()).steps as Record<string, Step & { image?: string }>
-  const step = steps[`image-mpa-prod`]
-  expect(step.commands).toEqual([
-    `sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/website.dockerfile`,
-    `sed '/^FROM /,$$!{/^ARG /d}; s/^FROM .*/FROM deno-base/' apps/mpa/dockerfile.prod >> /kaniko/website.dockerfile`,
-    `executor --context "$$PWD" --dockerfile /kaniko/website.dockerfile --no-push --registry-mirror mirror.gcr.io`,
-  ])
-  expect(step.image).toBe(steps[`image-node`].image)
-  // Only these keys: `environment`, `secrets`, `volumes` or `privileged` would hand a secret or the
-  // host to the Dockerfile's RUN lines.
-  expect(Object.keys(step).sort()).toEqual([`commands`, `depends_on`, `image`, `when`])
+Deno.test("kaniko builds each image without a push, secret or volume and joins only the deployed images to the base", async () => {
+  const steps = (await workflow()).steps as Record<string, Step & { image: string }>
+  for (const [name, file] of Object.entries({ ...DEPLOYED, ...PORTABLE })) {
+    const step = steps[name]
+    const dockerfile = name in DEPLOYED ? `/kaniko/app.dockerfile` : file
+    const commands = [
+      `executor --context "$$PWD" --dockerfile ${dockerfile} --no-push --registry-mirror mirror.gcr.io`,
+    ]
+    if (name in DEPLOYED) {
+      commands.unshift(
+        `sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > ${dockerfile}`,
+        `sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' ${file} >> ${dockerfile}`,
+      )
+    }
+    expect(step.commands).toEqual(commands)
+    expect(step.image).toMatch(/^woodpeckerci\/plugin-kaniko:[\d.]+@sha256:[a-f0-9]{64}$/)
+    expect(Object.keys(step).sort()).toEqual([`commands`, `depends_on`, `image`, `when`])
+  }
 })
 
-Deno.test("the base and website Dockerfiles each have exactly one FROM, in the capitals image-mpa-prod's sed lines match", async () => {
-  // Those sed lines name the base stage and point the website at it by rewriting every line that
-  // starts with `FROM`: a second stage would be renamed too, and a lowercase `from` missed.
-  for (const path of [`Dockerfile.base`, `apps/mpa/dockerfile.prod`]) {
-    const froms = (await read(path)).match(/^[ \t]*from[ \t].*$/gim) ?? []
-    expect({ path, froms: froms.map((line) => line.split(` `)[0]) }).toEqual({
-      path,
-      froms: [`FROM`],
-    })
+Deno.test("the join names a single base stage and replaces only the deployed Dockerfiles' first FROM", async () => {
+  const froms = async (file: string) => (await read(file)).match(/^[ \t]*from[ \t].*$/gim) ?? []
+  expect(await froms(`Dockerfile.base`)).toEqual([expect.stringMatching(/^FROM \S+$/)])
+  for (const file of Object.values(DEPLOYED)) {
+    const stages = await froms(file)
+    expect(stages[0]).toMatch(/^FROM \$\{BASE_IMAGE\}( AS build)?$/)
+    expect(stages.slice(1).join(`\n`)).not.toContain(`BASE_IMAGE`)
   }
 })
 
@@ -458,12 +464,15 @@ Deno.test("only the nightly run runs the whole suite, and it skips the smoke set
   expect(blockingSteps(ci, SMOKE, "tag", "main")).toEqual(["e2e-smoke"])
 })
 
-Deno.test("a push to main runs only check, secrets and the five images, whatever it changes", async () => {
+Deno.test("a push to main runs only check, secrets and the four deployed images, whatever it changes", async () => {
   // Its pull request already ran the rest; the slow steps would be cancelled by the next merge.
   expect(runsFor(await workflow(), `push`, `main`)).toBe(true)
   for (const changed of [[], [`apps/api/x.ts`], [`apps/mpa/routes/index.tsx`, `deno.lock`]]) {
     const ran = (await ranInCi(`push`, changed)).sort()
-    expect({ changed, ran }).toEqual({ changed, ran: [`check`, `secrets`, ...IMAGES].sort() })
+    expect({ changed, ran }).toEqual({
+      changed,
+      ran: [`check`, `secrets`, ...Object.keys(DEPLOYED)].sort(),
+    })
   }
 })
 
@@ -473,7 +482,7 @@ Deno.test("ci-browser runs on a pull request, its title edit, a tag and the nigh
   expect(events).toEqual([`cron`, `pull_request`, `pull_request_metadata`, `tag`])
 })
 
-Deno.test("the nightly run on main runs every check and test step but no image and no smoke set", async () => {
+Deno.test("the nightly run on main runs every check and test step and the Node and Bun images without the smoke set", async () => {
   expect(runsFor(await workflow(), `cron`, `main`)).toBe(true)
   expect(runsFor(await browserWorkflow(), `cron`, `main`)).toBe(true)
   expect((await ranInCi(`cron`)).sort()).toEqual([
@@ -482,6 +491,7 @@ Deno.test("the nightly run on main runs every check and test step but no image a
     `browser`,
     `check`,
     `e2e-full`,
+    ...Object.keys(PORTABLE).sort(),
     `integration`,
     `lighthouse`,
     `ready`,

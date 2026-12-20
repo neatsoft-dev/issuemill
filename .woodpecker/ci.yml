@@ -1,6 +1,6 @@
 # Continuous integration: runs on every pull request, every push to main, every tag (release.yml
 # waits for it) and the nightly cron run on main (docs/woodpecker-ci-setup.md, "The nightly run").
-# A push to main runs only `check`, `secrets` and the images: its pull request already ran the
+# A push to main runs only `check`, `secrets` and the deployed images: its pull request already ran the
 # rest. The browser steps (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`) are in
 # ci-browser.yml, a workflow of its own that runs at the same time as this one, in its own checkout
 # with its own services, on every event here but a push to main
@@ -74,27 +74,21 @@ variables:
         exclude: *markdown_only
     - event: cron
     - event: tag
-  # When the five image steps run: see image-node.
-  - &image_when
-    - event: pull_request
-      # What decides whether an image builds: the six Dockerfiles, .dockerignore, the manifest,
-      # the lockfile and this file. A source change is built on `main` (see image-node).
-      path: &image_paths
-        - apps/api/dockerfile.node
-        - apps/api/dockerfile.bun
-        - apps/mpa/dockerfile.node
-        - apps/mpa/dockerfile.bun
-        - apps/mpa/dockerfile.prod
-        - Dockerfile.base
-        - .dockerignore
-        - deno.jsonc
-        - deno.lock
-        - .woodpecker/ci.yml
-    - event: pull_request_metadata
-      path: *image_paths
-    - event: push
-      branch: main
-    - event: tag
+  # Source-only changes wait for main (deployed images) or the nightly run (Node and Bun).
+  # Each pull request builds only images whose Dockerfile or shared inputs changed.
+  - &image_inputs
+    event: &pr_events [pull_request, pull_request_metadata]
+    path: [.dockerignore, deno.jsonc, deno.lock, .woodpecker/ci.yml]
+  - &base_input
+    event: *pr_events
+    path: [Dockerfile.base]
+  - &main_push
+    event: push
+    branch: main
+  - &portable_events
+    event: [cron, tag]
+  - &release_tag
+    event: tag
 
 # The clone takes the whole history, for `secrets`, and on a `pull_request` event also fetches the
 # target branch into `refs/remotes/origin/<target>`, for `relatedFlags` in infra/scripts/test.ts
@@ -292,20 +286,17 @@ steps:
     # #748) and of the website (apps/mpa/dockerfile.node, apps/mpa/dockerfile.bun, #623), so a
     # change that breaks a bundle or a Dockerfile fails here, not at the release. Kaniko builds
     # inside an ordinary container, with no Docker daemon, no volume and no secret, and pushes
-    # nothing (`--no-push`), as in release.yml. These four are self-contained, so no base image has
-    # to be published first; image-mpa-prod builds its base itself. One step each: kaniko builds in
+    # nothing (`--no-push`), as in release.yml. One step each: kaniko builds in
     # its own root filesystem, so two builds in one container would share it.
     # Base images come through Google's public Docker Hub mirror (`--registry-mirror`), because
     # anonymous pulls from Docker Hub hit its rate limit and failed the image steps (#923). The
     # mirror needs no login; an image it lacks is pulled from Docker Hub as before.
-    # A pull request builds them only when it changes what decides whether an image builds: the
-    # six Dockerfiles, .dockerignore, the manifest, the lockfile and this file. Building them on
-    # every source change cost about a minute of CPU each on a shared host, so a source change
-    # that breaks a bundle is caught by the push to `main` after the merge
-    # (https://github.com/spy4x/ringmaster-prototype/issues/296). A push to `main` and a tag always build
-    # them; the nightly run builds none, since the push it runs on built them.
-    image: woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
-    when: *image_when
+    image: &kaniko woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
+    when:
+      - *portable_events
+      - *image_inputs
+      - event: *pr_events
+        path: [apps/api/dockerfile.node]
     commands:
       - executor --context "$$PWD" --dockerfile apps/api/dockerfile.node --no-push
         --registry-mirror mirror.gcr.io
@@ -313,8 +304,12 @@ steps:
 
   image-bun:
     # See image-node.
-    image: woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
-    when: *image_when
+    image: *kaniko
+    when:
+      - *portable_events
+      - *image_inputs
+      - event: *pr_events
+        path: [apps/api/dockerfile.bun]
     commands:
       - executor --context "$$PWD" --dockerfile apps/api/dockerfile.bun --no-push
         --registry-mirror mirror.gcr.io
@@ -322,8 +317,12 @@ steps:
 
   image-mpa-node:
     # See image-node.
-    image: woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
-    when: *image_when
+    image: *kaniko
+    when:
+      - *portable_events
+      - *image_inputs
+      - event: *pr_events
+        path: [apps/mpa/dockerfile.node]
     commands:
       - executor --context "$$PWD" --dockerfile apps/mpa/dockerfile.node --no-push
         --registry-mirror mirror.gcr.io
@@ -331,28 +330,83 @@ steps:
 
   image-mpa-bun:
     # See image-node.
-    image: woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
-    when: *image_when
+    image: *kaniko
+    when:
+      - *portable_events
+      - *image_inputs
+      - event: *pr_events
+        path: [apps/mpa/dockerfile.bun]
     commands:
       - executor --context "$$PWD" --dockerfile apps/mpa/dockerfile.bun --no-push
         --registry-mirror mirror.gcr.io
     depends_on: []
 
-  image-mpa-prod:
-    # The website's production image. apps/mpa/dockerfile.prod starts from the published base image,
-    # which a pull request does not have, so this step joins Dockerfile.base and the website's
-    # Dockerfile into one multi-stage file. The joined file lives in /kaniko because the kaniko
-    # image has no /tmp. The ARG lines before the website's FROM only choose the base image, so they
-    # go; an ARG after it belongs to the build and stays. `$$` is Woodpecker's escape for `$`.
-    # See image-node for the rest.
-    image: woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
-    when: *image_when
+  # Compose builds these four images on the deploy host. Join the base locally in /kaniko
+  # because a pull request has no published base. Drop only the pre-FROM arguments and
+  # replace only the base reference, keeping AS build, later arguments and nginx stages.
+  image-api:
+    image: *kaniko
+    when:
+      - *main_push
+      - *release_tag
+      - *image_inputs
+      - *base_input
+      - event: *pr_events
+        path: [apps/api/dockerfile]
     commands:
-      - sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/website.dockerfile
-      - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM .*/FROM deno-base/' apps/mpa/dockerfile.prod
-        >> /kaniko/website.dockerfile
-      - executor --context "$$PWD" --dockerfile /kaniko/website.dockerfile --no-push
+      - &deno_base sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/app.dockerfile
+      - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/api/dockerfile
+        >> /kaniko/app.dockerfile
+      - &build_app executor --context "$$PWD" --dockerfile /kaniko/app.dockerfile --no-push
         --registry-mirror mirror.gcr.io
+    depends_on: []
+
+  image-spa-prod:
+    image: *kaniko
+    when:
+      - *main_push
+      - *release_tag
+      - *image_inputs
+      - *base_input
+      - event: *pr_events
+        path: [apps/spa/dockerfile.prod]
+    commands:
+      - *deno_base
+      - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/spa/dockerfile.prod
+        >> /kaniko/app.dockerfile
+      - *build_app
+    depends_on: []
+
+  image-admin-prod:
+    image: *kaniko
+    when:
+      - *main_push
+      - *release_tag
+      - *image_inputs
+      - *base_input
+      - event: *pr_events
+        path: [apps/admin/dockerfile.prod]
+    commands:
+      - *deno_base
+      - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/admin/dockerfile.prod
+        >> /kaniko/app.dockerfile
+      - *build_app
+    depends_on: []
+
+  image-mpa-prod:
+    image: *kaniko
+    when:
+      - *main_push
+      - *release_tag
+      - *image_inputs
+      - *base_input
+      - event: *pr_events
+        path: [apps/mpa/dockerfile.prod]
+    commands:
+      - *deno_base
+      - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/mpa/dockerfile.prod
+        >> /kaniko/app.dockerfile
+      - *build_app
     depends_on: []
 
 services:

@@ -13,7 +13,7 @@ Make your Docker Hub repositories private, unless the product is open source. A 
 repository is public unless the account says otherwise, and the API image holds the whole source
 tree, not only the build output.
 
-Make `<IMAGE_PREFIX>-base`, `-api`, `-api-node`, `-api-bun`, `-spa` and `-mpa` private, or set the account's default
+Make `<IMAGE_PREFIX>-base`, `-api`, `-api-node`, `-api-bun`, `-spa`, `-mpa`, `-mpa-node` and `-mpa-bun` private, or set the account's default
 visibility to private, before the first tag.
 
 ## Releases
@@ -36,9 +36,10 @@ visibility to private, before the first tag.
    git push origin v1.2.3
    ```
 
-The pipeline publishes `<IMAGE_PREFIX>-api`, `-api-node`, `-api-bun`, `-spa` and `-mpa`. The worker
-runs the API image of its runtime. It
-refuses a tag whose commit is not on `main`.
+The pipeline refuses a tag whose commit is not on `main`. It publishes `<IMAGE_PREFIX>-base`,
+`-api`, `-api-node`, `-api-bun`, `-spa`, `-mpa`, `-mpa-node` and `-mpa-bun`. The worker runs the
+API image of its runtime. The release omits the admin image because the deploy host builds it
+locally with [Compose](../infra/compose/compose.shared.yml).
 
 A tag such as `v1.2.3-rc.1` publishes that tag only, never `latest`.
 
