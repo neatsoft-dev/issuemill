@@ -495,6 +495,28 @@ Deno.test(`a PR the fix issue waits on fixes the red main, even with no merge en
   ).toBe(true)
 })
 
+Deno.test(`a PR built for the issue the fix issue waits on fixes the red main`, () => {
+  const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
+  const row = (waitsOn: string[]) => [{ issue: `acme/rostok#2`, merges: null, waitsOn }]
+  const fixes = (waitsOn: string[], pr = found) =>
+    mergeCandidates([pr], inputs(), LIVE, [], row(waitsOn), own)[0].fixesRedMain
+  expect(fixes([found.item])).toBe(true)
+  expect(fixes([`acme/rostok#9`])).toBe(false)
+  const renamed = {
+    ...found,
+    pr: `acme/tally#485`,
+    item: `acme/tally#7`,
+    listedAs: `acme/abacus`,
+  }
+  expect(
+    mergeCandidates([renamed], inputs(), new Set([`tally`]), [], [{
+      issue: `acme/tally#2`,
+      merges: null,
+      waitsOn: [`acme/abacus#7`],
+    }], [{ repo: `acme/tally`, pipeline: 9, issue: `acme/tally#2` }])[0].fixesRedMain,
+  ).toBe(true)
+})
+
 Deno.test(`a PR another item found first still fixes the red main when the fix issue's merges name it`, () => {
   const own = [{ repo: REPO, pipeline: 9, issue: `acme/rostok#2` }]
   const items = [

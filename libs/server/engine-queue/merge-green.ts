@@ -218,8 +218,8 @@ export const MERGING_OFF = `merging on green is off for this project`
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
   /**
-   * Whether its item is the fix issue of its repository's red main, or that issue's stored merge
-   * entries name it.
+   * Whether its item is the fix issue of its repository's red main, or that issue's row names it
+   * in its stored merge entries or waits on it or on its item.
    */
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
@@ -276,8 +276,14 @@ export function mergeCandidates(
   // A run stored the PR under the name `gh pr create` printed, a renamed repository's new one.
   const names = ({ pr, listedAs }: GatePassed, { merges }: Pick<QueueItem, `merges`>) =>
     merges?.some((merge) => underRepo(merge.pr, repoOf(pr), listedAs) === pr) ?? false
-  const waitsOn = ({ pr, listedAs }: GatePassed, { waitsOn }: Pick<QueueItem, `waitsOn`>) =>
-    waitsOn.some((ref) => underRepo(ref, repoOf(pr), listedAs) === pr)
+  const waitsOn = (
+    { pr, item, listedAs }: GatePassed,
+    { waitsOn }: Pick<QueueItem, `waitsOn`>,
+  ) =>
+    waitsOn.some((ref) => {
+      const named = underRepo(ref, repoOf(pr), listedAs)
+      return named === pr || named === item
+    })
   const builtFor = (pr: GatePassed) => rows.find((row) => names(pr, row))?.issue ?? null
   return found
     .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
@@ -288,8 +294,9 @@ export function mergeCandidates(
         null
       return {
         ...pr,
-        // Two items can name one PR; the fix issue's own entry, or its wait on the PR, lets it
-        // through: a fix issue that waits on the PR that fixes main would deadlock otherwise.
+        // Two items can name one PR; the fix issue's own entry lets it through, as does its wait
+        // on the PR or on the item the PR is built for: a fix issue that waits on the PR that
+        // fixes main would deadlock otherwise. One level only.
         fixesRedMain: redFix === pr.item ||
           rows.some((row) => row.issue === redFix && (names(pr, row) || waitsOn(pr, row))),
         redFix,
