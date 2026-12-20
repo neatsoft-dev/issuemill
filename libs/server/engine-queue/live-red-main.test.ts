@@ -843,6 +843,114 @@ Deno.test(`a red main whose failing tests the owner's open issue names adopts it
   )
 })
 
+const backlog = Array.from({ length: 101 }, (_, i) => issue(101 - i))
+const textReads = (fake: FakeGh) =>
+  fake.calls.filter((args) => args.includes(`number,title,body,author`))
+
+Deno.test(`a red main adopts the oldest of 102 issues after searching by failing test`, async () => {
+  const s = setup(RED_MAIN, [], { ci: fakeCi([failLog(...TESTS)]).ci })
+  const oldest = { ...issue(1), body: TESTS.join(`\n`) }
+  s.fake.issues.set(REPO, [issue(102), ...backlog.slice(0, 100)])
+  s.fake.stepHits.set(REPO, [oldest])
+  await s.pass()
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(writes(s.fake)).toEqual([])
+  expect(textReads(s.fake)[1]).toEqual([
+    `gh`,
+    `issue`,
+    `list`,
+    `-R`,
+    REPO,
+    `--state`,
+    `open`,
+    `--author`,
+    `acme`,
+    `--limit`,
+    `101`,
+    `--search`,
+    `"${TESTS[0]}" in:title,body`,
+    `--json`,
+    `number,title,body,author`,
+  ])
+})
+
+Deno.test(`101 outsider hits cannot stop a red main filing its own issue`, async () => {
+  const s = setup(RED_MAIN, [], { ci: fakeCi([failLog(...TESTS)]).ci })
+  s.fake.issues.set(REPO, backlog)
+  const outsiders = backlog.map((item) => ({
+    ...item,
+    number: item.number + 101,
+    title: TESTS.join(` `),
+    author: { login: `stranger` },
+  }))
+  const exec = s.fake.exec
+  s.fake.exec = (args, options) => {
+    if (args.includes(`--search`) && args.includes(`number,title,body,author`)) {
+      const author = args.indexOf(`--author`)
+      s.fake.stepHits.set(REPO, author >= 0 && args[author + 1] === `acme` ? [] : outsiders)
+    }
+    return exec(args, options)
+  }
+  await s.pass()
+  expect(textReads(s.fake).length).toBe(2)
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`no failing tests, a complete list or a visible match needs no test search`, async () => {
+  for (const count of [0, 100, 101]) {
+    const s = setup(RED_MAIN, [], { ci: fakeCi([failLog(...TESTS)]).ci })
+    const list = backlog.slice(0, count)
+    if (count === 101) list[100] = { ...issue(1), title: TESTS.join(` `) }
+    s.fake.issues.set(REPO, list)
+    await s.pass()
+    expect(textReads(s.fake).length).toBe(1)
+    expect(writes(s.fake).length).toBe(count === 101 ? 0 : 1)
+    if (count === 101) expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  }
+  const s = setup(RED_MAIN)
+  s.fake.issues.set(REPO, backlog)
+  await s.pass()
+  expect(textReads(s.fake)).toEqual([])
+  expect(writes(s.fake).length).toBe(1)
+})
+
+Deno.test(`an incomplete, failed or unsafe test search leaves the red main claimed for retry`, async () => {
+  for (const name of [TESTS[0], `quoted" in:comments`, `a`.repeat(256), `bad\\name`]) {
+    const s = setup(RED_MAIN, [], { ci: fakeCi([failLog(name)]).ci })
+    s.fake.issues.set(REPO, backlog)
+    s.fake.stepHits.set(REPO, [{ ...issue(101), title: name }, ...backlog.slice(1)])
+    await s.pass()
+    expect(textReads(s.fake).length).toBe(name === TESTS[0] ? 2 : 1)
+    expect(s.store.rows.get(REPO)).toEqual(row())
+    expect(writes(s.fake)).toEqual([])
+    expect(s.log.at(-1)).toContain(name === TESTS[0] ? `over 100 issues` : `cannot safely search`)
+    if (name === TESTS[0]) {
+      s.fake.stepHits.delete(REPO)
+      await s.pass()
+      expect(s.log.at(-1)).toContain(`could not search`)
+      expect(writes(s.fake)).toEqual([])
+    }
+  }
+})
+
+Deno.test(`a complete test search miss still checks merged PRs before filing`, async () => {
+  for (const fixed of [false, true]) {
+    const s = setup([{ ...RUNNING, oid: NEWER }, ...RED_MAIN], [], {
+      ci: fakeCi([failLog(...TESTS)]).ci,
+      github: { mergedPullTexts: () => Promise.resolve(fixed ? [fixPull(31)] : []) },
+    })
+    s.fake.issues.set(REPO, backlog)
+    s.fake.stepHits.set(REPO, [
+      { ...issue(2), title: TESTS[0] },
+      { ...issue(3), title: TESTS.join(` `), author: { login: `stranger` } },
+    ])
+    await s.pass()
+    expect(textReads(s.fake).length).toBe(2)
+    expect(writes(s.fake).length).toBe(fixed ? 0 : 1)
+    if (fixed) expect(s.log.at(-1)).toContain(`#31`)
+  }
+})
+
 Deno.test(`a red main whose failing tests only an outsider's issue names files its own`, async () => {
   const s = setup(RED_MAIN, [], {
     ci: fakeCi([failLog(...TESTS)]).ci,

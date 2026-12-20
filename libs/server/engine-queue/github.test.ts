@@ -1369,7 +1369,7 @@ Deno.test(`named pulls throw when gh prints no answer`, async () => {
   await expect(github.namedPulls([`acme/seed#2`])).rejects.toThrow(`HTTP 502`)
 })
 
-Deno.test(`open issue texts list the newest 100 open issues of any author without a search`, async () => {
+Deno.test(`open issue texts request one past 100 to detect a cut without a search`, async () => {
   const { fake, github } = setup()
   const named = Object.assign(issue(4), { body: `fixes the spec` })
   const deleted = Object.assign(issue(6), { body: null, author: null })
@@ -1415,8 +1415,10 @@ Deno.test(`open issue texts list the newest 100 open issues of any author withou
     `acme/shop`,
     `--state`,
     `open`,
+    `--author`,
+    `acme`,
     `--limit`,
-    `100`,
+    `101`,
     `--json`,
     `number,title,body,author`,
   ])

@@ -444,7 +444,7 @@ interface Filed {
  * `Red main:` issue closed in the last 24 hours that names the same pipeline ({@link coveringIssue})
  * is the row's issue and nothing is filed; else, with failing `tests`, the owner's newest open issue naming them all is adopted, and the owner's PR naming them
  * all merged in the last 24 hours as a commit newer than the red one files nothing; else one is
- * filed. A failed issue or PR list files, with a log line.
+ * filed. A failed initial list files. A cut list needs a complete search before filing.
  */
 async function fileFix(
   repo: string,
@@ -476,7 +476,13 @@ async function fileFix(
       log(`open issues of ${repo} not read, filing: ${messageOf(error)}`)
       return null
     })
-    const named = issues && namingIssue(tests, issues, owner)
+    let named = issues && namingIssue(tests, issues, owner)
+    if (!named && issues && issues.length > 100) {
+      // Any matching issue must name the first test. Search only after a cut list misses.
+      const hits = await github.openIssueTexts(repo, tests[0])
+      if (hits.length > 100) throw new Error(`over 100 issues match the failing test search`)
+      named = namingIssue(tests, hits, owner)
+    }
     if (named) {
       const issue = `${repo}#${named.number}`
       return {

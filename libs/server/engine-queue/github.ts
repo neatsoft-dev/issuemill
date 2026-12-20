@@ -947,10 +947,10 @@ export interface GitHub {
    */
   openIssueByTitle(repo: string, prefix: string, author: string): Promise<string | null>
   /**
-   * The newest 100 open issues of `repo` with their text, any author, without the rate-limited
-   * search API; the caller filters. Throws when `gh` fails.
+   * The owner's newest 100 open issues plus one to detect truncation, optionally filtered by a test
+   * name. Throws on an unsafe query or when `gh` fails. The caller checks the returned text.
    */
-  openIssueTexts(repo: string): Promise<Texted[]>
+  openIssueTexts(repo: string, test?: string): Promise<Texted[]>
   /**
    * The 30 issues of `repo` that `author` opened, that were closed and whose title may start with
    * `prefix`, with their text and close time; GitHub's title search is only a filter, so the caller
@@ -1667,9 +1667,17 @@ export function ghCli(exec: Exec): GitHub {
         .sort((a, b) => b.number - a.number)[0]
       return hit ? `${checked}#${hit.number}` : null
     },
-    async openIssueTexts(repo) {
+    async openIssueTexts(repo, test) {
       const [checked] = parts(`${repo}#1`)
-      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--limit`, `100`]
+      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
+      list.push(`--limit`, `101`)
+      if (test !== undefined) {
+        // A CI log must not end the quoted phrase or add search qualifiers.
+        if (test.length > 200 || /["\\\p{Cc}]/u.test(test) || !/[\p{L}\p{N}]/u.test(test)) {
+          throw new Error(`cannot safely search older issues by failing test name`)
+        }
+        list.push(`--search`, `"${test}" in:title,body`)
+      }
       return (await gh([...list, `--json`, `number,title,body,author`], Texted.array()))
         .map(texted)
     },

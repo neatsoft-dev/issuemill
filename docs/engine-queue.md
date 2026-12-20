@@ -1528,9 +1528,12 @@ files as the table's first row says.
   is never undone, and no row means merge on green does not hold merges for it.
 - **A spec already being fixed.** When no open `Red main:` issue is adopted and every failed step's
   log names at least one failing test and fewer than 10 (a log reading keeps only 10 names, so a
-  step naming 10 may have failed more), at most 10 in all, the step reads the newest 100 open
-  issues and, only when none fits, the newest 50 merged PRs of the repository (`gh issue list`
-  and `gh pr list`, not the rate-limited search). The owner's newest open issue whose title or
+  step naming 10 may have failed more), at most 10 in all, the step reads the owner's newest 100
+  open issues and requests one extra to detect a longer list. If all 101 miss, it searches the
+  owner's open issue titles and bodies for the first failing test. GitHub filters by author before
+  both limits so outsiders cannot fill either list. An unsafe query, failed
+  search or more than 100 hits leaves merges held with a log line for the next pass. After a
+  complete miss it checks the newest 50 merged PRs. The owner's newest open issue whose title or
   body holds every failing test's name, exactly and case-sensitive, is adopted as the fix issue;
   else the owner's PR that holds them all, merged in the last 24 hours as a commit of main newer
   than the red one, keeps the row claimed with no fix issue and no push, and each pass checks
