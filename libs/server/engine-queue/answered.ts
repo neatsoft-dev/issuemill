@@ -4,6 +4,8 @@
  * handoff the next run reads. The wording is the old engine's (`src/asks.ts`).
  * Marked done (docs/engine-queue.md, "Marked done"): the owner's live Mark done of a blocked item
  * or of a run's action queues that item again the same way.
+ * Answered session asks (docs/engine-queue.md, "Answered session asks"): an `ask:session` ask, which
+ * no run waits on, closes once its answer is posted on GitHub.
  *
  * @module
  */
@@ -278,6 +280,52 @@ export async function applyDone(
     const section = doneSection(row.question, row.note)
     for (const item of blocked) await requeue(tx, now, item.issue, item.handoff, section)
     lines.push(`done applied: ${row.issue ?? `ask ${row.askId}`}`)
+  }
+  await announceEngineChange(tx, lines.length)
+  return lines
+}
+
+/** A live answer to an open `ask:session` ask. */
+interface SessionAnswer {
+  answerId: string
+  askId: string
+  issue: string | null
+  kind: string
+  option: string | null
+  note: string | null
+}
+
+/**
+ * Closes each open `ask:session` ask (raised by `engine:ask` outside a run) whose live answer is
+ * settled on GitHub (docs/engine-queue.md, "Answered session asks"): the answer was posted or its
+ * note filed (`commented_at` set), or nothing will ever post or file it, because the ask has no
+ * issue and is `outside` or has a blank note. The ask keeps the answer's text, as an answered
+ * decision does; a Mark done also sets the answer's `applied_at`. No queue item and no GitHub
+ * issue is touched. The rows stay locked until the tick commits, so an Undo either lands first,
+ * which leaves the ask open, or waits and finds the ask closed. A second call finds no open ask and
+ * changes nothing. Answers one line per closed ask.
+ */
+export async function closeSessionAsks(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
+  const rows = await tx<SessionAnswer[]>`
+    SELECT ans.id AS "answerId", a.id AS "askId", a.issue, ans.kind, ans.option_label AS "option",
+      ans.note
+    FROM ask_answers ans
+    JOIN asks a ON a.id = ans.ask_id
+    WHERE a.closed_at IS NULL AND a.source = 'ask:session' AND ans.undone_at IS NULL
+      AND (ans.commented_at IS NOT NULL
+        OR (a.issue IS NULL AND (a.kind = 'outside'
+          OR btrim(COALESCE(ans.note, ''), ' ' || chr(9) || chr(10) || chr(13)) = '')))
+    ORDER BY ans.answered_at, ans.id
+    FOR UPDATE OF ans, a`
+  const lines: string[] = []
+  for (const row of rows) {
+    const done = row.kind === `done`
+    const answer = done ? doneAnswer(row.note) : composeAnswer(row.option, row.note)
+    await tx`
+      UPDATE asks SET answer = ${answer}, answered_at = ${now}, closed_at = ${now}
+      WHERE id = ${row.askId} AND closed_at IS NULL`
+    if (done) await tx`UPDATE ask_answers SET applied_at = ${now} WHERE id = ${row.answerId}`
+    lines.push(`session ask closed: ${row.issue ?? `ask ${row.askId}`}`)
   }
   await announceEngineChange(tx, lines.length)
   return lines

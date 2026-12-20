@@ -2026,8 +2026,24 @@ Note:
 ```
 
 A Mark done of any other ask, a GitHub question or a mirrored ask, is only posted on its issue
-([Answers posted on GitHub](#answers-posted-on-github)). Undo is refused once the answer is
+([Answers posted on GitHub](#answers-posted-on-github)), except one to an ask raised outside a run
+([Answered session asks](#answered-session-asks)). Undo is refused once the answer is
 applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
+
+### Answered session asks
+
+An ask raised by `engine:ask` outside a run (source `ask:session`) has no run to queue again, so
+the owner's live answer to it, an option or note on a decision or Mark done on any other kind, only
+needs to be settled on GitHub before the ask leaves Now. Inside the pass's transaction, after the
+answers above, each open `ask:session` ask with a live answer is closed when that answer was posted
+or its note filed (`ask_answers.commented_at` is set), or when nothing ever will be: the ask has no
+issue and is `outside` or has a blank note. Its `answer` holds the same text as an answered
+decision (`Picked "X".` and the note) or, for Mark done, `Marked done.` and the note; a Mark done
+also sets the answer's `applied_at`. The pass writes one line per ask, `session ask closed: <issue>`
+(`session ask closed: ask <id>` with no issue), and runs while the engine is paused. No queue item
+and no GitHub issue is touched. An answer GitHub refused to take stays open on Now until a later
+pass posts it. Undo is refused once the ask is closed; a second pass changes nothing. An ask
+sourced `ask:<run id>` is not Now's and is not closed here.
 
 ### Idle holds
 

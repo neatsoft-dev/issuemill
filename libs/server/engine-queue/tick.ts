@@ -16,7 +16,7 @@ import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
-import { applyAnswers, applyDone, readyAnswers } from "./answered.ts"
+import { applyAnswers, applyDone, closeSessionAsks, readyAnswers } from "./answered.ts"
 import { reopenRefused } from "./design-approval.ts"
 import {
   anyIssueClosed,
@@ -496,6 +496,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     // Before the stops too, so a paused pass applies an answer, and the rows below show its item.
     lines.push(...await applyAnswers(tx, now, answers.ready))
     lines.push(...await applyDone(tx, now, answers.ready))
+    lines.push(...await closeSessionAsks(tx, now))
     const live = await liveProjects(tx)
     const mirrored = await readInputs(tx, now)
     const inputs = live.size > 0

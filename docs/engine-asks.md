@@ -10,7 +10,8 @@ push.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
 `asks` table every open GitHub ask (source `github:`), every open ask raised outside a run (source
-`ask:session`), a run's own open action, which stands for
+`ask:session`; the next tick after its answer is posted closes it,
+[Answered session asks](engine-queue.md#answered-session-asks)), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
 blocked queue items are a live project's `queue_items` (status blocked) and any other project's
