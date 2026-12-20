@@ -928,7 +928,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
 | GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs share | Held |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
-| Every check finished and one failed; a `*/wip` check counts only when no other check exists | A red pipeline, below            |
+| Every check finished and one failed; a `*/wip` check never counts, since a head with only `*/wip` checks is held in the row after next | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |

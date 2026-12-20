@@ -2470,6 +2470,16 @@ Deno.test(`a non-WIP head with only its wip check for 10 minutes gets a pipeline
   expect(log).toEqual([WIP_TRIGGERED])
 })
 
+Deno.test(`a killed lone wip triggers full CI after 10 minutes without a restart`, async () => {
+  const { fake, ci } = await staleSweep(WIP_MINUTES, (gh, { ci }) => {
+    const rollup = [{ ...status(`ci/woodpecker/pr/wip`, `ERROR`), targetUrl: pipelineUrl(41) }]
+    gh.mergeViews.set(PR, view({ title: `feature`, statusCheckRollup: rollup }))
+    ci.pipelines.set(`3/41`, pipelineOf([[`wip`, `killed`, 7]], `killed`))
+  })
+  expect(fake.triggered).toEqual([PR])
+  expect(ci.restarts).toEqual([])
+})
+
 Deno.test(`a head with only its wip check for 9 minutes triggers nothing`, async () => {
   const { fake, heads, log } = await staleSweep(WIP_MINUTES - 1, staleOn([GREEN_WIP], null))
   expect(fake.triggered).toEqual([])
@@ -4647,7 +4657,7 @@ Deno.test(`a shadow PR whose red head a lead run took is not held early and reco
   expect(asks.asked).toEqual([])
 })
 
-Deno.test(`pipeline cleanup waits for the title change and full CI and cannot block a merge`, async () => {
+Deno.test(`pipeline cleanup waits for the title change and cannot block a merge`, async () => {
   const attempts: unknown[] = []
   const wip = woodpecker(`wip`, 1)
   const both = [wip, woodpecker(`ci`, 2, `SUCCESS`)]
@@ -4659,8 +4669,7 @@ Deno.test(`pipeline cleanup waits for the title change and full CI and cannot bl
         return Promise.reject(new Error(`offline`))
       }
     })
-  await sweep(`[WIP] feature`)
-  await sweep(`feature`, [wip])
+  await sweep(`[WIP] [WIP] feature`)
   await sweep(`feature`, both, false)
   await sweep(`feature`, both, true, OTHER)
   expect(attempts).toEqual([])
@@ -4669,6 +4678,21 @@ Deno.test(`pipeline cleanup waits for the title change and full CI and cannot bl
   expect(log).toContain(`merge-green: ${PR} could not cancel redundant pipelines`)
   expect(log).toContain(`merge-green: ${PR} merged at aaaaaaa`)
 })
+
+for (const title of [`feature`, `[WIP] feature`]) {
+  Deno.test(`cleanup before full CI appears when the sweep reads "${title}"`, async () => {
+    const attempts: unknown[] = []
+    const { writes } = await run([candidate()], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ title, statusCheckRollup: [woodpecker(`wip`, 1)] }))
+      ci.cancelRedundantPipelines = (...args) => {
+        attempts.push(args)
+        return Promise.resolve([])
+      }
+    })
+    expect(writes.length).toBe(title.startsWith(`[WIP]`) ? 1 : 0)
+    expect(attempts).toEqual([[REPO, 5, HEAD]])
+  })
+}
 
 Deno.test(`pipeline cleanup needs a pending wip or full check on the owner's PR`, async () => {
   const attempts: unknown[] = []

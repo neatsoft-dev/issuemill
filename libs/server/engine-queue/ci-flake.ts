@@ -589,7 +589,7 @@ export interface CiPipelines {
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
   /**
-   * Any full run supersedes wip-only runs on this PR head. Cancellation posts `error` under
+   * Once the title loses [WIP], cancel live wip-only runs. Cancellation posts `error` under
    * shared workflow names, so cancel full duplicates only while the kept run is active and
    * all its full workflows are unfinished. Prefer the oldest running run, then the oldest pending.
    * Return the pipeline numbers Woodpecker refused to cancel.
@@ -638,7 +638,6 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     const seen = new Set<number>()
     const redundant: number[] = []
     const activeFull: { number: number; status: string; unfinished: boolean }[] = []
-    let full = false
     for (let page = 1; page <= PIPELINE_PAGES; page++) {
       const rows = PipelinePage(
         await call(`${base}?ref=${encodeURIComponent(prefix)}&perPage=50&page=${page}`),
@@ -646,7 +645,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       if (rows instanceof type.errors) throw new Error(`Woodpecker pipeline list failed`)
       for (const row of rows) {
         if (!matches(row) || seen.has(row.number)) continue
-        if (full && row.status && !active(row.status)) continue
+        if (row.status && !active(row.status)) continue
         seen.add(row.number)
         const run = PullPipeline(await call(`${base}/${row.number}`))
         if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
@@ -654,7 +653,6 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const flows = run.workflows ?? []
         const workflows = flows.filter(({ name }) => name === `ci` || name === `ci-browser`)
         if (workflows.length) {
-          full = true
           if (active(run.status)) {
             activeFull.push({
               number: run.number,
@@ -670,7 +668,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       }
       if (rows.length < 50) break
     }
-    return { base, full, activeFull, redundant }
+    return { base, activeFull, redundant }
   }
   return {
     async activeFull(repo, pr, head) {
@@ -687,8 +685,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
      * workflow still pending or running can replace all those errors with its final statuses.
      */
     async cancelRedundantPipelines(repo, pr, head) {
-      const { base, full, activeFull, redundant } = await scan(repo, pr, head)
-      if (!full) return []
+      const { base, activeFull, redundant } = await scan(repo, pr, head)
       activeFull.sort((a, b) =>
         a.status === b.status ? a.number - b.number : a.status === `running` ? -1 : 1
       )

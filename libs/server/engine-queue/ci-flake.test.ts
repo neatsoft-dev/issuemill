@@ -1247,6 +1247,7 @@ Deno.test(`cleanup cancels live wip-only runs and the duplicate full run on the 
     const n = Number(url.split(`/`).at(-1))
     if (url.endsWith(`/cancel`)) {
       if (url.endsWith(`/1/cancel`)) return new Response(null, { status: 403 })
+      if (url.endsWith(`/2/cancel`)) return new Response(null, { status: 400 })
       return new Response(null, { status: 204 })
     }
     return Response.json({
@@ -1257,8 +1258,9 @@ Deno.test(`cleanup cancels live wip-only runs and the duplicate full run on the 
   })
   const posts = () => calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
   rows[5].commit = rows[7].commit = `b`.repeat(40)
-  await ci.cancelRedundantPipelines(REPO, 5, head)
-  expect(posts()).toEqual([])
+  expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([1])
+  expect(posts()).toEqual([`${API}/pipelines/2/cancel`, `${API}/pipelines/1/cancel`])
+  calls.length = 0
   rows[5].commit = rows[7].commit = head
   expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([1])
   expect(posts()).toEqual([

@@ -489,7 +489,7 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
   const rollup = view.statusCheckRollup ?? []
-  const urls = redChecks(rollup)
+  const urls = rollup.every(isWip) ? null : redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
   // Unrelated checks can report even when Woodpecker never received the webhook.
   if (
@@ -1433,10 +1433,9 @@ async function pendingSnapshot(pr: MergeCandidate, deps: MergeSweep) {
   return why && { why, checks }
 }
 
-/** Woodpecker verifies the PR, head and active full run before canceling redundant work. */
+/** A clean title makes a pending wip run obsolete even before full CI appears. */
 async function cleanupPipelines(pr: MergeCandidate, checks: Rollup, deps: MergeSweep) {
   if (
-    checks.some(isFull) &&
     checks.some((check) => (isWip(check) || isFull(check)) && checkState(check) === `PENDING`)
   ) {
     try {
@@ -1540,6 +1539,9 @@ async function settlePull(
     if (held) return [`${pr.pr} ${held}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
     await deps.github.dropWip(pr.pr, decided.title)
+    if (!decided.title.startsWith(WIP)) {
+      await cleanupPipelines(pr, view.statusCheckRollup ?? [], deps)
+    }
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
   if (decided.act === MergeAct.Behind || outOfDate) {

@@ -197,8 +197,9 @@ export async function tokenOf(host: ConditionHost): Promise<string | null> {
 }
 
 /**
- * What Woodpecker's API answers at `path`, `null` on a non-2xx answer. The token goes nowhere but
- * the `Authorization` header to the installation's Woodpecker. Throws without one
+ * What Woodpecker's API answers at `path`, `null` on a non-2xx answer except a late cancel.
+ * The token goes nowhere but the `Authorization` header to the installation's Woodpecker.
+ * Throws without one
  * ({@link tokenOf} gives no token then), on a network error, a timeout after {@link CI_TIMEOUT_MS},
  * a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
  */
@@ -223,6 +224,8 @@ export async function woodpecker(
   })
   if (!response.ok) {
     await response.body?.cancel()
+    // A pipeline can finish between the detail read and the cancellation.
+    if (method === `POST` && path.endsWith(`/cancel`) && response.status === 400) return true
     return null
   }
   if (response.status === 204) return true
