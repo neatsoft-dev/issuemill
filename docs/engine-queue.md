@@ -902,7 +902,14 @@ every live PR of the pass with one `merge-green: refused` line; so does a fresh 
 for a start. After the lead guards, the first eligible PR in each repository triggers a GraphQL
 read of its open PRs, 100 per page. A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
-Woodpecker checks its live pipelines for redundant work. An incomplete read, a changed head or
+Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
+cancels pending or running `pull_request` and `pull_request_metadata` pipelines on earlier commits.
+This frees slots when a push leaves the previous title edit's full run queued. The list and a
+fresh pipeline read must agree on the commit and identify this PR by its `refs/pull/<n>/head`
+or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs and cancels
+duplicate full runs only if the kept run can still replace every full check.
+
+An incomplete read, a changed head or
 a clock old enough for recovery sends the PR through the usual fresh read. Every merge still
 checks the PR and each issue's closure state afresh. Within a pass, PRs in the
 same repository share successful reads of the default branch and the open PR list. A successful

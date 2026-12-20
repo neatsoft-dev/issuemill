@@ -574,6 +574,7 @@ const Repo = type({ timeout: `number.integer > 0` })
 
 /** A fresh detail read confirms the pipeline identity and its complete workflow list. */
 const PullPipeline = type({
+  "event?": `string`,
   number: `number.integer > 0`,
   ref: `string`,
   commit: `string`,
@@ -589,9 +590,10 @@ export interface CiPipelines {
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
   /**
-   * Once the title loses [WIP], cancel live wip-only runs. Cancellation posts `error` under
-   * shared workflow names, so cancel full duplicates only while the kept run is active and
-   * all its full workflows are unfinished. Prefer the oldest running run, then the oldest pending.
+   * Once the title loses [WIP], cancel active runs on old commits and live wip-only runs.
+   * Cancellation posts `error` under shared workflow names, so cancel full duplicates only
+   * while the kept run is active and all its full workflows are unfinished. Prefer the oldest
+   * running run, then the oldest pending.
    * Return the pipeline numbers Woodpecker refused to cancel.
    */
   cancelRedundantPipelines(repo: string, pr: number, head: string): Promise<number[]>
@@ -626,14 +628,18 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     }
   }
   /** Collect cleanup candidates and the active full runs that can supersede a canceled check. */
-  const scan = async (repo: string, pr: number, head: string) => {
+  const scan = async (repo: string, pr: number, head: string, cleanup = false) => {
     const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
     const found = PipelineRepo(await call(`repos/lookup/${path}`))
     if (found instanceof type.errors) throw new Error(`Woodpecker repository lookup failed`)
     const base = `repos/${found.id}/pipelines`
     const prefix = `refs/pull/${pr}/`
-    const matches = (row: { ref?: string; commit?: string }) =>
-      row.commit === head && (row.ref === prefix + `head` || row.ref === prefix + `merge`)
+    const matches = (row: { ref?: string; commit?: string; event?: string }) => {
+      if (row.ref !== prefix + `head` && row.ref !== prefix + `merge`) return false
+      const pull = row.event === `pull_request` || row.event === `pull_request_metadata`
+      if (row.commit === head) return pull || row.event === undefined
+      return cleanup && !!row.commit && pull
+    }
     const active = (status?: string) => status === `pending` || status === `running`
     const seen = new Set<number>()
     const redundant: number[] = []
@@ -649,7 +655,11 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         seen.add(row.number)
         const run = PullPipeline(await call(`${base}/${row.number}`))
         if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
-        if (run.number !== row.number || !matches(run)) continue
+        if (run.number !== row.number || run.commit !== row.commit || !matches(run)) continue
+        if (run.commit !== head) {
+          if (active(run.status)) redundant.push(run.number)
+          continue
+        }
         const flows = run.workflows ?? []
         const workflows = flows.filter(({ name }) => name === `ci` || name === `ci-browser`)
         if (workflows.length) {
@@ -685,7 +695,8 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
      * workflow still pending or running can replace all those errors with its final statuses.
      */
     async cancelRedundantPipelines(repo, pr, head) {
-      const { base, activeFull, redundant } = await scan(repo, pr, head)
+      if (!head) return []
+      const { base, activeFull, redundant } = await scan(repo, pr, head, true)
       activeFull.sort((a, b) =>
         a.status === b.status ? a.number - b.number : a.status === `running` ? -1 : 1
       )

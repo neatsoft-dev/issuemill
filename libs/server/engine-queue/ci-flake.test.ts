@@ -1270,6 +1270,47 @@ Deno.test(`cleanup cancels live wip-only runs and the duplicate full run on the 
   ])
 })
 
+// #1641: a push can leave the previous title edit's full pipeline in the queue.
+Deno.test(`cleanup cancels only active PR pipelines on an old commit`, async () => {
+  const head = `a`.repeat(40)
+  const old = {
+    commit: `b`.repeat(40),
+    ref: `refs/pull/5/head`,
+    event: `pull_request_metadata`,
+    status: `pending`,
+    workflows: [{ name: `ci` }, { name: `ci-browser` }],
+  }
+  const other = `refs/pull/50/head`
+  // Each pair overrides the list row and the fresh detail independently.
+  const cases = [
+    [{}, {}],
+    [{ event: `pull_request`, ref: `refs/pull/5/merge`, status: `running` }, {}],
+    [{ commit: head }, {}],
+    [{ ref: other }, { ref: old.ref }],
+    [{ event: `push` }, { event: old.event }],
+    [{ status: `success` }, { status: `pending` }],
+    [{}, { ref: other }],
+    [{}, { event: `cron` }],
+    [{}, { status: `success` }],
+    [{}, { commit: `c`.repeat(40) }],
+    [{ event: `tag` }, {}],
+    [{ commit: `` }, {}],
+  ] as const
+  const rows = cases.map(([row], i) => ({ ...old, ...row, number: i + 1 }))
+  const details = cases.map(([, detail], i) => ({ ...rows[i], ...detail }))
+  const { ci, calls } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+    if (url.endsWith(`/cancel`)) return new Response(null, { status: 400 })
+    return Response.json(details[Number(url.split(`/`).at(-1)) - 1])
+  })
+  expect(await ci.activeFull(REPO, 5, head)).toBe(`pending`)
+  expect(await ci.cancelRedundantPipelines(REPO, 5, ``)).toEqual([])
+  expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
+  expect(calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url))
+    .toEqual([`${API}/pipelines/1/cancel`, `${API}/pipelines/2/cancel`])
+})
+
 // #1527: editing a PR can queue full CI again without changing the head.
 for (
   const [reason, statuses, cancelled, finishedBrowser] of [
