@@ -1337,7 +1337,7 @@ describe(`The live switches`, () => {
     await click(liveSwitch(`shop`))
     expect(text(`limits-live-dialog`)).toContain(`Set shop live?`)
     expect(text(`limits-live-dialog`)).toContain(
-      `The new engine starts runs in shop. The old engine should stop running there.`,
+      `Issuemill can start runs and merge pull requests as your settings allow.`,
     )
     await click(cancel())
     expect(dialog(`limits-live-dialog`)).toBeNull()
@@ -1351,14 +1351,14 @@ describe(`The live switches`, () => {
     expect(dialog(`limits-live-dialog`)).toBeNull()
   })
 
-  it(`put a live project back in shadow mode only after its dialog confirmed`, async () => {
+  it(`turn off Live only after confirmation`, async () => {
     const calls = await mount({ projects: [row({ live: true })] })
     await click(liveSwitch(`shop`))
-    expect(text(`limits-live-dialog`)).toContain(`Put shop back in shadow mode?`)
+    expect(text(`limits-live-dialog`)).toContain(`Turn off Live for shop?`)
     expect(text(`limits-live-dialog`)).toContain(
-      `The new engine stops starting runs in shop and only compares with the old one.`,
+      `Issuemill won’t start new runs or merge pull requests. Existing runs can finish.`,
     )
-    expect(confirm()?.textContent).toBe(`Back to shadow`)
+    expect(confirm()?.textContent).toBe(`Turn off Live`)
     await click(confirm())
     await settle()
     expect(calls.lives).toEqual([[`shop`, false]])

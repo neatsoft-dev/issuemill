@@ -229,7 +229,7 @@ export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseC
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator sets a project live or back to shadow (docs/engine-projects.md). */
+/** An administrator turns Live on or off for a project (docs/engine-projects.md). */
 export class EngineProjectLiveCommand implements Command<EngineWritePayload, ProjectLiveChange> {
   __resultType?: ProjectLiveChange
   constructor(public data: EngineWritePayload) {}

@@ -1891,7 +1891,7 @@ describe(`engine.pause.set over POST /api/call`, () => {
 })
 
 describe(`engine.project.live over POST /api/call`, () => {
-  it(`sets a project live and back to shadow, with the call's id on the audit row`, async () => {
+  it(`turns Live on and off for a project, with the call's id on the audit row`, async () => {
     const { call, liveSets } = harness()
 
     const on = await call(`engine.project.live`, json({ name: `seed`, live: true }))
@@ -1936,7 +1936,10 @@ describe(`engine.project.live over POST /api/call`, () => {
     ]
     for (const body of bodies) {
       expect(await refusal(await call(`engine.project.live`, body)), body)
-        .toMatchObject(refused(400, `PROJECT_LIVE_INVALID`))
+        .toMatchObject({
+          ...refused(400, `PROJECT_LIVE_INVALID`),
+          message: `Turn Live on or off. Nothing was saved.`,
+        })
     }
     expect(liveSets).toEqual([])
   })

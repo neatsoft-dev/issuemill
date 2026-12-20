@@ -229,7 +229,7 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<SetProjectGroupOutcome>
-  /** Sets a project live, or back to shadow on `false`, with its audit row. */
+  /** Turns Live on or off for a project, with its audit row. */
   setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
   /** Turns a project's daily review on or off, with its audit row. */
   setProjectReview(name: string, on: boolean, actor: AnswerActor): Promise<SetProjectReviewOutcome>
@@ -780,7 +780,7 @@ export function createEnginePauseSetHandler(
 }
 
 /**
- * `engine.project.live`: sets project `name` live, or back to shadow mode, with `{ name, live }`
+ * `engine.project.live`: turns Live on or off for project `name` with `{ name, live }`
  * and answers the `ProjectLiveChange`. A name that is not a `ProjectName`, or that no project with
  * a page has, is `PROJECT_NOT_FOUND`; a payload that is no object, or whose other keys are no
  * `ProjectLiveBody`, is `PROJECT_LIVE_INVALID`. A project already in that state writes nothing.

@@ -374,7 +374,7 @@ test.describe("the Limits page", () => {
       expect((await engineNow(page, name)).ceiling).toBe(from)
 
       // A live switch asks first: Cancel leaves it off, confirming sets it live, and the switch
-      // back to shadow mode asks too. Space works it, as for a keyboard user: at 390 px the
+      // asks again before turning Live off. Space works it, as for a keyboard user: at 390 px the
       // ceiling's toast sits over the last row.
       const live = page.getByRole("switch", { name: `Live: ${name}` })
       const liveDialog = page.locator("[data-e2e=limits-live-dialog]")
@@ -393,11 +393,9 @@ test.describe("the Limits page", () => {
       await expect(live).toBeChecked()
       expect((await engineNow(page, name)).live).toBe(true)
       await live.press("Space")
-      await expect(liveDialog.getByRole("heading")).toHaveText(
-        `Put ${name} back in shadow mode?`,
-      )
-      await page.locator("[data-e2e=limits-dialog-confirm]").click()
-      await expect(liveToast).toContainText(`${name} is in shadow mode.`)
+      await expect(liveDialog.getByRole("heading")).toHaveText(`Turn off Live for ${name}?`)
+      await liveDialog.getByRole("button", { name: "Turn off Live" }).press("Enter")
+      await expect(liveToast).toContainText(`Live is off for ${name}.`)
       await expect(live).not.toBeChecked()
       expect((await engineNow(page, name)).live).toBe(false)
 

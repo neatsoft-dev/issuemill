@@ -204,7 +204,7 @@ export default {
     "Die Prioritäten haben sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.PRIORITIES_INVALID":
     "Nenne jedes Projekt genau einmal, jedes mit einer ganzen Gewichtung von 0 bis 10, setze den Fokus nur auf genannte Projekte, wähle teilen oder strikt und eine längste Wartezeit von 0 bis 48 Stunden. Es wurde nichts gespeichert.",
-  "Reason.PROJECT_LIVE_INVALID": "Wähle live oder Schattenmodus. Es wurde nichts gespeichert.",
+  "Reason.PROJECT_LIVE_INVALID": "Schalte Live ein oder aus. Es wurde nichts gespeichert.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Nenne höchstens 20 Prüfungen mit Namen von 1 bis 200 Zeichen und wähle, ob das Projekt ohne CI gemergt werden darf. Es wurde nichts gespeichert.",
   "Reason.PROJECT_STOP_CHANGED":

@@ -449,7 +449,7 @@ describe(`A Limits page's live switches`, () => {
     ])
     expect(seen.toasts.map(({ title }) => title)).toEqual([
       `shop is live.`,
-      `seed is in shadow mode.`,
+      `Live is off for seed.`,
     ])
   })
 

@@ -169,7 +169,7 @@ export default {
   "Reason.PRIORITIES_CHANGED": "自你打开此页面后，优先级已更改。未保存任何内容。",
   "Reason.PRIORITIES_INVALID":
     "每个项目列出一次，每个项目的权重为 0 到 10 的整数，只对列出的项目开启聚焦，选择分享或严格，最长等待为 0 到 48 小时。未保存任何内容。",
-  "Reason.PROJECT_LIVE_INVALID": "请选择正式运行或影子模式。未保存任何内容。",
+  "Reason.PROJECT_LIVE_INVALID": "请开启或关闭“Live”。未保存任何内容。",
   "Reason.PROJECT_CHECKS_INVALID":
     "最多列出 20 个检查名称，每个 1 到 200 个字符，并选择该项目是否可以在没有 CI 的情况下合并。未保存任何内容。",
   "Reason.PROJECT_STOP_CHANGED": "你打开此页面后，停止状态已被更改。未保存任何内容。",

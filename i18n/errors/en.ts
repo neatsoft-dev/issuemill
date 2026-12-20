@@ -188,7 +188,7 @@ export default {
   "Reason.PAUSE_CHANGED": "The pause changed since you opened this page. Nothing was saved.",
   "Reason.PAUSE_INVALID":
     "Write a reason of 1 to 300 characters, and an end time within the next 366 days or none, or resume. Nothing was saved.",
-  "Reason.PROJECT_LIVE_INVALID": "Choose live or shadow. Nothing was saved.",
+  "Reason.PROJECT_LIVE_INVALID": "Turn Live on or off. Nothing was saved.",
   "Reason.PROJECT_CHECKS_INVALID":
     "List at most 20 check names of 1 to 200 characters each, and choose whether the project may merge without CI. Nothing was saved.",
   "Reason.PROJECT_STOP_CHANGED": "The stop changed since you opened this page. Nothing was saved.",

@@ -2,7 +2,7 @@
 
 Limits is where the administrator sets what the lead may spend and run: the engine's pause and lead
 ceiling, whether pushes are on (with a test push), the load hold's limits, each group's daily dollar limit, and each project's lead limit, the most lead runs the
-lead starts there at once, and whether the new engine runs it (live) or only compares (shadow).
+lead starts there at once, and whether Issuemill can start runs and merge pull requests there.
 
 The accounts, the projects' lead limits and live switches, and the group's daily limit are those of
 the group chosen in the rail's group picker, and for an administrator also those of no group, so
@@ -23,7 +23,7 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
 | The command `engine.load_limits.set`          | Sets the five load-hold limits ([engine-queue.md](engine-queue.md#set-the-load-limits)). |
-| The command `engine.project.live`             | Sets one project live or back in shadow mode ([engine-projects.md](engine-projects.md#set-a-project-live)). |
+| The command `engine.project.live`             | Turns Live on or off for one project ([engine-projects.md](engine-projects.md#set-a-project-live)). |
 | The command `engine.push.test`                | Asks the engine for a test push ([engine-pushes.md](engine-pushes.md#test-pushes)).      |
 
 The admin app has no Limits page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -87,9 +87,10 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - **Lead limits**: one row per project, in the API's order, with its runs going, "View project" and
   a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
   with Undo, which focuses the stepper again. Each row also has a "Live" switch (named
-  "Live: <project>"): turning it on asks "Set <project> live?", off asks "Put <project> back in
-  shadow mode?"; Cancel leaves it as it was. A landed switch toasts "<project> is live." or
-  "<project> is in shadow mode."
+  "Live: <project>"). Turning it on asks "Set <project> live?" and lets Issuemill start runs and
+  merge pull requests as the settings allow. Turning it off asks "Turn off Live for <project>?"
+  and stops new runs and merges. Existing runs can finish. Cancel leaves the switch unchanged.
+  After a change, the toast says "<project> is live." or "Live is off for <project>."
 - **Accounts**: one read-only row per account with a sign-in or a project. A signed-in account's
   row first names its agent: "Agent: Codex" (Claude Code, Codex or Antigravity). Then come its
   session and weekly usage and when it was read, its projects, and a danger line when it has no

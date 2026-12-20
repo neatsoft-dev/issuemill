@@ -174,8 +174,8 @@ export interface LimitsScreenProps {
   /** Why `name`'s last live switch was not saved, or `null`. */
   liveMessageOf: (name: string) => string | null
   /**
-   * Sets `name` live, or back in shadow mode, after its dialog confirmed. Resolves once the API
-   * answered either way; the dialog closes then.
+   * Turns Live on or off for `name` after confirmation. The dialog closes when the API responds,
+   * even if the request fails.
    */
   onLive: (name: string, live: boolean) => Promise<void>
   /** Whether the browser has a network; offline every control is disabled. */
@@ -442,8 +442,8 @@ function ConfirmChange(
   const [title, message, confirm] = dialog.kind === `resume`
     ? [T.resumeTitle, T.resumeBody, T.resumeConfirm]
     : dialog.live
-    ? [T.liveTitle(name), T.liveBody(name), T.liveConfirm]
-    : [T.shadowTitle(name), T.shadowBody(name), T.shadowConfirm]
+    ? [T.liveTitle(name), T.liveBody, T.liveConfirm]
+    : [T.liveOffTitle(name), T.liveOffBody, T.liveOffConfirm]
   return (
     <ConfirmDialog
       title={title}

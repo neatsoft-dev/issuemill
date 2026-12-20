@@ -112,7 +112,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
   PUSH_TEST_INVALID: `A test push takes no options. Nothing was asked for.`,
-  PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
+  PROJECT_LIVE_INVALID: `Turn Live on or off. Nothing was saved.`,
   PROJECT_CHECKS_INVALID:
     `List at most ${REQUIRED_CHECKS_MAX} check names of 1 to ${CHECK_NAME_MAX} characters each, ` +
     `and choose whether the project may merge without CI. Nothing was saved.`,

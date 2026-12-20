@@ -309,7 +309,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
   }
 
   /**
-   * Sets `name` live, or back in shadow mode; a refusal shows the API's words under its row, or
+   * Turns Live on or off for `name`. A refusal shows the API's words under its row, or
    * that the server failed (see `refusal`).
    */
   async function changeLive(name: string, live: boolean): Promise<void> {
@@ -322,8 +322,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
       const label = projectLabel(name)
       ports.toast({
         id: LIMITS_ENGINE_TOAST,
-        title: change.live ? LIMITS_TEXT.isLive(label) : LIMITS_TEXT.isShadow(label),
-        body: change.live ? LIMITS_TEXT.liveBody(label) : LIMITS_TEXT.shadowBody(label),
+        title: change.live ? LIMITS_TEXT.isLive(label) : LIMITS_TEXT.isLiveOff(label),
+        body: change.live ? LIMITS_TEXT.liveBody : LIMITS_TEXT.liveOffBody,
         dataE2E: `limits-live-toast`,
       })
     } catch (cause) {

@@ -198,7 +198,7 @@ export default {
     "Las prioridades cambiaron desde que abriste esta página. No se guardó nada.",
   "Reason.PRIORITIES_INVALID":
     "Incluye cada proyecto una vez, cada uno con un peso entero del 0 al 10, activa el enfoque solo en proyectos de la lista, elige repartir o estricto y una espera máxima de 0 a 48 horas. No se guardó nada.",
-  "Reason.PROJECT_LIVE_INVALID": "Elige en vivo o modo sombra. No se guardó nada.",
+  "Reason.PROJECT_LIVE_INVALID": "Activa o desactiva Live. No se guardó nada.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Indica como máximo 20 nombres de comprobaciones, de 1 a 200 caracteres cada uno, y elige si el proyecto puede fusionarse sin CI. No se guardó nada.",
   "Reason.PROJECT_STOP_CHANGED":
