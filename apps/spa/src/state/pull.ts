@@ -21,7 +21,7 @@ export interface PullDependencies {
   /** The first-steps checklist and the tour, which the person may have closed in another tab.
    * Its `hint` reads only while the page that draws the card is open. */
   onboarding?: { hint(): Promise<void> }
-  /** The dashboard, which reads only while its page is open. */
+  /** The open engine pages and the operator's rail badge. */
   engine?: { refresh(): Promise<void> }
 }
 
@@ -56,7 +56,7 @@ export function createPull(dependencies: PullDependencies) {
     engine,
   } = dependencies
   return async (gap?: { groupId: string }): Promise<void> => {
-    // The hint that the mirror changed the old engine's tables: only the dashboard reads them.
+    // Only open engine pages and the rail badge need a mirror change.
     if (gap?.groupId === ENGINE_CHANGE_GROUP_ID) {
       await engine?.refresh()
       return

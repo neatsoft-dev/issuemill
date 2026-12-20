@@ -80,6 +80,7 @@ export function createEngineOverviewStore(
   const readAt = signal<string | null>(null)
   const notFound = signal(false)
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
 
   /** Shows `shown`, the device's copy taken at `copiedAt`, or the server's answer when `null`. */
@@ -89,7 +90,7 @@ export function createEngineOverviewStore(
   }
 
   async function refresh(): Promise<void> {
-    if (opened === 0) return
+    if (!isOpen()) return
     const read = ++reads
     const current = () => read === reads && opened > 0
     const asked = scope.value
@@ -168,7 +169,7 @@ export function createEngineOverviewStore(
     notFound.value = false
   }
 
-  return { scope, overview, readAt, error, failure, notFound, refresh, open, reset }
+  return { scope, overview, readAt, error, failure, notFound, isOpen, refresh, open, reset }
 }
 
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>

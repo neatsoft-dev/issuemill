@@ -62,6 +62,7 @@ export function createDigestsStore(
   let reads = 0
   let generation = 0
   let opened = false
+  const isOpen = () => opened
   let expanded = false
 
   function open(): Promise<void> {
@@ -71,7 +72,7 @@ export function createDigestsStore(
 
   /** A hint replaces the first page but keeps older rows and their cursor after Show more. */
   async function refresh(): Promise<void> {
-    if (!opened) return
+    if (!isOpen()) return
     const read = ++reads
     function show(list: DigestList | null, at: string | null) {
       readAt.value = at
@@ -156,7 +157,7 @@ export function createDigestsStore(
     clear()
   }
 
-  return { digests, readAt, open, next, error, more, refresh, loadMore, reset }
+  return { digests, readAt, open, next, error, more, isOpen, refresh, loadMore, reset }
 }
 
 /**
@@ -232,7 +233,7 @@ export function createDigestStore(
     missing.value = null
   }
 
-  return { digest, readAt, error, missing, open, refresh, reset }
+  return { digest, readAt, error, missing, open, isOpen: () => openId !== null, refresh, reset }
 }
 
 /** The app's one digest list store and one digest page store. */

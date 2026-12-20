@@ -120,12 +120,13 @@ export function createEngineRunsStore(
     language: `en`,
   }
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
   let reading = false
 
   /** Reads `limit` runs from the start and replaces those shown. */
   async function load(limit: number): Promise<void> {
-    if (opened === 0) return
+    if (!isOpen()) return
     const read = ++reads
     const current = () => read === reads && opened > 0
     reading = true
@@ -271,7 +272,20 @@ export function createEngineRunsStore(
     more.value = `idle`
   }
 
-  return { runs, answered, meta, readAt, failure, more, refresh, setQuery, loadMore, open, reset }
+  return {
+    runs,
+    answered,
+    meta,
+    readAt,
+    failure,
+    more,
+    isOpen,
+    refresh,
+    setQuery,
+    loadMore,
+    open,
+    reset,
+  }
 }
 
 export type EngineRunsStore = ReturnType<typeof createEngineRunsStore>

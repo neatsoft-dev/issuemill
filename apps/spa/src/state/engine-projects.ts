@@ -92,6 +92,7 @@ export function createEngineProjectsStore(
   // When the device's copy shown was taken (ISO); `null` while the rows shown are fresh, or none.
   const readAt = signal<string | null>(null)
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
   // The group the rows shown were read for; `undefined` while none are shown.
   let shownFor: string | null | undefined
@@ -126,7 +127,7 @@ export function createEngineProjectsStore(
   }
 
   async function refresh(): Promise<void> {
-    if (opened === 0) return
+    if (!isOpen()) return
     const read = ++reads
     const group = selected.peek()
     const current = () => read === reads && opened > 0
@@ -228,6 +229,7 @@ export function createEngineProjectsStore(
     groupLimits,
     error,
     failure,
+    isOpen,
     refresh,
     open,
     reset,

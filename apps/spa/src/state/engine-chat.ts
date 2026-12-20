@@ -117,11 +117,12 @@ export function createEngineChatStore(
   const asked = signal<string | null>(null)
   let target: ChatTarget | null = null
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
 
   async function refresh(): Promise<void> {
     const open = target
-    if (opened === 0 || open === null) return
+    if (!isOpen() || open === null) return
     const read = ++reads
     const current = () => read === reads && opened > 0 && target === open
     try {
@@ -293,6 +294,7 @@ export function createEngineChatStore(
     retrying,
     retryError,
     asked,
+    isOpen,
     refresh,
     readHistory,
     open,

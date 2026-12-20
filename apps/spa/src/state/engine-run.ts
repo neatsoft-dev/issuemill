@@ -60,11 +60,12 @@ export function createEngineRunStore(
   const missing = signal<string | null>(null)
   let openId: string | null = null
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
 
   async function refresh(): Promise<void> {
     const id = openId
-    if (opened === 0 || id === null) return
+    if (!isOpen() || id === null) return
     const read = ++reads
     const current = () => read === reads && opened > 0 && openId === id
     try {
@@ -159,7 +160,7 @@ export function createEngineRunStore(
     missing.value = null
   }
 
-  return { run, readAt, failure, missing, refresh, open, applyStop, applyAnswer, reset }
+  return { run, readAt, failure, missing, isOpen, refresh, open, applyStop, applyAnswer, reset }
 }
 
 export type EngineRunStore = ReturnType<typeof createEngineRunStore>

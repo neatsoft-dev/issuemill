@@ -60,10 +60,11 @@ export function createEngineSpendStore(
   /** The key of the ask whose spend, or copy, is shown. */
   let shown: string | null = null
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
 
   async function refresh(): Promise<void> {
-    if (opened === 0 || key === null) return
+    if (!isOpen() || key === null) return
     const read = ++reads
     const current = () => read === reads && opened > 0
     const asked = range
@@ -125,7 +126,7 @@ export function createEngineSpendStore(
     error.value = null
   }
 
-  return { spend, error, refresh, open, reset }
+  return { spend, error, isOpen, refresh, open, reset }
 }
 
 export type EngineSpendStore = ReturnType<typeof createEngineSpendStore>

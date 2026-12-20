@@ -61,12 +61,13 @@ export function createEnginePushesStore(
   /** Whether the status shown is an answer or a copy, so a copy never replaces an answer. */
   let shown = false
   let opened = 0
+  const isOpen = () => opened > 0
   let reads = 0
   // Counts resets, so an ask that answers after the person signed out changes nothing.
   let resets = 0
 
   async function refresh(): Promise<void> {
-    if (opened === 0) return
+    if (!isOpen()) return
     const read = ++reads
     const current = () => read === reads && opened > 0
     try {
@@ -136,7 +137,7 @@ export function createEnginePushesStore(
     testMessage.value = null
   }
 
-  return { status, failure, testPending, testMessage, open, refresh, sendTestPush, reset }
+  return { status, failure, testPending, testMessage, open, isOpen, refresh, sendTestPush, reset }
 }
 
 export type EnginePushesStore = ReturnType<typeof createEnginePushesStore>

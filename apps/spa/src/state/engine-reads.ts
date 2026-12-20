@@ -25,7 +25,7 @@ const stores = [
 
 export const engineReads = {
   async refresh() {
-    await Promise.all(stores.map((store) => store.refresh()))
+    await Promise.all(stores.filter((store) => store.isOpen()).map((store) => store.refresh()))
   },
   reset() {
     for (const store of stores) store.reset()

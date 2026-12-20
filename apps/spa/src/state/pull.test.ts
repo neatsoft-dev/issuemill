@@ -7,7 +7,14 @@ import { createChangeCheck, createPull } from "./pull.ts"
 import { stub } from "@std/testing/mock"
 import { digestsHttp, digestsStore, digestStore } from "./engine-digests.ts"
 import { engineReads } from "./engine-reads.ts"
-import { needsYouStore } from "./engine-overview.ts"
+import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
+import { engineRunStore } from "./engine-run.ts"
+import { engineChatStore } from "./engine-chat.ts"
+import { engineRunsStore } from "./engine-runs.ts"
+import { allGroupsStore, engineProjectsStore } from "./engine-projects.ts"
+import { enginePushesStore } from "./engine-pushes.ts"
+import { engineSpendStore } from "./engine-spend.ts"
+import { localReads } from "../modules.ts"
 
 const USER = 7
 
@@ -141,8 +148,89 @@ describe("the pull after a hint", () => {
     expect(inbox).toEqual([])
   })
 
+  it("refreshes only the open engine stores and rail badge as the operator navigates", async () => {
+    using _offline = stub(localReads, "through", () => Promise.reject(new Error("offline")))
+    using observers = new DisposableStack()
+    const calls: string[] = []
+    const stores = {
+      needsYouStore,
+      engineOverviewStore,
+      engineProjectsStore,
+      enginePushesStore,
+      allGroupsStore,
+      engineRunsStore,
+      engineRunStore,
+      engineChatStore,
+      engineSpendStore,
+      digestsStore,
+      digestStore,
+    }
+    for (const [name, store] of Object.entries(stores)) {
+      observers.use(stub(store, "refresh", () => {
+        calls.push(name)
+        return Promise.resolve()
+      }))
+    }
+    const { pull } = harness({ open: null, groupsAfterRead: [], engine: engineReads })
+    const hint = { groupId: ENGINE_CHANGE_GROUP_ID }
+    const check = async (...expected: (keyof typeof stores)[]) => {
+      await pull(hint)
+      expect(calls.splice(0).sort()).toEqual(expected.sort())
+    }
+    const closeBadge = needsYouStore.open()
+    try {
+      await check("needsYouStore")
+      const second = needsYouStore.open()
+      second()
+      second()
+      await check("needsYouStore")
+      for (
+        const [open, expected] of [
+          [() => [engineOverviewStore.open()], ["engineOverviewStore"]],
+          [() => [engineOverviewStore.open("project")], ["engineOverviewStore"]],
+          [() => [engineProjectsStore.open()], ["engineProjectsStore"]],
+          [() => [engineProjectsStore.open(), enginePushesStore.open()], [
+            "engineProjectsStore",
+            "enginePushesStore",
+          ]],
+          [() => [allGroupsStore.open()], ["allGroupsStore"]],
+          [() => [engineRunsStore.open()], ["engineRunsStore"]],
+          [() => [engineRunStore.open("run")], ["engineRunStore"]],
+          [() => [engineChatStore.open({ chat: "chat" })], ["engineChatStore"]],
+          [
+            () => [
+              engineChatStore.open({ context: "run", run: "run" }),
+              engineRunStore.open("run"),
+            ],
+            ["engineChatStore", "engineRunStore"],
+          ],
+          [() => [engineSpendStore.open(null)], ["engineSpendStore"]],
+        ] as const
+      ) {
+        const closes = open()
+        try {
+          await check("needsYouStore", ...expected)
+        } finally {
+          for (const close of closes) close()
+        }
+      }
+      await digestsStore.open()
+      await check("needsYouStore", "digestsStore")
+      digestsStore.reset()
+      await digestStore.open("today")
+      await check("needsYouStore", "digestStore")
+      digestStore.reset()
+      await pull()
+      expect(calls.splice(0)).toEqual(["needsYouStore"])
+      closeBadge()
+      await check()
+    } finally {
+      closeBadge()
+      engineReads.reset()
+    }
+  })
+
   it("refreshes only open digest screens on the mirror hint", async () => {
-    using _badge = stub(needsYouStore, "refresh", () => Promise.resolve())
     using list = stub(
       digestsHttp,
       "list",
@@ -172,7 +260,7 @@ describe("the pull after a hint", () => {
     }
   })
 
-  it("reads only the dashboard for the engine's hint, and the dashboard too at start-up", async () => {
+  it("refreshes only engine reads for the engine's hint, and includes them at start-up", async () => {
     const hint = harness({ open: "home", groupsAfterRead: ["home"] })
     await hint.pull({ groupId: ENGINE_CHANGE_GROUP_ID })
     expect(hint.engine).toEqual(["engine"])
