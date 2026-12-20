@@ -2626,7 +2626,7 @@ for (
 ) {
   Deno.test(`a full CI backlog holds a red PR before ${act}`, async () => {
     const { ci, heads, leads, log, merges } = await run(
-      [candidate()],
+      [listed()],
       (gh, fakes) => {
         fakes.ci.pendingRepos = () => Promise.resolve(Array(7).fill(REPO))
         setup(gh, fakes)

@@ -868,7 +868,7 @@ async function settleRed(
     let stopped = ``
     const restarted = await deps.redHeads.has(pr.pr, pr.head, RedAct.Restarted)
     if (pr.live && !restarted) {
-      const held = await deps.pace(pr.pr)
+      const held = await deps.pace(pr.pr, pr.checks.required)
       if (held) return held
     }
     // A fix on a green main that the branch lacks is the likely cause: CI runs again on the merge.
