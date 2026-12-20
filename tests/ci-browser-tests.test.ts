@@ -18,7 +18,7 @@
  * (spy4x/seed#876). A pull request builds images whose Dockerfile or shared inputs change.
  * Main builds the deployed images, the nightly run builds Node and Bun, and tags build both.
  * A pull request titled
- * `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`, copies of ci.yml's), and removing
+ * `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`), and removing
  * `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request (#81), in
  * both workflows. A release waits for both (`.woodpecker/release.yml`).
  */
@@ -97,7 +97,7 @@ function pathHolds(path: PathCondition | undefined, changed: string[]): boolean 
  * `changed`. A step without `when` runs for every event, and a condition without `branch` holds on
  * every branch. Branch patterns are compared as plain names: this pipeline uses no glob. As in
  * Woodpecker, `path` counts on a pull request (with its title edits) and a push only, never on a
- * tag or a cron run. `evaluate` is not read: its tests compare the expressions themselves.
+ * tag or a cron run. Separate tests cover the workflow-level `evaluate` filters.
  */
 export function runsFor(
   step: Step,
@@ -589,7 +589,6 @@ Deno.test("a pull request that changes only a published guide runs the browser t
 })
 
 const WIP = `.woodpecker/wip.yml`
-const WIP_TITLE = `CI_COMMIT_MESSAGE startsWith "[WIP]"`
 
 Deno.test("a title edit that drops [WIP] runs the same steps as a pull request in both workflows, whatever it changes", async () => {
   // A step without the `pull_request_metadata` twin would be skipped, and the short run would
@@ -617,43 +616,134 @@ Deno.test("a title edit that drops [WIP] runs the same steps as a pull request i
   }
 })
 
-Deno.test("ci.yml and ci-browser.yml run on a pull request or a title edit only without [WIP], and wip.yml only with it", async () => {
-  const conditions = (workflow: Step) =>
-    list(workflow.when).map(({ event, evaluate }) => ({ event, evaluate }))
-  const pullRequest = (workflow: Step) =>
-    conditions(workflow).filter(({ event }) => `${event}`.startsWith(`pull_request`))
-  for (const path of [CI, BROWSER]) {
-    expect({ path, conditions: pullRequest(await workflow(path)) }).toEqual({
-      path,
-      conditions: [
-        { event: `pull_request`, evaluate: `not (${WIP_TITLE})` },
-        {
-          event: `pull_request_metadata`,
-          evaluate: [
-            `CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&`,
-            `not (CI_PREV_COMMIT_SHA == CI_COMMIT_SHA && CI_PREV_COMMIT_REF == CI_COMMIT_REF &&`,
-            `CI_PREV_COMMIT_REFSPEC == CI_COMMIT_REFSPEC &&`,
-            `CI_PREV_PIPELINE_EVENT in ["pull_request", "pull_request_metadata"] &&`,
-            `CI_PREV_PIPELINE_STATUS in ["pending", "running", "success"] &&`,
-            `not (CI_PREV_COMMIT_MESSAGE startsWith "[WIP]"))`,
-          ].join(` `),
-        },
-      ],
-    })
+/** Interpret only the conjunctions, negations and comparisons used by the metadata filters. */
+function evaluates(expression: string, env: Record<string, string>): boolean {
+  let rest = expression.trim()
+  function take(pattern: RegExp) {
+    const match = rest.match(pattern)
+    if (match) rest = rest.slice(match[0].length).trimStart()
+    return match?.[0]
   }
-  expect(conditions(parse(await read(WIP)) as Step)).toEqual([
-    { event: `pull_request`, evaluate: WIP_TITLE },
+  function variable() {
+    const name = take(/^CI_[A-Z_]+/)
+    if (!name || !Object.hasOwn(env, name)) throw new Error(`Unknown variable in ${expression}`)
+    return env[name]
+  }
+  function condition(): boolean {
+    if (take(/^not\s*\(/)) {
+      const result = conjunction()
+      if (!take(/^\)/)) throw new Error(`Missing ) in ${expression}`)
+      return !result
+    }
+    const left = variable()
+    if (take(/^==/)) return left === variable()
+    if (take(/^in\b/)) {
+      const values = take(/^\[\s*"[^"]*"(?:\s*,\s*"[^"]*")*\s*\]/)
+      if (values) return JSON.parse(values).includes(left)
+    } else {
+      const op = take(/^(startsWith|contains)\b/)
+      const value = take(/^"[^"]*"/)?.slice(1, -1)
+      if (op && value !== undefined) {
+        return op === `contains` ? left.includes(value) : left.startsWith(value)
+      }
+    }
+    throw new Error(`Unsupported comparison in ${expression}`)
+  }
+  function conjunction(): boolean {
+    let result = condition()
+    while (take(/^&&/)) result = condition() && result
+    return result
+  }
+  const result = conjunction()
+  if (rest) throw new Error(`Unsupported syntax: ${rest}`)
+  return result
+}
+
+Deno.test(`the metadata interpreter rejects unknown variables and unsupported syntax`, () => {
+  const env = { CI_TITLE: `Ready` }
+  for (
+    const expression of [
+      `CI_TITLE startsWith "x" && CI_MISSING == CI_TITLE`,
+      `not (CI_TITLE contains "x"`,
+      `CI_TITLE endsWith "x"`,
+      `CI_TITLE in ["x",]`,
+      `CI_TITLE == CI_TITLE || true`,
+    ]
+  ) {
+    expect(() => evaluates(expression, env)).toThrow()
+  }
+})
+
+Deno.test(`only ready PRs and edits without a matching live or green full run start full CI`, async () => {
+  const ready = {
+    CI_PIPELINE_EVENT_REASON: `edited`,
+    CI_COMMIT_MESSAGE: `Ready`,
+    CI_COMMIT_SHA: `head`,
+    CI_COMMIT_REF: `pr`,
+    CI_COMMIT_REFSPEC: `target`,
+    CI_PREV_COMMIT_SHA: `head`,
+    CI_PREV_COMMIT_REF: `pr`,
+    CI_PREV_COMMIT_REFSPEC: `target`,
+    CI_PREV_COMMIT_MESSAGE: `Earlier`,
+    CI_PREV_PIPELINE_EVENT: `pull_request`,
+    CI_PREV_PIPELINE_STATUS: `success`,
+  }
+  for (const path of [CI, BROWSER]) {
+    const filters = list((await workflow(path)).when).filter(({ event }) =>
+      `${event}`.startsWith(`pull_request`)
+    )
+    const edit = filters.find(({ event }) => event === `pull_request_metadata`)?.evaluate
+    if (!edit) throw new Error(`${path} needs a pull_request_metadata filter`)
+    expect(filters).toEqual([
+      { event: `pull_request`, evaluate: `not (CI_COMMIT_MESSAGE startsWith "[WIP]")` },
+      { event: `pull_request_metadata`, evaluate: edit },
+    ])
+    const check = (changes: Partial<typeof ready>, run: boolean) => {
+      expect({ path, changes, run: evaluates(edit, { ...ready, ...changes }) }).toEqual({
+        path,
+        changes,
+        run,
+      })
+    }
+    check({ CI_PIPELINE_EVENT_REASON: `labeled,edited`, CI_PREV_PIPELINE_EVENT: `` }, true)
+    check({ CI_COMMIT_MESSAGE: `Remove [WIP]`, CI_PREV_PIPELINE_EVENT: `` }, true)
+    check({ CI_PREV_COMMIT_MESSAGE: `Remove [WIP]` }, false)
+    check({ CI_PIPELINE_EVENT_REASON: `labeled`, CI_PREV_PIPELINE_EVENT: `` }, false)
+    check({ CI_COMMIT_MESSAGE: `[WIP] Draft`, CI_PREV_PIPELINE_EVENT: `` }, false)
+    check({
+      CI_PREV_PIPELINE_EVENT: ``,
+      CI_PREV_PIPELINE_STATUS: ``,
+      CI_PREV_COMMIT_SHA: ``,
+      CI_PREV_COMMIT_REF: ``,
+      CI_PREV_COMMIT_REFSPEC: ``,
+      CI_PREV_COMMIT_MESSAGE: ``,
+    }, true)
+    for (const event of [`pull_request`, `pull_request_metadata`]) {
+      for (const status of [`pending`, `running`, `success`, `failure`, `canceled`]) {
+        check(
+          { CI_PREV_PIPELINE_EVENT: event, CI_PREV_PIPELINE_STATUS: status },
+          status === `failure` || status === `canceled`,
+        )
+      }
+    }
+    check({ CI_PREV_PIPELINE_EVENT: `push` }, true)
+    check({ CI_PREV_COMMIT_MESSAGE: `[WIP] Draft` }, true)
+    check({ CI_PREV_COMMIT_SHA: `other` }, true)
+    check({ CI_PREV_COMMIT_REF: `other` }, true)
+    check({ CI_PREV_COMMIT_REFSPEC: `other` }, true)
+  }
+  expect((await workflow(WIP)).when).toEqual([
+    { event: `pull_request`, evaluate: `CI_COMMIT_MESSAGE startsWith "[WIP]"` },
   ])
 })
 
-Deno.test("wip.yml runs exactly ci.yml's check and secrets steps", async () => {
-  // YAML anchors do not cross files, so wip.yml holds copies; a fix in ci.yml must reach both.
-  const ci = (await workflow()).steps ?? {}
-  const wip = (parse(await read(WIP)) as { steps?: Record<string, Step> }).steps ?? {}
-  expect(Object.keys(wip)).toEqual([`check`, `secrets`])
-  for (const name of [`check`, `secrets`]) {
-    expect({ name, step: wip[name] }).toEqual({ name, step: ci[name] })
-  }
+Deno.test(`wip.yml shares CI setup and secrets and always runs check directly`, async () => {
+  const ci = (await workflow()).steps!
+  const wip = (await workflow(WIP)).steps!
+  expect(wip).toEqual({
+    check: { ...ci.check, commands: [...ci.check.commands!.slice(0, -1), `deno task check`] },
+    secrets: ci.secrets,
+  })
 })
 
 Deno.test("ci.yml and wip.yml clone the whole history and the target branch with the trusted clone image", async () => {
@@ -740,20 +830,4 @@ Deno.test("the nginx test builds the SPA once", async () => {
   const browser = (await browserWorkflow()).steps!.browser
   expect(runs(browser, `deno task build`)).toBe(false)
   expect(runs(browser, `SPA_SERVER=nginx e2e/spa/run.sh`)).toBe(true)
-})
-
-Deno.test("only a successful PR check on the same head and target can replace check on edit", async () => {
-  const commands = (await workflow()).steps!.check.commands!
-  expect(commands.at(-1)?.trim()).toEqual([
-    `if [ "$\${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&`,
-    `   [ "$\${CI_PREV_PIPELINE_EVENT}" = pull_request ] &&`,
-    `   [ "$\${CI_PREV_PIPELINE_STATUS}" = success ] &&`,
-    `   [ "$\${CI_PREV_COMMIT_SHA}" = "$\${CI_COMMIT_SHA}" ] &&`,
-    `   [ "$\${CI_PREV_COMMIT_REF}" = "$\${CI_COMMIT_REF}" ] &&`,
-    `   [ "$\${CI_PREV_COMMIT_REFSPEC}" = "$\${CI_COMMIT_REFSPEC}" ]; then`,
-    `  echo "check passed on this PR head"`,
-    `else`,
-    `  deno task check`,
-    `fi`,
-  ].join(`\n`))
 })

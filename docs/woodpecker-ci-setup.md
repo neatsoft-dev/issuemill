@@ -20,7 +20,8 @@ A pull request opened before the split into two workflows reports no `ci/woodpec
 until it merges `main`, so the merge rule keeps it from merging before that.
 
 A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
-`secrets` only, copies of `ci.yml`'s steps, reported as `ci/woodpecker/pr/wip`. Removing `[WIP]` from the title
+`secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan
+and always runs `deno task check` directly. Removing `[WIP]` from the title
 starts `ci.yml` and `ci-browser.yml` without a new push (Woodpecker's `pull_request_metadata`
 event with the reason `edited`), and every later push runs them too. A commit pushed while the
 title starts with `[WIP]` has neither `ci/woodpecker/pr/ci` nor `ci/woodpecker/pr/ci-browser`. The

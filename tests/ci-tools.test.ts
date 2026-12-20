@@ -99,3 +99,57 @@ Deno.test(`the tools image copies only from pinned stages and smoke tests the in
     ]
   ) expect(dockerfile).toContain(command)
 })
+
+Deno.test(`only a successful PR check on the same head and target can replace check on edit`, async () => {
+  const ci = parse(await Deno.readTextFile(`.woodpecker/ci.yml`)) as { steps: typeof steps }
+  const command = ci.steps.check.commands.at(-1)!.replaceAll("$$", "$")
+  const match = {
+    CI_PIPELINE_EVENT: `pull_request_metadata`,
+    CI_COMMIT_SHA: `head`,
+    CI_COMMIT_REF: `pr`,
+    CI_COMMIT_REFSPEC: `target`,
+    CI_PREV_PIPELINE_EVENT: `pull_request`,
+    CI_PREV_PIPELINE_STATUS: `success`,
+    CI_PREV_COMMIT_SHA: `head`,
+    CI_PREV_COMMIT_REF: `pr`,
+    CI_PREV_COMMIT_REFSPEC: `target`,
+    CI_PREV_COMMIT_MESSAGE: `Ready`,
+  }
+  const check = async (changes: Partial<typeof match>, reuse: boolean) => {
+    const result = await new Deno.Command(`sh`, {
+      args: [
+        `-ec`,
+        `PATH=/nonexistent
+deno() { echo "deno $*"; }
+${command}`,
+      ],
+      clearEnv: true,
+      env: { ...match, ...changes },
+    }).output()
+    const output = new TextDecoder().decode(result.stdout).trim()
+    expect({ changes, success: result.success, output }).toEqual({
+      changes,
+      success: true,
+      output: reuse ? `check passed on this PR head` : `deno task check`,
+    })
+  }
+  await check({}, true)
+  await check({ CI_PREV_COMMIT_MESSAGE: `[WIP] Draft` }, true)
+  await check({ CI_PIPELINE_EVENT: `pull_request` }, false)
+  await check({
+    CI_PREV_PIPELINE_EVENT: ``,
+    CI_PREV_PIPELINE_STATUS: ``,
+    CI_PREV_COMMIT_SHA: ``,
+    CI_PREV_COMMIT_REF: ``,
+    CI_PREV_COMMIT_REFSPEC: ``,
+    CI_PREV_COMMIT_MESSAGE: ``,
+  }, false)
+  for (const status of [`failure`, `pending`, `running`, `canceled`]) {
+    await check({ CI_PREV_PIPELINE_STATUS: status }, false)
+  }
+  await check({ CI_PREV_PIPELINE_EVENT: `pull_request_metadata` }, false)
+  await check({ CI_PREV_PIPELINE_EVENT: `push` }, false)
+  await check({ CI_PREV_COMMIT_SHA: `other` }, false)
+  await check({ CI_PREV_COMMIT_REF: `other` }, false)
+  await check({ CI_PREV_COMMIT_REFSPEC: `other` }, false)
+})
