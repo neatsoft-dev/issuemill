@@ -724,7 +724,8 @@ const NO_PUSH: Pusher = () => Promise.resolve({ sent: false, detail: `no pusher`
 
 /** A Woodpecker that reads nothing and restarts nothing. */
 const NO_CI: CiPipelines = {
-  cancelStaleWip: () => Promise.resolve([]),
+  activeFull: () => Promise.resolve(null),
+  cancelRedundantPipelines: () => Promise.resolve([]),
   pipeline: () => Promise.resolve(null),
   stepLog: () => Promise.resolve(null),
   restart: () => Promise.resolve(false),

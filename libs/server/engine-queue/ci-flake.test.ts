@@ -1193,7 +1193,32 @@ Deno.test(`an oom-killed step beside a step ending on a network fault is restart
   expect(ci.logReads).toEqual([`3/41/8`])
 })
 
-Deno.test(`stale wip cleanup cancels only live wip-only pipelines of the same PR and head`, async () => {
+Deno.test(`only live ci or ci-browser pipelines on this PR head count as active full runs`, async () => {
+  const head = `a`.repeat(40)
+  const row = { number: 1, ref: `refs/pull/5/merge`, commit: head, status: `pending` }
+  const workflows = [{ name: `ci`, state: `success` }]
+  for (
+    const [detail, expected] of [
+      [{ workflows }, `pending`],
+      [{ workflows: [{ name: `ci-browser`, state: `running` }], status: `running` }, `running`],
+      [{ workflows, ref: `refs/pull/50/head` }, false],
+      [{ workflows, commit: `b`.repeat(40) }, false],
+      [{ workflows, number: 2 }, false],
+      [{ workflows, status: `killed` }, false],
+      [{ workflows: [{ name: `wip`, state: `running` }] }, false],
+      [{}, false],
+    ] as const
+  ) {
+    const { ci } = host((url) => {
+      if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+      if (url.startsWith(`${API}/pipelines?`)) return Response.json([row])
+      return Response.json({ ...row, ...detail })
+    })
+    expect(await ci.activeFull(REPO, 5, head)).toBe(expected)
+  }
+})
+
+Deno.test(`cleanup cancels live wip-only runs and the duplicate full run on the same PR head`, async () => {
   const head = `a`.repeat(40)
   const ref = `refs/pull/5/head`
   const row = (number: number, status = `pending`, commit = head, pull = ref) => ({
@@ -1218,7 +1243,7 @@ Deno.test(`stale wip cleanup cancels only live wip-only pipelines of the same PR
   ], [`wip`]]
   const { ci, calls } = host((url) => {
     if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
-    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+    if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows.toReversed())
     const n = Number(url.split(`/`).at(-1))
     if (url.endsWith(`/cancel`)) {
       if (url.endsWith(`/1/cancel`)) return new Response(null, { status: 403 })
@@ -1227,17 +1252,68 @@ Deno.test(`stale wip cleanup cancels only live wip-only pipelines of the same PR
     return Response.json({
       ...rows[n - 1],
       status: n === 9 ? `killed` : rows[n - 1].status,
-      workflows: flows[n - 1].map((name) => ({ name })),
+      workflows: flows[n - 1].map((name) => ({ name, state: rows[n - 1].status })),
     })
   })
   const posts = () => calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
   rows[5].commit = rows[7].commit = `b`.repeat(40)
-  await ci.cancelStaleWip(REPO, 5, head)
+  await ci.cancelRedundantPipelines(REPO, 5, head)
   expect(posts()).toEqual([])
   rows[5].commit = rows[7].commit = head
-  expect(await ci.cancelStaleWip(REPO, 5, head)).toEqual([1])
-  expect(posts()).toEqual([`${API}/pipelines/1/cancel`, `${API}/pipelines/2/cancel`])
+  expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([1])
+  expect(posts()).toEqual([
+    `${API}/pipelines/2/cancel`,
+    `${API}/pipelines/1/cancel`,
+    `${API}/pipelines/8/cancel`,
+  ])
 })
+
+// #1527: editing a PR can queue full CI again without changing the head.
+for (
+  const [reason, statuses, cancelled, finishedBrowser] of [
+    [`leave a restart beside a green run alone`, [`success`, `running`], []],
+    [`keep both when the oldest running run finished ci-browser`, [`running`, `running`], [], true],
+    [`keep the oldest pending run`, [`pending`, `pending`], [2]],
+    [`keep the oldest running run`, [`running`, `running`], [2]],
+    [`prefer running over older pending`, [`pending`, `running`], [1]],
+    [`keep a restart after unsuccessful runs`, [
+      `failure`,
+      `killed`,
+      `canceled`,
+      `error`,
+      `pending`,
+    ], []],
+  ] as const
+) {
+  Deno.test(`duplicate full CI: ${reason}`, async () => {
+    const head = `a`.repeat(40)
+    const rows = statuses.map((status, i) => ({
+      number: i + 1,
+      status,
+      commit: head,
+      ref: i === 0 ? `refs/pull/5/merge` : `refs/pull/5/head`,
+      workflows: [
+        { name: `ci`, state: status },
+        { name: `ci-browser`, state: i === 0 && finishedBrowser ? `success` : status },
+      ],
+    }))
+    rows.push(
+      { ...rows[0], number: 6, ref: `refs/pull/50/head`, status: `running` },
+      { ...rows[0], number: 7, commit: `b`.repeat(40), status: `running` },
+    )
+    const { ci, calls } = host((url) => {
+      if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+      if (url.startsWith(`${API}/pipelines?`)) {
+        return Response.json(rows.toReversed())
+      }
+      if (url.endsWith(`/cancel`)) return new Response(null, { status: 403 })
+      return Response.json(rows.find(({ number }) => url.endsWith(`/${number}`)))
+    })
+    expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual(cancelled)
+    expect(calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url))
+      .toEqual(cancelled.map((n) => `${API}/pipelines/${n}/cancel`))
+  })
+}
 
 Deno.test(`stale wip cleanup skips a pipeline whose fresh read names another head or number`, async () => {
   const head = `a`.repeat(40)
@@ -1252,14 +1328,14 @@ Deno.test(`stale wip cleanup skips a pipeline whose fresh read names another hea
     const fresh = n === 1 ? { commit: `b`.repeat(40) } : n === 2 ? { number: 9 } : {}
     return Response.json({ ...rows[n - 1], ...fresh, workflows: flows.map((name) => ({ name })) })
   })
-  expect(await ci.cancelStaleWip(REPO, 5, head)).toEqual([])
+  expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
   expect(calls.filter(({ init }) => init?.method === `POST`)).toEqual([])
 })
 
-Deno.test(`stale wip cleanup skips a pipeline without workflows and still reads the others`, async () => {
+Deno.test(`cleanup skips missing workflows and cancels only wip when full states are missing`, async () => {
   const head = `a`.repeat(40)
   const ref = `refs/pull/5/head`
-  const rows = [1, 2, 3].map((number) => ({ number, status: `pending`, commit: head, ref }))
+  const rows = [1, 2, 3, 4].map((number) => ({ number, status: `pending`, commit: head, ref }))
   const { ci, calls } = host((url) => {
     if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
     if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
@@ -1268,14 +1344,14 @@ Deno.test(`stale wip cleanup skips a pipeline without workflows and still reads 
     if (n === 1) return Response.json(rows[0])
     return Response.json({ ...rows[n - 1], workflows: [{ name: n === 2 ? `wip` : `ci` }] })
   })
-  expect(await ci.cancelStaleWip(REPO, 5, head)).toEqual([])
+  expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
   expect(calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)).toEqual([
     `${API}/pipelines/2/cancel`,
   ])
 })
 
 for (const failure of [`lookup`, `list`, `detail`]) {
-  Deno.test(`stale wip cleanup reports a failed ${failure} read to the sweep`, async () => {
+  Deno.test(`pipeline cleanup reports a failed ${failure} read to the sweep`, async () => {
     const head = `a`.repeat(40)
     const { ci } = host((url) => {
       if (failure !== `lookup` && url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
@@ -1284,7 +1360,8 @@ for (const failure of [`lookup`, `list`, `detail`]) {
       }
       throw new Error(`offline`)
     })
-    await expect(ci.cancelStaleWip(REPO, 5, head)).rejects.toThrow()
+    await expect(ci.cancelRedundantPipelines(REPO, 5, head)).rejects.toThrow()
+    expect(await ci.activeFull(REPO, 5, head)).toBeNull()
   })
 }
 

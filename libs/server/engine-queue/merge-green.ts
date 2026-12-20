@@ -337,6 +337,8 @@ const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 export type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
 
 const isWip = (check: Rollup[number]) => (check.name ?? check.context ?? ``).endsWith(WIP_CHECK)
+const isFull = ({ context }: Rollup[number]) =>
+  context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
 
 /**
  * `rollup` without its wip checks ({@link WIP_CHECK}) when it has any other check, else `rollup`
@@ -1152,7 +1154,8 @@ async function settleBehind(
 }
 
 /**
- * What to do about `pr`, whose every red pipeline, `pipelines`, was canceled: restart them once per
+ * What to do about `pr`, whose every red pipeline, `pipelines`, was canceled: wait for an active
+ * full run to replace the cancellation errors. Otherwise restart the canceled pipelines once per
  * head ({@link RedAct.Restarted}, claimed first), as a passing fault is in {@link settleRed}. All
  * restarted gives the pending clock back, so the new pipelines get the full wait; a refused one
  * claims {@link RedAct.Refused} and is named. A head restarted before, canceled again, waits as one
@@ -1166,6 +1169,16 @@ async function settleCanceled(
 ): Promise<string> {
   const head = pr.head.slice(0, 7)
   const what = `${pipelines.length} canceled pipeline(s)`
+  const active = await deps.ci.activeFull(repoOf(pr.pr), Number(pr.pr.split(`#`)[1]), pr.head)
+  if (active === `pending`) {
+    // A lead run cannot move a Woodpecker backlog: the wait counts from when the run starts.
+    await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+    return `held: a full run is queued in Woodpecker at ${head}, so it waits without a lead run`
+  }
+  if (active) {
+    const why = `a full run is still active at ${head}`
+    return await holdChecks(pr, why, `held: ${why}`, deps)
+  }
   if (!pr.live) return `would restart ${what}`
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
     const why = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
@@ -1418,27 +1431,27 @@ async function settlePull(
   const main: MainRead = typeof commits === `string` ? { error: commits } : { commits }
   if (typeof commits !== `string`) deps.commits.set(repo, commits)
   const decided = verdict(pr, view, main)
-  // A mergeable PR is read twice in one pass. Clean up on the first read only, while wip runs.
+  // A mergeable PR is read twice in one pass. Clean up on the first read only.
   if (
     pr.live && defer.includes(Defer.Merge) && view.state === `OPEN` &&
     view.author?.login === install().owner && view.headRefOid === pr.head &&
     !view.title.startsWith(WIP) &&
-    view.statusCheckRollup?.some((check) => isWip(check) && checkState(check) === `PENDING`) &&
-    view.statusCheckRollup?.some(({ context }) =>
-      context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
+    view.statusCheckRollup?.some(isFull) &&
+    view.statusCheckRollup.some((check) =>
+      (isWip(check) || isFull(check)) && checkState(check) === `PENDING`
     )
   ) {
     try {
-      const refused = await deps.ci.cancelStaleWip(
+      const refused = await deps.ci.cancelRedundantPipelines(
         repoOf(pr.pr),
         Number(pr.pr.split(`#`)[1]),
         pr.head,
       )
       for (const number of refused) {
-        deps.log(`${SOURCE}: ${pr.pr} could not cancel wip pipeline ${number}`)
+        deps.log(`${SOURCE}: ${pr.pr} could not cancel redundant pipeline ${number}`)
       }
     } catch {
-      deps.log(`${SOURCE}: ${pr.pr} could not cancel stale wip pipelines`)
+      deps.log(`${SOURCE}: ${pr.pr} could not cancel redundant pipelines`)
     }
   }
   const head = pr.head.slice(0, 7)

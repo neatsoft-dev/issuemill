@@ -578,13 +578,23 @@ const PullPipeline = type({
   ref: `string`,
   commit: `string`,
   status: `string`,
-  [`workflows?`]: type({ name: `string` }).array(),
+  "workflows?": type({ name: `string`, "state?": `string` }).array(),
 })
 
 /** Woodpecker operations used by merge on green. */
 export interface CiPipelines {
-  /** Stop redundant wip runs and return the numbers Woodpecker refused. */
-  cancelStaleWip(repo: string, pr: number, head: string): Promise<number[]>
+  /**
+   * `running` when a full pipeline on this PR head runs, `pending` when the active ones are all
+   * queued, false when none is active, or null on a failed read.
+   */
+  activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
+  /**
+   * Any full run supersedes wip-only runs on this PR head. Cancellation posts `error` under
+   * shared workflow names, so cancel full duplicates only while the kept run is active and
+   * all its full workflows are unfinished. Prefer the oldest running run, then the oldest pending.
+   * Return the pipeline numbers Woodpecker refused to cancel.
+   */
+  cancelRedundantPipelines(repo: string, pr: number, head: string): Promise<number[]>
   /**
    * One repository label per pending or waiting-on-dependencies workflow (running ones are not
    * counted), or null when the queue is unreadable. An entry without a repo label is skipped.
@@ -615,43 +625,80 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       return null
     }
   }
-  return {
-    async cancelStaleWip(repo, pr, head) {
-      const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
-      const found = PipelineRepo(await call(`repos/lookup/${path}`))
-      if (found instanceof type.errors) throw new Error(`Woodpecker repository lookup failed`)
-      const base = `repos/${found.id}/pipelines`
-      const prefix = `refs/pull/${pr}/`
-      const matches = (row: { ref?: string; commit?: string }) =>
-        row.commit === head && (row.ref === prefix + `head` || row.ref === prefix + `merge`)
-      const active = (status?: string) => status === `pending` || status === `running`
-      const seen = new Set<number>()
-      const wip: number[] = []
-      let full = false
-      for (let page = 1; page <= PIPELINE_PAGES; page++) {
-        const rows = PipelinePage(
-          await call(`${base}?ref=${encodeURIComponent(prefix)}&perPage=50&page=${page}`),
-        )
-        if (rows instanceof type.errors) throw new Error(`Woodpecker pipeline list failed`)
-        for (const row of rows) {
-          if (!matches(row) || seen.has(row.number) || (full && !active(row.status))) continue
-          seen.add(row.number)
-          const run = PullPipeline(await call(`${base}/${row.number}`))
-          if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
-          if (run.number !== row.number || !matches(run)) continue
-          const workflows = run.workflows ?? []
-          if (workflows.some(({ name }) => name === `ci` || name === `ci-browser`)) full = true
-          if (active(run.status) && workflows.length === 1 && workflows[0].name === `wip`) {
-            wip.push(row.number)
+  /** Collect cleanup candidates and the active full runs that can supersede a canceled check. */
+  const scan = async (repo: string, pr: number, head: string) => {
+    const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
+    const found = PipelineRepo(await call(`repos/lookup/${path}`))
+    if (found instanceof type.errors) throw new Error(`Woodpecker repository lookup failed`)
+    const base = `repos/${found.id}/pipelines`
+    const prefix = `refs/pull/${pr}/`
+    const matches = (row: { ref?: string; commit?: string }) =>
+      row.commit === head && (row.ref === prefix + `head` || row.ref === prefix + `merge`)
+    const active = (status?: string) => status === `pending` || status === `running`
+    const seen = new Set<number>()
+    const redundant: number[] = []
+    const activeFull: { number: number; status: string; unfinished: boolean }[] = []
+    let full = false
+    for (let page = 1; page <= PIPELINE_PAGES; page++) {
+      const rows = PipelinePage(
+        await call(`${base}?ref=${encodeURIComponent(prefix)}&perPage=50&page=${page}`),
+      )
+      if (rows instanceof type.errors) throw new Error(`Woodpecker pipeline list failed`)
+      for (const row of rows) {
+        if (!matches(row) || seen.has(row.number)) continue
+        if (full && row.status && !active(row.status)) continue
+        seen.add(row.number)
+        const run = PullPipeline(await call(`${base}/${row.number}`))
+        if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
+        if (run.number !== row.number || !matches(run)) continue
+        const flows = run.workflows ?? []
+        const workflows = flows.filter(({ name }) => name === `ci` || name === `ci-browser`)
+        if (workflows.length) {
+          full = true
+          if (active(run.status)) {
+            activeFull.push({
+              number: run.number,
+              status: run.status,
+              unfinished: workflows.every(({ state }) => active(state)),
+            })
           }
+        } else if (
+          active(run.status) && flows.length === 1 && flows[0].name === `wip`
+        ) {
+          redundant.push(row.number)
         }
-        if (rows.length < 50) break
+      }
+      if (rows.length < 50) break
+    }
+    return { base, full, activeFull, redundant }
+  }
+  return {
+    async activeFull(repo, pr, head) {
+      try {
+        const { activeFull } = await scan(repo, pr, head)
+        if (activeFull.some(({ status }) => status === `running`)) return `running`
+        return activeFull.length > 0 && `pending`
+      } catch {
+        return null
+      }
+    },
+    /**
+     * A cancel posts `error` under the shared check names. Only a kept run with every full
+     * workflow still pending or running can replace all those errors with its final statuses.
+     */
+    async cancelRedundantPipelines(repo, pr, head) {
+      const { base, full, activeFull, redundant } = await scan(repo, pr, head)
+      if (!full) return []
+      activeFull.sort((a, b) =>
+        a.status === b.status ? a.number - b.number : a.status === `running` ? -1 : 1
+      )
+      const kept = activeFull.shift()
+      if (kept?.unfinished) {
+        for (const run of activeFull) redundant.push(run.number)
       }
       const refused: number[] = []
-      if (full) {
-        for (const number of wip) {
-          if (await call(`${base}/${number}/cancel`, `POST`) === null) refused.push(number)
-        }
+      for (const number of redundant) {
+        if (await call(`${base}/${number}/cancel`, `POST`) === null) refused.push(number)
       }
       return refused
     },

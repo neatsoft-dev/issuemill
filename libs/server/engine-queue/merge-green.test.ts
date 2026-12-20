@@ -2881,6 +2881,66 @@ const canceledOn = (gh: FakeGh, { ci }: Fakes) => {
   ci.pipelines.set(`3/41`, pipelineOf([[`test`, `killed`, 7]], `killed`))
 }
 
+for (const active of [`running`, false, null] as const) {
+  Deno.test(`a canceled duplicate leaves error checks, active full run: ${active}`, async () => {
+    const { ci, heads, leads, log } = await run([candidate()], (gh, fakes) => {
+      canceledOn(gh, fakes)
+      gh.mergeViews.set(
+        PR,
+        redView({
+          statusCheckRollup: [CI, BROWSER].map((name) => ({
+            ...status(name, `ERROR`),
+            targetUrl: RED_URL,
+          })),
+        }),
+      )
+      fakes.ci.activeFull = (repo, pr, head) => {
+        expect([repo, pr, head]).toEqual([REPO, 5, HEAD])
+        return Promise.resolve(active)
+      }
+    })
+    expect(ci.restarts).toEqual(active ? [] : [`3/41`])
+    expect([...heads.rows.keys()]).toEqual([row(active ? RedAct.Pending : RedAct.Restarted)])
+    expect(leads.started).toEqual([])
+    if (active) {
+      expect(log).toEqual([`merge-green: ${PR} held: a full run is still active at aaaaaaa`])
+    }
+  })
+}
+
+Deno.test(`a canceled duplicate beside a queued full run waits past 2 hours without a lead run`, async () => {
+  const heads = fakeRedHeads(pendingSince(1))
+  const { ci, leads, log } = await run(
+    [candidate()],
+    (gh, fakes) => {
+      canceledOn(gh, fakes)
+      fakes.ci.activeFull = () => Promise.resolve(`pending`)
+    },
+    undefined,
+    sweepWith(heads),
+  )
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: a full run is queued in Woodpecker at aaaaaaa, so it waits ` +
+    `without a lead run`,
+  ])
+})
+
+Deno.test(`a canceled duplicate beside a full run running past 2 hours starts a stuck lead run`, async () => {
+  const { leads } = await run(
+    [candidate()],
+    (gh, fakes) => {
+      canceledOn(gh, fakes)
+      fakes.ci.activeFull = () => Promise.resolve(`running`)
+    },
+    undefined,
+    sweepWith(fakeRedHeads(pendingSince(1))),
+  )
+  expect(leads.started.length).toBe(1)
+})
+
 Deno.test(`a canceled pipeline of a gate-passed PR is restarted once, its pending clock given back`, async () => {
   const heads = fakeRedHeads()
   await heads.tally(PR, HEAD, RedAct.Pending)
@@ -4401,14 +4461,14 @@ Deno.test(`a shadow PR whose red head a lead run took is not held early and reco
   expect(asks.asked).toEqual([])
 })
 
-Deno.test(`stale wip cleanup waits for the title change and full CI and cannot block a merge`, async () => {
+Deno.test(`pipeline cleanup waits for the title change and full CI and cannot block a merge`, async () => {
   const attempts: unknown[] = []
   const wip = woodpecker(`wip`, 1)
   const both = [wip, woodpecker(`ci`, 2, `SUCCESS`)]
   const sweep = (title: string, statusCheckRollup = both, live = true, headRefOid = HEAD) =>
     run([candidate({ live })], (gh, { ci }) => {
       gh.mergeViews.set(PR, view({ title, statusCheckRollup, headRefOid }))
-      ci.cancelStaleWip = (...args) => {
+      ci.cancelRedundantPipelines = (...args) => {
         attempts.push(args)
         return Promise.reject(new Error(`offline`))
       }
@@ -4420,11 +4480,11 @@ Deno.test(`stale wip cleanup waits for the title change and full CI and cannot b
   expect(attempts).toEqual([])
   const { log } = await sweep(`feature`)
   expect(attempts).toEqual([[REPO, 5, HEAD]])
-  expect(log).toContain(`merge-green: ${PR} could not cancel stale wip pipelines`)
+  expect(log).toContain(`merge-green: ${PR} could not cancel redundant pipelines`)
   expect(log).toContain(`merge-green: ${PR} merged at aaaaaaa`)
 })
 
-Deno.test(`stale wip cleanup makes no call once wip finished or for another author's PR`, async () => {
+Deno.test(`pipeline cleanup needs a pending wip or full check on the owner's PR`, async () => {
   const attempts: unknown[] = []
   const sweep = (statusCheckRollup: unknown[], author = `acme`) =>
     run([candidate()], (gh, { ci }) => {
@@ -4432,7 +4492,7 @@ Deno.test(`stale wip cleanup makes no call once wip finished or for another auth
         PR,
         view({ title: `feature`, statusCheckRollup, author: { login: author } }),
       )
-      ci.cancelStaleWip = (...args) => {
+      ci.cancelRedundantPipelines = (...args) => {
         attempts.push(args)
         return Promise.resolve([])
       }
@@ -4446,6 +4506,9 @@ Deno.test(`stale wip cleanup makes no call once wip finished or for another auth
   expect(attempts).toEqual([])
   await sweep([woodpecker(`wip`, 1), ci])
   expect(attempts).toEqual([[REPO, 5, HEAD]])
+  await sweep([woodpecker(`ci`, 2)])
+  await sweep([woodpecker(`wip`, 1, `SUCCESS`), ci, woodpecker(`ci-browser`, 3)])
+  expect(attempts).toEqual([[REPO, 5, HEAD], [REPO, 5, HEAD], [REPO, 5, HEAD]])
 })
 
 Deno.test(`#1460: close the landed PR and only its issue shared with the landing PR`, async () => {
