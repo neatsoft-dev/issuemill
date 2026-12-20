@@ -26,7 +26,7 @@ Deno.test(`an accounts file with a comma or a space adds nothing and says why`, 
 
 Deno.test(`a set code root appends the main checkout's age key to the read permission`, () => {
   expect(keyPaths(env({ ENGINE_CODE_ROOT: `/srv/code` }))).toEqual({
-    paths: `,/srv/code/ringmaster/.age/key.txt`,
+    paths: `,/srv/code/issuemill/.age/key.txt`,
     error: null,
   })
 })
