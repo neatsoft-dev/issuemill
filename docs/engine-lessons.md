@@ -124,11 +124,10 @@ The daily retro, in this order:
      its provider refused it at the usage limit: `retro: one already ran at <time>`, so the timer's
      catch-up after a boot (`Persistent=true`) or a second start by hand does not run it twice,
      while a retro that did no work does not cost the next day's.
-3. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, with `{{database}}` the
-   read-only query command
-   (`docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ${PROJECT}-db psql -U ${DB_USER} -d ${DB_NAME} -Atc "<query>"`,
-   which makes a plain query read only: it stops an accidental write, not a deliberate one such as
-   `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's
+3. It sets up the run's read-only database role,
+   [`engine_retro`](#the-retros-database-access); when it cannot, it exits with 1 and starts
+   nothing. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, with `{{database}}` the
+   read-only query command `deno task engine:retro-sql "<query>"` (below), `{{state}}` the engine's
    runs folder (`ENGINE_RUNS_DIR`; the shipped brief no longer names it, since the retro run may
    not read run folders), `{{deployed}}` a sentence naming the live engine's commit, the
    `deployed` sha in the engine update's state file (`~/.local/state/issuemill/engine-update.json`,
@@ -142,17 +141,15 @@ The daily retro, in this order:
 4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/issuemill`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
-   the read-only query, `systemctl --user` and `journalctl --user` reads (no `git`: the start
+   `systemctl --user` and `journalctl --user` reads (no `git`: the start
    folder has no history), `gh` issue and pull
-   request reads, exactly `gitleaks stdin --redact`, and four engine tasks: the
-   three above and `deno task engine:issue`. It cannot write a file, so the brief scans an issue
+   request reads, exactly `gitleaks stdin --redact`, and five engine tasks: the
+   three above, `deno task engine:issue` and `deno task engine:retro-sql`. It cannot write a file, so the brief scans an issue
    body on standard input and posts it the same way, through [`engine:issue`](#engineissue). A
    read run refuses every command that carries `--body-file` (`SECRET_READS` in `claude-args.ts`),
    so it cannot post with `gh issue create` or `comment` itself.
 
 It prints `Expired <n> lessons.`, then the stop's line or `retro: started {"id":…,"unit":…}`.
-`PROJECT`, `DB_USER` and `DB_NAME` must be safe shell words of up to 63 characters, starting
-with a letter, digit or underscore and allowing dots and hyphens after the first character.
 `ENGINE_BRIEFS_DIR` is required, an absolute path; without it the retro exits with 1 before it
 expires anything, on a stopped day too. Without the template, when Postgres fails, or when the
 start answers a failure, it exits with 1 as well. It takes no arguments.
@@ -162,6 +159,47 @@ The task may reach only Postgres, read files, write only the runs folder
 state, and `systemd-run`, which launches the run's unit. The run lives in that unit with its own
 deadline, so the task returns at once. A daily unit runs it at 00:05:
 [install it](homelab-engine-jobs.md#the-daily-retro).
+
+### The retro's database access
+
+The retro run reads issue text that other people write, so a run steered by it must not be able
+to write to the database or reach another one. Two parts make sure of it:
+
+- **A role that cannot write a table.** Before each run, `engine:retro` sets up the role `engine_retro`
+  (`ensureRetroRole` in `retro-role.ts`) in one transaction as the engine's own `DB_USER`, a
+  superuser: it creates it when missing, with a login and no password, and takes back every
+  wider attribute (superuser, creating databases or roles, replication, bypassing row security,
+  inheriting another role's rights, a password), every setting saved for it with
+  `ALTER ROLE … SET` and every role granted to it. It grants `USAGE` on the schema `public` and
+  `SELECT` on every table and view in it, again each day so a new table is covered, and nothing
+  else. It revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
+  engine's database, since a large object is stored data no table grant covers; writing to a
+  large object the role does not own needs a grant it never gets. It then revokes PUBLIC's
+  `CONNECT` on every other database the role could connect to (on the server: `postgres` and
+  `template1`, which no role but the superuser uses), and fails when one still lets it connect.
+  A non-superuser role added to the server later must therefore be granted `CONNECT` on those
+  databases by name. A role belongs to the whole server, so this is no migration: test databases
+  would race on creating it.
+- **One fixed command.** `deno task engine:retro-sql "<query>"` takes the query as its only
+  argument and runs exactly
+  `docker exec -e PGOPTIONS=-c default_transaction_read_only=on ${PROJECT}-db psql -X -v ON_ERROR_STOP=1 -U engine_retro -d ${DB_NAME} -Atc "<query>"`,
+  with no shell, passing psql's rows, errors and exit code through. Since the socket trusts every
+  role, a run that could add its own `-U` or `-d`, or a backslash command such as `\c` (connect as
+  another role) or `\!` (a shell in the database container), would undo the role. So the task
+  exits with 2, runs nothing and says why on one line when it gets anything but one argument, an
+  empty query, a backslash anywhere in it, more than 64 KiB, or a `PROJECT` or `DB_NAME` that is
+  missing or not a plain name (up to 63 letters, digits and underscores, with dots and hyphens
+  after the first character). It may read only those two variables and run only `docker`.
+
+With `default_transaction_read_only` turned off, or in `BEGIN READ WRITE`, a write to a table, a
+new table in `public` or a new large object still stops at the permission check. What the role
+can still do: create temporary tables, which are gone when its one psql call ends; save a setting
+for itself, and set its own password, since no privilege stops a role from doing either, until
+the next day's setup takes them back; save default privileges for objects it creates, which
+change nothing it can reach and which no setup takes back, so `DROP ROLE engine_retro` must first
+run `DROP OWNED BY engine_retro`; and run any function PUBLIC may run. The worst query the
+task accepts is 64 KiB of such SQL, which can load the database until the run's one-hour
+deadline.
 
 ## engine:issue
 

@@ -14,6 +14,7 @@ import { oldEngineState } from "../../libs/server/engine-queue/starter.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { expireLessons, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { main as retroCli, retroReads } from "../../libs/server/engine-lessons/retro.ts"
+import { ensureRetroRole } from "../../libs/server/engine-lessons/retro-role.ts"
 import { INSTALL_DIR } from "../../libs/server/engine-runs/harness.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
@@ -64,6 +65,7 @@ export async function main(args: string[]): Promise<number> {
       kinds: () => lessonKinds(sql, null),
       readText: (path) => runtimeFileSystem.readText(path),
       start: (input) => start(engine, input),
+      ensureRole: () => ensureRetroRole(sql),
       now,
       state: runsDir(processEnv),
       updateState: updatePaths(processEnv).state,

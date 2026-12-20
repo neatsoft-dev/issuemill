@@ -8,9 +8,9 @@ goal is merged issues per dollar; the quality guard is reverts, red `main` after
 reviewer rounds per PR. Run every `deno task` from `{{install}}`, where the
 engine's tasks are defined and where you start.
 
-Read the engine's Postgres with `{{database}}`: the option makes a plain query read only, which stops
-an accidental write but not a deliberate one. Run one `SELECT` per command, never `SET`, `BEGIN`,
-a second `-c` or a backslash command such as `\!`, and never insert, update or delete a row.
+Read the engine's Postgres with `{{database}}`: it connects as a role that cannot write a table, and it
+refuses a second argument and any backslash. Run one `SELECT` per command, never `SET` or `BEGIN`,
+and never insert, update or delete a row.
 
 Read the engine's timers and units with `systemctl --user list-timers --all --no-pager`,
 `systemctl --user list-units --all --no-pager --state=failed` (once per run: every failed

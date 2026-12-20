@@ -17,15 +17,8 @@ import {
 } from "./retro.ts"
 import { KINDS, TEMPLATE } from "./testing/facts.ts"
 
-const ENV: Record<string, string> = {
-  ENGINE_BRIEFS_DIR: `/old/src`,
-  PROJECT: `issuemill`,
-  DB_USER: `reader`,
-  DB_NAME: `lessons`,
-}
-const PREFIX =
-  `docker exec -e PGOPTIONS='-c default_transaction_read_only=on' issuemill-db psql -U reader -d lessons -Atc`
-const RETRO_DATABASE = `${PREFIX} "<query>"`
+const ENV: Record<string, string> = { ENGINE_BRIEFS_DIR: `/old/src` }
+const RETRO_DATABASE = `deno task engine:retro-sql "<query>"`
 const STATE = `/home/owner/.local/state/issuemill/runs`
 const CWD = `/home/owner/apps/issuemill`
 const NOW = new Date(`2026-11-20T17:05:00.000Z`)
@@ -48,6 +41,7 @@ interface Facts {
   files?: Record<string, string>
   env?: Record<string, string>
   start?: Outcome
+  ensure?: Error
 }
 
 interface Calls {
@@ -55,11 +49,13 @@ interface Calls {
   expired: number
   kinds: number
   starts: StartInput[]
+  /** `ensure` and `start`, in the order the retro called them. */
+  steps: string[]
 }
 
 /** The retro over fakes. */
 function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
-  const calls: Calls = { read: [], expired: 0, kinds: 0, starts: [] }
+  const calls: Calls = { read: [], expired: 0, kinds: 0, starts: [], steps: [] }
   const env = facts.env ?? ENV
   const files = facts.files ?? TEMPLATE_FILE
   const old = facts.oldState ?? `inactive\n`
@@ -84,7 +80,12 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
         calls.read.push(path)
         return Promise.resolve(files[path] ?? null)
       },
+      ensureRole: () => {
+        calls.steps.push(`ensure`)
+        return facts.ensure ? Promise.reject(facts.ensure) : Promise.resolve()
+      },
       start: (input) => {
+        calls.steps.push(`start`)
         calls.starts.push(input)
         return Promise.resolve(facts.start ?? STARTED)
       },
@@ -132,35 +133,37 @@ Deno.test(`a started retro is one read-only opus run at effort high, an hour, $1
     deadlineSec: 3_600,
     budgetMicros: 10_000_000,
     maxTurns: 150,
-    allow: [`Bash(${PREFIX}:*)`, ...RETRO_ALLOW],
+    allow: [...RETRO_ALLOW],
     brief,
   })
   expect(input.brief).toContain(`Database: ${RETRO_DATABASE}.`)
-  expect(RETRO_DATABASE).toContain(`-c default_transaction_read_only=on`)
   expect(input.brief).toContain(`- sixth:`)
 })
 
-Deno.test(`the retro allows only the installed database command in its brief`, async () => {
+Deno.test(`the retro reads the database only through engine:retro-sql, never psql or docker exec`, async () => {
   const input = await starts({})
   expect(input.brief).toContain(RETRO_DATABASE)
-  expect(input.allow?.filter((tool) => tool.startsWith(`Bash(docker exec`))).toEqual([
-    `Bash(${PREFIX}:*)`,
-  ])
+  expect(input.allow).toContain(`Bash(deno task engine:retro-sql:*)`)
+  expect(input.allow?.filter((tool) => /psql|docker/.test(tool))).toEqual([])
 })
 
-Deno.test(`missing or unsafe database settings stop the retro before launch`, async () => {
-  for (const name of [`PROJECT`, `DB_USER`, `DB_NAME`]) {
-    for (const value of [undefined, `-option`, `bad name`, `bad:*)`, `$(cmd)`, `x=y`]) {
-      const env: Record<string, string> = { ...ENV }
-      if (value === undefined) delete env[name]
-      else env[name] = value
-      const { deps: d, calls } = deps({ env })
-      const outcome = await main([], d)
-      expect(outcome.code).toBe(1)
-      expect(outcome.text).toContain(name)
-      expect(calls.starts).toEqual([])
-    }
-  }
+Deno.test(`the retro sets up its read-only database role once, after its stops and before the start`, async () => {
+  const { deps: d, calls } = deps()
+  expect((await main([], d)).code).toBe(0)
+  expect(calls.steps).toEqual([`ensure`, `start`])
+  const stopped = deps({ pause: `paused by hand` })
+  await main([], stopped.deps)
+  expect(stopped.calls.steps).toEqual([])
+})
+
+Deno.test(`a role that cannot be set up fails the retro with exit 1 and starts nothing`, async () => {
+  const { deps: d, calls } = deps({ ensure: new Error(`permission denied to create role`) })
+  expect(await main([], d)).toEqual({
+    code: 1,
+    text: `the retro could not run: permission denied to create role`,
+  })
+  expect(calls.steps).toEqual([`ensure`])
+  expect(calls.starts).toEqual([])
 })
 
 Deno.test(`the retro run may scan a body only with the exact gitleaks command`, async () => {
@@ -306,7 +309,7 @@ Deno.test(`a missing or relative ENGINE_BRIEFS_DIR fails the retro before any ex
       const outcome = await main([], d)
       expect(outcome.code).toBe(1)
       expect(outcome.text).toContain(`ENGINE_BRIEFS_DIR`)
-      expect(calls).toEqual({ read: [], expired: 0, kinds: 0, starts: [] })
+      expect(calls).toEqual({ read: [], expired: 0, kinds: 0, starts: [], steps: [] })
     }
   }
   expect(() => briefsDir({ get: () => undefined })).toThrow(

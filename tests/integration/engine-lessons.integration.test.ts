@@ -11,6 +11,7 @@ import {
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
 import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
+import { ensureRetroRole, RETRO_ROLE } from "@server/engine-lessons/retro-role.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
@@ -373,15 +374,11 @@ function forbidOutside(): () => void {
 
 /**
  * The retro on `sql`, wired as `engine:retro` wires it, with the template in memory, the old engine
- * stopped and the real lifecycle `start` over a fake runner and fake files, at `now`.
+ * stopped and the real lifecycle `start` over a fake runner and fake files, at `now`. The role
+ * setup, which changes the whole server, has tests of its own below.
  */
 function retro(sql: postgres.Sql, now = T0) {
-  const env: Record<string, string> = {
-    ENGINE_BRIEFS_DIR: `/old/src`,
-    PROJECT: `issuemill`,
-    DB_USER: `reader`,
-    DB_NAME: `lessons`,
-  }
+  const env: Record<string, string> = { ENGINE_BRIEFS_DIR: `/old/src` }
   const files = fakeFiles()
   const deps = engine(sql, files)
   return {
@@ -397,6 +394,7 @@ function retro(sql: postgres.Sql, now = T0) {
         kinds: () => lessonKinds(sql, null),
         readText: (path) => Promise.resolve(path === `/old/src/retro-brief.md` ? TEMPLATE : null),
         start: (input) => start(deps, input),
+        ensureRole: () => Promise.resolve(),
         now: () => now,
         state: RUNS_DIR,
         updateState: `/home/owner/.local/state/issuemill/engine-update.json`,
@@ -426,7 +424,7 @@ Deno.test(`the retro starts one read run on its brief and sends no push and no r
     const brief = files.text(runFiles(RUNS_DIR, row.id).prompt) ?? ``
     expect(
       brief.startsWith(
-        `# Retro\n\nRead docker exec -e PGOPTIONS='-c default_transaction_read_only=on' issuemill-db psql -U reader -d lessons -Atc "<query>"; logs in ${RUNS_DIR}.`,
+        `# Retro\n\nRead deno task engine:retro-sql "<query>"; logs in ${RUNS_DIR}.`,
       ),
     ).toBe(true)
     const lines = brief.split(`## Open lessons by kind\n\n`)[1].split(`\n\n`)[0]
@@ -529,5 +527,141 @@ Deno.test(`today's spend of a run with no project at its account's group limit s
       text:
         `Expired 0 lessons.\nretro: group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`,
     })
+  })
+})
+
+/** A per-run name for a table or database this file creates outside its schema. */
+const probeName = () => `retro_probe_${uuidV7().replaceAll(`-`, ``)}`
+
+/** A database of this run's own, which grants PUBLIC CONNECT as every new one does; dropped after. */
+async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<void>) {
+  const name = probeName()
+  await sql`CREATE DATABASE ${sql(name)}`
+  try {
+    await body(name)
+  } finally {
+    await sql`DROP DATABASE ${sql(name)}`
+  }
+}
+
+Deno.test(`the retro's role reads a public table and cannot write, even with read-only turned off`, async () => {
+  await withSchema(async (sql) => {
+    // Each test's tables live in a schema of its own; the role reads `public`.
+    const table = `public.${probeName()}`
+    await sql`CREATE TABLE ${sql(table)} (x int)`
+    try {
+      await sql`INSERT INTO ${sql(table)} VALUES (1)`
+      await ensureRetroRole(sql)
+      await sql.begin(async (tx) => {
+        await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
+        await tx`SET default_transaction_read_only = off`
+        const refusal = (query: (point: postgres.TransactionSql) => postgres.PendingQuery<[]>) =>
+          tx.savepoint(query).then(() => `ran`, (error: Error) => error.message)
+        expect((await tx`SELECT x FROM ${tx(table)}`).map((row) => row.x)).toEqual([1])
+        expect(await refusal((point) => point`CREATE TABLE public.retro_written (x int)`))
+          .toBe(`permission denied for schema public`)
+        expect(await refusal((point) => point`INSERT INTO ${point(table)} VALUES (2)`))
+          .toMatch(/^permission denied for table retro_probe_/)
+        // A large object is stored data no table grant covers.
+        expect(await refusal((point) => point`SELECT lo_from_bytea(0, 'x'::bytea)`))
+          .toBe(`permission denied for function lo_from_bytea`)
+      })
+    } finally {
+      await sql`DROP TABLE ${sql(table)}`
+    }
+  })
+})
+
+Deno.test(`the retro's role, set up twice, keeps no wider attribute, saved setting or membership and may connect to no other database`, async () => {
+  await withSchema(async (sql) => {
+    await withDatabase(sql, async (other) => {
+      const names = (await sql`SELECT datname FROM pg_database WHERE datallowconn`)
+        .map((row) => row.datname as string)
+      expect(names).toContain(other)
+      await ensureRetroRole(sql)
+      const retro = sql(RETRO_ROLE)
+      await sql`ALTER ROLE ${retro} CREATEDB CREATEROLE INHERIT PASSWORD 'wide'`
+      await sql.begin(async (tx) => {
+        await tx`SET LOCAL ROLE ${retro}`
+        await tx`ALTER ROLE ${retro} SET work_mem = '1GB'`
+        await tx`ALTER ROLE ${retro} IN DATABASE ${tx(other)} SET work_mem = '1GB'`
+      })
+      const member = probeName()
+      await sql`CREATE ROLE ${sql(member)}`
+      try {
+        await sql`GRANT ${sql(member)} TO ${retro}`
+        await ensureRetroRole(sql)
+        expect(
+          await sql`
+            SELECT setdatabase FROM pg_db_role_setting
+            WHERE setrole = (SELECT oid FROM pg_roles WHERE rolname = ${RETRO_ROLE})`,
+        ).toEqual([])
+        expect(
+          await sql`
+            SELECT roleid FROM pg_auth_members
+            WHERE member = (SELECT oid FROM pg_roles WHERE rolname = ${RETRO_ROLE})`,
+        ).toEqual([])
+      } finally {
+        await sql`DROP ROLE ${sql(member)}`
+      }
+      const [role] = await sql`
+        SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,
+          rolinherit, rolpassword IS NULL AS "noPassword"
+        FROM pg_authid WHERE rolname = ${RETRO_ROLE}`
+      expect({ ...role }).toEqual({
+        rolcanlogin: true,
+        rolsuper: false,
+        rolcreatedb: false,
+        rolcreaterole: false,
+        rolreplication: false,
+        rolbypassrls: false,
+        rolinherit: false,
+        noPassword: true,
+      })
+      // Only the databases that existed before the setup: other files may create theirs meanwhile.
+      const [{ current }] = await sql`SELECT current_database() AS current`
+      const connectable = await sql`
+        SELECT datname FROM pg_database
+        WHERE datname = ANY(${names}) AND has_database_privilege(${RETRO_ROLE}, oid, 'CONNECT')`
+      expect(connectable.map((row) => row.datname)).toEqual([current])
+    })
+  })
+})
+
+Deno.test(`setting up the retro's role fails while another database grants the role CONNECT itself`, async () => {
+  await withSchema(async (sql) => {
+    await withDatabase(sql, async (other) => {
+      await ensureRetroRole(sql)
+      await sql`GRANT CONNECT ON DATABASE ${sql(other)} TO ${sql(RETRO_ROLE)}`
+      await expect(ensureRetroRole(sql)).rejects.toThrow(
+        `the role ${RETRO_ROLE} may still connect to ${other}`,
+      )
+    })
+  })
+})
+
+Deno.test(`setting up the retro's role succeeds while another start creates the same role`, async () => {
+  await withSchema(async (sql) => {
+    const [found] = await sql`SELECT 1 FROM pg_roles WHERE rolname = ${RETRO_ROLE}`
+    if (found) await sql`DROP OWNED BY ${sql(RETRO_ROLE)}`
+    await sql`DROP ROLE IF EXISTS ${sql(RETRO_ROLE)}`
+    let ensured: Promise<void> | undefined
+    await sql.begin(async (tx) => {
+      await tx`CREATE ROLE ${tx(RETRO_ROLE)} LOGIN`
+      // The setup saw no role, so its CREATE ROLE waits for this transaction to commit.
+      ensured = ensureRetroRole(sql)
+      let waiting = 0
+      for (let poll = 0; poll < 200 && waiting === 0; poll++) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        ;[{ waiting }] = await sql`
+          SELECT COUNT(*)::int AS waiting FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE 'CREATE ROLE%'`
+      }
+      expect(waiting).toBe(1)
+    })
+    await ensured
+    const [role] = await sql`SELECT rolinherit FROM pg_roles WHERE rolname = ${RETRO_ROLE}`
+    expect(role.rolinherit).toBe(false)
   })
 })

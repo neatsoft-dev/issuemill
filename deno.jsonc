@@ -238,6 +238,10 @@
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-retro.ts",
       "description": "Runs the new engine's daily retro: expires lessons, then starts one read-only retro run on its brief unless the old engine may run, the engine is paused, the budget or usage is spent, or a retro started in the last 20 hours (docs/engine-lessons.md)"
     },
+    "engine:retro-sql": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=PROJECT,DB_NAME --allow-run=docker ./infra/scripts/engine-retro-sql.ts",
+      "description": "Runs one read-only query for the retro run, as its read-only database role, and prints the rows (docs/engine-lessons.md)"
+    },
     "engine:cutover": {
       "command": "deno run --no-prompt -E -R=$HOME/apps/issuemill,$HOME/.local/state/issuemill -W=$HOME/.local/state/issuemill --allow-run=systemctl,gh,git,deno,stat,mv,ln,unlink ./infra/scripts/engine-cutover.ts",
       "description": "Moves the live engine from ringmaster-next to Issuemill, or back with --rollback; started once by hand from a clone (docs/homelab-engine-jobs.md, \"Cutover to Issuemill\")"

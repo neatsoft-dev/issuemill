@@ -40,9 +40,6 @@ export const RETRO_DEADLINE_SEC = 3_600
 export const RETRO_BUDGET_MICROS = 10_000_000
 export const RETRO_MAX_TURNS = 150
 
-/** These names become unquoted words in both a shell command and a Bash permission. */
-const DatabaseName = type(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$/)
-
 /** The brief's `## Commands` line. */
 export const RETRO_COMMANDS =
   `agent-run is \`deno task engine:agent-run\`, with the commands note, link, push and lesson; ` +
@@ -68,6 +65,7 @@ export const RETRO_ALLOW = [
   `Bash(deno task engine:lesson:*)`,
   `Bash(deno task engine:experiment:*)`,
   `Bash(deno task engine:issue:*)`,
+  `Bash(deno task engine:retro-sql:*)`,
 ]
 
 /** The brief's place for {@link deployedLine}. */
@@ -128,6 +126,8 @@ export interface RetroDeps {
   readText(path: string): Promise<string | null>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
+  /** Sets up the run's read-only database role (`ensureRetroRole`); throws when it cannot. */
+  ensureRole(): Promise<void>
   now(): Date
   /** The engine's state folder, which `{{state}}` names. */
   state: string
@@ -203,7 +203,7 @@ export async function retroStops(deps: RetroDeps): Promise<string | null> {
 }
 
 /** The retro run, in the deployed checkout, on `brief`. */
-const retroInput = (brief: string, cwd: string, prefix: string): StartInput => ({
+const retroInput = (brief: string, cwd: string): StartInput => ({
   name: RETRO_NAME,
   mode: RunMode.Read,
   model: `opus`,
@@ -212,41 +212,36 @@ const retroInput = (brief: string, cwd: string, prefix: string): StartInput => (
   deadlineSec: RETRO_DEADLINE_SEC,
   budgetMicros: RETRO_BUDGET_MICROS,
   maxTurns: RETRO_MAX_TURNS,
-  allow: [`Bash(${prefix}:*)`, ...RETRO_ALLOW],
+  allow: [...RETRO_ALLOW],
   brief,
 })
 
 /**
  * Expires lessons first, as the old retro did, then stops on {@link retroStops} with exit 0, else
- * starts the retro run. A missing `ENGINE_BRIEFS_DIR`, an unreadable template, a failed query or a
- * start that answers a failure is exit code 1.
+ * sets up the run's read-only database role and starts the retro run. A missing
+ * `ENGINE_BRIEFS_DIR`, an unreadable template, a failed query, a role it cannot set up or a start
+ * that answers a failure is exit code 1.
  */
 export async function main(args: readonly string[], deps: RetroDeps): Promise<RetroOutcome> {
   if (args.length > 0) return { code: 2, text: `usage: engine:retro (it takes no arguments)` }
   try {
     // Checked first, so a unit without it fails on a stopped day too.
     const path = `${briefsDir(deps.env)}/${RETRO_TEMPLATE}`
-    const [project, user, database] = [`PROJECT`, `DB_USER`, `DB_NAME`].map((name) => {
-      const value = deps.env.get(name)
-      if (!DatabaseName.allows(value)) throw new Error(`Missing or unsafe ${name}`)
-      return value
-    })
-    const prefix = `docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ` +
-      `${project}-db psql -U ${user} -d ${database} -Atc`
     const expired = `Expired ${await deps.expire()} lessons.`
     const stop = await retroStops(deps)
     if (stop) return { code: 0, text: `${expired}\nretro: ${stop}` }
+    await deps.ensureRole()
     const template = await deps.readText(path)
     if (template === null) throw new Error(`no retro template at ${path}`)
     const update = await deps.readText(deps.updateState).catch((error: Error) => error)
     const filled = fillInstall(template, deps.cwd)
       .replaceAll(DEPLOYED_PLACE, deployedLine(update))
     const brief = retroBrief(filled, {
-      database: `${prefix} "<query>"`,
+      database: `deno task engine:retro-sql "<query>"`,
       state: deps.state,
       commands: RETRO_COMMANDS,
     }, await deps.kinds())
-    const { body } = await deps.start(retroInput(brief, deps.cwd, prefix))
+    const { body } = await deps.start(retroInput(brief, deps.cwd))
     if (!body.success) throw new Error(body.error)
     return { code: 0, text: `${expired}\nretro: started ${JSON.stringify(body.output)}` }
   } catch (error) {

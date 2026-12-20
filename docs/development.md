@@ -38,6 +38,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:direction-review` | Starts weekly reviews of direction files to file issues for gaps in the projects they name ([guide](engine-direction-review.md)) |
 | `engine:chat` | Starts runs to answer pending questions, up to two at once. Use `--once` for one pass ([guide](homelab-engine-jobs.md#the-chat-starter)) |
 | `engine:retro`               | The daily retro: expires lessons, then starts one read-only retro run unless a stop holds ([guide](engine-lessons.md#engineretro)) |
+| `engine:retro-sql` | The retro run's one read: a single query as the read-only role `engine_retro`, refusing a second argument or a backslash ([guide](engine-lessons.md#the-retros-database-access)) |
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](engine-queue.md#when-a-pass-runs)) |
 | `engine:shadow-report`       | History: one UTC day of the shadow tick against the old engine's lead starts, per project, from before the old engine went off, read only ([guide](engine-shadow-report.md)) |
