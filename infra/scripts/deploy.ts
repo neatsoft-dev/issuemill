@@ -348,11 +348,18 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
       command: "rsync",
       args: ["-e", "ssh", "-p", "--chmod=F600", envFilePath, `${server}:${path}/infra/envs/.env`],
     },
-    { label: "Creating web push keys if missing", command: "ssh", args: [server, vapidCommand] },
-    { label: "Starting the app", command: "ssh", args: [server, remoteCommand] },
+    // `-tt` gives each remote command a terminal, so it gets a hangup and dies when this ssh is
+    // killed, as the engine update's deadline does; without one it ran on and could overlap the
+    // retry. Remote rsync needs none: it dies when its connection closes.
+    {
+      label: "Creating web push keys if missing",
+      command: "ssh",
+      args: ["-tt", server, vapidCommand],
+    },
+    { label: "Starting the app", command: "ssh", args: ["-tt", server, remoteCommand] },
     // The engine's user units are linked from this checkout (docs/homelab-engine-jobs.md), so the
     // copy above can rewrite them or add new ones: see the script for what it does.
-    { label: "Reloading the engine units", command: "ssh", args: [server, unitsCommand] },
+    { label: "Reloading the engine units", command: "ssh", args: ["-tt", server, unitsCommand] },
   ]
 }
 

@@ -373,6 +373,18 @@ be made or decrypted still sends `issuemill: update stuck`. The pass holds the w
 `.env`, but each command it starts gets only its own variables (`childEnv` in
 `infra/scripts/engine-update.ts`): `PATH` and `HOME`, plus `SSH_AUTH_SOCK` for `git` and the
 deploy, `GH_TOKEN` and the keyring's session bus for `gh`, and `DB_HOST` and `DB_PORT` for the push.
+The task reads and writes only `~/.local/share/issuemill` and `~/.local/state/issuemill`, and
+reads the main checkout's age key, whose path `infra/scripts/engine-read-paths.ts key` appends
+from `ENGINE_CODE_ROOT`; a root with a comma or white space adds none, so the pass cannot copy the
+key. The task also reads `infra/envs/.env.accounts` or `ENGINE_ACCOUNTS_FILE` for the Woodpecker
+token. A pass run by hand with `ENGINE_UPDATE_CHECKOUT`, `ENGINE_UPDATE_STATE` or
+`ENGINE_UPDATE_MARKER` outside those two folders fails on permission; a state file it may not read
+counts as nothing deployed, so such a run may redeploy main before it fails to record that.
+
+The deploy runs under `timeout --kill-after=10s 1800s`, which signals its whole process group at
+the 30-minute deadline, so its `rsync` and `ssh` die with it. Each `ssh` step of `deploy.ts` runs
+with `-tt`, so the remote command gets a hangup and dies when its local `ssh` is killed, and never
+overlaps the next pass's deploy on the server.
 
 Each pass, `deno task engine:update`:
 

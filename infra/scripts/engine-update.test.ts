@@ -301,11 +301,27 @@ for (const method of [`GET`, `PATCH`] as const) {
   })
 }
 
+/** The deploy, under a `timeout` that kills its whole process group at the 30-minute deadline. */
+const DEPLOY = `timeout --kill-after=10s 1800s deno task deploy`
+
 const DEPLOY_STEPS = [
   `git merge --ff-only --quiet ${NEW}`,
   `deno task env:decrypt`,
-  `deno task deploy`,
+  DEPLOY,
 ]
+
+Deno.test(`the deploy's timeout kills its process group before the pass aborts it`, async () => {
+  const { deps } = host()
+  const deadlines = new Map<string, number>()
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    deadlines.set(argv.join(` `), ms)
+    return run(argv, ms, cwd)
+  }
+  expect((await updatePass(deps)).success).toBe(true)
+  // The abort kills only `timeout`, so it waits out the 1800 s and the 10 s to KILL.
+  expect(deadlines.get(DEPLOY)).toBeGreaterThan(1810_000)
+})
 
 Deno.test(`a pass with main ahead and green deploys it and records the commit`, async () => {
   const { deps, ran, written } = host()
@@ -322,19 +338,17 @@ Deno.test(`a deploy runs between writing the deploy marker and removing it`, asy
     { op: `write`, marker: { commit: NEW, since: T0 }, after: merge },
     { op: `remove`, after: ran.length },
   ])
-  expect(ran.at(-1)).toBe(`deno task deploy`)
+  expect(ran.at(-1)).toBe(DEPLOY)
 })
 
 Deno.test(`a deploy that fails or throws still removes the deploy marker`, async () => {
-  const failing = host({ "deno task deploy": no(1, `ssh: refused`) })
+  const failing = host({ [DEPLOY]: no(1, `ssh: refused`) })
   expect((await updatePass(failing.deps)).success).toBe(false)
   expect(failing.markers.map(({ op }) => op)).toEqual([`write`, `remove`])
   const throwing = host()
   const run = throwing.deps.run
   throwing.deps.run = (argv, ms) =>
-    argv.join(` `) === `deno task deploy`
-      ? Promise.reject(new Error(`spawn failed`))
-      : run(argv, ms)
+    argv.join(` `) === DEPLOY ? Promise.reject(new Error(`spawn failed`)) : run(argv, ms)
   expect(await updatePass(throwing.deps)).toEqual({ success: false, error: `spawn failed` })
   expect(throwing.markers.map(({ op }) => op)).toEqual([`write`, `remove`])
 })
@@ -661,7 +675,7 @@ Deno.test(`a detached head at a red origin/main goes back to main and deploys th
 })
 
 Deno.test(`a deploy that fails twice for one commit pushes once and is not tried again`, async () => {
-  const { deps, ran, written } = host({ "deno task deploy": no(1, `ssh: refused`) })
+  const { deps, ran, written } = host({ [DEPLOY]: no(1, `ssh: refused`) })
   const first = await updatePass(deps)
   expect(first).toEqual({
     success: false,
@@ -676,7 +690,7 @@ Deno.test(`a deploy that fails twice for one commit pushes once and is not tried
   const pushes = ran.filter((key) => key.startsWith(`${PUSH} --urgent`))
   expect(pushes).toHaveLength(1)
   expect(pushes[0]).toContain(`aaaaaaa`)
-  expect(ran.filter((key) => key === `deno task deploy`)).toHaveLength(2)
+  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(2)
   expect(written.map(({ failures }) => failures)).toEqual([1, 2])
 })
 
@@ -691,7 +705,8 @@ Deno.test(`a failed deploy step logs all it printed, past the short error`, asyn
     expect(result.success).toBe(false)
     if (!result.success) expect(result.error).not.toContain(`ERR-START`)
     const log = lines.join(`\n`)
-    const step = command.split(` `).slice(0, 3).join(` `)
+    // The deploy is logged as `deno task deploy`, without its `timeout`.
+    const step = command.replace(/^timeout \S+ \S+ /, ``).split(` `).slice(0, 3).join(` `)
     expect(log).toContain(JSON.stringify({ msg: `engine-update step output`, step }))
     expect(log).toContain(out)
     expect(log).toContain(err)
@@ -1073,7 +1088,7 @@ Deno.test(`a stuck update whose clone is fine pushes from the installation`, asy
 })
 
 Deno.test(`a deploy that fails twice pushes from the installation`, async () => {
-  const { deps, ran, cwds } = host({ "deno task deploy": no(1, `ssh: refused`) })
+  const { deps, ran, cwds } = host({ [DEPLOY]: no(1, `ssh: refused`) })
   await updatePass(deps)
   await updatePass(deps)
   const pushes = ran.filter((key) => key.startsWith(`${PUSH} --urgent --title issuemill: deploy`))
@@ -1107,7 +1122,7 @@ Deno.test(`a deploy clears the hold, so a later skip pushes again an hour on`, a
 
 Deno.test(`a deploy that fails once leaves the hold as it was`, async () => {
   const held = dirtySince(T0, true)
-  const { deps, written } = host({ "deno task deploy": no(1, `ssh: refused`) }, undefined, {
+  const { deps, written } = host({ [DEPLOY]: no(1, `ssh: refused`) }, undefined, {
     ...holding(held),
   })
   expect((await updatePass(deps)).success).toBe(false)
@@ -1320,7 +1335,7 @@ Deno.test(`a main checkout with no age key leaves the clone's key as it is and t
   const { deps, ran } = host({}, undefined, undefined, fs)
   expect((await updatePass(deps)).success).toBe(true)
   expect(fs.files.get(CLONE_KEY)).toBe(`AGE-SECRET-KEY-KEPT\n`)
-  expect(ran).toContain(`deno task deploy`)
+  expect(ran).toContain(DEPLOY)
 })
 
 Deno.test(`every command of a pass without a push runs in the update's own clone, never in the main checkout`, async () => {
@@ -1379,7 +1394,15 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
   expect(seen.filter(([key]) => key.startsWith(PUSH)).map(([, cwd]) => cwd)).toEqual([INSTALL])
 })
 
-Deno.test(`the engine:update task may run git, gh and deno and no other program`, async () => {
+/**
+ * The permission flags in `command`, without its env files' flags, the key substitution's
+ * included. A `$(…)` inside a flag holds spaces, so a word runs on until the substitution closes.
+ */
+const flagsOf = (command: string): string[] =>
+  (command.replace(/--env-file=\$\(.*?\) /g, ``).match(/(?:\$\([^)]*\)|\S)+/g) ?? [])
+    .filter((word) => word.startsWith(`-`))
+
+Deno.test(`the engine:update task may run git, gh, deno and timeout, and read and write only its own folders, with read access to the age key and accounts file`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -1387,14 +1410,15 @@ Deno.test(`the engine:update task may run git, gh and deno and no other program`
   expect(command).toContain(
     `-E=ENGINE_WOODPECKER_URL ./infra/scripts/engine-net-hosts.ts --woodpecker)`,
   )
-  const words = command.replace(/\$\(deno run .*? --woodpecker\) /, ``).replace(
-    /--env-file=\$\(.*?\) /,
-    ``,
-  ).split(
-    ` `,
-  )
-  const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
-  expect(flags).toEqual([...PERMISSIONS])
+  const flags = flagsOf(command)
+  expect(flags).toEqual(flagsOf(PERMISSIONS.join(` `)))
+  expect(flags).toEqual([
+    `--no-prompt`,
+    `-E`,
+    `-R=$HOME/.local/share/issuemill,$HOME/.local/state/issuemill$(deno run --no-prompt -E=ENGINE_CODE_ROOT ./infra/scripts/engine-read-paths.ts key),./infra/envs/.env.accounts$(deno run --no-prompt -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts)`,
+    `-W=$HOME/.local/share/issuemill,$HOME/.local/state/issuemill`,
+    `--allow-run=git,gh,deno,timeout`,
+  ])
 })
 
 const UNIT = `infra/systemd/issuemill-engine-update.service`
@@ -1509,6 +1533,13 @@ Deno.test(`deno task env:decrypt gets PATH and HOME only`, async () => {
 
 Deno.test(`deno task deploy gets PATH, HOME and SSH_AUTH_SOCK only`, async () => {
   expect(await ran([`deno`, `task`, `deploy`])).toEqual({
+    clearEnv: true,
+    env: { PATH: `/bin`, HOME: `/h`, SSH_AUTH_SOCK: `/run/ssh` },
+  })
+})
+
+Deno.test(`deno task deploy under timeout gets the variables of deno task deploy`, async () => {
+  expect(await ran(DEPLOY.split(` `))).toEqual({
     clearEnv: true,
     env: { PATH: `/bin`, HOME: `/h`, SSH_AUTH_SOCK: `/run/ssh` },
   })

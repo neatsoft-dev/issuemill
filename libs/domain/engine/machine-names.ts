@@ -54,6 +54,9 @@ export const CHECKOUT_DIR = `issuemill`
 /** The main checkout's folder before the move to {@link CHECKOUT_DIR}. */
 export const OLD_CHECKOUT_DIR = `ringmaster`
 
+/** Where `env:decrypt` (`@spy4x/server/env-age64`) reads the age key, inside a checkout. */
+export const AGE_KEY = `.age/key.txt`
+
 /** The prefix of every systemd user unit of the engine. */
 export const UNIT_PREFIX = `issuemill`
 

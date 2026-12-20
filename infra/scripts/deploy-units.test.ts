@@ -100,7 +100,7 @@ async function withServer(
         const step = planDeploy({ SSH_TO_SERVER: `h`, PATH_ON_SERVER: app }, `infra/envs/.env.x`)
           .at(-1)!
         const output = await new Deno.Command(`sh`, {
-          args: [`-c`, step.args[1]],
+          args: [`-c`, step.args.at(-1)!],
           clearEnv: true,
           env: {
             HOME: home,

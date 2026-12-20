@@ -36,6 +36,7 @@ import {
   writeDeployMarker,
 } from "../../libs/server/engine-queue/deploy-marker.ts"
 import {
+  AGE_KEY,
   CHECKOUT_DIR,
   engineUnit,
   isRepoOrigin,
@@ -53,8 +54,20 @@ import {
 import { type ConditionHost, keepPushPipelines } from "../../libs/server/engine-queue/wakes.ts"
 import { accountsFile } from "./engine-run.ts"
 
-/** Fixed permissions. The task also grants network access to the configured Woodpecker host. */
-export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh,deno`] as const
+/**
+ * Fixed permissions for `engine:update`. The task also grants network access to the configured
+ * Woodpecker host. The pass reads the accounts file for its Woodpecker token. It reads and
+ * writes only its clone, state and deploy marker at their `HOME` defaults ({@link updatePaths}),
+ * and reads the main checkout's age key, whose path `engine-read-paths.ts` appends from
+ * `ENGINE_CODE_ROOT`. `timeout` bounds the deploy ({@link deploy}).
+ */
+export const PERMISSIONS = [
+  `--no-prompt`,
+  `-E`,
+  `-R=$HOME/${SHARE_DIR},$HOME/${STATE_DIR}$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_CODE_ROOT ./infra/scripts/engine-read-paths.ts key),./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts)`,
+  `-W=$HOME/${SHARE_DIR},$HOME/${STATE_DIR}`,
+  `--allow-run=git,gh,deno,timeout`,
+] as const
 
 /** The one repository this job deploys. A constant: never read from GitHub text. */
 export { REPO }
@@ -411,9 +424,6 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
 /** Where {@link prepareCheckout} clones {@link REPO} from, over SSH as the unit fetches. */
 const CLONE_URL = `git@github.com:${REPO}.git`
 
-/** Where `env:decrypt` (`@spy4x/server/env-age64`) reads the age key, inside a checkout. */
-const AGE_KEY = `.age/key.txt`
-
 /** Logs one step of a pass. */
 const logStep = (deps: UpdateDeps, step: string, success: boolean) =>
   deps.log(JSON.stringify({ msg: `engine-update step`, step, success }))
@@ -470,11 +480,19 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> 
   const steps: [argv: string[], ms: number][] = [
     [[`git`, `merge`, `--ff-only`, `--quiet`, commit], DEADLINE_MS.git],
     [[`deno`, `task`, `env:decrypt`], DEADLINE_MS.decrypt],
-    [[`deno`, `task`, `deploy`], DEADLINE_MS.deploy],
+    // GNU `timeout` leads a process group of its own and signals all of it at the deadline, so the
+    // deploy's rsync and ssh die too: the abort alone kills only `deno task`, and Deno's group
+    // kill needs the whole --allow-run. The abort comes 30 s after its KILL, only for a `timeout`
+    // that hangs: `timeout` passes the abort's TERM on to its group, but the KILL that follows
+    // kills only `timeout` and would leave its group running.
+    [
+      [`timeout`, `--kill-after=10s`, `${DEADLINE_MS.deploy / 1000}s`, `deno`, `task`, `deploy`],
+      DEADLINE_MS.deploy + 40_000,
+    ],
   ]
   for (const [argv, ms] of steps) {
     const result = await deps.run(argv, ms)
-    const step = argv.slice(0, 3).join(` `)
+    const step = withoutTimeout(argv).slice(0, 3).join(` `)
     logStep(deps, step, result.success)
     if (!result.success) {
       logOutput(deps, step, result)
@@ -650,7 +668,10 @@ export interface UpdatePaths {
  * `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never from
  * the clone ({@link UpdateDeps.installation}). The dispatcher reads the marker only at its `HOME` default
  * (`deployMarkerPath`), so `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the
- * live engine.
+ * live engine. The task may read and write only `HOME`'s {@link SHARE_DIR} and {@link STATE_DIR}
+ * ({@link PERMISSIONS}), so a hand run that points one of the three variables elsewhere fails on
+ * permission; a state file it may not read counts as nothing deployed, so it may redeploy main
+ * before it fails to record that.
  */
 export function updatePaths(env: EnvReader): UpdatePaths {
   const home = env.get(`HOME`)
@@ -680,16 +701,23 @@ const CHILD_ENV: Record<string, string[]> = {
   "engine:push": [`DB_HOST`, `DB_PORT`],
 }
 
+/** The command `argv` runs: past a leading `timeout`, its options and its duration. */
+const withoutTimeout = (argv: readonly string[]): readonly string[] =>
+  argv[0] === `timeout`
+    ? argv.slice(argv.findIndex((word, i) => i > 0 && !word.startsWith(`-`)) + 1)
+    : argv
+
 /**
  * The environment a child of the pass gets, which starts empty: the process holds the whole
  * installation `.env`, and a leak in any child (a log line, a crash dump) would carry every secret.
  * Only the variables the child needs pass, and one unset in `env` is left out.
  */
 export function childEnv(argv: readonly string[], env: EnvReader): Record<string, string> {
-  const task = argv[0] === `deno` && argv[1] === `task`
-    ? argv.slice(2).find((word) => !word.startsWith(`-`))
+  const command = withoutTimeout(argv)
+  const task = command[0] === `deno` && command[1] === `task`
+    ? command.slice(2).find((word) => !word.startsWith(`-`))
     : undefined
-  const names = [`PATH`, `HOME`, ...CHILD_ENV[task ?? argv[0]] ?? []]
+  const names = [`PATH`, `HOME`, ...CHILD_ENV[task ?? command[0]] ?? []]
   return Object.fromEntries(names.flatMap((name) => {
     const value = env.get(name)
     return value === undefined ? [] : [[name, value]]
