@@ -82,6 +82,7 @@ function api(app: postgres.Sql, role: UserRole | null) {
     digests: notHere,
     digest: notHere,
     pushes: notHere,
+    chatImagesFull: notHere,
     stripChatImage: notHere,
     keepChatImage: notHere,
     chatImage: notHere,

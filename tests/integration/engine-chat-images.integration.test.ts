@@ -8,6 +8,7 @@ import {
   type ChatImage,
 } from "@domain/engine"
 import {
+  chatImagesFull,
   deleteChatImage,
   keepChatImage,
   readChatImage,
@@ -87,6 +88,25 @@ Deno.test(`a delete removes only the uploader's unattached image`, async () => {
     expect(await deleteChatImage(sql, mine, owner)).toBe(true)
     expect(await idsOf(sql)).toEqual([attached])
     expect(await deleteChatImage(sql, mine, owner)).toBe(false)
+  })
+})
+
+Deno.test(`the pending check counts only this user's unexpired unattached images without deleting any`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await insertUser(sql)
+    await keepMany(sql, await insertUser(sql), 1, NOW)
+    const ids = await keepMany(sql, owner, CHAT_IMAGE_PENDING_MAX - 1, NOW)
+    expect(await chatImagesFull(sql, owner, NOW)).toBe(false)
+
+    await keepChatImage(sql, owner, IMAGE, NOW)
+    const cutoff = minutesAgo(CHAT_IMAGE_EXPIRY_MINUTES)
+    await age(sql, [ids[0]], cutoff)
+    expect(await chatImagesFull(sql, owner, NOW)).toBe(true)
+    expect(await chatImagesFull(sql, owner, new Date(NOW.getTime() + 1))).toBe(false)
+    expect(await idsOf(sql)).toContain(ids[0])
+
+    await attach(sql, ids[1], owner)
+    expect(await chatImagesFull(sql, owner, NOW)).toBe(false)
   })
 })
 

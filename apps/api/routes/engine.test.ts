@@ -151,11 +151,17 @@ function buildApp(
     await next()
   }
   const checks: string[] = []
+  const live = { role: auth?.user.role ?? null }
   const images: FakeImages = { strip: STRIPPED, full: false, stored: new Map() }
   const route = createEngineRoute({
     auth: testSessionGuards(),
     mutationGuards: testMutationGuards,
     limit,
+    chatImagesFull: (userId, at) => {
+      calls.push([`full`, userId, at])
+      if (failing) return Promise.reject(new Error(`database unavailable`))
+      return Promise.resolve(images.full)
+    },
     stripChatImage: (bytes) => {
       calls.push([`strip`, bytes.length])
       return images.strip instanceof Error
@@ -164,7 +170,7 @@ function buildApp(
     },
     keepChatImage: (userId, image, at) => {
       calls.push([`keep`, userId, image, at])
-      if (images.full) return Promise.resolve(null)
+      if (images.full || images.lostRace) return Promise.resolve(null)
       images.stored.set(IMAGE_ID, { userId, attached: false, image })
       return Promise.resolve(IMAGE_ID)
     },
@@ -244,7 +250,7 @@ function buildApp(
     },
     roleOf: (userId) => {
       calls.push([`roleOf`, userId])
-      return Promise.resolve(auth?.user.role ?? null)
+      return Promise.resolve(live.role)
     },
   })
   return {
@@ -254,6 +260,7 @@ function buildApp(
     limited,
     checks,
     images,
+    live,
   }
 }
 
@@ -270,6 +277,7 @@ interface FakeImages {
   strip: ChatImage | ChatImageRefusal | Error
   /** Whether the person already has the most waiting images. */
   full: boolean
+  lostRace?: boolean
   stored: Map<string, { userId: number; attached: boolean; image: ChatImage }>
 }
 
@@ -1113,23 +1121,43 @@ describe(`chat image routes`, () => {
     images.stored.set(IMAGE_ID, { userId: 99, attached, image: STRIPPED })
   const itemUrl = `${API_URL}/engine/chat-images/${IMAGE_ID}`
 
+  const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
+  const admitted = [[`roleOf`, 7], [`full`, 7, NOW]]
+
+  it(`refuses an operator and a demoted administrator before processing an upload`, async () => {
+    for (const auth of [operator, admin]) {
+      const { app, calls, live } = buildApp(auth)
+      live.role = UserRole.OPERATOR
+      const response = await upload(app, png())
+      expect(response.status).toBe(403)
+      expect((await apiError(response)).reason).toBe(`ENGINE_ADMIN_ONLY`)
+      expect(calls).toEqual([[`roleOf`, 7]])
+    }
+  })
+
+  it(`skips conversion and storage if the pending count fails`, async () => {
+    const { app, calls } = buildApp(admin, true)
+    expect((await upload(app, png())).status).toBe(500)
+    expect(calls).toEqual(admitted)
+  })
+
   it(`keeps the stripped image of a real PNG, JPEG or WebP and answers 201 with its id and size`, async () => {
     for (const [type, bytes] of [[`image/png`, PNG], [`image/jpeg`, JPEG], [`image/webp`, WEBP]]) {
-      const { app, calls, limited } = buildApp(operator)
+      const { app, calls, limited } = buildApp(admin)
       const response = await upload(app, new Uint8Array(bytes as number[]), {
         "content-type": type as string,
       })
 
       expect(response.status, type as string).toBe(201)
       expect(await response.json()).toEqual({ id: IMAGE_ID, width: 640, height: 480 })
-      expect(calls).toEqual([[`strip`, 12], [`keep`, 7, STRIPPED, NOW]])
+      expect(calls).toEqual([...admitted, [`strip`, 12], [`keep`, 7, STRIPPED, NOW]])
       expect(limited).toHaveLength(1)
     }
   })
 
-  it(`answers 415 CHAT_IMAGE_TYPE for a missing or other type and reads nothing`, async () => {
+  it(`answers 415 CHAT_IMAGE_TYPE for a missing or other type without checking the cap`, async () => {
     for (const type of [`text/plain`, `image/gif`, `image/svg+xml`, `application/json`, ``]) {
-      const { app, calls } = buildApp(operator)
+      const { app, calls } = buildApp(admin)
       const response = await upload(app, png(), { "content-type": type })
 
       expect(response.status, type).toBe(415)
@@ -1137,12 +1165,12 @@ describe(`chat image routes`, () => {
         reason: `CHAT_IMAGE_TYPE`,
         message: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_TYPE,
       })
-      expect(calls, type).toEqual([])
+      expect(calls, type).toEqual([[`roleOf`, 7]])
     }
   })
 
   it(`answers 413 CHAT_IMAGE_TOO_LARGE for a declared size over the cap without reading the body`, async () => {
-    const { app, calls } = buildApp(operator)
+    const { app, calls } = buildApp(admin)
     const response = await upload(app, png(), {
       "content-type": `image/png`,
       "content-length": String(CHAT_IMAGE_MAX_BYTES + 1),
@@ -1150,11 +1178,11 @@ describe(`chat image routes`, () => {
 
     expect(response.status).toBe(413)
     expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_TOO_LARGE`)
-    expect(calls).toEqual([])
+    expect(calls).toEqual([[`roleOf`, 7]])
   })
 
   it(`answers 413 CHAT_IMAGE_TOO_LARGE for a body over the cap that declared no size`, async () => {
-    const { app, calls } = buildApp(operator)
+    const { app, calls } = buildApp(admin)
     const chunk = new Uint8Array(1024 * 1024)
     let sent = 0
     const body = new ReadableStream<Uint8Array>({
@@ -1173,11 +1201,11 @@ describe(`chat image routes`, () => {
 
     expect(response.status).toBe(413)
     expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_TOO_LARGE`)
-    expect(calls).toEqual([])
+    expect(calls).toEqual([[`roleOf`, 7]])
   })
 
   it(`answers 400 when the body breaks off before it is whole`, async () => {
-    const { app, calls } = buildApp(operator)
+    const { app, calls } = buildApp(admin)
     const body = new ReadableStream<Uint8Array>({
       pull: (controller) => controller.error(new Error(`connection reset`)),
     })
@@ -1191,7 +1219,7 @@ describe(`chat image routes`, () => {
 
     expect(response.status).toBe(400)
     expect((await apiError(response)).message).toBe(`The image did not arrive whole. Try again.`)
-    expect(calls).toEqual([])
+    expect(calls).toEqual([[`roleOf`, 7]])
   })
 
   it(`answers 422 CHAT_IMAGE_CONTENT for an empty body and for bytes that are not the declared type`, async () => {
@@ -1203,18 +1231,18 @@ describe(`chat image routes`, () => {
         [new TextEncoder().encode(`<svg></svg>`), `image/png`],
       ] as const
     ) {
-      const { app, calls } = buildApp(operator)
+      const { app, calls } = buildApp(admin)
       const response = await upload(app, bytes, { "content-type": type })
 
       expect(response.status, type).toBe(422)
       expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_CONTENT`)
-      expect(calls, type).toEqual([])
+      expect(calls, type).toEqual([[`roleOf`, 7]])
     }
   })
 
   it(`answers 422 with the strip's refusal and keeps nothing`, async () => {
     for (const refusal of [`CHAT_IMAGE_UNREADABLE`, `CHAT_IMAGE_PIXELS`] as const) {
-      const { app, calls, images } = buildApp(operator)
+      const { app, calls, images } = buildApp(admin)
       images.strip = refusal
       const response = await upload(app, png())
 
@@ -1223,12 +1251,12 @@ describe(`chat image routes`, () => {
         reason: refusal,
         message: CHAT_IMAGE_MESSAGES[refusal],
       })
-      expect(calls, refusal).toEqual([[`strip`, 12]])
+      expect(calls, refusal).toEqual([...admitted, [`strip`, 12]])
     }
   })
 
   it(`answers 503 when the strip fails, keeps nothing and says nothing of the image`, async () => {
-    const { app, calls, images } = buildApp(operator)
+    const { app, calls, images } = buildApp(admin)
     images.strip = new Error(`vips was killed`)
     const response = await upload(app, png())
 
@@ -1236,11 +1264,11 @@ describe(`chat image routes`, () => {
     const error = await apiError(response)
     expect(error.message).toBe(`The image could not be processed right now. Try again.`)
     expect(error.reason).toBeUndefined()
-    expect(calls).toEqual([[`strip`, 12]])
+    expect(calls).toEqual([...admitted, [`strip`, 12]])
   })
 
   it(`answers 429 CHAT_IMAGE_PENDING when the person has the most images waiting`, async () => {
-    const { app, images } = buildApp(operator)
+    const { app, images, calls } = buildApp(admin)
     images.full = true
     const response = await upload(app, png())
 
@@ -1249,7 +1277,16 @@ describe(`chat image routes`, () => {
       reason: `CHAT_IMAGE_PENDING`,
       message: CHAT_IMAGE_MESSAGES.CHAT_IMAGE_PENDING,
     })
-    expect(images.stored.size).toBe(0)
+    expect(calls).toEqual(admitted)
+  })
+
+  it(`answers 429 if another upload takes the last slot during conversion`, async () => {
+    const { app, images, calls } = buildApp(admin)
+    images.lostRace = true
+    const response = await upload(app, png())
+    expect(response.status).toBe(429)
+    expect((await apiError(response)).reason).toBe(`CHAT_IMAGE_PENDING`)
+    expect(calls).toEqual([...admitted, [`strip`, 12], [`keep`, 7, STRIPPED, NOW]])
   })
 
   it(`answers 404 to a viewer and 401 without a session, for each method, reading nothing`, async () => {

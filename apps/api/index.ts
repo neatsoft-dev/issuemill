@@ -42,6 +42,7 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import {
+  chatImagesFull,
   deleteChatImage,
   keepChatImage,
   readChatImage,
@@ -308,6 +309,7 @@ app.route(
     limit: rateLimits.normal,
     chat: (id, now) => readChat(sql, id, now),
     chats: (now, run) => readChats(sql, run, now),
+    chatImagesFull: (userId, now) => chatImagesFull(sql, userId, now),
     stripChatImage,
     keepChatImage: (userId, image, now) => keepChatImage(sql, userId, image, now),
     chatImage: (id, userId) => readChatImage(sql, id, userId),

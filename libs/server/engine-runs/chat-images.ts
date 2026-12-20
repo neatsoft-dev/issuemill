@@ -60,6 +60,18 @@ export async function stripChatImage(
   }
 }
 
+/** Checks capacity before conversion. Concurrent uploads still need the lock in keepChatImage. */
+export async function chatImagesFull(
+  sql: postgres.Sql,
+  userId: number,
+  at: Date,
+): Promise<boolean> {
+  const [{ count }] = await sql<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM chat_images WHERE user_id = ${userId} AND turn_id IS NULL
+      AND created_at >= ${at}::timestamptz - make_interval(mins => ${CHAT_IMAGE_EXPIRY_MINUTES})`
+  return count >= CHAT_IMAGE_PENDING_MAX
+}
+
 /**
  * Keeps `image` as the person's and answers its id, or `null` when they already have
  * {@link CHAT_IMAGE_PENDING_MAX} unattached ones. One transaction locks the person's row, deletes

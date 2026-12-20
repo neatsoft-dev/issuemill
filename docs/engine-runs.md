@@ -507,7 +507,10 @@ before the busy check, so two follow-ups at once record one and refuse the other
 
 A question can carry one image (spy4x/issuemill#1403). `POST /api/engine/chat-images`, with the
 raw image as the body and its `content-type` (`image/png`, `image/jpeg` or `image/webp`), keeps it
-and answers 201 `{ id, width, height }`. The API stores the image in Postgres (`chat_images`,
+and answers 201 `{ id, width, height }`. The API checks the current role before reading the body.
+Operators and supervisors get 403 `ENGINE_ADMIN_ONLY`. For administrators it checks the limit on
+unexpired, unattached images before conversion and again under lock before saving.
+The API stores the image in Postgres (`chat_images`,
 `t_2026_12_17_100000_chat_images.sql`), not the file store, because the chat starter on the host
 reads Postgres only. It is checked and turned into an upright WebP of at most 1568 pixels wide
 with every metadata block (EXIF, GPS, XMP, colour profile) removed; only that copy is kept, and
@@ -519,7 +522,7 @@ fix. `GET /api/engine/chat-images/:id` answers the bytes and `DELETE` the same p
 image no question has attached; only the person who uploaded it can do either. Anyone else, an
 unknown id and an id that is no UUID get the same 404 `CHAT_IMAGE_NOT_FOUND`. An image no question
 attached within 60 minutes is deleted, by the worker's hourly sweep and by the person's next
-upload; a deleted person's images go with them.
+successful upload; a deleted person's images go with them.
 
 The chat starter answers each question (`deno task engine:chat`, the systemd user service
 `issuemill-engine-chat.service`, installed as

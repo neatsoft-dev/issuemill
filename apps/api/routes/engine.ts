@@ -128,6 +128,8 @@ export interface EngineRouteDependencies {
   chat(id: string, now: Date): Promise<EngineChat | null>
   /** Reads the chats list as of `now`: those about run `run` only, or every chat for `null`. */
   chats(now: Date, run: string | null): Promise<EngineChatList>
+  /** Whether the person has reached the cap on unexpired, unattached images. */
+  chatImagesFull(userId: number, now: Date): Promise<boolean>
   /**
    * Turns an upload into the image to store, or says why it cannot be; a throw means try again
    * later. The bytes are an image of one of the accepted types already.
@@ -229,7 +231,8 @@ export interface EngineRouteDependencies {
  * - `GET /chats/:id` answers the {@link EngineChat}: its run, its turns and their answers. An id
  *   that is no UUID answers 404 `CHAT_NOT_FOUND` without a read, and so does a chat that does not
  *   exist.
- * - `POST /chat-images` keeps the raw image body (`image/png`, `image/jpeg` or `image/webp`, up to
+ * - `POST /chat-images` requires a live administrator role (403 `ENGINE_ADMIN_ONLY` for operators
+ *   and supervisors). It keeps the raw image body (`image/png`, `image/jpeg` or `image/webp`, up to
  *   10 MiB, 40 million pixels) as an upright WebP with no metadata and answers 201
  *   `{ id, width, height }`; `GET /chat-images/:id` answers its bytes and `DELETE` removes it while
  *   no question has attached it, both to the uploader only. Refusals are 415, 413, 422 and 429
@@ -356,6 +359,13 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
         : errorResponse(c, `not_found`, { message: CHAT_NOT_FOUND, reason: `CHAT_NOT_FOUND` })
     })
     .post(`/chat-images`, async (c) => {
+      const userId = c.get(`auth`)!.user.id
+      if (!canSteerEngine(await dependencies.roleOf(userId))) {
+        return errorResponse(c, `forbidden`, {
+          message: ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY,
+          reason: `ENGINE_ADMIN_ONLY`,
+        })
+      }
       const type = (c.req.header(`content-type`) ?? ``).split(`;`)[0].trim().toLowerCase()
       if (!CHAT_IMAGE_TYPES.includes(type)) return chatImageError(c, `CHAT_IMAGE_TYPE`)
       if ((readContentLength(c.req.raw.headers) ?? 0) > CHAT_IMAGE_MAX_BYTES) {
@@ -373,6 +383,9 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       if (bytes.length === 0 || !matchesContentType(bytes.subarray(0, SNIFF_BYTES), type)) {
         return chatImageError(c, `CHAT_IMAGE_CONTENT`)
       }
+      if (await dependencies.chatImagesFull(userId, now())) {
+        return chatImageError(c, `CHAT_IMAGE_PENDING`)
+      }
       let image: ChatImage | ChatImageRefusal
       try {
         image = await dependencies.stripChatImage(bytes)
@@ -383,7 +396,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
         })
       }
       if (typeof image === `string`) return chatImageError(c, image)
-      const id = await dependencies.keepChatImage(c.get(`auth`)!.user.id, image, now())
+      const id = await dependencies.keepChatImage(userId, image, now())
       if (id === null) return chatImageError(c, `CHAT_IMAGE_PENDING`)
       return c.json({ id, width: image.width, height: image.height }, 201)
     })
