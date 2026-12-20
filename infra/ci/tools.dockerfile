@@ -3,7 +3,7 @@ FROM docker.io/library/node:26.13.0-bookworm@sha256:fa52d1669505e29b58c042875b1d
 FROM docker.io/library/postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git libstdc++6 openssh-client restic rsync unzip \
+    ca-certificates curl git libatomic1 libstdc++6 openssh-client restic rsync unzip \
     && find /var/lib/apt/lists -mindepth 1 -delete
 
 COPY --from=deno /usr/bin/deno /usr/local/bin/deno
