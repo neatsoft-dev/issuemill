@@ -133,7 +133,7 @@ async function run(sql: postgres.Sql, id: string, mode: number, status = `runnin
 
 Deno.test(`the signals count running lead and planning runs against the mirror's limits`, async () => {
   await withSchema(async (sql) => {
-    expect(await readSignals(sql)).toEqual({ leads: [], settings: `[[],[],[]]`, free: false })
+    expect(await readSignals(sql)).toEqual({ leads: [], settings: `[[],[],[],[]]`, free: false })
     // A registered project with no limit row has 0 leads, as the tick reads it.
     await project(sql, `acme/oko`, null)
     expect((await readSignals(sql)).free).toBe(false)

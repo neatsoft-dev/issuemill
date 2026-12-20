@@ -659,9 +659,9 @@ dashboard's dispatcher runs the old tick
 ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Every 15 seconds it
 reads the running lead and planning runs of both engines (the mirror's `engine_runs` and this
 instance's `runs`), the project limits and the pause (the own ones with a live project, else the
-mirror's) and the mirrored `max_leads` setting. A slot is free when the engine is not paused, the overall
-ceiling is not full, and some registered project runs fewer lead slots than its limit, counted as
-the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
+mirror's), each group's daily limit and the mirrored `max_leads` setting. A slot is free when
+the engine is not paused, the overall ceiling is not full, and some registered project runs fewer
+lead slots than its limit, counted as the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's. A

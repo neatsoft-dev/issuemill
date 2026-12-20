@@ -115,8 +115,32 @@ function rows(): SignalRows {
     projects: [{ name: `shop`, leads: 1 }, { name: `ringmaster`, leads: 1 }],
     limits: [{ project: `shop`, max_leads: 1 }, { project: `ringmaster`, max_leads: 1 }],
     runs: [],
+    groupLimits: [],
   }
 }
+
+Deno.test(`a changed group daily limit starts a pass at once, and an unchanged one does not`, () => {
+  const r = rows()
+  r.groupLimits = [{ group: `g1`, usd: 10 }]
+  const before = signalsOf(r)
+  r.groupLimits = [{ group: `g1`, usd: 20 }]
+  const raised = signalsOf(r)
+  r.groupLimits = [{ group: `g1`, usd: 10 }, { group: `g2`, usd: 5 }]
+  const added = signalsOf(r)
+  for (const after of [raised, added]) {
+    expect(after.settings).not.toBe(before.settings)
+    expect(after.free).toBe(before.free)
+  }
+  const memo: Memo = { seen: before, restUntil: null, lastPass: 1_000 }
+  // Postgres returns the rows in no fixed order: the same limits in another order are no change.
+  expect(signalsOf({ ...r, groupLimits: [...r.groupLimits].reverse() }).settings)
+    .toBe(added.settings)
+  expect(before.free).toBe(true)
+  expect(decide(memo, raised, 2_000).pass).toBe(true)
+  expect(decide(memo, added, 2_000).pass).toBe(true)
+  expect(decide(memo, signalsOf({ ...r, groupLimits: [{ group: `g1`, usd: 10 }] }), 2_000).pass)
+    .toBe(false)
+})
 
 const run = (id: string, mode: RunMode, project: string | null, issue: string | null = null) => ({
   id,

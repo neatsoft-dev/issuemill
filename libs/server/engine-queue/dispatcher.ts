@@ -68,7 +68,7 @@ export { WAITING_EVERY_MS }
 export interface Signals {
   /** The running lead-slot runs' ids. */
   leads: string[]
-  /** The settings a pass obeys (limits, projects, pause, ceiling), as one comparable string. */
+  /** The settings a pass obeys (limits, projects, pause, ceiling, group limits), as one string. */
   settings: string
   /** Whether a pass could start a lead: not paused, below the ceiling, a project below its limit. */
   free: boolean
@@ -95,6 +95,8 @@ export interface SignalRows {
   limits: { project: string; max_leads: number }[]
   /** The running runs of both engines. */
   runs: RunningRow[]
+  /** Each group's daily limit: the `group_daily_limits` rows. */
+  groupLimits: { group: string; usd: number }[]
   /** The own pause, `null` for none, when a project is live; left out when none is. */
   ownPause?: string | null
   /** The own ceiling, `null` for none, when a project is live and one is set; else left out. */
@@ -129,6 +131,8 @@ export function signalsOf(rows: SignalRows): Signals {
       .map((row) => [row.project, row.max_leads]),
     rows.projects.map((project) => project.name).sort(),
     [...obeyed].sort((a, b) => a.key.localeCompare(b.key)).map((row) => [row.key, row.value]),
+    [...rows.groupLimits].sort((a, b) => a.group.localeCompare(b.group))
+      .map((row) => [row.group, row.usd]),
     ...(live ? [rows.ownPause] : []),
     ...(own ? [[`ceiling`, rows.ownCeiling]] : []),
   ])
@@ -142,7 +146,7 @@ export function signalsOf(rows: SignalRows): Signals {
 
 /**
  * The signals in one read-only snapshot: the mirror's, or with a live project the own pause, lead
- * limits, ceiling and registered projects, as the tick reads them. Throws when Postgres or the mirror's
+ * limits, ceiling and registered projects, as the tick reads them, and each group's daily limit. Throws when Postgres or the mirror's
  * tables are away; the loop logs that and starts no pass.
  */
 export async function readSignals(sql: postgres.Sql): Promise<Signals> {
@@ -158,6 +162,8 @@ export async function readSignals(sql: postgres.Sql): Promise<Signals> {
         ? await readOwnLimits(tx)
         : await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
       runs: await readRunningRows(tx),
+      groupLimits: await tx<SignalRows[`groupLimits`]>`
+        SELECT group_id AS "group", usd FROM group_daily_limits`,
       ...(live ? { ownPause: await readOwnPause(tx) } : {}),
       ownCeiling: live ? await readOwnCeiling(tx) : undefined,
     }
