@@ -334,9 +334,18 @@ app.route(
       const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
       return scope && readProjectList(sql, now, scope.rows, scope.choices)
     },
-    runs: (request, format, language) => readRunPage(sql, request, format, language),
+    // Runs and a run's page show the runs of the viewer's groups (`readRunScope`).
+    runs: async (request, format, language, viewer) =>
+      readRunPage(
+        sql,
+        await readGroupScope(sql, viewer.id, viewer.role),
+        request,
+        format,
+        language,
+      ),
     runCursor: runListCursor,
-    run: (id, now) => readEngineRun(sql, id, now),
+    run: async (id, now, viewer) =>
+      readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role)),
     spend: (now, range) => readEngineSpend(sql, now, range),
     checkProject: (name) => checkProject(sql, name),
     // The stored digests hold agent text no secret scan saw: read here only, never cached.

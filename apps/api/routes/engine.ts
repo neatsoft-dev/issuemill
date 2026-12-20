@@ -162,17 +162,27 @@ export interface EngineRouteDependencies {
    */
   projects(now: Date, viewer: EngineViewer, group: string | null): Promise<EngineProjectList | null>
   /**
-   * Reads one page of the Runs page's list: the runs `request` keeps, after its position, with the
-   * menus' counts and choices. `format` writes the title line the search matches, and the search
-   * matches the words of `language` besides the English ones.
+   * Reads one page of the Runs page's list: the runs of the groups `viewer` sees that `request`
+   * keeps, after its position, with the menus' counts and choices over those runs only
+   * (docs/engine-projects.md, "Groups"). `format` writes the title line the search matches, and the
+   * search matches the words of `language` besides the English ones.
    */
-  runs(request: RunPageRequest, format: FormatSettings, language: Language): Promise<RunListPage>
+  runs(
+    request: RunPageRequest,
+    format: FormatSettings,
+    language: Language,
+    viewer: EngineViewer,
+  ): Promise<RunListPage>
   /** Signs and verifies the Runs list's cursors. */
   runCursor: RunListCursor
   /** Reads the Spend page as of `now`, its range sections over `range` (`null`: this month). */
   spend(now: Date, range: DateRange | null): Promise<EngineSpend>
-  /** Reads one run's page as of `now`; `null` when there is no such run. */
-  run(id: string, now: Date): Promise<EngineRunPage | null>
+  /**
+   * Reads one run's page as of `now`, its previous and next run among those `viewer` sees; `null`
+   * when there is no such run, or `viewer` does not see its group (docs/engine-projects.md,
+   * "Groups").
+   */
+  run(id: string, now: Date, viewer: EngineViewer): Promise<EngineRunPage | null>
   /** What adding a valid repository name would come to now. */
   checkProject(name: string): Promise<ProjectCheck>
   /**
@@ -209,7 +219,7 @@ export interface EngineRouteDependencies {
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
  *   a value compared in code, never as SQL text.
  * - `GET /runs?q=&status=&project=&kind=&since=&tz=&locale=&hour=&cursor=&limit=` answers the
- *   {@link EngineRunList}: one page of the runs the search and filters keep (running ones first,
+ *   {@link EngineRunList}: one page of the runs of the viewer's groups the search and filters keep (running ones first,
  *   then the newest), how many there are in all, and each menu's counts and choices
  *   (docs/runs-page.md). `limit` defaults to 50 and is cut to 500; `next` is the cursor of the next
  *   page, signed and bound to the user, `null` on the last one. A query that is no
@@ -224,7 +234,7 @@ export interface EngineRouteDependencies {
  *   day the calendar lacks, `from` after `to`, more than {@link SPEND_RANGE_DAYS_MAX} days) is 400
  *   `SPEND_RANGE_INVALID` without a read. Other keys are ignored.
  * - `GET /runs/:id` answers the {@link EngineRunPage}. An id that is no UUID answers 404 without a
- *   read, and so does a run the mirror does not hold.
+ *   read, and so does a run the mirror does not hold or the viewer's groups do not see.
  * - `GET /chats?run=<uuid>` answers the {@link EngineChatList}: the 50 chats asked in last, those
  *   about run `run` only when it is given. A `run` that is no UUID, or any other key, is 400
  *   `CHATS_QUERY_INVALID` without a read.
@@ -311,6 +321,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
         { ...runPageRequest(query), after },
         { timeZone: query.tz, locale: query.locale, hourCycle: query.hour },
         query.lang ?? `en`,
+        viewerOf(c),
       )
       const next = nextKey === null ? null : await dependencies.runCursor.encode(userId, nextKey)
       return c.json({ ...page, next } satisfies EngineRunList)
@@ -327,7 +338,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .get(`/runs/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
-      const run = id === null ? null : await dependencies.run(id, now())
+      const run = id === null ? null : await dependencies.run(id, now(), viewerOf(c))
       return run ? c.json(run) : errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
     })
     .get(`/digests`, async (c) => {

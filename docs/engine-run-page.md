@@ -21,7 +21,8 @@ Both reads hold `messages` too: the owner's messages to a run of the new engine,
 was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them in the timeline
 ([Messaging a run](#messaging-a-run)).
 
-An id that is no UUID, or a run neither the mirror nor the new engine holds, answers 404, and the page says "Run not
+An id that is no UUID, a run neither the mirror nor the new engine holds, or a run of a group the
+reader does not see ([Groups](engine-projects.md#groups)), answers 404, and the page says "Run not
 found". The run a run picks up from links to its own page. The project shows as text, since there
 are no project pages.
 
@@ -65,7 +66,8 @@ run the mirror does not hold (404 `not_found`) says "Run not found" and deletes 
 In the SPA, while single-key shortcuts are on, `m` opens the message form, `p` opens the pull
 request, `i` the issue on
 GitHub, `.` pauses or resumes following the timeline, `s` opens the Stop dialog, `[` opens the
-previous run (the one that started before it) and `]` the next one, in the Runs page's order. At
+previous run (the one that started before it) and `]` the next one, in the Runs page's order,
+among the runs the reader's groups see. At
 either end the key does nothing. The command palette has the same commands; "Previous run" and
 "Next run" are there only while that run exists ("Stop run" is also found as kill, cancel or
 halt; the message command as message, steer, tell, say, write or nudge). The admin app has no

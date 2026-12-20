@@ -16,6 +16,7 @@ import {
   TIMELINE_KINDS,
 } from "@domain/engine"
 import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
+import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats } from "@server/engine-overview/runs.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
@@ -116,46 +117,61 @@ export function toRunPage(
 
 /**
  * The run `id` as of `now`: the mirror's run, else the new engine's ({@link readNewRun}), else
- * `null`, with its "Needs you" rows and its neighbours ({@link readAround}). Every part is read in
- * one read-only snapshot, so the facts, the timeline and the asks agree while a mirror pass
- * commits; a failed read fails the whole page. `id` must be a UUID: the route checks it before it
- * calls this. Texts the run wrote are cut to {@link MAX_TEXT} characters in the query.
+ * `null`, with its "Needs you" rows and its neighbours ({@link readAround}). `null` too when
+ * `scope` does not see the run's group ({@link readRunScope}); `scope` `null` is the host, who sees
+ * every run. Every part, the group check included, is read in one read-only snapshot, so the facts,
+ * the timeline and the asks agree while a mirror pass commits; a failed read fails the whole page.
+ * `id` must be a UUID: the route checks it before it calls this. Texts the run wrote are cut to
+ * {@link MAX_TEXT} characters in the query.
  */
 export async function readEngineRun(
   sql: postgres.Sql,
   id: string,
   now: Date,
+  scope: GroupScope | null,
 ): Promise<EngineRunPage | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
+    const sees = scope && await readRunScope(db, scope)
+    if (sees !== null) {
+      const [run] = await db<RunOwner[]>`
+        SELECT r.issue, r.cwd, r.account FROM ${allRuns(db)} WHERE r.id = ${id}`
+      if (!run || !sees(run)) return null
+    }
     const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now)
-    return page && { ...page, ...await readAround(db, page) }
+    return page && { ...page, ...await readAround(db, page, sees) }
   })
 }
 
 /**
  * What the page shows around run `page`: its rows of Now's "Needs you", the very rows Now lists
  * (so an answer the page offers is one the API takes), and the runs that started just before and
- * just after it among both engines' runs, in the Runs page's order (`started_at`, then `id`).
+ * just after it among both engines' runs `sees` keeps (every run for `null`), in the Runs page's
+ * order (`started_at`, then `id`). A run's group is worked out in code, so with `sees` every run
+ * before and after it is read, slim, and the nearest one kept is taken.
  */
 export async function readAround(
   sql: postgres.Sql,
   page: Pick<EngineRunPage, `id` | `startedAt`>,
+  sees: ((run: RunOwner) => boolean) | null,
 ): Promise<Pick<EngineRunPage, `needsYou` | `previousId` | `nextId`>> {
   const { rows } = await readWaiting(sql)
   const at = page.startedAt
-  const [previous] = await sql<{ id: string }[]>`
-    SELECT r.id FROM ${allRuns(sql)}
+  const limit = sees === null ? sql`LIMIT 1` : sql``
+  const nearest = (runs: (RunOwner & { id: string })[]) =>
+    (sees === null ? runs[0] : runs.find(sees))?.id ?? null
+  const previous = await sql<(RunOwner & { id: string })[]>`
+    SELECT r.id, r.issue, r.cwd, r.account FROM ${allRuns(sql)}
     WHERE (r.started_at, r.id) < (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY r.started_at DESC, r.id DESC LIMIT 1`
-  const [next] = await sql<{ id: string }[]>`
-    SELECT r.id FROM ${allRuns(sql)}
+    ORDER BY r.started_at DESC, r.id DESC ${limit}`
+  const next = await sql<(RunOwner & { id: string })[]>`
+    SELECT r.id, r.issue, r.cwd, r.account FROM ${allRuns(sql)}
     WHERE (r.started_at, r.id) > (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY r.started_at, r.id LIMIT 1`
+    ORDER BY r.started_at, r.id ${limit}`
   return {
     needsYou: rows.filter((row) => row.runId === page.id),
-    previousId: previous?.id ?? null,
-    nextId: next?.id ?? null,
+    previousId: nearest(previous),
+    nextId: nearest(next),
   }
 }
 

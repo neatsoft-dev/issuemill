@@ -1,6 +1,7 @@
 # Runs
 
-Runs lists every run of both engines for an operator: the old engine's from the
+Runs lists every run of both engines an operator's groups see
+([Groups](engine-projects.md#groups)): the old engine's from the
 [engine mirror](engine-mirror.md) and the new engine's from its `runs` table
 ([engine-runs.md](engine-runs.md)). Running runs come at the top, then the newest first. A search and
 filters narrow the list, and each row opens [the run's page](engine-run-page.md).
@@ -76,14 +77,28 @@ filter does. `next` is a signed cursor bound to the user, holding only the last 
 (running, started, id), so a run added or removed between pages shifts nothing. `counts` are the
 menu counts, each counted among the runs the other filters keep, and `choices` the menu options.
 
-The server reads every run's lean row in one query over `engine_runs`, `runs` and the queues'
-titles (a new run costs its estimate until it has a cost), then
-searches, filters, counts and sorts them in memory with the same functions the device used before
-(`libs/domain/engine/runs-filter.ts`), so the search keeps its issue aliases, typo tolerance and
-other-layout matching. This trades server work for wire size: every request still reads every row
-(about 300 bytes each in memory), but the answer is one page, under 20 KB for 50 rows at 10,000
-runs instead of 3.1 MB. When the table outgrows that, the filters move into SQL; the search's
-fuzzy match is what keeps them in memory today.
+Two paths answer, by whether `q` has text (a blank one counts as none), both over `engine_runs`,
+`runs` and the queues' titles (a new run costs its estimate until it has a cost) and both by the
+same rules (`libs/domain/engine/runs-filter.ts`); a test over a seeded table checks that they give
+the same page, `next`, `total`, `counts` and `choices`, for the host and for each scope. Both keep
+only the runs of the reader's groups, so the project menu offers and counts no other group's
+project.
+
+- **Without a search, SQL answers.** One grouped query counts the runs by repository (or, for a run
+  with no issue, its folder), account, status and kind: one row per such mix, not one per run.
+  A run's group depends on its project and account only, so the groups the reader does not see
+  are dropped there, before the total, the menu counts and the choices are worked out. A second
+  query filters by status, kind, `since` and the seen groups (and the chosen project), orders
+  running runs first, then the newest, starts after the cursor with a row comparison, and reads
+  one row more than the page to know whether a next page exists. A request reads one page of runs
+  and those group rows. A run's project comes from its issue and folder in code (`codeProject`),
+  so each group's project is worked out once in code. The database still scans both tables to
+  group them: the saving is the rows sent and held, not the scan.
+- **With a search, memory answers.** Every run's lean row of the reader's groups is read in one
+  query, then searched, filtered, counted and sorted in memory, so the search keeps its issue
+  aliases, typo tolerance and other-layout matching. Every such request reads every row (about 300
+  bytes each in memory), but the answer is one page, under 20 KB for 50 rows at 10,000 runs
+  instead of 3.1 MB.
 
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)): it re-reads from the start as many rows as it

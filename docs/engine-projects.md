@@ -182,7 +182,10 @@ their memberships stay (`readGroupScope`). To anyone else a project of another g
 exist: reads leave it out (Now included: [Who sees what](engine-overview.md#who-sees-what)), and a
 write answers 404 as for a missing name. Only its name stays visible, as taken, to an administrator
 adding a project of that name ([What it checks](#what-it-checks)). A run belongs to its project's group, or, for a project of
-no group, to its account's; a stop, a message or a chat about a run of another group answers 404
+no group, to its account's (an old engine's run, which names no account, then to none). Runs and
+its project menu leave out another group's runs, and a run's page of one answers 404
+`RUN_NOT_FOUND`, its previous and next skipping them ([runs-page.md](runs-page.md),
+[engine-run-page.md](engine-run-page.md)); a stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
 ([From the API](engine-runs.md#from-the-api)). A "Needs you" row and its answer belong to the
 row's project's group; an answer to a row of another group answers 409 `ASK_NOT_WAITING` and an

@@ -560,7 +560,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
         ] as SqliteRow[]
       ) insertRow(db, `runs`, { ...SAMPLE_ROWS.runs[0], ...row })
     })
-    const runs = await readRunList(app)
+    const runs = await readRunList(app, null)
     const total = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM engine_runs`
 
     expect(runs).toHaveLength(total[0].count)
@@ -591,7 +591,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
 
     // One page of them, and a run with no issue found by its title line in the reader's zone.
     const request = { filters: NO_FILTERS, since: null, limit: 1, after: null }
-    const first = await readRunPage(app, request, {})
+    const first = await readRunPage(app, null, request, {})
     expect(first.runs).toHaveLength(1)
     expect(first.total).toBe(total[0].count)
     expect(first.nextKey).toEqual({
@@ -600,7 +600,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       id: first.runs[0].id,
     })
     const search = (q: string, timeZone: string) =>
-      readRunPage(app, { ...request, limit: 50, filters: { ...NO_FILTERS, q } }, {
+      readRunPage(app, null, { ...request, limit: 50, filters: { ...NO_FILTERS, q } }, {
         locale: `en-GB`,
         timeZone,
         hourCycle: `h23`,
@@ -610,6 +610,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
     // In Arabic, by the Arabic title line the page shows.
     const arabic = await readRunPage(
       app,
+      null,
       {
         ...request,
         limit: 50,
@@ -652,7 +653,7 @@ Deno.test(`the Runs page and a project's runs card list the new engine's runs be
     const [{ count: old }] = await sql<{ count: number }[]>`
       SELECT count(*)::int AS count FROM engine_runs`
 
-    const runs = await readRunList(app)
+    const runs = await readRunList(app, null)
     expect(runs).toHaveLength(old + 2)
     expect(runs.slice(0, 2)).toEqual([{
       id: costed,
@@ -678,7 +679,7 @@ Deno.test(`the Runs page and a project's runs card list the new engine's runs be
       costMicros: 500,
     }])
     const request = { filters: NO_FILTERS, since: null, limit: 50, after: null }
-    const page = await readRunPage(app, request, {})
+    const page = await readRunPage(app, null, request, {})
     expect(page.total).toBe(old + 2)
     expect(page.runs.map((run) => run.id)).toContain(estimated)
 

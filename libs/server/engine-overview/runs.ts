@@ -2,8 +2,12 @@ import type postgres from "postgres"
 import {
   type BannerRun,
   type EngineRun,
+  groupedMenus,
+  KINDS,
   MAX_NOW_NOTE,
   nowNote,
+  type RunGroup,
+  runKey,
   type RunListPage,
   runListPage,
   type RunListRow,
@@ -16,6 +20,7 @@ import {
 } from "@domain/engine"
 import type { Language } from "@domain/identity"
 import { codeProject } from "@server/engine-settings/install.ts"
+import { type GroupScope, readRunScope } from "@server/engine-settings/groups.ts"
 import { translatorFor } from "@server/telegram/words.ts"
 import { createFormatters, type FormatSettings } from "@spy4x/time/format"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
@@ -44,17 +49,19 @@ const STATUS_LABELS = Object.values(STATUS_NAMES)
  * `engine_runs` and the new engine's `runs`, each with its queue item's `title`. A new run's
  * status is named as {@link STATUS_NAMES} names it, its cost is its estimate until it has one (as
  * {@link readNewRunFacts} counts it), and it has no `parent` and no `project` column, so read its
- * project with `codeProject`. `new_engine` tells the two apart. No id is in both tables.
+ * project with `codeProject`. `new_engine` tells the two apart. No id is in both tables. `account`
+ * is the new run's account, and `NULL` for an old run, whose table names none.
  */
 export function allRuns(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
   return sql`(
     SELECT r.id, r.name, r.mode, r.model, r.cwd, r.project, r.parent, r.issue, r.started_at,
-      r.ended_at, r.status, r.cost_micros, r.turns, r.result, q.title, FALSE AS new_engine
+      r.ended_at, r.status, r.cost_micros, r.turns, r.result, q.title, FALSE AS new_engine,
+      NULL::text AS account
     FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
     UNION ALL
     SELECT r.id, r.name, r.mode, r.model, r.cwd, NULL::text, NULL::uuid, r.issue, r.started_at,
       r.ended_at, (${STATUS_LABELS}::text[])[array_position(${STATUS_CODES}::int2[], r.status)],
-      COALESCE(r.cost_micros, r.estimate_micros), r.turns, r.result, q.title, TRUE
+      COALESCE(r.cost_micros, r.estimate_micros), r.turns, r.result, q.title, TRUE, r.account
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
   ) AS r`
 }
@@ -225,31 +232,47 @@ export async function readRunStats(
 }
 
 /**
- * Every run of both engines ({@link allRuns}), newest first, as the Runs page lists it, with its
- * queue title. One query over the run rows and the queues, nothing per row, so its memory grows with the run count only (about 300
- * bytes per run); {@link readRunPage} answers one page of them.
+ * Every run of both engines ({@link allRuns}) that `scope` sees ({@link readRunScope}; every run
+ * for `null`, the host), newest first, as the Runs page lists it, with its queue title. One query
+ * over the run rows and the queues, nothing per row, so its memory grows with the run count only
+ * (about 300 bytes per run); {@link readRunPage} answers one page of them.
  */
-export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
-  const rows = await sql<
-    Pick<
-      RunRecord,
-      | `id`
-      | `name`
-      | `mode`
-      | `cwd`
-      | `issue`
-      | `startedAt`
-      | `endedAt`
-      | `status`
-      | `costMicros`
-      | `title`
-    >[]
-  >`
-    SELECT r.id, r.name, r.mode, r.cwd, r.issue, r.started_at AS "startedAt",
-      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", r.title
+export async function readRunList(
+  sql: postgres.Sql,
+  scope: GroupScope | null,
+): Promise<RunListRow[]> {
+  const sees = scope && await readRunScope(sql, scope)
+  const rows = await sql<ListRecord[]>`
+    SELECT ${LIST_COLUMNS(sql)}
     FROM ${allRuns(sql)}
     ORDER BY r.started_at DESC, r.id DESC`
-  return rows.map((row) => ({
+  return rows.filter((row) => sees === null || sees(row)).map(listRow)
+}
+
+type ListRecord =
+  & Pick<
+    RunRecord,
+    | `id`
+    | `name`
+    | `mode`
+    | `cwd`
+    | `issue`
+    | `startedAt`
+    | `endedAt`
+    | `status`
+    | `costMicros`
+    | `title`
+  >
+  & { account: string | null }
+
+/** The columns {@link listRow} reads, of {@link allRuns}. */
+const LIST_COLUMNS = (sql: postgres.Sql) =>
+  sql`r.id, r.name, r.mode, r.cwd, r.issue, r.account, r.started_at AS "startedAt",
+      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", r.title`
+
+/** A run as the Runs list shows it. */
+function listRow(row: ListRecord): RunListRow {
+  return {
     id: row.id,
     name: row.name,
     mode: row.mode,
@@ -260,16 +283,113 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
     startedAt: row.startedAt.toISOString(),
     endedAt: isoTime(row.endedAt),
     costMicros: Number(row.costMicros ?? 0),
-  }))
+  }
+}
+
+/** The repository part of an issue, as `projectOf` reads it, with explicit ASCII classes. */
+const ISSUE_REPO = `^[A-Za-z0-9_.-]+/([A-Za-z0-9_.-]+)#[0-9]+$`
+
+/**
+ * The runs that share a project, account, status and kind, counted. A run with an issue naming a
+ * repository is grouped by that repository; any other by its folder (`cwd`), so `project` is the
+ * same for every run of a group, and so is its group ({@link readRunScope} reads the project and
+ * the account only, never the issue's owner).
+ */
+export interface ProjectGroup extends RunGroup {
+  /** The issue's repository name, or `null` when the issue names none. */
+  repo: string | null
+  /** The run folder of a group with no `repo`; `null` with one. */
+  cwd: string | null
+  /** The account of the new engine's runs; `null` for the old engine's. */
+  account: string | null
 }
 
 /**
- * One page of the Runs list ({@link runListPage}): every run's slim row is read as
- * {@link readRunList} reads it, then filtered, searched, counted, ordered and cut to the page in
- * memory, because the search forgives a typo and the other keyboard layout, which SQL cannot. The
- * answer holds one page; the read and the work still grow with the run count (docs/runs-page.md,
- * "How it reads").
+ * Every {@link ProjectGroup} of both engines that `scope` sees (all for `null`), in one grouped
+ * query: a few rows per project, never one per run. `since` counts, as `sinceCount`, the runs that
+ * started at or after it.
+ */
+export async function readRunGroups(
+  sql: postgres.Sql,
+  scope: GroupScope | null,
+  since: number | null,
+): Promise<ProjectGroup[]> {
+  const sees = scope && await readRunScope(sql, scope)
+  const rows = await sql<
+    {
+      repo: string | null
+      cwd: string | null
+      account: string | null
+      issue: string | null
+      status: string
+      mode: RunMode
+      count: number
+      sinceCount: number
+    }[]
+  >`
+    SELECT substring(r.issue FROM ${ISSUE_REPO}::text) AS repo,
+      CASE WHEN substring(r.issue FROM ${ISSUE_REPO}::text) IS NULL THEN r.cwd END AS cwd,
+      r.account, min(r.issue) AS issue, r.status, r.mode, count(*)::int4 AS count,
+      ${
+    since === null
+      ? sql`count(*)::int4`
+      : sql`(count(*) FILTER (WHERE r.started_at >= ${new Date(since)}))::int4`
+  } AS "sinceCount"
+    FROM ${allRuns(sql)}
+    GROUP BY 1, 2, r.account, r.status, r.mode`
+  return rows
+    .filter((row) => sees === null || sees({ ...row, cwd: row.cwd ?? `` }))
+    .map((row) => ({ ...row, project: codeProject(row.issue, row.cwd ?? ``) }))
+}
+
+/**
+ * One more than a page of runs, from {@link allRuns}, in the list's order: those `request` keeps
+ * after its position, the page's runs and then one more when a next page exists. `keys` are the
+ * groups whose runs may show (repository or folder, and account), matched without regard to a
+ * `NULL`; `null` lets every run show.
+ */
+export async function readRunPageRows(
+  sql: postgres.Sql,
+  request: RunPageRequest,
+  keys: readonly ProjectGroup[] | null,
+): Promise<RunListRow[]> {
+  const { filters, since, limit, after } = request
+  const kind = KINDS.find((candidate) => candidate.value === filters.kind)
+  const rows = await sql<ListRecord[]>`
+    SELECT ${LIST_COLUMNS(sql)}
+    FROM ${allRuns(sql)}
+    WHERE ${filters.status.length > 0 ? sql`r.status = ANY(${filters.status}::text[])` : sql`TRUE`}
+      AND ${filters.kind === null ? sql`TRUE` : kind ? sql`r.mode = ${kind.mode}` : sql`FALSE`}
+      AND ${
+    keys === null ? sql`TRUE` : sql`EXISTS (
+        SELECT 1 FROM unnest(
+          ${keys.map((key) => key.repo)}::text[], ${keys.map((key) => key.cwd)}::text[],
+          ${keys.map((key) => key.account)}::text[]) AS k(repo, cwd, account)
+        WHERE k.repo IS NOT DISTINCT FROM substring(r.issue FROM ${ISSUE_REPO}::text)
+          AND k.cwd IS NOT DISTINCT FROM
+            CASE WHEN substring(r.issue FROM ${ISSUE_REPO}::text) IS NULL THEN r.cwd END
+          AND k.account IS NOT DISTINCT FROM r.account)`
+  }
+      AND ${since === null ? sql`TRUE` : sql`r.started_at >= ${new Date(since)}`}
+      AND ${
+    after === null ? sql`TRUE` : sql`(r.status = 'running', r.started_at, r.id) <
+        (${after.running}::boolean, ${after.startedAt}::timestamptz, ${after.id}::uuid)`
+  }
+    ORDER BY (r.status = 'running') DESC, r.started_at DESC, r.id DESC
+    LIMIT ${limit + 1}`
+  return rows.map(listRow)
+}
+
+/**
+ * One page of the Runs list ({@link runListPage}) of the runs `scope` sees. Without a search, SQL
+ * answers: the menus' counts and choices from {@link readRunGroups}, the page from
+ * {@link readRunPageRows}, so a request reads one page of rows and a few group rows, however many
+ * runs there are. With a search, every run's slim row is read as {@link readRunList} reads it, then
+ * filtered, searched, counted, ordered and cut to the page in memory, because the search forgives a
+ * typo and the other keyboard layout, which SQL cannot; that read and work grow with the run count
+ * (docs/runs-page.md, "How it reads").
  *
+ * @param scope The groups the reader sees; `null` for the host, who sees every run.
  * @param format The reader's region format, time zone and clock, for the "Lead run, 12 Nov 14:32"
  * title line the search matches; what is missing is `en-GB`, UTC and the region's clock.
  * @param language The page's interface language: the search matches its title line, status and
@@ -277,11 +397,26 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
  */
 export async function readRunPage(
   sql: postgres.Sql,
+  scope: GroupScope | null,
   request: RunPageRequest,
   format: FormatSettings,
   language: Language = `en`,
 ): Promise<RunListPage> {
-  return runPage(await readRunList(sql), request, format, language)
+  if (request.filters.q.trim() !== ``) {
+    return runPage(await readRunList(sql, scope), request, format, language)
+  }
+  const { project } = request.filters
+  const groups = await readRunGroups(sql, scope, request.since)
+  const keys = scope === null && project === null
+    ? null
+    : groups.filter((group) => project === null || group.project === project)
+  const rows = await readRunPageRows(sql, request, keys)
+  const runs = rows.slice(0, request.limit)
+  return {
+    runs,
+    nextKey: rows.length > runs.length ? runKey(runs[runs.length - 1]) : null,
+    ...groupedMenus(groups, request.filters, request.since),
+  }
 }
 
 /** {@link readRunPage} over runs already read. */

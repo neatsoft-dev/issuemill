@@ -50,8 +50,8 @@ async function withMirror(
 
 Deno.test(`a running run, read through the API's camelCase client, gives the old page's facts and timeline`, async () => {
   await withMirror(async (sql, app) => {
-    const page = await readEngineRun(app, RUN_ID, NOW)
-    expect(await readEngineRun(sql, RUN_ID, NOW)).toEqual(page)
+    const page = await readEngineRun(app, RUN_ID, NOW, null)
+    expect(await readEngineRun(sql, RUN_ID, NOW, null)).toEqual(page)
     expect(page).toEqual({
       now: NOW.toISOString(),
       id: RUN_ID,
@@ -111,7 +111,7 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
 
 Deno.test(`a finished run shows its report, its parent, its lessons and its issue's relations`, async () => {
   await withMirror(async (_sql, app) => {
-    const page = await readEngineRun(app, DONE_RUN_ID, NOW)
+    const page = await readEngineRun(app, DONE_RUN_ID, NOW, null)
     expect(page).toMatchObject({
       project: `seed`,
       status: `done`,
@@ -180,14 +180,14 @@ Deno.test(`a run's page shows the relations only the new engine recorded, its ro
       at,
       `related`,
     )
-    expect((await readEngineRun(app, DONE_RUN_ID, NOW))?.links).toEqual([
+    expect((await readEngineRun(app, DONE_RUN_ID, NOW, null))?.links).toEqual([
       { kind: `blocked_by`, issue: `spy4x/seed#3`, open: true },
       { kind: `related`, issue: `spy4x/seed#1`, open: false },
       { kind: `related`, issue: `spy4x/seed#9`, open: true },
       { kind: `step_of`, issue: `acme/ringmaster#21`, open: false },
     ])
     await insertRun(sql, { ...RUN, issue: `spy4x/seed#2` })
-    expect((await readEngineRun(app, RUN.id, NOW))?.links).toContainEqual(
+    expect((await readEngineRun(app, RUN.id, NOW, null))?.links).toContainEqual(
       { kind: `related`, issue: `spy4x/seed#9`, open: true },
     )
   })
@@ -195,7 +195,7 @@ Deno.test(`a run's page shows the relations only the new engine recorded, its ro
 
 Deno.test(`a planning run with no issue shows its order and relations, and reads no links`, async () => {
   await withMirror(async (_sql, app) => {
-    const page = await readEngineRun(app, PLAN_RUN_ID, NOW)
+    const page = await readEngineRun(app, PLAN_RUN_ID, NOW, null)
     expect(page).toMatchObject({ mode: 4, issue: null, project: `seed`, links: [] })
     expect(page?.report?.order).toEqual([`spy4x/seed#7`, `spy4x/ts-libs#4`])
     expect(page?.report?.relations).toEqual([
@@ -210,7 +210,7 @@ Deno.test(`a planning run with no issue shows its order and relations, and reads
 
 Deno.test(`a run whose parent is gone, with no cost and a non-object answer, reads as missing parts`, async () => {
   await withMirror(async (_sql, app) => {
-    const page = await readEngineRun(app, ORPHAN_RUN_ID, NOW)
+    const page = await readEngineRun(app, ORPHAN_RUN_ID, NOW, null)
     expect(page).toMatchObject({
       costMicros: null,
       turns: null,
@@ -228,7 +228,7 @@ Deno.test(`a run whose parent is gone, with no cost and a non-object answer, rea
 
 Deno.test(`an id the mirror does not hold reads as no run`, async () => {
   await withMirror(async (_sql, app) => {
-    expect(await readEngineRun(app, `01a1cd00-0000-7000-8000-0000000000ee`, NOW)).toBeNull()
+    expect(await readEngineRun(app, `01a1cd00-0000-7000-8000-0000000000ee`, NOW, null)).toBeNull()
   })
 })
 
@@ -237,7 +237,7 @@ Deno.test(`an id the mirror does not hold reads as no run`, async () => {
 Deno.test(`a mirrored run's name is cut to 20,000 characters`, async () => {
   await withMirror(async (sql, app) => {
     await sql`UPDATE engine_runs SET name = ${`x`.repeat(MAX_TEXT + 5)} WHERE id = ${RUN_ID}`
-    expect((await readEngineRun(app, RUN_ID, NOW))?.name).toBe(`x`.repeat(MAX_TEXT))
+    expect((await readEngineRun(app, RUN_ID, NOW, null))?.name).toBe(`x`.repeat(MAX_TEXT))
   })
 })
 
@@ -253,9 +253,9 @@ Deno.test(`a run's "Needs you" holds Now's rows of that run and no other run's`,
     const of = (id: string) => rows.filter((row) => row.runId === id)
     expect(of(RUN_ID).map((row) => [row.kind, row.title])).toEqual([[`action`, `Merge the PR`]])
     expect(of(OTHER_RUN_ID).map((row) => row.kind)).toEqual([`blocked`])
-    expect((await readEngineRun(app, RUN_ID, NOW))?.needsYou).toEqual(of(RUN_ID))
-    expect((await readEngineRun(app, OTHER_RUN_ID, NOW))?.needsYou).toEqual(of(OTHER_RUN_ID))
-    expect((await readEngineRun(app, DONE_RUN_ID, NOW))?.needsYou).toEqual([])
+    expect((await readEngineRun(app, RUN_ID, NOW, null))?.needsYou).toEqual(of(RUN_ID))
+    expect((await readEngineRun(app, OTHER_RUN_ID, NOW, null))?.needsYou).toEqual(of(OTHER_RUN_ID))
+    expect((await readEngineRun(app, DONE_RUN_ID, NOW, null))?.needsYou).toEqual([])
   })
 })
 
@@ -282,7 +282,7 @@ Deno.test(`previous and next follow the Runs page's order, ties by id, and stop 
       .map((row) => row.id)
     expect(order.length).toBeGreaterThan(3)
     const around = async (id: string) => {
-      const page = await readEngineRun(app, id, NOW)
+      const page = await readEngineRun(app, id, NOW, null)
       return [page?.previousId, page?.nextId]
     }
     const middle = order.indexOf(RUN_ID)
@@ -301,10 +301,10 @@ Deno.test(`previous and next step from an old run through a new engine's run to 
   await withMirror(async (sql, app) => {
     // Between RUN_ID (20:52:52.552) and DONE_RUN_ID (21:00), which nothing else starts between.
     await insertRun(sql, { ...RUN, startedAt: new Date(`2026-11-11T20:55:00.000Z`) })
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page).toMatchObject({ id: RUN.id, previousId: RUN_ID, nextId: DONE_RUN_ID })
-    expect((await readEngineRun(app, RUN_ID, NOW))?.nextId).toBe(RUN.id)
-    expect((await readEngineRun(app, DONE_RUN_ID, NOW))?.previousId).toBe(RUN.id)
+    expect((await readEngineRun(app, RUN_ID, NOW, null))?.nextId).toBe(RUN.id)
+    expect((await readEngineRun(app, DONE_RUN_ID, NOW, null))?.previousId).toBe(RUN.id)
   })
 })
 
@@ -313,7 +313,7 @@ Deno.test(`a run of the new engine shows its handoff nudge on the timeline`, asy
     await insertRun(sql, RUN)
     const at = new Date(`2026-11-11T21:30:00.000Z`)
     await addEvent(sql, RUN.id, RunEventKind.HandoffNudge, `90 min since launch`, at)
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page?.events).toEqual([
       { at: at.toISOString(), kind: `handoff-nudge`, detail: `90 min since launch` },
     ])
@@ -326,7 +326,7 @@ Deno.test(`a run of the new engine shows its wrap-up request as an ask to wrap u
     const at = new Date(`2026-11-11T21:45:00.000Z`)
     const detail = `cut at 2026-11-11T22:00:00.000Z`
     await addEvent(sql, RUN.id, RunEventKind.DeadlineWrap, detail, at)
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page?.events).toEqual([{ at: at.toISOString(), kind: `stop-request`, detail }])
   })
 })
@@ -336,7 +336,7 @@ Deno.test(`a run of the new engine shows its own note on the timeline`, async ()
     await insertRun(sql, RUN)
     const at = new Date(`2026-11-11T21:30:00.000Z`)
     await addEvent(sql, RUN.id, RunEventKind.Note, `merged the first step`, at)
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page?.events).toEqual([
       { at: at.toISOString(), kind: `note`, detail: `merged the first step` },
     ])
@@ -368,7 +368,7 @@ Deno.test(`a run of the new engine shows its push and what came of it, as readab
     const held = `held: 3 good-news pushes went out today`
     const sent = new Date(`2026-11-11T21:31:00.000Z`)
     await addEvent(sql, RUN.id, RunEventKind.PushSent, `${request.id} ${held}`, sent)
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page?.events).toEqual([
       { at: asked.toISOString(), kind: `push-request`, detail: `Merged #12\nCI green` },
       { at: sent.toISOString(), kind: `push-sent`, detail: held },
@@ -391,7 +391,7 @@ Deno.test(`a run of the new engine lists the owner's messages oldest first, each
     await addEvent(sql, RUN.id, RunEventKind.MessageDelivered, first, at(16))
     await addEvent(sql, RUN.id, RunEventKind.MessageDelivered, first, at(15))
     await addEvent(sql, RUN.id, RunEventKind.Note, first, at(17))
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page?.messages).toEqual([
       {
         id: first,
@@ -406,7 +406,7 @@ Deno.test(`a run of the new engine lists the owner's messages oldest first, each
 
 Deno.test(`a run of the old engine lists no messages`, async () => {
   await withMirror(async (_sql, app) => {
-    expect((await readEngineRun(app, RUN_ID, NOW))?.messages).toEqual([])
+    expect((await readEngineRun(app, RUN_ID, NOW, null))?.messages).toEqual([])
   })
 })
 
@@ -416,7 +416,7 @@ Deno.test(`a run of the old engine shows its handoff nudge on the page and to th
     await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
       VALUES (9001, ${RUN_ID}, ${at}, ${`handoff-nudge`}, ${`90 min since launch`})`
     const nudge = { kind: `handoff-nudge`, detail: `90 min since launch` }
-    const page = await readEngineRun(app, RUN_ID, NOW)
+    const page = await readEngineRun(app, RUN_ID, NOW, null)
     expect(page?.events.at(-1)).toEqual({ at: at.toISOString(), ...nudge })
     const mirrored = await getMirroredRun(app, RUN_ID)
     expect(mirrored?.events.at(-1)).toMatchObject(nudge)

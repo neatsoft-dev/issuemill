@@ -204,6 +204,19 @@ export async function readRunGroup(sql: postgres.Sql, run: RunOwner): Promise<st
 }
 
 /**
+ * Whether `scope` sees a run: whether it sees the run's group now ({@link runGroup}), with the
+ * projects' and accounts' groups read once with `sql`, such as a read's snapshot.
+ */
+export async function readRunScope(
+  sql: postgres.Sql,
+  scope: GroupScope,
+): Promise<(run: RunOwner) => boolean> {
+  const owners = await readProjectGroups(sql)
+  const accounts = await readAccountGroups(sql)
+  return (run) => inScope(scope, runGroup(run, owners, accounts))
+}
+
+/**
  * The live groups `scope` sees, by name, each with its accounts the host has a sign-in for and
  * each account's coding agent: where an account or a project may move, and what Add project offers.
  */

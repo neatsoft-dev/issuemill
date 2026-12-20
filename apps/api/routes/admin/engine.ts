@@ -41,6 +41,7 @@ export const engineAdminModule: AdminApiModule = {
     createAdminEngineRoutes({
       limit,
       overview: () => readEngineOverview(sql, now()),
-      run: (id) => readEngineRun(sql, id, now()),
+      // Every group's run, as the host sees it: the admin overview has no groups yet.
+      run: (id) => readEngineRun(sql, id, now(), null),
     }),
 }

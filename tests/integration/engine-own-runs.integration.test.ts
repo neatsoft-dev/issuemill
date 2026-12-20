@@ -440,7 +440,7 @@ Deno.test(`a new run's page shows its issue and its queue title`, async () => {
   await withSchema(async (sql) => {
     await queued(sql, BUSY_ISSUE)
     const id = await newRun(sql)
-    expect(await readEngineRun(sql, id, NOW)).toMatchObject({
+    expect(await readEngineRun(sql, id, NOW, null)).toMatchObject({
       issue: BUSY_ISSUE,
       title: `Fix it`,
       project: `shop`,

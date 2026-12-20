@@ -217,8 +217,8 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(group === OTHER_GROUP ? null : projectList)
     },
-    runs: (request, format, language) => {
-      calls.push([`runs`, request, format, language])
+    runs: (request, format, language, viewer) => {
+      calls.push([`runs`, request, format, language, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(runListPage(list, request, (one) => one.title ?? one.name))
     },
@@ -228,8 +228,8 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(spendPage)
     },
-    run: (id, now) => {
-      calls.push([id, now])
+    run: (id, now, viewer) => {
+      calls.push([id, now, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === RUN_ID ? run : null)
     },
@@ -397,14 +397,14 @@ describe(`engine routes`, () => {
     expect((await getProject(app, `seed`)).status).toBe(500)
   })
 
-  it(`answers a run's page to an operator, read as of now`, async () => {
+  it(`answers a run's page to an operator, read as of now and cut to the signed-in viewer`, async () => {
     const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
     const { app, calls, limited } = buildApp(operator)
     const response = await getRun(app, RUN_ID)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(run)
-    expect(calls).toEqual([[RUN_ID, NOW]])
+    expect(calls).toEqual([[RUN_ID, NOW, { id: 7, role: UserRole.OPERATOR }]])
     expect(limited).toHaveLength(1)
   })
 
@@ -427,7 +427,7 @@ describe(`engine routes`, () => {
 
     expect(response.status).toBe(404)
     expect((await apiError(response)).message).toBe(RUN_NOT_FOUND)
-    expect(calls).toEqual([[unknown, NOW]])
+    expect(calls).toEqual([[unknown, NOW, { id: 7, role: UserRole.OPERATOR }]])
   })
 
   it(`answers 404 for an id that is no UUID and reads nothing`, async () => {
@@ -471,7 +471,7 @@ describe(`engine routes`, () => {
     expect(limited).toHaveLength(1)
   })
 
-  it(`passes the search, the filters, the period's start, the reader's format and language to the read`, async () => {
+  it(`passes the search, the filters, the period's start, the reader's format, language and viewer to the read`, async () => {
     const { app, calls } = buildApp(operator)
     const since = `2026-11-11T17:00:00.000Z`
     await getRuns(
@@ -489,6 +489,7 @@ describe(`engine routes`, () => {
       },
       { timeZone: `Asia/Ho_Chi_Minh`, locale: `ar`, hourCycle: `h12` },
       `ar`,
+      { id: 7, role: UserRole.OPERATOR },
     ]])
   })
 

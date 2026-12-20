@@ -122,10 +122,18 @@ export interface RunScope {
   since: number | null
 }
 
+/** What the three menus read of a run. */
+type RunFacets = Pick<RunListRow, `status` | `project` | `mode`>
+
 /** Whether `run` passes every filter except `except`'s. */
 function keeps(run: RunListRow, filters: RunFilters, scope: RunScope, except?: RunMenu): boolean {
   if (scope.hits !== null && !scope.hits.has(run)) return false
   if (scope.since !== null && Date.parse(run.startedAt) < scope.since) return false
+  return keepsFacets(run, filters, except)
+}
+
+/** Whether a run with these facets passes the menus' filters except `except`'s. */
+function keepsFacets(run: RunFacets, filters: RunFilters, except?: RunMenu): boolean {
   if (except !== `status` && filters.status.length > 0 && !filters.status.includes(run.status)) {
     return false
   }
@@ -181,22 +189,67 @@ export function menuCounts(
 ): Map<string, number> {
   const counts = new Map<string, number>()
   for (const run of runs) {
-    if (!keeps(run, filters, scope, menu)) continue
-    const value = menu === `status`
-      ? run.status
-      : menu === `project`
-      ? run.project
-      : KINDS.find((kind) => kind.mode === run.mode)?.value
-    if (value !== undefined) counts.set(value, (counts.get(value) ?? 0) + 1)
+    if (keeps(run, filters, scope, menu)) addCount(counts, run, menu, 1)
   }
   return counts
+}
+
+/** Adds `weight` to the count of the choice `run` has in `menu`. */
+function addCount(counts: Map<string, number>, run: RunFacets, menu: RunMenu, weight: number) {
+  const value = menu === `status`
+    ? run.status
+    : menu === `project`
+    ? run.project
+    : KINDS.find((kind) => kind.mode === run.mode)?.value
+  if (value !== undefined) counts.set(value, (counts.get(value) ?? 0) + weight)
+}
+
+/**
+ * The runs of one project, status and kind, counted: all of them, and those that started at or
+ * after the period's start. A stand-in for that many rows of {@link runListPage}'s input.
+ */
+export interface RunGroup extends RunFacets {
+  count: number
+  sinceCount: number
+}
+
+/**
+ * What {@link runListPage} answers besides the page, worked out from run groups instead of every
+ * run, by the same rules: the total, each menu's counts and each menu's choices.
+ */
+export function groupedMenus(
+  groups: readonly RunGroup[],
+  filters: RunFilters,
+  since: number | null,
+): Pick<RunListPage, `total` | `counts` | `choices`> {
+  const weight = (group: RunGroup) => since === null ? group.count : group.sinceCount
+  const counts = (menu: RunMenu) => {
+    const found = new Map<string, number>()
+    for (const group of groups) {
+      if (keepsFacets(group, filters, menu)) addCount(found, group, menu, weight(group))
+    }
+    for (const [value, count] of found) if (count === 0) found.delete(value)
+    return Object.fromEntries(found)
+  }
+  return {
+    total: groups.reduce(
+      (sum, group) => sum + (keepsFacets(group, filters) ? weight(group) : 0),
+      0,
+    ),
+    counts: { status: counts(`status`), project: counts(`project`), kind: counts(`kind`) },
+    choices: {
+      status: statusChoices(groups, filters.status),
+      project: projectChoices(groups, filters.project),
+      kind: kindChoices(groups, filters.kind).map((kind) => kind.value),
+    },
+  }
 }
 
 /**
  * The statuses the status menu offers: the known ones in the spec's order, then any other the runs
  * have, each only when some run has it or it is chosen.
  */
-export function statusChoices(runs: readonly RunListRow[], chosen: readonly string[]): string[] {
+export function statusChoices(runs: readonly RunFacets[], chosen: readonly string[]): string[] {
   const present = new Set([...runs.map((run) => run.status), ...chosen])
   return [
     ...RUN_STATUSES.filter((status) => present.has(status)),
@@ -205,14 +258,14 @@ export function statusChoices(runs: readonly RunListRow[], chosen: readonly stri
 }
 
 /** The projects the project menu offers: those the runs have, and the chosen one, by name. */
-export function projectChoices(runs: readonly RunListRow[], chosen: string | null): string[] {
+export function projectChoices(runs: readonly RunFacets[], chosen: string | null): string[] {
   const names = new Set(runs.map((run) => run.project))
   if (chosen !== null) names.add(chosen)
   return [...names].sort((a, b) => a.localeCompare(b))
 }
 
 /** The kinds the kind menu offers: those the runs have, and the chosen one. */
-export function kindChoices(runs: readonly RunListRow[], chosen: string | null): RunKind[] {
+export function kindChoices(runs: readonly RunFacets[], chosen: string | null): RunKind[] {
   const modes = new Set(runs.map((run) => run.mode))
   return KINDS.filter((kind) => modes.has(kind.mode) || kind.value === chosen)
 }
