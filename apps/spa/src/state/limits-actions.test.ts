@@ -463,6 +463,16 @@ describe(`A Limits page's live switches`, () => {
     expect(page.liveMessage(`shop`).value).toBeNull()
     expect(seen.applied).toEqual([])
   })
+
+  it(`after a lost connection keep the old mode and say to check it and try again`, async () => {
+    const { seen, page } = fakeEngine({ setLive: () => Promise.reject(new Error(`offline`)) })
+    await page.changeLive(`seed`, true)
+    expect(page.liveMessage(`seed`).value).toBe(
+      `Couldn't change Live. Check your connection, then try again.`,
+    )
+    expect(seen.applied).toEqual([])
+    expect(seen.toasts).toEqual([])
+  })
 })
 
 describe(`The Limits page's writes`, () => {
