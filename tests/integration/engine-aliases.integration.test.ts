@@ -56,7 +56,7 @@ async function aliasPass(sql: postgres.Sql, github: GitHub) {
     const lines: string[] = []
     const canon = await repoAliases(tx, github, lines)
     const rows: Rows = {
-      items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
+      items: new Map((await readItems(tx, NOW)).map((item) => [item.issue, item])),
       changed: new Set(),
       handoffGone: new Set(),
     }
@@ -90,6 +90,20 @@ Deno.test(`a row under a new name is deleted when its registered name has a row,
     expect(lines).toEqual([`deleted acme/new#5: acme/old#5 holds the issue`])
     expect(await stored(sql)).toEqual([
       { issue: `acme/old#5`, project: `old`, status: QueueStatus.Waiting },
+    ])
+  })
+})
+
+Deno.test(`an aged-out registered row still takes precedence over an alias`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await row(sql, `acme/new#5`)
+    await row(sql, `acme/old#5`, QueueStatus.Done)
+    await sql`UPDATE queue_items SET updated_at = updated_at - interval '31 days'
+      WHERE issue = 'acme/old#5'`
+    await aliasPass(sql, ghCli(renamed().exec))
+    expect(await stored(sql)).toEqual([
+      { issue: `acme/old#5`, project: `old`, status: QueueStatus.Done },
     ])
   })
 })

@@ -507,7 +507,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       decisions.push(...await releaseDecisions(tx, inputs, now))
     }
     const rows: Rows = {
-      items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
+      items: new Map((await readItems(tx, now)).map((item) => [item.issue, item])),
       changed: new Set(),
       handoffGone: new Set(),
     }
@@ -656,6 +656,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     const ended = decisions.find((decision) => decision.kind === DecisionKind.Stopped)
     await recordPass(tx, {
       tickId,
+      open: swept.open,
       startedAt: now,
       endedAt: deps.now(),
       decisions,

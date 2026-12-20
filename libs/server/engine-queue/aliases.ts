@@ -123,7 +123,8 @@ export async function mergeAliases(
     const issue = canon(item.issue)
     if (issue !== item.issue) {
       const alias = item.issue
-      if (rows.items.has(issue)) {
+      // A registered terminal row may have aged out of readItems but still owns the unique key.
+      if ((await tx`SELECT 1 FROM queue_items WHERE issue = ${issue}`).length) {
         const done = await unlessChanged(
           tx,
           (inner) => inner`DELETE FROM queue_items WHERE id = ${item.id}`,

@@ -463,11 +463,12 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
       const { project, issue } = candidate
       if (!project) return
       const free = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
-        if (await readOwnPause(tx, starter.now()) || !(await liveProjects(tx)).has(project)) {
+        const now = starter.now()
+        if (await readOwnPause(tx, now) || !(await liveProjects(tx)).has(project)) {
           return false
         }
         if ((await tx`SELECT 1 FROM project_stops WHERE project = ${project}`).length) return false
-        const items = await readItems(tx)
+        const items = await readItems(tx, now)
         const item = items.find((row) => row.issue === issue)
         const queued = candidate.kind === DecisionKind.Start
         if (queued && item?.status !== QueueStatus.Queued) return false

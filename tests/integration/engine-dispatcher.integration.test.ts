@@ -969,7 +969,7 @@ Deno.test(`an exclusive blocked item keeps its run after a settle and holds its 
     await sql`UPDATE queue_items SET exclusive = TRUE`
     await settleOf(sql, id, RunStatus.Blocked, { summary: `Which one?` })
     expect(await settledOf(sql)).toMatchObject({ status: QueueStatus.Blocked, run_id: id })
-    const items = await sql.begin((tx) => readItems(tx))
+    const items = await sql.begin((tx) => readItems(tx, NOW))
     const other = { project: `shop`, issue: `acme/shop#2`, exclusive: false, source: `p1` }
     const inputs = { ceiling: null, limits: new Map([[`shop`, 2]]), running: [] }
     expect(noLeadRoom(other, items, inputs, [])).toEqual({
@@ -1159,7 +1159,7 @@ for (const status of [QueueStatus.Queued, QueueStatus.Claimed]) {
         last_run_status = ${RunStatus.Parked}`
       const before = await settledOf(sql)
       await sql.begin(async (tx) => {
-        const [item] = await readItems(tx)
+        const [item] = await readItems(tx, NOW)
         expect(item).toMatchObject({ handoff: `H`, attempts: 1, merges, runId: before.run_id })
         await saveItem(tx, { ...item, handoff: `x`, attempts: 9, merges: null, runId: null }, NOW)
       })
@@ -1740,7 +1740,7 @@ Deno.test(`a tick that read a row before it was claimed cannot overwrite the cla
     await queueRow(sql, QueueStatus.Queued)
     const runId = uuidV7()
     const write = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
-      const [item] = await readItems(tx) as QueueItem[]
+      const [item] = await readItems(tx, NOW) as QueueItem[]
       expect(await claimItem(sql, ISSUE, runId, AFTER_LEASE, NOW)).toBe(true)
       await saveItem(tx, { ...item, title: `Stale` }, NOW)
     })
@@ -1861,6 +1861,18 @@ Deno.test(`a pass fails when a save fails with an error other than a changed row
     const log = await passWith(sql, sql)
     expect(log.at(-1)).toMatch(/^dispatcher: tick failed: /)
     expect(log.at(-1)).toContain(`refused by the test`)
+  })
+})
+
+Deno.test(`reopening an aged-out issue keeps a concurrent writer's change`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Done)
+    await sql`UPDATE queue_items SET updated_at = updated_at - interval '31 days'`
+    const log = await passWith(sql, writtenDuringPass(sql, settleIssue))
+    expect(log.at(-1)).toContain(`kept ${ISSUE} as it changed during the pass`)
+    const [row] = await sql`SELECT status, reason FROM queue_items WHERE issue = ${ISSUE}`
+    expect({ ...row }).toEqual({ status: QueueStatus.Waiting, reason: `asked the owner` })
   })
 })
 
@@ -1986,7 +1998,7 @@ const later = (ms: number) => new Date(NOW.getTime() + ms)
 
 /** `ISSUE`'s row as the next pass reads it, in a transaction of its own. */
 const readIssue = (sql: postgres.Sql) =>
-  sql.begin(async (tx) => (await readItems(tx))[0]) as Promise<QueueItem>
+  sql.begin(async (tx) => (await readItems(tx, NOW))[0]) as Promise<QueueItem>
 
 /** Saves `item` at `now` in a READ COMMITTED transaction; answers whether it was saved. */
 const saveAt = (sql: postgres.Sql, item: QueueItem, now: Date) =>

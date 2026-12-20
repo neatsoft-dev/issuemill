@@ -13,6 +13,7 @@ import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { tick } from "@server/engine-queue/tick.ts"
+import { readItems } from "@server/engine-queue/store.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -381,6 +382,107 @@ Deno.test(`a pass deletes decisions and summary rows older than 30 days and keep
     expect((await sql`SELECT at FROM tick_decisions WHERE reason = 'old'`).map((r) => r.at))
       .toEqual([ago(29)])
     expect((await passes(sql)).map((row) => row.started_at)).toEqual([ago(29), NOW])
+  })
+})
+
+const boundary = new Date(NOW.getTime() - 30 * 86_400_000)
+const old = new Date(boundary.getTime() - 1)
+
+Deno.test(`retention skips only terminal rows older than 30 days without deleting them`, async () => {
+  await withSchema(async (sql) => {
+    const { Done, Dropped, Queued, Waiting, Claimed, Blocked } = QueueStatus
+    const kept = [Done, Dropped, Queued, Waiting, Claimed, Blocked]
+    for (const [i, status] of [Done, Dropped, ...kept].entries()) {
+      await settledRow(sql, `${SHOP}#${i}`, {})
+      const at = i === 2 || i === 3 ? boundary : old
+      await sql`UPDATE queue_items SET status = ${status}, updated_at = ${at},
+        run_id = ${uuidV7()}, lease_until = ${NOW} WHERE issue = ${SHOP + `#${i}`}`
+    }
+    const rows = await sql.begin((tx) => readItems(tx, NOW))
+    expect(rows.map((row) => row.status)).toEqual(kept)
+    expect(await sql`SELECT id FROM queue_items`).toHaveLength(8)
+  })
+})
+
+Deno.test(`retention requeues reopened old rows once without their handoffs and protects recent done work`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 3)
+    await planned(sql)
+    for (const n of [1, 2, 3, 4]) {
+      await settledRow(sql, `${SHOP}#${n}`, { handoff: `stale` })
+      await sql`UPDATE queue_items SET status = ${n === 2 ? QueueStatus.Dropped : QueueStatus.Done},
+        updated_at = ${n === 3 ? NOW : old} WHERE issue = ${SHOP + `#${n}`}`
+    }
+    const ids = await sql`SELECT id FROM queue_items ORDER BY issue`
+    for (let pass = 0; pass < 2; pass++) {
+      await tick(deps(sql, github(P1(1), P1(2), P1(3))))
+      const rows = await sql`SELECT id, status, handoff FROM queue_items ORDER BY issue`
+      expect(rows.map(({ id }) => ({ id }))).toEqual(ids)
+      expect(rows.map((row) => [row.status, row.handoff])).toEqual([
+        [QueueStatus.Queued, null],
+        [QueueStatus.Queued, null],
+        [QueueStatus.Done, `stale`],
+        [QueueStatus.Done, `stale`],
+      ])
+    }
+  })
+})
+
+Deno.test(`retention prunes inactive PRs only after a sweep and keeps open PRs and red-CI actions`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const item = `${SHOP}#1`
+    const runId = uuidV7()
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, issue, cause)
+      VALUES (${runId}, 'lead', 3, 'opus', 'medium', '/', 600, 1, 1, ${old}, ${old}, ${RunStatus.Done},
+        ${item}, 'red-ci')`
+    await sql`INSERT INTO asks (id, project, issue, source, kind, question, created_at)
+      VALUES (${uuidV7()}, 'shop', ${item}, ${`run:${runId}`}, 'action', 'Fix?', ${old})`
+    for (const [i, at] of [old, boundary, NOW, old, old].entries()) {
+      const pr = i === 4 ? GATE_PR : `${SHOP}#${i}`
+      await sql`INSERT INTO gate_adoptions VALUES (${pr}, ${HEAD}, ${at})`
+      await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
+        VALUES (${pr}, ${HEAD}, 2, ${at}, ${i === 3 ? item : null})`
+    }
+    const fake = gatePassed(github())
+    await tick(deps(sql, fake))
+    expect(await adoptions(sql)).toHaveLength(5)
+    expect(await sql`SELECT pr FROM ci_red_heads`).toHaveLength(5)
+    await sweepDue(sql)
+    await tick(deps(sql, fake))
+    const kept = [GATE_PR, `${SHOP}#1`, `${SHOP}#2`]
+    expect((await sql`SELECT pr FROM gate_adoptions ORDER BY pr`).map((r) => r.pr)).toEqual(kept)
+    expect((await sql`SELECT pr FROM ci_red_heads ORDER BY pr`).map((r) => r.pr))
+      .toEqual([...kept, `${SHOP}#3`])
+  })
+})
+
+Deno.test(`retention preserves parked suppression and continuation ancestors past 30 days`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await meta(sql, `paused`, `owner away`)
+    const parent = await parked(sql)
+    const middle = uuidV7()
+    const child = uuidV7()
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, result)
+      VALUES (${child}, 'lead', 3, 'opus', 'medium', '/', 600, 1, 1, ${old}, ${old}, ${RunStatus.Parked},
+        '{"handoff":"continue"}')`
+    await sql`INSERT INTO tick_parked_events (id, parked_id, kind, detail, at) VALUES
+      (${uuidV7()}, ${uuidV7()}, 2, 'gone', ${old}),
+      (${uuidV7()}, ${uuidV7()}, 2, 'boundary', ${boundary}),
+      (${uuidV7()}, ${uuidV7()}, 2, 'fresh', ${NOW}),
+      (${uuidV7()}, ${parent}, 3, 'closed', ${old}),
+      (${uuidV7()}, ${child}, 2, 'refused', ${old}),
+      (${uuidV7()}, ${uuidV7()}, 1, ${middle}, ${old}),
+      (${uuidV7()}, ${middle}, 1, ${child}, ${old})`
+    await tick(deps(sql, github()))
+    expect((await sql`SELECT detail FROM tick_parked_events`).map((r) => r.detail).sort())
+      .toEqual([`boundary`, `fresh`, `closed`, `refused`, middle, child].sort())
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    expect(inputs.parked.map((p) => [p.id, p.continuations])).toEqual([[child, 2]])
   })
 })
 

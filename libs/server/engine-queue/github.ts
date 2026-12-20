@@ -146,6 +146,9 @@ export type WaitingPull = typeof WaitingPull.infer
 /** The fields the gate sweep takes of a pull request (`GateView`). */
 export const GATE_PR_FIELDS = `author,headRefOid,comments,closingIssuesReferences,title,url`
 
+/** GitHub search returns at most this many PRs. */
+export const OPEN_PULLS_MAX = 1000
+
 /** An open pull request as `gh search prs --json number,repository,url` lists it. */
 export const SearchedPull = type({
   number: `number.integer > 0`,
@@ -1296,7 +1299,7 @@ export function ghCli(exec: Exec): GitHub {
           `open`,
           // GitHub search lists at most 1,000; the owner has had more than 100 open at once.
           `--limit`,
-          `1000`,
+          String(OPEN_PULLS_MAX),
           `--json`,
           `number,repository,url`,
         ],

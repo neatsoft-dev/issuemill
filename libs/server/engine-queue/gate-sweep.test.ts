@@ -87,6 +87,7 @@ Deno.test(`a PR by the owner whose gate passed on its head is found under its ow
   const result = await find(github({ [PR]: view() }))
   expect(result).toEqual({
     found: [{ pr: PR, head: HEAD, item: PR, title: `feat: thing` }],
+    open: [PR],
     lines: [],
   })
 })
@@ -94,31 +95,32 @@ Deno.test(`a PR by the owner whose gate passed on its head is found under its ow
 Deno.test(`a newer agent comment saying the gate failed leaves the PR`, async () => {
   const failed = owner(`${AGENT}\nThe reviewer gate failed: two findings.`)
   const result = await find(github({ [PR]: view({ comments: [passed(), failed] }) }))
-  expect(result).toEqual({ found: [], lines: [] })
+  expect(result).toEqual({ found: [], lines: [], open: [PR] })
 })
 
 Deno.test(`a marker another account, the owner's bot or a deleted account wrote leaves the PR`, async () => {
   const stranger = { ...passed(), author: { login: `stranger` } }
   const bot = { ...passed(), author: { login: `acme-bot` } }
   for (const comments of [[stranger], [bot], [{ author: null, body: passed().body }]]) {
-    expect(await find(github({ [PR]: view({ comments }) }))).toEqual({ found: [], lines: [] })
+    expect(await find(github({ [PR]: view({ comments }) })))
+      .toEqual({ found: [], lines: [], open: [PR] })
   }
 })
 
 Deno.test(`a marker in an owner comment without the agent lead leaves the PR`, async () => {
   const unmarked = owner(`Gate passed.\n<!-- gate-passed ${HEAD} -->`)
   const result = await find(github({ [PR]: view({ comments: [unmarked] }) }))
-  expect(result).toEqual({ found: [], lines: [] })
+  expect(result).toEqual({ found: [], lines: [], open: [PR] })
 })
 
 Deno.test(`a marker naming an older commit than the head leaves the PR`, async () => {
   const result = await find(github({ [PR]: view({ comments: [passed(OLD)] }) }))
-  expect(result).toEqual({ found: [], lines: [] })
+  expect(result).toEqual({ found: [], lines: [], open: [PR] })
 })
 
 Deno.test(`a PR another account opened is left`, async () => {
   const result = await find(github({ [PR]: view({ author: { login: `stranger` } }) }))
-  expect(result).toEqual({ found: [], lines: [] })
+  expect(result).toEqual({ found: [], lines: [], open: [PR] })
 })
 
 Deno.test(`a PR outside the owner's repositories is never read`, async () => {
@@ -196,6 +198,7 @@ Deno.test(`a PR listed under its repository's new name is found under the name t
       title: `feat: thing`,
       listedAs: `acme/abacus`,
     }],
+    open: [`acme/tally#485`],
     lines: [],
   })
 })
@@ -246,6 +249,7 @@ Deno.test(`a failed repository lookup is a line, and every PR is still found und
   const fake = renamed(undefined, { [PR]: view() })
   fake.failing.add(`acme/tally`)
   const result = await findGatePassed(ghCli(fake.exec), [`tally`])
+  expect(result.open).toBeUndefined()
   expect(result.found.map(({ pr, item }) => [pr, item])).toEqual([
     [`acme/abacus#485`, `acme/abacus#481`],
     [PR, PR],
@@ -284,6 +288,13 @@ Deno.test(`a gate-passed PR past the first 100 open PRs is found`, async () => {
   const fake = github({ [PR]: view() }, [...others, PR])
   for (const ref of others) fake.gateViews.set(ref, view({ comments: [] }))
   expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`a search at GitHub's limit gives no open list for pruning`, async () => {
+  const refs = Array.from({ length: 1000 }, (_, i) => `acme/rostok#${i + 1}`)
+  const fake = github({}, refs)
+  for (const ref of refs) fake.gateViews.set(ref, view({ comments: [] }))
+  expect((await find(fake)).open).toBeUndefined()
 })
 
 Deno.test(`a failed search is a line and reads no PR`, async () => {

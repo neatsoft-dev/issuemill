@@ -16,7 +16,7 @@ import type postgres from "postgres"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { saysGateFailed } from "@server/engine-waiting/classify.ts"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
-import type { GateView, GitHub } from "./github.ts"
+import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
@@ -76,6 +76,8 @@ export interface GatePassed {
 export interface SweepFound {
   found: GatePassed[]
   lines: string[]
+  /** All open PRs, including those without a gate, when the search and name lookups completed. */
+  open?: string[]
 }
 
 const message = (error: unknown) =>
@@ -151,11 +153,13 @@ export async function findGatePassed(
   })
   const listed = new Set(own.map((hit) => hit.repository.nameWithOwner))
   const names = await registeredNames(github, listed, registered, out.lines)
+  if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
   for (const hit of own) {
     const pr = `${hit.repository.nameWithOwner}#${hit.number}`
     const listedAs = hit.repository.nameWithOwner
     const old = names.get(listedAs)
     const registeredRef = (ref: string) => old ? underRepo(ref, old, listedAs) : ref
+    out.open?.push(registeredRef(pr))
     try {
       const view = await github.gateView(pr)
       const head = view.headRefOid

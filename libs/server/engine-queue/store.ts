@@ -3,7 +3,7 @@
  * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains`, `tick_release_steps`,
  * `tick_parked_events`, `tick_plan_inputs` and `ci_red_heads`, and the blocker states of
  * `issue_links` (`2026_12_16_0035_issue_links.sql`). Plain queries, one per need; the tick
- * decides. Never an `engine_*` table: those belong to the mirror.
+ * decides. Never writes an `engine_*` table: those belong to the mirror.
  *
  * @module
  */
@@ -28,9 +28,12 @@ import type { RedMain, StreakStep } from "./red-main.ts"
 import type { ReleaseStep } from "./releases.ts"
 import type { BriefItem } from "./starter.ts"
 
-/** Every queue row, lowest rank first. */
-export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[]> {
-  const rows = await tx`SELECT * FROM queue_items ORDER BY rank, issue`
+/** Active rows and the last 30 days of terminal rows, lowest rank first. */
+export async function readItems(tx: postgres.TransactionSql, now: Date): Promise<QueueItem[]> {
+  const rows = await tx`SELECT * FROM queue_items
+    WHERE status NOT IN (${QueueStatus.Done}, ${QueueStatus.Dropped})
+       OR updated_at >= ${new Date(now.getTime() - TICK_KEEP_MS)}
+    ORDER BY rank, issue`
   return rows.map(queueItem)
 }
 
@@ -134,7 +137,8 @@ export const keptLine = (issue: string) => `kept ${issue} as it changed during t
  * `item.updatedAt` with the old queue's time). A row another writer changed or deleted since stays
  * as that writer left it, and is never inserted again. An item new to the pass (`updatedAt` is
  * `null`) updates the row the pass itself inserted at `now`, else inserts one; a row another writer
- * made for that issue wins. Runs through {@link unlessChanged}, as a REPEATABLE READ pass refuses a
+ * made for that issue wins. Only a terminal row omitted by readItems can be reused, with the
+ * new item's clean run state. Runs through {@link unlessChanged}, as a REPEATABLE READ pass refuses a
  * write to a row committed after its first read. Answers whether the row was saved.
  */
 export async function saveUnlessChanged(
@@ -162,7 +166,13 @@ export async function saveUnlessChanged(
       VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
         ${item.rank}, ${item.status}, ${item.reason}, ${item.waitsOn}::text[],
         ${item.exclusive}, ${now}, ${now})
-      ON CONFLICT (issue) DO NOTHING`
+      ON CONFLICT (issue) DO UPDATE SET title = excluded.title, source = excluded.source,
+        rank = excluded.rank, status = excluded.status, reason = excluded.reason,
+        waits_on = excluded.waits_on, exclusive = excluded.exclusive, planned_at = excluded.planned_at,
+        updated_at = excluded.updated_at, handoff = NULL, watches = NULL, merges = NULL,
+        attempts = 0, run_id = NULL, lease_until = NULL, last_run_status = NULL
+      WHERE queue_items.status IN (${QueueStatus.Done}, ${QueueStatus.Dropped})
+        AND queue_items.updated_at < ${new Date(now.getTime() - TICK_KEEP_MS)}`
     return inserted.count > 0
   }) ?? false
 }
@@ -346,15 +356,13 @@ export async function insertDecisions(
   }`
 }
 
-/**
- * How long the tick keeps its decisions, summary rows and held passes, as the old engine keeps its
- * `load_holds`.
- */
+/** How long the tick keeps inactive history in its working set. */
 export const TICK_KEEP_MS = 30 * 86_400_000
 
 /** One pass's summary: its start and end, every decision it made and why it stopped or held. */
 export interface PassSummary {
   tickId: string
+  open?: string[]
   startedAt: Date
   endedAt: Date
   decisions: readonly Pick<Decision, `kind`>[]
@@ -363,15 +371,33 @@ export interface PassSummary {
 
 /**
  * Records a pass's summary row, its decisions counted by kind (the skipped ones too, though most
- * are no row), and deletes the decisions and summary rows older than {@link TICK_KEEP_MS}.
+ * are no row), and deletes inactive history older than {@link TICK_KEEP_MS}.
  */
 export async function recordPass(
   tx: postgres.TransactionSql,
-  { tickId, startedAt, endedAt, decisions, stop }: PassSummary,
+  { tickId, startedAt, endedAt, decisions, stop, open }: PassSummary,
 ): Promise<void> {
   const before = new Date(startedAt.getTime() - TICK_KEEP_MS)
   await tx`DELETE FROM tick_decisions WHERE at < ${before}`
   await tx`DELETE FROM tick_passes WHERE started_at < ${before}`
+  if (open) {
+    await tx`DELETE FROM gate_adoptions WHERE adopted_at < ${before}
+      AND pr <> ALL(${open}::text[])`
+    // closeGoneRedActions needs every PR for an open action, even the last closed one.
+    await tx`DELETE FROM ci_red_heads h WHERE at < ${before} AND pr <> ALL(${open}::text[])
+      AND NOT EXISTS (SELECT 1 FROM runs r JOIN asks a ON a.source = 'run:' || r.id
+        WHERE r.cause = 'red-ci' AND r.issue = h.item AND a.kind = 'action' AND a.closed_at IS NULL)`
+  }
+  // A parked run still needs its refusals and stop markers. A continuation can itself park,
+  // so retain its chain back to the first parent even if intermediate runs have disappeared.
+  await tx`WITH RECURSIVE needed(id) AS (
+      SELECT id::text FROM engine_runs WHERE status = 'parked'
+      UNION SELECT id::text FROM runs WHERE status IN (${RunStatus.Parked}, ${RunStatus.Running})
+      UNION SELECT e.parked_id::text FROM tick_parked_events e JOIN needed n ON n.id = e.detail
+        WHERE e.kind = ${ParkedEventKind.Continued}
+    )
+    DELETE FROM tick_parked_events WHERE at < ${before}
+      AND parked_id::text NOT IN (SELECT id FROM needed)`
   const counts: Record<string, number> = {}
   for (const { kind } of decisions) counts[kind] = (counts[kind] ?? 0) + 1
   await tx`

@@ -539,8 +539,20 @@ Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHu
 `duration_ms` up to that write, its decisions counted by kind (`counts`, keyed by the
 `tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
 `stopped` row, else its stop or load hold, `NULL` when it ran to the end. Then it deletes the rows
-of `tick_decisions`, `tick_passes` and `tick_load_holds` older than 30 days. A dry run rolls back,
-so it keeps neither.
+of `tick_decisions` and `tick_passes` older than 30 days. A held pass also prunes
+`tick_load_holds` on that schedule. A dry run rolls back all writes.
+
+The same 30 days, measured from the pass start, apply to inactive queue history.
+
+- `queue_items` keeps every row. The tick and dispatcher skip done and dropped rows last updated
+  more than 30 days ago. If the issue becomes eligible again, the tick reuses its row with a
+  fresh run state. Recent done rows still prevent another start.
+- `gate_adoptions` and `ci_red_heads` lose older rows only for PRs absent from a complete gate
+  sweep. A skipped sweep, failed search or repository lookup, or a search at GitHub's limit
+  defers cleanup. An open red-CI action keeps its item's PR history until the action closes.
+- `tick_parked_events` loses older events except those of parked runs, running continuations
+  and their ancestors. Those events suppress repeat starts and count refusals and continuations.
+- `issue_links` has no age cutoff. An open issue can still depend on an old link.
 
 ### Condition wakes
 
