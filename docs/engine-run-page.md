@@ -1,10 +1,11 @@
 # A run's page
 
-A run's page shows an operator one run of the old engine: its report, its facts and its progress
-notes, read from the [engine mirror](engine-mirror.md). A run of the new engine
-([engine runs](engine-runs.md)) the mirror does not hold has a page too, read from `runs` and
-`run_events`. It updates itself when a mirror pass
-changes rows, so the status, the activity line and the cost follow a running run.
+A run's page shows an operator one run of either engine: its report, its facts and its progress
+notes. A run of the old engine is read from the [engine mirror](engine-mirror.md), and a run of
+the new engine ([engine runs](engine-runs.md)), which the mirror does not hold, from `runs` and
+`run_events`. Previous and next step through the runs of both engines together, by start time.
+It updates itself when a mirror pass changes rows, so the status, the activity line and the cost
+follow a running run.
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
 
@@ -61,13 +62,14 @@ When the server cannot be reached (no network, or a proxy's 502), the SPA shows 
 of the run with a notice and the copy's time, online too: a running run then shows no "Now:" line
 and no "Working now", and its duration stops at the copy's time. A refusal clears the run and says
 the server refused; a failure with no copy says to check the connection, never the raw error. A
-run the mirror does not hold (404 `not_found`) says "Run not found" and deletes the copy.
+run neither engine holds (404 `not_found`) says "Run not found" and deletes the copy.
 
 In the SPA, while single-key shortcuts are on, `m` opens the message form, `p` opens the pull
 request, `i` the issue on
 GitHub, `.` pauses or resumes following the timeline, `s` opens the Stop dialog, `[` opens the
-previous run (the one that started before it) and `]` the next one, in the Runs page's order,
-among the runs the reader's groups see. At
+previous run (the one that started before it, of either engine) and `]` the next one, in the
+order of start time, then id (unlike the Runs page, running runs do not come first), among the
+runs the reader's groups see. At
 either end the key does nothing. The command palette has the same commands; "Previous run" and
 "Next run" are there only while that run exists ("Stop run" is also found as kill, cancel or
 halt; the message command as message, steer, tell, say, write or nudge). The admin app has no
