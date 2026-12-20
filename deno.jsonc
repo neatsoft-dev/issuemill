@@ -207,8 +207,8 @@
       "description": "Records or closes a lesson of the new engine: --kind <k> [--minutes n] [--tokens n] <detail>, --close <id> <reason>, close --kind <k> --reason <text> (docs/engine-lessons.md)"
     },
     "engine:issue": {
-      "command": "deno run --no-prompt -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-issue.ts",
-      "description": "Files an issue or a comment whose body arrives on standard input, after gitleaks finds no secret in it: create -R <owner/repo> --title <t> [--label <l>]..., comment <n> -R <owner/repo> (docs/engine-lessons.md)"
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-issue.ts",
+      "description": "Creates, comments on or closes an issue in a project or tooling repository after scanning standard input (docs/engine-lessons.md)"
     },
     "engine:settings": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-settings.ts",

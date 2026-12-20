@@ -76,9 +76,10 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    revert it. Splitting an issue into steps raises merged issues without more work done, so judge each
    fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`
    of `v_goal`), and say so in the decision when they disagree with merged issues per $100. Close a
-   measurement issue whose target was met, with a one-line comment:
-   `gh issue close <n> -R {{owner}}/issuemill --comment '<!-- agent --> <one line naming the evidence>'`. A lead
-   run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
+   measurement issue whose target was met. Scan the body as in step 4, then run
+   `deno task engine:issue close <n> -R {{owner}}/issuemill <<'EOF'`,
+   then `<!-- agent -->`, one line naming the evidence and `EOF`, each on its own line.
+   A lead run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
    that is a finish, not a stop; judge parking by runs parked with work left only.
 4. Besides the blind spots, file every lesson kind whose lessons cost at least 30 minutes in the
    last 7 days, summed over that kind's `minutes` in `lessons`, whatever the count. Each goes to
@@ -100,9 +101,8 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    `deno task engine:issue create -R {{owner}}/issuemill --title "<t>" --label <l> <<'EOF'` (one
    `--label <l>` per label) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
    then the body, its first line `<!-- agent -->`, then `EOF` on its own line. The task scans the
-   body again and posts nothing when gitleaks finds a secret. Post no other way: `gh issue create`
-   and `gh issue comment` are refused. The run also refuses any command, body included, that
-   contains `-F` or `--body-file`, so keep those out of a body.
+   body again and posts nothing when gitleaks finds a secret. Use only these tasks to post.
+   The run also refuses any command, body included, that contains `-F` or `--body-file`, so keep those out of a body.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in {{memory}} by pull request,
    from a temporary worktree of `origin/main`, whatever state its main checkout is in. When
@@ -110,7 +110,7 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    steps, end with `status` `failed`, and quote the reason and the row's text in `summary`.
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:
    `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. A measurement
-   issue whose target was met is closed with `gh issue close`, as step 3 says. Kinds with no new
+   issue whose target was met is closed with `deno task engine:issue close`, as step 3 says. Kinds with no new
    lesson in the 7 days up to a day after the previous retro were already closed as `expired`
    before you started, so days the machine was off do not count.
 

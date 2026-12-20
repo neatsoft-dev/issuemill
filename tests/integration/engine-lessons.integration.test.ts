@@ -10,7 +10,7 @@ import {
   lessonLines,
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
-import { main as retroCli, RETRO_DATABASE, retroReads } from "@server/engine-lessons/retro.ts"
+import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
@@ -376,6 +376,12 @@ function forbidOutside(): () => void {
  * stopped and the real lifecycle `start` over a fake runner and fake files, at `now`.
  */
 function retro(sql: postgres.Sql, now = T0) {
+  const env: Record<string, string> = {
+    ENGINE_BRIEFS_DIR: `/old/src`,
+    PROJECT: `issuemill`,
+    DB_USER: `reader`,
+    DB_NAME: `lessons`,
+  }
   const files = fakeFiles()
   const deps = engine(sql, files)
   return {
@@ -383,7 +389,7 @@ function retro(sql: postgres.Sql, now = T0) {
     files,
     run: () =>
       retroCli([], {
-        env: { get: (name) => name === `ENGINE_BRIEFS_DIR` ? `/old/src` : undefined },
+        env: { get: (name) => env[name] },
         expire: async () => expireLessons(sql, now, await retroReads(sql, () => now).lastRetro()),
         oldEngineState: () => Promise.resolve(`inactive\n`),
         deployRefusal: () => Promise.resolve(null),
@@ -418,7 +424,11 @@ Deno.test(`the retro starts one read run on its brief and sends no push and no r
     expect(row.deadline_sec).toBe(3_600)
     expect((deps.runner as ReturnType<typeof fakeRunner>).started.length).toBe(1)
     const brief = files.text(runFiles(RUNS_DIR, row.id).prompt) ?? ``
-    expect(brief.startsWith(`# Retro\n\nRead ${RETRO_DATABASE}; logs in ${RUNS_DIR}.`)).toBe(true)
+    expect(
+      brief.startsWith(
+        `# Retro\n\nRead docker exec -e PGOPTIONS='-c default_transaction_read_only=on' issuemill-db psql -U reader -d lessons -Atc "<query>"; logs in ${RUNS_DIR}.`,
+      ),
+    ).toBe(true)
     const lines = brief.split(`## Open lessons by kind\n\n`)[1].split(`\n\n`)[0]
     expect(lines.split(`\n`).map((line) => line.split(`:`)[0])).toEqual([
       `- a`,

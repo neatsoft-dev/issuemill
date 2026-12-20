@@ -11,13 +11,21 @@ import {
   main,
   RETRO_ALLOW,
   RETRO_COMMANDS,
-  RETRO_DATABASE,
   RETRO_TEMPLATE,
   type RetroDeps,
   retroStop,
 } from "./retro.ts"
 import { KINDS, TEMPLATE } from "./testing/facts.ts"
 
+const ENV: Record<string, string> = {
+  ENGINE_BRIEFS_DIR: `/old/src`,
+  PROJECT: `issuemill`,
+  DB_USER: `reader`,
+  DB_NAME: `lessons`,
+}
+const PREFIX =
+  `docker exec -e PGOPTIONS='-c default_transaction_read_only=on' issuemill-db psql -U reader -d lessons -Atc`
+const RETRO_DATABASE = `${PREFIX} "<query>"`
 const STATE = `/home/owner/.local/state/issuemill/runs`
 const CWD = `/home/owner/apps/issuemill`
 const NOW = new Date(`2026-11-20T17:05:00.000Z`)
@@ -52,7 +60,7 @@ interface Calls {
 /** The retro over fakes. */
 function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
   const calls: Calls = { read: [], expired: 0, kinds: 0, starts: [] }
-  const env = facts.env ?? { ENGINE_BRIEFS_DIR: `/old/src` }
+  const env = facts.env ?? ENV
   const files = facts.files ?? TEMPLATE_FILE
   const old = facts.oldState ?? `inactive\n`
   return {
@@ -124,7 +132,7 @@ Deno.test(`a started retro is one read-only opus run at effort high, an hour, $1
     deadlineSec: 3_600,
     budgetMicros: 10_000_000,
     maxTurns: 150,
-    allow: [...RETRO_ALLOW],
+    allow: [`Bash(${PREFIX}:*)`, ...RETRO_ALLOW],
     brief,
   })
   expect(input.brief).toContain(`Database: ${RETRO_DATABASE}.`)
@@ -132,11 +140,27 @@ Deno.test(`a started retro is one read-only opus run at effort high, an hour, $1
   expect(input.brief).toContain(`- sixth:`)
 })
 
-Deno.test(`the retro run may run its brief's database query, but no bare docker exec`, () => {
-  expect(RETRO_ALLOW).toContain(
-    `Bash(docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql:*)`,
-  )
-  expect(RETRO_ALLOW.filter((tool) => tool.startsWith(`Bash(docker exec`)).length).toBe(1)
+Deno.test(`the retro allows only the installed database command in its brief`, async () => {
+  const input = await starts({})
+  expect(input.brief).toContain(RETRO_DATABASE)
+  expect(input.allow?.filter((tool) => tool.startsWith(`Bash(docker exec`))).toEqual([
+    `Bash(${PREFIX}:*)`,
+  ])
+})
+
+Deno.test(`missing or unsafe database settings stop the retro before launch`, async () => {
+  for (const name of [`PROJECT`, `DB_USER`, `DB_NAME`]) {
+    for (const value of [undefined, `-option`, `bad name`, `bad:*)`, `$(cmd)`, `x=y`]) {
+      const env: Record<string, string> = { ...ENV }
+      if (value === undefined) delete env[name]
+      else env[name] = value
+      const { deps: d, calls } = deps({ env })
+      const outcome = await main([], d)
+      expect(outcome.code).toBe(1)
+      expect(outcome.text).toContain(name)
+      expect(calls.starts).toEqual([])
+    }
+  }
 })
 
 Deno.test(`the retro run may scan a body only with the exact gitleaks command`, async () => {
@@ -159,8 +183,13 @@ Deno.test(`the retro run may list failed units only with the exact read-only for
   expect(brief).toContain(`\`systemctl --user list-units --all --no-pager --state=failed\``)
 })
 
-Deno.test(`the retro run may close an issue whose target was met`, () => {
-  expect(RETRO_ALLOW).toContain(`Bash(gh issue close:*)`)
+Deno.test(`the retro permits only engine issue writes`, async () => {
+  const { allow } = await starts({})
+  expect(allow).toContain(`Bash(deno task engine:issue:*)`)
+  expect(allow?.filter((tool) => tool.startsWith(`Bash(gh issue`))).toEqual([
+    `Bash(gh issue list:*)`,
+    `Bash(gh issue view:*)`,
+  ])
 })
 
 Deno.test(`the retro run may run no git command, since its start folder has no git history`, () => {

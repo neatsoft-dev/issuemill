@@ -30,7 +30,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:push`                | One push to the engine's ntfy topic, the owner's real topic only where `ENGINE_PUSHES_LIVE=true` ([guide](engine-pushes.md)) |
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
-| `engine:issue`               | Files an issue or a comment with its body on standard input, after a `gitleaks` scan ([guide](engine-lessons.md#engineissue)) |
+| `engine:issue`               | Creates, comments on or closes a project or tooling issue after scanning standard input ([guide](engine-lessons.md#engineissue)) |
 | `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
 | `engine:facts`               | Runs a PR's Facts commands from the lead's local file at its head and rewrites its body's Facts block, refusing an unbacked or stale claim ([guide](engine-runs.md#facts)) |
 | `engine:experiment` | Scans one experiment log entry with gitleaks and lands it by pull request in the memory repository ([guide](engine-lessons.md#engineexperiment)) |

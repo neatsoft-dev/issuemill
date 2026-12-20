@@ -6,7 +6,6 @@ import {
   DEPLOYED_PLACE,
   RETRO_ALLOW,
   RETRO_COMMANDS,
-  RETRO_DATABASE,
   RETRO_TEMPLATE,
 } from "../../libs/server/engine-lessons/retro.ts"
 import { SECRET_READS } from "../../libs/server/engine-runs/claude-args.ts"
@@ -59,10 +58,10 @@ Deno.test(`the retro's brief names the new engine's tables as today's source, ev
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(
     fillInstall(template, `/opt/ringmaster`).replaceAll(DEPLOYED_PLACE, `The live commit.`),
-    { database: RETRO_DATABASE, state: `/state/runs`, commands: RETRO_COMMANDS },
+    { database: `installed database`, state: `/state/runs`, commands: RETRO_COMMANDS },
     KINDS,
   )
-  expect(brief).toContain(RETRO_DATABASE)
+  expect(brief).toContain(`installed database`)
   expect(brief).not.toContain(`{{`)
   for (const table of [`runs`, `run_events`, `queue_items`, `tick_load_holds`, `tick_red_mains`]) {
     expect(brief).toContain(`\`${table}\``)
@@ -87,7 +86,8 @@ Deno.test(`the retro's brief names the new engine's tables as today's source, ev
   expect(brief).toContain(`gh issue list -R acme/issuemill --state open`)
   expect(brief).toContain(`\`-R acme/ringmaster-prototype\``)
   expect(brief).toContain(`acme/issuemill at \`p1-tooling\``)
-  expect(brief).toContain(`gh issue close <n> -R acme/issuemill --comment`)
+  expect(brief).toContain(`deno task engine:issue close <n> -R acme/issuemill <<'EOF'`)
+  expect(/gh issue (create|comment|close)/.test(brief)).toBe(false)
   expect(brief).not.toMatch(/shadow/i)
 })
 
@@ -117,15 +117,15 @@ Deno.test(`every post command the retro's brief names is allowed and, with a mul
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(
     fillInstall(template, `/opt/ringmaster`),
-    { database: RETRO_DATABASE, state: `/state/runs`, commands: RETRO_COMMANDS },
+    { database: `installed database`, state: `/state/runs`, commands: RETRO_COMMANDS },
     KINDS,
   )
-  // A command names its repository; a bare `gh issue create` in the prose is no command.
-  const commands = /`((?:gh issue (?:create|comment)|deno task engine:issue) [^`]*-R [^`]*)`/g
+  const commands = /`(deno task engine:issue [^`]*-R [^`]*)`/g
   const posts = [...brief.matchAll(commands)]
     .map((match) => `${match[1]}\n<!-- agent -->\n## In short\nThe tick waits.\nEOF`)
   expect(posts.filter((post) => post.includes(` create `)).length).toBeGreaterThan(0)
   expect(posts.filter((post) => post.includes(` comment `)).length).toBeGreaterThan(0)
+  expect(posts.filter((post) => post.includes(` close `)).length).toBeGreaterThan(0)
   // Claude Code's rules: `Bash(<prefix>:*)` allows a command that starts with the prefix, and
   // `Bash(<glob>)` refuses one the whole glob matches, `*` standing for any text.
   const prefixes = RETRO_ALLOW.filter((rule) => rule.endsWith(`:*)`))

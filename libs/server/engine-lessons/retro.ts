@@ -40,11 +40,8 @@ export const RETRO_DEADLINE_SEC = 3_600
 export const RETRO_BUDGET_MICROS = 10_000_000
 export const RETRO_MAX_TURNS = 150
 
-/** How the brief's `{{database}}` reads the engine's Postgres: each plain query read only, in
- * its container. The option stops an accidental write, not a deliberate one: the brief forbids that.
- */
-export const RETRO_DATABASE =
-  `docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql -U app -d app -Atc "<query>"`
+/** These names become unquoted words in both a shell command and a Bash permission. */
+const DatabaseName = type(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$/)
 
 /** The brief's `## Commands` line. */
 export const RETRO_COMMANDS =
@@ -57,14 +54,12 @@ export const RETRO_COMMANDS =
  * brief names. A Read run asks for nothing (`dontAsk`), so a command not listed here is refused.
  */
 export const RETRO_ALLOW = [
-  `Bash(docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql:*)`,
   `Bash(systemctl --user list-timers:*)`,
   `Bash(systemctl --user list-units --all --no-pager --state=failed)`,
   `Bash(systemctl --user status:*)`,
   `Bash(journalctl --user:*)`,
   `Bash(gh issue list:*)`,
   `Bash(gh issue view:*)`,
-  `Bash(gh issue close:*)`,
   `Bash(gh pr list:*)`,
   `Bash(gh pr view:*)`,
   `Bash(gh search:*)`,
@@ -208,7 +203,7 @@ export async function retroStops(deps: RetroDeps): Promise<string | null> {
 }
 
 /** The retro run, in the deployed checkout, on `brief`. */
-export const retroInput = (brief: string, cwd: string): StartInput => ({
+const retroInput = (brief: string, cwd: string, prefix: string): StartInput => ({
   name: RETRO_NAME,
   mode: RunMode.Read,
   model: `opus`,
@@ -217,7 +212,7 @@ export const retroInput = (brief: string, cwd: string): StartInput => ({
   deadlineSec: RETRO_DEADLINE_SEC,
   budgetMicros: RETRO_BUDGET_MICROS,
   maxTurns: RETRO_MAX_TURNS,
-  allow: [...RETRO_ALLOW],
+  allow: [`Bash(${prefix}:*)`, ...RETRO_ALLOW],
   brief,
 })
 
@@ -231,6 +226,13 @@ export async function main(args: readonly string[], deps: RetroDeps): Promise<Re
   try {
     // Checked first, so a unit without it fails on a stopped day too.
     const path = `${briefsDir(deps.env)}/${RETRO_TEMPLATE}`
+    const [project, user, database] = [`PROJECT`, `DB_USER`, `DB_NAME`].map((name) => {
+      const value = deps.env.get(name)
+      if (!DatabaseName.allows(value)) throw new Error(`Missing or unsafe ${name}`)
+      return value
+    })
+    const prefix = `docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ` +
+      `${project}-db psql -U ${user} -d ${database} -Atc`
     const expired = `Expired ${await deps.expire()} lessons.`
     const stop = await retroStops(deps)
     if (stop) return { code: 0, text: `${expired}\nretro: ${stop}` }
@@ -240,11 +242,11 @@ export async function main(args: readonly string[], deps: RetroDeps): Promise<Re
     const filled = fillInstall(template, deps.cwd)
       .replaceAll(DEPLOYED_PLACE, deployedLine(update))
     const brief = retroBrief(filled, {
-      database: RETRO_DATABASE,
+      database: `${prefix} "<query>"`,
       state: deps.state,
       commands: RETRO_COMMANDS,
     }, await deps.kinds())
-    const { body } = await deps.start(retroInput(brief, deps.cwd))
+    const { body } = await deps.start(retroInput(brief, deps.cwd, prefix))
     if (!body.success) throw new Error(body.error)
     return { code: 0, text: `${expired}\nretro: started ${JSON.stringify(body.output)}` }
   } catch (error) {

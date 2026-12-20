@@ -31,6 +31,7 @@ function world(
   const scanned: string[] = []
   const files = new Map<string, string>()
   const deps: IssueCliDeps = {
+    repos: () => Promise.resolve([`acme/ringmaster`, `acme/dotfiles`, `a/b`]),
     readStdin(max) {
       const bytes = new TextEncoder().encode(body)
       if (bytes.length > max) return Promise.reject(new Error(`more than ${max} bytes`))
@@ -52,6 +53,41 @@ function world(
   }
   return { deps, posts, scanned }
 }
+
+Deno.test(`unregistered repositories and failed lookups stop every write before gh`, async () => {
+  for (const args of [[`create`, `--title`, `t`], [`comment`, `7`], [`close`, `7`]]) {
+    const { deps, posts } = world()
+    expect((await main([...args, `-R`, `other/ringmaster`], deps)).code).toBe(1)
+    deps.repos = () => Promise.reject(new Error(`database unavailable`))
+    expect((await main([...args, `-R`, `acme/ringmaster`], deps)).code).toBe(1)
+    expect(posts).toEqual([])
+  }
+})
+
+Deno.test(`close sends the scanned evidence as one comment for a project or tooling repo`, async () => {
+  for (const repo of [`acme/ringmaster`, `acme/dotfiles`]) {
+    const { deps, posts, scanned } = world()
+    expect((await main([`close`, `7`, `-R`, repo], deps)).code).toBe(0)
+    expect(scanned).toEqual([BODY])
+    expect(posts).toEqual([[`gh`, `issue`, `close`, `7`, `--repo=${repo}`, `--comment=${BODY}`]])
+  }
+})
+
+Deno.test(`close requires marked, bounded evidence and a successful scan`, async () => {
+  for (
+    const body of [
+      `unmarked`,
+      `<!-- agent --> `,
+      BODY + `x`.repeat(ISSUE_MAX_BYTES),
+      BODY + `\0`,
+      BODY,
+    ]
+  ) {
+    const { deps, posts } = world({ body, gitleaks: () => ran(2) })
+    expect((await main([`close`, `7`, `-R`, `a/b`], deps)).code).toBe(body === BODY ? 1 : 2)
+    expect(posts).toEqual([])
+  }
+})
 
 Deno.test(`create posts the scanned body from standard input through gh and prints the URL`, async () => {
   const { deps, posts, scanned } = world()
@@ -138,6 +174,12 @@ Deno.test(`no flag can name a file, and an unknown flag or a stray word posts no
 Deno.test(`a missing or malformed repository, title or issue number posts nothing`, async () => {
   const refused = [
     [],
+    [`close`, `0`, `-R`, `a/b`],
+    [`close`, `-1`, `-R`, `a/b`],
+    [`close`, `1`, `-R`, `a/b`, `-R`, `a/b`],
+    [`close`, `1`, `-R`, `a/b`, `--comment`, `override`],
+    [`close`, `1`, `-R`, `--repo/b`],
+    [`create`, `-R`, `a/b`, `--title`, `t`, `--title`, `u`],
     [`edit`, `7`, `-R`, `a/b`],
     [`create`, `--title`, `t`],
     [`create`, `-R`, `a/b`],

@@ -126,7 +126,7 @@ The daily retro, in this order:
      while a retro that did no work does not cost the next day's.
 3. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, with `{{database}}` the
    read-only query command
-   (`docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql -U app -d app -Atc "<query>"`,
+   (`docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ${PROJECT}-db psql -U ${DB_USER} -d ${DB_NAME} -Atc "<query>"`,
    which makes a plain query read only: it stops an accidental write, not a deliberate one such as
    `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's
    runs folder (`ENGINE_RUNS_DIR`; the shipped brief no longer names it, since the retro run may
@@ -144,13 +144,15 @@ The daily retro, in this order:
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
    the read-only query, `systemctl --user` and `journalctl --user` reads (no `git`: the start
    folder has no history), `gh` issue and pull
-   request reads, `gh issue close`, exactly `gitleaks stdin --redact`, and four engine tasks: the
+   request reads, exactly `gitleaks stdin --redact`, and four engine tasks: the
    three above and `deno task engine:issue`. It cannot write a file, so the brief scans an issue
    body on standard input and posts it the same way, through [`engine:issue`](#engineissue). A
    read run refuses every command that carries `--body-file` (`SECRET_READS` in `claude-args.ts`),
    so it cannot post with `gh issue create` or `comment` itself.
 
 It prints `Expired <n> lessons.`, then the stop's line or `retro: started {"id":…,"unit":…}`.
+`PROJECT`, `DB_USER` and `DB_NAME` must be safe shell words of up to 63 characters, starting
+with a letter, digit or underscore and allowing dots and hyphens after the first character.
 `ENGINE_BRIEFS_DIR` is required, an absolute path; without it the retro exits with 1 before it
 expires anything, on a stopped day too. Without the template, when Postgres fails, or when the
 start answers a failure, it exits with 1 as well. It takes no arguments.
@@ -164,20 +166,29 @@ deadline, so the task returns at once. A daily unit runs it at 00:05:
 ## engine:issue
 
 ```sh
-deno task engine:issue create -R <owner>/ringmaster --title "<t>" --label <l> <<'EOF'
+deno task engine:issue create -R <owner>/issuemill --title "<t>" --label <l> <<'EOF'
 <!-- agent -->
 ...
 EOF
-deno task engine:issue comment <n> -R <owner>/ringmaster <<'EOF'
+deno task engine:issue comment <n> -R <owner>/issuemill <<'EOF'
+<!-- agent -->
+...
+EOF
+deno task engine:issue close <n> -R <owner>/issuemill <<'EOF'
+<!-- agent -->
+Evidence that the target was met.
+EOF
 ```
 
-How the retro files an issue or a comment. The body arrives on standard input, at most 65,536
-bytes, its first line `<!-- agent -->`. The task scans it with `gitleaks` and posts it with
-`gh issue create` or `gh issue comment` only when the scan finds nothing; a finding, or a
+The task looks up registered projects in Postgres and tooling repositories in
+`ENGINE_TOOLING_REPOS`. An unknown repository or a failed lookup stops the write before `gh`.
+The body arrives on standard input, at most 65,536 bytes, its first line `<!-- agent -->`.
+The task scans it with `gitleaks` and posts the issue or comment only when the scan finds
+nothing. For `close`, the body becomes the closing comment. A finding or a
 `gitleaks` that cannot run, posts nothing and exits 1 without quoting the finding. It accepts
-`-R`, `--title` and `--label` for `create`, `-R` for `comment`, and nothing else: no flag names a
+`-R`, `--title` and `--label` for `create`, `-R` for `comment` and `close`, and nothing else: no flag names a
 file, so it cannot post a file from disk. A bad argument or body exits 2. It prints one JSON line,
-`{"success":true,"output":"<the URL>"}` or the error. It may write only `/tmp`, where the scan's
+`{"success":true,"output":"<gh output>"}` or the error. It may write only `/tmp`, where the scan's
 file waits and is removed after, and run only `gh` and `gitleaks`
 (`libs/server/engine-lessons/issue.ts`).
 

@@ -1,5 +1,5 @@
 /**
- * `deno task engine:issue create|comment`: files an issue or a comment whose body arrives on
+ * `deno task engine:issue create|comment|close`: writes an issue or comment with a body on
  * standard input, after the secret scan (docs/engine-lessons.md). A read run may not carry
  * `--body-file` (`SECRET_READS`), so this command is how the retro posts a multi-line body. It
  * takes no flag that names a file, so it cannot post a file from disk. Prints nothing itself; the
@@ -13,6 +13,8 @@ import type { SecretScan } from "@server/engine-pushes/scan.ts"
 
 /** What the command needs from the machine. */
 export interface IssueCliDeps {
+  /** Registered projects and the installation's tooling repositories. */
+  repos(): Promise<readonly string[]>
   /** Standard input, at most `max` bytes; throws when there are more. */
   readStdin(max: number): Promise<Uint8Array>
   /** Whether the body is safe to post; a scan that cannot run answers false. */
@@ -44,28 +46,32 @@ export const AGENT_MARKER = `<!-- agent -->`
 export const USAGE = [
   `engine:issue create -R <owner/repo> --title <title> [--label <label>]... <<'EOF'`,
   `engine:issue comment <number> -R <owner/repo> <<'EOF'`,
+  `engine:issue close <number> -R <owner/repo> <<'EOF'`,
   `  (the body on standard input, its first line ${AGENT_MARKER}, then EOF)`,
 ].join(`\n`)
 
 /** One line of visible text, as a push title. */
 const Line = /^(?=.*\S)[^\p{Cc}]{1,200}$/u
 
+const Repo = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/
 const CreateArgs = type({
-  repo: /^[\w.-]+\/[\w.-]+$/,
+  repo: Repo,
   title: Line,
   labels: type(/^[^\p{Cc},]{1,50}$/u).array(),
 })
 
-const CommentArgs = type({ repo: /^[\w.-]+\/[\w.-]+$/, issue: /^[1-9]\d{0,9}$/ })
+const NumberedArgs = type({ repo: Repo, issue: /^[1-9]\d{0,9}$/ })
 
 /**
  * Splits and checks the arguments into the `gh` command that posts, without its body. Throws on a
  * missing, malformed or unknown argument: `-R` and `--title` (create) or the issue number
- * (comment) are required, `--label` repeats, and nothing else is accepted.
+ * (comment or close) are required, `--label` repeats, and nothing else is accepted.
  */
-export function postArgv(args: readonly string[]): string[] {
+function postArgv(args: readonly string[]) {
   const [action, ...rest] = args
-  if (action !== `create` && action !== `comment`) throw new Error(`give create or comment`)
+  if (action !== `create` && action !== `comment` && action !== `close`) {
+    throw new Error(`give create, comment or close`)
+  }
   const values: Record<string, string[]> = { "-R": [], "--title": [], "--label": [] }
   const allowed = action === `create` ? [`-R`, `--title`, `--label`] : [`-R`]
   const words: string[] = []
@@ -90,25 +96,34 @@ export function postArgv(args: readonly string[]): string[] {
       labels: values[`--label`],
     })
     if (checked instanceof type.errors) throw new Error(checked.summary.slice(0, 300))
-    return [
-      `gh`,
-      `issue`,
-      `create`,
-      `--repo=${checked.repo}`,
-      `--title=${checked.title}`,
-      ...checked.labels.map((label) => `--label=${label}`),
-    ]
+    return {
+      repo: checked.repo,
+      argv: [
+        `gh`,
+        `issue`,
+        `create`,
+        `--repo=${checked.repo}`,
+        `--title=${checked.title}`,
+        ...checked.labels.map((label) => `--label=${label}`),
+      ],
+    }
   }
   if (words.length !== 1) throw new Error(`give one issue number`)
-  const checked = CommentArgs({ repo: one(`-R`), issue: words[0] })
+  const checked = NumberedArgs({ repo: one(`-R`), issue: words[0] })
   if (checked instanceof type.errors) throw new Error(checked.summary.slice(0, 300))
-  return [`gh`, `issue`, `comment`, checked.issue, `--repo=${checked.repo}`]
+  return {
+    repo: checked.repo,
+    argv: [`gh`, `issue`, action, checked.issue, `--repo=${checked.repo}`],
+  }
 }
 
 /** The body from standard input: at most {@link ISSUE_MAX_BYTES}, not blank, marked. */
 async function bodyText(deps: IssueCliDeps): Promise<string> {
-  const text = new TextDecoder().decode(await deps.readStdin(ISSUE_MAX_BYTES))
-  if (!text.startsWith(AGENT_MARKER)) {
+  const text = new TextDecoder(`utf-8`, { fatal: true }).decode(
+    await deps.readStdin(ISSUE_MAX_BYTES),
+  )
+  if (text.includes(`\0`)) throw new Error(`invalid body`)
+  if (!text.startsWith(`${AGENT_MARKER}\n`) && !text.startsWith(`${AGENT_MARKER}\r\n`)) {
     throw new Error(`the body's first line must be ${AGENT_MARKER}`)
   }
   if (!text.slice(AGENT_MARKER.length).trim()) throw new Error(`the body is empty`)
@@ -116,18 +131,25 @@ async function bodyText(deps: IssueCliDeps): Promise<string> {
 }
 
 /**
- * Posts one issue or comment. A bad argument or body answers exit code 2 and runs nothing; a body
- * the scan does not pass, or a post `gh` refuses, answers exit code 1. The scan's finding is never
+ * Creates, comments on or closes one issue. Bad arguments or bodies exit 2. An unknown repository,
+ * failed lookup, failed scan or refused post exits 1. The scan's finding is never
  * printed. Every value reaches `gh` as `--flag=value`, so a value cannot become a flag.
  */
 export async function main(args: readonly string[], deps: IssueCliDeps): Promise<IssueCliOutcome> {
-  let argv: string[]
+  let post: ReturnType<typeof postArgv>
   let body: string
   try {
-    argv = postArgv(args)
+    post = postArgv(args)
     body = await bodyText(deps)
   } catch (error) {
     return { code: 2, body: { success: false, error: `${(error as Error).message}\n${USAGE}` } }
+  }
+  try {
+    if (!(await deps.repos()).includes(post.repo)) {
+      return { code: 1, body: { success: false, error: `not posted: unregistered repository` } }
+    }
+  } catch {
+    return { code: 1, body: { success: false, error: `not posted: repository lookup failed` } }
   }
   if (!(await deps.scan(body))) {
     return {
@@ -139,7 +161,11 @@ export async function main(args: readonly string[], deps: IssueCliDeps): Promise
       },
     }
   }
-  const posted = await deps.exec([...argv, `--body=${body}`], AbortSignal.timeout(POST_TIMEOUT_MS))
+  const flag = args[0] === `close` ? `--comment` : `--body`
+  const posted = await deps.exec(
+    [...post.argv, `${flag}=${body}`],
+    AbortSignal.timeout(POST_TIMEOUT_MS),
+  )
   return posted.success
     ? { code: 0, body: { success: true, output: posted.stdout.trim() } }
     : { code: 1, body: { success: false, error: posted.stderr.trim().slice(0, 1_000) } }
