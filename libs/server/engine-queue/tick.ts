@@ -17,6 +17,7 @@ import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.t
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
 import { applyAnswers, applyDone, readyAnswers } from "./answered.ts"
+import { reopenRefused } from "./design-approval.ts"
 import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
@@ -485,6 +486,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     ? { ready: new Set<string>(), lines: [] }
     : await readyAnswers(deps.sql, deps.github)
   lines.push(...answers.lines)
+  if (!dry) lines.push(...await reopenRefused(deps.sql, deps.github))
   const run = deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     // Before the rows are read and the stops, so a paused pass frees an expired claim too.

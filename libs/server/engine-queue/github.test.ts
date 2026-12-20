@@ -1193,6 +1193,18 @@ Deno.test(`a refused close throws with GitHub's error`, async () => {
   )
 })
 
+Deno.test(`reopenIssue reopens the issue with the comment, and a refusal throws`, async () => {
+  const { fake, github } = setup()
+  await github.reopenIssue(REF, `not approved`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `reopen`, `3`, `-R`, `acme/shop`, `--comment`, `not approved`],
+  ])
+  fake.refused.add(`reopen ${REF}`)
+  await expect(github.reopenIssue(REF, `again`)).rejects.toThrow(
+    `gh issue reopen failed: GitHub refused`,
+  )
+})
+
 Deno.test(`a refused title edit, merge or comment throws with GitHub's error`, async () => {
   const { fake, github } = setup()
   fake.refused.add(`edit ${REF}`).add(`merge ${REF}`).add(`comment ${REF}`)

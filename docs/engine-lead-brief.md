@@ -9,6 +9,10 @@ reads only for some kinds of change, and the reasons behind the brief's rules.
 
 A lead whose issue is one of these kinds puts its rules in the implementer's brief.
 
+- **A `design` issue:** the lead itself posts the design as a `decision` whose first option is
+  Approve and ends `blocked`. It never closes the issue or ends `done` before the owner picks
+  Approve: the engine stores such a `done` as failed and reopens the issue
+  ([engine-queue.md](engine-queue.md), "Design approval").
 - **A flaky test:** when the code and the log show the cause, reproduce it at most once, on the
   failing spec only. Verify with `--repeat-each` on the failing specs only, with the runner's
   `--cpu-throttle` alone where it has one (never `stress-ng` beside it), each run under a deadline

@@ -89,6 +89,12 @@ export interface EngineDeps {
   /** When the machine booted, or `null` when it cannot say. */
   bootedAt(): Promise<Date | null>
   /**
+   * Why a run that ended `done` must be stored failed, or `null`: its issue is a design the owner
+   * has not approved (`@server/engine-queue/design-approval.ts`). Throws on a database error, and
+   * the run stays done.
+   */
+  designGate(run: Pick<Run, `mode` | `issue` | `status` | `startedAt`>): Promise<string | null>
+  /**
    * Runs `docker` with these arguments and never throws (`runCommand`'s shape): `finish` removes
    * the run's containers with it.
    */
@@ -121,7 +127,7 @@ export interface EngineDeps {
    * Applies an ended run's answer to the queue item it claimed, or a planning run's to its
    * repository's queue (`@server/engine-queue/settle.ts`).
    */
-  settle(run: Run): Promise<void>
+  settle(run: Run, refusal?: string | null): Promise<void>
   /** Whether systemd, of the machine or of this user, is stopping: a reboot, shutdown or logout. */
   shuttingDown(): Promise<boolean>
   /**
@@ -794,7 +800,15 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     paths.stderr,
   )
     .catch(() => null)
-  const status = finalStatus(systemd, result, stopped, shutdown, refusal !== null)
+  const computed = finalStatus(systemd, result, stopped, shutdown, refusal !== null)
+  // A done design run the owner has not approved is stored failed. A check that throws keeps the
+  // run done: the run's own answer stands, and an Error event says the check failed.
+  let designError: string | null = null
+  const designRefused = await deps.designGate({ ...run, status: computed }).catch((error) => {
+    designError = `the design approval was not checked: ${(error as Error).message}`.slice(0, 300)
+    return null
+  })
+  const status = designRefused ? RunStatus.Failed : computed
   const estimate = ingested?.estimate.micros ?? 0
   // A cost that cannot be read never keeps the run open: the estimate stands alone then.
   const children = await readChildCost(deps, run).catch((error) => {
@@ -821,6 +835,8 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       }${systemd ?? `?`})`,
       deps.now(),
     )
+    if (designRefused) await addEvent(deps.sql, id, RunEventKind.Error, designRefused, deps.now())
+    if (designError) await addEvent(deps.sql, id, RunEventKind.Error, designError, deps.now())
     const ended = (await getRun(deps.sql, id))!
     const over = await warnOver(deps.sql, deps.push, ended, cost ?? 0, `final`, deps.now())
     if (over) pushes.push(over)
@@ -850,7 +866,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       await addEvent(deps.sql, id, RunEventKind.Error, lessonError, deps.now())
     }
     try {
-      await deps.settle(ended)
+      await deps.settle(ended, designRefused)
     } catch (error) {
       // As with the asks: the run stays closed, and the item's lease brings it back.
       settleError = `the run's queue item was not settled: ${(error as Error).message}`
@@ -858,7 +874,10 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())
     }
     try {
-      const held = await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
+      // A refused design is no crash: it counts its attempt, never the account's failure hold.
+      const held = designRefused
+        ? null
+        : await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
       if (held) pushes.push(held)
     } catch (error) {
       // As with the asks: the run stays closed, and the event says what failed.
@@ -886,6 +905,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     ...(lessonError ? { lessonError } : {}),
     ...(settleError ? { settleError } : {}),
     ...(pauseError ? { pauseError } : {}),
+    ...(designRefused ? { designRefused } : {}),
   })
 }
 

@@ -72,7 +72,9 @@ because a lead starts in `/srv/code`; a run without an issue takes the project f
 Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
 queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)). `finish`'s output
 lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`
-and an error event say why.
+and an error event say why. A run of a `design` issue whose decision was asked ends `done` only
+after an Approve, the decision's first option; else `finish` stores it failed
+([engine-queue.md](engine-queue.md#design-approval)).
 
 ## The push
 
@@ -109,7 +111,9 @@ file. The next tick posts every answer once as a comment on its issue, when that
 owner's, and takes `needs-decision` off it
 ([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
 pull request instead. It also applies the answer to one of the new engine's own decisions: it
-closes the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)),
+closes the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions);
+a design issue's run still needs an Approve to end `done`, see
+[Design approval](engine-queue.md#design-approval)),
 and a Mark done of a blocked item or of a run's own action queues that item again
 ([engine-queue.md](engine-queue.md#marked-done)).
 

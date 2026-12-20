@@ -36,6 +36,7 @@ import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
+import { designGate } from "../../libs/server/engine-queue/design-approval.ts"
 import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import type { AccountFilesPort } from "../../libs/server/engine-runs/account-token.ts"
@@ -304,15 +305,22 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
-    settle: (run) =>
-      settleRun({
-        sql,
-        github: ghCli(exec),
-        now: () => new Date(),
-        push,
-        // Without a home there is no main checkout to find the worktrees from.
-        ...(home ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) } : {}),
-      }, run),
+    settle: (run, refusal) =>
+      settleRun(
+        {
+          sql,
+          github: ghCli(exec),
+          now: () => new Date(),
+          push,
+          // Without a home there is no main checkout to find the worktrees from.
+          ...(home
+            ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) }
+            : {}),
+        },
+        run,
+        refusal,
+      ),
+    designGate: designGate({ sql, github: ghCli(exec) }),
     // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
     shuttingDown: () => systemdStopping((argv) => runCommand(argv)),
     bootedAt: () => readFile(`/proc/stat`, `utf8`).then(bootTime, () => null),

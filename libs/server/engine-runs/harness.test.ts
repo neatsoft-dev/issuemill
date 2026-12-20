@@ -76,6 +76,7 @@ const BRIEFS = [
 const LEAD_BRIEF_PAGE = new URL(`../../../docs/engine-lead-brief.md`, import.meta.url)
 /** Every kind of change the page holds rules for, as its items title them. */
 const LEAD_BRIEF_KINDS = [
+  `A \`design\` issue`,
   `A flaky test`,
   `A screen`,
   `A change a person sees`,

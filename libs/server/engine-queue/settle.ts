@@ -127,6 +127,12 @@ const SKIPPED_ENDS: readonly RunStatus[] = [
   RunStatus.Limited,
 ]
 
+/** What the next run reads after a run ended `done` on a design the owner has not approved. */
+const REFUSED_SECTION =
+  `The owner has not approved this design, so the engine refused your done. Revise the design, ` +
+  `post a fresh decision with Approve as the first option, end blocked, and never close the ` +
+  `issue before the owner approves.`
+
 /** The ends that count a failed attempt; with no answer, their unpushed work is rescued. */
 const FAILED_ENDS: readonly RunStatus[] = [
   RunStatus.Failed,
@@ -149,13 +155,16 @@ export function needsRescue(run: Pick<Run, `status` | `result`>): boolean {
 /**
  * The row `run`'s end leaves on `item`, or `null` for a run that has not ended. `issueOpen` is what
  * GitHub says of a `done` run's issue, `true` when it could not say. `rescued` holds the handoff
- * lines of the rescue of a run with no answer, added after the stored handoff.
+ * lines of the rescue of a run with no answer, added after the stored handoff. A `refusal` is why
+ * `finish` stored a `done` run failed (`design-approval.ts`): it is the reason of that failed
+ * attempt, and the handoff tells the next run what to do.
  */
 export function settlement(
   run: Pick<Run, `status` | `result`>,
   item: ClaimedItem,
   issueOpen: boolean,
   rescued: string[] = [],
+  refusal: string | null = null,
 ): Settlement | null {
   const answer = readRunResult(run.result) ?? {}
   const summary = filled(answer.summary)
@@ -225,6 +234,7 @@ export function settlement(
     case RunStatus.Timeout:
     case RunStatus.Budget:
     case RunStatus.Turns:
+      if (refusal) return failed(refusal, handoffWith(kept, REFUSED_SECTION))
       return failed(
         `${STATUS_NAMES[run.status]}: ${noAnswer}`,
         rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
@@ -293,6 +303,9 @@ export interface SettleDeps {
  * A run that ends `waiting` or `blocked` may then hold its item's project after an idle streak
  * (`holdOnIdleStreak`), only from the call that settled the item.
  *
+ * A run that ended failed with a `refusal` (a done design run the owner has not approved) is a
+ * failed attempt with that reason.
+ *
  * A planning run holds no item: its answer orders its repository's queue instead (`apply-plan.ts`).
  */
 export async function settleRun(
@@ -301,6 +314,7 @@ export async function settleRun(
     Run,
     `id` | `name` | `mode` | `status` | `result` | `cwd` | `startedAt` | `costMicros`
   >,
+  refusal: string | null = null,
 ): Promise<void> {
   if (run.mode === RunMode.Plan) return await applyPlan(deps, run)
   const { sql } = deps
@@ -328,7 +342,7 @@ export async function settleRun(
       // Nothing here stops the item from settling: it settles without the lines.
     }
   }
-  const row = settlement(run, item, open, rescued)
+  const row = settlement(run, item, open, rescued, refusal)
   if (!row) return
   // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).
   const pendingSince = deps.now().toISOString()

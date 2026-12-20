@@ -1718,6 +1718,7 @@ and a run settled late never reads a run that started after it.
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
 | `limited`                                        | queued, no attempt    | `refused at the usage limit`                   | H or stored; with no S and no H, stored plus the rescue's lines |
 | `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, stored plus the rescue's lines |
+| `done` on a design the owner has not approved, stored `failed` ([Design approval](#design-approval)) | failed attempt | `design not approved: <why>` | H or stored, plus the section that tells the next run to revise the design |
 
 A `failed`, `timeout`, `budget`, `turns` or `limited` run whose answer holds no summary and no handoff first
 has its unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not
@@ -1944,6 +1945,38 @@ The lead run starts as a red head's does, with the same room, and its own `ci_re
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start
 gives the row back. File names are JSON-quoted, cut, and have every `<!--` broken up; the head
 branch's name never reaches the reason.
+
+### Design approval
+
+Any answer to a decision queues its item again, a note alone included, so the engine, not the next
+run, holds the line on a design: its build issues are blocked by the design issue on GitHub, and
+they start when it closes. A lead run of an issue labelled `design` **for which a design decision
+was asked**, that is, when an earlier lead run of the issue recorded a `decision` ask, ends `done`
+only when the current decision has a live answer that picked its first option, Approve, with or
+without a note (`design-approval.ts`). The current decision is the newest `decision` ask of a lead
+run on the issue that started before the finishing run, so an Approve on an older decision is
+never read. An issue never asked a decision is not gated, so a `design` issue that needs none works
+as any other.
+
+Otherwise `finish` stores the run `failed`, not `done`, with an error event and a reason starting
+`design not approved: ` and one of `the decision has no answer` (an undone answer, a Retry or a
+Mark done included), `the owner asked for changes` or `the owner answered with a note, not
+Approve`. It sends the reason to the settlement, which counts a failed attempt with it as the
+reason and adds a section to the handoff: revise the design, post a fresh decision with Approve as
+the first option, end `blocked`, and never close the issue before the owner approves. The second
+refusal blocks the item. `finish` does not run the failure hold for a refused run, but the run is
+stored `failed`, so the account's next failed lead run counts it as the first of two in a row.
+`finish` prints the reason as `designRefused`. The state is read before `gh`, so a run of an issue
+never asked, or approved, makes no `gh` call. A database error in the check, or `gh` failing to
+show the labels, keeps the run `done` and records an error event.
+
+If the run closed the issue itself, the tick reopens it. Before its transaction, it finds each
+queued or blocked item whose reason starts `design not approved: `, and when `issueState` says the
+issue is closed, comments `<!-- agent -->` and reopens it, so its build issues stay blocked. It
+then rewrites the reason to start `design not approved (reopened): `, so a later pass asks `gh`
+nothing. When `gh` fails, the tick logs `design reopen waits: <issue>: <error>` and tries again.
+Known gap: a build issue can start between the run closing the design issue and the next pass
+reopening it.
 
 ### Marked done
 

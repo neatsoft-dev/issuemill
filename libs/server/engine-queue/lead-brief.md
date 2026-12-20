@@ -1,7 +1,7 @@
 # Background lead: one issue
 
 You are the owner's background lead, started by the dashboard's dispatcher with no one watching.
-Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below this brief. The goal
+Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below. The goal
 is merged issues per $100 spent, without hurting quality. `agent-run` below is
 `DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file={{install}}/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh {{install}}/infra/scripts/engine-agent-run.ts`.
 
@@ -126,10 +126,11 @@ Settle these in the brief:
   the same.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
-"By kind of change", before you write the brief, and put them in it: a flaky test, a screen, a
-change a person sees, focus, keyboard, form validation, overflow or layout, a parity rule, code
-moved into another process, a demo video, a library bump, a generated file, a size budget or a
-renamed test, a library child, a new member of an exported `ts-libs` or `preact-components` type.
+"By kind of change", before you write the brief, and put them in it: a `design` issue, a flaky
+test, a screen, a change a person sees, focus, keyboard, form validation, overflow or layout, a
+parity rule, code moved into another process, a demo video, a library bump, a generated file, a
+size budget or a renamed test, a library child, a new member of an exported `ts-libs` or
+`preact-components` type.
 
 ### Review and merge
 

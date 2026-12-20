@@ -13,6 +13,7 @@
  *   (`release-tag.ts`);
  * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
  *   live red main (`live-red-main.ts`);
+ * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
  * - {@link GitHub.createIssue}: the fix issue of a live red main and an owner's note filed as an
  *   issue (`owner-notes.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
@@ -1010,6 +1011,8 @@ export interface GitHub {
   stepIssues(ref: string): Promise<StepHit[]>
   /** Closes the issue `ref` as completed with the comment `body`; throws when `gh` fails. */
   closeIssue(ref: string, body: string): Promise<void>
+  /** Reopens the issue `ref` with the comment `body`; throws when `gh` fails. */
+  reopenIssue(ref: string, body: string): Promise<void>
   /**
    * The newest open issue of `repo` that `author` opened and whose title starts with `prefix`, as
    * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Throws when `gh` fails.
@@ -1742,6 +1745,10 @@ export function ghCli(exec: Exec): GitHub {
     closeIssue(ref, body) {
       const [repo, n] = parts(ref)
       return write([`issue`, `close`, n, `-R`, repo, `--reason`, `completed`, `--comment`, body])
+    },
+    reopenIssue(ref, body) {
+      const [repo, n] = parts(ref)
+      return write([`issue`, `reopen`, n, `-R`, repo, `--comment`, body])
     },
     async openIssueByTitle(repo, prefix, author) {
       const [checked] = parts(`${repo}#1`)

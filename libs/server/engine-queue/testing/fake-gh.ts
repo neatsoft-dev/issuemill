@@ -182,7 +182,7 @@ export interface FakeGh {
    */
   stepHits: Map<string, unknown[]>
   /**
-   * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link` or `close`, then a
+   * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link`, `close` or `reopen`, then a
    * space and `owner/repo#n`; a GitHub Actions re-run as `rerun owner/repo#<run id>`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
    * prints what `gh` prints for a PR GitHub will not merge.
    */
@@ -671,6 +671,17 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (view) fake.views.set(ref, { ...view, state: `CLOSED` })
     const rest = fake.restIssues.get(ref)
     if (rest) fake.restIssues.set(ref, { ...rest, state: `closed` })
+    return done(``)
+  }
+  if (args[0] === `issue` && args[1] === `reopen`) {
+    const ref = `${args[4]}#${args[2]}`
+    if (fake.refused.has(`reopen ${ref}`) || fake.failing.has(ref)) {
+      return failed(`GitHub refused the reopen`)
+    }
+    const view = fake.views.get(ref)
+    if (view) fake.views.set(ref, { ...view, state: `OPEN` })
+    const rest = fake.restIssues.get(ref)
+    if (rest) fake.restIssues.set(ref, { ...rest, state: `open` })
     return done(``)
   }
   if (args[0] === `issue` && args[1] === `edit`) {
