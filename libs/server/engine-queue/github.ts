@@ -258,7 +258,11 @@ export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
 
 /** An open pull request as {@link GitHub.closingPulls} reads it: who opened it, what it closes. */
 const ClosingPull = type({ number: `number.integer > 0`, author: Login }).and(Closing)
-export type ClosingPull = typeof ClosingPull.infer
+
+export interface ClosingPulls {
+  rows: (typeof ClosingPull.infer)[]
+  truncated: boolean
+}
 
 /** The fields {@link GitHub.pullsOnBranch} reads of the pull requests on one branch. */
 export const BRANCH_PR_FIELDS = `number,headRefOid,isCrossRepository`
@@ -993,8 +997,8 @@ export interface GitHub {
    * Throws on any failure but a 404 or 410, and on an answer it cannot read.
    */
   issueClosure(ref: string): Promise<IssueClosure>
-  /** A repository's open pull requests with their authors and what they close, at most 100. */
-  closingPulls(repo: string): Promise<ClosingPull[]>
+  /** Read one past 100 so a partial list cannot rule out another PR for the same issue. */
+  closingPulls(repo: string): Promise<ClosingPulls>
   /** Comments `body` on the issue `ref`; throws when `gh` fails. */
   commentIssue(ref: string, body: string): Promise<void>
   /**
@@ -1802,7 +1806,8 @@ export function ghCli(exec: Exec): GitHub {
     },
     async closingPulls(repo) {
       const [checked] = parts(`${repo}#1`)
-      return gh(
+      const limit = 100
+      const rows = await gh(
         [
           `pr`,
           `list`,
@@ -1811,12 +1816,13 @@ export function ghCli(exec: Exec): GitHub {
           `--state`,
           `open`,
           `--limit`,
-          `100`,
+          String(limit + 1),
           `--json`,
           CLOSING_PR_FIELDS,
         ],
         ClosingPull.array(),
       )
+      return { rows, truncated: rows.length > limit }
     },
     commentIssue(ref, body) {
       const [repo, n] = parts(ref)

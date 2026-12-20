@@ -623,7 +623,7 @@ Deno.test(`closingPulls reads open PRs with their authors and what they close, a
   const { fake, github } = setup()
   const pull = { number: 6, author: { login: `acme` }, closingIssuesReferences: [] }
   fake.closingPulls.set(`acme/shop`, [pull])
-  expect(await github.closingPulls(`acme/shop`)).toEqual([pull])
+  expect(await github.closingPulls(`acme/shop`)).toEqual({ rows: [pull], truncated: false })
   expect(fake.calls[0]).toEqual([
     `gh`,
     `pr`,
@@ -633,7 +633,7 @@ Deno.test(`closingPulls reads open PRs with their authors and what they close, a
     `--state`,
     `open`,
     `--limit`,
-    `100`,
+    `101`,
     `--json`,
     `number,author,closingIssuesReferences`,
   ])

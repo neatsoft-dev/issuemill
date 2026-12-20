@@ -34,7 +34,7 @@ import { fullCiPace } from "./full-ci-pace.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import {
   checkState,
-  type ClosingPull,
+  type ClosingPulls,
   type GitHub,
   type MainCommit,
   type MergeView,
@@ -698,7 +698,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
 interface MergeSweep extends MergeDeps {
   pace: ReturnType<typeof fullCiPace>
   commits: Map<string, MainCommit[]>
-  pulls: Map<string, ClosingPull[]>
+  pulls: Map<string, ClosingPulls>
 }
 
 /**
@@ -1008,7 +1008,7 @@ async function closeLanded(
   view: MergeView,
   commit: string,
   landing: Landing,
-  github: GitHub,
+  { github, pulls }: MergeSweep,
 ) {
   const { ref, landed } = landing
   const held = `held: the PR changed while checking its landing commit`
@@ -1028,6 +1028,9 @@ async function closeLanded(
   const last = await github.mergeView(pr.pr)
   if (last.state !== `OPEN` || last.headRefOid !== pr.head) return held
   await github.closePull(pr.pr, body)
+  const repo = repoOf(pr.pr)
+  const cached = pulls.get(repo)
+  if (cached) cached.rows = cached.rows.filter((row) => `${repo}#${row.number}` !== pr.pr)
   for (const issue of toClose) await github.closeIssue(issue, body)
   return `closed: already landed in ${ref}`
 }
@@ -1038,7 +1041,7 @@ async function closeLanded(
  * the gate marker of the new head, for the next sweep to find. Then `line` says what was pushed and
  * whether the comment went through; else it is `null`.
  */
-async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, deps: MergeDeps) {
+async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, deps: MergeSweep) {
   const pull = {
     pr: pr.pr,
     head: pr.head,
@@ -1057,7 +1060,7 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
   )
   if (merged.kind === MainMerged.Landed) {
     if (!found[0]) throw new Error(`landing answered without a confirmed landing`)
-    return { merged, line: await closeLanded(pr, view, merged.commit, found[0], deps.github) }
+    return { merged, line: await closeLanded(pr, view, merged.commit, found[0], deps) }
   }
   if (merged.kind !== MainMerged.Pushed) return { merged, line: null }
   const base = `origin/${view.baseRefName}`
@@ -1086,7 +1089,7 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
  * ({@link RedAct.Conflict}). A head a lead run took is not merged again. A shadow PR only says what
  * would happen.
  */
-async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
+async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeSweep) {
   const head = pr.head.slice(0, 7)
   const base = `origin/${view.baseRefName}`
   if (!pr.live) return `would merge main (${base}) into its branch at ${head}`
@@ -1127,7 +1130,7 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeD
 async function settleBehind(
   pr: MergeCandidate,
   view: MergeView,
-  deps: MergeDeps,
+  deps: MergeSweep,
   behindUpdated: Set<string>,
 ): Promise<string> {
   const repo = repoOf(pr.pr)
@@ -1533,7 +1536,8 @@ const UNWANTED: ReadonlyMap<string, string> = new Map([
  * issue closed as not planned or as a duplicate, since its work is not wanted; an issue that is
  * gone; or another open PR by the owner that closes one of them, since two PRs for one issue need a
  * person to choose. An issue closed as completed holds nothing: the work may still land. Another
- * author's PR never merges here, so it holds nothing either. A failed read holds. Reads nothing
+ * author's PR never merges here, so it holds nothing either. A failed read or a list of more
+ * than 100 open PRs holds the merge. Reads nothing
  * when `pr` has no issue. Another PR's closing issues listed under a renamed repository's new
  * name count under `pr`'s.
  */
@@ -1554,7 +1558,10 @@ async function issuesHold(
   const pulls = openPulls.get(repo) ?? await github.closingPulls(repo).catch(messageOf)
   if (typeof pulls === `string`) return `the open PRs of ${repo} could not be read: ${pulls}`
   openPulls.set(repo, pulls)
-  for (const other of pulls) {
+  if (pulls.truncated) {
+    return `more than 100 open PRs in ${repo}, cannot rule out another for the same issue`
+  }
+  for (const other of pulls.rows) {
     const ref = `${repo}#${other.number}`
     if (ref === pr || other.author?.login !== install().owner) continue
     const same = prIssues(ref, other.closingIssuesReferences, null, listedAs)
