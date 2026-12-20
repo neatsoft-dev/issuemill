@@ -349,7 +349,9 @@ app.route(
     runCursor: runListCursor,
     run: async (id, now, viewer) =>
       readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role)),
-    spend: (now, range) => readEngineSpend(sql, now, range),
+    // Spend shows the spend of the viewer's groups only (`readEngineSpend`).
+    spend: async (now, range, viewer) =>
+      readEngineSpend(sql, now, range, await readGroupScope(sql, viewer.id, viewer.role)),
     checkProject: (name) => checkProject(sql, name),
     // The stored digests hold agent text no secret scan saw: read here only, never cached.
     digests: (before) => readDigestList(sql, before),

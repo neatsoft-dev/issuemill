@@ -28,6 +28,7 @@ import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
+import { projectScope } from "./project-scope.ts"
 import { readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
@@ -177,9 +178,7 @@ export function scopedOverview(
   groups: ReadonlyMap<string, ProjectGroup>,
 ): EngineOverview {
   if (scope === null) return overview
-  const sees = (project: string) => inScope(scope, groups.get(project)?.group.id ?? null)
-  const seesAll = inScope(scope, null) &&
-    [...groups.values()].every((one) => inScope(scope, one.group.id))
+  const { sees, seesAll } = projectScope(scope, groups)
   const { banner, waiting, queue, acrossProjects: across } = overview
   return {
     ...overview,

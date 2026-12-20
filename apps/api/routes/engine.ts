@@ -178,8 +178,11 @@ export interface EngineRouteDependencies {
   ): Promise<RunListPage>
   /** Signs and verifies the Runs list's cursors. */
   runCursor: RunListCursor
-  /** Reads the Spend page as of `now`, its range sections over `range` (`null`: this month). */
-  spend(now: Date, range: DateRange | null): Promise<EngineSpend>
+  /**
+   * Reads the Spend page as of `now`, its range sections over `range` (`null`: this month), cut to
+   * the groups `viewer` sees (docs/spend-page.md, "Who sees what").
+   */
+  spend(now: Date, range: DateRange | null, viewer: EngineViewer): Promise<EngineSpend>
   /**
    * Reads one run's page as of `now`, its previous and next run among those `viewer` sees; `null`
    * when there is no such run, or `viewer` does not see its group (docs/engine-projects.md,
@@ -337,7 +340,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           reason: `SPEND_RANGE_INVALID`,
         })
       }
-      return c.json(await dependencies.spend(now(), spendRange(query)))
+      return c.json(await dependencies.spend(now(), spendRange(query), viewerOf(c)))
     })
     .get(`/runs/:id`, async (c) => {
       const id = runId(c.req.param(`id`))

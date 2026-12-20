@@ -3,6 +3,7 @@ import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import { DAILY_DAYS, type EngineDaily } from "@domain/engine"
 import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
 import { localDays } from "./days.ts"
+import { before, type Span } from "./since.ts"
 
 /** One day's spend of one kind of session, in micros, as `v_daily_spend` sums it. */
 export interface DailyRow {
@@ -38,20 +39,20 @@ export interface SessionSpend {
 }
 
 /**
- * A project's spend per engine day and kind of session, from its sessions: a session counts when
- * its slug names `project` ({@link projectOfSlug} with `known`) and it started on one of `days`.
- * Only a kind with such a session gets a series.
+ * The spend of the projects `counts` keeps per engine day and kind of session, from their
+ * sessions: a session counts when `counts` keeps the project its slug names ({@link projectOfSlug}
+ * with `known`) and it started on one of `days`. Only a kind with such a session gets a series.
  */
 export function projectDailySeries(
   days: readonly string[],
   sessions: readonly SessionSpend[],
-  project: string,
+  counts: (project: string) => boolean,
   known: readonly string[],
   tz = engineTimeZone(),
 ): EngineDaily {
   const kinds = new Map<string, number[]>()
   for (const session of sessions) {
-    if (slugProject(session.project, known) !== project) continue
+    if (!counts(slugProject(session.project, known))) continue
     const index = days.indexOf(isoDateInTz(session.startedAt, tz))
     if (index < 0) continue
     const series = kinds.get(session.kind) ?? days.map(() => 0)
@@ -73,16 +74,22 @@ export async function readDaily(
 ): Promise<EngineDaily> {
   const days = localDays(now, DAILY_DAYS)
   if (project !== null) {
-    const sessions = await sql<(Omit<SessionSpend, `micros`> & { micros: string })[]>`
-      SELECT project, kind, started_at AS "startedAt",
-        COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros
-      FROM v_sessions
-      WHERE started_at >= ${zonedDateTime(days[0], `00:00`, engineTimeZone())}
-      ORDER BY started_at, id`
-    const spend = sessions.map((row) => ({ ...row, micros: Number(row.micros) }))
-    return projectDailySeries(days, spend, project, known)
+    const since = zonedDateTime(days[0], `00:00`, engineTimeZone())
+    const spend = await readSessionSpend(sql, { since, until: null })
+    return projectDailySeries(days, spend, (name) => name === project, known)
   }
   return await readDailyIn(sql, days, null)
+}
+
+/** The sessions of `v_sessions` that started in `span`, oldest first, as {@link SessionSpend}. */
+export async function readSessionSpend(sql: postgres.Sql, span: Span): Promise<SessionSpend[]> {
+  const sessions = await sql<(Omit<SessionSpend, `micros`> & { micros: string })[]>`
+    SELECT project, kind, started_at AS "startedAt",
+      COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros
+    FROM v_sessions
+    WHERE started_at >= ${span.since} AND ${before(sql, `started_at`, span.until)}
+    ORDER BY started_at, id`
+  return sessions.map((row) => ({ ...row, micros: Number(row.micros) }))
 }
 
 /**

@@ -8,10 +8,13 @@ import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import {
   createOldEngine,
   insertSample,
+  SAMPLE_ROWS,
   type SqliteRow,
 } from "@server/engine-mirror/testing/old-engine.ts"
+import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { type CiWaits, type LessonRecord, timeLostRows } from "@server/engine-overview/time-lost.ts"
 import {
   FIXTURE_NOW,
@@ -28,7 +31,13 @@ import {
   testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
-import { accountInGroup, engineGroup, otherGroup } from "./engine-groups.ts"
+import {
+  accountInGroup,
+  engineGroup,
+  joinEngineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -61,8 +70,8 @@ async function withSchema(
   })
 }
 
-/** The engine route reading Spend from `app`, as `role`, or signed out. */
-function api(app: postgres.Sql, role: UserRole | null) {
+/** The engine route reading Spend from `app`, as person `userId` of `role`, or signed out. */
+function api(app: postgres.Sql, role: UserRole | null, userId = 1) {
   const notHere = () => Promise.reject(new Error(`not read here`))
   const route = createEngineRoute({
     auth: testSessionGuards(),
@@ -77,7 +86,8 @@ function api(app: postgres.Sql, role: UserRole | null) {
     runs: notHere,
     runCursor: { encode: notHere, decode: notHere },
     projects: notHere,
-    spend: (now, range) => readEngineSpend(app, now, range),
+    spend: async (now, range, viewer) =>
+      readEngineSpend(app, now, range, await readGroupScope(app, viewer.id, viewer.role)),
     checkProject: notHere,
     digests: notHere,
     digest: notHere,
@@ -89,14 +99,23 @@ function api(app: postgres.Sql, role: UserRole | null) {
     deleteChatImage: notHere,
     roleOf: notHere,
   })
-  const auth = role === null ? null : buildAuthData({ user: { id: 1, role } })
+  const auth = role === null ? null : buildAuthData({ user: { id: userId, role } })
   const mounted = mountRoute(`/engine`, route, auth)
   return (query: string) =>
     mounted.request(`${API_URL}/engine/spend${query}`, { headers: sameOriginHeaders })
 }
 
-async function spendOf(app: postgres.Sql, query: string): Promise<EngineSpend> {
-  const response = await api(app, UserRole.OPERATOR)(query)
+/**
+ * Spend as person `userId` of `role` reads it; by default an administrator of no group, who sees
+ * every project while no project has a group.
+ */
+async function spendOf(
+  app: postgres.Sql,
+  query: string,
+  role = UserRole.ADMIN,
+  userId = 1,
+): Promise<EngineSpend> {
+  const response = await api(app, role, userId)(query)
   expect(response.status).toBe(200)
   return await response.json()
 }
@@ -210,7 +229,7 @@ Deno.test(`a range past today charts only up to today, and one after today chart
   })
 })
 
-Deno.test(`today, the group limits' sum and the key figures are as of now whatever the range`, async () => {
+Deno.test(`today, the group limits' sum and the key figures are as of now whatever the range, engine-wide for an administrator in every group`, async () => {
   await withSchema(async (sql, app) => {
     // Personal's $200 and the client's $100: Spend shows today against their $300.
     const personal = await engineGroup(sql)
@@ -219,13 +238,14 @@ Deno.test(`today, the group limits' sum and the key figures are as of now whatev
     await accountInGroup(sql, `client`, client)
     await sql`UPDATE group_daily_limits SET usd = 200 WHERE group_id = ${personal}`
     await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${client}`
+    const admin = await member(sql, personal, client)
     const now = new Date(FIXTURE_NOW)
     const overview = await readEngineOverview(app, now)
     const [today] = await sql<{ micros: string }[]>`
       SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
       WHERE engine_local_day(started_at) = ${TODAY}`
     for (const query of [``, `?from=2026-09-01&to=2026-09-30`]) {
-      const spend = await spendOf(app, query)
+      const spend = await spendOf(app, query, UserRole.ADMIN, admin)
       expect(spend.now).toBe(FIXTURE_NOW)
       expect(spend.todayMicros).toBe(Number(today.micros))
       expect(spend.kpis).toEqual(overview.kpis)
@@ -254,5 +274,153 @@ Deno.test(`a bad range is 400 and a viewer gets 404, before anything is read`, a
     const viewer = await api(app, UserRole.VIEWER)(``)
     expect(viewer.status).toBe(404)
     await viewer.body?.cancel()
+  })
+})
+
+/** A new person, a member of each of `groups`. */
+async function member(sql: postgres.Sql, ...groups: string[]): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id) SELECT id FROM auth_user RETURNING id`
+  for (const group of groups) await joinEngineGroup(sql, id, group)
+  return id
+}
+
+/** Zond's run today: $7, over its group's $5 a day. */
+const ZOND_RUN = {
+  ...SAMPLE_ROWS.runs[0],
+  id: `01a1b000-0000-7000-8000-0000000000f1`,
+  issue: `acme/zond#1`,
+  project: `zond`,
+  cwd: `/home/u/sync/code/zond`,
+  started_at: `2026-11-11T20:00:00.000Z`,
+  ended_at: `2026-11-11T20:30:00.000Z`,
+  status: `done`,
+  cost_micros: 7_000_000,
+}
+
+const WEEK = { from: `2026-11-05`, to: `2026-11-12` }
+const WEEK_QUERY = `?from=${WEEK.from}&to=${WEEK.to}`
+
+/**
+ * Runs `body` on {@link withSchema}'s data and {@link ZOND_RUN}, with seed in the engine's group
+ * ($100 a day) and zond in the client's ($5), both reached today; every other project is of no
+ * group.
+ */
+async function withTwoGroups(
+  body: (sql: postgres.Sql, app: postgres.Sql, groups: { seed: string; zond: string }) => Promise<
+    void
+  >,
+): Promise<void> {
+  await withSchema(async (sql, app) => {
+    const seed = await engineGroup(sql)
+    const zond = await otherGroup(sql)
+    await accountInGroup(sql, `client`, zond)
+    await onAccount(sql, `seed`, `personal`)
+    await onAccount(sql, `zond`, `client`)
+    await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${seed}`
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${zond}`
+    await body(sql, app, { seed, zond })
+  }, { runs: [ZOND_RUN] })
+}
+
+/** Everything the daily chart of `spend` adds up to, in micros. */
+const dailySum = (spend: EngineSpend) =>
+  Object.values(spend.daily.kinds).flat().reduce((sum, micros) => sum + micros, 0)
+
+/** What the rows of "Spend by project" add up to, in micros. */
+const rowsSum = (spend: EngineSpend) => spend.byProject.reduce((sum, row) => sum + row.micros, 0)
+
+Deno.test(`an administrator in every group gets the host's Spend, engine-wide figures and all`, async () => {
+  await withTwoGroups(async (sql, app, { seed, zond }) => {
+    const host = await readEngineSpend(app, new Date(FIXTURE_NOW), WEEK)
+    expect(host.byProject.map((row) => row.project)).toContain(`zond`)
+    expect(host.timeLost.length).toBeGreaterThan(0)
+    const admin = await member(sql, seed, zond)
+    expect(await spendOf(app, WEEK_QUERY, UserRole.ADMIN, admin))
+      .toEqual(JSON.parse(JSON.stringify(host)))
+  })
+})
+
+Deno.test(`an administrator in one group sees its projects and those of no group, and no other group's spend in rows or totals`, async () => {
+  await withTwoGroups(async (sql, app, { seed }) => {
+    const now = new Date(FIXTURE_NOW)
+    const host = await readEngineSpend(app, now, WEEK)
+    const spend = await spendOf(app, WEEK_QUERY, UserRole.ADMIN, await member(sql, seed))
+    const projects = spend.byProject.map((row) => row.project)
+    expect(projects).toContain(`seed`)
+    expect(projects.filter((project) => project !== `seed`)).not.toEqual([])
+    expect(spend.byProject).toEqual(host.byProject.filter((row) => row.project !== `zond`))
+    expect(spend.slowSteps).toEqual(host.slowSteps.filter((step) => step.project !== `zond`))
+    expect(spend.timeLost).toEqual([])
+    expect(dailySum(spend)).toBe(rowsSum(spend))
+    expect(spend.todayMicros).toBe(host.todayMicros - ZOND_RUN.cost_micros)
+    const [week] = await sql<{ micros: string }[]>`
+      SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
+      WHERE started_at >= ${new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)}
+        AND id <> ${ZOND_RUN.id}`
+    expect(spend.kpis.cost7Micros).toBe(Number(week.micros))
+    expect([spend.held.map((group) => group.id), spend.limitsUsd]).toEqual([[seed], 100])
+  })
+})
+
+Deno.test(`an operator in one group sees only its projects, in rows and totals, by the project page's rules`, async () => {
+  await withTwoGroups(async (sql, app, { seed }) => {
+    const operator = await member(sql, seed)
+    const kpis = await readKpis(app, new Date(FIXTURE_NOW), `seed`)
+    const [today] = await sql<{ micros: string }[]>`
+      SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
+      WHERE engine_local_day(started_at) = ${TODAY} AND issue LIKE 'acme/seed#%'`
+    const spend = await spendOf(app, WEEK_QUERY, UserRole.OPERATOR, operator)
+    expect(spend.byProject.map((row) => row.project)).toEqual([`seed`])
+    expect(spend.slowSteps.filter((step) => step.project !== `seed`)).toEqual([])
+    expect(spend.timeLost).toEqual([])
+    expect(dailySum(spend)).toBe(rowsSum(spend))
+    expect([spend.todayMicros, spend.kpis]).toEqual([Number(today.micros), kpis])
+    expect([spend.held.map((group) => group.id), spend.limitsUsd]).toEqual([[seed], 100])
+    // A range after today charts nothing, and the figures as of now stay the operator's.
+    const future = await spendOf(app, `?from=2026-11-13&to=2026-11-30`, UserRole.OPERATOR, operator)
+    expect(future.daily).toEqual({ days: [], kinds: {} })
+    expect([future.byProject, future.slowSteps, future.timeLost]).toEqual([[], [], []])
+    expect([future.todayMicros, future.kpis, future.limitsUsd])
+      .toEqual([spend.todayMicros, kpis, 100])
+  })
+})
+
+Deno.test(`an operator in no group sees no spend at all, not even in the totals`, async () => {
+  await withTwoGroups(async (sql, app) => {
+    const spend = await spendOf(app, WEEK_QUERY, UserRole.OPERATOR, await member(sql))
+    const zero = { merged7: 0, cost7Micros: 0, merged30: 0, cost30Micros: 0 }
+    expect(spend).toMatchObject({
+      todayMicros: 0,
+      limitsUsd: 0,
+      held: [],
+      kpis: { ...zero, runsToday: 0, runningNow: 0, failed7: 0 },
+      daily: { days: rangeDays(WEEK), kinds: {} },
+      byProject: [],
+      slowSteps: [],
+      timeLost: [],
+    })
+  })
+})
+
+Deno.test(`a project of a deleted group counts as no group: an administrator sees it, an operator does not`, async () => {
+  await withTwoGroups(async (sql, app, { seed, zond }) => {
+    await sql`UPDATE groups SET deleted_at = now() WHERE id = ${zond}`
+    const projectsOf = async (role: UserRole) =>
+      (await spendOf(app, WEEK_QUERY, role, await member(sql, seed))).byProject
+        .map((row) => row.project)
+    expect(await projectsOf(UserRole.ADMIN)).toContain(`zond`)
+    expect(await projectsOf(UserRole.OPERATOR)).toEqual([`seed`])
+  })
+})
+
+Deno.test(`on an empty database every viewer gets the host's empty Spend`, async () => {
+  await fixture.withSchema(async (sql, app) => {
+    const host = JSON.parse(JSON.stringify(await readEngineSpend(app, new Date(FIXTURE_NOW), WEEK)))
+    expect(host.empty).toBe(true)
+    for (const role of [UserRole.ADMIN, UserRole.OPERATOR]) {
+      expect(await spendOf(app, WEEK_QUERY, role, await member(sql))).toEqual(host)
+    }
   })
 })

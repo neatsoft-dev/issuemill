@@ -61,7 +61,7 @@ describe(`projectDailySeries`, () => {
           micros: 3_000_000,
         }),
       ],
-      `seed`,
+      (project) => project === `seed`,
       [],
     )).toEqual({ days, kinds: { headless: [3_500_000, 4_000_000], interactive: [3_000_000, 0] } })
   })
@@ -74,7 +74,7 @@ describe(`projectDailySeries`, () => {
         session({ project: null, kind: `subagent` }),
         session({ project: `-home-u-sync-code-shop` }),
       ],
-      `seed`,
+      (project) => project === `seed`,
       [`seed`, `seed-next`],
     ).kinds
     expect(kinds).toEqual({})
@@ -86,7 +86,7 @@ describe(`projectDailySeries`, () => {
       [
         session({ startedAt: new Date(`2026-11-09T10:00:00Z`) }),
       ],
-      `seed`,
+      (project) => project === `seed`,
       [],
     ).kinds
     expect(kinds).toEqual({})

@@ -67,6 +67,19 @@ measure the lead, so they read the lead's run costs, which the group limits stop
 | Import stale      | "Nothing imported since 11 Nov 22:00. Spend from later sessions is missing." once the newest imported session is over 15 minutes old. |
 | Offline           | The last read, with "Not live: showing spend as of 14:32…", or a line saying it shows once back online. |
 
+## Who sees what
+
+Spend shows only the spend of the groups the signed-in person sees ([Groups](engine-projects.md#groups)):
+"Spend by project" and "Slowest steps" keep the projects of their groups (an administrator also
+those of no group), and "Time lost", which holds agents' text from any project, shows only to
+someone who sees every group and no group. The figures are cut too, so they add up to the rows
+shown: "Group limits" sums the limits of their groups, only their groups show as held, and
+"Spent today", the key figures and the chart count their projects alone. Those follow a project
+page's rules: today and the key figures from the runs that started in the last 30 × 24 hours,
+merged as the distinct issues of runs that ended `done`, and each day from the sessions that
+started on it. An administrator who sees every group and no group gets the engine-wide figures
+described above.
+
 ## Limits
 
 "All limits", a small link under the group limits' sum, opens [Limits](limits-page.md), which sets
@@ -82,7 +95,9 @@ ignored. The answer echoes the range it covers.
 It reads in one repeatable-read, read-only snapshot with a fixed number of queries: today's spend,
 the sum of the group limits and the newest import, whether any run exists, the key figures (as Now reads them), the
 project names, and one query each for spend per day, spend by project, the slowest steps and the
-two parts of time lost. The month's queries are bounded by its first local midnight and the one
+two parts of time lost. For someone who does not see everything it also reads the projects'
+groups, and reads today and the key figures from the runs of the last 30 × 24 hours and the chart
+from the month's sessions instead (and time lost not at all). The month's queries are bounded by its first local midnight and the one
 after its last day, clipped to today; a range wholly after today reads none of them. The worst
 input it accepts is a 62-day range: each of those queries then scans at most 62 days of sessions,
 tool calls and lessons, and the answer stays a few kilobytes, since every list is capped.

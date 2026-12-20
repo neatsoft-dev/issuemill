@@ -507,13 +507,18 @@ async function readLimitsByGroup(
 
 /**
  * The sum of the daily limits of the live groups that own an account, in whole dollars: what
- * Now and Spend show today's spend against. Nothing stops at it; each group stops at its own.
+ * Now and Spend show today's spend against, of the groups `scope` sees (all for `null`). Nothing
+ * stops at it; each group stops at its own.
  */
-export async function readLimitsSum(sql: postgres.Sql): Promise<number> {
+export async function readLimitsSum(
+  sql: postgres.Sql,
+  scope: GroupScope | null = null,
+): Promise<number> {
   const [{ usd }] = await sql<{ usd: number }[]>`
     SELECT COALESCE(SUM(l.usd), 0)::int AS usd FROM group_daily_limits l
       JOIN groups g ON g.id = l.group_id
-     WHERE g.deleted_at IS NULL AND l.group_id IN (SELECT group_id FROM account_groups)`
+     WHERE g.deleted_at IS NULL AND l.group_id IN (SELECT group_id FROM account_groups)
+       AND ${scope === null ? sql`TRUE` : sql`l.group_id = ANY(${[...scope.groups]}::uuid[])`}`
   return usd
 }
 
