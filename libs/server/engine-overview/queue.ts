@@ -45,7 +45,7 @@ export function queueRows(sql: postgres.Sql): postgres.PendingQuery<postgres.Row
 /**
  * The queue ({@link queueRows}), of `project` when given: how many items have each status, and
  * the blocked, waiting, claimed and queued items, in that order and then by rank, at most `shown`
- * ({@link QUEUE_SHOWN} for the queue card; `null` lists every one, as the MCP `queue` tool does).
+ * ({@link QUEUE_SHOWN} for the queue card, `null` for every open item).
  * An item's project is its issue's repository; its PRs are the strings of its last run's
  * `result.prs`; its blockers are its open "blocked by" links ({@link readBlockers}).
  */

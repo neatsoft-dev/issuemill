@@ -82,7 +82,7 @@ or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 | ----------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `list_runs` | `project`, `status`, `since`, `until` (ISO times), `limit` 1–100 | Runs newest first, 20 by default, each with its cost as `costMicros`, millionths of a dollar; `since` and `until` bound the start, `until` excluded     |
 | `get_run`   | `id`                                                             | One run, its timeline events and its result: `summary`, `needsOwner`, `decision` and `prs`  |
-| `queue`     | `project`                                                        | Counts by status, and the blocked, waiting, claimed and queued items, blocked first by rank |
+| `queue`     | `project`, `limit` 1–200                                         | Counts by status, the open `total` and the first 50 open items by default, blocked first by rank |
 | `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first, without the ones answered on Now ([engine-asks.md](engine-asks.md#answers-to-needs-you)) |
 | `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, as `micros`, `totalMicros` and `today.micros`, millionths of a dollar |
 
@@ -95,8 +95,9 @@ it worked in under `/srv/code` (a worktree counts as its repository), `workspace
 project; `queue` filters by the repository name of each item's issue.
 
 `queue` and `needs_me` read through Now's queries ([engine-overview.md](engine-overview.md)), so
-they answer by the same rules as the Now page. `queue` lists every open item, without the page's
-cap of 200, and an item's PRs and the issues it waits on keep at most 50 entries each, as on Now.
+they answer by the same rules as the Now page. For `queue`, `limit` caps only `open`. The status
+counts cover every match, and `total` counts all matching blocked, waiting, claimed and queued
+items. An item's PRs and the issues it waits on keep at most 50 entries each, as on Now.
 Each item also carries `blockers`, its open "blocked by" issues with their titles, as the
 project page's Relations section reads them ([engine-project-page.md](engine-project-page.md)),
 and `source`, why the planner queued it: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`,

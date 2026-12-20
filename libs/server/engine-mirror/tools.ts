@@ -83,7 +83,7 @@ export function needsMe(waiting: EngineWaiting): NeedsMe {
 export interface EngineReader {
   listRuns(filter: RunFilter): Promise<RunRow[]>
   getRun(id: string): Promise<RunDetail | null>
-  queue(project: string | null): Promise<EngineQueue>
+  queue(project: string | null, limit: number): Promise<EngineQueue>
   waiting(project: string | null): Promise<NeedsMe>
   /** Today's local day, `YYYY-MM-DD`, as `engine_local_day` names it. */
   today(): Promise<string>
@@ -92,13 +92,13 @@ export interface EngineReader {
 
 /**
  * The reader over the API's `sql` (camelCase columns), with `now` for today. The queue and the
- * waiting rows are Now's reads, so the tools and Now answer by one rule; the queue is uncapped.
+ * waiting rows are Now's reads, so the tools and Now answer by one rule.
  */
 export function engineReader(sql: postgres.Sql, now: () => Date = () => new Date()): EngineReader {
   return {
     listRuns: (filter) => listRuns(sql, filter),
     getRun: (id) => getRun(sql, id),
-    queue: (project) => readQueue(sql, project, null),
+    queue: (project, limit) => readQueue(sql, project, limit),
     waiting: async (project) => needsMe(await readWaiting(sql, project)),
     today: () => localDayOf(sql, now()),
     spend: (since, until) => readRunSpend(sql, since, until),
@@ -124,7 +124,7 @@ const project = `0 < string <= 100`
 const instant = type(`string <= 40`).and(`string.date.iso.parse`)
   .to(type(`Date`).atOrAfter(new Date(-8.64e15)).describe(`an ISO time`))
 
-const ProjectInput = type({ "+": `reject`, "project?": project })
+const QUEUE_DEFAULT = 50
 
 /** The range `spend` reads, once its days default to today. */
 const SpendDays = dayRange(SPEND_DAYS_MAX)
@@ -140,8 +140,8 @@ const INPUTS = {
     "limit?": `1 <= number.integer <= 100`,
   }),
   get_run: type({ "+": `reject`, id: `string.uuid` }),
-  queue: ProjectInput,
-  needs_me: ProjectInput,
+  queue: type({ "+": `reject`, "project?": project, "limit?": `1 <= number.integer <= 200` }),
+  needs_me: type({ "+": `reject`, "project?": project }),
   spend: type({ "+": `reject`, "since?": Day, "until?": Day }),
 }
 
@@ -156,7 +156,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   queue: `The work queue: counts by status, and the blocked, waiting, claimed and queued ` +
     `items, blocked first, then by rank, each with its source (why the planner queued it: ` +
     `p1, p1-tooling, tooling, milestone:<title>, backlog, backlog:p4-low, backlog:p5-someday ` +
-    `or unblock:<issue>). Optional project.`,
+    `or unblock:<issue>). Optional project and limit 1 to 200 (default ${QUEUE_DEFAULT}). ` +
+    `The total counts all matching open items before the limit.`,
   needs_me: `What waits on the owner, oldest first: open asks, and blocked queue items no ` +
     `open ask of their run covers, without the ones answered on Now. Optional project.`,
   spend:
@@ -207,8 +208,12 @@ export async function callTool(
     }
     case `get_run`:
       return { run: await reader.getRun(checked(INPUTS.get_run(args)).id) }
-    case `queue`:
-      return await reader.queue(checked(INPUTS.queue(args)).project ?? null)
+    case `queue`: {
+      const { project, limit } = checked(INPUTS.queue(args))
+      const { counts, open } = await reader.queue(project ?? null, limit ?? QUEUE_DEFAULT)
+      const { blocked = 0, waiting = 0, claimed = 0, queued = 0 } = counts
+      return { counts, open, total: blocked + waiting + claimed + queued }
+    }
     case `needs_me`:
       return await reader.waiting(checked(INPUTS.needs_me(args)).project ?? null)
     case `spend`: {

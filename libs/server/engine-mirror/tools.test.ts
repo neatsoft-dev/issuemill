@@ -7,7 +7,6 @@ import {
   type BlockedRecord,
   waitingRows,
 } from "@server/engine-overview/waiting.ts"
-import type { EngineQueue } from "@domain/engine"
 import {
   callTool,
   type EngineReader,
@@ -134,7 +133,9 @@ function fakeReader() {
   const reader: EngineReader = {
     listRuns: (filter) => (reads.push(filter), Promise.resolve([])),
     getRun: () => Promise.resolve(null),
-    queue: () => Promise.resolve({ counts: {}, open: [] } as unknown as EngineQueue),
+    queue: (project, limit) => (
+      reads.push({ project, limit }), Promise.resolve({ counts: {}, open: [] })
+    ),
     waiting: () => Promise.resolve({ rows: [], checkedAt: null, failures: [] }),
     today: () => Promise.resolve(`2026-11-12`),
     spend: (
@@ -147,6 +148,13 @@ function fakeReader() {
 }
 
 describe(`callTool`, () => {
+  it(`totals only open queue statuses and keeps every status count`, async () => {
+    const { reader } = fakeReader()
+    const counts = { blocked: 1, waiting: 2, claimed: 4, queued: 8, done: 16, dropped: 32 }
+    reader.queue = () => Promise.resolve({ counts, open: [] })
+    expect(await callTool(reader, `queue`, {})).toEqual({ counts, open: [], total: 15 })
+  })
+
   it(`reads list_runs since and until as times`, async () => {
     const { reader, reads } = fakeReader()
     await callTool(reader, `list_runs`, { since: `2026-11-01T00:00:00Z`, until: `2026-11-02` })
@@ -172,6 +180,7 @@ describe(`callTool`, () => {
     [`spend`, { since: `2025-11-11` }, `since to until must be at most ${SPEND_DAYS_MAX} days`],
     [`get_run`, { id: `not-a-uuid` }, `id`],
     [`queue`, { project: 7 }, `project`],
+    [`queue`, { limit: 201 }, `limit`],
     [`needs_me`, { projekt: `seed` }, `projekt`],
   ]
   for (const [name, args, message] of refusals) {

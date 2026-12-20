@@ -59,7 +59,9 @@ function fakeReader() {
   const reader: EngineReader = {
     listRuns: (filter) => (calls.push(`listRuns`), filters.push(filter), Promise.resolve([])),
     getRun: (id) => (calls.push(`getRun ${id}`), Promise.resolve(null)),
-    queue: (project) => (calls.push(`queue ${project}`), Promise.resolve({ counts: {}, open: [] })),
+    queue: (project, limit) => (
+      calls.push(`queue ${project} ${limit}`), Promise.resolve({ counts: {}, open: [] })
+    ),
     waiting: (project) => (
       calls.push(`waiting ${project}`), Promise.resolve({ rows: [], checkedAt: null, failures: [] })
     ),
@@ -236,7 +238,11 @@ describe("MCP route", () => {
     it("lists the five tools, each with an object JSON Schema", async () => {
       const { app } = buildApp()
       const answer: RpcAnswer = await (await rpc(app, "tools/list")).json()
-      const tools = answer.result!.tools as { name: string; inputSchema: { type: string } }[]
+      const tools = answer.result!.tools as {
+        name: string
+        description: string
+        inputSchema: { type: string }
+      }[]
       expect(tools.map((tool) => tool.name)).toEqual([
         "list_runs",
         "get_run",
@@ -245,6 +251,8 @@ describe("MCP route", () => {
         "spend",
       ])
       for (const tool of tools) expect(tool.inputSchema.type).toBe("object")
+      expect(tools.find((tool) => tool.name === "queue")!.description)
+        .toContain("limit 1 to 200 (default 50)")
     })
 
     it("passes list_runs filters to the reader with the default limit", async () => {
@@ -257,16 +265,44 @@ describe("MCP route", () => {
       ])
     })
 
+    it("returns the first 50 queue items by default and counts all matches", async () => {
+      const { app, reader } = buildApp()
+      const open = Array.from({ length: 201 }, (_, i) => ({
+        issue: `spy4x/seed#${i + 1}`,
+        title: "Task",
+        status: "queued",
+        source: "plan",
+        attempts: 0,
+        reason: null,
+        prs: [],
+        waitsOn: [],
+        blockers: [],
+      }))
+      const counts = { queued: open.length }
+      reader.queue = (_, limit) => Promise.resolve({ counts, open: open.slice(0, limit) })
+      const result = await toolJson(app, "queue") as { open: unknown[]; total: number }
+      expect(result.open).toHaveLength(50)
+      expect(result.open).toEqual(open.slice(0, 50))
+      expect(result.total).toBe(201)
+    })
+
+    it("passes both queue limit bounds with and without a project", async () => {
+      const { app, calls } = buildApp()
+      await toolJson(app, "queue", { project: "seed", limit: 1 })
+      await toolJson(app, "queue", { limit: 200 })
+      expect(calls).toEqual(["queue seed 1", "queue null 200"])
+    })
+
     it("answers get_run, queue and needs_me from the reader", async () => {
       const { app, calls } = buildApp()
       expect(await toolJson(app, "get_run", { id: RUN_ID })).toEqual({ run: null })
-      expect(await toolJson(app, "queue", {})).toEqual({ counts: {}, open: [] })
+      expect(await toolJson(app, "queue", {})).toEqual({ counts: {}, open: [], total: 0 })
       expect(await toolJson(app, "needs_me", { project: "seed" })).toEqual({
         rows: [],
         checkedAt: null,
         failures: [],
       })
-      expect(calls).toEqual([`getRun ${RUN_ID}`, `queue null`, `waiting seed`])
+      expect(calls).toEqual([`getRun ${RUN_ID}`, `queue null 50`, `waiting seed`])
     })
 
     it("answers spend for today by default, in micros, with today's total", async () => {
@@ -308,6 +344,13 @@ describe("MCP route", () => {
       ["get_run", {}],
       ["get_run", { id: "not-a-uuid" }],
       ["queue", { project: 7 }],
+      ["queue", { limit: 0 }],
+      ["queue", { limit: 201 }],
+      ["queue", { limit: 1.5 }],
+      ["queue", { limit: "5" }],
+      ["queue", { limit: null }],
+      ["queue", { limt: 1 }],
+      ["needs_me", { limit: 1 }],
       ["needs_me", { project: "" }],
       ["spend", { since: "2026-02-30" }],
       ["spend", { since: "12/11/2026" }],

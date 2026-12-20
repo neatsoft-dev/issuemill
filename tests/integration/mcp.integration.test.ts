@@ -604,11 +604,14 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
     expect(queue.open[0].blockers).toEqual([{ issue: "spy4x/seed#1", title: "Login" }])
     expect(queue.open[1].blockers).toEqual([])
     expect(queue.open[1].prs).toEqual(["https://github.com/acme/shop/pull/9"])
+    const shop = await tool(secret, "queue", { project: "shop", limit: 1 })
+    expect(shop.total).toBe(2)
+    expect(shop.open).toEqual([queue.open[1]])
     expect((await tool(secret, "queue", { project: "seed" })).counts).toEqual({ blocked: 1 })
   })
 })
 
-Deno.test("queue lists every open item, while the Now page stops at its cap", async () => {
+Deno.test("queue limits open items independently of the Now page and keeps full counts", async () => {
   await withSchema(async (sql) => {
     const items = Array.from({ length: QUEUE_SHOWN + 1 }, (_, i) => ({
       issue: `spy4x/seed#${i + 1}`,
@@ -623,8 +626,11 @@ Deno.test("queue lists every open item, while the Now page stops at its cap", as
     await sql`INSERT INTO engine_queue ${sql(items)}`
     const { tool } = buildApp(sql)
     const { secret } = await personWithToken(sql, UserRole.OPERATOR)
-    expect((await tool(secret, "queue")).open).toHaveLength(QUEUE_SHOWN + 1)
-    expect((await tool(secret, "queue", { project: "seed" })).open).toHaveLength(QUEUE_SHOWN + 1)
+    const queue = await tool(secret, "queue")
+    expect(queue.open).toHaveLength(50)
+    expect(queue.total).toBe(items.length)
+    expect(queue.counts).toEqual({ queued: items.length })
+    expect((await tool(secret, "queue", { limit: 200 })).open).toHaveLength(200)
     expect((await readQueue(sql)).open).toHaveLength(QUEUE_SHOWN)
   })
 })
