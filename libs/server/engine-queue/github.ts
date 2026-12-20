@@ -554,6 +554,62 @@ const Contexts = type({
   "pageInfo?": { hasNextPage: `boolean`, endCursor: `string | null` },
 })
 
+const MERGE_SNAPSHOTS_QUERY = `query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, states: OPEN, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title author { login } isDraft headRefOid mergeable
+        comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
+        commits(last: 1) { nodes { commit { oid statusCheckRollup {
+          state contexts(first: 100) { ${CONTEXT_FIELDS} }
+        } } } }
+      }
+    }
+  }
+}`
+
+const SnapshotContexts = Contexts.and({
+  nodes: type({ context: `string`, state: `string` }).or({
+    name: `string`,
+    status: `'COMPLETED' | 'IN_PROGRESS' | 'PENDING' | 'QUEUED' | 'REQUESTED' | 'WAITING'`,
+    conclusion: `string | null`,
+  }).array(),
+})
+
+const MergeSnapshot = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  author: Login,
+  isDraft: `boolean`,
+  headRefOid: `string`,
+  mergeable: `string`,
+  comments: {
+    nodes: type({ author: Login, body: `string` }).array(),
+    pageInfo: { hasNextPage: `boolean` },
+  },
+  commits: {
+    nodes: type({
+      commit: {
+        oid: `string`,
+        statusCheckRollup: type({ state: `string`, contexts: SnapshotContexts }).or(`null`),
+      },
+    }).array(),
+  },
+})
+
+const MergePage = type({
+  data: {
+    repository: {
+      pullRequests: {
+        nodes: MergeSnapshot.array(),
+        pageInfo: { hasNextPage: `boolean`, endCursor: `string | null` },
+      },
+    },
+  },
+  "errors?": `never`,
+})
+
 /** What {@link MAIN_QUERY} answers. */
 const MainHistory = type({
   data: {
@@ -910,6 +966,8 @@ export interface GitHub {
    * or still does not know leaves it `UNKNOWN`.
    */
   mergeView(ref: string): Promise<MergeView>
+  /** Open PRs for cheap holds only. Actions still require a fresh mergeView. */
+  mergeSnapshots(repo: string): Promise<Map<string, typeof MergeSnapshot.infer>>
   /**
    * One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). An open one
    * GraphQL calls `UNKNOWN` takes REST's `mergeable`, as {@link GitHub.mergeView} does.
@@ -1526,6 +1584,39 @@ export function ghCli(exec: Exec): GitHub {
         }
       }
       return activity
+    },
+    async mergeSnapshots(repo) {
+      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
+      const snapshots = new Map<string, typeof MergeSnapshot.infer>()
+      const seen = new Set<string>()
+      let after: string | null = null
+      for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
+        const args = [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${MERGE_SNAPSHOTS_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+        ]
+        if (after) args.push(`-f`, `after=${after}`)
+        const { data } = await gh(args, MergePage)
+        const { nodes, pageInfo } = data.repository.pullRequests
+        for (const node of nodes) {
+          const ref = `${repo}#${node.number}`
+          if (seen.has(ref)) throw new Error(`duplicate open PR ${ref}`)
+          seen.add(ref)
+          if (node.commits.nodes[0]?.commit.statusCheckRollup?.state === `PENDING`) {
+            snapshots.set(ref, node)
+          }
+        }
+        if (!pageInfo.hasNextPage) return snapshots
+        after = pageInfo.endCursor
+        if (!after) throw new Error(`missing open PR cursor`)
+      }
+      throw new Error(`more than ${OPEN_PULLS_MAX} open PRs`)
     },
     async mergeView(ref) {
       const [repo, n] = parts(ref)

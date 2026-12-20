@@ -299,6 +299,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       })
       for (const line of lines) console.log(`sweep: ${line}`)
     })
+    const mainQueue = new Set<string>()
     await dispatch({
       refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
       pushes,
@@ -307,7 +308,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         await sweep()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, replaceStandby },
+          { ...tick, replaceStandby, mainQueue },
           starter,
           console.log,
           hostCiReads(),

@@ -899,7 +899,12 @@ the first pass after the stop is cleared reads its PRs again.
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
-for a start. Each PR and each issue's closure state are read fresh. Within a pass, PRs in the
+for a start. After the lead guards, the first eligible PR in each repository triggers a GraphQL
+read of its open PRs, 100 per page. A mergeable PR still waiting on checks at the gated head
+can hold without separate reads of the PR and main. Its pending clock runs as usual and
+Woodpecker checks its live pipelines for redundant work. An incomplete read, a changed head or
+a clock old enough for recovery sends the PR through the usual fresh read. Every merge still
+checks the PR and each issue's closure state afresh. Within a pass, PRs in the
 same repository share successful reads of the default branch and the open PR list. A successful
 merge clears both reads for that repository before close-out. Closing a PR whose changes already
 landed removes only that PR from the shared list. For PRs linked to issues, the pass asks for 101
@@ -933,7 +938,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | It has a linked issue and the repository has more than 100 open PRs           | Held until the list is complete              |
 | Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
-| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges, at most one per repository per pass |
+| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the pass still has its one attempt |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
@@ -945,9 +950,11 @@ is, without another CI run, when the repository allows it (`mergeStateStatus` is
 the owner chose merge speed over the rare case of two green PRs that break main together, which the
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
-`origin/<base>` into the PR's branch and moves its gate marker instead, at most one behind PR per
-repository per pass (after any merges in that pass) so multiple behind PRs do not stampede CI; a
-behind PR whose merge of main stops starts a stuck lead run once per head. A live PR's fix issue is the one in its repository's own `tick_red_mains`
+`origin/<base>` into the PR's branch after the pass's merges and moves its gate marker instead.
+Each pass attempts one such base merge at most, across all repositories, including conflicts
+and failures in untouched files. Even a failed attempt uses the turn. The dispatcher remembers
+waiting PRs in order until it restarts. A behind PR whose merge of main stops starts a stuck
+lead run once per head. A live PR's fix issue is the one in its repository's own `tick_red_mains`
 row ([below](#a-red-main-of-a-live-project)); a shadow PR's is the mirrored `engine_red_mains`
 row's. A PR counts as the fix when its own item is the fix issue or the fix issue's stored merge
 entries name it, since one PR can fix both its own issue and the red main, or when the fix issue

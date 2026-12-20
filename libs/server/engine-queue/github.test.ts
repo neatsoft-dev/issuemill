@@ -780,6 +780,79 @@ Deno.test(`a bump PR's read of the wrong shape or a failed one throws`, async ()
   await expect(github.bumpView(REF)).rejects.toThrow(`unexpected shape`)
 })
 
+/** A GraphQL page with a pending Actions job or a green commit. */
+const openPull = (number: number, state = `PENDING`) => ({
+  number,
+  title: `feature`,
+  author: { login: `acme` },
+  isDraft: false,
+  headRefOid: `head`,
+  mergeable: `MERGEABLE`,
+  comments: { nodes: [], pageInfo: { hasNextPage: false } },
+  commits: {
+    nodes: [{
+      commit: {
+        oid: `head`,
+        statusCheckRollup: {
+          state,
+          contexts: {
+            nodes: [{ name: `test`, status: `IN_PROGRESS`, conclusion: null }],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    }],
+  },
+})
+
+Deno.test(`#1566 merge snapshots keep only pending pulls by full reference`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((args) => {
+    calls.push(args)
+    const pageInfo = { hasNextPage: calls.length === 1, endCursor: `next` }
+    const nodes = calls.length === 1 ? [openPull(1, `SUCCESS`)] : [openPull(3)]
+    const pullRequests = { nodes, pageInfo }
+    const stdout = JSON.stringify({ data: { repository: { pullRequests } } })
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  })
+  expect([...(await github.mergeSnapshots(`acme/shop`))]).toEqual([[REF, openPull(3)]])
+  expect(calls).toHaveLength(2)
+  expect(calls[0][4]).toContain(`pullRequests(first: 100, states: OPEN, after: $after)`)
+  expect(calls[0][4]).toContain(`commits(last: 1)`)
+  expect(calls[1]).toContain(`after=next`)
+})
+
+for (
+  const [why, error] of [
+    [`duplicate`, `duplicate open PR`],
+    [`missing cursor`, `missing open PR cursor`],
+    [`endless pages`, `more than 1000 open PRs`],
+    [`GraphQL errors`, `unexpected shape`],
+    [`missing data`, `unexpected shape`],
+  ] as const
+) {
+  Deno.test(`#1566 merge snapshots reject ${why} even after a valid page`, async () => {
+    let page = 0
+    const github = ghCli(() => {
+      page++
+      if (page > 10) throw new Error(`page limit ignored`)
+      const nodes = [openPull(why === `duplicate` ? 1 : page)]
+      const pageInfo = {
+        hasNextPage: page === 1 || why === `endless pages` || why === `missing cursor`,
+        endCursor: page > 1 && why === `missing cursor` ? null : String(page),
+      }
+      const data = page > 1 && why === `missing data`
+        ? null
+        : { repository: { pullRequests: { nodes, pageInfo } } }
+      const errors = page > 1 && why === `GraphQL errors` ? [{ message: `partial` }] : undefined
+      const stdout = JSON.stringify({ data, errors })
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    })
+    await expect(github.mergeSnapshots(`acme/shop`)).rejects.toThrow(error)
+    expect(page).toBe(why === `endless pages` ? 10 : 2)
+  })
+}
+
 Deno.test(`main's commits are read newest first, a commit without checks as no state`, async () => {
   const { fake, github } = setup()
   const commits = [{ oid: `a`, state: `PENDING`, contexts: [] }, {

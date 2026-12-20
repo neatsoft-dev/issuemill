@@ -38,6 +38,7 @@ export const GITHUB_READS = [
   `mergedReferences`,
   `labelHistory`,
   `mergeView`,
+  `mergeSnapshots`,
   `bumpView`,
   `pullFiles`,
   `mainCommits`,
