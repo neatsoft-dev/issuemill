@@ -1595,6 +1595,8 @@ CREATE TABLE engine_events (
 
 CREATE INDEX engine_events_by_run ON engine_events (run_id, at);
 
+CREATE INDEX engine_events_continued ON engine_events (detail) WHERE kind = 'continued';
+
 CREATE TABLE engine_queue (
     issue TEXT PRIMARY KEY,
     title TEXT NOT NULL,
