@@ -1,5 +1,15 @@
 import { signal } from "@preact/signals"
 import type { DigestList, DigestPage, DigestRow } from "@domain/engine"
+import { ReadRefused } from "@spy4x/realtime/read-cache"
+import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failedRead,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
+import { READ_KEYS } from "./read-keys.ts"
 import { apiFetch } from "./api.ts"
 
 /** The API path of the digest list, from the newest or after the digest `before`. */
@@ -11,13 +21,10 @@ export const engineDigestPath = (id: string): string =>
   `/api/engine/digests/${encodeURIComponent(id)}`
 
 /** One read of a page of the list: the page, or why it could not be read. */
-export type DigestsRead = { ok: true; list: DigestList } | { ok: false; error: string }
+export type DigestsRead = { ok: true; list: DigestList } | EngineReadFailure
 
-/** One read of a digest: the digest, no such digest, or why it could not be read. */
-export type DigestRead =
-  | { ok: true; digest: DigestPage }
-  | { ok: false; missing: true }
-  | { ok: false; missing?: false; error: string }
+/** One read of a digest, including the API code that distinguishes a missing digest from a proxy. */
+export type DigestRead = { ok: true; digest: DigestPage } | EngineReadFailure
 
 /** What the stores call. Injected so tests need no network. */
 export interface DigestsDependencies {
@@ -25,50 +32,79 @@ export interface DigestsDependencies {
   read(id: string): Promise<DigestRead>
 }
 
-/** The reads of `/api/engine/digests` and `/api/engine/digests/:id`; a 404 is a missing digest. */
+/** The reads of `/api/engine/digests` and `/api/engine/digests/:id`. */
 export const digestsHttp: DigestsDependencies = {
   list: async (before) => {
     const result = await apiFetch<DigestList>(engineDigestsPath(before), {})
-    return result.ok ? { ok: true, list: result.data } : { ok: false, error: result.error.message }
+    return result.ok ? { ok: true, list: result.data } : readFailure(result)
   },
   read: async (id) => {
     const result = await apiFetch<DigestPage>(engineDigestPath(id), {})
-    if (result.ok) return { ok: true, digest: result.data }
-    return result.status === 404
-      ? { ok: false, missing: true }
-      : { ok: false, error: result.error.message }
+    return result.ok ? { ok: true, digest: result.data } : readFailure(result)
   },
 }
-
-const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 
 /**
  * The digest list's state: the digests read so far (`null` until the first page), the id the next
  * page starts after, why the last read failed, and where "Show more" stands. Opening the page
- * reads the newest page again; an answer that arrives after a later read began, or after a reset,
- * is dropped. A failed first read keeps what was shown; a failed "Show more" keeps the rows.
+ * reads the newest page again. Hints can replace that page during pagination. A refusal on
+ * either request clears the rows and invalidates both requests.
  */
-export function createDigestsStore(dependencies: DigestsDependencies = digestsHttp) {
+export function createDigestsStore(
+  dependencies: DigestsDependencies = digestsHttp,
+  device: LocalReads = noLocalReads,
+) {
+  const readAt = signal<string | null>(null)
   const digests = signal<DigestRow[] | null>(null)
   const next = signal<string | null>(null)
   const error = signal<string | null>(null)
   const more = signal<`idle` | `loading` | `failed`>(`idle`)
   let reads = 0
+  let generation = 0
+  let opened = false
+  let expanded = false
 
-  /** Reads the newest page; it replaces every row shown. */
+  function open(): Promise<void> {
+    opened = true
+    return refresh()
+  }
+
+  /** A hint replaces the first page but keeps older rows and their cursor after Show more. */
   async function refresh(): Promise<void> {
+    if (!opened) return
     const read = ++reads
-    more.value = `idle`
+    function show(list: DigestList | null, at: string | null) {
+      readAt.value = at
+      if (list && (expanded || more.value === `loading`) && digests.value) {
+        const newest = new Set(list.digests.map((row) => row.id))
+        digests.value = [...list.digests, ...digests.value.filter((row) => !newest.has(row.id))]
+      } else {
+        digests.value = list?.digests ?? null
+        next.value = list?.next ?? null
+        expanded = false
+      }
+    }
     try {
-      const result = await dependencies.list(null)
+      const answer = await device.through(
+        READ_KEYS.engineDigests,
+        async () => {
+          const result = await dependencies.list(null)
+          return result.ok ? result.list : refusedRead(result)
+        },
+        (copy) => {
+          if (read !== reads || (copy && digests.value !== null)) return false
+          show(copy?.value ?? null, copy ? copyTime(copy) : null)
+          error.value = null
+        },
+      )
       if (read !== reads) return
-      if (result.ok) {
-        digests.value = result.list.digests
-        next.value = result.list.next
-        error.value = null
-      } else error.value = result.error
+      show(answer.value, copyTime(answer))
+      error.value = null
     } catch (cause) {
-      if (read === reads) error.value = message(cause)
+      if (read !== reads) return
+      const failure = failedRead(cause)
+      if (failure.refused) clear()
+      error.value = failure.error
     }
   }
 
@@ -76,34 +112,51 @@ export function createDigestsStore(dependencies: DigestsDependencies = digestsHt
   async function loadMore(): Promise<void> {
     const before = next.value
     if (before === null || more.value === `loading`) return
-    const read = reads
+    const page = generation
     more.value = `loading`
     try {
       const result = await dependencies.list(before)
-      if (read !== reads) return
-      if (result.ok) {
-        const shown = new Set(digests.value?.map((digest) => digest.id))
-        digests.value = [
-          ...digests.value ?? [],
-          ...result.list.digests.filter((digest) => !shown.has(digest.id)),
-        ]
-        next.value = result.list.next
-        more.value = `idle`
-      } else more.value = `failed`
-    } catch {
-      if (read === reads) more.value = `failed`
+      if (page !== generation) return
+      if (!result.ok) refusedRead(result)
+      expanded = true
+      const shown = new Set(digests.value?.map((digest) => digest.id))
+      digests.value = [
+        ...digests.value ?? [],
+        ...result.list.digests.filter((digest) => !shown.has(digest.id)),
+      ]
+      next.value = result.list.next
+      more.value = `idle`
+    } catch (cause) {
+      if (page !== generation) return
+      const failure = failedRead(cause)
+      if (!failure.refused) {
+        more.value = `failed`
+        return
+      }
+      clear()
+      error.value = failure.error
+      // Only the refusal goes through the newest page's key. Never save a cursor page there.
+      await device.through(READ_KEYS.engineDigests, () => Promise.reject(cause)).catch(() => {})
     }
   }
 
-  function reset(): void {
+  function clear(): void {
     reads++
+    generation++
+    expanded = false
+    readAt.value = null
     digests.value = null
     next.value = null
     error.value = null
     more.value = `idle`
   }
 
-  return { digests, next, error, more, refresh, loadMore, reset }
+  function reset(): void {
+    opened = false
+    clear()
+  }
+
+  return { digests, readAt, open, next, error, more, refresh, loadMore, reset }
 }
 
 /**
@@ -111,7 +164,11 @@ export function createDigestsStore(dependencies: DigestsDependencies = digestsHt
  * the id when no digest has it. Opening another digest drops the one shown, so it never stands in
  * for the new one; an answer for a digest no longer open, or after a reset, is dropped.
  */
-export function createDigestStore(dependencies: DigestsDependencies = digestsHttp) {
+export function createDigestStore(
+  dependencies: DigestsDependencies = digestsHttp,
+  device: LocalReads = noLocalReads,
+) {
+  const readAt = signal<string | null>(null)
   const digest = signal<DigestPage | null>(null)
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
@@ -123,45 +180,61 @@ export function createDigestStore(dependencies: DigestsDependencies = digestsHtt
     if (id === null) return
     const read = ++reads
     try {
-      const result = await dependencies.read(id)
+      const answer = await device.through(
+        READ_KEYS.engineDigest(id),
+        async () => {
+          const result = await dependencies.read(id)
+          return result.ok ? result.digest : refusedRead(result)
+        },
+        (copy) => {
+          if (read !== reads || (copy && digest.value !== null)) return false
+          digest.value = copy?.value ?? null
+          readAt.value = copy ? copyTime(copy) : null
+          missing.value = null
+          error.value = null
+        },
+      )
       if (read !== reads) return
-      if (result.ok) {
-        digest.value = result.digest
-        error.value = null
-        missing.value = null
-      } else if (result.missing) {
+      digest.value = answer.value
+      readAt.value = copyTime(answer)
+      error.value = null
+      missing.value = null
+    } catch (cause) {
+      if (read !== reads) return
+      const failure = failedRead(cause)
+      if (failure.refused) {
         digest.value = null
+        readAt.value = null
+      }
+      if (cause instanceof ReadRefused && cause.status === 404 && cause.code === `not_found`) {
         error.value = null
         missing.value = id
-      } else error.value = result.error
-    } catch (cause) {
-      if (read === reads) error.value = message(cause)
+      } else {
+        missing.value = null
+        error.value = failure.error
+      }
     }
   }
 
   /** Shows digest `id`: drops another digest shown, and reads it. */
   function open(id: string): Promise<void> {
-    if (openId !== id) {
-      reads++
-      digest.value = null
-      error.value = null
-      missing.value = null
-    }
+    if (openId !== id) reset()
     openId = id
     return refresh()
   }
 
   function reset(): void {
     reads++
+    readAt.value = null
     openId = null
     digest.value = null
     error.value = null
     missing.value = null
   }
 
-  return { digest, error, missing, open, refresh, reset }
+  return { digest, readAt, error, missing, open, refresh, reset }
 }
 
 /** The app's one digest list store and one digest page store. */
-export const digestsStore = createDigestsStore()
-export const digestStore = createDigestStore()
+export const digestsStore = createDigestsStore(digestsHttp, localReads)
+export const digestStore = createDigestStore(digestsHttp, localReads)

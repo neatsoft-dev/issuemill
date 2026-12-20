@@ -119,6 +119,20 @@ async function press(key: string, code: string) {
   })
 }
 
+it(`dates saved lists, empty lists and digests only while showing a copy`, async () => {
+  const readAt = day(1)
+  for (const digests of [[], [row(1)]]) {
+    await draw(<DigestsScreen {...listProps({ digests, readAt })} />)
+    expect(one(`digests-copy`)?.textContent).toContain(formats.time(readAt))
+  }
+  await draw(<DigestsScreen {...listProps()} />)
+  expect(text(`digests-copy`)).toEqual([])
+  await draw(<DigestScreen {...pageProps({ readAt })} />)
+  expect(one(`digest-copy`)?.textContent).toContain(formats.time(readAt))
+  await draw(<DigestScreen {...pageProps()} />)
+  expect(text(`digest-copy`)).toEqual([])
+})
+
 describe(`the digest list`, () => {
   it(`shows each digest's date, its window and the merged count in the given order`, async () => {
     await draw(<DigestsScreen {...listProps()} />)

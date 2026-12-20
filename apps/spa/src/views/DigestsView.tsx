@@ -14,13 +14,18 @@ import { sessionState } from "../state/session.ts"
 export function DigestsView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
-  useEffect(() => void (operator && store.refresh()), [operator])
+  useEffect(() => {
+    if (!operator) return
+    void store.open()
+    return store.reset
+  }, [operator])
 
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <DigestsScreen
       digests={store.digests.value}
       next={store.next.value}
+      readAt={store.readAt.value}
       error={store.error.value}
       onRetry={() => void store.refresh()}
       more={store.more.value}

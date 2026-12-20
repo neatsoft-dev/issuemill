@@ -25,6 +25,8 @@ export const READ_KEYS = {
   engineProjects: (groupId: string | null) => `engine-projects:${groupId ?? ""}`,
   /** The first page of Runs for one query: its filters and the reader's format, as JSON. */
   engineRuns: (query: string) => `engine-runs:${query}`,
+  engineDigests: "engine-digests",
+  engineDigest: (id: string) => `engine-digest:${id}`,
   /** Spend for one range of days. */
   engineSpend: (from: string, to: string) => `engine-spend:${from}:${to}`,
   /** Spend for the current month, which the engine picks in its own zone. */

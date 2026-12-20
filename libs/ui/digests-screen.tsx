@@ -22,7 +22,14 @@ import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader, TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { type DigestPage, type DigestRow, issueUrl, prLink } from "@domain/engine"
-import { AgentText, LINK, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
+import {
+  AgentText,
+  LINK,
+  OfflineCopy,
+  OfflinePage,
+  ReadFailure,
+  ROW_LINK,
+} from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -128,6 +135,7 @@ function Window({ digest }: { digest: DigestRow }): JSX.Element {
 }
 
 export interface DigestsScreenProps {
+  readAt?: string | null
   /** The digests read so far, newest first; `null` until the first page arrives. */
   digests: DigestRow[] | null
   /** The id the next page starts after; `null` on the last page. */
@@ -180,6 +188,9 @@ export function DigestsScreen(props: DigestsScreenProps): JSX.Element {
         titleDataE2E="page-title"
         navigate={navigate}
       />
+      {props.readAt
+        ? <OfflineCopy page={OfflinePage.Page} at={props.readAt} dataE2E="digests-copy" />
+        : null}
       {body}
     </Stack>
   )
@@ -312,6 +323,7 @@ function DigestText({ text }: { text: string }): JSX.Element {
 }
 
 export interface DigestScreenProps {
+  readAt?: string | null
   /** The digest; `null` while it loads, failed or is missing. */
   digest: DigestPage | null
   /** Why the last read failed, or `null`. */
@@ -382,6 +394,9 @@ export function DigestScreen(props: DigestScreenProps): JSX.Element {
             : undefined}
           titleDataE2E="digest-title"
         />
+        {digest && props.readAt
+          ? <OfflineCopy page={OfflinePage.Page} at={props.readAt} dataE2E="digest-copy" />
+          : null}
         {digest
           ? <DigestBody digest={digest} digestHref={digestHref} navigate={navigate} />
           : missing !== null

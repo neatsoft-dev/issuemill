@@ -4,6 +4,10 @@ import { signal } from "@preact/signals"
 import { ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
 import { userChangeGroupId } from "@domain/identity"
 import { createChangeCheck, createPull } from "./pull.ts"
+import { stub } from "@std/testing/mock"
+import { digestsHttp, digestsStore, digestStore } from "./engine-digests.ts"
+import { engineReads } from "./engine-reads.ts"
+import { needsYouStore } from "./engine-overview.ts"
 
 const USER = 7
 
@@ -12,7 +16,12 @@ const USER = 7
  * `calls` records every read in order, so a read of a group that is gone shows up.
  */
 function harness(
-  options: { open: string | null; groupsAfterRead: string[]; settings?: string | null },
+  options: {
+    open: string | null
+    groupsAfterRead: string[]
+    settings?: string | null
+    engine?: typeof engineReads
+  },
 ) {
   const calls: string[] = []
   const inbox: string[] = []
@@ -42,7 +51,7 @@ function harness(
     },
     notifications: { refresh: () => Promise.resolve(void inbox.push("notifications")) },
     onboarding: { hint: () => Promise.resolve(void onboarding.push("onboarding")) },
-    engine: { refresh: () => Promise.resolve(void engine.push("engine")) },
+    engine: options.engine ?? { refresh: () => Promise.resolve(void engine.push("engine")) },
   })
   return { pull, calls, inbox, onboarding, engine }
 }
@@ -130,6 +139,37 @@ describe("the pull after a hint", () => {
     await pull({ groupId: "team" })
 
     expect(inbox).toEqual([])
+  })
+
+  it("refreshes only open digest screens on the mirror hint", async () => {
+    using _badge = stub(needsYouStore, "refresh", () => Promise.resolve())
+    using list = stub(
+      digestsHttp,
+      "list",
+      () => Promise.resolve({ ok: true, list: { digests: [], next: null } } as const),
+    )
+    using read = stub(
+      digestsHttp,
+      "read",
+      () =>
+        Promise.resolve({ ok: false, status: 404, code: `not_found`, error: `missing` } as const),
+    )
+    const { pull } = harness({ open: null, groupsAfterRead: [], engine: engineReads })
+    const hint = { groupId: ENGINE_CHANGE_GROUP_ID }
+    try {
+      await digestsStore.open()
+      await pull(hint)
+      digestsStore.reset()
+      await digestStore.open("today")
+      await pull(hint)
+      digestStore.reset()
+      await pull(hint)
+      expect(list.calls.map(({ args }) => args)).toEqual([[null], [null]])
+      expect(read.calls.map(({ args }) => args)).toEqual([["today"], ["today"]])
+    } finally {
+      digestsStore.reset()
+      digestStore.reset()
+    }
   })
 
   it("reads only the dashboard for the engine's hint, and the dashboard too at start-up", async () => {

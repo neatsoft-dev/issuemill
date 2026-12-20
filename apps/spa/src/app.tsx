@@ -26,14 +26,7 @@ import { useAppText } from "@ui/i18n.ts"
 import { profileStore } from "./state/profile.ts"
 import { membersStore } from "./state/members.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
-import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
-import { engineRunStore } from "./state/engine-run.ts"
-import { engineChatStore } from "./state/engine-chat.ts"
-import { engineRunsStore } from "./state/engine-runs.ts"
-import { allGroupsStore, engineProjectsStore } from "./state/engine-projects.ts"
-import { enginePushesStore } from "./state/engine-pushes.ts"
-import { engineSpendStore } from "./state/engine-spend.ts"
-import { digestsStore, digestStore } from "./state/engine-digests.ts"
+import { engineReads } from "./state/engine-reads.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -374,19 +367,7 @@ export function App() {
       onboardingStore.reset()
       preferencesState.reset()
       newNoteStore.reset()
-      engineOverviewStore.reset()
-      needsYouStore.reset()
-      engineRunStore.reset()
-      engineChatStore.reset()
-      engineRunsStore.reset()
-      engineProjectsStore.reset()
-      allGroupsStore.reset()
-      engineSpendStore.reset()
-      // The push topic is enough to subscribe on a public ntfy server: dropped with the session.
-      enginePushesStore.reset()
-      // The digests hold agent text only the operator may read: dropped with the session.
-      digestsStore.reset()
-      digestStore.reset()
+      engineReads.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push
@@ -404,22 +385,7 @@ export function App() {
       notifications: notificationsStore,
       onboarding: onboardingStore,
       preferences: preferencesState,
-      // The mirror's hint refreshes whichever engine page is open (Now, Projects, a project's,
-      // Runs or a run's, Limits, All groups) and Now's badge in the rail.
-      engine: {
-        refresh: () =>
-          Promise.all([
-            engineOverviewStore.refresh(),
-            needsYouStore.refresh(),
-            engineRunStore.refresh(),
-            engineChatStore.refresh(),
-            engineRunsStore.refresh(),
-            engineProjectsStore.refresh(),
-            allGroupsStore.refresh(),
-            engineSpendStore.refresh(),
-            enginePushesStore.refresh(),
-          ]).then(() => {}),
-      },
+      engine: engineReads,
     }
     selectionStore.start(userId)
     // The banner asks for a code while the address waits for one.
