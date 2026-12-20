@@ -343,6 +343,20 @@ Deno.test(`a run of the new engine shows its own note on the timeline`, async ()
   })
 })
 
+Deno.test(`a run of the new engine keeps its prompt and its tool calls off the timeline`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const at = (minute: number) => new Date(`2026-11-11T21:${minute}:00.000Z`)
+    await addEvent(sql, RUN.id, RunEventKind.Start, `the whole brief`, at(10))
+    await addEvent(sql, RUN.id, RunEventKind.Tool, `Bash: gh pr merge`, at(11))
+    await addEvent(sql, RUN.id, RunEventKind.Note, `claimed the issue`, at(12))
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page?.events).toEqual([
+      { at: at(12).toISOString(), kind: `note`, detail: `claimed the issue` },
+    ])
+  })
+})
+
 Deno.test(`a run of the new engine shows its push and what came of it, as readable lines`, async () => {
   await withMirror(async (sql, app) => {
     await insertRun(sql, RUN)
