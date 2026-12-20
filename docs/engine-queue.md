@@ -877,9 +877,8 @@ failure pause the engine set itself, before it held only the failing account, is
 gate-passed PR still drops `[WIP]` and merges then. Anything that starts work stays held: a red PR
 gets no restart and no lead run, and a conflicting PR gets no merge of main. Its line says
 `held: the engine paused itself, so it starts no work: <reason>`. A stuck PR finds no room for a
-lead run, since the pause stops the pass. A pause the owner sets still stops every merge. A PR
-of a project in shadow mode is read and judged like any other, but writes nothing: its line says
-what would happen (`would merge`, `would restart`, `would start a lead run`, `would merge main`).
+lead run, since the pause stops the pass. A pause the owner sets still stops every merge.
+Only PRs of active projects enter merge review.
 
 Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
 its first green PRs wait for the person to look. While it is off, a green, gate-passed PR that
@@ -962,12 +961,12 @@ fix-first rule on a red main then handles. When a repository requires branches t
 Each pass attempts one such base merge at most, across all repositories, including conflicts
 and failures in untouched files. Even a failed attempt uses the turn. The dispatcher remembers
 waiting PRs in order until it restarts. A behind PR whose merge of main stops starts a stuck
-lead run once per head. A live PR's fix issue is the one in its repository's own `tick_red_mains`
-row ([below](#a-red-main-of-a-live-project)); a shadow PR's is the mirrored `engine_red_mains`
-row's. A PR counts as the fix when its own item is the fix issue or the fix issue's stored merge
-entries name it, since one PR can fix both its own issue and the red main, or when the fix issue
-waits on it (`waits_on`): a run that found an existing PR fixing main ends Waiting on that PR, and
-holding the PR for the red main would deadlock. The merge passes `--match-head-commit`, so GitHub refuses it when a push
+lead run once per head. The engine reads the fix issue from its own `tick_red_mains` row
+([below](#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue
+or the fix issue's stored merge entries name it, since one PR can fix both its own issue and the
+red main, or when the fix issue waits on it (`waits_on`). A run that found an existing PR fixing
+main ends Waiting on that PR, and holding the PR for the red main would deadlock. The merge
+passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
 
@@ -1006,8 +1005,7 @@ entries name the PR; a PR no item names closes nothing. That issue is closed as 
 
 No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to #5` closes nothing.
 A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
-read again, so a second pass posts no second comment. A project in shadow mode merges nothing
-here, so nothing of it is closed.
+read again, so a second pass posts no second comment.
 
 #### Required checks
 
@@ -1068,8 +1066,7 @@ calls is kept.
 Each head is redelivered once: its `ci_red_heads` row (act 6) is written before the call, so no
 later sweep sends a second one, even when GitHub refused it. Only a pass that found no matching
 delivery, or could not read the hooks or their deliveries, gives the row back, so a later sweep
-looks again. The PR stays held either way, and its line says what happened. A shadow PR only says
-it would redeliver.
+looks again. The PR stays held either way, and its line says what happened.
 
 Often there is nothing to redeliver: Woodpecker answered the webhook but made no pipeline. So 15
 minutes after the gate comment (`TRIGGER_AFTER_MS`, `merge-green.ts`) the engine triggers a
@@ -1085,7 +1082,7 @@ and whose workflows run on that event, as this one's do. Each head is triggered 
 so a later sweep tries again. A trigger gives the pending clock (act 7, below) back. A queued
 Woodpecker pipeline posts its pending statuses at once, so a head still missing its pipeline 15
 minutes after its trigger (`TRIGGER_GRACE_MS`) had no pipeline started: the stuck lead run starts
-then, not 2 hours later. A shadow PR only says it would trigger a pipeline.
+then, not 2 hours later.
 
 #### A head with only its wip check
 
@@ -1098,8 +1095,7 @@ head (act 10), before it looks for a stale status. A trigger gives the pending c
 that sweep. A head still showing only its wip check 15 minutes after its trigger
 (`TRIGGER_GRACE_MS`) had no pipeline started, and the stuck lead run starts then, not 2 hours
 after the trigger. A head triggered less than 15 minutes ago, or one whose edit failed, goes on to
-the stale-status and stuck checks as before, and a failed edit is tried again by a later sweep. A
-shadow PR triggers nothing.
+the stale-status and stuck checks as before, and a failed edit is tried again by a later sweep.
 
 #### A stale pending Woodpecker status
 
@@ -1112,8 +1108,7 @@ context and link and the state Woodpecker would have posted: `success` for `succ
 `failure` or `declined`, `error` for `killed`, `error` or `canceled`. Any other workflow state, a
 pipeline that cannot be read or a missing workflow posts nothing. The PR stays held that sweep, its
 line names each repost, and it starts no stuck lead run; the next sweep merges it or takes it down
-the red path below. A post GitHub refuses is named on the line and changes nothing else. A shadow PR
-posts nothing.
+the red path below. A post GitHub refuses is named on the line and changes nothing else.
 
 The same read tells a queued pipeline from a running one. When nothing was reposted and the
 workflow named by a pending status is `pending` in Woodpecker (queued, not started), or the

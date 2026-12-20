@@ -8,10 +8,8 @@
  * first. A PR GitHub calls `CONFLICTING` gets its base branch merged in, or a lead run
  * (`merge-main.ts`); one that is only behind main merges as it is unless GitHub calls its
  * `mergeStateStatus` `BEHIND`, which merges its base branch in after the pass's merges. One
- * base merge attempt is shared across all repositories and reasons per pass. A PR of a
- * project in shadow mode is read and judged the same way, and only its log line says what would
- * happen. Outcomes are log lines: nothing throws out of a pass, and one PR's failure never stops
- * the next.
+ * base merge attempt is shared across all repositories and reasons per pass. Only active projects
+ * enter the sweep. Outcomes are log lines, and one PR's failure never stops the next.
  *
  * @module
  */
@@ -224,8 +222,6 @@ export interface MergeCandidate extends GatePassed {
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
   redFix: string | null
-  /** Whether its project is off shadow mode; a shadow PR is only judged, and nothing is written. */
-  live: boolean
   /**
    * The issue of the queue item whose stored `merge` entries name this PR: the issue a run built
    * it for, or `null` when no item names it. Only this issue may be closed as narrowed
@@ -252,15 +248,14 @@ export interface MergeCandidate extends GatePassed {
  * The PRs of `found` this pass may judge: none while paused by any pause but the engine's own
  * failure pause ({@link pauseStopsMerges}), and only those whose item no running
  * run holds and no run is about to hold, which a `start` or `continue` decision of this pass says.
- * Only those of a project off shadow mode are `live`. `items` are the queue's rows, read for
- * {@link MergeCandidate.builtFor}. The red main of a live PR's repository is the engine's own
- * (`own`, its `tick_red_mains` rows, `live-red-main.ts`); a shadow PR's is the mirrored one. Each
- * gets its project's rule from `rules`, else {@link NO_RULE}, and its project's stop from
+ * Only PRs of active projects qualify. `items` are the queue's rows, read for
+ * {@link MergeCandidate.builtFor}. The engine tracks red mains in `tick_red_mains` (`own`).
+ * Each PR gets its project's rule from `rules`, else {@link NO_RULE}, and its project's stop from
  * `inputs.stops` ({@link MergeCandidate.stopped}).
  */
 export function mergeCandidates(
   found: readonly GatePassed[],
-  inputs: Pick<Inputs, `paused` | `running` | `redMains` | `stops`>,
+  inputs: Pick<Inputs, `paused` | `running` | `stops`>,
   live: ReadonlySet<string>,
   decisions: readonly Decision[],
   items: Iterable<Pick<QueueItem, `issue` | `merges` | `waitsOn`>> = [],
@@ -286,12 +281,11 @@ export function mergeCandidates(
     })
   const builtFor = (pr: GatePassed) => rows.find((row) => names(pr, row))?.issue ?? null
   return found
+    .filter(({ item }) => live.has(projectOf(item)))
     .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
     .map((pr) => {
-      const isLive = live.has(projectOf(pr.item))
       const repo = repoOf(pr.item)
-      const redFix = (isLive ? own : inputs.redMains).find((main) => main.repo === repo)?.issue ??
-        null
+      const redFix = own.find((main) => main.repo === repo)?.issue ?? null
       return {
         ...pr,
         // Two items can name one PR; the fix issue's own entry lets it through, as does its wait
@@ -300,7 +294,6 @@ export function mergeCandidates(
         fixesRedMain: redFix === pr.item ||
           rows.some((row) => row.issue === redFix && (names(pr, row) || waitsOn(pr, row))),
         redFix,
-        live: isLive,
         builtFor: builtFor(pr),
         checks: rules.get(projectOf(pr.item)) ?? NO_RULE,
         failurePause: inputs.paused,
@@ -722,7 +715,7 @@ interface MergeSweep extends MergeDeps {
  * ({@link RedAct.Redelivered}), the row written first so no later sweep sends a second one. Only
  * a pass that found no delivery to send, or could not read the deliveries, gives the row back, so
  * a later sweep looks again. From {@link TRIGGER_AFTER_MS} on, {@link triggerLost} replaces the
- * redelivery. A shadow PR only says what would happen.
+ * redelivery.
  */
 async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: MergeSweep) {
   const marker = `<!-- gate-passed ${pr.head} -->`
@@ -737,7 +730,6 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
     return `held` in trigger ? trigger : trigger.note
   }
   const head = pr.head.slice(0, 7)
-  if (!pr.live) return `would redeliver its lost webhook at ${head}`
   const claimed = await deps.redHeads.has(pr.pr, pr.head, RedAct.Redelivered)
   if (!claimed) {
     const held = await deps.pace(pr.pr, pr.checks.required)
@@ -765,14 +757,13 @@ async function wakeLostPipeline(pr: MergeCandidate, view: MergeView, deps: Merge
  * ({@link RedAct.Triggered}), the row written first so no later sweep edits again. A trigger gives
  * the pending clock back, and a trigger that shows no check within {@link TRIGGER_GRACE_MS} starts
  * the stuck lead run ({@link holdChecks}); one that fails gives its row back, so a later sweep
- * tries again. A shadow PR only says what would happen.
+ * tries again.
  */
 async function triggerLost(
   pr: MergeCandidate,
   deps: MergeSweep,
 ): Promise<{ note: string; sent: boolean } | { held: string }> {
   const head = pr.head.slice(0, 7)
-  if (!pr.live) return { note: `would trigger a pipeline at ${head}`, sent: false }
   const claimed = await deps.redHeads.has(pr.pr, pr.head, RedAct.Triggered)
   if (!claimed) {
     const held = await deps.pace(pr.pr, pr.checks.required)
@@ -848,8 +839,7 @@ async function heldForMain(
  * run that ended ({@link RedHeads}), when the room allows it ({@link LeadRoom}); a head still red
  * after the second one ended gets one ask to the owner ({@link askOwner}); else the head waits
  * for a later sweep, unrecorded. A head whose every red pipeline was canceled goes to
- * {@link settleCanceled}. A shadow PR only says what would happen and records nothing, so it
- * cannot tell a restarted head from a new one. A head not restarted before whose every failing test
+ * {@link settleCanceled}. A head not restarted before whose every failing test
  * is in a file the PR does not change, while main is green, gets the base branch merged in
  * ({@link mergeBase}) instead of a restart: the fix is likely on main, and CI runs again on the
  * merge. Two rules limit it: the PR's base must be the repository's default branch, the one whose
@@ -857,7 +847,7 @@ async function heldForMain(
  * usual); and a PR gets one such merge, not one per head ({@link RedAct.MainMerged}), so a later
  * untouched red restarts and goes to a lead run. A merge that adds nothing or stopped restarts as
  * usual and gives that record back.
- * A live PR reserves one CI slot for the merge or restart, including a fallback restart.
+ * A PR reserves one CI slot for the merge or restart, including a fallback restart.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -887,15 +877,12 @@ async function settleRed(
     const update = call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green &&
       !restarted && !await deps.redHeads.has(pr.pr, PER_PR, RedAct.MainMerged) &&
       view.baseRefName === await deps.github.defaultBranch(repo).catch(() => null)
-    if (pr.live && !restarted) {
+    if (!restarted) {
       if (update && !deps.mainTurn(pr.pr)) return MAIN_WAIT
       const held = await deps.pace(pr.pr, pr.checks.required)
       if (held) return held
     }
     if (update) {
-      if (!pr.live) {
-        return `would merge main (origin/${view.baseRefName}) into its branch at ${head}`
-      }
       // Recorded first, like the other acts; a claim another sweep won falls through to a restart.
       if (await deps.redHeads.claim(pr.pr, PER_PR, RedAct.MainMerged, pr.item)) {
         const because = `its checks failed only in files the PR does not change while main is green`
@@ -905,7 +892,6 @@ async function settleRed(
         if (merged.kind === MainMerged.Stopped) stopped = `; merging main stopped: ${merged.why}`
       }
     }
-    if (!pr.live) return `would restart ${what}`
     if (await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
       // Recorded first: a restart the CI refuses is not tried again, and the next red goes to a
       // lead run.
@@ -932,7 +918,6 @@ async function settleRed(
       ? `${ci} refused the restart of ${what} at ${head}`
       : `it failed again after one restart at ${head}`
   }
-  if (!pr.live) return `would start a lead run on ${pr.item}: ${reason}`
   // The second lead run ended and the head is red: no third run starts, so the ask needs no room.
   if (
     await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
@@ -1101,13 +1086,11 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
  * carries the gate marker of the new head, for the next sweep to find; CI runs on it, and a later
  * sweep merges it on green. A merge that adds nothing holds it. A merge that stopped starts a lead
  * run on its item, as a red head does ({@link settleRed}): when the room allows it, once per head
- * ({@link RedAct.Conflict}). A head a lead run took is not merged again. A shadow PR only says what
- * would happen.
+ * ({@link RedAct.Conflict}). A head a lead run took is not merged again.
  */
 async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeSweep) {
   const head = pr.head.slice(0, 7)
   const base = `origin/${view.baseRefName}`
-  if (!pr.live) return `would merge main (${base}) into its branch at ${head}`
   const took = `held: a lead run already took its conflicting head ${head}`
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Conflict)) return took
   if (!deps.mainTurn(pr.pr)) return MAIN_WAIT
@@ -1137,7 +1120,6 @@ async function settleMergeMain(pr: MergeCandidate, view: MergeView, deps: MergeS
  * What to do about `pr`, read fresh as `view`, which is green and mergeable but behind its base
  * branch (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date): merge its base
  * branch into its branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head.
- * Shadow PRs only preview one update per repository.
  */
 async function settleBehind(
   pr: MergeCandidate,
@@ -1149,10 +1131,6 @@ async function settleBehind(
   if (behindUpdated.has(repo)) return behindHeld(repo)
   const head = pr.head.slice(0, 7)
   const base = `origin/${view.baseRefName}`
-  if (!pr.live) {
-    behindUpdated.add(repo)
-    return `would merge main (${base}) into its branch at ${head}`
-  }
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) {
     return `held: a lead run already took its stuck head ${head}`
   }
@@ -1176,7 +1154,7 @@ async function settleBehind(
  * restarted gives the pending clock back, so the new pipelines get the full wait; a refused one
  * claims {@link RedAct.Refused} and is named. A head restarted before, canceled again, waits as one
  * whose checks did not finish ({@link holdChecks}), so it goes to a lead run only after
- * {@link MAX_PENDING_MS}. A shadow PR only says what would happen and records nothing.
+ * {@link MAX_PENDING_MS}.
  */
 async function settleCanceled(
   pr: MergeCandidate,
@@ -1195,7 +1173,6 @@ async function settleCanceled(
     const why = `a full run is still active at ${head}`
     return await holdChecks(pr, why, `held: ${why}`, deps)
   }
-  if (!pr.live) return `would restart ${what}`
   if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
     const why = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
       ? `Woodpecker refused the restart of its canceled pipelines at ${head}`
@@ -1251,8 +1228,7 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
  * for {@link WIP_TRIGGER_AFTER_MS} gets its pipeline triggered first ({@link triggerLost}), and a
  * sweep that triggered one answers `line` with that alone. A head held for {@link ONLY_WIP} or
  * {@link NO_CHECKS} whose trigger is {@link TRIGGER_GRACE_MS} old started no pipeline: it goes to
- * {@link settleStuck} at once, not after {@link MAX_PENDING_MS}. A shadow PR keeps no clock and
- * only answers `line`.
+ * {@link settleStuck} at once, not after {@link MAX_PENDING_MS}.
  */
 async function holdChecks(
   pr: MergeCandidate,
@@ -1262,7 +1238,6 @@ async function holdChecks(
   rollup: Rollup = [],
   pending?: Tally,
 ) {
-  if (!pr.live) return line
   const { since } = pending ?? await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
   const waited = deps.now().getTime() - since.getTime()
   // Woodpecker can start no pipeline for a title edit made while the wip pipeline runs.
@@ -1470,7 +1445,7 @@ async function cleanupPipelines(pr: MergeCandidate, checks: Rollup, deps: MergeS
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
  * goes to {@link settleStuck}; any other failed merge only holds it. During the engine's failure
  * pause ({@link MergeCandidate.failurePause}) a red, conflicting, behind or stuck PR is only held,
- * and the line names the pause, not a lack of room. A shadow PR only says what it would do. A failure throws,
+ * and the line names the pause, not a lack of room. A failure throws
  * for {@link mergeGreen} to log. A read `defer` lists answers that {@link Defer} instead of acting,
  * for {@link mergeGreen} to read `pr` again later: one GitHub calls `UNKNOWN`, one that would
  * merge, or one that is `BEHIND`, before any issue read. When `outOfDate` is true, an earlier merge
@@ -1484,24 +1459,22 @@ async function settlePull(
   behindUpdated = new Set<string>(),
   outOfDate = false,
 ): Promise<string[] | Defer> {
-  if (pr.live) {
-    // A red head a lead run holds, or the owner was asked about, costs no GitHub or CI read.
-    const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
-    if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
-    if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
-    // A head whose second lead run ended goes on to the owner's ask, which needs no room.
-    if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
-      const noRoom = await roomHold(pr, deps)
-      if (noRoom) return [`${pr.pr} ${noRoom}`]
-    }
+  // A red head a lead run holds, or the owner was asked about, costs no GitHub or CI read.
+  const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
+  if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
+  if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
+  // A head whose second lead run ended goes on to the owner's ask, which needs no room.
+  if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
+    const noRoom = await roomHold(pr, deps)
+    if (noRoom) return [`${pr.pr} ${noRoom}`]
   }
   let pending: Tally | undefined
   if (defer.includes(Defer.Merge)) {
     const snapshot = await pendingSnapshot(pr, deps)
     if (snapshot) {
-      if (pr.live) pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
-      if (!pending || deps.now().getTime() - pending.since.getTime() < STALE_STATUS_AFTER_MS) {
-        if (pr.live) await cleanupPipelines(pr, snapshot.checks, deps)
+      pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
+      if (deps.now().getTime() - pending.since.getTime() < STALE_STATUS_AFTER_MS) {
+        await cleanupPipelines(pr, snapshot.checks, deps)
         return [`${pr.pr} held: ${snapshot.why}`]
       }
     }
@@ -1515,7 +1488,7 @@ async function settlePull(
   const decided = verdict(pr, view, main)
   // A mergeable PR is read twice in one pass. Clean up on the first read only.
   if (
-    pr.live && defer.includes(Defer.Merge) && view.state === `OPEN` &&
+    defer.includes(Defer.Merge) && view.state === `OPEN` &&
     view.author?.login === install().owner && view.headRefOid === pr.head &&
     !view.title.startsWith(WIP)
   ) await cleanupPipelines(pr, view.statusCheckRollup ?? [], deps)
@@ -1541,7 +1514,6 @@ async function settlePull(
     return [`${pr.pr} ${await settleMergeMain(pr, view, deps)}`]
   }
   if (decided.act === MergeAct.DropWip) {
-    if (!pr.live) return [`${pr.pr} would drop ${WIP}`]
     const held = await deps.pace(pr.pr, pr.checks.required)
     if (held) return [`${pr.pr} ${held}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
@@ -1560,7 +1532,6 @@ async function settlePull(
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
-  if (!pr.live) return [`${pr.pr} would merge at ${head}`]
   const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   if (error !== null) {
     if (BEHIND_ERROR.test(error)) {
@@ -1640,10 +1611,9 @@ async function issuesHold(
  * Acts on `candidates` one after another, after the tick has committed. A pass without one reads
  * nothing. A PR whose project is stopped ({@link MergeCandidate.stopped}) is held unread: each
  * stopped project logs one line with how many PRs it holds, and the first pass after the stop
- * ends reads them again. With a live PR among the rest the start guard (`guard`, `starter.ts`) is
- * read once: while the old engine may be running or a deploy runs, this pass writes nothing for a
- * live PR, because two engines must never merge at once; the shadow PRs, which write nothing,
- * still go. Each other PR logs one line, and a merged one also a line per
+ * ends reads them again. The start guard (`guard`, `starter.ts`) runs once for all remaining PRs.
+ * While the old engine may be running or a deploy runs, this pass writes nothing, because two
+ * engines must never merge at once. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs how many it left; the PR it is on finishes, since a merge cut half-way would skip its
  * close-out. Every PR is read before the pass merges any, since a merge makes GitHub call the
@@ -1658,9 +1628,8 @@ export async function mergeGreen(
   ports: MergeDeps,
 ): Promise<void> {
   const queue = ports.mainQueue ?? new Set<string>()
-  const active = new Set(
-    candidates.filter((pr) => pr.live && pr.stopped === null).map((pr) => pr.pr),
-  )
+  const open = candidates.filter((pr) => pr.stopped === null)
+  const active = new Set(open.map((pr) => pr.pr))
   for (const ref of queue) if (!active.has(ref)) queue.delete(ref)
   let first = queue.values().next().value
   // Preserve order for those still waiting, dropping stale requests at the end of this pass.
@@ -1691,14 +1660,15 @@ export async function mergeGreen(
   for (const [project, { count, why }] of held) {
     deps.log(oneLine(`${SOURCE}: held ${count} PR(s) of ${project}: ${projectStopped(why)}`))
   }
-  const open = candidates.filter((pr) => pr.stopped === null)
   if (open.length === 0) return
-  const live = open.filter((pr) => pr.live)
-  const refused = live.length > 0 ? await guard(deps) : null
-  if (refused) deps.log(oneLine(`${SOURCE}: refused ${live.length} PR(s): ${refused}`))
-  const settled = refused ? open.filter((pr) => !pr.live) : open
+  const refused = await guard(deps)
+  if (refused) {
+    deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
+    queue.clear()
+    return
+  }
   // Inspect the oldest deferred request first, so a head now pending frees its turn immediately.
-  if (first) settled.sort((a, b) => Number(b.pr === first) - Number(a.pr === first))
+  if (first) open.sort((a, b) => Number(b.pr === first) - Number(a.pr === first))
   const merging: MergeCandidate[] = []
   const unknown: MergeCandidate[] = []
   const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
@@ -1711,8 +1681,8 @@ export async function mergeGreen(
     else if (deferred === Defer.Unknown) unknown.push(pr)
     else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
   }
-  for (const [index, pr] of settled.entries()) {
-    if (stopped(settled.length - index + merging.length + unknown.length + behind.length, deps)) {
+  for (const [index, pr] of open.entries()) {
+    if (stopped(open.length - index + merging.length + unknown.length + behind.length, deps)) {
       return
     }
     record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
@@ -1734,7 +1704,7 @@ export async function mergeGreen(
     if (stopped(behind.length - index, deps)) return
     const repo = repoOf(pr.pr)
     if (behindUpdated.has(repo)) {
-      if (pr.live && deps.mainAttempted) deferMain(pr.pr)
+      if (deps.mainAttempted) deferMain(pr.pr)
       deps.log(oneLine(`${SOURCE}: ${pr.pr} ${behindHeld(repo)}`))
       continue
     }

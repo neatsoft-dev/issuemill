@@ -116,7 +116,6 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   title: `feat: thing`,
   fixesRedMain: false,
   redFix: null,
-  live: true,
   builtFor: null,
   checks: MERGING,
   failurePause: null,
@@ -350,19 +349,8 @@ Deno.test(`a PR is handed over with its project's stop, and another project's st
 const found = { pr: PR, head: HEAD, item: `acme/rostok#1`, title: `feat: thing` }
 const LIVE = new Set([`rostok`])
 
-Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, () => {
-  expect(mergeCandidates([found], inputs(), new Set([`shop`]), [])).toEqual([
-    {
-      ...found,
-      fixesRedMain: false,
-      redFix: null,
-      live: false,
-      builtFor: null,
-      checks: NO_RULE,
-      failurePause: null,
-      stopped: null,
-    },
-  ])
+Deno.test(`a PR outside the active projects is excluded before judgment`, () => {
+  expect(mergeCandidates([found], inputs(), new Set([`shop`]), [])).toEqual([])
 })
 
 Deno.test(`a PR of a live project is handed over`, () => {
@@ -371,7 +359,6 @@ Deno.test(`a PR of a live project is handed over`, () => {
       ...found,
       fixesRedMain: false,
       redFix: null,
-      live: true,
       builtFor: null,
       checks: NO_RULE,
       failurePause: null,
@@ -427,7 +414,8 @@ Deno.test(`a renamed repository's PR is built for the item whose stored merge na
     merges: [{ pr: `acme/abacus#485`, head: HEAD }],
     waitsOn: [],
   }]
-  expect(mergeCandidates([renamed], inputs(), LIVE, [], items)[0].builtFor).toBe(`acme/tally#481`)
+  expect(mergeCandidates([renamed], inputs(), new Set([`tally`]), [], items)[0].builtFor)
+    .toBe(`acme/tally#481`)
 })
 
 Deno.test(`a pass the owner paused hands over no PR`, () => {
@@ -441,24 +429,12 @@ Deno.test(`a pass the engine paused after failed lead runs hands over its PRs, m
       ...found,
       fixesRedMain: false,
       redFix: null,
-      live: true,
       builtFor: null,
       checks: NO_RULE,
       failurePause: FAILURE_PAUSE,
       stopped: null,
     },
   ])
-})
-
-Deno.test(`a shadow PR says whether its item is the fix issue of the mirrored red main`, () => {
-  const shadow = new Set([`shop`])
-  const redMains = [{ repo: REPO, pipeline: 3, issue: found.item }]
-  expect(mergeCandidates([found], inputs({ redMains }), shadow, [])[0].fixesRedMain).toBe(true)
-  const other = [{ repo: REPO, pipeline: 3, issue: `acme/rostok#2` }]
-  expect(mergeCandidates([found], inputs({ redMains: other }), shadow, [])[0]).toMatchObject({
-    fixesRedMain: false,
-    redFix: `acme/rostok#2`,
-  })
 })
 
 Deno.test(`a live PR reads the engine's own red main, never the mirrored one`, () => {
@@ -1398,16 +1374,6 @@ Deno.test(`a hook list that cannot be read is one line, and a later sweep looks 
   ])
 })
 
-Deno.test(`a shadow PR with no checks only says it would redeliver its webhook`, async () => {
-  const { fake, log, heads } = await run(
-    [listed({ live: false })],
-    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]),
-  )
-  expect(hookCalls(fake)).toEqual([])
-  expect(new Set(heads.rows.keys())).toEqual(new Set())
-  expect(log).toEqual([`${LOST_HELD}; would redeliver its lost webhook at aaaaaaa`])
-})
-
 // A head with no checks past TRIGGER_AFTER_MS (docs/engine-queue.md, "A head with no checks").
 
 const TRIGGERED = `${LOST_HELD}; triggered a pipeline at aaaaaaa by editing the PR body`
@@ -1461,14 +1427,6 @@ Deno.test(`a head whose webhook was redelivered at 10 minutes still gets a pipel
   const { fake, log } = await run([listed()], lostSetup(LOST_HOOKS, 31), undefined, fakes)
   expect(fake.triggered).toEqual([PR])
   expect(log).toEqual([TRIGGERED])
-})
-
-Deno.test(`a shadow PR with no checks for 15 minutes only says it would trigger a pipeline`, async () => {
-  const { fake, log, heads } = await run([listed({ live: false })], lostSetup(LOST_HOOKS, 31))
-  expect(fake.triggered).toEqual([])
-  expect(fake.calls.filter((argv) => argv.some((a) => a.includes(`/pulls/`)))).toEqual([])
-  expect(new Set(heads.rows.keys())).toEqual(new Set())
-  expect(log).toEqual([`${LOST_HELD}; would trigger a pipeline at aaaaaaa`])
 })
 
 for (const conclusion of [`SKIPPED`, `SUCCESS`, null]) {
@@ -1659,18 +1617,6 @@ Deno.test(`a head with a pending check ignores how long ago its pipeline was tri
   )
   expect(leads.started).toEqual([])
   expect(log).toEqual([PLAIN_HOLD])
-})
-
-Deno.test(`a shadow PR with no checks, triggered long ago, starts no lead run and records nothing`, async () => {
-  const fakes = triggeredAgo(60)
-  const { leads, heads } = await run(
-    [listed({ live: false })],
-    lostSetup(LOST_HOOKS, 90),
-    undefined,
-    fakes,
-  )
-  expect(leads.started).toEqual([])
-  expect(new Set(heads.rows.keys())).toEqual(new Set([row(RedAct.Triggered)]))
 })
 
 // Rows 17 to 20: main.
@@ -1971,19 +1917,6 @@ Deno.test(`#1566 a pending PR gives its reserved turn back to an earlier conflic
   expect(log).toHaveLength(2)
 })
 
-Deno.test(`#1566 a shadow conflict leaves the attempt for a real untouched red`, async () => {
-  const { merges, leads } = await run(
-    [candidate({ pr: NEXT, live: false }), candidate(), candidate({ pr: `${REPO}#6` })],
-    (gh, f) => {
-      untouchedBy(gh, f)
-      gh.mergeViews.set(NEXT, view({ mergeable: `CONFLICTING` }))
-      gh.mergeViews.set(`${REPO}#6`, view({ mergeable: `CONFLICTING` }))
-    },
-  )
-  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
-  expect(leads.started).toEqual([])
-})
-
 const pendingView = (fake: FakeGh) =>
   void fake.mergeViews.set(PR, view({ statusCheckRollup: [check(`ci`, null)] }))
 
@@ -2152,17 +2085,6 @@ Deno.test(`a green PR merges while every lead slot is taken, without asking the 
   expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
   expect(asked).toEqual([])
   expect(leads.started).toEqual([])
-})
-
-Deno.test(`a shadow PR keeps no pending clock`, async () => {
-  const { heads, leads } = await run(
-    [candidate({ live: false })],
-    pendingView,
-    undefined,
-    sweepWith(fakeRedHeads(pendingSince(1))),
-  )
-  expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
 })
 
 // A stale pending Woodpecker status (docs/engine-queue.md, "A stale pending Woodpecker status").
@@ -2377,18 +2299,6 @@ Deno.test(`a status post GitHub refuses is named on the line and the PR stays he
   ])
 })
 
-Deno.test(`a shadow PR's stale Woodpecker status is neither read nor reposted`, async () => {
-  const shadow = candidate({ live: false })
-  const { ci, fake, log } = await staleSweep(
-    121,
-    staleOn([PENDING_CI], [[`ci`, `success`]]),
-    shadow,
-  )
-  expect(ci.reads).toEqual([])
-  expect(fake.statuses).toEqual([])
-  expect(log).toEqual([PLAIN_HOLD])
-})
-
 Deno.test(`two stale statuses of one pipeline read it once and are both reposted`, async () => {
   const rollup = [PENDING_CI, woodpecker(`ci-browser`, 1)]
   const workflows: [string, string][] = [[`ci-browser`, `success`], [`ci`, `success`]]
@@ -2525,16 +2435,6 @@ Deno.test(`a pending ci check beside a wip check never gets a pipeline triggered
     staleOn([GREEN_WIP, PENDING_CI], [[`ci`, `running`]]),
   )
   expect(fake.triggered).toEqual([])
-})
-
-Deno.test(`a shadow PR with only its wip check triggers nothing`, async () => {
-  const { fake, heads } = await staleSweep(
-    WIP_MINUTES,
-    staleOn([GREEN_WIP], null),
-    candidate({ live: false }),
-  )
-  expect(fake.triggered).toEqual([])
-  expect(heads.rows.size).toBe(0)
 })
 
 Deno.test(`a wip-only head triggered once already starts the stuck lead run after 2 hours`, async () => {
@@ -2786,17 +2686,6 @@ Deno.test(`a red PR takes the old path when main is green or unread`, async () =
   }
 })
 
-Deno.test(`a shadow PR on a red main says the same held line and records nothing`, async () => {
-  const { ci, heads, leads, log } = await run(
-    [candidate({ redFix: FIX, live: false })],
-    redOnRedMain([`test`]),
-  )
-  expect(log).toEqual([HELD_ON_MAIN])
-  expect(ci.restarts).toEqual([])
-  expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
-})
-
 /** A failing test in `a.test.ts`, a file {@link untouchedBy} leaves alone: an `untouched` fault. */
 const UNTOUCHED_LOG = [
   `a passing test ... ok (3ms)`,
@@ -2952,23 +2841,6 @@ Deno.test(`a PR red on a passing fault other than untouched is restarted, with n
   expect(ci.restarts).toEqual([`3/41`])
 })
 
-Deno.test(`a PR of a project in shadow mode red in untouched files only says it would merge main`, async () => {
-  const { ci, heads, leads, log, merges, writes } = await run(
-    [candidate({ live: false })],
-    untouchedBy,
-  )
-  expect(log).toEqual([
-    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
-  ])
-  expect([merges.calls, ci.restarts, writes, leads.started, [...heads.rows.keys()]]).toEqual([
-    [],
-    [],
-    [],
-    [],
-    [],
-  ])
-})
-
 Deno.test(`a PR red in untouched files whose base is not the default branch is restarted, with no merge of main`, async () => {
   const { ci, heads, log, merges } = await run([candidate()], (gh, f) => {
     untouchedBy(gh, f)
@@ -3015,23 +2887,6 @@ Deno.test(`a merge of main that pushed nothing gives the once-per-PR row back`, 
     )
     expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
   }
-})
-
-Deno.test(`a shadow PR whose base is not the default branch says it would restart`, async () => {
-  const { log, merges } = await run([candidate({ live: false })], (gh, f) => {
-    untouchedBy(gh, f)
-    gh.mergeViews.set(PR, redView({ baseRefName: `release` }))
-  })
-  expect(log).toEqual([`merge-green: ${PR} would restart 1 pipeline(s) on untouched`])
-  expect(merges.calls).toEqual([])
-})
-
-Deno.test(`a shadow PR whose main was merged in before says it would restart`, async () => {
-  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
-  await fakes.heads.claim(PR, ``, RedAct.MainMerged, `acme/rostok#1`)
-  const { log, merges } = await run([candidate({ live: false })], untouchedBy, undefined, fakes)
-  expect(log).toEqual([`merge-green: ${PR} would restart 1 pipeline(s) on untouched`])
-  expect(merges.calls).toEqual([])
 })
 
 Deno.test(`a red PR sent to a lead run does not get main merged in`, async () => {
@@ -3207,14 +3062,6 @@ Deno.test(`a pipeline canceled again after its one restart, held for over 2 hour
   ])
 })
 
-Deno.test(`a canceled pipeline of a shadow PR is only said to be restarted, and nothing is recorded`, async () => {
-  const { ci, heads, leads, log } = await run([candidate({ live: false })], canceledOn)
-  expect(ci.restarts).toEqual([])
-  expect(leads.started).toEqual([])
-  expect(heads.rows.size).toBe(0)
-  expect(log).toEqual([`merge-green: ${PR} would restart 1 canceled pipeline(s)`])
-})
-
 Deno.test(`a restart Woodpecker refuses is not tried again`, async () => {
   const { ci, heads, log } = await run([candidate()], (gh, fakes) => {
     redOn([`ECONNRESET`])(gh, fakes)
@@ -3291,17 +3138,6 @@ Deno.test(`a re-run GitHub refuses is recorded, and the next red tells its lead 
   expect(again.leads.started.map(({ reason }) => reason)).toEqual([
     `${PR} is red: GitHub Actions refused the restart of the failed jobs of 1 GitHub Actions ` +
     `run(s) at aaaaaaa. Read the failed check's log ("${ACTIONS_URL}") before you change anything.`,
-  ])
-})
-
-Deno.test(`a shadow PR red on GitHub Actions only says it would re-run`, async () => {
-  const { fake, log } = await run(
-    [candidate({ live: false })],
-    (gh) => gh.mergeViews.set(PR, actionsRedView()),
-  )
-  expect(reruns(fake)).toEqual([])
-  expect(log).toEqual([
-    `merge-green: ${PR} would restart the failed jobs of 1 GitHub Actions run(s)`,
   ])
 })
 
@@ -3483,17 +3319,6 @@ Deno.test(`a red PR's lead run waits while a running run works on its item`, asy
   expect(seen).toEqual([`acme/rostok#1`])
 })
 
-Deno.test(`a red PR of a project in shadow mode only says what would happen`, async () => {
-  const shadow = candidate({ live: false })
-  const restart = await run([shadow], redOn([`ECONNRESET`]), () => Promise.reject(new Error(`x`)))
-  expect(restart.log).toEqual([`merge-green: ${PR} would restart 1 pipeline(s) on network`])
-  const lead = await run([shadow], redOn([`FAILURES`]))
-  expect(lead.log[0]).toContain(`merge-green: ${PR} would start a lead run on acme/rostok#1: it`)
-  for (const { ci, heads, leads, writes } of [restart, lead]) {
-    expect([ci.restarts, leads.started, writes, [...heads.rows.keys()]]).toEqual([[], [], [], []])
-  }
-})
-
 Deno.test(`a green PR of a project whose merging on green is off stays open, held for the person`, async () => {
   const { log, writes } = await run([candidate({ checks: NO_RULE })])
   expect(writes).toEqual([])
@@ -3504,24 +3329,6 @@ Deno.test(`a green PR merges once its project's merging on green is switched on`
   const { log, writes } = await run([candidate({ checks: { ...NO_RULE, merging: true } })])
   expect(writes).toEqual([mergeOf()])
   expect(log).toEqual([`merge-green: ${PR} merged at aaaaaaa`])
-})
-
-Deno.test(`a green PR of a project in shadow mode would merge and writes nothing`, async () => {
-  const { log, writes } = await run([candidate({ live: false })])
-  expect(writes).toEqual([])
-  expect(log).toEqual([`merge-green: ${PR} would merge at aaaaaaa`])
-})
-
-Deno.test(`a refusing old engine still lets the shadow PRs be judged`, async () => {
-  const next = `acme/rostok#6`
-  const { log, writes } = await run(
-    [candidate(), candidate({ pr: next, live: false })],
-    (fake) => fake.mergeViews.set(next, view()),
-    () => Promise.resolve(`active\n`),
-  )
-  expect(writes).toEqual([])
-  expect(log[0]).toContain(`merge-green: refused 1 PR(s)`)
-  expect(log[1]).toBe(`merge-green: ${next} would merge at aaaaaaa`)
 })
 
 // A conflicting PR (docs/engine-queue.md, "A conflicting PR").
@@ -3565,19 +3372,6 @@ Deno.test(`a conflicting PR with a [WIP] title gets main merged in before its ti
   const { merges, writes } = await run([candidate()], conflicting({ title: `[WIP] x` }))
   expect(merges.calls).toHaveLength(1)
   expect(writes.map((argv) => argv[2])).toEqual([`comment`])
-})
-
-Deno.test(`a conflicting PR of a project in shadow mode only says it would merge main`, async () => {
-  const { heads, leads, log, merges, writes } = await run(
-    [candidate({ live: false })],
-    conflicting(),
-    undefined,
-    mergingTo(stopped(`these files conflict: "a.ts"`)),
-  )
-  expect(log).toEqual([
-    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
-  ])
-  expect([merges.calls, writes, leads.started, [...heads.rows.keys()]]).toEqual([[], [], [], []])
 })
 
 Deno.test(`a clean merge of main is pushed, and its comment moves the gate marker to the new head`, async () => {
@@ -3733,12 +3527,10 @@ function repoReads(fake: FakeGh) {
   }
 }
 
-Deno.test(`a sweep shares repository reads across holds, failed merges and dry runs`, async () => {
+Deno.test(`a sweep shares repository reads across holds and failed merges`, async () => {
   const batch = [
     candidate({ checks: { ...MERGING, merging: false } }),
     candidate({ pr: `${REPO}#6` }),
-    candidate({ pr: `${REPO}#7`, live: false }),
-    candidate({ pr: `${REPO}#8`, live: false }),
   ]
   const first = await run(batch, (gh) => {
     for (const { pr } of batch) {
@@ -3748,11 +3540,10 @@ Deno.test(`a sweep shares repository reads across holds, failed merges and dry r
     gh.mergeErrors.set(batch[1].pr, SIGNED_OUT)
   })
   expect(mergesOf(first.writes)).toEqual([mergeOf(`6`)])
-  expect(batch.map(({ pr }) => mergeReads(first.fake, pr))).toEqual([2, 2, 2, 2])
-  expect(first.fake.calls.filter((a) => a[2] === `repos/${REPO}/issues/1`)).toHaveLength(4)
+  expect(batch.map(({ pr }) => mergeReads(first.fake, pr))).toEqual([2, 2])
+  expect(first.fake.calls.filter((a) => a[2] === `repos/${REPO}/issues/1`)).toHaveLength(2)
   expect(repoReads(first.fake)).toEqual({ main: [`name=rostok`], pulls: [REPO] })
-  const dry = batch.slice(1).map((pr) => ({ ...pr, live: false }))
-  await run(dry, undefined, undefined, first)
+  await run(batch, undefined, undefined, first)
   expect(repoReads(first.fake)).toEqual({
     main: [`name=rostok`, `name=rostok`],
     pulls: [REPO, REPO],
@@ -3762,9 +3553,9 @@ Deno.test(`a sweep shares repository reads across holds, failed merges and dry r
 Deno.test(`a merge refreshes only that repository’s main and open PRs`, async () => {
   const other = `acme/tally`
   const batch = [
-    candidate({ pr: `${other}#5`, live: false }),
+    candidate({ pr: `${other}#5`, checks: NO_RULE }),
     candidate(),
-    candidate({ pr: `${other}#6`, live: false }),
+    candidate({ pr: `${other}#6`, checks: NO_RULE }),
     candidate({ pr: `${REPO}#6` }),
   ]
   const { fake, log } = await run(batch, (gh) => {
@@ -3987,38 +3778,6 @@ Deno.test(`after a merge the issue loses in-progress and gets the merge comment,
     `merge-green: commented the merge on ${REPO}#1`,
   ])
   expect(fake.views.get(`${REPO}#1`)?.labels).toEqual([])
-})
-
-Deno.test(`a shadow PR is judged by its issues but closes nothing out`, async () => {
-  const git: string[][] = []
-  const checkouts = {
-    home: `/home/owner`,
-    exec: (argv: string[]) => {
-      git.push(argv)
-      return Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` })
-    },
-  }
-  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), checkouts }
-  const { fake, log, writes } = await run(
-    [candidate({ live: false })],
-    (fake) => {
-      fake.mergeViews.set(PR, view({ closingIssuesReferences: [closingRef(1)] }))
-      fake.restIssues.set(`${REPO}#1`, openRest(1))
-      fake.views.set(`${REPO}#1`, fake.view(issue(1, [`in-progress`]), REPO))
-    },
-    undefined,
-    fakes,
-  )
-  expect(log).toEqual([`merge-green: ${PR} would merge at aaaaaaa`])
-  expect([writes, git]).toEqual([[], []])
-  expect(fake.calls.filter((argv) => argv[1] === `issue`)).toEqual([])
-  const held = await run([candidate({ live: false })], (fake) => {
-    fake.mergeViews.set(PR, view({ closingIssuesReferences: [closingRef(1)] }))
-    fake.restIssues.set(`${REPO}#1`, openRest(1, `not_planned`))
-  })
-  expect(held.log).toEqual([
-    `merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`,
-  ])
 })
 
 Deno.test(`a green PR whose head is behind main and does not conflict merges at its head`, async () => {
@@ -4322,26 +4081,11 @@ Deno.test(`a BEHIND PR whose checks are red or pending, or whose main is red, do
   expect(fixPr.merges.calls.map((call) => call.pr)).toEqual([PR])
 })
 
-Deno.test(`a BEHIND PR held by failure pause, shadow mode, issue closure, or merging off behaves safely`, async () => {
+Deno.test(`a BEHIND PR held by failure pause, issue closure, or merging off behaves safely`, async () => {
   const paused = await run([candidate({ failurePause: FAILURE_PAUSE })], behind())
   expect(paused.merges.calls).toEqual([])
   expect(paused.log).toEqual([
     `merge-green: ${PR} held: the engine paused itself, so it starts no work: ${FAILURE_PAUSE}`,
-  ])
-
-  const six = `${REPO}#6`
-  const shadow = await run(
-    [candidate({ live: false }), candidate({ pr: six, item: `${REPO}#2`, live: false })],
-    (gh) => {
-      behind()(gh)
-      gh.mergeViews.set(six, view({ mergeStateStatus: `BEHIND` }))
-    },
-  )
-  expect(shadow.merges.calls).toEqual([])
-  expect(shadow.writes).toEqual([])
-  expect(shadow.log).toEqual([
-    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
-    `merge-green: ${six} held: waiting for another behind PR in ${REPO} to update first`,
   ])
 
   const closedIssue = await run([candidate()], (gh) => {
@@ -4666,34 +4410,20 @@ Deno.test(`a head whose second lead run ended asks the owner even with no room`,
   expect(asks.asked.length).toBe(1)
 })
 
-Deno.test(`a shadow PR whose red head a lead run took is not held early and records nothing`, async () => {
-  const fakes = leftBy(false, RedAct.Lead)
-  const { log, heads, asks } = await run(
-    [candidate({ live: false })],
-    redOn(REAL),
-    undefined,
-    fakes,
-  )
-  expect(log[0]).toContain(`would start a lead run on acme/rostok#1`)
-  expect([...heads.rows.keys()]).toEqual([row(RedAct.Lead)])
-  expect(asks.asked).toEqual([])
-})
-
 Deno.test(`pipeline cleanup waits for the title change and cannot block a merge`, async () => {
   const attempts: unknown[] = []
   const wip = woodpecker(`wip`, 1)
   const both = [wip, woodpecker(`ci`, 2, `SUCCESS`)]
-  const sweep = (title: string, statusCheckRollup = both, live = true, headRefOid = HEAD) =>
-    run([candidate({ live })], (gh, { ci }) => {
-      gh.mergeViews.set(PR, view({ title, statusCheckRollup, headRefOid }))
+  const sweep = (title: string, headRefOid = HEAD) =>
+    run([candidate()], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ title, statusCheckRollup: both, headRefOid }))
       ci.cancelRedundantPipelines = (...args) => {
         attempts.push(args)
         return Promise.reject(new Error(`offline`))
       }
     })
   await sweep(`[WIP] [WIP] feature`)
-  await sweep(`feature`, both, false)
-  await sweep(`feature`, both, true, OTHER)
+  await sweep(`feature`, OTHER)
   expect(attempts).toEqual([])
   const { log } = await sweep(`feature`)
   expect(attempts).toEqual([[REPO, 5, HEAD]])

@@ -2303,7 +2303,7 @@ Deno.test(`a pass closes the narrowed issue whose queue item stored the merged P
   })
 })
 
-Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async () => {
+Deno.test(`a gate-passed PR outside the active projects gets no merge review`, async () => {
   await withSchema(async (sql) => {
     await project(sql, `acme/shop`, 1)
     // Merging on green is on, so only shadow mode holds the merge.
@@ -2323,6 +2323,7 @@ Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async (
       deps,
       () => {},
     )
+    expect(fake.calls.filter((argv) => argv.includes(MERGE_PR_FIELDS))).toEqual([])
     expect(fake.calls.filter(isMerge)).toEqual([])
     expect(calls.state).toBe(0)
   })

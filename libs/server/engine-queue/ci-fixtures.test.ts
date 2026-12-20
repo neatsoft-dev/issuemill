@@ -46,7 +46,6 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
     title: `feat: thing`,
     fixesRedMain: false,
     redFix: null,
-    live: true,
     builtFor: null,
     checks,
     failurePause: null,
