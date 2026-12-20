@@ -17,7 +17,8 @@
 #
 # Woodpecker runs the steps in stages: a step starts only when every step of the stage before has
 # ended, not only the ones it depends on. Steps that must run one after another in the shared
-# checkout are therefore commands of one step (`browser`), not a chain of steps.
+# checkout are therefore commands of one step (`browser`), not a chain of steps. `ready`, `browser` and
+# `e2e-smoke` start together. Lighthouse measures alone in the next stage.
 #
 # The four browser steps run in Seed's CI image, `antonshubin/template-ci`, built from Seed's
 # infra/ci/playwright.dockerfile and published by Seed's ci-image.yml: Playwright with Deno, unzip,
@@ -27,7 +28,7 @@
 # because the browser build inside the image is tied to its Playwright version
 # (docs/woodpecker-ci-setup.md, "The CI image").
 #
-# YAML anchors do not cross files, so `markdown_only` and the two services are copies of
+# YAML anchors do not cross files, so `markdown_only` and the shared services are copies of
 # ci.yml's: ci.yml is the source.
 
 when:
@@ -147,7 +148,7 @@ steps:
     # for performance and 100 for accessibility, best practices and SEO, the median of three runs.
     # apps/mpa/lighthouse/run.sh serves the built MPA behind nginx with gzip, as the CDN serves it
     # in production.
-    # A stage of its own in this workflow, after `browser` and `ready` and before the e2e steps,
+    # A stage of its own in this workflow, after `ready`, `browser` and `e2e-smoke`,
     # because lab performance falls when other work shares the CPU: beside `integration`, the home
     # page scored 0.74 to 0.97 on code that scores 0.99 on an idle machine. ci.yml's steps run in
     # another workflow and may still share the host with it. Reuse the MPA built by browser in this
@@ -203,12 +204,13 @@ steps:
       # The commands share one shell, so the variable reaches the next one.
       - case "$${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata) export LIGHTHOUSE_PAGES=quick ;; esac
       - deno task lighthouse
-    # After `ready`, which always runs, so Lighthouse never shares a stage with it, and after
-    # `browser` when it runs: a pull request that changes only i18n/*.md skips `browser`, and
-    # Woodpecker drops an optional dependency on a skipped step instead of failing the pipeline.
+    # `ready` always runs. Woodpecker drops optional dependencies when a Markdown change
+    # skips either test step or the nightly run skips smoke.
     depends_on:
       - ready
       - name: browser
+        optional: true
+      - name: e2e-smoke
         optional: true
 
   e2e-smoke:
@@ -236,7 +238,7 @@ steps:
       DB_USER: tester
       DB_PASS: ci-throwaway
       DB_NAME: template_test
-      KV_HOSTNAME: valkey
+      KV_HOSTNAME: valkey-smoke
       KV_PORT: "6379"
       KV_PASSWORD: ci-throwaway
       E2E_SERVICES: environment
@@ -248,16 +250,9 @@ steps:
       # Playwright stops after three failed tests. When sign-in itself is broken every test fails,
       # each after 30 s, and the step would otherwise run into the script's limit of 25 minutes.
       - deno task e2e:local --smoke --max-failures=3
-    # After `browser`: the run scripts keep the API's vapid.json in the shared checkout while they
-    # run, and each starts a worker on the one Valkey service, where a worker would take another
-    # stack's jobs. After `lighthouse`, which measures alone, when it runs: a pull request that
-    # cannot change the website skips it, and Woodpecker drops an optional dependency on a skipped
-    # step instead of failing the pipeline over it.
-    depends_on:
-      - name: browser
-        optional: true
-      - name: lighthouse
-        optional: true
+    # The smoke API reads ./vapid.json in its own scratch directory. Its worker uses
+    # valkey-smoke so neither worker can take the other stack's jobs.
+    depends_on: []
 
   e2e-full:
     # Every browser test of the product (`e2e/*.e2e.ts`): only the nightly run on `main` runs it,
@@ -294,7 +289,7 @@ steps:
       - echo "127.0.0.1 app.localhost" >> /etc/hosts
       # Stops after ten failed tests in a pass, for the same reason as in e2e-smoke.
       - deno task e2e:local --max-failures=10
-    # As e2e-smoke. The nightly run always runs lighthouse.
+    # The nightly suite shares Valkey with browser and starts after Lighthouse measures.
     depends_on:
       - browser
       - name: lighthouse
@@ -314,3 +309,8 @@ services:
     image: valkey/valkey:8.1
     commands:
       - valkey-server --requirepass ci-throwaway
+  # Both services share the checkout. Disable snapshots here so they cannot write the
+  # same dump file or temporary file.
+  valkey-smoke:
+    image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
+    entrypoint: [valkey-server, --requirepass, ci-throwaway, --save, ""]

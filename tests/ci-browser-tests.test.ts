@@ -65,6 +65,7 @@ type Dependency = string | { name: string; optional?: boolean }
 export interface Step {
   when?: Condition | Condition[]
   commands?: string[]
+  environment?: Record<string, string>
   failure?: string
   depends_on?: Dependency | Dependency[]
 }
@@ -277,15 +278,28 @@ Deno.test("Lighthouse measures in a stage of its own on every event that runs it
   }
 })
 
-Deno.test("a pull request that changes only the API runs no Lighthouse and still runs the smoke set after browser", async () => {
+Deno.test("a pull request that changes only the API runs no Lighthouse and still runs the smoke set", async () => {
   const ci = await browserWorkflow()
   const changed = [`apps/api/x.ts`]
   expect(blockingSteps(ci, `deno task lighthouse`, `pull_request`, `main`, changed)).toEqual([])
   expect(blockingSteps(ci, SMOKE, `pull_request`, `main`, changed)).toEqual([`e2e-smoke`])
-  const order = stages(ci, `pull_request`, `main`, changed)
-  expect(stageOf(order, `e2e-smoke`)).toBeGreaterThan(stageOf(order, `browser`))
-  // e2e-smoke shares its stage with no other step, as it did after Lighthouse.
-  expect(order[stageOf(order, `e2e-smoke`)]).toEqual([`e2e-smoke`])
+})
+
+Deno.test("browser and smoke share the first stage and use separate Valkey services", async () => {
+  const ci = await browserWorkflow()
+  const cases: [string, string[]][] = [
+    [`pull_request`, [`apps/api/x.ts`]],
+    [`pull_request`, [`apps/mpa/routes/index.tsx`]],
+    [`pull_request_metadata`, [BROWSER]],
+    [`tag`, []],
+  ]
+  for (const [event, changed] of cases) {
+    const [first] = stages(ci, event, `main`, changed)
+    expect(first).toContain(`browser`)
+    expect(first).toContain(`e2e-smoke`)
+  }
+  expect(ci.steps?.browser.environment?.KV_HOSTNAME).toBe(`valkey`)
+  expect(ci.steps?.[`e2e-smoke`].environment?.KV_HOSTNAME).toBe(`valkey-smoke`)
 })
 
 Deno.test("a pull request that changes the website, its catalog, a published guide, the lockfile or ci-browser.yml runs Lighthouse", async () => {
@@ -660,12 +674,14 @@ Deno.test("ci.yml and wip.yml clone the whole history and the target branch with
   expect(await clone(WIP)).toEqual(ci)
 })
 
-Deno.test("ci-browser.yml's Markdown list and services are copies of ci.yml's", async () => {
+Deno.test("ci-browser.yml's Markdown list and shared services match ci.yml's", async () => {
   // YAML anchors do not cross files; a Markdown list that drifted would skip e2e-smoke on a
   // change ci.yml tests, and a Postgres that drifted would test another version.
   const services = async (path: string) =>
-    (parse(await read(path)) as { services?: unknown }).services
-  expect(await services(BROWSER)).toEqual(await services(CI))
+    (parse(await read(path)) as { services: Record<string, unknown> }).services
+  const { "valkey-smoke": smoke, ...shared } = await services(BROWSER)
+  expect(shared).toEqual(await services(CI))
+  expect(smoke).toBeDefined()
   const markdown = async (path: string) =>
     (parse(await read(path)) as { variables?: unknown[] }).variables?.[0]
   expect(await markdown(BROWSER)).toEqual(await markdown(CI))

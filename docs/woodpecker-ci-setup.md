@@ -35,21 +35,21 @@ running or green with a ready title. An intervening pipeline can hide that match
 Both required statuses still come from the full run.
 
 ```
-ci.yml (Postgres and Valkey services)       ci-browser.yml (its own Postgres and Valkey)
+ci.yml (Postgres and Valkey)                ci-browser.yml (Postgres and two Valkey services)
 
-secrets                                     ready
-check ──┬── integration                     browser (e2e-mpa, e2e-spa)
+secrets                                     ready, browser (e2e-mpa then e2e-spa),
+check ──┬── integration                     e2e-smoke (pull request, tag)
         ├── backup-restore                      │
         ├── alert-rules                     lighthouse (website changes, nightly, tag)
-        └── runtimes                        ┌───┴───────────┐
-image-node, image-bun,                  e2e-smoke        e2e-full
-image-mpa-node, image-mpa-bun,      (pull request, tag)  (nightly)
+        └── runtimes                            │
+image-node, image-bun,                      e2e-full (nightly)
+image-mpa-node, image-mpa-bun,
 image-api, image-mpa-prod,
 image-spa-prod, image-admin-prod
 ```
 
-A pull request that changes no file of the website skips `lighthouse`; `e2e-smoke` then starts
-right after `browser`. `ready` only echoes a line: a pull request that changes only Markdown
+`browser` and `e2e-smoke` start together. A pull request that changes no file of the website
+skips `lighthouse`. `ready` only echoes a line: a pull request that changes only Markdown
 skips every other step of `ci-browser.yml`, and a workflow with no step left posts no status, so
 the `ci/woodpecker/pr/ci-browser` status the merge rule waits for would never arrive.
 
@@ -121,10 +121,10 @@ the host with it.
   Woodpecker lists in `CI_PIPELINE_FILES` can change what a page loads (`feedsPages` in `quick.ts`:
   `apps/mpa`, `libs/ui`, the manifests, the lockfile and `ci-browser.yml`), a low performance score
   only warns, since a loaded host scores 0.76 on pages nothing changed; accessibility, best
-  practices and SEO always fail the step. An unknown file list keeps performance failing. It starts
-  when `ready` and `browser` have ended, and the e2e steps wait for it, so nothing else of
-  `ci-browser.yml` runs beside it. The nightly run and a tag always run it, and a push to `main`
-  never. A pull request runs it only when it changes a file the website is built from: the `path`
+  practices and SEO always fail the step. An unknown file list keeps performance failing. Lighthouse
+  waits for the first stage (`ready`, `browser` and `e2e-smoke`, skipping any that do not run).
+  It measures alone before the nightly `e2e-full` starts. The nightly run and a tag always run it,
+  and a push to `main` never. A pull request runs it only when it changes a website input: the `path`
   list of the step in `ci-browser.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, the `libs/server`
   members the website imports, the two API files its stand-in blog API serves, `i18n`, the guides in
   `docs/*.md`, the manifests, `deno.lock` and `ci-browser.yml` itself). A new import of the website
@@ -154,9 +154,10 @@ the host with it.
   `mcr.microsoft.com/playwright`, which ships Chromium and its system libraries, with the pinned
   Deno release in it. Playwright's own browser download, run through Deno in the plain Deno image,
   hangs.
-- The browser steps run one after another in `ci-browser.yml`: each keeps the API's `vapid.json`
-  in the shared checkout and starts a worker on the one Valkey service. `ci.yml`'s steps have a
-  checkout and services of their own, so they never meet.
+- The smoke API reads `./vapid.json` in a temporary working directory. Its worker uses
+  `valkey-smoke`, so it cannot take jobs from `browser` or lose its own jobs to that worker.
+  The website and SPA scripts in `browser` still share the checkout's key file and `valkey`,
+  so they run in sequence. Each stack has its own database on the same Postgres service.
 - Both steps stop after that many failed tests. With sign-in broken every test fails, each after
   30 s, and a step would otherwise run into the script's limit of 25 minutes.
 - A failed test is not retried: one failure fails the step, so a test that fails every second run

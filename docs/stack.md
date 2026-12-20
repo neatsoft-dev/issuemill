@@ -396,7 +396,8 @@ vertical, through per-service resource limits.
 CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml`, `check`
 only, while its title starts with `[WIP]`), push to `main`, version tag and nightly cron run on
 `main`, and the browser steps in `.woodpecker/ci-browser.yml`, at the same time, on all of them
-but a push to `main`. Their steps are listed once, in
+but a push to `main`. In the browser workflow, `browser` and `e2e-smoke` run together.
+Lighthouse measures alone in the next stage, before the nightly `e2e-full` suite. See
 [woodpecker-ci-setup.md](woodpecker-ci-setup.md). A `v*` tag also publishes the images
 (`.woodpecker/release.yml`). Deploys are not wired up (`.woodpecker/deploy.yml.example`).
 

@@ -79,8 +79,8 @@
 # (apps/mpa/screenshots/README.md):
 #   E2E_COMMAND='deno task --cwd apps/mpa screenshots' deno task e2e:local
 #
-# The API reads `vapid.json` from the repository root. The script puts one there while it runs and
-# refuses to start when one is there already. It never prints a secret.
+# The app API reads ./vapid.json in its own scratch directory, so the website and SPA tests
+# can use the repository root at the same time. The script never prints a secret.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -140,10 +140,6 @@ fi
 for tool in "${TOOLS[@]}"; do
   command -v "$tool" >/dev/null || { echo "e2e:local needs $tool"; exit 1; }
 done
-if [ -e vapid.json ]; then
-  echo "vapid.json exists in the repository root; move it away first"
-  exit 1
-fi
 
 log() { echo "[e2e:local] $*"; }
 
@@ -181,7 +177,6 @@ cleanup() {
   fi
   find "$COPY_DIR" -delete 2>/dev/null
   find "$SCRATCH" -delete
-  find vapid.json -delete 2>/dev/null
 }
 trap cleanup EXIT
 # `deno task` forwards a signal the script also gets from its process group, so it arrives twice.
@@ -363,12 +358,15 @@ export GUEST_OPERATION_QUERIES_PER_MINUTE=30000
 log "migrating the database"
 timeout 300 deno task db:migrate
 
-# Reuse existing web push keys; never replace them, and leave no file in infra/configs/ that was
-# not there. Cleanup deletes the copy in the repository root.
-if [ -f infra/configs/vapid.json ]; then
-  cp infra/configs/vapid.json vapid.json
+# The browser step may be moving its newly generated keys out of infra/configs at any time.
+# Generate our own in the scratch directory in CI. Local runs can reuse the developer's keys.
+if [ "$SERVICES" != environment ] && [ -f infra/configs/vapid.json ]; then
+  cp infra/configs/vapid.json "$SCRATCH/vapid.json"
 else
-  timeout 120 deno task vapid-key:create >/dev/null && mv infra/configs/vapid.json vapid.json
+  mkdir -p "$SCRATCH/infra/configs"
+  (cd "$SCRATCH" && timeout 120 deno run --config "$ROOT/deno.jsonc" -W=infra/configs/vapid.json \
+    "$ROOT/infra/scripts/vapid-keys-create.ts" >/dev/null)
+  mv "$SCRATCH/infra/configs/vapid.json" "$SCRATCH/vapid.json"
 fi
 
 log "starting the file store on 127.0.0.1:$FILES_PORT"
@@ -377,7 +375,8 @@ start files env FILES_PORT="$FILES_PORT" deno run --allow-net=127.0.0.1 \
 wait_for files "${PIDS[-1]}" 30 answers "http://127.0.0.1:$FILES_PORT/$S3_BUCKET"
 
 log "starting the API on 127.0.0.1:$API_PORT"
-start api env API_HOST=127.0.0.1 API_PORT="$API_PORT" deno run --allow-all apps/api/+main.ts
+start api env -C "$SCRATCH" API_HOST=127.0.0.1 API_PORT="$API_PORT" \
+  deno run --config "$ROOT/deno.jsonc" --allow-all "$ROOT/apps/api/+main.ts"
 wait_for api "${PIDS[-1]}" 60 answers "http://127.0.0.1:$API_PORT/api/health"
 
 # The worker sends the mails the specs read back and announces changes to other tabs.
