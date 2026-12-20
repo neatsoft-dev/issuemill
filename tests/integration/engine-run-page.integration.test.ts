@@ -350,7 +350,7 @@ Deno.test(`a run of the new engine keeps its prompt and its tool calls off the t
     await addEvent(sql, RUN.id, RunEventKind.Start, `the whole brief`, at(10))
     await addEvent(sql, RUN.id, RunEventKind.Tool, `Bash: gh pr merge`, at(11))
     await addEvent(sql, RUN.id, RunEventKind.Note, `claimed the issue`, at(12))
-    const page = await readEngineRun(app, RUN.id, NOW)
+    const page = await readEngineRun(app, RUN.id, NOW, null)
     expect(page?.events).toEqual([
       { at: at(12).toISOString(), kind: `note`, detail: `claimed the issue` },
     ])
