@@ -1,6 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type postgres from "postgres"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main as lessonCli } from "@server/engine-lessons/cli.ts"
 import {
@@ -544,31 +546,82 @@ async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<v
   }
 }
 
-Deno.test(`the retro's role reads a public table and cannot write, even with read-only turned off`, async () => {
+Deno.test(`the retro's role reads a listed table, not user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
   await withSchema(async (sql) => {
-    // Each test's tables live in a schema of its own; the role reads `public`.
-    const table = `public.${probeName()}`
-    await sql`CREATE TABLE ${sql(table)} (x int)`
+    // Each test's tables live in a schema of its own, so `public`, which the role reads, may lack
+    // both; only those this test creates are dropped.
+    const made = (await sql<{ name: string }[]>`
+      SELECT name FROM unnest(${[`runs`, `user_totp`]}::text[]) AS name
+      WHERE to_regclass('public.' || name) IS NULL`).map(({ name }) => `public.${name}`)
+    for (const table of made) await sql`CREATE TABLE ${sql(table)} (secret text)`
+    const secret = () =>
+      sql.begin(async (tx) => {
+        await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
+        await tx`SELECT secret FROM public.user_totp LIMIT 1`
+      }).then(() => `ran`, (error: Error) => error.message)
     try {
-      await sql`INSERT INTO ${sql(table)} VALUES (1)`
       await ensureRetroRole(sql)
+      expect(await secret()).toBe(`permission denied for table user_totp`)
+      // An older setup granted SELECT on every table: the next one takes it back.
+      await sql`GRANT SELECT ON public.user_totp TO ${sql(RETRO_ROLE)}`
+      await ensureRetroRole(sql)
+      expect(await secret()).toBe(`permission denied for table user_totp`)
       await sql.begin(async (tx) => {
         await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
         await tx`SET default_transaction_read_only = off`
         const refusal = (query: (point: postgres.TransactionSql) => postgres.PendingQuery<[]>) =>
           tx.savepoint(query).then(() => `ran`, (error: Error) => error.message)
-        expect((await tx`SELECT x FROM ${tx(table)}`).map((row) => row.x)).toEqual([1])
+        expect(await refusal((point) => point`SELECT count(*) FROM public.runs`)).toBe(`ran`)
         expect(await refusal((point) => point`CREATE TABLE public.retro_written (x int)`))
           .toBe(`permission denied for schema public`)
-        expect(await refusal((point) => point`INSERT INTO ${point(table)} VALUES (2)`))
-          .toMatch(/^permission denied for table retro_probe_/)
+        expect(await refusal((point) => point`DELETE FROM public.runs`))
+          .toBe(`permission denied for table runs`)
         // A large object is stored data no table grant covers.
         expect(await refusal((point) => point`SELECT lo_from_bytea(0, 'x'::bytea)`))
           .toBe(`permission denied for function lo_from_bytea`)
       })
     } finally {
-      await sql`DROP TABLE ${sql(table)}`
+      for (const table of made) await sql`DROP TABLE ${sql(table)}`
     }
+  })
+})
+
+Deno.test(`a retro login gets a 2-minute statement timeout and a 2 GB temporary-file limit, and a query past either fails`, async () => {
+  await withSchema(async (sql) => {
+    await ensureRetroRole(sql)
+    // The setup leaves the role no password; this one lets the test log in over TCP until finally.
+    await sql`ALTER ROLE ${sql(RETRO_ROLE)} PASSWORD 'retro-test'`
+    const retro = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      user: RETRO_ROLE,
+      pass: `retro-test`,
+      max: 1,
+      onnotice: () => {},
+    })
+    const refusal = (query: Promise<unknown>) =>
+      query.then(() => `ran`, (error: Error) => error.message)
+    try {
+      const [limits] = await retro`
+        SELECT current_setting('statement_timeout') AS timeout,
+          current_setting('temp_file_limit') AS files`
+      expect({ ...limits }).toEqual({ timeout: `2min`, files: `2GB` })
+      expect(await refusal(retro`SET temp_file_limit = -1`))
+        .toBe(`permission denied to set parameter "temp_file_limit"`)
+      await retro`SET statement_timeout = '100ms'`
+      expect(await refusal(retro`SELECT pg_sleep(1)`))
+        .toBe(`canceling statement due to statement timeout`)
+    } finally {
+      await retro.end({ timeout: 5 })
+      await sql`ALTER ROLE ${sql(RETRO_ROLE)} PASSWORD NULL`
+    }
+    // Only a superuser may lower the limit to a size a test can pass.
+    const spill = sql.begin(async (tx) => {
+      await tx`SET LOCAL temp_file_limit = '1MB'`
+      await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
+      await tx`SET LOCAL work_mem = '64kB'`
+      await tx`SELECT g FROM generate_series(1, 300000) g ORDER BY random()`
+    })
+    expect(await refusal(spill)).toBe(`temporary file size exceeds "temp_file_limit" (1024kB)`)
   })
 })
 
@@ -593,9 +646,9 @@ Deno.test(`the retro's role, set up twice, keeps no wider attribute, saved setti
         await ensureRetroRole(sql)
         expect(
           await sql`
-            SELECT setdatabase FROM pg_db_role_setting
+            SELECT setdatabase::int AS database, setconfig FROM pg_db_role_setting
             WHERE setrole = (SELECT oid FROM pg_roles WHERE rolname = ${RETRO_ROLE})`,
-        ).toEqual([])
+        ).toEqual([{ database: 0, setconfig: [`statement_timeout=2min`, `temp_file_limit=2GB`] }])
         expect(
           await sql`
             SELECT roleid FROM pg_auth_members

@@ -170,9 +170,13 @@ to write to the database or reach another one. Two parts make sure of it:
   superuser: it creates it when missing, with a login and no password, and takes back every
   wider attribute (superuser, creating databases or roles, replication, bypassing row security,
   inheriting another role's rights, a password), every setting saved for it with
-  `ALTER ROLE … SET` and every role granted to it. It grants `USAGE` on the schema `public` and
-  `SELECT` on every table and view in it, again each day so a new table is covered, and nothing
-  else. It revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
+  `ALTER ROLE … SET` and every role granted to it. It grants `USAGE` on the schema `public`, takes
+  back every privilege the role has on a table in it, and grants `SELECT` on the tables and views
+  the retro brief names (`RETRO_TABLES`, which a unit test keeps equal to the brief's names), and
+  nothing else. It lists them rather than reading every table because Seed's tables hold secrets
+  (`user_totp`, `auth_keys`, `sign_up_requests`): a table added later stays unreadable until it is
+  listed. A view reads its tables as its owner, so the role needs no grant on what a view reads.
+  It revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
   engine's database, since a large object is stored data no table grant covers; writing to a
   large object the role does not own needs a grant it never gets. It then revokes PUBLIC's
   `CONNECT` on every other database the role could connect to (on the server: `postgres` and
@@ -197,9 +201,19 @@ can still do: create temporary tables, which are gone when its one psql call end
 for itself, and set its own password, since no privilege stops a role from doing either, until
 the next day's setup takes them back; save default privileges for objects it creates, which
 change nothing it can reach and which no setup takes back, so `DROP ROLE engine_retro` must first
-run `DROP OWNED BY engine_retro`; and run any function PUBLIC may run. The worst query the
-task accepts is 64 KiB of such SQL, which can load the database until the run's one-hour
-deadline.
+run `DROP OWNED BY engine_retro`; and run any function PUBLIC may run.
+
+The setup also saves two limits for the role, which apply when it logs in: `statement_timeout`
+of 2 minutes and `temp_file_limit` of 2 GB. The slowest views the brief names took about 10
+seconds (`v_goal`, `v_waste`, `v_stalls`) and the largest wrote about 380 MB of temporary files
+(`v_goal`) on the live database, so both leave five times that or more. Only a superuser may set
+`temp_file_limit`, so the role cannot raise it. Any role may set `statement_timeout`, so a query
+string that starts with `SET statement_timeout = 0;` undoes the timeout for that call, and one
+that saves the setting for the role undoes it for its later calls until the next day's setup;
+the task does not filter query text. Killing the retro's `docker exec` client does not stop its query on
+the server: a query outlives the client, and the run's one-hour deadline, up to the timeout.
+With the timeout undone, nothing but its end or a superuser's `pg_cancel_backend` stops it; the
+temporary-file limit still holds.
 
 ## engine:issue
 
