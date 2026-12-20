@@ -579,16 +579,61 @@ async function passLog(
   return { seen, running: timers.filter((timer) => !timer.stopped).length }
 }
 
-Deno.test(`a pass shorter than the beat interval beats no extra time and stops its timer`, async () => {
+Deno.test(`a short pass beats only at its start and stops its timer`, async () => {
   expect(await passLog(PASS_BEAT_EVERY_MS - 1)).toEqual({
-    seen: [`beat at 0min`, `timer every 10min`, `pass starts`, `pass ends`, `timer stopped`],
+    seen: [
+      `beat at 0min`,
+      `beat at 0min`,
+      `timer every 10min`,
+      `pass starts`,
+      `pass ends`,
+      `timer stopped`,
+    ],
     running: 0,
   })
+})
+
+Deno.test(`short passes run back to back each beat at their start`, async () => {
+  const controller = new AbortController()
+  const beats: number[] = []
+  let now = 0
+  let passes = 0
+  let sleeps = 0
+  let release = () => {}
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], true)),
+    pass: async () => {
+      passes++
+      const { promise, resolve } = Promise.withResolvers<void>()
+      release = resolve
+      await promise
+    },
+    now: () => now,
+    // Every other poll, the pass in flight ends; the poll in between asks for a follow-up pass
+    // (a free slot, 20 minutes after the last), so a pass always starts right after one ends.
+    sleep: async () => {
+      await settle()
+      now += 10 * MINUTE
+      if (++sleeps % 2 === 0) release()
+      if (passes === 3 && sleeps % 2 === 0) controller.abort()
+    },
+    log: () => {},
+    beat: () => {
+      beats.push(now / MINUTE)
+      return Promise.resolve()
+    },
+    every: () => () => {},
+  }, controller.signal)
+  expect(passes).toBe(3)
+  // The poll's beat at 0, then one at each pass start, 20 minutes apart.
+  expect(beats).toEqual([0, 0, 20, 40])
 })
 
 Deno.test(`a pass running past one beat interval beats the watchdog once while it runs`, async () => {
   expect(await passLog(PASS_BEAT_EVERY_MS + 5 * MINUTE)).toEqual({
     seen: [
+      `beat at 0min`,
       `beat at 0min`,
       `timer every 10min`,
       `pass starts`,
@@ -603,10 +648,11 @@ Deno.test(`a pass running past one beat interval beats the watchdog once while i
 Deno.test(`a pass running past the beat limit stops beating at the limit, so the watchdog can kill it`, async () => {
   const { seen, running } = await passLog(PASS_BEAT_LIMIT_MS + 30 * MINUTE)
   const beats = seen.filter((line) => line.startsWith(`beat at`))
-  // The poll's beat, then one every 10 minutes up to, not at, the 2-hour limit.
-  expect(beats).toEqual(
-    Array.from({ length: 12 }, (_, index) => `beat at ${index * 10}min`),
-  )
+  // The poll's beat and the start's, then one every 10 minutes up to, not at, the 2-hour limit.
+  expect(beats).toEqual([
+    `beat at 0min`,
+    ...Array.from({ length: 12 }, (_, index) => `beat at ${index * 10}min`),
+  ])
   expect(seen.at(-1)).toBe(`pass ends`)
   expect(running).toBe(0)
 })
@@ -614,6 +660,7 @@ Deno.test(`a pass running past the beat limit stops beating at the limit, so the
 Deno.test(`a pass that throws stops its timer, is logged, and the loop goes on`, async () => {
   expect(await passLog(MINUTE, { passError: `tick failed`, polls: 2 })).toEqual({
     seen: [
+      `beat at 0min`,
       `beat at 0min`,
       `timer every 10min`,
       `pass starts`,
@@ -625,10 +672,10 @@ Deno.test(`a pass that throws stops its timer, is logged, and the loop goes on`,
   })
 })
 
-Deno.test(`a beat that fails during a pass is logged and the pass goes on`, async () => {
+Deno.test(`a failed start beat is logged and the pass goes on`, async () => {
   let beats = 0
   const beat = () => ++beats === 1 ? Promise.resolve() : Promise.reject(new Error(`no socket`))
-  expect(await passLog(PASS_BEAT_EVERY_MS + MINUTE, { beat })).toEqual({
+  expect(await passLog(PASS_BEAT_EVERY_MS - MINUTE, { beat })).toEqual({
     seen: [
       `timer every 10min`,
       `pass starts`,
@@ -638,6 +685,20 @@ Deno.test(`a beat that fails during a pass is logged and the pass goes on`, asyn
     ],
     running: 0,
   })
+})
+
+Deno.test(`a failed timer beat is logged and the pass goes on`, async () => {
+  let beats = 0
+  const beat = () => ++beats < 3 ? Promise.resolve() : Promise.reject(new Error(`no socket`))
+  const { seen, running } = await passLog(PASS_BEAT_EVERY_MS + MINUTE, { beat })
+  expect(seen).toEqual([
+    `timer every 10min`,
+    `pass starts`,
+    `dispatcher: watchdog not told: no socket`,
+    `pass ends`,
+    `timer stopped`,
+  ])
+  expect(running).toBe(0)
 })
 
 Deno.test(`without a beat a pass starts no timer`, async () => {

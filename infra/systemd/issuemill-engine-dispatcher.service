@@ -36,9 +36,9 @@ RestartSec=30s
 # above; a failure systemd does not restart, such as a stop that timed out, starts it at once.
 RestartMode=direct
 # A hang: every poll pings the watchdog through `systemd-notify`, a child of the task, which
-# NotifyAccess=all lets in, and a pass pings it every 10 minutes for its first 2 hours (a pass with
-# slow `gh` calls takes a few minutes). No ping in 30 minutes, as from a pass hung past 2 hours,
-# gets the dispatcher killed and restarted, and one urgent push says so.
+# NotifyAccess=all lets in, and a pass pings it as it starts, then every 10 minutes for its first 2
+# hours (passes can run back to back with no poll between them). No ping in 30 minutes, as from a
+# pass hung past 2 hours, gets the dispatcher killed and restarted, and one urgent push says so.
 WatchdogSec=30min
 NotifyAccess=all
 # SIGKILL, not the default SIGABRT: an abort leaves a core dump that holds the environment.

@@ -235,8 +235,10 @@ function beatFailed(deps: DispatcherDeps, error: unknown): void {
 }
 
 /**
- * Runs one pass, beating every {@link PASS_BEAT_EVERY_MS} while it runs, until it has run
- * {@link PASS_BEAT_LIMIT_MS}. The timer stops when the pass ends or throws.
+ * Runs one pass. It beats once as the pass starts, so passes that run back to back, each shorter
+ * than {@link PASS_BEAT_EVERY_MS}, still feed the watchdog, then every {@link PASS_BEAT_EVERY_MS}
+ * while the pass runs, until it has run {@link PASS_BEAT_LIMIT_MS}. The timer stops when the pass
+ * ends or throws.
  */
 async function beatingPass(
   deps: DispatcherDeps,
@@ -245,6 +247,7 @@ async function beatingPass(
   const { beat, every } = deps
   if (!beat || !every) return await deps.pass(replace)
   const started = deps.now()
+  beat().catch((error) => beatFailed(deps, error))
   const stop = every(PASS_BEAT_EVERY_MS, () => {
     if (deps.now() - started >= PASS_BEAT_LIMIT_MS) return stop()
     beat().catch((error) => beatFailed(deps, error))
@@ -351,12 +354,12 @@ export function chainRoom(
  * hands what it leaves, its merges, release steps and pushes, to the merge chain
  * ({@link afterChain}), so the next pass and its tick can start while they run. Once `signal`
  * aborts, the loop returns only after the after part in hand finishes. Outside a pass the poll beats
- * the watchdog. Each poll refreshes usage. A failed beat or refresh is logged and that poll goes
- * on, and an abort during the refresh ends the loop. Then it does the push work, whose failure is
- * logged too. A pass beats the watchdog while it runs ({@link beatingPass}); the chain needs no
- * beat, since the polls go on beating. A failed pass is logged and the loop goes on. A failed read
- * is logged once, until a read succeeds again, which logs `dispatcher: signals readable again`, or
- * the error changes.
+ * the watchdog, and each pass beats as it starts, so back-to-back passes keep it fed. Each poll
+ * refreshes usage. A failed beat or refresh is logged and that poll goes on, and an abort during
+ * the refresh ends the loop. Then it does the push work, whose failure is logged too. A pass beats
+ * the watchdog while it runs ({@link beatingPass}); the chain needs no beat, since the polls go on
+ * beating. A failed pass is logged and the loop goes on. A failed read is logged once, until a read
+ * succeeds again, which logs `dispatcher: signals readable again`, or the error changes.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
   const chain = afterChain(deps.log, signal)
@@ -391,7 +394,8 @@ async function polling(deps: DispatcherDeps, signal: AbortSignal, chain: AfterCh
   let readFailure: string | undefined
   try {
     while (!signal.aborted) {
-      // During a pass only its bounded timer beats, so a hung tick still trips the watchdog.
+      // During a pass only its start and bounded timer beat, so a hung tick still trips the
+      // watchdog.
       if (!running) await deps.beat?.().catch((error) => beatFailed(deps, error))
       try {
         await deps.refreshUsage()
