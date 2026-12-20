@@ -228,7 +228,8 @@ nothing. For `close`, the body becomes the closing comment. A finding or a
 file, so it cannot post a file from disk. A bad argument or body exits 2. It prints one JSON line,
 `{"success":true,"output":"<gh output>"}` or the error. It may write only `/tmp`, where the scan's
 file waits and is removed after, and run only `gh` and `gitleaks`
-(`libs/server/engine-lessons/issue.ts`).
+(`libs/server/engine-lessons/issue.ts`). Both get only a lead run's kept variables and locale, and
+`gh` its `GH_TOKEN` too: no `DB_*` variable or other install secret reaches them.
 
 ## engine:experiment
 

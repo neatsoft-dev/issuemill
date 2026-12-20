@@ -260,8 +260,15 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/only-check.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
+      `infra/scripts/engine-issue.test.ts`,
       `infra/scripts/engine-read-paths.test.ts`,
     ],
+  },
+  // The issue task's test reads deno.jsonc's tasks and runs the task's main, which writes the
+  // body's scan to a temporary folder of /tmp.
+  {
+    flags: [`--allow-read=deno.jsonc`, `--allow-write=/tmp`],
+    paths: [`infra/scripts/engine-issue.test.ts`],
   },
   // The host's account files in a temp dir, and real `env` children started with a clean
   // environment while this process holds an API key.
