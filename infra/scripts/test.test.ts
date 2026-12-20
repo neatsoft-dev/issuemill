@@ -23,6 +23,56 @@ import {
 
 const PR = { CI_PIPELINE_EVENT: `pull_request`, CI_COMMIT_TARGET_BRANCH: `main` }
 
+Deno.test("only real related integration runs report file counts", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    for (const name of [`test.ts`, `ci-files.ts`, `test-integration.ts`]) {
+      await Deno.copyFile(new URL(name, import.meta.url), `${dir}/${name}`)
+    }
+    const file = `tests/integration/example.test.ts`
+    await Deno.mkdir(`${dir}/tests/integration`, { recursive: true })
+    await Deno.writeTextFile(`${dir}/${file}`, `Deno.test("example", () => {})`)
+    await Deno.writeTextFile(`${dir}/other.ts`, ``)
+    for (const args of [[`init`, `-q`], [`add`, file, `other.ts`]]) {
+      expect((await new Deno.Command(`git`, { cwd: dir, args }).output()).success).toBe(true)
+    }
+
+    const run = async (changed: string, args: string[] = [], code = 0) => {
+      const result = await new Deno.Command(`deno`, {
+        cwd: dir,
+        env: {
+          CI_PIPELINE_EVENT: `pull_request_metadata`,
+          CI_COMMIT_TARGET_BRANCH: `main`,
+          CI_PIPELINE_FILES: JSON.stringify([changed]),
+        },
+        args: [
+          `run`,
+          `-E`,
+          `--allow-run=git,timeout`,
+          `test-integration.ts`,
+          `--no-check`,
+          ...args,
+        ],
+      }).output()
+      expect(result.code).toBe(code)
+      return new TextDecoder().decode(result.stdout).split(`\n`).filter((line) =>
+        line.startsWith(`test:integration:`)
+      )
+    }
+    const dry = [`test:integration: dry run (--no-run)`]
+    expect(await run(file, [`--no-run`])).toEqual(dry)
+    expect(await run(file, [file, `--no-run`])).toEqual(dry)
+    expect(await run(``, [`--no-run`, `--no-run`])).toEqual(dry)
+    expect(await run(file, [`--no-run`, `missing.test.ts`], 1)).toEqual(dry)
+    expect(await run(file)).toContain(filesLine(`test:integration`, 1, 1))
+    expect(await run(`other.ts`)).toContain(filesLine(`test:integration`, 0, 1))
+    expect(await run(file, [file])).toEqual([])
+    expect(await run(``)).toEqual([])
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
 // Exercise each entry point in a one-group checkout. The child's own exit bounds a broken runner.
 for (const mode of [`summary`, `scoped`, `integration`]) {
   Deno.test(`${mode} deadline fails a hung test and names it with its last output`, async () => {

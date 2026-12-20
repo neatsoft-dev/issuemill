@@ -7,6 +7,7 @@
  * - File or folder paths (`deno task test:integration tests/integration/notes.integration.test.ts`):
  *   runs only those.
  * - Arguments that start with `-` (`--parallel`, `--filter=…`, `--filter …`) go to `deno test`.
+ *   With `--no-run`, reports a dry run without counting skipped files.
  *
  * Exits with the exit code of `deno test`.
  */
@@ -39,14 +40,16 @@ export function integrationArgs(args: string[], related: string[] = []): string[
 }
 
 if (import.meta.main) {
-  const explicit = splitArgs(Deno.args).paths.length > 0
-  const { flags: related, note } = explicit ? { flags: [], note: `` } : await relatedFlags()
-  if (note) console.log(`test:integration: ${note}`)
+  const { flags, paths } = splitArgs(Deno.args)
+  const dryRun = flags.includes(`--no-run`)
+  const { flags: related, note } = paths.length ? { flags: [], note: `` } : await relatedFlags()
+  if (dryRun) console.log(`test:integration: dry run (--no-run)`)
+  else if (note) console.log(`test:integration: ${note}`)
   const { code, output } = await runGroup(
     integrationArgs(Deno.args, related),
     related.length ? `related` : `integration`,
   )
-  if (related.length) {
+  if (related.length && !dryRun) {
     const total = (await testFiles()).filter((file) => file.startsWith(`${FOLDER}/`)).length
     console.log(filesLine(`test:integration`, filesRun(output), total))
   }
