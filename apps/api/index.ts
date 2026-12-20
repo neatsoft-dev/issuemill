@@ -700,11 +700,11 @@ if (config.isDev) {
 
 // Group changes and access losses announced by Postgres become hints on the open sockets.
 await listenForGroupNews(listenSql, realtime, log)
-// A mirror pass that changed the engine tables becomes a hint on the operators' sockets.
-await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, () => {
-  allProjectsOverview.invalidate()
-  projectOverviews.invalidate()
-  allProjectsOverview.warm(ALL_PROJECTS)
+// A batch of engine changes becomes a hint once the overview is fresh.
+await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, {
+  overview: allProjectsOverview,
+  projects: projectOverviews,
+  key: ALL_PROJECTS,
 })
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)

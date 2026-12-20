@@ -150,8 +150,8 @@ and the run's text renders as plain text, never as markup or a link.
 ## Live updates
 
 The page uses the dashboard's path ([engine-overview.md](engine-overview.md#live-updates)): a pass
-that changed rows sends `engine_change`, the API sends the `engine` hint to every operator's
-sockets, and the SPA reads the open run again. There is no polling.
+that changed rows sends `engine_change`. The API sends one `engine` hint per batch to every
+operator's sockets, and the SPA reads the open run again. There is no polling.
 
 The mirror passes every 5 minutes, so the activity line is at most about 5 minutes behind the
 run. A pass rewrites only the rows that changed.

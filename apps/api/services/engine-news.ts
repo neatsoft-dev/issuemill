@@ -1,6 +1,7 @@
 import type postgres from "postgres"
 import { ADMIN_MIN_ROLE } from "@domain/identity"
 import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
+import type { FreshCache } from "@server/engine-overview/fresh-cache.ts"
 import type { Realtime } from "./realtime.ts"
 
 /** The part of {@link Realtime} the engine listener calls. */
@@ -15,24 +16,68 @@ export async function engineReaders(sql: postgres.Sql): Promise<number[]> {
 }
 
 /**
- * Turns a mirror pass that changed rows into a hint on every operator's sockets, and returns a
- * function that stops listening. The hint carries no data: an open dashboard reads the overview
- * over REST. The same hint goes out each time the channel is subscribed again, since a change may
- * have been missed while the connection was down. `outdated` runs first, so a page that reads on
- * the hint never gets an answer from before the change. The API calls it once at start-up.
+ * Batch notices for one second from the first write or subscription. A write during a flush
+ * needs another pass because the overview read may already have taken its snapshot.
  */
 export async function listenForEngineNews(
   listenSql: postgres.Sql,
   readers: () => Promise<number[]>,
   realtime: EngineNewsTarget,
   log: (...data: unknown[]) => void,
-  outdated: () => void = () => {},
+  { overview, projects, key }: {
+    overview: FreshCache<unknown>
+    projects: FreshCache<unknown>
+    key: string
+  },
 ): Promise<() => Promise<void>> {
-  const tell = () => {
-    outdated()
-    readers().then((ids) => realtime.notifyEngineChange(ids)).catch((error) =>
-      log(`error: cannot push the engine change`, error)
-    )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let running = false
+  let pending = false
+  let stopped = false
+
+  function schedule() {
+    if (stopped) return
+    pending = true
+    if (!running && timer === undefined) timer = setTimeout(flush, 1000)
   }
-  return await listenForEngineChanges(listenSql, { onChange: tell, onListen: tell })
+
+  async function flush() {
+    timer = undefined
+    running = true
+    pending = false
+    try {
+      overview.markStale()
+      await overview.refresh(key)
+      if (stopped) return
+      const ids = await readers()
+      if (stopped) return
+      projects.invalidate()
+      realtime.notifyEngineChange(ids)
+    } catch (error) {
+      log(`error: cannot push the engine change`, error)
+      pending = true
+    } finally {
+      running = false
+      if (pending) schedule()
+    }
+  }
+
+  function cancel() {
+    stopped = true
+    clearTimeout(timer)
+  }
+
+  try {
+    const unlisten = await listenForEngineChanges(listenSql, {
+      onChange: schedule,
+      onListen: schedule,
+    })
+    return () => {
+      cancel()
+      return unlisten()
+    }
+  } catch (error) {
+    cancel()
+    throw error
+  }
 }

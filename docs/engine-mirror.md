@@ -95,8 +95,8 @@ channel `engine_change`, with the payload `{"changed": <rows>, "schema": "<schem
 transaction, so it goes out at the commit and never after a rollback. An unchanged pass sends
 nothing.
 
-The API listens on that channel. Each notification becomes a hint on the sockets of every
-operator, and an open dashboard reads the overview again
+The API batches notifications on that channel for one second, then refreshes the overview
+and sends one hint to every operator's sockets. An open dashboard reads the overview again
 ([engine-overview.md](engine-overview.md#live-updates)). A payload that is not a whole number of
 at least 1 is dropped.
 

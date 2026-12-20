@@ -188,8 +188,10 @@ so a project that moves shows on the next read.
 1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, an
    answer or Undo on "Needs you", and a run's start, note, read of its events, usage reading and
    end ([engine-runs.md](engine-runs.md#units-and-state)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
-2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
-   hint carries no data.
+2. The first notice or Postgres subscription starts a one-second window. Later notices join it
+   without extending it. The API refreshes the overview and sends one hint with the group id
+   `engine` to every operator's sockets. Changes during that work start another window once it
+   finishes. A failed refresh or operator lookup retries after a second, even without a new write.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
    while one of the two is open; Runs reads `/api/engine/runs` and a run's page its run again the
    same way.
@@ -202,7 +204,8 @@ Two copies keep these pages fast:
 - **On the server.** The API keeps the last overview of all projects and of each project's page in
   memory. An answer older than 15 seconds is served at once while a new read replaces it. An answer older
   than 5 minutes is not served: the request waits for a new read, while the page shows the device's
-  copy. An `engine_change` outdates every answer, so a read after the hint waits for current data.
+  copy. The previous overview stays available during the batch refresh. Before sending the hint,
+  the API discards cached project answers so a project read on the hint waits for current data.
   At most one read of a page runs at a time: when a change arrives while a read from before it
   runs, one new read waits for that one to end and every request until then shares it, so a slow
   read is never run several times at once ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)).
