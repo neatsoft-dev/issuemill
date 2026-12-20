@@ -323,7 +323,7 @@
       "description": "Signs in to LinkedIn for the blog's automatic posts and prints the three env lines (docs/blog.md)"
     },
     "vapid-key:create": {
-      "command": "deno run -W=infra/configs/vapid.json ./infra/scripts/vapid-keys-create.ts",
+      "command": "deno run --no-prompt -W=infra/configs/vapid.json ./infra/scripts/vapid-keys-create.ts",
       "description": "Writes new web push keys to infra/configs/vapid.json"
     },
     "load": {
@@ -372,7 +372,7 @@
     },
     // reads .volumes to refuse starting Postgres 18 beside unmoved Postgres 16 data; binds the host ports the project publishes, for a moment, to refuse a start when one is taken
     "compose": {
-      "command": "deno run -R=./infra,./.volumes --allow-run=docker,podman --allow-net=127.0.0.1,0.0.0.0 ./infra/scripts/compose.ts",
+      "command": "deno run --no-prompt -R=./infra,./.volumes --allow-run=docker,podman --allow-net=127.0.0.1,0.0.0.0 ./infra/scripts/compose.ts",
       "description": "Runs Compose for the project; refuses a start when a host port it needs is taken"
     },
     "db:upgrade-18": {

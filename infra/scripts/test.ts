@@ -260,6 +260,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/only-check.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
+      `infra/scripts/engine-read-paths.test.ts`,
     ],
   },
   // The host's account files in a temp dir, and real `env` children started with a clean
@@ -282,6 +283,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/clock-check.test.ts`, `infra/scripts/test.test.ts`],
+  },
+  // Runs the engine tasks' read-paths script as a Deno subprocess.
+  {
+    flags: [`--allow-read`, `--allow-run=deno`],
+    paths: [`infra/scripts/engine-read-paths.test.ts`],
   },
   // The deploy's units step runs under sh with a fake systemctl, in a temporary home.
   {

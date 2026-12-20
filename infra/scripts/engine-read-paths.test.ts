@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { keyPaths, readPaths } from "./engine-read-paths.ts"
+import { AGE_KEY, CHECKOUT_DIR } from "../../libs/domain/engine/machine-names.ts"
 
 const env = (vars: Record<string, string>) => ({ get: (name: string) => vars[name] })
 
@@ -43,4 +44,25 @@ Deno.test(`a code root with a comma or white space adds no key and says why`, ()
     expect(error).toContain(`ENGINE_CODE_ROOT`)
     expect(error).not.toContain(root)
   }
+})
+
+/** Runs the script as the `engine:update` and `engine:tick` tasks do, with both variables set. */
+async function runScript(...args: string[]): Promise<string> {
+  const { code, stdout } = await new Deno.Command(Deno.execPath(), {
+    args: [
+      `run`,
+      `--no-prompt`,
+      `-E=ENGINE_CODE_ROOT,ENGINE_ACCOUNTS_FILE`,
+      new URL(`./engine-read-paths.ts`, import.meta.url).pathname,
+      ...args,
+    ],
+    env: { ENGINE_CODE_ROOT: `/srv/code`, ENGINE_ACCOUNTS_FILE: `/srv/accounts` },
+  }).output()
+  expect(code).toBe(0)
+  return new TextDecoder().decode(stdout)
+}
+
+Deno.test(`the script prints the age key with the argument key, else the accounts file`, async () => {
+  expect(await runScript(`key`)).toBe(`,/srv/code/${CHECKOUT_DIR}/${AGE_KEY}\n`)
+  expect(await runScript()).toBe(`,/srv/accounts\n`)
 })
