@@ -1340,6 +1340,39 @@ Deno.test(`cleanup cancels only active PR pipelines on an old commit`, async () 
     .toEqual([`${API}/pipelines/1/cancel`, `${API}/pipelines/2/cancel`])
 })
 
+// #1646: a push after the head was read must not lose its only run to the cleanup.
+for (
+  const [reason, headRun, oldNumber, cancelled] of [
+    [`cancels an older run once the head has a pending run`, [3, `pending`], 1, [1]],
+    [`cancels an older run once the head run has finished`, [3, `success`], 1, [1]],
+    [`keeps a newer push's run`, [3, `pending`], 9, []],
+    [`keeps an old-commit run while the head has no run`, null, 1, []],
+  ] as const
+) {
+  Deno.test(`cleanup ${reason}`, async () => {
+    const head = `a`.repeat(40)
+    const run = (commit: string, number: number, status: string) => ({
+      commit,
+      number,
+      status,
+      ref: `refs/pull/5/head`,
+      event: `pull_request`,
+      workflows: [{ name: `ci` }, { name: `ci-browser` }],
+    })
+    const rows = [run(`b`.repeat(40), oldNumber, `pending`)]
+    if (headRun) rows.push(run(head, headRun[0], headRun[1]))
+    const { ci, calls } = host((url) => {
+      if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+      if (url.startsWith(`${API}/pipelines?`)) return Response.json(rows)
+      if (url.endsWith(`/cancel`)) return Response.json({})
+      return Response.json(rows.find(({ number }) => number === Number(url.split(`/`).at(-1))))
+    })
+    expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
+    expect(calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url))
+      .toEqual(cancelled.map((number) => `${API}/pipelines/${number}/cancel`))
+  })
+}
+
 // #1527: editing a PR can queue full CI again without changing the head.
 for (
   const [reason, statuses, cancelled, finishedBrowser] of [

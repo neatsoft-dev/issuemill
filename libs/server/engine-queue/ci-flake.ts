@@ -590,7 +590,8 @@ export interface CiPipelines {
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
   /**
-   * Once the title loses [WIP], cancel active runs on old commits and live wip-only runs.
+   * Once the title loses [WIP], cancel active runs on old commits (only those older than a run
+   * on the head) and live wip-only runs.
    * Cancellation posts `error` under shared workflow names, so cancel full duplicates only
    * while the kept run is active and all its full workflows are unfinished. Prefer the oldest
    * running run, then the oldest pending.
@@ -643,8 +644,10 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
     const active = (status?: string) => status === `pending` || status === `running`
     const seen = new Set<number>()
     const redundant: number[] = []
+    const oldCommit: number[] = []
     const activeFull: { number: number; status: string; unfinished: boolean }[] = []
     let running = false
+    let newestHead = 0
     for (let page = 1; page <= PIPELINE_PAGES; page++) {
       const rows = PipelinePage(
         await call(`${base}?ref=${encodeURIComponent(prefix)}&perPage=50&page=${page}`),
@@ -652,13 +655,14 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       if (rows instanceof type.errors) throw new Error(`Woodpecker pipeline list failed`)
       for (const row of rows) {
         if (!matches(row) || seen.has(row.number)) continue
+        if (row.commit === head) newestHead = Math.max(newestHead, row.number)
         if (row.status && !active(row.status)) continue
         seen.add(row.number)
         const run = PullPipeline(await call(`${base}/${row.number}`))
         if (run instanceof type.errors) throw new Error(`Woodpecker pipeline read failed`)
         if (run.number !== row.number || run.commit !== row.commit || !matches(run)) continue
         if (run.commit !== head) {
-          if (active(run.status)) redundant.push(run.number)
+          if (active(run.status)) oldCommit.push(run.number)
           continue
         }
         const flows = run.workflows ?? []
@@ -682,6 +686,8 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       }
       if (rows.length < 50) break
     }
+    // A push after the head was read has a higher number than any run on the head.
+    for (const number of oldCommit) if (number < newestHead) redundant.push(number)
     return { base, activeFull, redundant, running }
   }
   return {
