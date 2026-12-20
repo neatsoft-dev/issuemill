@@ -159,9 +159,14 @@ for attempt in $(seq 1 30); do
 done
 PGDATABASE=$SOURCE setsid "$BACKUP" once >"$work/killed.log" 2>&1 &
 killed=$!
+# `restic cat config` briefly takes a read lock too. Only `restic backup` starts pg_dump,
+# after taking its lock, and it cannot finish while the table lock blocks the dump.
 for attempt in $(seq 1 30); do
-  [ -z "$(ls -A "$RESTIC_REPOSITORY/locks")" ] || break
-  [ "$attempt" != 30 ] || { echo "FAILED: the run took no lock in 30 s"; cat "$work/killed.log"; exit 1; }
+  [ "$(sql "$SOURCE" "select count(*) from pg_stat_activity
+    where datname = current_database() and application_name = 'pg_dump'
+      and pg_blocking_pids(pid) && array(select pid from pg_stat_activity
+        where application_name = '$LOCKER')")" = 1 ] && break
+  [ "$attempt" != 30 ] || { echo "FAILED: pg_dump did not block in 30 s"; cat "$work/killed.log"; exit 1; }
   sleep 1
 done
 kill -KILL -- "-$killed"
