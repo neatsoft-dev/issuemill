@@ -117,6 +117,16 @@ export async function readGroupScope(
   return { groups: new Set(rows.map((row) => row.id)), unassigned: canSteerEngine(role) }
 }
 
+/**
+ * Whether `scope` sees every live group, those that own no project too, and the projects of no
+ * group: what a host-wide text, like a stored digest, needs before it may be read.
+ */
+export async function seesEveryGroup(sql: postgres.Sql, scope: GroupScope): Promise<boolean> {
+  if (!scope.unassigned) return false
+  const rows = await sql<{ id: string }[]>`SELECT id FROM groups WHERE deleted_at IS NULL`
+  return rows.every((row) => scope.groups.has(row.id))
+}
+
 /** What one read shows: the scope its rows and accounts come from, and the one its choices do. */
 export interface ReadScopes {
   rows: GroupScope

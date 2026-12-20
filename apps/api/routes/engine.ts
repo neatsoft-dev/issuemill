@@ -193,11 +193,15 @@ export interface EngineRouteDependencies {
   checkProject(name: string): Promise<ProjectCheck>
   /**
    * Reads one page of the stored digests, newest first, after the digest `before` (`null`: from
-   * the newest); `null` when `before` names no digest.
+   * the newest); `null` when `before` names no digest. A `viewer` who does not see every group
+   * gets no digests (docs/digest-pages.md, "Who may read them").
    */
-  digests(before: string | null): Promise<DigestList | null>
-  /** Reads one stored digest with its neighbours; `null` when there is no such digest. */
-  digest(id: string): Promise<DigestPage | null>
+  digests(before: string | null, viewer: EngineViewer): Promise<DigestList | null>
+  /**
+   * Reads one stored digest with its neighbours; `null` when there is no such digest, or `viewer`
+   * does not see every group.
+   */
+  digest(id: string, viewer: EngineViewer): Promise<DigestPage | null>
   now?: () => Date
 }
 
@@ -270,10 +274,13 @@ export interface EngineRouteDependencies {
  *   each without its text or facts, and `next`, the id to pass as `before` for the next page
  *   (`null` on the last). A `before` that is no UUID answers 400 `DIGESTS_QUERY_INVALID` without a
  *   read, and so does one that names no digest after one indexed lookup. A page is about 3 KB.
+ *   A viewer who does not see every live group and the projects of no group gets an empty list
+ *   (400 for a `before`): a digest's text holds every group's work.
  * - `GET /digests/:id` answers the {@link DigestPage}: the digest's whole text and the ids and times
  *   of its older and newer neighbours. An id that is no UUID answers 404 `DIGEST_NOT_FOUND` without a
- *   read, and so does a digest that does not exist. The text is agent text that never went
- *   through the push's secret scan: these two paths are the only ones that answer it.
+ *   read, and so does a digest that does not exist or that the viewer may not read. The text is
+ *   agent text that never went through the push's secret scan: these two paths are the only ones
+ *   that answer it.
  *
  * A failed read is the API's 500.
  */
@@ -351,14 +358,14 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const query = DigestListQuery(c.req.query())
       const list = query instanceof type.errors
         ? null
-        : await dependencies.digests(query.before ?? null)
+        : await dependencies.digests(query.before ?? null, viewerOf(c))
       return list
         ? c.json(list)
         : errorResponse(c, `bad_request`, { message: DIGESTS_QUERY_INVALID })
     })
     .get(`/digests/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
-      const digest = id === null ? null : await dependencies.digest(id)
+      const digest = id === null ? null : await dependencies.digest(id, viewerOf(c))
       return digest ? c.json(digest) : errorResponse(c, `not_found`, { message: DIGEST_NOT_FOUND })
     })
     .get(`/chats`, async (c) => {

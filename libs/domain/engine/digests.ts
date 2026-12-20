@@ -1,7 +1,8 @@
 /**
  * The daily digests' history pages (docs/digest-pages.md): the list of
- * stored digests, newest first, and one digest's page. Only the operator reads them: the text is
- * agent text that never went through the push's secret scan.
+ * stored digests, newest first, and one digest's page. Only an administrator in every live group reads
+ * them: the text holds every group's work, and is agent text that never went through the push's
+ * secret scan.
  *
  * @module
  */

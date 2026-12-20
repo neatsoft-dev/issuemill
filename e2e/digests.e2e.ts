@@ -33,6 +33,14 @@ async function clearDigests(request: APIRequestContext): Promise<void> {
   expect(cleared.ok(), await cleared.text()).toBe(true)
 }
 
+/** Makes `email` a member of every live group, as only who sees every group reads digests. */
+async function joinEveryGroup(request: APIRequestContext, email: string): Promise<void> {
+  const joined = await request.post(`${appBase}/api/test/engine-digests/join-groups`, {
+    data: { login: email },
+  })
+  expect(joined.ok(), await joined.text()).toBe(true)
+}
+
 /** Stores one digest through the test route and answers its id. */
 async function addDigest(
   request: APIRequestContext,
@@ -75,6 +83,7 @@ test.describe("Daily digests", () => {
     const email = `e2e-digests-empty-${uuidV7().slice(-8)}@example.com`
     try {
       await signUpAdmin(request, email)
+      await joinEveryGroup(request, email)
       await clearDigests(request)
       await signIn(page, email, password)
       const empty = page.locator("[data-e2e=digests-empty]")
@@ -96,6 +105,7 @@ test.describe("Daily digests", () => {
     const longUrl = `https://example.com/${"a".repeat(300)}`
     try {
       await signUpAdmin(request, email)
+      await joinEveryGroup(request, email)
       await clearDigests(request)
       // A run gives Now a project, so it shows its Today strip.
       const run = await request.post(`${appBase}/api/test/engine-run`, {

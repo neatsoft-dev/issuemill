@@ -129,6 +129,8 @@ export interface DevRouteDeps {
  * that instant with its window the 24 hours before, `done` gives its facts that many merged items
  * and `summary` stores its summary. It answers `{ id }`.
  * `POST /engine-digests/clear` deletes every digest, so the digest e2e spec can show the empty list.
+ * `POST /engine-digests/join-groups` with `{ login }` makes that person a viewer of every live group
+ * they are not in, since only a person who sees every group reads digests.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `<owner>/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
@@ -594,6 +596,17 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
       const deleted = await deps.sql`DELETE FROM digests`
       return c.json({ deleted: deleted.count })
+    })
+    .post("/engine-digests/join-groups", async (c) => {
+      const user = await readLogin(c, deps)
+      if (user instanceof Response) return user
+      if (user.userId === null) return errorResponse(c, `not_found`, { message: "No such user" })
+      const joined = await deps.sql`
+        INSERT INTO group_members (group_id, user_id, role, added_by_user_id)
+        SELECT id, ${user.userId}, ${GroupRole.VIEWER}, owner_user_id FROM groups
+        WHERE deleted_at IS NULL
+        ON CONFLICT (group_id, user_id) DO NOTHING`
+      return c.json({ joined: joined.count })
     })
     .post("/starter-data", async (c) => {
       const user = await readLogin(c, deps)

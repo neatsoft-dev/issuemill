@@ -39,7 +39,7 @@ import {
 } from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
+import { readDigestListFor, readDigestPageFor } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import {
   chatImagesFull,
@@ -354,8 +354,11 @@ app.route(
       readEngineSpend(sql, now, range, await readGroupScope(sql, viewer.id, viewer.role)),
     checkProject: (name) => checkProject(sql, name),
     // The stored digests hold agent text no secret scan saw: read here only, never cached.
-    digests: (before) => readDigestList(sql, before),
-    digest: (id) => readDigestPage(sql, id),
+    // Only a viewer who sees every group reads them: the text holds every group's work.
+    digests: async (before, viewer) =>
+      readDigestListFor(sql, before, await readGroupScope(sql, viewer.id, viewer.role)),
+    digest: async (id, viewer) =>
+      readDigestPageFor(sql, id, await readGroupScope(sql, viewer.id, viewer.role)),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

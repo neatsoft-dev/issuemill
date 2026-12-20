@@ -3,9 +3,17 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DIGEST_PAGE_SIZE } from "@domain/engine"
-import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
+import { UserRole } from "@domain/identity"
+import {
+  readDigestList,
+  readDigestListFor,
+  readDigestPage,
+  readDigestPageFor,
+} from "@server/engine-report/history.ts"
+import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
 import { storeDigest } from "@server/engine-report/store.ts"
 import { FULL, NOW } from "@server/engine-report/testing/facts.ts"
+import { engineGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -168,5 +176,118 @@ Deno.test(`readDigestPage answers null for an id that names no digest`, async ()
   await withSchema(async (sql) => {
     await store(sql, 0)
     expect(await readDigestPage(sql, uuidV7())).toBeNull()
+  })
+})
+
+/** A new person, a member of each of `groups`, who reads digests as `role`. */
+async function scopeOf(
+  sql: postgres.Sql,
+  role: UserRole | null,
+  ...groups: string[]
+): Promise<GroupScope> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id) SELECT id FROM auth_user RETURNING id`
+  for (const group of groups) await joinEngineGroup(sql, id, group)
+  return await readGroupScope(sql, id, role)
+}
+
+/** What a viewer of `scope` reads of one stored digest: its list, a `before` and its page. */
+async function readsOf(sql: postgres.Sql, scope: GroupScope) {
+  const id = await store(sql, 0)
+  const older = await store(sql, -1)
+  return {
+    list: await readDigestListFor(sql, null, scope),
+    before: await readDigestListFor(sql, id, scope),
+    page: await readDigestPageFor(sql, id, scope),
+    older,
+    id,
+  }
+}
+
+/** Two live groups: the engine's with a project, and another with none. */
+async function twoGroups(sql: postgres.Sql) {
+  const withProject = await engineGroup(sql)
+  await onAccount(sql, `acme/zond`, `main`)
+  return { withProject, bare: await otherGroup(sql) }
+}
+
+Deno.test(`digests read whole by an administrator who is in every live group`, async () => {
+  await withSchema(async (sql) => {
+    const { withProject, bare } = await twoGroups(sql)
+    const seen = await readsOf(sql, await scopeOf(sql, UserRole.ADMIN, withProject, bare))
+    expect(seen.list?.digests.map((d) => d.id)).toEqual([seen.id, seen.older])
+    expect(seen.before?.digests.map((d) => d.id)).toEqual([seen.older])
+    expect(seen.page?.id).toBe(seen.id)
+  })
+})
+
+Deno.test(`digests read whole by an administrator when no live group exists`, async () => {
+  await withSchema(async (sql) => {
+    const seen = await readsOf(sql, await scopeOf(sql, UserRole.ADMIN))
+    expect(seen.list?.digests).toHaveLength(2)
+    expect(seen.page?.id).toBe(seen.id)
+  })
+})
+
+Deno.test(`digests ignore a deleted group when an administrator is in every live one`, async () => {
+  await withSchema(async (sql) => {
+    const { withProject, bare } = await twoGroups(sql)
+    await sql`UPDATE groups SET deleted_at = now() WHERE id = ${bare}`
+    const seen = await readsOf(sql, await scopeOf(sql, UserRole.ADMIN, withProject, bare))
+    expect(seen.list?.digests).toHaveLength(2)
+    const alone = await readsOf(sql, await scopeOf(sql, UserRole.ADMIN, withProject))
+    expect(alone.page?.id).toBe(alone.id)
+  })
+})
+
+Deno.test(`digests are empty for an administrator who misses a group with a project`, async () => {
+  await withSchema(async (sql) => {
+    const { bare } = await twoGroups(sql)
+    const seen = await readsOf(sql, await scopeOf(sql, UserRole.ADMIN, bare))
+    expect(seen.list).toEqual({ digests: [], next: null })
+    expect(seen.before).toBeNull()
+    expect(seen.page).toBeNull()
+  })
+})
+
+Deno.test(`digests are empty for an administrator who misses only a group with no project`, async () => {
+  await withSchema(async (sql) => {
+    const { withProject } = await twoGroups(sql)
+    const seen = await readsOf(sql, await scopeOf(sql, UserRole.ADMIN, withProject))
+    expect(seen.list).toEqual({ digests: [], next: null })
+    expect(seen.before).toBeNull()
+    expect(seen.page).toBeNull()
+  })
+})
+
+Deno.test(`digests are empty for an operator, in every live group or in none`, async () => {
+  await withSchema(async (sql) => {
+    const { withProject, bare } = await twoGroups(sql)
+    for (const groups of [[withProject, bare], []]) {
+      const seen = await readsOf(sql, await scopeOf(sql, UserRole.OPERATOR, ...groups))
+      expect(seen.list).toEqual({ digests: [], next: null })
+      expect(seen.before).toBeNull()
+      expect(seen.page).toBeNull()
+    }
+  })
+})
+
+Deno.test(`digests are empty for a blocked or deleted person, their groups kept`, async () => {
+  await withSchema(async (sql) => {
+    const { withProject, bare } = await twoGroups(sql)
+    const seen = await readsOf(sql, await scopeOf(sql, null, withProject, bare))
+    expect(seen.list).toEqual({ digests: [], next: null })
+    expect(seen.page).toBeNull()
+  })
+})
+
+Deno.test(`digests reject, and answer nothing, when the group read fails`, async () => {
+  await withSchema(async (sql) => {
+    await store(sql, 0)
+    await sql`DROP TABLE groups CASCADE`
+    const scope = { groups: new Set<string>(), unassigned: true }
+    await expect(readDigestListFor(sql, null, scope)).rejects.toThrow()
+    await expect(readDigestPageFor(sql, uuidV7(), scope)).rejects.toThrow()
   })
 })

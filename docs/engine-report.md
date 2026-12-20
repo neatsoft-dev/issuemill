@@ -62,7 +62,7 @@ when the report was made (`at`, the window's end), the window's start (`since`),
 report (`text`) and the facts it was made from (`facts`, the `Digest` object as JSON), and its summary (`summary`, `NULL`
 when there is none: [The summary](#the-summary)).
 
-The SPA reads the rows back on `/digests`, for the operator only: [Daily digest pages](digest-pages.md).
+The SPA reads the rows back on `/digests`, for the operator who sees every group: [Daily digest pages](digest-pages.md).
 
 When the row cannot be stored, the output gets `Digest not stored: <error>.` under the report and
 the command exits with 1.

@@ -233,13 +233,13 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === RUN_ID ? run : null)
     },
-    digests: (before) => {
-      calls.push([`digests`, before])
+    digests: (before, viewer) => {
+      calls.push([`digests`, before, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(before === null || before === DIGEST_ID ? digestList : null)
     },
-    digest: (id) => {
-      calls.push([`digest`, id])
+    digest: (id, viewer) => {
+      calls.push([`digest`, id, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === DIGEST_ID ? digestPage : null)
     },
@@ -877,7 +877,7 @@ describe(`digest routes`, () => {
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(digestList)
-    expect(calls).toEqual([[`digests`, null]])
+    expect(calls).toEqual([[`digests`, null, { id: 7, role: UserRole.OPERATOR }]])
     expect(limited).toHaveLength(1)
   })
 
@@ -886,7 +886,7 @@ describe(`digest routes`, () => {
     const response = await getDigests(app, `?before=${DIGEST_ID}&limit=999`)
 
     expect(response.status).toBe(200)
-    expect(calls).toEqual([[`digests`, DIGEST_ID]])
+    expect(calls).toEqual([[`digests`, DIGEST_ID, { id: 7, role: UserRole.OPERATOR }]])
   })
 
   it(`answers 400 to a before that is no UUID, and reads nothing`, async () => {
@@ -915,7 +915,7 @@ describe(`digest routes`, () => {
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(digestPage)
-    expect(calls).toEqual([[`digest`, DIGEST_ID]])
+    expect(calls).toEqual([[`digest`, DIGEST_ID, { id: 7, role: UserRole.OPERATOR }]])
   })
 
   it(`answers 404 Digest not found to an unknown digest`, async () => {

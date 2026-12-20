@@ -17,7 +17,12 @@ The rail has no entry ([ui-layout rule 12](design/ui-layout.md)).
 ## Who may read them
 
 Only a signed-in operator (or above) with the second factor: the API serves them on the engine
-route (`apps/api/routes/engine.ts`), which answers 404 to anyone else. The text and the facts are
+route (`apps/api/routes/engine.ts`), which answers 404 to anyone else. A stored digest is one text
+for the whole host, with every live group's section and every project's items, so it is cut by no
+group: only an administrator who is a member of every live group (one with no project too) reads
+it, as `seesEveryGroup` decides. Anyone else gets an empty list (`{ digests: [], next: null }`; a
+`before` is 400, as for a digest that does not exist) and a 404 "Digest not found" on a page, the
+same answers as when none is stored. Per-group digests do not exist yet. The text and the facts are
 agent text that never went through the push's gitleaks scan, so no other route, cache, WebSocket
 message or log carries them, and the SPA drops them on sign-out.
 

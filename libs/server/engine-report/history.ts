@@ -9,6 +9,7 @@
  */
 import type postgres from "postgres"
 import { DIGEST_PAGE_SIZE, type DigestList, type DigestPage, type DigestRow } from "@domain/engine"
+import { type GroupScope, seesEveryGroup } from "@server/engine-settings/groups.ts"
 
 /** The columns of a {@link DigestRow}; `done` is the length of the facts' `done` list, if one. */
 const ROW = (sql: postgres.Sql) =>
@@ -73,4 +74,27 @@ export async function readDigestPage(sql: postgres.Sql, id: string): Promise<Dig
     nextId: newer?.id ?? null,
     nextAt: newer?.at.toISOString() ?? null,
   }
+}
+
+/**
+ * {@link readDigestList} for a viewer of `scope`. A digest's text holds every group's work, so one
+ * who does not see every group ({@link seesEveryGroup}) gets an empty list, and `null` for a
+ * `before`, as if no digest existed.
+ */
+export async function readDigestListFor(
+  sql: postgres.Sql,
+  before: string | null,
+  scope: GroupScope,
+): Promise<DigestList | null> {
+  if (await seesEveryGroup(sql, scope)) return await readDigestList(sql, before)
+  return before === null ? { digests: [], next: null } : null
+}
+
+/** {@link readDigestPage} for a viewer of `scope`: `null` unless they see every group. */
+export async function readDigestPageFor(
+  sql: postgres.Sql,
+  id: string,
+  scope: GroupScope,
+): Promise<DigestPage | null> {
+  return await seesEveryGroup(sql, scope) ? await readDigestPage(sql, id) : null
 }
