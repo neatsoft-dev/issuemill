@@ -71,6 +71,18 @@ async function withSchema(
 }
 
 /**
+ * Gathers planner statistics for this test's schema only. A bare `ANALYZE` also takes the system
+ * catalogs, where it deadlocks with parallel files creating and dropping their schemas.
+ */
+async function analyze(sql: postgres.Sql) {
+  const tables = await sql<{ name: string }[]>`
+    SELECT tablename AS name FROM pg_tables WHERE schemaname = current_schema()`
+  // postgres.js renders an empty list as nothing, which would be the bare ANALYZE again.
+  if (!tables.length) throw new Error(`no tables to analyze in the test schema`)
+  await sql`ANALYZE ${sql(tables.map(({ name }) => name))}`
+}
+
+/**
  * The rows, each table in one statement. Issue `spy4x/ringmaster#i` names PR `i` of
  * `spy4x/ringmaster-next`: runs 1 to 500 in `result.prs` and `result.merge`, and queue items with
  * `i % 4` 1 or 2 in `merges`. Only PRs 1 to 300 have a row: 1 to 100 merged `RECENT`, 101 to 200
@@ -247,7 +259,7 @@ Deno.test(`the daily spend reads only its days' API calls and sums what v_daily_
     const days = localDays(NOW, DAILY_DAYS, tz)
     const week = days.slice(5, 12)
     await insertEdges(sql, [days[0], week[0], addDays(week[6], 1, tz)], tz)
-    await sql`ANALYZE`
+    await analyze(sql)
     const { result, rows } = await rowsRead(sql, async (tx) => {
       await tx`SET LOCAL statement_timeout = 2000`
       // A parallel scan's workers count their rows apart from this transaction's statistics.
@@ -338,7 +350,7 @@ async function seedTranscripts(sql: postgres.Sql, recent: number) {
 Deno.test(`the stall and run stats reads touch only the sessions they answer for`, async () => {
   await withSchema(async (sql) => {
     await seedTranscripts(sql, 20)
-    await sql`ANALYZE`
+    await analyze(sql)
     const read = <T>(body: (tx: postgres.Sql) => Promise<T>) =>
       rowsRead(sql, async (tx) => {
         // A parallel scan's workers count their rows apart from this transaction's statistics.
@@ -398,7 +410,7 @@ async function seedToolCalls(sql: postgres.Sql) {
 Deno.test(`the CI-wait and slow-step reads touch only their span's tool calls and give their views' figures`, async () => {
   await withSchema(async (sql) => {
     await seedToolCalls(sql)
-    await sql`ANALYZE`
+    await analyze(sql)
     const read = <T>(body: (tx: postgres.Sql) => Promise<T>) =>
       rowsRead(sql, async (tx) => {
         // A parallel scan's workers count their rows apart from this transaction's statistics.
