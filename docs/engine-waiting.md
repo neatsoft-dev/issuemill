@@ -18,8 +18,9 @@ The tick reads live and shadow projects from `queue_projects` by name, then any 
 `projects_added` entries by name, then the configured tooling repositories, once each. It uses
 the full repository name from `projects_added` when present, otherwise the configured checkout
 or the installation owner's repository. Lead limits do not affect the list. For each, two `gh`
-calls, both read-only: the open issues with their bodies (at most 200) and the open pull requests
-with their checks and comments (at most 100). Every answer is checked against its expected shape
+calls, both read-only. It classifies up to 200 open issues with their bodies and 100 open pull
+requests with their checks and comments. It requests one extra of each to detect a cut list.
+Every answer is checked against its expected shape
 and every call has the tick's 60-second deadline.
 
 Each open item gives at most one row:
@@ -49,7 +50,7 @@ renders it as plain text, never as HTML or Markdown.
 Bodies and comments are untrusted. Each is read up to 65,536 characters, GitHub's own limit, and
 every pattern runs in time linear in its length: two of the old engine's patterns backtracked in
 quadratic or cubic time on a long run of spaces, so they are written differently here with the
-same matches. A read holds at most 200 issue bodies and 100 pull requests with their comments.
+same matches. A read holds at most 201 issue bodies and 101 pull requests with their comments.
 
 ## The tick step
 
@@ -83,8 +84,10 @@ As the old engine's `syncGithubAsks`: each row is an ask of the row's kind, sour
 `github:<kind>:<url>`, with the project (the repository's name), the issue (`owner/repo#n` of the
 URL), the title as the question, the options and the URL. Its context is the body's text above,
 a blank line and the reason, or the reason alone when the body gives none. A new row opens an
-ask; one that went and came back while unanswered opens again; an open GitHub ask of the project
-that is not among the rows closes. An unanswered ask takes the row's current options and context,
+ask. One that went and came back while unanswered opens again. Only a complete read closes
+GitHub asks missing from the project's rows. If either list is cut, the tick names the repository
+and the cut lists in `errors`. Visible rows still open or update asks, and the check succeeds.
+An unanswered ask takes the row's current options and context,
 so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with a live (not undone) answer on Now, neither opens
 again nor takes new options or context; one answered on Now stays open while its row is there, and
 the tick posts the answer on the issue. An ask already as its row says is not written, so
@@ -110,7 +113,7 @@ stays open when the row is absent, not only the "still red" ask, so the next tic
 request for the owner to fix or merge the PR. Such an action closes on the next GitHub read (every
 10 minutes) once every PR the red heads record for its item (`ci_red_heads.item`) is merged or
 closed, that is, absent from the repository's open list. A repository with 100 or more open PRs
-closes none, because the list may be cut. An item with no red head row stays open.
+closes none, even at exactly 100. An item with no red head row stays open.
 
 An ask that names no issue stays open: nothing tells when it moved on. A run's asks name the run's
 issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the ask of a run without one

@@ -796,6 +796,10 @@ function oncePerRepo<T>(read: (repo: string) => Promise<T>): (repo: string) => P
 /** The most open issues {@link GitHub.listIssues} reads: a list this long may be cut short. */
 export const ISSUES_MAX = 1000
 
+/** The waiting read requests one more of each to detect a cut list. */
+export const WAITING_ISSUES_LIMIT = 200
+export const WAITING_PULLS_LIMIT = 100
+
 /** The issue reads the queue and the tick need. */
 export interface GitHub {
   /** A repository's open issues, at most {@link ISSUES_MAX}. */
@@ -828,9 +832,9 @@ export interface GitHub {
   openPullRequests(repo: string): Promise<PullRequest[]>
   /** When `ref` last got its `in-progress` label, in milliseconds; 0 when its timeline shows none. */
   inProgressSince(ref: string): Promise<number>
-  /** A repository's open issues with their bodies, at most 200, for "Waiting on you". */
+  /** Open issues with bodies, up to WAITING_ISSUES_LIMIT plus one. */
   waitingIssues(repo: string): Promise<WaitingIssue[]>
-  /** A repository's open pull requests with checks and comments, at most 100. */
+  /** Open pull requests with checks and comments, up to WAITING_PULLS_LIMIT plus one. */
   waitingPulls(repo: string): Promise<WaitingPull[]>
   /** The open pull requests `owner` opened, at most 1,000. */
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
@@ -1265,7 +1269,7 @@ export function ghCli(exec: Exec): GitHub {
           `--state`,
           `open`,
           `--limit`,
-          `200`,
+          String(WAITING_ISSUES_LIMIT + 1),
           `--json`,
           WAITING_ISSUE_FIELDS,
         ],
@@ -1281,7 +1285,7 @@ export function ghCli(exec: Exec): GitHub {
           `--state`,
           `open`,
           `--limit`,
-          `100`,
+          String(WAITING_PULLS_LIMIT + 1),
           `--json`,
           WAITING_PR_FIELDS,
         ],

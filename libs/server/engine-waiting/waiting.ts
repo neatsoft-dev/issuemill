@@ -11,7 +11,11 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 import { clipQuestion } from "@server/engine-asks/ask.ts"
-import type { GitHub } from "@server/engine-queue/github.ts"
+import {
+  type GitHub,
+  WAITING_ISSUES_LIMIT,
+  WAITING_PULLS_LIMIT,
+} from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
@@ -19,9 +23,6 @@ import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
 
 /** The tick reads GitHub at most this often. */
 export const WAITING_EVERY_MS = 10 * 60_000
-
-/** The open PRs `waitingPulls` asks for (`gh pr list --limit`): a list this long may be cut. */
-const WAITING_PULLS_LIMIT = 100
 
 /** The longest error kept for a repository, in characters. */
 const ERROR_MAX = 300
@@ -49,7 +50,7 @@ export interface WaitingOutcome {
    * and red-CI actions closed because their PR left the open list ({@link closeGoneRedActions}).
    */
   stale: number
-  /** One line per failure: a repository it could not read, or the step itself. */
+  /** One line per cut list pair, failed read or failed step. */
   errors: string[]
 }
 
@@ -127,7 +128,15 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
     try {
       const issues = await github.waitingIssues(repo)
       const pulls = await github.waitingPulls(repo)
-      const rows = classify(project, issues, pulls, now.getTime())
+      const cut = []
+      if (issues.length > WAITING_ISSUES_LIMIT) cut.push(`issues`)
+      if (pulls.length > WAITING_PULLS_LIMIT) cut.push(`pull requests`)
+      const rows = classify(
+        project,
+        issues.slice(0, WAITING_ISSUES_LIMIT),
+        pulls.slice(0, WAITING_PULLS_LIMIT),
+        now.getTime(),
+      )
       const synced = await sql.begin(async (tx) => {
         await tx`DELETE FROM waiting WHERE project = ${project}`
         for (const row of rows) {
@@ -136,11 +145,12 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
               ${row.author}, ${new Date(row.since)})
             ON CONFLICT (project, url) DO NOTHING`
         }
-        const synced = await syncGithubAsks(tx, project, rows, now)
+        const synced = await syncGithubAsks(tx, project, rows, now, cut.length === 0)
         const gone = await closeGoneRedActions(tx, repo, pulls, now)
         await saveCheck(tx, repo, now, null)
         return { ...synced, gone }
       })
+      if (cut.length) out.errors.push(`waiting: ${repo}: cut ${cut.join(` and `)}`)
       out.opened += synced.opened
       out.closed += synced.closed
       out.stale += synced.gone
@@ -182,7 +192,7 @@ export const contextOf = (row: WaitingItem): string =>
 /**
  * Mirror `project`'s current GitHub rows into `asks`, as the old engine's `syncGithubAsks` does:
  * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
- * unanswered opens again, and an open GitHub ask of the project that is not among `rows` closes.
+ * unanswered opens again, and only a complete read closes GitHub asks missing from `rows`.
  * An unanswered ask takes the row's current options and context. An ask the owner answered stays
  * as it is: one answered on GitHub (`answered_at`) or on Now (a live, not undone `ask_answers`
  * row) neither opens again nor takes new options or context. An ask already as the row says is not written, so a second identical read changes
@@ -193,6 +203,7 @@ export async function syncGithubAsks(
   project: string,
   rows: readonly WaitingItem[],
   at: Date,
+  complete: boolean,
 ): Promise<{ opened: number; closed: number }> {
   const keep = new Set<string>()
   let opened = 0
@@ -214,6 +225,7 @@ export async function syncGithubAsks(
       RETURNING id`
     opened += written.length
   }
+  if (!complete) return { opened, closed: 0 }
   const open = await sql<{ id: string; source: string; question: string }[]>`
     SELECT id, source, question FROM asks
      WHERE project = ${project} AND source LIKE 'github:%' AND closed_at IS NULL`
@@ -227,7 +239,7 @@ export async function syncGithubAsks(
 /**
  * Closes the open actions of `repo`'s red-CI lead runs (spy4x/issuemill#1498) whose item has red
  * heads, none of which is a PR in `pulls`, the repository's open list: each PR merged or closed.
- * A list of {@link WAITING_PULLS_LIMIT} may be cut, so then it closes nothing. A run without
+ * At or above {@link WAITING_PULLS_LIMIT} it conservatively closes nothing. A run without
  * a `ci_red_heads` row for its item, an old row without `item` included, stays open. Answers how
  * many it closed.
  */

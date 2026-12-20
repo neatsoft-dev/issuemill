@@ -383,6 +383,51 @@ Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#
   })
 })
 
+for (
+  const [issues, pulls, cut] of [
+    [201, 100, `issues`],
+    [200, 101, `pull requests`],
+    [201, 101, `issues and pull requests`],
+    [200, 100, ``],
+  ] as const
+) {
+  Deno.test(`#1594: ${issues} issues and ${pulls} PRs open visible asks and ${cut ? `keep` : `close`} missing ones`, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP)
+      const fake = fakeGh()
+      fake.waitingIssues.set(RINGMASTER, [])
+      fake.waitingIssues.set(SHOP, [ghIssue(SHOP, 1, [`manual`])])
+      fake.waitingIssues.set(DOTFILES, [ghIssue(DOTFILES, 2, [`manual`])])
+      await checkWaiting(deps(sql, fake), NOW)
+      fake.waitingIssues.set(DOTFILES, [])
+      fake.waitingIssues.set(
+        SHOP,
+        Array.from({ length: issues }, (_, i) => ghIssue(SHOP, i + 3, i >= 199 ? [`manual`] : [])),
+      )
+      fake.waitingPulls.set(
+        SHOP,
+        Array.from({ length: pulls }, (_, i) =>
+          ghPull(
+            SHOP,
+            i + 300,
+            i >= 99 ? { author: { login: `stranger` } } : { updatedAt: NOW.toISOString() },
+          )),
+      )
+      const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
+      const visible = [url(SHOP, `issues`, 202), url(SHOP, `pull`, 399)]
+      expect((await asks(sql)).map((ask) => ask.url)).toEqual(
+        cut ? [url(SHOP, `issues`, 1), ...visible] : visible,
+      )
+      expect(outcome.closed).toBe(cut ? 1 : 2)
+      expect(outcome.errors).toEqual(cut ? [`waiting: ${SHOP}: cut ${cut}`] : [])
+      expect((await checks(sql)).find((row) => row.repo === SHOP)?.error)
+        .toBeNull()
+      expect(fake.calls.slice(0, 2).map((args) => args[args.indexOf(`--limit`) + 1]))
+        .toEqual([`201`, `101`])
+    })
+  })
+}
+
 Deno.test(`an item that left closes its ask, and one that comes back unanswered opens it again`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
