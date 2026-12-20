@@ -738,7 +738,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 Deno.test(`an idle merge chain runs an after part at once and due returns before it ends`, async () => {
   const seen: string[] = []
   const merges = blocked(`merges 1`, seen)
-  const chain = afterChain((text) => seen.push(text), new AbortController().signal)
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal, () => 0)
   chain.due(merges.after)
   seen.push(`due returned`)
   merges.release()
@@ -749,7 +749,7 @@ Deno.test(`an idle merge chain runs an after part at once and due returns before
 Deno.test(`an after part due while the chain runs waits and runs after it`, async () => {
   const seen: string[] = []
   const merges = blocked(`merges 1`, seen)
-  const chain = afterChain((text) => seen.push(text), new AbortController().signal)
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal, () => 0)
   chain.due(merges.after)
   chain.due(ran(`merges 2`, seen))
   await settle()
@@ -762,7 +762,7 @@ Deno.test(`an after part due while the chain runs waits and runs after it`, asyn
 Deno.test(`a newer after part replaces the waiting one, which never runs, with one log line`, async () => {
   const seen: string[] = []
   const merges = blocked(`merges 1`, seen)
-  const chain = afterChain((text) => seen.push(text), new AbortController().signal)
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal, () => 0)
   chain.due(merges.after)
   chain.due(ran(`merges 2`, seen))
   chain.due(ran(`merges 3`, seen))
@@ -853,6 +853,134 @@ Deno.test(`after an abort no chain starts, the waiting one is dropped, and dispa
     `merges 1 ends`,
     `dispatcher: stopping, the waiting merge chain never runs`,
   ])
+})
+
+/** One poll of {@link chainBeats}: what its pass does and what happens after the poll. */
+interface BeatPoll {
+  /** The after part the pass hands to the merge chain. */
+  after?: AfterPass
+  /** How long the pass runs, firing the pass timer every beat interval. */
+  during?: number
+  /** How far the clock moves after the poll. */
+  wait?: number
+  /** Runs after the poll, at the clock's new time. */
+  then?: () => void
+}
+
+/** Runs the loop over `polls`, one pass each; answers the beats and log lines in order. */
+async function chainBeats(polls: BeatPoll[], withBeat = true): Promise<string[]> {
+  const controller = new AbortController()
+  const seen: string[] = []
+  let now = 0
+  let polled = 0
+  let timer: (() => void) | undefined
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], true, `settings ${++polled}`)),
+    pass: () => {
+      const poll = polls[polled - 1]
+      for (let left = poll.during ?? 0; left > 0; left -= PASS_BEAT_EVERY_MS) {
+        now += Math.min(PASS_BEAT_EVERY_MS, left)
+        timer?.()
+      }
+      return Promise.resolve(poll.after)
+    },
+    now: () => now,
+    sleep: async () => {
+      const poll = polls[polled - 1]
+      // Let the pass hand off its after part before advancing the clock.
+      await settle()
+      now += poll.wait ?? 0
+      poll.then?.()
+      await settle()
+      if (polled >= polls.length) controller.abort()
+    },
+    log: (text) => seen.push(text),
+    beat: withBeat
+      ? () => {
+        seen.push(`beat at ${now / MINUTE}min`)
+        return Promise.resolve()
+      }
+      : undefined,
+    every: (_ms, fn) => {
+      timer = fn
+      return () => timer = undefined
+    },
+  }, controller.signal)
+  return seen
+}
+
+const HUNG_LINE = `dispatcher: merge chain running past 2 hours, the watchdog is no longer told`
+
+Deno.test(`a merge chain running under 2 hours leaves the poll and the pass timer beating`, async () => {
+  const merges = blocked(`merges`, [])
+  expect(
+    await chainBeats([
+      { after: merges.after, wait: 60 * MINUTE },
+      { during: 20 * MINUTE, then: merges.release },
+    ]),
+  ).toEqual([
+    `beat at 0min`,
+    `beat at 0min`,
+    `beat at 60min`,
+    `beat at 60min`,
+    `beat at 70min`,
+    `beat at 80min`,
+  ])
+})
+
+Deno.test(`a merge chain running 2 hours stops the poll and pass timer beats, with one log line`, async () => {
+  const merges = blocked(`merges`, [])
+  expect(
+    await chainBeats([
+      { after: merges.after, wait: PASS_BEAT_LIMIT_MS },
+      { during: 20 * MINUTE, wait: 10 * MINUTE },
+      { then: merges.release },
+    ]),
+  ).toEqual([`beat at 0min`, `beat at 0min`, HUNG_LINE])
+})
+
+Deno.test(`the poll beats again once the hung merge chain finishes`, async () => {
+  const merges = blocked(`merges`, [])
+  expect(
+    await chainBeats([
+      { after: merges.after, wait: PASS_BEAT_LIMIT_MS },
+      { wait: 10 * MINUTE, then: merges.release },
+      {},
+    ]),
+  ).toEqual([`beat at 0min`, `beat at 0min`, HUNG_LINE, `beat at 130min`, `beat at 130min`])
+})
+
+Deno.test(`a waiting after part that starts after a long one has its own 2 hour clock`, async () => {
+  const first = blocked(`first`, [])
+  const second = blocked(`second`, [])
+  expect(
+    await chainBeats([
+      { after: first.after, wait: 90 * MINUTE },
+      { after: second.after, wait: 40 * MINUTE, then: first.release },
+      { wait: 100 * MINUTE },
+      { then: second.release },
+    ]),
+  ).toEqual([
+    `beat at 0min`,
+    `beat at 0min`,
+    `beat at 90min`,
+    `beat at 90min`,
+    `beat at 130min`,
+    `beat at 130min`,
+    `beat at 230min`,
+    `beat at 230min`,
+  ])
+})
+
+Deno.test(`without a beat dep a long merge chain logs nothing`, async () => {
+  const merges = blocked(`merges`, [])
+  expect(
+    await chainBeats([
+      { after: merges.after, wait: 3 * 60 * MINUTE },
+      { during: 20 * MINUTE, then: merges.release },
+    ], false),
+  ).toEqual([])
 })
 
 /** A tick's room with acme/shop in focus, a ceiling of 2, a shop limit of 9 and no running run. */

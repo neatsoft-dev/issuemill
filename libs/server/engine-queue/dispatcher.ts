@@ -224,8 +224,8 @@ export interface DispatcherDeps {
 /** How often a pass in flight beats the watchdog, well inside the unit's 30-minute `WatchdogSec`. */
 export const PASS_BEAT_EVERY_MS = 10 * 60_000
 /**
- * How long a pass may run and still beat. Past it the beats stop, so the watchdog still kills a
- * pass that hangs, one `WatchdogSec` after the last beat.
+ * How long a pass, or an after part on the merge chain, may run and still beat. Past it the beats
+ * stop, so the watchdog still kills one that hangs, one `WatchdogSec` after the last beat.
  */
 export const PASS_BEAT_LIMIT_MS = 2 * 60 * 60_000
 
@@ -268,6 +268,8 @@ export interface AfterChain {
   due(after: AfterPass): void
   /** Resolves once no after part runs or waits. */
   settled(): Promise<void>
+  /** When the after part in hand started, by the chain's clock; `null` while the chain is idle. */
+  busySince(): number | null
 }
 
 /**
@@ -275,13 +277,20 @@ export interface AfterChain {
  * one replaces the waiting one, which never runs, with one logged line, since the newer tick read
  * fresher candidates. A failed after part is logged and the next one still runs. Once `signal`
  * aborts, no after part starts: one due then, or waiting then, is dropped with one logged line,
- * and the one in hand finishes.
+ * and the one in hand finishes. `now` times each after part from its own start, a waiting one
+ * from the moment it runs.
  */
-export function afterChain(log: (text: string) => void, signal: AbortSignal): AfterChain {
+export function afterChain(
+  log: (text: string) => void,
+  signal: AbortSignal,
+  now: () => number,
+): AfterChain {
   let running: Promise<void> | null = null
   let waiting: AfterPass | null = null
+  let since: number | null = null
   const drain = async (first: AfterPass) => {
     for (let next: AfterPass | null = first; next;) {
+      since = now()
       try {
         await next()
       } catch (error) {
@@ -295,8 +304,10 @@ export function afterChain(log: (text: string) => void, signal: AbortSignal): Af
       }
     }
     running = null
+    since = null
   }
   return {
+    busySince: () => since,
     due(after) {
       if (signal.aborted) return log(`dispatcher: stopping, no merge chain starts`)
       if (!running) {
@@ -357,14 +368,27 @@ export function chainRoom(
  * the watchdog, and each pass beats as it starts, so back-to-back passes keep it fed. Each poll
  * refreshes usage. A failed beat or refresh is logged and that poll goes on, and an abort during
  * the refresh ends the loop. Then it does the push work, whose failure is logged too. A pass beats
- * the watchdog while it runs ({@link beatingPass}); the chain needs no beat, since the polls go on
- * beating. A failed pass is logged and the loop goes on. A failed read is logged once, until a read
+ * the watchdog while it runs ({@link beatingPass}). If a merge chain part runs for
+ * {@link PASS_BEAT_LIMIT_MS}, all beats stop until that part ends so the watchdog can restart
+ * the dispatcher. The first skipped beat logs one line per hung part.
+ * A failed pass is logged and the loop goes on. A failed read is logged once, until a read
  * succeeds again, which logs `dispatcher: signals readable again`, or the error changes.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
-  const chain = afterChain(deps.log, signal)
+  const chain = afterChain(deps.log, signal, deps.now)
+  const send = deps.beat
+  let told: number | null = null
+  const beat = send && (() => {
+    const since = chain.busySince()
+    if (since === null || deps.now() - since < PASS_BEAT_LIMIT_MS) return send()
+    if (told !== since) {
+      deps.log(`dispatcher: merge chain running past 2 hours, the watchdog is no longer told`)
+    }
+    told = since
+    return Promise.resolve()
+  })
   try {
-    await polling(deps, signal, chain)
+    await polling({ ...deps, beat }, signal, chain)
   } finally {
     await chain.settled()
   }

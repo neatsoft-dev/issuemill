@@ -117,10 +117,13 @@ Two cases send one urgent push each through `deno task engine:push`
   when the dispatcher is active again, writes one journal line instead. Once the cause is fixed, start it again with
   `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
   `systemctl --user start issuemill-engine-dispatcher.service`.
-- **It hangs.** Every poll pings the unit's watchdog with `systemd-notify`, and a pass pings it
-  as it starts and every 10 minutes while it runs, for its first 2 hours. A poll that has not
-  pinged in 30 minutes, such as a pass hung for longer than 2 hours, gets the dispatcher killed and
-  restarted, and its `ExecStopPost=` sends `issuemill: dispatcher hung`.
+- **It hangs.** Outside a pass, each poll pings the unit's watchdog with
+  `systemd-notify`. A pass pings it at the start and every 10 minutes for its first 2 hours.
+  If a merge chain part (merges, release steps or pushes) runs for 2 hours, all pings stop
+  until that part ends. The journal says
+  `dispatcher: merge chain running past 2 hours, the watchdog is no longer told` once per hung
+  part. After 30 minutes without a ping, systemd kills and restarts the dispatcher and
+  `ExecStopPost=` sends `issuemill: dispatcher hung`.
 
 A push that cannot go out, such as one [the guard](engine-pushes.md#settings) holds back, fails
 neither unit; its JSON line is in the journal. Check that the failure unit is linked and that the

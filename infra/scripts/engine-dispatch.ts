@@ -18,10 +18,11 @@
  * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
  * with that of `ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`). It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
- * watchdog it runs `systemd-notify` once a poll, at each pass start and every 10 minutes of a
- * pass, for the pass's first 2 hours ({@link watchdogBeat}, {@link loopDeps}). Once a day, before
- * a pass, it sweeps the worktrees of ended PRs (`close-out.ts`, `sweepWorktrees`). Each poll, pass
- * or none, it records whether pushes are on and sends the test pushes the API recorded
+ * watchdog it runs `systemd-notify` on polls outside a pass, at each pass start and every 10
+ * minutes for the pass's first 2 hours. All beats stop while a merge chain part runs past 2 hours
+ * ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass, it sweeps the worktrees
+ * of ended PRs (`close-out.ts`, `sweepWorktrees`). Each poll, pass or none, it records whether
+ * pushes are on and sends the test pushes the API recorded
  * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes").
  *
  * @module
