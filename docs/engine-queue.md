@@ -160,6 +160,10 @@ ref to the old name (`underRepo` in `refs.ts`) before comparing it, as the queue
 lookup, or a failed read of one PR, is a line of the output's `queue`; the other PRs are still
 read, and the sweep never fails the pass.
 
+If the dispatcher stops before the tick commits, the tick releases its own sweep time so the
+first pass after restart can read the PRs again. A tick that skipped the sweep or whose time a
+newer sweep replaced leaves that sweep's ten-minute interval intact.
+
 Then, still outside the transaction, the owner's answers are posted on their issues
 ([below](#answers-posted-on-github)), and `needs-decision` comes off the issues of answered
 decisions ([below](#answered-decisions)) and of items a run recorded as done

@@ -45,7 +45,7 @@ import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
-import { adoptGates, sweepGates } from "./gate-sweep.ts"
+import { adoptGates, type SweepFound, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
 import {
@@ -434,7 +434,19 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * `deps.signal` has aborted before the pass saves its rows.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
-  return await onePass(deps, false)
+  const now = deps.now()
+  const waiting = await checkWaiting(deps, now)
+  const swept = await sweepGates(deps, now)
+  let result: TickResult | null = null
+  try {
+    result = await onePass(deps, now, { waiting, swept })
+    return result
+  } finally {
+    // The reservation predates the transaction. A later sweep may already have replaced it.
+    if (!result && deps.signal?.aborted && swept.reserved) {
+      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`
+    }
+  }
 }
 
 /** The steps before a dry pass's transaction, which it skips: none of them ran. */
@@ -466,15 +478,19 @@ class DryPass extends Error {
  * lock.
  */
 export async function dryTick(deps: TickDeps): Promise<TickResult | null> {
-  return await onePass({ ...deps, pins: undefined }, true)
+  return await onePass({ ...deps, pins: undefined }, deps.now())
 }
 
 /**
- * One pass of {@link tick}, or of {@link dryTick} when `dry`, with the standby items its walk, or
+ * One pass of {@link tick}, or of {@link dryTick} without `reads`, with the standby items its walk, or
  * for a pass the ceiling stopped `stoppedStandby`, found without writing anything.
  */
-async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null> {
-  const now = deps.now()
+async function onePass(
+  deps: TickDeps,
+  now: Date,
+  reads?: { waiting: WaitingOutcome; swept: SweepFound },
+): Promise<TickResult | null> {
+  const dry = !reads
   const tickId = uuidV7()
   const parkedEvents: ParkedEvent[] = []
   const decisions: Decision[] = []
@@ -482,8 +498,8 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
   const decide: Decide = (decision) => decisions.push({ rank: null, waitsOn: [], ...decision })
   const stop = (reason: string) =>
     decide({ kind: DecisionKind.Stopped, reason, project: null, issue: null })
-  const waiting = dry ? NOT_READ : await checkWaiting(deps, now)
-  const swept = dry ? { found: [], lines: [] } : await sweepGates(deps, now)
+  const waiting = reads?.waiting ?? NOT_READ
+  const swept = reads?.swept ?? { found: [], lines: [] }
   lines.push(...swept.lines)
   if (!dry) {
     lines.push(...await postAnswers(sqlCommentStore(deps.sql), deps.github, deps.scan))

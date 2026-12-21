@@ -199,6 +199,7 @@ export async function findGatePassed(
  * after failed lead runs holds it ({@link pauseStopsMerges}), or when the last sweep started under
  * {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
+ * Only the winner gets `reserved`, so a stopped tick can give its own sweep back.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.
@@ -207,7 +208,8 @@ export async function findGatePassed(
 export async function sweepGates(
   deps: { sql: postgres.Sql; github: GitHub },
   now: Date,
-): Promise<SweepFound> {
+): Promise<SweepFound & { reserved?: boolean }> {
+  let reserved = false
   let registered: string[]
   try {
     if (pauseStopsMerges(await readPassPause(deps.sql))) return { found: [], lines: [] }
@@ -217,13 +219,14 @@ export async function sweepGates(
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`
     if (won.length === 0) return { found: [], lines: [] }
+    reserved = true
     const rows = await deps.sql<{ project: string }[]>`
       SELECT project FROM queue_projects ORDER BY shadow, project`
     registered = rows.map((row) => row.project)
   } catch (error) {
-    return { found: [], lines: [`${GATE_SOURCE} failed: ${message(error)}`] }
+    return { reserved, found: [], lines: [`${GATE_SOURCE} failed: ${message(error)}`] }
   }
-  return await findGatePassed(deps.github, registered)
+  return { reserved, ...await findGatePassed(deps.github, registered) }
 }
 
 /**

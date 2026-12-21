@@ -154,6 +154,55 @@ Deno.test(`the gate sweep reads GitHub at most every 10 minutes`, async () => {
   })
 })
 
+Deno.test(`a tick stopped listing issues leaves its gate sweep due on restart`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const pass = deps(sql, fake)
+    const stop = new AbortController()
+    pass.github.listIssues = () => {
+      stop.abort()
+      return Promise.resolve([])
+    }
+    await expect(tick({ ...pass, signal: stop.signal })).rejects.toThrow(`dispatcher is stopping`)
+    expect(sweepCalls(fake)).toBe(2)
+    expect(await decisions(sql)).toEqual([])
+    expect(await adoptions(sql)).toEqual([])
+    await tick({ ...deps(sql, fake), now: () => minutesLater(1) })
+    expect(await gateRows(sql)).toEqual([adopted()])
+  })
+})
+
+Deno.test(`a stopped tick leaves another tick's gate sweep at the same time alone`, async () => {
+  await withSchema(async (sql) => {
+    const fake = gatePassed(github())
+    await expect(tick({ ...deps(sql, fake), signal: AbortSignal.abort() })).rejects.toThrow(
+      `dispatcher is stopping`,
+    )
+    expect(sweepCalls(fake)).toBe(0)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+  })
+})
+
+Deno.test(`a stopped tick leaves a newer gate sweep alone`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const pass = deps(sql, fake)
+    const stop = new AbortController()
+    pass.github.listIssues = async () => {
+      await sql`UPDATE gate_sweep SET swept_at = ${minutesLater(10)}`
+      stop.abort()
+      return []
+    }
+    await expect(tick({ ...pass, signal: stop.signal })).rejects.toThrow(`dispatcher is stopping`)
+    expect(sweepCalls(fake)).toBe(2)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: minutesLater(10) }])
+  })
+})
+
 Deno.test(`the gate sweep adopts a PR head once, and a new head of the PR again`, async () => {
   await withSchema(async (sql) => {
     await sweepDue(sql)
@@ -1789,7 +1838,9 @@ Deno.test(`a hold that cannot be recorded leaves none of the pass's rows`, async
     await project(sql, SHOP, 5)
     await planned(sql)
     await sql`DROP TABLE tick_load_holds`
+    await sweepDue(sql)
     await expect(tick(deps(sql, github(P1(1)), BUSY))).rejects.toThrow(`tick_load_holds`)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
     expect(await decisions(sql)).toEqual([])
     expect(await items(sql)).toEqual([])
   })
