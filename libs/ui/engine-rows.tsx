@@ -14,6 +14,7 @@ import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
 import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
 import { age, answeredLine } from "./now-text.ts"
+import { ProjectMark } from "./project-mark.tsx"
 import type { Navigate } from "./progressive.tsx"
 
 /** A whole-row link: the house row with a visible focus ring. */
@@ -49,9 +50,30 @@ export type CursorProps = ReturnType<ReturnType<typeof useRowCursor>[`rowProps`]
 }
 
 /**
- * A running run: on a phone the mark and the issue, the title in two lines, then the "Now:" line,
- * the time and the cost; from `sm` the mark, issue and title, time and cost on one line, with the
- * project and the "Now:" line under it.
+ * The project's colour mark, its name and the issue number ("shop #42"), in the row's own text
+ * colour. A long name is cut short before the number is, so two projects' #42 stay apart. From `sm`
+ * the label keeps its width beside a long title, up to half the row, so the title is cut instead.
+ * `capped` sets that cap on the label itself, for a label that sits in the row's line; a label inside
+ * a wrapper leaves it to the wrapper, since half of a wrapper sized by its content cuts short names.
+ */
+function ProjectLabel(
+  { project, issue, capped }: { project: string; issue: string | null; capped?: boolean },
+): JSX.Element {
+  return (
+    <span
+      class={`flex min-w-0 items-center font-medium ${capped ? `sm:max-w-[50%] sm:shrink-0` : ``}`}
+    >
+      <ProjectMark name={project} />
+      <span class="min-w-0 truncate" dir="auto">{project}</span>
+      {issue ? <span class="shrink-0 whitespace-pre">{` ${issue}`}</span> : null}
+    </span>
+  )
+}
+
+/**
+ * A running run: on a phone the mark, project and issue, the title in two lines, then the "Now:"
+ * line, the time and the cost; from `sm` the mark, project, issue and title, time and cost on one
+ * line, with the "Now:" line under it.
  */
 export function RunRow(
   { run, now, live, href, navigate, cursor }: {
@@ -83,16 +105,12 @@ export function RunRow(
     <CursorRowBox cursor={cursor} e2e="now-running-row">
       <Link href={href} navigate={navigate} class={ROW}>
         <span class="flex min-w-0 items-center gap-2">
-          <EngineStatus label={runStatus(`running`, t)} />
-          <span class="font-medium sm:hidden">
-            {[run.project, issue].filter(Boolean).join(` `)}
+          <span class="shrink-0">
+            <EngineStatus label={runStatus(`running`, t)} />
           </span>
-          <span class="hidden min-w-0 truncate font-medium sm:inline" dir="auto">
-            {[issue, title].filter(Boolean).join(` `)}
-          </span>
-          <span class="ms-auto hidden shrink-0 text-sm text-muted sm:inline">
-            {run.project} · {figures}
-          </span>
+          <ProjectLabel project={run.project} issue={issue} capped />
+          <span class="hidden min-w-0 truncate font-medium sm:inline" dir="auto">{title}</span>
+          <span class="ms-auto hidden shrink-0 text-sm text-muted sm:inline">{figures}</span>
         </span>
         {title
           ? <span class="line-clamp-2 wrap-anywhere sm:hidden" dir="auto">{title}</span>
@@ -144,7 +162,6 @@ export function WaitingLine(
   const t = useAppText()
   const format = useFormat()
   const meta = [
-    row.project,
     row.answer !== null
       ? answeredLine(row.kind, row.answer, format.time(row.answer.at), t)
       : age(now - Date.parse(row.since)),
@@ -154,11 +171,14 @@ export function WaitingLine(
   ].filter(Boolean).join(` · `)
   const body = (
     <>
-      <span class="flex min-w-0 items-center gap-2 sm:flex-1">
-        <span class="shrink-0">
-          <WaitingKind kind={row.kind} />
+      <span class="flex min-w-0 flex-col gap-1 sm:flex-1 sm:flex-row sm:items-center sm:gap-2">
+        <span class="flex min-w-0 items-center gap-2 sm:max-w-[50%] sm:shrink-0">
+          <span class="shrink-0">
+            <WaitingKind kind={row.kind} />
+          </span>
+          <ProjectLabel project={row.project} issue={row.issue ? issueNumber(row.issue) : null} />
         </span>
-        <span class="line-clamp-2 min-w-0 wrap-anywhere sm:line-clamp-1" dir="auto">
+        <span class="line-clamp-2 min-w-0 wrap-anywhere sm:line-clamp-1 sm:flex-1" dir="auto">
           {row.title}
         </span>
       </span>

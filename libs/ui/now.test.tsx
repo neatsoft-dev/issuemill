@@ -654,10 +654,99 @@ describe(`Now's rows`, () => {
     await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
     const [manual, decision] = all(`now-needs-row`).map((row) => row.textContent)
     expect(manual).toContain(`Manual step`)
-    expect(manual).toContain(`ts-libs · 11 d`)
+    expect(manual).toContain(`ts-libs`)
+    expect(manual).toContain(`11 d`)
     expect(manual).not.toContain(`Pushed`)
-    expect(decision).toContain(`ringmaster · 2 h · Pushed 08:02`)
+    expect(decision).toContain(`2 h · Pushed 08:02`)
     expect([age(59_000), age(61 * 60_000)]).toEqual([`1 min`, `1 h`])
+  })
+
+  it(`leads a running row with its project and issue number, then the title`, async () => {
+    await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
+    const row = one(`now-running-row`)!
+    const text = row.textContent!
+    expect(text).toContain(`shop #42`)
+    expect(text.indexOf(`shop #42`)).toBeLessThan(text.indexOf(`Crypto accounts`))
+    const name = [...row.querySelectorAll(`span`)].find((s) => s.textContent === `shop`)!
+    expect(name.closest(`.text-muted`)).toBeNull()
+    expect(row.querySelectorAll(`.text-muted`).length).toBeGreaterThan(0)
+    for (const muted of row.querySelectorAll(`.text-muted`)) {
+      expect(muted.textContent).not.toContain(`shop`)
+    }
+  })
+
+  it(`keeps the project label from shrinking under a long title from sm`, async () => {
+    await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
+    const name = [...one(`now-running-row`)!.querySelectorAll(`span`)]
+      .find((s) => s.textContent === `shop`)!
+    expect(name.parentElement!.classList.contains(`sm:shrink-0`)).toBe(true)
+  })
+
+  it(`leads a running row with no issue with its project alone, no number`, async () => {
+    await mount({
+      overview: overview({ running: [running({ issue: null, title: null, mode: 1 })] }),
+    })
+    const row = one(`now-running-row`)!
+    expect(row.textContent).toContain(`shop`)
+    expect(row.textContent).toContain(`Read run`)
+    expect(row.textContent).not.toContain(`#`)
+  })
+
+  it(`leads a Needs you row with its project and issue number, and keeps the project out of its meta`, async () => {
+    const rows = [waitingRow({ project: `proj`, issue: `o/proj#42`, title: `Ship v2?` })]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const row = one(`now-needs-row`)!
+    const text = row.textContent!
+    expect(text).toContain(`proj #42`)
+    expect(text.indexOf(`proj #42`)).toBeLessThan(text.indexOf(`Ship v2?`))
+    const meta = row.querySelector(`.text-muted`)!
+    expect(meta.textContent).not.toContain(`proj`)
+    expect(meta.textContent).toContain(`2 h`)
+  })
+
+  it(`lets a Needs you row's title, not its project, give way from sm`, async () => {
+    const rows = [waitingRow({ project: `proj`, issue: `o/proj#42`, title: `Ship v2?` })]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const title = [...one(`now-needs-row`)!.querySelectorAll(`span`)]
+      .find((s) => s.textContent?.trim() === `Ship v2?`)!
+    expect(title.classList.contains(`sm:flex-1`)).toBe(true)
+  })
+
+  it(`caps a Needs you row's kind and project at half the row, not the project at half of them`, async () => {
+    const rows = [waitingRow({ project: `proj`, issue: `o/proj#42`, title: `Ship v2?` })]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const name = [...one(`now-needs-row`)!.querySelectorAll(`span`)]
+      .find((s) => s.textContent === `proj`)!
+    const label = name.parentElement!
+    expect(label.classList.contains(`sm:max-w-[50%]`)).toBe(false)
+    expect(label.parentElement!.classList.contains(`sm:max-w-[50%]`)).toBe(true)
+    expect(label.parentElement!.classList.contains(`sm:shrink-0`)).toBe(true)
+  })
+
+  it(`keeps a running row's status from shrinking beside a long title`, async () => {
+    await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
+    const line = one(`now-running-row`)!.querySelector(`a > span`)!
+    expect(line.firstElementChild!.classList.contains(`shrink-0`)).toBe(true)
+  })
+
+  it(`leads a Needs you row with no issue with its project alone, no number`, async () => {
+    const rows = [waitingRow({ project: `proj`, issue: null })]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const row = one(`now-needs-row`)!
+    expect(row.textContent).toContain(`proj`)
+    expect(row.textContent).not.toContain(`#`)
+  })
+
+  it(`tells two projects' issue #42 apart by name, not only by colour`, async () => {
+    const rows = [
+      waitingRow({ project: `shop`, issue: `o/shop#42` }),
+      waitingRow({ project: `blog`, issue: `o/blog#42` }),
+    ]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const [shop, blog] = all(`now-needs-row`).map((row) => row.textContent)
+    expect(shop).toContain(`shop #42`)
+    expect(blog).toContain(`blog #42`)
+    expect(shop).not.toBe(blog)
   })
 
   it(`shows the first 10 rows, and Show N more reveals the rest with focus on the first of them`, async () => {
