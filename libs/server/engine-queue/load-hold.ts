@@ -426,6 +426,13 @@ async function overLimits(
 export const heldBy = (limits: LoadLimits, signals: LoadSignals): Promise<LoadHold | null> =>
   overLimits(signals, limits.pressure, limits.ci)
 
+/** Pace new starts as the CI hold lifts, even when the focus restriction is off. */
+export function ciPacingReason(ci: number, pending: number | null): string | null {
+  return pending !== null && pending > ci / 2 && pending <= ci
+    ? `CI backlog ${pending} pending over ${ci / 2}`
+    : null
+}
+
 /**
  * Why work outside the focus waits and new starts are capped this pass, or `null`: a signal over
  * its lower limit, read as {@link heldBy} reads the upper ones (the old `headroomHold`).

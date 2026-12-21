@@ -65,6 +65,7 @@ import {
   unfinishedReleases,
 } from "./landed.ts"
 import {
+  ciPacingReason,
   finishCapped,
   headroomHold,
   heldBy,
@@ -188,7 +189,7 @@ export const PIPELINES_MAX = 5
 export const STANDBY_MAX = 2
 
 /**
- * The most new items a pass starts while a load signal is over its lower limit. Items that finish
+ * The most new items a pass starts over a lower limit or half the CI limit. Items that finish
  * work (a handoff, a merge) are not new and do not count. Without it, the tick that ends an upper
  * hold starts every waiting item at once, which fills the CI backlog again
  * (spy4x/ringmaster#1507).
@@ -403,7 +404,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * (`wakes.ts`), read only by a pass that gets this far; the queue, built again from GitHub (waiting
  * items queued again first), with the woken items put in it. A pass the load hold does not hold
  * reads the lower limits: over one, only the focus gets planning runs and new work starts only for
- * the focus, at most {@link HEADROOM_START_CAP} new items. The planning runs it would start
+ * the focus. Over a lower limit or half the upper CI limit, the pass starts at most
+ * {@link HEADROOM_START_CAP} new items. The planning runs it would start
  * (`planners.ts`), `would_plan` or `skipped`; then each
  * queued item, the focus's first and each group by rank: `skipped` (its project has no
  * `queue_projects` or `projects_added` row, checked before all else and any
@@ -412,8 +414,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * `requeueWaiting`, checked next; its pipeline watch has not settled, checked next; its project is
  * in shadow mode and its old queue row is `done`, `blocked`, or `waiting` and not queued again,
  * checked next; outside the focus with
- * no handoff or merge to finish while over a lower limit, checked next; new while over a lower
- * limit after {@link HEADROOM_START_CAP} new starts in the pass, checked next; its project is
+ * no handoff or merge to finish while over a lower limit, checked next; new after the pass
+ * reached its start cap, checked next; its project is
  * idle-held, or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling`
  * or `tooling` item without a handoff or a merge to finish while its project's milestone has work
  * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its issue; its body
@@ -644,6 +646,8 @@ async function onePass(
         conditions: deps.conditions,
         focus,
         headroom,
+        pacing: headroom ??
+          ciPacingReason(inputs.loadLimits.ci, (await signals.readBacklog()).pending),
         overlap,
         lines,
         standby,
@@ -795,6 +799,7 @@ async function stoppedStandby(
       wakes: NO_WAKES,
       focus,
       headroom: hold ? null : await headroomHold(inputs.loadLimits, at.signals),
+      pacing: null,
       overlap,
       lines: [],
       standby,
@@ -955,6 +960,8 @@ interface PassState {
   focus: ReadonlySet<string>
   /** Why work outside the focus waits this pass, or `null`. */
   headroom: string | null
+  /** Why the pass caps new starts, independently of which projects may start. */
+  pacing: string | null
   /** Why a running run already works on an item, or `null` ({@link otherRunOverlap}). */
   overlap: (issue: string) => Promise<string | null>
   /** The pass's output lines, for a read that failed open. */
@@ -1107,10 +1114,10 @@ async function pass(
       heldForFocus++
       continue
     }
-    if (state.headroom && !finishing && !only && newStarts >= HEADROOM_START_CAP) {
+    if (state.pacing && !finishing && !only && newStarts >= HEADROOM_START_CAP) {
       decide({
         kind: DecisionKind.Skipped,
-        reason: `held: at most ${HEADROOM_START_CAP} new start(s) per pass while ${state.headroom}`,
+        reason: `held: at most ${HEADROOM_START_CAP} new start(s) per pass while ${state.pacing}`,
         ...of(item),
       })
       skipped++

@@ -1016,6 +1016,27 @@ Deno.test(`between the limits a pass starts at most the cap of new focus items`,
   })
 })
 
+Deno.test(`CI recovery caps new starts without holding work outside the focus`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await meta(sql, `ci_pending_limit`, `70`)
+    await meta(sql, `ci_pending_other_limit`, `70`)
+    const { load, reads } = counted(0, 70)
+    await tick(deps(sql, open(github(P1(1)), SEED, P1(2), P1(3)), load))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.WouldStart, `${SEED}#2`, START],
+      [
+        DecisionKind.Skipped,
+        `${SEED}#3`,
+        `held: at most 2 new start(s) per pass while CI backlog 70 pending over 35`,
+      ],
+    ])
+    expect(await loadHolds(sql)).toEqual([])
+    expect(reads.ci).toBe(1)
+  })
+})
+
 Deno.test(`between the limits a finishing item starts beside the capped new items`, async () => {
   await withSchema(async (sql) => {
     await focusAndSeed(sql)
