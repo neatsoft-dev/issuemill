@@ -34,10 +34,8 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import {
-  atMostEvery,
+  dailyWorktreeSweep,
   runningRuns,
-  SWEEP_EVERY_MS,
-  sweepWorktrees,
   sweptRepos,
 } from "../../libs/server/engine-queue/close-out.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
@@ -289,16 +287,13 @@ export async function main(signal: AbortSignal): Promise<number> {
       runCommand(argv, { signal })
     const runs = runsDir(processEnv)
     // Before the pass, so no run it starts is yet to name its worktree.
-    const sweep = atMostEvery(SWEEP_EVERY_MS, () => Date.now(), async () => {
-      const lines = await sweepWorktrees({
-        exec,
-        home,
-        now: () => new Date(),
-        repos: () => sweptRepos(sql),
-        active: () => runningRuns(sql, (id) => readEvents(hostFiles, runs, id)),
-        signal,
-      })
-      for (const line of lines) console.log(`sweep: ${line}`)
+    const sweep = dailyWorktreeSweep({
+      exec,
+      home,
+      now: () => new Date(),
+      repos: () => sweptRepos(sql),
+      active: () => runningRuns(sql, (id) => readEvents(hostFiles, runs, id)),
+      signal,
     })
     const mainQueue = new Map<string, string>()
     await dispatch({
@@ -306,7 +301,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       pushes,
       read: () => readSignals(sql),
       pass: async (replaceStandby) => {
-        await sweep()
+        for (const line of await sweep()) console.log(`sweep: ${line}`)
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
           { ...tick, replaceStandby, mainQueue },

@@ -15,6 +15,10 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { basename, join } from "@std/path"
+import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
+import { processId } from "@spy4x/platform/server/process"
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import { STATE_DIR } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { type Exec, GH_TIMEOUT_MS, type GitHub, type MergeView } from "./github.ts"
 import { readOwnProjects } from "./own-settings.ts"
@@ -468,7 +472,7 @@ export interface SweepDeps extends SurveyPorts {
  * aborts, it stops before the next worktree it would survey or remove and before the next
  * repository, with one line; a removal already running finishes, branch and all. Never throws.
  */
-export async function sweepWorktrees(deps: SweepDeps): Promise<string[]> {
+export async function sweepWorktrees(deps: SweepDeps, completed?: () => void): Promise<string[]> {
   try {
     const active = await deps.active().catch(() => null)
     if (!active) return [`no worktree swept: the running runs could not be read`]
@@ -498,6 +502,7 @@ export async function sweepWorktrees(deps: SweepDeps): Promise<string[]> {
         lines.push(`git worktree prune failed in ${survey.main}: ${outputTail(pruned)}`)
       }
     }
+    if (!deps.signal?.aborted) completed?.()
     return lines
   } catch (error) {
     return [`the worktree sweep stopped: ${messageOf(error)}`]
@@ -554,19 +559,33 @@ export async function runningRuns(
 }
 
 /**
- * `job`, at most once every `everyMs` by `now`: the first call runs it, a call before `everyMs`
- * has passed since the last run does nothing. A restart runs it again at once, so `job` must be
- * idempotent.
+ * Before each pass, await any due sweep. Keep the last completion alongside the dispatcher's
+ * scratch checkouts, so a restart skips the same work without needing wider file permissions.
+ * A failed write loses the timestamp only on restart.
  */
-export function atMostEvery(
-  everyMs: number,
-  now: () => number,
-  job: () => Promise<void>,
-): () => Promise<void> {
-  let last = -Infinity
+export function dailyWorktreeSweep(deps: SweepDeps): () => Promise<string[]> {
+  const path = join(deps.home, STATE_DIR, `pins`, `worktree-sweep.json`)
+  let last: number | undefined
   return async () => {
-    if (now() - last < everyMs) return
-    last = now()
-    await job()
+    const lines: string[] = []
+    if (last === undefined) {
+      const read = await readJsonFile(runtimeFileSystem, path, {
+        schema: type(`number.integer >= 0`),
+      }).catch((error) => {
+        lines.push(`could not read the last worktree sweep: ${messageOf(error)}`)
+      })
+      if (read?.kind === `ok`) last = read.value
+    }
+    const now = deps.now().getTime()
+    if (last !== undefined && last <= now && now - last < SWEEP_EVERY_MS) return lines
+    let completed = false
+    const results = await sweepWorktrees(deps, () => completed = true)
+    lines.push(...results)
+    if (completed) {
+      last = deps.now().getTime()
+      await atomicWriteJson(runtimeFileSystem, path, last, { pid: processId() ?? 0, sequence: 0 })
+        .catch((error) => lines.push(`could not save the last worktree sweep: ${messageOf(error)}`))
+    }
+    return lines
   }
 }

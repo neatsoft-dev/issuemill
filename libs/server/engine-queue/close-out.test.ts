@@ -4,8 +4,8 @@ import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import {
-  atMostEvery,
   closeOut,
+  dailyWorktreeSweep,
   idleWorktrees,
   IN_PROGRESS,
   mergedComment,
@@ -620,14 +620,62 @@ rigTest(
   },
 )
 
-Deno.test(`a job limited to once a day runs on the first call and again only after a day`, async () => {
-  let clock = 0
-  let runs = 0
-  const job = atMostEvery(SWEEP_EVERY_MS, () => clock, () => Promise.resolve(void runs++))
-  await job()
-  clock = SWEEP_EVERY_MS - 1
-  await job()
-  clock = SWEEP_EVERY_MS
-  await job()
-  expect(runs).toBe(2)
+rigTest(`a dispatcher restart skips the sweep until a day after completion`, async (r) => {
+  let clock = SWEEP_EVERY_MS
+  let surveys = 0
+  const deps = {
+    ...r.ports,
+    now: () => new Date(clock),
+    active: () => Promise.resolve([]),
+    repos: () => {
+      surveys++
+      clock += 1000
+      return Promise.resolve([])
+    },
+  }
+  await dailyWorktreeSweep(deps)()
+  expect(surveys).toBe(1)
+  clock += SWEEP_EVERY_MS - 1
+  const sweep = dailyWorktreeSweep(deps)
+  await sweep()
+  expect(surveys).toBe(1)
+  clock++
+  await sweep()
+  expect(surveys).toBe(2)
+})
+
+rigTest(`invalid and future sweep records are due immediately`, async (r) => {
+  const deps = await sweepOn(r, [])
+  const folder = join(r.home, `.local/state/issuemill/pins`)
+  await Deno.mkdir(folder, { recursive: true })
+  for (const record of [`{`, `"bad"`, JSON.stringify(Date.now() + SWEEP_EVERY_MS)]) {
+    await Deno.writeTextFile(join(folder, `worktree-sweep.json`), record)
+    r.calls.length = 0
+    await dailyWorktreeSweep(deps)()
+    expect(r.calls.some((argv) => argv.includes(`prune`))).toBe(true)
+  }
+})
+
+rigTest(`a stopped or failed sweep remains due on restart`, async (r) => {
+  const deps = await sweepOn(r, [])
+  const stop = new AbortController()
+  const attempts = [
+    { ...deps, active: () => Promise.resolve(null) },
+    { ...deps, repos: () => Promise.reject(new Error(`offline`)) },
+    {
+      ...deps,
+      signal: stop.signal,
+      repos: () => {
+        stop.abort()
+        return Promise.resolve([])
+      },
+    },
+  ]
+  const marker = join(r.home, `.local/state/issuemill/pins/worktree-sweep.json`)
+  for (const interrupted of attempts) {
+    await dailyWorktreeSweep(interrupted)()
+    expect(await exists(marker)).toBe(false)
+  }
+  await dailyWorktreeSweep(deps)()
+  expect(r.calls.some((argv) => argv.includes(`prune`))).toBe(true)
 })

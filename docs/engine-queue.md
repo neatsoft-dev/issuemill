@@ -1280,8 +1280,14 @@ Woodpecker (`ENGINE_WOODPECKER_URL`).
 
 The close-out above cleans only after the engine's own merge. A PR that a lead merges or that is
 closed, and a run that parks or is abandoned, leave their worktree behind, so once a day, before a
-pass, the dispatcher sweeps them (`sweepWorktrees` in `close-out.ts`); a restart sweeps again at
-once, which changes nothing. It covers every registered project's repository and the tooling ones.
+pass, the dispatcher sweeps them (`sweepWorktrees` in `close-out.ts`). It atomically records the
+completion time in `~/.local/state/issuemill/pins/worktree-sweep.json`. A restart skips the sweep
+until 24 hours after completion. Missing, unreadable, invalid or future timestamps make it due
+immediately. A stopped sweep or a failure to read the runs or repository list leaves it due.
+Individual repository errors are logged and the sweep continues. If saving fails, the dispatcher
+remembers completion until it restarts.
+
+It covers every registered project's repository and the tooling ones.
 In each main checkout `/srv/code/<repository>` it takes every linked worktree and removes it only
 when all of these hold:
 
