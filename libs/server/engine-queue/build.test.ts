@@ -902,6 +902,71 @@ Deno.test(`a list of open issues that may be cut drops no waiting item`, async (
   expect(rows.items.get(`acme/seed#${ISSUES_MAX + 5}`)!.status).toBe(QueueStatus.Waiting)
 })
 
+Deno.test(`a blocked item whose own issue is closed or gone is dropped, the others stay`, async () => {
+  const blocked = (ref: string, rank: number, over: Partial<QueueItem> = {}) =>
+    item(ref, {
+      status: QueueStatus.Blocked,
+      reason: `needs the owner`,
+      waitsOn: [`acme/seed#9`],
+      handoff: `half done`,
+      rank,
+      ...over,
+    })
+  const rows = rowsOf(
+    blocked(`acme/seed#1`, 4),
+    blocked(`acme/seed#2`, 3),
+    blocked(`acme/SEED#3`, 2),
+    // Kept: its repository was not read, a parked run stored merges, or the read answers open or fails.
+    blocked(`acme/oko#4`, 1),
+    blocked(`acme/seed#5`, 5, { merges: [{ pr: `acme/seed#50` }] } as Partial<QueueItem>),
+    blocked(`acme/seed#6`, 6),
+    blocked(`acme/seed#7`, 7),
+    // Other statuses are not touched.
+    item(`acme/seed#8`, { status: QueueStatus.Queued }),
+    item(`acme/seed#10`, { status: QueueStatus.Claimed }),
+    item(`acme/seed#11`, { status: QueueStatus.Done }),
+    item(`acme/seed#12`, { status: QueueStatus.Dropped, reason: `old` }),
+  )
+  const lists = [{ repo: `acme/seed`, issues: [issue(1), issue(9)] }]
+  const { asked, github } = issueStates({
+    "acme/seed#2": `closed`,
+    "acme/SEED#3": `gone`,
+    "acme/seed#6": `open`,
+  })
+  expect(await dropClosedWaiting(rows, github, lists)).toEqual([
+    `dropped acme/SEED#3: its issue is closed`,
+    `dropped acme/seed#2: its issue is closed`,
+    `kept acme/seed#6: its issue is open elsewhere (moved)`,
+    `could not read acme/seed#7: HTTP 502 ${`x`.repeat(291)}`,
+  ])
+  expect(asked).toEqual([`acme/SEED#3`, `acme/seed#2`, `acme/seed#6`, `acme/seed#7`])
+  for (const ref of [`acme/seed#2`, `acme/SEED#3`]) {
+    expect(rows.items.get(ref)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `closed`,
+      waitsOn: [],
+      handoff: null,
+    })
+  }
+  expect([...rows.changed].sort()).toEqual([`acme/SEED#3`, `acme/seed#2`])
+  for (const ref of [`acme/seed#1`, `acme/oko#4`, `acme/seed#5`, `acme/seed#6`, `acme/seed#7`]) {
+    expect(rows.items.get(ref)).toMatchObject({ status: QueueStatus.Blocked, handoff: `half done` })
+  }
+  expect(rows.items.get(`acme/seed#8`)!.status).toBe(QueueStatus.Queued)
+  expect(rows.items.get(`acme/seed#10`)!.status).toBe(QueueStatus.Claimed)
+  expect(rows.items.get(`acme/seed#11`)!.status).toBe(QueueStatus.Done)
+  expect(rows.items.get(`acme/seed#12`)!.reason).toBe(`old`)
+})
+
+Deno.test(`a list of open issues that may be cut drops no blocked item`, async () => {
+  const rows = rowsOf(item(`acme/seed#${ISSUES_MAX + 5}`, { status: QueueStatus.Blocked }))
+  const full = Array.from({ length: ISSUES_MAX }, (_, i) => issue(i + 1))
+  const { asked, github } = issueStates({})
+  expect(await dropClosedWaiting(rows, github, [{ repo: `acme/seed`, issues: full }])).toEqual([])
+  expect(asked).toEqual([])
+  expect(rows.items.get(`acme/seed#${ISSUES_MAX + 5}`)!.status).toBe(QueueStatus.Blocked)
+})
+
 /** `acme/old` is registered; GitHub renamed it `acme/new`. */
 const RENAMED = canonOf(aliasMap([{ repo: `acme/old`, id: 7, name: `acme/new` }]))
 

@@ -247,8 +247,9 @@ const waitingByRank = (rows: Rows) =>
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
 
 /**
- * Drops each waiting item whose own issue is closed, with its `waitsOn` and handoff: its repository
- * is in `lists` (the open issues just read) and the issue is not. Nothing else retires such a row:
+ * Drops each waiting or blocked item whose own issue is closed, with its `waitsOn` and handoff: its
+ * repository is in `lists` (the open issues just read) and the issue is not. A blocked row of a
+ * closed issue kept asking the owner on Now. Nothing else retires such a row:
  * a new plan drops only queued rows, and only an open issue's change queues a waiting one again, so
  * a closed milestone issue that waited on an open one held its project's tooling work for good
  * (`milestone-first.ts`). A list of {@link ISSUES_MAX} issues may be cut short and proves nothing,
@@ -268,7 +269,10 @@ export async function dropClosedWaiting(
     ),
   )
   const lines: string[] = []
-  for (const item of waitingByRank(rows)) {
+  const stuck = [...rows.items.values()].filter((item) =>
+    item.status === QueueStatus.Waiting || item.status === QueueStatus.Blocked
+  ).sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
+  for (const item of stuck) {
     const at = item.issue.lastIndexOf(`#`)
     const numbers = open.get(item.issue.slice(0, at).toLowerCase())
     if (!numbers || numbers.has(Number(item.issue.slice(at + 1))) || item.merges !== null) continue
