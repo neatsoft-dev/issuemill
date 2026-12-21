@@ -97,6 +97,42 @@ project, the issue, the run, the source, the kind, the question, the options (JS
 source, kind and question: the unique key is why a question is at most 500 characters, which keeps
 its index entry under Postgres's limit in any script. Ids are UUID version 7.
 
+## Inbox triage
+
+The overview, project counts, run pages, tools and answer command share `readWaiting`.
+It leaves missing checks, single review failures, the automatic red-head action and failed runs
+without an answer to the agents. A specific repeated review question or CI approval stays visible.
+A stopped project defers dispatcher routing and background lead build requests until it resumes.
+A manual issue takes precedence over copies with the same project, issue and title unless they
+give a different reason. Identical actions on that issue with the same context appear once.
+Live answers stay available for Undo.
+
+For a request that needs judgment, a host process can record an exact disposition in
+`waiting_triage`. Use the private, unredacted `WaitingRow` from the host. Record `agent` for work an
+agent can do, `repeated` for a request already covered elsewhere, or `deferred` while a prerequisite
+is missing. Keep the approval, access or other human step visible. An outside author's item,
+a repeated review question and a decision whose first option starts with Approve stay visible.
+Only an explicit deferral of that exact request can hide an approval, for example pending outside
+permission. The approval stays unresolved. Remove the deferral when the prerequisite is met.
+
+Bind all five parameters. Set `while_stopped` only for a deferral tied to a project stop.
+Resuming that project restores its stop-dependent requests. The key is `ask:<askId>` for an
+ask or `blocked:<issue>` for a block. The request is the JSON array
+`[kind, issue, runId, title, reason, context, options.map(o => [o.label, o.detail])]`.
+
+```sql
+INSERT INTO waiting_triage (project, row_key, request, disposition, while_stopped)
+VALUES ($1, $2, $3::jsonb, $4, $5)
+ON CONFLICT (project, row_key) DO UPDATE
+SET request = excluded.request, disposition = excluded.disposition,
+    while_stopped = excluded.while_stopped;
+```
+
+Recheck deferred prerequisites on the host. To restore the request, delete its disposition by
+project and key. A changed request or run appears again automatically. A timestamp change alone
+keeps the disposition. Triage never writes an answer, closes an ask, posts on GitHub or releases
+a queue hold.
+
 ## Answers to "Needs you"
 
 Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and session asks, actions and decisions

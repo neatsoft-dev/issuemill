@@ -163,7 +163,7 @@ updates the demo in the same PR:
 - **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
   [engine-queue.md](engine-queue.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.
-- **Answers to "Needs you"** (`ask_answers`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
+- **Answers and inbox triage** (`ask_answers`, `waiting_triage`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing
   to answer.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,

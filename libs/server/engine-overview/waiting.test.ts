@@ -43,6 +43,74 @@ const blocked = (over: Partial<BlockedRecord> = {}): BlockedRecord => ({
 })
 
 describe(`waitingRows`, () => {
+  it(`leaves failed checks and unanswered failures to agents, keeping real approvals`, () => {
+    const repeated = `Which change should resolve the repeated review finding on #8?`
+    const approval = `Approve the pipeline for #9`
+    const required = `Approve the CI run for acme/shop#8`
+    const rows = waitingRows([
+      ask({ kind: `no-green-check` }),
+      ask({ kind: `no-green-check`, question: required }),
+      ask({ kind: `gate-failed` }),
+      ask({ kind: `gate-failed`, question: repeated }),
+      ask({
+        kind: `action`,
+        question:
+          `acme/shop#7 is still red at abc1234 after two lead runs: push a fix or merge it by hand`,
+      }),
+      ask({ kind: `action`, question: approval }),
+    ], [blocked({ reason: `failed: no answer` }), blocked({ reason: `timeout: no answer` })])
+    expect(rows.map((row) => row.title)).toEqual([required, repeated, approval])
+  })
+
+  it(`groups copies of a manual request across runs without losing distinct actions`, () => {
+    const issue = `spy4x/seed#1`
+    const manual = ask({ kind: `manual`, runId: null, question: `Upload a recording` })
+    const action = ask({ kind: `action`, question: `Sign in` })
+    const rows = waitingRows([
+      manual,
+      { ...manual, kind: `action`, runId: OTHER_RUN },
+      action,
+      { ...action, runId: OTHER_RUN },
+      { ...action, issue: `spy4x/seed#2` },
+    ], [blocked({ issue, title: manual.question, runId: null })])
+    expect(rows.map((row) => [row.kind, row.issue])).toEqual([
+      [`manual`, manual.issue],
+      [`action`, manual.issue],
+      [`action`, `spy4x/seed#2`],
+    ])
+  })
+
+  it(`keeps a changed blocker or separate approval under the same manual issue title`, () => {
+    const manual = ask({ kind: `manual`, question: `Release`, context: `Upload build` })
+    const rows = waitingRows([
+      manual,
+      { ...manual, kind: `action`, context: `Approve pipeline` },
+    ], [blocked({ issue: `spy4x/seed#1`, title: `Release`, reason: `Sign in` })])
+    expect(rows.map((row) => row.reason)).toEqual([`Sign in`, `Upload build`, `Approve pipeline`])
+  })
+
+  it(`keeps outside items and design approvals even with an exact disposition`, () => {
+    const options = [{ label: `Approve`, detail: `` }]
+    const rows = waitingRows([ask({ kind: `outside` }), ask({ options })], [], [], [], [
+      {
+        project: `seed`,
+        key: `ask:${ASK}`,
+        whileStopped: false,
+        request: [`outside`, `spy4x/seed#1`, RUN, `Which way?`, `Some context`, ``, []],
+      },
+      {
+        project: `seed`,
+        key: `ask:${ASK}`,
+        whileStopped: false,
+        request: [`decision`, `spy4x/seed#1`, RUN, `Which way?`, ``, `Some context`, [[
+          `Approve`,
+          ``,
+        ]]],
+      },
+    ])
+    expect(rows.map((row) => row.kind)).toEqual([`outside`, `decision`])
+  })
+
   it(`lists asks and blocked items oldest first`, () => {
     const rows = waitingRows([ask()], [blocked()])
     expect(rows.map((row) => [row.kind, row.since])).toEqual([
@@ -140,6 +208,11 @@ describe(`waitingRows answers`, () => {
     note: null,
     at: at(5),
     ...over,
+  })
+
+  it(`keeps an answer available for Undo even on a technical alert`, () => {
+    const [row] = waitingRows([ask({ kind: `gate-failed` })], [], [], [answer({ askId: ASK })])
+    expect(row.answer?.kind).toBe(`done`)
   })
 
   it(`addresses an ask by its id and a blocked item by nothing but its issue and since`, () => {

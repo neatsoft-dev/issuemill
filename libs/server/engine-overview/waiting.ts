@@ -13,6 +13,14 @@ import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { isoTime } from "./days.ts"
 import { choicesOf, decisionOf } from "./json.ts"
 
+interface Triage {
+  project: string
+  key: string
+  request: unknown
+  deferred?: boolean
+  whileStopped: boolean
+}
+
 /** An open ask as read. */
 export interface AskRecord {
   id: string
@@ -121,7 +129,7 @@ export function firstPushAt(
 }
 
 /**
- * Every open ask and every blocked queue item that no decision or action of its run covers,
+ * Owner requests without agent failures, triaged requests or copies of the same step,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
  * not valid is left out. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
@@ -133,6 +141,8 @@ export function waitingRows(
   blocked: readonly BlockedRecord[],
   pushes: readonly PushRecord[] = [],
   answers: readonly AnswerRecord[] = [],
+  triage: readonly Triage[] = [],
+  stopped: ReadonlySet<string> = new Set(),
 ): WaitingRow[] {
   const shown = (answer: AnswerRecord | undefined): WaitingAnswer | null =>
     answer
@@ -197,7 +207,59 @@ export function waitingRows(
       ),
     })
   }
-  return rows.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+  const hidden = new Map(triage.map(({ project, key, request, whileStopped, deferred }) => [
+    JSON.stringify([project, key, request]),
+    { whileStopped, deferred },
+  ]))
+  const candidates = rows.filter((row) => {
+    const { project, kind, issue, runId, title, reason, context, options } = row
+    if (row.answer || kind === `outside`) return true
+    if (kind === `gate-failed`) {
+      return title.startsWith(`Which change should resolve the repeated review finding`)
+    }
+    if (kind === `no-green-check`) return title.startsWith(`Approve the CI run for `)
+    const approval = kind === `decision` && /^approve\b/i.test(options[0].label)
+    if (stopped.has(project) && !approval) {
+      if (kind === `action` && /^The dispatcher (queued|resumed)\b/.test(title)) return false
+      if (kind === `decision` && title.startsWith(`Should the background lead build `)) return false
+    }
+    if (
+      kind === `action` &&
+      /^[^/\s]+\/[^#\s]+#\d+ is still red at [a-f0-9]+ after two lead runs: push a fix or merge it by hand$/
+        .test(title)
+    ) return false
+    if (kind === `blocked` && /^(failed|timeout|budget|turns): no answer$/.test(reason)) {
+      return false
+    }
+    const key = row.ask ? `ask:${row.askId}` : `blocked:${issue}`
+    const choices = options.map(({ label, detail }) => [label, detail])
+    const request = [kind, issue, runId, title, reason, context, choices]
+    const match = hidden.get(JSON.stringify([project, key, request]))
+    if (!match) return true
+    if (match.whileStopped) return !stopped.has(project)
+    return approval && !match.deferred
+  })
+  // A manual issue is the stable copy. Two runs may ask for exactly the same action.
+  const step = ({ project, issue, title }: WaitingRow) => JSON.stringify([project, issue, title])
+  const manual = new Map(
+    candidates.filter((row) => row.kind === `manual`).map((row) => [step(row), row.reason]),
+  )
+  const actions = new Set<string>()
+  return candidates.filter((row) => {
+    if (row.answer || !row.issue || (row.kind !== `action` && row.kind !== `blocked`)) return true
+    const reason = manual.get(step(row))
+    if (
+      reason !== undefined &&
+      (!row.reason || row.reason === BLOCKED_REASON || row.reason === reason)
+    ) {
+      return false
+    }
+    if (row.kind === `blocked`) return true
+    const key = JSON.stringify([step(row), row.reason])
+    if (actions.has(key)) return false
+    actions.add(key)
+    return true
+  }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
 }
 
 /**
@@ -246,8 +308,11 @@ export async function readWaiting(
           AND q.status = ${QueueStatus.Blocked})))
     ORDER BY a.created_at, a.id`
   const asks = [...mirrored, ...own].filter((row) => mine(row.project))
-  const live = await sql<{ project: string }[]>`SELECT project FROM queue_projects WHERE NOT shadow`
-    .then((rows) => new Set(rows.map((row) => row.project)))
+  const projects = await sql<{ project: string; live: boolean; stopped: boolean }[]>`
+    SELECT project, shadow IS FALSE AS live, s.project IS NOT NULL AS stopped
+    FROM queue_projects FULL JOIN project_stops s USING (project)`
+  const live = new Set(projects.filter((p) => p.live).map((p) => p.project))
+  const stopped = new Set(projects.filter((p) => p.stopped).map((p) => p.project))
   // A live project's blocked items come from the new engine's queue only, any other project's
   // from the old engine's frozen one only.
   const blocked = await sql<(BlockedRecord & { project: string; own: boolean })[]>`
@@ -272,6 +337,11 @@ export async function readWaiting(
     SELECT run_id AS "runId", at FROM engine_pushes
     WHERE kind = 'ask' AND run_id = ANY(${runIds}::uuid[])`
   const answers = await readAnswers(sql, asks, blocked)
+  const keys = [...asks.map((a) => `ask:${a.id}`), ...blocked.map((b) => `blocked:${b.issue}`)]
+  const triage = keys.length === 0 ? [] : await sql<Triage[]>`
+    SELECT project, row_key AS key, request, disposition = 'deferred' AS deferred,
+           while_stopped AS "whileStopped"
+    FROM waiting_triage WHERE row_key = ANY(${keys}::text[])`
   const failures: WaitingFailure[] = checks.flatMap((row) =>
     row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []
   )
@@ -279,5 +349,9 @@ export async function readWaiting(
     (max, row) => max === null || row.checkedAt > max ? row.checkedAt : max,
     null,
   )
-  return { rows: waitingRows(asks, blocked, pushes, answers), checkedAt: isoTime(newest), failures }
+  return {
+    rows: waitingRows(asks, blocked, pushes, answers, triage, stopped),
+    checkedAt: isoTime(newest),
+    failures,
+  }
 }
