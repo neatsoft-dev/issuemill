@@ -899,8 +899,10 @@ the first pass after the stop is cleared reads its PRs again.
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
-for a start. After the lead guards, the first eligible PR in each repository triggers a GraphQL
-read of its open PRs, 100 per page. A mergeable PR still waiting on checks at the gated head
+for a start. The pass requests snapshots of unclaimed candidate PRs across repositories in
+GraphQL batches of 20, up to eight at once. A failed batch or an error on one PR leaves the
+other results usable. The pass rechecks lead ownership before using a snapshot.
+A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
 cancels pending or running `pull_request` and `pull_request_metadata` pipelines on earlier commits.

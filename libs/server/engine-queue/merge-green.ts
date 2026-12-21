@@ -700,7 +700,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
 const MAIN_WAIT = `held: waiting for the next merge of main`
 
 interface MergeSweep extends MergeDeps {
-  snapshots: Map<string, Awaited<ReturnType<GitHub[`mergeSnapshots`]>>>
+  snapshots: Awaited<ReturnType<GitHub[`mergeSnapshots`]>>
   mainAttempted: Set<string>
   mainTurn(pr: string): boolean
   pace: ReturnType<typeof fullCiPace>
@@ -1395,12 +1395,7 @@ async function readMain(repo: string, deps: MergeSweep): Promise<MainRead> {
 /** A batch can hold or defer a head. Recheck it before acting or diagnosing a stale pipeline. */
 async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
   const repo = repoOf(pr.pr)
-  let snapshots = deps.snapshots.get(repo)
-  if (!snapshots) {
-    snapshots = await deps.github.mergeSnapshots(repo).catch(() => new Map<string, never>())
-    deps.snapshots.set(repo, snapshots)
-  }
-  const pull = snapshots.get(pr.pr)
+  const pull = deps.snapshots.get(pr.pr)
   if (
     !pull || pull.author?.login !== install().owner || pull.isDraft ||
     pull.headRefOid !== pr.head || pull.title.startsWith(WIP) ||
@@ -1707,6 +1702,16 @@ export async function mergeGreen(
     deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
     queue.clear()
     return
+  }
+  // Prefetch only unclaimed heads. settlePull checks ownership again before using the result.
+  const refs: string[] = []
+  for (const pr of open) {
+    if (deps.signal?.aborted) break
+    const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item).catch(() => null)
+    if (lead === LeadState.None) refs.push(pr.pr)
+  }
+  if (refs.length && !deps.signal?.aborted) {
+    deps.snapshots = await deps.github.mergeSnapshots(refs).catch(() => new Map())
   }
   // Inspect deferred requests in order so a pending head frees its turn for the next waiter.
   if (rank.size) open.sort((a, b) => (rank.get(a.pr) ?? rank.size) - (rank.get(b.pr) ?? rank.size))

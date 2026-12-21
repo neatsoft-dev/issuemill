@@ -627,20 +627,14 @@ const Contexts = type({
   "pageInfo?": { hasNextPage: `boolean`, endCursor: `string | null` },
 })
 
-const MERGE_SNAPSHOTS_QUERY = `query($owner: String!, $name: String!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(first: 100, states: OPEN, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number title author { login } isDraft headRefOid mergeable mergeStateStatus
-        comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
-        commits(last: 1) { nodes { commit { oid statusCheckRollup {
-          state contexts(first: 100) { ${CONTEXT_FIELDS} }
-        } } } }
-      }
-    }
-  }
-}`
+// A hundred heads with comments and statuses can exceed GitHub's GraphQL timeout.
+const SNAPSHOT_PAGE = 20
+const SNAPSHOT_FIELDS = `
+  number state title author { login } isDraft headRefOid mergeable mergeStateStatus
+  comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup {
+    state contexts(first: 100) { ${CONTEXT_FIELDS} }
+  } } } }`
 
 const SnapshotContexts = Contexts.and({
   nodes: type({ context: `string`, state: `string` }).or({
@@ -651,6 +645,7 @@ const SnapshotContexts = Contexts.and({
 })
 
 const MergeSnapshot = type({
+  state: `'OPEN'`,
   number: `number.integer > 0`,
   title: `string`,
   author: Login,
@@ -670,18 +665,6 @@ const MergeSnapshot = type({
       },
     }).array(),
   },
-})
-
-const MergePage = type({
-  data: {
-    repository: {
-      pullRequests: {
-        nodes: MergeSnapshot.array(),
-        pageInfo: { hasNextPage: `boolean`, endCursor: `string | null` },
-      },
-    },
-  },
-  "errors?": `never`,
 })
 
 /** What {@link MAIN_QUERY} answers. */
@@ -1045,7 +1028,7 @@ export interface GitHub {
    */
   mergeView(ref: string): Promise<MergeView>
   /** Open PRs for holds and deferrals only. Actions still require a fresh mergeView. */
-  mergeSnapshots(repo: string): Promise<Map<string, typeof MergeSnapshot.infer>>
+  mergeSnapshots(refs: readonly string[]): Promise<Map<string, typeof MergeSnapshot.infer>>
   /**
    * One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). An open one
    * GraphQL calls `UNKNOWN` takes REST's `mergeable`, as {@link GitHub.mergeView} does.
@@ -1756,23 +1739,22 @@ export function ghCli(exec: Exec): GitHub {
       }
       return activity
     },
-    async mergeSnapshots(repo) {
+    async mergeSnapshots(refs) {
       const snapshots = new Map<string, typeof MergeSnapshot.infer>()
-      let after: string | null = null
-      for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
-        const args = openPullPage(MERGE_SNAPSHOTS_QUERY, repo, after)
-        const { data } = await gh(args, MergePage)
-        const { nodes, pageInfo } = data.repository.pullRequests
-        for (const node of nodes) {
-          const ref = `${repo}#${node.number}`
-          if (snapshots.has(ref)) throw new Error(`duplicate open PR ${ref}`)
-          snapshots.set(ref, node)
-        }
-        if (!pageInfo.hasNextPage) return snapshots
-        after = pageInfo.endCursor
-        if (!after) throw new Error(`missing open PR cursor`)
+      const pages = []
+      for (let i = 0; i < refs.length; i += SNAPSHOT_PAGE) {
+        pages.push(refs.slice(i, i + SNAPSHOT_PAGE))
       }
-      throw new Error(`more than ${OPEN_PULLS_MAX} open PRs`)
+      const read = (page: readonly string[]) =>
+        pullBatch(page, SNAPSHOT_FIELDS, (raw) => MergeSnapshot(raw))
+      for await (const [, result] of readRepos(pages, read)) {
+        if (result.status === `rejected`) continue
+        for (const [ref, pull] of result.value) {
+          if (pull instanceof Error || pull.number !== Number(parts(ref)[1])) continue
+          snapshots.set(ref, pull)
+        }
+      }
+      return snapshots
     },
     async mergeView(ref) {
       const [repo, n] = parts(ref)

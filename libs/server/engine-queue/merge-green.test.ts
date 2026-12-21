@@ -1772,18 +1772,37 @@ const snapshot = (over = {}, state = `PENDING`) => ({
   ...over,
 })
 
-/** Feed the real GitHub adapter a page of open PRs for each repository read. */
+/** Answer only the numbered PRs in the adapter's snapshot queries. */
 function batch(fake: FakeGh, nodes: unknown[], reads: string[] = []) {
   const exec = fake.exec
   fake.exec = (args, opts) => {
     if (!args[4]?.includes(`mergeStateStatus`)) return exec(args, opts)
-    reads.push(args[8])
-    const stdout = JSON.stringify({ data: { repository: { pullRequests: { nodes, pageInfo } } } })
+    reads.push(args[4])
+    const data: Record<string, unknown> = {}
+    const pulls = args[4].matchAll(/(r\d+): repository\([^)]+\) \{ pullRequest\(number: (\d+)\)/g)
+    for (const [, alias, number] of pulls) {
+      const found = nodes.filter((node) => (node as { number: number } | null)?.number === +number)
+      data[alias] = { pullRequest: found.length === 1 ? found[0] : null }
+    }
+    const stdout = JSON.stringify({ data })
     return Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
   }
 }
 
-Deno.test(`#1566 pending heads share one batch per repository without PR or main reads`, async () => {
+Deno.test(`#1566 a mixed batch skips live leads and owner asks`, async () => {
+  const reads: string[] = []
+  const pulls = [5, 6, 7].map((n) => candidate({ pr: `${REPO}#${n}` }))
+  const { fake } = await run(pulls, (gh, { heads }) => {
+    void heads.claim(pulls[1].pr, HEAD, RedAct.Lead, pulls[1].item)
+    void heads.claim(pulls[2].pr, HEAD, RedAct.Asked, pulls[2].item)
+    batch(gh, [snapshot()], reads)
+  })
+  expect(reads).toHaveLength(1)
+  expect(reads[0].match(/pullRequest\(number: \d+\)/g)).toEqual([`pullRequest(number: 5)`])
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`#1566 pending heads across repositories share one batch without PR or main reads`, async () => {
   const reads: string[] = []
   const cleanup: string[] = []
   const { fake, heads, log, writes } = await run(
@@ -1796,7 +1815,7 @@ Deno.test(`#1566 pending heads share one batch per repository without PR or main
       }
     },
   )
-  expect(reads).toEqual([`name=rostok`, `name=ringmaster`])
+  expect(reads).toHaveLength(1)
   expect(fake.calls).toEqual([])
   expect(cleanup).toEqual([REPO, REPO, `acme/ringmaster`])
   expect(heads.rows.size).toBe(3)
@@ -1826,11 +1845,11 @@ Deno.test(`#1566 130 green heads on red main or BEHIND need only the winner's fr
     undefined,
     mergingTo({ kind: MainMerged.Nothing }, { mainQueue }),
   )
-  expect(reads).toEqual([`name=rostok`, `name=seed`])
+  expect(reads).toHaveLength(7)
   expect(log.filter((line) => line.includes(`main is red`))).toHaveLength(65)
   expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
   expect([...mainQueue.keys()]).toEqual(pulls.slice(1, 65).map(({ pr }) => pr))
-  expect(repoReads(fake).main).toEqual(reads)
+  expect(repoReads(fake).main).toEqual([`name=rostok`, `name=seed`])
   expect(fake.calls.filter((args) => args[2] === `view`)).toHaveLength(1)
   expect(writes).toEqual([])
 })
@@ -1967,7 +1986,7 @@ Deno.test(`#1566 a failed batch falls back once per repo and never authorizes a 
   const { fake, writes } = await run([candidate(), candidate({ pr: `${REPO}#6` })], (gh) => {
     const exec = gh.exec
     gh.exec = (args, opts) => {
-      if (!args[4]?.includes(`pullRequests(first:`)) return exec(args, opts)
+      if (!args[4]?.includes(`mergeStateStatus`)) return exec(args, opts)
       batches++
       return Promise.reject(new Error(`offline`))
     }
