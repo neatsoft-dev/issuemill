@@ -47,7 +47,7 @@ const SOURCE = `red-main`
 /** The title prefix of every fix issue, the old engine's: an open one is adopted. */
 export const FIX_TITLE = `Red main:`
 
-/** The labels of a fix issue; a repository missing one gets its issue without labels. */
+/** The labels of a fix issue; a repository missing one gets it created first. */
 export const FIX_LABELS = [`bug`, `p1-critical`]
 
 /** The context name prefix of a Woodpecker push pipeline's status. */

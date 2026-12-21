@@ -198,7 +198,9 @@ export interface FakeGh {
   /**
    * Labels a repository lacks: `gh issue create` with one fails, as `gh` does. A created issue
    * joins `issues` and `restIssues` as open, numbered after the highest number the fake knows.
-   * `create <repo>` in `refused` makes every create there fail.
+   * `create <repo>` in `refused` makes every create there fail. `gh label create` removes its
+   * label from here and fails for any other, as for an existing one; `label-create <repo>` in
+   * `refused` makes it fail.
    */
   missingLabels: Set<string>
   /**
@@ -620,6 +622,14 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const list = fake.issues.get(repo)
     if (!list || fake.failing.has(repo)) return failed(`could not search ${repo}`)
     return json(list.map(({ number, title, author }) => ({ number, title, author })))
+  }
+  if (args[0] === `label` && args[1] === `create`) {
+    const repo = args[4]
+    if (fake.refused.has(`label-create ${repo}`) || fake.failing.has(repo)) {
+      return failed(`GitHub refused the label create`)
+    }
+    if (!fake.missingLabels.delete(args[2])) return failed(`label '${args[2]}' already exists`)
+    return done(``)
   }
   if (args[0] === `issue` && args[1] === `create`) {
     const repo = args[3]

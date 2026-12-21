@@ -1553,8 +1553,8 @@ a live project nothing reads `engine_red_mains`.
 
 The row is written first, so a crash after it files no second issue: an open issue the owner
 opened whose title starts with `Red main:` is adopted before one is filed. A filed one has the
-labels `bug` and `p1-critical`, or none when the repository lacks one, and names the failed check's
-link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
+labels `bug` and `p1-critical`, created first when the repository lacks one, and names the failed
+check's link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
 failed check with a plain `https` link), the first red commit and the failed checks. No push goes
 out: the fix issue is the engine's own work, and a push that needs nothing from the owner teaches
 him to ignore the ones that do (the row's `pushed` column is no longer read). A fix issue that cannot be filed keeps the
@@ -1843,8 +1843,9 @@ no issue, is not `outside` and carries a note that is not blank is filed once as
 not lost. The title is the question's first line without Markdown marks, at most 80 characters
 (`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`, the date of
 the answer, the picked option and the note quoted, the question, the context when there is one, and
-the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and `enhancement`, retried
-without labels when GitHub refuses one.
+the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and `enhancement`,
+created first when the repository lacks one; if GitHub still refuses a label, the note is filed
+without labels.
 
 Each note takes one short transaction that locks its row while it is live and not yet commented.
 It first searches the repository for an issue of the owner's whose body holds the marker; only the

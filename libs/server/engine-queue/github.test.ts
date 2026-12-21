@@ -991,11 +991,11 @@ Deno.test(`an open issue is found by its title's start, only when the owner open
   )
 })
 
-Deno.test(`a created issue answers its reference, and a refused label retries without labels`, async () => {
+Deno.test(`a created issue answers its reference with one create when every label exists`, async () => {
   const { fake, github } = setup()
   fake.issues.set(`acme/shop`, [issue(4)])
   expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`])).toBe(`acme/shop#5`)
-  expect(fake.calls[0]).toEqual([
+  expect(fake.calls).toEqual([[
     `gh`,
     `issue`,
     `create`,
@@ -1007,10 +1007,73 @@ Deno.test(`a created issue answers its reference, and a refused label retries wi
     `B`,
     `--label`,
     `bug`,
+  ]])
+})
+
+Deno.test(`a missing label is created, and the issue is filed with it`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`p1-critical`)
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`])).toBe(
+    `acme/shop#1`,
+  )
+  expect(fake.calls.map((call) => call.slice(1, 3).join(` `))).toEqual([
+    `issue create`,
+    `label create`,
+    `label create`,
+    `issue create`,
   ])
+  expect(fake.calls[3].filter((_, i, all) => all[i - 1] === `--label`)).toEqual([
+    `bug`,
+    `p1-critical`,
+  ])
+  expect(fake.issues.get(`acme/shop`)?.[0].labels).toEqual([
+    { name: `bug` },
+    { name: `p1-critical` },
+  ])
+})
+
+Deno.test(`a label create that GitHub refuses still files the issue, without labels`, async () => {
+  const { fake, github } = setup()
   fake.missingLabels.add(`bug`)
-  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`])).toBe(`acme/shop#6`)
-  expect(fake.calls.slice(1).map((call) => call.includes(`--label`))).toEqual([true, false])
+  fake.refused.add(`label-create acme/shop`)
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`])).toBe(`acme/shop#1`)
+  expect(fake.calls.map((call) => call.slice(1, 3).join(` `) + call.includes(`--label`))).toEqual([
+    `issue createtrue`,
+    `label createfalse`,
+    `issue createtrue`,
+    `issue createfalse`,
+  ])
+  expect(fake.issues.get(`acme/shop`)?.[0].labels).toEqual([])
+})
+
+Deno.test(`a create refused for another reason throws, with no label created`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`bug`)
+  fake.refused.add(`create acme/shop`)
+  await expect(github.createIssue(`acme/shop`, `T`, `B`, [`bug`])).rejects.toThrow(
+    `gh issue create failed`,
+  )
+  expect(fake.calls.length).toBe(1)
+})
+
+Deno.test(`a label create carries the known colour and description, and none for an unknown label`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`p1-critical`)
+  fake.missingLabels.add(`custom`)
+  await github.createIssue(`acme/shop`, `T`, `B`, [`p1-critical`, `custom`])
+  expect(fake.calls[1]).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `p1-critical`,
+    `-R`,
+    `acme/shop`,
+    `--color`,
+    `B60205`,
+    `--description`,
+    `Urgent task or critical bug`,
+  ])
+  expect(fake.calls[2]).toEqual([`gh`, `label`, `create`, `custom`, `-R`, `acme/shop`])
 })
 
 Deno.test(`an issue with a marker is found only when the owner opened it, by its UUID alone`, async () => {

@@ -472,12 +472,17 @@ Deno.test(`a red main with no row and no fix issue files one with its labels and
   expect(s.pushes).toEqual([])
 })
 
-Deno.test(`a repository missing a label still gets its fix issue, without labels`, async () => {
+Deno.test(`a repository missing p1-critical gets the label created and its fix issue filed with it`, async () => {
   const s = setup(RED_MAIN)
   s.fake.missingLabels.add(`p1-critical`)
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-  expect(writes(s.fake).map((call) => call.includes(`--label`))).toEqual([true, false])
+  expect(s.fake.calls.filter(([, a, b]) => a === `label` && b === `create`).length).toBe(2)
+  expect(s.fake.missingLabels.has(`p1-critical`)).toBe(false)
+  expect(s.fake.issues.get(REPO)?.find((i) => i.number === 1)?.labels).toEqual([
+    { name: `bug` },
+    { name: `p1-critical` },
+  ])
 })
 
 Deno.test(`a red streak already recorded with an open fix issue files nothing and pushes nothing`, async () => {

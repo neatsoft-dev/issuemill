@@ -38,6 +38,14 @@ export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise
 /** How long one `gh` call may take before it is killed. */
 export const GH_TIMEOUT_MS = 60_000
 
+/** The `gh label create` flags of the labels the engine files issues with, as this repo has them. */
+const LABEL_LOOKS: Record<string, string[]> = {
+  bug: [`--color`, `d73a4a`, `--description`, `Something isn't working`],
+  "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
+  "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
+  enhancement: [`--color`, `a2eeef`, `--description`, `New feature or request`],
+}
+
 /** The maximum concurrent GitHub reads in the queue. */
 export const READ_POOL = 8
 
@@ -1095,8 +1103,9 @@ export interface GitHub {
    */
   mergedPullTexts(repo: string): Promise<Texted[]>
   /**
-   * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, it is
-   * opened again without any, so a repository missing a label still gets its issue. Throws when
+   * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, each
+   * label is created (an existing one stays as it is) and the issue is opened again with them; if
+   * GitHub still refuses one, it is opened without labels, so the issue is never lost. Throws when
    * `gh` fails otherwise or prints no issue address.
    */
   createIssue(repo: string, title: string, body: string, labels: readonly string[]): Promise<string>
@@ -1961,8 +1970,16 @@ export function ghCli(exec: Exec): GitHub {
       const create = [`issue`, `create`, `-R`, checked, `--title`, title, `--body`, body]
       const run = (args: string[]) =>
         exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      let out = await run([...create, ...labels.flatMap((label) => [`--label`, label])])
-      if (!out.success && labels.length > 0 && /label/i.test(out.stderr)) out = await run(create)
+      const withLabels = [...create, ...labels.flatMap((label) => [`--label`, label])]
+      let out = await run(withLabels)
+      if (!out.success && labels.length > 0 && /label/i.test(out.stderr)) {
+        // An existing label makes its `label create` fail, which is fine; none is overwritten.
+        for (const label of labels) {
+          await run([`label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []])
+        }
+        out = await run(withLabels)
+        if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+      }
       if (!out.success) {
         throw new Error(`gh issue create failed: ${out.stderr.trim().slice(0, 300)}`)
       }
