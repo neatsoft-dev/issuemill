@@ -8,6 +8,7 @@ import {
   hookSettings,
   messageHookCommand,
   READ_RUN_REFUSED,
+  UNUSABLE_TOOLS,
 } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { RunMode } from "@domain/engine"
@@ -62,11 +63,22 @@ Deno.test(`a read run without noTools, and any other run, passes no --tools`, ()
   }
 })
 
-Deno.test(`a write run bypasses permissions and refuses no tool`, () => {
+Deno.test(`a write run bypasses permissions and refuses no tool but the unusable ones`, () => {
   const args = claudeArgs({ ...RUN, mode: RunMode.Write }, FLAG, MESSAGES, null)
   expect(after(args, `--permission-mode`)).toBe(`bypassPermissions`)
-  expect(args).not.toContain(`--disallowedTools`)
   expect(args).not.toContain(`dontAsk`)
+})
+
+Deno.test(`every run but a read run leaves out the tools a headless run cannot use`, () => {
+  for (const mode of [RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+    const args = claudeArgs({ ...RUN, mode }, FLAG, MESSAGES, null)
+    expect(args.slice(args.indexOf(`--disallowedTools`) + 1, args.indexOf(`--disallowedTools`) + 3))
+      .toEqual([...UNUSABLE_TOOLS])
+    expect(UNUSABLE_TOOLS).toEqual([`Workflow`, `ScheduleWakeup`])
+    expect(args[args.indexOf(`--disallowedTools`) + 3]).toMatch(/^--/)
+    expect(args.filter((a) => a === `--disallowedTools`)).toHaveLength(1)
+  }
+  expect(claudeArgs(RUN, FLAG, MESSAGES, null)).not.toContain(`Workflow`)
 })
 
 Deno.test(`a write run without a harness is told to keep its subagents in the foreground`, () => {

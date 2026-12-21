@@ -4,7 +4,7 @@ import { fromFileUrl } from "@std/path"
 import type { FileSystemPort } from "@spy4x/platform/server"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { RunMode } from "@domain/engine"
-import { claudeArgs, HEADLESS_RULE, hookSettings } from "./claude-args.ts"
+import { claudeArgs, HEADLESS_RULE, hookSettings, UNUSABLE_TOOLS } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import {
   fillInstall,
@@ -136,6 +136,8 @@ Deno.test(`the machine's own setup starts claude with no harness arguments, only
     JSON.stringify(hookSettings(FLAG, MESSAGES)),
     `--permission-mode`,
     `bypassPermissions`,
+    `--disallowedTools`,
+    ...UNUSABLE_TOOLS,
     `--append-system-prompt`,
     HEADLESS_RULE,
   ])

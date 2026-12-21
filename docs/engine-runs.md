@@ -64,7 +64,8 @@ and `NotebookEdit`; `--allow` adds tools it may use without asking. It keeps the
 then its unit runs `supervise <id> --no-tools`, and `--tools ""` gives it no built-in tool at all.
 Nothing stores `noTools`; only the digest summary run sets it. **Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
-gets the handoff advice. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.
+gets the handoff advice. Every mode but read leaves out `Workflow` and `ScheduleWakeup`
+(`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.
 
 ## Commands
 
