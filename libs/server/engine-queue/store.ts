@@ -427,9 +427,10 @@ export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMa
 }
 
 /**
- * Writes the rows `step` changed and deletes the streaks that ended. A row's `since` is when it was
- * written, and again when its pipeline changes; a new fix issue on the same pipeline keeps it, as
- * main has been red all along.
+ * Writes the rows `step` changed and deletes the streaks that ended, and keeps `red_main_streaks`,
+ * the history, in step: a streak opens with its first row and ends with its removal. A row's
+ * `since` is when it was written, and again when its pipeline changes; a new fix issue on the same
+ * pipeline keeps it, as main has been red all along.
  */
 export async function saveRedStreaks(
   tx: postgres.TransactionSql,
@@ -441,8 +442,15 @@ export async function saveRedStreaks(
       ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue,
         since = CASE WHEN tick_red_mains.pipeline = excluded.pipeline
           THEN tick_red_mains.since ELSE excluded.since END`
+    await tx`
+      INSERT INTO red_main_streaks (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
+      ON CONFLICT (repo) WHERE ended_at IS NULL DO UPDATE SET issue = excluded.issue`
   }
-  if (remove.length > 0) await tx`DELETE FROM tick_red_mains WHERE repo IN ${tx(remove)}`
+  if (remove.length > 0) {
+    await tx`DELETE FROM tick_red_mains WHERE repo IN ${tx(remove)}`
+    await tx`
+      UPDATE red_main_streaks SET ended_at = now() WHERE repo IN ${tx(remove)} AND ended_at IS NULL`
+  }
 }
 
 /** The release stages the tick has already recorded. */

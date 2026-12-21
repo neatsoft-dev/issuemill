@@ -324,6 +324,84 @@ Deno.test(`a red-main claim, issue set and removal that change a row announce on
   })
 })
 
+const history = (sql: postgres.Sql) =>
+  sql`SELECT repo, pipeline, issue, ended_at IS NOT NULL AS ended FROM red_main_streaks
+    ORDER BY started_at`
+
+Deno.test(`a live red main's claim, fix issue and removal are one ended streak in the history`, async () => {
+  await withSchema(async (sql) => {
+    const store = sqlRedStore(sql)
+    await store.claim({ repo: SEED, pipeline: 12, issue: null })
+    expect(await history(sql)).toEqual([{ repo: SEED, pipeline: 12, issue: null, ended: false }])
+    await store.setIssue(SEED, `${SEED}#1`)
+    await store.remove(SEED)
+    expect(await history(sql)).toEqual([{
+      repo: SEED,
+      pipeline: 12,
+      issue: `${SEED}#1`,
+      ended: true,
+    }])
+  })
+})
+
+Deno.test(`claiming a live red main twice keeps one open streak`, async () => {
+  await withSchema(async (sql) => {
+    const store = sqlRedStore(sql)
+    await store.claim({ repo: SEED, pipeline: 12, issue: null })
+    await store.claim({ repo: SEED, pipeline: 13, issue: null })
+    expect(await history(sql)).toEqual([{ repo: SEED, pipeline: 12, issue: null, ended: false }])
+  })
+})
+
+Deno.test(`a live repository that turns red again after green has two streaks, the first ended`, async () => {
+  await withSchema(async (sql) => {
+    const store = sqlRedStore(sql)
+    await store.claim({ repo: SEED, pipeline: 12, issue: null })
+    await store.remove(SEED)
+    await store.claim({ repo: SEED, pipeline: 14, issue: null })
+    expect(await history(sql)).toEqual([
+      { repo: SEED, pipeline: 12, issue: null, ended: true },
+      { repo: SEED, pipeline: 14, issue: null, ended: false },
+    ])
+  })
+})
+
+Deno.test(`removing a repository with no red main changes no streak`, async () => {
+  await withSchema(async (sql) => {
+    const store = sqlRedStore(sql)
+    await store.claim({ repo: SEED, pipeline: 12, issue: null })
+    await store.remove(SHOP)
+    await store.setIssue(SHOP, `${SHOP}#1`)
+    expect(await history(sql)).toEqual([{ repo: SEED, pipeline: 12, issue: null, ended: false }])
+  })
+})
+
+Deno.test(`a shadow red main stays one open streak through a new pipeline and ends when it is removed`, async () => {
+  await withSchema(async (sql) => {
+    const save = (
+      write: { repo: string; pipeline: number; issue: string | null }[],
+      remove: string[] = [],
+    ) => sql.begin((tx) => saveRedStreaks(tx, { write, remove }))
+    await save([{ repo: SHOP, pipeline: 7, issue: null }])
+    await save([{ repo: SHOP, pipeline: 8, issue: `${SHOP}#90` }])
+    expect(await history(sql)).toEqual([{
+      repo: SHOP,
+      pipeline: 7,
+      issue: `${SHOP}#90`,
+      ended: false,
+    }])
+    await save([], [SHOP])
+    expect(await history(sql)).toEqual([{
+      repo: SHOP,
+      pipeline: 7,
+      issue: `${SHOP}#90`,
+      ended: true,
+    }])
+    await save([], [SHOP])
+    expect(await history(sql)).toHaveLength(1)
+  })
+})
+
 Deno.test(`a held pass lets a merge_after or merge_stopped item through and holds a plain one`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)

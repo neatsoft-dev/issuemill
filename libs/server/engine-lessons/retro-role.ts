@@ -28,6 +28,7 @@ export const RETRO_TABLES = [
   `lessons`,
   `queue_items`,
   `queue_releases`,
+  `red_main_streaks`,
   `run_events`,
   `runs`,
   `tick_decisions`,

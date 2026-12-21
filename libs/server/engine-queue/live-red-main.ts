@@ -294,18 +294,31 @@ export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
     return row ? { ...row } : null
   },
   async claim({ repo, pipeline, issue }) {
-    const result = await sql`
-      INSERT INTO tick_red_mains (repo, pipeline, issue)
-      VALUES (${repo}, ${pipeline}, ${issue}) ON CONFLICT (repo) DO NOTHING`
-    await announceEngineChange(sql, result.count)
+    await sql.begin(async (tx) => {
+      const result = await tx`
+        INSERT INTO tick_red_mains (repo, pipeline, issue)
+        VALUES (${repo}, ${pipeline}, ${issue}) ON CONFLICT (repo) DO NOTHING`
+      if (result.count > 0) {
+        await tx`
+          INSERT INTO red_main_streaks (repo, pipeline, issue)
+          VALUES (${repo}, ${pipeline}, ${issue}) ON CONFLICT DO NOTHING`
+      }
+      await announceEngineChange(tx, result.count)
+    })
   },
   async setIssue(repo, issue) {
-    const result = await sql`UPDATE tick_red_mains SET issue = ${issue} WHERE repo = ${repo}`
-    await announceEngineChange(sql, result.count)
+    await sql.begin(async (tx) => {
+      const result = await tx`UPDATE tick_red_mains SET issue = ${issue} WHERE repo = ${repo}`
+      await tx`UPDATE red_main_streaks SET issue = ${issue} WHERE repo = ${repo} AND ended_at IS NULL`
+      await announceEngineChange(tx, result.count)
+    })
   },
   async remove(repo) {
-    const result = await sql`DELETE FROM tick_red_mains WHERE repo = ${repo}`
-    await announceEngineChange(sql, result.count)
+    await sql.begin(async (tx) => {
+      const result = await tx`DELETE FROM tick_red_mains WHERE repo = ${repo}`
+      await tx`UPDATE red_main_streaks SET ended_at = now() WHERE repo = ${repo} AND ended_at IS NULL`
+      await announceEngineChange(tx, result.count)
+    })
   },
 })
 

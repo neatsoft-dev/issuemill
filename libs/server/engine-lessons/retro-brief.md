@@ -48,7 +48,8 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    runs and their sources: the tables `runs` (every run of this engine, with its cost, turns and
    result), `run_events`, `queue_items`, `tick_load_holds` (ticks the load hold held new work in,
    with the signal that held each, its value and limit; `let_through` lists the finishing runs
-   each still started), `tick_red_mains`, `lessons` and `engine_usage`; and the views `v_goal`,
+   each still started), `tick_red_mains` and `red_main_streaks` (the history of ended streaks),
+   `lessons` and `engine_usage`; and the views `v_goal`,
    `v_output`, `v_slow_steps`, `v_waste`, `v_stalls` and `v_tool_stats`, which the session import
    feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. The tables `engine_runs`,
    `engine_queue`, `engine_lessons`, `engine_load_holds` and `engine_red_mains` are the old

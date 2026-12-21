@@ -3070,7 +3070,6 @@ CREATE TABLE tick_red_mains (
     repo TEXT PRIMARY KEY,
     pipeline INT4 NOT NULL,
     issue TEXT,
-    pushed BOOLEAN NOT NULL DEFAULT true,
     since TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
@@ -3276,3 +3275,18 @@ CREATE TABLE queue_evidence (
 -- One live row per block, so recording twice before the tick adds nothing.
 CREATE UNIQUE INDEX queue_evidence_live ON queue_evidence (lower(issue), COALESCE(reason, ''))
     WHERE applied_at IS NULL;
+
+-- The history of red mains (docs/engine-queue.md, "A red main of a live project"): one row per
+-- streak of a repository. `issue` is the streak's fix issue, `owner/repo#n`, NULL while there is
+-- none; `pipeline` is the first red pipeline; `ended_at` is NULL while main is still red.
+CREATE TABLE red_main_streaks (
+    repo TEXT NOT NULL,
+    pipeline INT4 NOT NULL,
+    issue TEXT,
+    started_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    ended_at TIMESTAMPTZ(3),
+    PRIMARY KEY (repo, started_at)
+);
+
+-- At most one open streak per repository.
+CREATE UNIQUE INDEX red_main_streaks_one_open ON red_main_streaks (repo) WHERE ended_at IS NULL;

@@ -1558,6 +1558,11 @@ A claim, a fix-issue link or a removal of a `tick_red_mains` row that changed a 
 `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)); a claim that finds
 the row there announces nothing.
 
+`red_main_streaks` keeps the history: one row per streak, with its start, its end, its first red
+pipeline and its fix issue. A streak with no end is open, and a repository has at most one. A
+streak opens and ends in the same transaction as the `tick_red_mains` change, for live and shadow
+repositories alike; a new pipeline on a repository still red stays the same streak.
+
 Each pass of the dispatcher, before the tick and outside its transaction, reads main of every live
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
@@ -1597,7 +1602,7 @@ labels `bug` and `p1-critical`, created first when the repository lacks one, and
 check's link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
 failed check with a plain `https` link), the first red commit and the failed checks. No push goes
 out: the fix issue is the engine's own work, and a push that needs nothing from the owner teaches
-him to ignore the ones that do (the row's `pushed` column is no longer read). A fix issue that cannot be filed keeps the
+him to ignore the ones that do. A fix issue that cannot be filed keeps the
 row without one, and the next pass tries again. On a green main the fix issue is closed before the
 row goes, so a failed close or a crash between the two leaves the row, and the next pass closes the
 issue or finds it closed or gone. The kept row holds no merge: merge on green reads main itself
@@ -2322,7 +2327,8 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
-| `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`, and `since`, when the streak began: set on insert and again on a new pipeline, which the [daily report](engine-report.md#what-the-report-says) reads), deleted when main is green |
+| `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue` and `since`, when the streak began: set on insert and again on a new pipeline, which the [daily report](engine-report.md#what-the-report-says) reads), deleted when main is green |
+| `red_main_streaks` | One row per red streak, kept after it ends (`repo`, its first red `pipeline`, fix `issue`, `started_at`, and `ended_at`, empty while main is still red); at most one open streak per repository |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after`; the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
