@@ -291,6 +291,13 @@ replaces it. The hold lasts one hour ([engine queue](engine-queue.md#a-refusal-a
 and `finish` sends one `Notice` push, `<account> needs a sign-in`, which the push rules hold back
 after the first of an engine day. Codex and Antigravity runs never read one.
 
+Runs refused before that change ended `failed` and spent an attempt each.
+`deno task engine:sign-in-reconcile` (`--dry-run` only reports) judges every failed Claude run by
+its own events file, as `finish` does: one that ends on a sign-in refusal with no answer of its own
+becomes `limited`. Per queue item it then gives the attempts back: a blocked item whose `failed: `
+reason came from such a run is queued again with no attempts; a claimed item, one with a genuine
+failed attempt besides, and any other blocked item stay as they are. A second run changes nothing.
+
 ## Inside a run
 
 Every run, the unit and `claude` alike, gets:

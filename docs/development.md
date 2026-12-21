@@ -29,6 +29,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
 | `engine:push`                | One push to the engine's ntfy topic, the owner's real topic only where `ENGINE_PUSHES_LIVE=true` ([guide](engine-pushes.md)) |
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
+| `engine:sign-in-reconcile`   | Gives back the attempts that past sign-in refusals spent; `--dry-run` only reports ([guide](engine-runs.md#a-refusal-at-the-usage-limit)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:issue`               | Creates, comments on or closes a project or tooling issue after scanning standard input ([guide](engine-lessons.md#engineissue)) |
 | `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |

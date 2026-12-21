@@ -24,6 +24,9 @@ import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
 import { issueRefs, projectOf, TEXT_MAX, waitRefs } from "./refs.ts"
 import { pipelineAddress, pipelineUrl, type PipelineWatch } from "./wakes.ts"
 
+/** The reason of an item whose run its provider refused. */
+export const LIMITED_REASON = `refused by its provider (usage limit or sign-in), no attempt spent`
+
 /** The most merges kept from one run's answer. */
 export const RUN_MERGES_MAX = 20
 
@@ -227,7 +230,7 @@ export function settlement(
     case RunStatus.Limited:
       // The limit refused it, not its work: no attempt, and its account waits for the reset.
       return row({
-        reason: `refused by its provider (usage limit or sign-in), no attempt spent`,
+        reason: LIMITED_REASON,
         handoff: rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
       })
     case RunStatus.Failed:
