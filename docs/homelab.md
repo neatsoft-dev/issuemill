@@ -15,7 +15,7 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | ------------------ | ------------------------------------------------------------------------ |
 | Compose project    | `ringmaster` (containers `ringmaster-api`, `ringmaster-db` and the rest) |
 | Directory          | `/home/spy4x/apps/issuemill`, outside Syncthing                    |
-| The SPA and API    | `https://issuemill.antonshubin.com`; the old `ringmaster.antonshubin.com` redirects |
+| The SPA and API    | `https://app.issuemill.com`                                               |
 | The admin app      | `https://issuemill-admin.antonshubin.com`; the old `ringmaster-admin.antonshubin.com` redirects |
 | The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
 | Profiles           | `admin,files,mpa`                                                        |
@@ -31,7 +31,7 @@ owner's password manager; the engine update copies it into its own clone when it
 Nothing of Issuemill or its proxy listens beyond loopback: not for the internet, the home network
 or the VPN. The path of a request:
 
-1. Cloudflare DNS points the two hosts, and the two old ones, at the cloud server, which passes
+1. Cloudflare DNS points the app and admin hosts and their old names at the cloud server, which passes
    them through (SNI) to Pangolin.
 2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on portable. It asks
    for no sign-in of its own on these hosts (`sso-enabled: false`), so MCP clients reach
@@ -40,10 +40,12 @@ or the VPN. The path of a request:
    host name to the SPA, the API or the admin app. It has no certificate for these hosts and serves
    its default one; Pangolin does not check the certificate of a target.
 
-The old hosts, `ringmaster.antonshubin.com` and `ringmaster-admin.antonshubin.com`, take the same
-path and only answer a permanent redirect to the same path on the new host (`APP_REDIRECT_RULE`
-and `ADMIN_REDIRECT_RULE`), so old links, bookmarks and push notifications keep working. A
-session is per host: after the move, sign in again on the new one.
+Both `issuemill.antonshubin.com` and `ringmaster.antonshubin.com` permanently redirect to
+`app.issuemill.com` with the same path and query (`APP_REDIRECT_RULE`). The old admin host
+`ringmaster-admin.antonshubin.com` still redirects to `issuemill-admin.antonshubin.com`
+(`ADMIN_REDIRECT_RULE`). Sessions and passkeys belong to the host. Sign in again on the new
+app host and register a new passkey there if you used one. Point [MCP clients](mcp.md) directly
+at `https://app.issuemill.com/api/mcp` so they do not have to forward credentials across hosts.
 
 Seed's own sign-in is the only gate: sign-up is by invitation only ([The operator](#the-operator)).
 

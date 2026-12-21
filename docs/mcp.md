@@ -55,7 +55,7 @@ header. It needs Node.js for `npx`.
       "args": [
         "-y",
         "mcp-remote",
-        "https://issuemill.antonshubin.com/api/mcp",
+        "https://app.issuemill.com/api/mcp",
         "--header",
         "Authorization:${RINGMASTER_AUTH}"
       ],
