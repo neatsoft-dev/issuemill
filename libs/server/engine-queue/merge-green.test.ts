@@ -144,6 +144,7 @@ interface Fakes {
   room?: LeadRoom
   merges?: FakeMergeMain
   mainQueue?: Map<string, string>
+  updates?: Map<string, Promise<void>>
   checkouts?: CheckoutPorts
   /** The deploy marker's refusal; none by default. */
   deploy?: () => Promise<string | null>
@@ -179,6 +180,7 @@ async function run(
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
     mainQueue: fakes.mainQueue,
+    updates: fakes.updates,
     checkouts: fakes.checkouts ?? null,
     now: () => ROOM_NOW,
     wait: fakes.wait ?? (() => Promise.resolve()),
@@ -4997,4 +4999,141 @@ Deno.test(`#1566 a stop with merges of two repositories in flight logs one total
   expect(log.filter((line) => line.includes(`stopping`))).toEqual([
     `merge-green: stopping, 2 PR(s) left for the next pass`,
   ])
+})
+
+// A branch update off the pass (`MergeDeps.updates`).
+
+/** Fakes whose merge of main waits for `release`, with `updates` as the pass's port. */
+function gatedUpdate(over: Partial<Fakes> = {}) {
+  const release = Promise.withResolvers<MainMerge>()
+  const updates = new Map<string, Promise<void>>()
+  const fakes = mergingTo(stopped(`unused`), { updates, ...over })
+  fakes.merges!.mergeMain = (pull) => {
+    fakes.merges!.calls.push(pull)
+    return release.promise
+  }
+  return { fakes, release, updates }
+}
+const PUSHED =
+  `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker moved to it`
+const PASS =
+  /^merge-green: pass took \d+\.\d s over (\d+) PR\(s\)(, (\d+) branch update\(s\) still running)?$/
+
+for (const [state, setup] of [[`BEHIND`, behind()], [`conflicting`, conflicting()]] as const) {
+  Deno.test(`#1566 a ${state} PR's branch update ends after the pass when updates is given`, async () => {
+    const { fakes, release, updates } = gatedUpdate()
+    const { log, merges } = await run([candidate()], setup, undefined, fakes)
+    expect(merges.calls).toHaveLength(1)
+    expect(log).toEqual([
+      `merge-green: ${PR} merging origin/main into its branch off the pass`,
+      expect.stringMatching(PASS),
+    ])
+    expect(log[1]).toContain(`1 PR(s), 1 branch update(s) still running`)
+    expect([...updates.keys()]).toEqual([REPO])
+    release.resolve({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+    await Promise.all(updates.values())
+    expect(log.at(-1)).toBe(PUSHED)
+    expect(updates.size).toBe(0)
+  })
+}
+
+Deno.test(`#1566 a repository with a branch update in flight gets no other, and its PRs wait`, async () => {
+  const six = `${REPO}#6`
+  const updates = new Map([[REPO, new Promise<void>(() => {})]])
+  const mainQueue = new Map<string, string>()
+  const { log, merges } = await run(
+    [candidate(), candidate({ pr: six, item: `${REPO}#2` })],
+    (gh) => {
+      conflicting()(gh)
+      gh.mergeViews.set(six, view({ mergeStateStatus: `BEHIND` }))
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }, { updates, mainQueue }),
+  )
+  expect(merges.calls).toEqual([])
+  expect(log.slice(0, 2)).toEqual([
+    `merge-green: ${PR} held: waiting for the next merge of main`,
+    `merge-green: ${six} held: waiting for the next merge of main`,
+  ])
+  expect([...mainQueue.keys()]).toEqual([PR, six])
+})
+
+Deno.test(`#1566 a branch update in another repository does not hold this one`, async () => {
+  const updates = new Map([[`acme/seed`, new Promise<void>(() => {})]])
+  const { log, merges } = await run(
+    [candidate()],
+    behind(),
+    undefined,
+    mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }, { updates }),
+  )
+  await updates.get(REPO)
+  expect(merges.calls).toHaveLength(1)
+  expect(log).toContain(PUSHED)
+})
+
+Deno.test(`#1566 a branch update that throws off the pass logs a failure and frees its repository`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const fakes = mergingTo({ kind: MainMerged.Nothing }, { updates })
+  fakes.merges!.mergeMain = () => Promise.reject(new Error(`offline`))
+  const { log } = await run([candidate()], behind(), undefined, fakes)
+  await Promise.all(updates.values())
+  expect(log).toContain(`merge-green: ${PR} failed: offline`)
+  expect(updates.size).toBe(0)
+})
+
+Deno.test(`#1566 a stopped branch update of a BEHIND PR off the pass starts the stuck lead run`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const fakes = mergingTo(stopped(`conflict in a.ts`), { updates })
+  const { leads } = await run([candidate()], behind(), undefined, fakes)
+  await Promise.all(updates.values())
+  expect(leads.started).toHaveLength(1)
+  expect(leads.causes).toEqual([`merge-stopped`])
+})
+
+Deno.test(`#1566 a pass logs how long it took and over how many PRs once, when updates is given`, async () => {
+  const six = `${REPO}#6`
+  const updates = new Map<string, Promise<void>>()
+  const { log } = await run(
+    [candidate(), candidate({ pr: six, item: `${REPO}#2` })],
+    (gh) => {
+      behind()(gh)
+      gh.mergeViews.set(six, view({ mergeStateStatus: `BEHIND` }))
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { updates }),
+  )
+  expect(log.filter((line) => PASS.test(line))).toHaveLength(1)
+  expect(log.at(-1)).toMatch(/over 2 PR\(s\)$/)
+})
+
+Deno.test(`#1566 a merge of main for untouched files ends after the pass when updates is given`, async () => {
+  const { fakes, release, updates } = gatedUpdate()
+  const { ci, heads, log, merges } = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(merges.calls).toHaveLength(1)
+  expect(log).toEqual([
+    `merge-green: ${PR} merging origin/main into its branch off the pass`,
+    expect.stringMatching(PASS),
+  ])
+  expect([...updates.keys()]).toEqual([REPO])
+  release.resolve({ kind: MainMerged.Pushed, head: OTHER, lock: false })
+  await Promise.all(updates.values())
+  expect(log.at(-1)).toBe(PUSHED)
+  expect(ci.restarts).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([MAIN_MERGED_ROW])
+  expect(updates.size).toBe(0)
+})
+
+Deno.test(`#1566 a stopped merge of main for untouched files off the pass releases its claim and restarts`, async () => {
+  const { fakes, release, updates } = gatedUpdate()
+  const { ci, heads, log } = await run([candidate()], untouchedBy, undefined, fakes)
+  expect(ci.restarts).toEqual([])
+  release.resolve(stopped(`it is a fork`))
+  await Promise.all(updates.values())
+  expect(ci.restarts).toEqual([`3/41`])
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Restarted)])
+  expect(log.at(-1)).toBe(
+    `merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa; ` +
+      `merging main stopped: it is a fork`,
+  )
+  expect(updates.size).toBe(0)
 })

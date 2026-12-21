@@ -225,6 +225,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     return 1
   }
   await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
+  const updates = new Map<string, Promise<void>>()
   try {
     const scratch = {
       run: scrubbedRun(processEnv, clearEnvSpawner),
@@ -304,7 +305,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, replaceStandby, mainQueue },
+          { ...tick, replaceStandby, mainQueue, updates },
           starter,
           console.log,
           hostCiReads(),
@@ -320,6 +321,8 @@ export async function main(signal: AbortSignal): Promise<number> {
     console.error(`dispatcher: stopped`)
     return 0
   } finally {
+    // A branch update off the pass ends first: a push without its gate marker loses the gate.
+    await Promise.allSettled(updates.values())
     await sql.end({ timeout: 5 })
   }
 }

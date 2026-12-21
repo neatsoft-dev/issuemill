@@ -1026,7 +1026,12 @@ fix-first rule on a red main then handles. When a repository requires branches t
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
 `origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
 Each pass attempts at most one base merge per repository, including conflicts and failures in
-untouched files. Even a failed attempt uses that repository's turn. The dispatcher remembers
+untouched files. Even a failed attempt uses that repository's turn. The update (the merge, the
+push and what follows) runs off the pass, so the pass does not wait for the network: it logs
+`merging origin/<base> into its branch off the pass`, and the update logs its own last line when it
+ends. A repository with an update in flight gets no other until it ends, and its PRs wait. Each
+pass logs `merge-green: pass took <s> s over <n> PR(s)`, with `, <k> branch update(s) still running`
+when updates run on. A stop waits for the updates in flight. The dispatcher remembers
 waiting PRs in arrival order within each repository until it restarts. If merging main into a
 behind PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
 its own `tick_red_mains` row

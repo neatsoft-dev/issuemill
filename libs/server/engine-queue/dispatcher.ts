@@ -572,10 +572,15 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
  * Once `signal` aborts (the unit's SIGTERM), the pass, and its after part, start no further phase
  * and log one line naming the phase skipped. The phase in hand finishes: a tick refuses its
  * GitHub reads (`stoppingGitHub`) and keeps nothing it decided, the starts in hand go out, and the
- * merge in hand finishes and the merge wait ends early.
+ * merge in hand finishes and the merge wait ends early. A branch update off the pass is not part of
+ * it: the caller that gave `updates` waits for those.
  */
 export async function startingPass(
-  deps: TickDeps & { replaceStandby?: ReplaceStandby; mainQueue?: Map<string, string> },
+  deps: TickDeps & {
+    replaceStandby?: ReplaceStandby
+    mainQueue?: Map<string, string>
+    updates?: Map<string, Promise<void>>
+  },
   starter: StarterDeps,
   log: (text: string) => void,
   ci: CiPipelines = NO_CI,
@@ -620,7 +625,7 @@ function stopping(signal: AbortSignal, log: (text: string) => void) {
 
 /** What {@link afterPass} takes from {@link startingPass}'s arguments. */
 interface AfterDeps {
-  deps: TickDeps & { mainQueue?: Map<string, string> }
+  deps: TickDeps & { mainQueue?: Map<string, string>; updates?: Map<string, Promise<void>> }
   starter: StarterDeps
   /** The starter with the tick's load signals, for the leads the merges start. */
   starts: StarterDeps
@@ -700,6 +705,7 @@ async function afterPass(
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
     mainQueue: deps.mainQueue,
+    updates: deps.updates,
     checkouts,
     now: deps.now,
     wait: (ms) => delay(ms, { signal }).catch(() => {}),
