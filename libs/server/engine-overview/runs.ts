@@ -163,12 +163,14 @@ export async function readNewRunFacts(
 }
 
 /**
- * The last {@link RUNS_SHOWN} runs of both engines ({@link allRuns}), of `project` when given,
- * newest first, with their queue title and parent's issue.
+ * The last {@link RUNS_SHOWN} runs of both engines ({@link allRuns}), of `project` when given and
+ * of the projects `sees` lets through when given, newest first, with their queue title and
+ * parent's issue.
  */
 export async function readRuns(
   sql: postgres.Sql,
   project: string | null = null,
+  sees?: (project: string) => boolean,
 ): Promise<EngineRun[]> {
   // A project is picked from the issue and the folder, in code, so its runs are read whole first.
   const rows = (await sql<RunRecord[]>`
@@ -177,8 +179,11 @@ export async function readRuns(
       r.cost_micros AS "costMicros", r.title
     FROM ${allRuns(sql)} LEFT JOIN engine_runs p ON p.id = r.parent
     ORDER BY r.started_at DESC, r.id DESC
-    ${project === null ? sql`LIMIT ${RUNS_SHOWN}` : sql``}`)
-    .filter((row) => project === null || codeProject(row.issue, row.cwd) === project)
+    ${project === null && sees === undefined ? sql`LIMIT ${RUNS_SHOWN}` : sql``}`)
+    .filter((row) => {
+      const of = codeProject(row.issue, row.cwd)
+      return (project === null || of === project) && (sees === undefined || sees(of))
+    })
     .slice(0, RUNS_SHOWN)
   if (rows.length === 0) return []
   const byId = await readRunStats(sql, rows.map((row) => row.id))
@@ -441,13 +446,15 @@ export function runPage(
 
 /**
  * The newest {@link RUNNING_MAX} runs going now in either engine, then those of `project` when
- * given, newest first, each with its newest progress note ({@link nowNote}). The note's detail is
- * cut in the query, so a huge note costs no memory. A run of the new engine shows its estimate
- * until it ends.
+ * given, newest first, each with its newest progress note ({@link nowNote}). With `sees`, every run
+ * going now is read and the newest {@link RUNNING_MAX} of the projects it lets through are kept,
+ * so other groups' runs never push a viewer's own out. The note's detail is cut in the query, so a
+ * huge note costs no memory. A run of the new engine shows its estimate until it ends.
  */
 export async function readRunning(
   sql: postgres.Sql,
   project: string | null = null,
+  sees?: (project: string) => boolean,
 ): Promise<RunningRun[]> {
   const rows = await sql<(RunRecord & { note: string | null })[]>`
     SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
@@ -467,9 +474,13 @@ export async function readRunning(
         ORDER BY e.at DESC, e.id DESC LIMIT 1)
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
     WHERE r.status = ${RunStatus.Running}
-    ORDER BY "startedAt" DESC, id DESC LIMIT ${RUNNING_MAX}`
+    ORDER BY "startedAt" DESC, id DESC LIMIT ${sees === undefined ? RUNNING_MAX : null}`
   return rows
-    .filter((row) => project === null || codeProject(row.issue, row.cwd) === project)
+    .filter((row) => {
+      const of = codeProject(row.issue, row.cwd)
+      return (project === null || of === project) && (sees === undefined || sees(of))
+    })
+    .slice(0, RUNNING_MAX)
     .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))
 }
 

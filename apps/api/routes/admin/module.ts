@@ -41,7 +41,7 @@ export interface AdminModuleContext {
   now(): Date
   /**
    * The overview of all projects from the panel's shared fresh cache, before any viewer's cut. A
-   * failed read rejects.
+   * failed read rejects. `viewerOverview` asks it only for a viewer who sees every group.
    */
   engineOverview(): Promise<EngineOverview>
   /** The secret that signs the audit log's page cursors, the one note cursors use. */

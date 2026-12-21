@@ -10,7 +10,7 @@ import type {
   WaitingRow,
 } from "@domain/engine"
 import type { ProjectGroup } from "@server/engine-settings/groups.ts"
-import { scopedOverview } from "./read-overview.ts"
+import { scopedOverview, scopedPage } from "./read-overview.ts"
 
 const NOW = `2026-11-11T22:00:00.000Z`
 const A = `01900000-0000-7000-8000-00000000000a`
@@ -273,5 +273,121 @@ describe(`scopedOverview`, () => {
   it(`leaves a project's page, which has no cards across projects, without them`, () => {
     const page = { ...fullOverview(), acrossProjects: null }
     expect(scopedOverview(page, memberOfA(false), GROUPS).acrossProjects).toBeNull()
+  })
+})
+
+/**
+ * Group A's project `alpha` with three runs and three running runs whose parent issues are of
+ * `beta` (group B), of `alpha`, and none, and three open items, each linked to an issue of
+ * `alpha`, of `beta` and of `loose` (no group), whose sources free an issue of `alpha`, of `beta`,
+ * and none.
+ */
+function linkedOverview(): EngineOverview {
+  const links = [`acme/alpha#5`, `acme/beta#6`, `acme/loose#7`]
+  const run = (parentIssue: string | null) => ({ ...running(`alpha`), parent: `p`, parentIssue })
+  const runs = [`acme/beta#9`, `acme/alpha#8`, null].map(run)
+  return {
+    ...fullOverview(),
+    runs,
+    running: runs,
+    queue: {
+      counts: { queued: 3 },
+      open: [`unblock:acme/alpha#5`, `unblock:acme/beta#6`, `backlog`].map((source) => ({
+        ...queueItem(`alpha`),
+        source,
+        waitsOn: links,
+        blockers: links.map((issue) => ({ issue, title: `Title of ${issue}` })),
+      })),
+    },
+  }
+}
+
+/** The issues the rows of `overview` link to. */
+function linked(overview: EngineOverview) {
+  return {
+    runs: overview.runs.map((run) => run.parentIssue),
+    running: overview.running.map((run) => run.parentIssue),
+    sources: overview.queue.open.map((item) => item.source),
+    waitsOn: overview.queue.open.map((item) => item.waitsOn),
+    blockers: overview.queue.open.map((item) => item.blockers.map((blocker) => blocker.title)),
+  }
+}
+
+describe(`scopedOverview's links to other groups' issues (#1139)`, () => {
+  it(`drops another group's parent issue from runs and running runs, keeping its own and none`, () => {
+    const scoped = linked(scopedOverview(linkedOverview(), memberOfA(false), GROUPS))
+    expect(scoped.runs).toEqual([null, `acme/alpha#8`, null])
+    expect(scoped.running).toEqual([null, `acme/alpha#8`, null])
+  })
+
+  it(`drops another group's blockers and waited-on issues, keeping the viewer's own`, () => {
+    const scoped = linked(scopedOverview(linkedOverview(), memberOfA(false), GROUPS))
+    expect(scoped.waitsOn).toEqual(Array(3).fill([`acme/alpha#5`]))
+    expect(scoped.blockers).toEqual(Array(3).fill([`Title of acme/alpha#5`]))
+  })
+
+  it(`keeps a linked issue of no group's project only for a viewer who sees those`, () => {
+    const scoped = linked(scopedOverview(linkedOverview(), memberOfA(true), GROUPS))
+    expect(scoped.waitsOn).toEqual(Array(3).fill([`acme/alpha#5`, `acme/loose#7`]))
+    expect(scoped.blockers).toEqual(
+      Array(3).fill([`Title of acme/alpha#5`, `Title of acme/loose#7`]),
+    )
+  })
+
+  it(`empties a source that frees another group's issue, keeping one of its own and any other`, () => {
+    const scoped = linked(scopedOverview(linkedOverview(), memberOfA(false), GROUPS))
+    expect(scoped.sources).toEqual([`unblock:acme/alpha#5`, ``, `backlog`])
+  })
+
+  it(`hides another group's issue in a queue item's and a waiting row's reason`, () => {
+    const reason = `blocked by acme/alpha#5, Acme/Beta#6, acme/loose#7`
+    const overview = linkedOverview()
+    overview.queue.open = overview.queue.open.map((item) => ({ ...item, reason }))
+    overview.waiting.rows = overview.waiting.rows.map((row) => ({ ...row, reason }))
+    const scoped = scopedOverview(overview, memberOfA(false), GROUPS)
+    const hidden = `blocked by acme/alpha#5, another group's issue, another group's issue`
+    expect(scoped.queue.open.map((item) => item.reason)).toEqual(Array(3).fill(hidden))
+    expect(scoped.waiting.rows.map((row) => row.reason)).toEqual([hidden])
+  })
+
+  it(`counts a linked issue whose repository differs only in letter case as that project's`, () => {
+    const overview = linkedOverview()
+    overview.runs = [{ ...overview.runs[0], parentIssue: `Acme/Beta#9` }]
+    const scoped = scopedOverview(overview, memberOfA(true), GROUPS)
+    expect(scoped.runs.map((run) => run.parentIssue)).toEqual([null])
+  })
+})
+
+describe(`scopedPage`, () => {
+  const page = (): EngineOverview => ({
+    ...linkedOverview(),
+    project: `alpha`,
+    acrossProjects: null,
+    account: {
+      name: `a@example.com`,
+      signedIn: true,
+      group: { id: A, name: `Group A` },
+      deletedGroup: null,
+      offered: [],
+      agents: {},
+      problem: null,
+      groups: [{ id: A, name: `Group A`, accounts: [], agents: {} }],
+    },
+  })
+
+  it(`returns the host's page unchanged`, () => {
+    const host = page()
+    expect(scopedPage(host, null, GROUPS)).toBe(host)
+  })
+
+  it(`drops another group's linked issues from the page of a project the viewer sees`, () => {
+    const scoped = linked(scopedPage(page(), memberOfA(false), GROUPS)!)
+    expect(scoped).toEqual({
+      runs: [null, `acme/alpha#8`, null],
+      running: [null, `acme/alpha#8`, null],
+      sources: [`unblock:acme/alpha#5`, ``, `backlog`],
+      waitsOn: Array(3).fill([`acme/alpha#5`]),
+      blockers: Array(3).fill([`Title of acme/alpha#5`]),
+    })
   })
 })

@@ -32,7 +32,11 @@ import {
   scopedPage,
   viewerOverview,
 } from "@server/engine-overview/read-overview.ts"
-import { readGroupScope, readSelectedScope } from "@server/engine-settings/groups.ts"
+import {
+  readGroupScope,
+  readProjectGroups,
+  readSelectedScope,
+} from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readDigestListFor, readDigestPageFor } from "@server/engine-report/history.ts"
@@ -313,9 +317,10 @@ app.route(
     keepChatImage: (userId, image, now) => keepChatImage(sql, userId, image, now),
     chatImage: (id, userId) => readChatImage(sql, id, userId),
     deleteChatImage: (id, userId) => deleteChatImage(sql, id, userId),
-    // Now is read once for all and cut to the viewer's groups (`viewerOverview`).
-    overview: async (_now, viewer) =>
-      viewerOverview(sql, await allProjectsOverview.get(ALL_PROJECTS), viewer),
+    // Now is cut to the viewer's groups (`viewerOverview`). A viewer who sees every group shares
+    // one cached read; any other reads its own rows before the caps, uncached.
+    overview: (_now, viewer) =>
+      viewerOverview(sql, () => allProjectsOverview.get(ALL_PROJECTS), viewer, new Date()),
     pushes: () => readPushStatus(sql),
     roleOf: (userId) => liveUserRole(sql, userId),
     // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).
@@ -323,6 +328,7 @@ app.route(
       scopedPage(
         await projectOverviews.get(name),
         await readGroupScope(sql, viewer.id, viewer.role),
+        await readProjectGroups(sql),
       ),
     // Limits and Projects show the selected group's rows, and every group as the choices.
     projects: async (now, viewer, group) => {

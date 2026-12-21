@@ -170,16 +170,24 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 Now shows only the projects of your groups, every one of them at once
 ([Groups](engine-projects.md#groups)): an operator below administrator sees those of the groups
 they are a member of, and an administrator also those of no group. A project of another group does
-not appear. The API reads the overview of all projects once and cuts it for each request
-(`scopedOverview` in `libs/server/engine-overview/read-overview.ts`), with the groups read fresh,
-so a project that moves shows on the next read. The admin app's overview is cut the same way, from
-the same read: simultaneous requests of the panel and the admin app share one.
+not appear. For someone who sees every group and the projects of no group, the API reads the
+overview of all projects once and cuts it for each request (`viewerOverview` in
+`libs/server/engine-overview/read-overview.ts`); the admin app's overview shares that read, so
+simultaneous requests of the panel and the admin app share one. For anyone else it reads the runs,
+the running runs and the open queue items of their projects only, before their caps (20 runs, 50
+running runs, 200 queue items), so other groups' rows never push theirs out; that read is not kept
+in memory. The groups are read fresh, so a project that moves shows on the next read. The admin
+app's overview is cut the same way.
 
 - **Cut to your groups:** everything that names a project, an issue or a group: the project list,
   the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the
   open queue items (by the issue's repository), the banner's runs and held groups, "Spend by
   project" and "Slowest steps". "Time lost" groups lessons of every project into one text, so it
   shows only to someone who sees every group and the projects of no group.
+- **Links cut too:** a row you see names no issue of another group's project, by the issue's
+  repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
+  issue an `unblock` item frees are dropped, and such an issue in a queue item's or a waiting row's
+  reason reads "another group's issue", on Now and on a project's page.
 - **The engine's, for everyone:** numbers that name nothing: the key figures, the daily spend,
   today's spend, the group limits' sum, the queue's counts, the outcomes, the stalls' times, the
   last import, the pause and whether any lead limit is above 0.

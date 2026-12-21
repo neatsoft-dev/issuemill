@@ -8,6 +8,7 @@ import {
   NO_FILTERS,
   RunMode,
   RUNNING_MAX,
+  RUNS_SHOWN,
   weeklyPace,
 } from "@domain/engine"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
@@ -431,20 +432,22 @@ Deno.test(`an administrator who is no member of a group sees none of its project
   })
 })
 
-Deno.test(`the panel and the admin app share one overview read in flight, each cut to its viewer's groups`, async () => {
+Deno.test(`the panel and the admin app share one overview read in flight for a viewer who sees every group, and read their own for any other`, async () => {
   await withSchema(async (sql) => {
     await mirrored(sql)
     await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
     await onAccount(sql, `ringmaster`, `neatsoft`)
-    await accountInGroup(sql, `client`, await otherGroup(sql))
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `client`, client)
     await onAccount(sql, `seed`, `client`)
-    const [{ id: memberId }, { id: outsiderId }] = await Promise.all(
-      [true, false].map(async (m) => {
+    // An admin of both groups, one of the engine's group only, and one of no group.
+    const [allId, memberId, outsiderId] = await Promise.all(
+      [[undefined, client], [undefined], []].map(async (joins) => {
         const [{ id }] = await sql<{ id: number }[]>`
         WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
         INSERT INTO users (id, role) SELECT id, ${UserRole.ADMIN} FROM auth_user RETURNING id`
-        if (m) await joinEngineGroup(sql, id)
-        return { id }
+        for (const group of joins) await joinEngineGroup(sql, id, group)
+        return id
       }),
     )
     // The cache as `apps/api/index.ts` builds it: one read, held until both requests wait on it.
@@ -461,8 +464,8 @@ Deno.test(`the panel and the admin app share one overview read in flight, each c
       return cache.get(`all`)
     }
     // The panel's overview dependency, wired as `index.ts` wires it.
-    const panel = async (id: number) =>
-      viewerOverview(sql, await shared(), { id, role: UserRole.ADMIN })
+    const panel = (id: number) =>
+      viewerOverview(sql, shared, { id, role: UserRole.ADMIN }, new Date(FIXTURE_NOW))
     const admin = async (id: number): Promise<EngineOverview> => {
       const routes = engineAdminModule.routes({
         sql,
@@ -478,13 +481,18 @@ Deno.test(`the panel and the admin app share one overview read in flight, each c
         .route(`/`, routes)
       return await (await app.request(`/engine/overview`)).json()
     }
-    const both = Promise.all([panel(memberId), admin(outsiderId)])
+    const both = Promise.all([panel(allId), admin(allId)])
     // A route that reads past the cache never asks it, so the read is released after a second.
     await until(() => gets === 2, 1000).catch(() => {})
     release.resolve()
-    const [member, outsider] = await both
+    const [panelAll, adminAll] = await both
     expect(gets).toBe(2)
     expect(reads).toBe(1)
+    expect(panelAll.projects).toEqual(adminAll.projects)
+    expect(adminAll.projects).toContain(`seed`)
+    // A viewer who does not see every group never asks the shared cache.
+    const [member, outsider] = await Promise.all([panel(memberId), admin(outsiderId)])
+    expect(gets).toBe(2)
     expect(member.projects).toEqual([`ringmaster`])
     expect(member.runs.map((run) => run.project)).not.toContain(`seed`)
     expect(outsider.projects).toEqual([])
@@ -1143,6 +1151,71 @@ Deno.test(`Now reads at most RUNNING_MAX running runs, the newest, and filters a
     const seed = await readRunning(sql, `seed`)
     expect(seed.map((run) => run.id)).toEqual(newest.filter((_, i) => i % 2 === 1))
     expect(seed.length).toBe(RUNNING_MAX / 2)
+  })
+})
+
+Deno.test(`Now caps a viewer's runs, running runs and open queue items after cutting them to the viewer's groups (#1139)`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
+    await onAccount(sql, `seed`, `neatsoft`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await onAccount(sql, `zond`, `client`)
+    const [{ id: viewer }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, role) SELECT id, ${UserRole.OPERATOR} FROM auth_user RETURNING id`
+    await joinEngineGroup(sql, viewer)
+    // The viewer's `seed`: 3 running runs and 22 ended ones, all older than the other group's
+    // `zond`: RUNNING_MAX running runs and 25 ended ones, so every cap fills with `zond` first.
+    const own = { running: 3, done: 22 }
+    const other = { running: RUNNING_MAX, done: 25 }
+    let minute = 0
+    const run = async (project: string, status: string) => {
+      const id = uuidV7()
+      await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+          budget_micros, max_turns, allow, started_at, status)
+        VALUES (${id}, 'lead', 1, 'opus', 'high', '/code', ${`acme/${project}#${minute + 1}`}, 60,
+          1, 1, '[]', ${new Date(Date.UTC(2026, 10, 11, 0, minute++))}, ${status})`
+      return id
+    }
+    const ownRunning: string[] = []
+    for (let i = 0; i < own.done; i++) await run(`seed`, `done`)
+    for (let i = 0; i < own.running; i++) ownRunning.unshift(await run(`seed`, `running`))
+    for (let i = 0; i < other.done; i++) await run(`zond`, `done`)
+    for (let i = 0; i < other.running; i++) await run(`zond`, `running`)
+    // QUEUE_SHOWN + 50 open `zond` items ranked before the viewer's two.
+    const at = new Date(FIXTURE_NOW)
+    const queue = [
+      ...Array.from({ length: QUEUE_SHOWN + 50 }, (_, i) => `acme/zond#${i + 1}`),
+      `acme/seed#1`,
+      `acme/seed#2`,
+    ]
+    for (const [rank, issue] of queue.entries()) {
+      await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+        VALUES (${issue}, ${issue}, 'backlog', ${rank}, 'queued', ${at}, ${at})`
+    }
+    const host = await readEngineOverview(sql, at)
+    expect(host.running.map((one) => one.project)).not.toContain(`seed`)
+    expect(host.runs.map((one) => one.project)).not.toContain(`seed`)
+    expect(host.queue.open.map((item) => item.issue)).not.toContain(`acme/seed#1`)
+    // The admin app's route, as `GET /api/admin/engine/overview` runs it, signed in as `viewer`.
+    const routes = engineAdminModule.routes({
+      sql,
+      limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
+      now: () => at,
+    } as unknown as AdminModuleContext)
+    const app = new Hono<APIContext>()
+      .use(async (c, next) => {
+        c.set(`auth`, buildAuthData({ user: { id: viewer, role: UserRole.OPERATOR } }))
+        await next()
+      })
+      .route(`/`, routes)
+    const seen: EngineOverview = await (await app.request(`/engine/overview`)).json()
+    expect(seen.running.map((one) => one.id)).toEqual(ownRunning)
+    expect(seen.runs.map((one) => one.project)).toEqual(Array(RUNS_SHOWN).fill(`seed`))
+    expect(seen.runs[0].id).toBe(ownRunning[0])
+    expect(seen.queue.open.map((item) => item.issue)).toEqual([`acme/seed#1`, `acme/seed#2`])
+    // The queue's counts stay the engine's.
+    expect(seen.queue.counts).toEqual({ queued: queue.length })
   })
 })
 

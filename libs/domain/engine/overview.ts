@@ -162,8 +162,9 @@ export const RUNS_SHOWN = 20
 /**
  * How many running runs the Now page reads at most, newest first. An old-engine run left
  * `running` after a crash stays so forever, so without a cap the list would only grow; newest
- * first keeps the live ones. The project filter runs after the cap, which loses nothing in
- * practice: the cap is far above any real number of runs going at once.
+ * first keeps the live ones. A project page's filter runs after the cap, which loses nothing in
+ * practice: the cap is far above any real number of runs going at once. A viewer who does not see
+ * every group gets the newest of its own projects' runs, cut before the cap.
  */
 export const RUNNING_MAX = 50
 
