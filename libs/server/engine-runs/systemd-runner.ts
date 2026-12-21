@@ -54,6 +54,7 @@ export function unitCommand(spec: UnitSpec): string[] {
     `systemd-run`,
     `--user`,
     `--unit=${unitName(spec.id)}`,
+    `--slice=app-issuemill.slice`,
     `--collect`,
     `--quiet`,
     // The main command reaches the process as given: no `$VAR` is replaced in it.

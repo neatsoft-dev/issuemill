@@ -132,12 +132,12 @@ The push settings (`ENGINE_NTFY_URL`, `ENGINE_NTFY_TOKEN`, `ENGINE_NTFY_TOPIC`,
 `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_FILE`) are in
 [engine pushes](engine-pushes.md).
 
-The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, when set,
+The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE`, `DENO_JOBS` and, when set,
 `ENGINE_ACCOUNTS_FILE` on its command line;
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
 only `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` (the kept
-variables), CI's locale and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A read run's
-`claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
+variables), `DENO_JOBS`, CI's locale and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`.
+A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
 repository's integration tests, and the engine's address would aim them at its Postgres. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
@@ -657,8 +657,8 @@ none for an unavailable one); it answers a retried turn with a run of its `retry
 
 ## Units and state
 
-Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process the
-run started dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` set to `--cwd`, and
+Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process in
+the unit dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` set to `--cwd`, and
 `--collect`, so it disappears once it ends.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
@@ -678,6 +678,31 @@ close of a run whose unit is gone, announce once more after the queue item is se
 failure hold checked, so the page shows those too, also when one of them failed. A failed hint
 there is an error event of the run (`finish`) or a log line (a gone unit), and the run stays
 closed. A write that changed nothing announces nothing.
+
+### Shared CPU budget
+
+Systemd creates `app-issuemill.slice` when the first run starts. All new runs share its CPU
+budget. Existing runs stay in their original slice. Each agent and its shells inherit
+`DENO_JOBS=4` for parallel Deno tests, or a smaller positive value set at launch.
+
+On a 16-thread workstation, these persistent settings give all runs together up to ten CPUs
+per 20 ms period. Together they have the weight of two ordinary units in `app.slice`.
+Apply them as the engine user.
+Inspect the settings and the units in the slice with the next two commands.
+
+```sh
+systemctl --user set-property app-issuemill.slice CPUWeight=200 CPUQuota=1000% CPUQuotaPeriodSec=20ms
+systemctl --user show app-issuemill.slice -p CPUWeight -p CPUQuotaPerSecUSec -p CPUQuotaPeriodUSec
+systemctl --user status app-issuemill.slice
+```
+
+The budget follows processes in the slice. A separate `systemd-run --scope` outside it and
+containers started by the Docker daemon outside it have their own limits. This command removes
+the quota and restores the default weight and period.
+
+```sh
+systemctl --user set-property app-issuemill.slice CPUWeight=100 CPUQuota= CPUQuotaPeriodSec=100ms
+```
 
 ## One lead per issue
 

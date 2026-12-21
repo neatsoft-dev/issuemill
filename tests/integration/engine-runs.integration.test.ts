@@ -730,6 +730,17 @@ Deno.test(`an ANTHROPIC_API_KEY in the engine's environment never reaches a toke
   })
 })
 
+Deno.test(`a stricter Deno worker limit reaches Claude through the clean unit environment`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.env.set(`DENO_JOBS`, `2`)
+    const id = await started(w)
+    w.deps.env = new Map(Object.entries(w.runner.started[0].env))
+    await supervise(w.deps, id)
+    expect(w.childEnvs[0].DENO_JOBS).toBe(`2`)
+  })
+})
+
 Deno.test(`the unit and claude get CI's locale, never the host's`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -2639,6 +2650,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     expect(Object.keys(w.childEnvs[0]).sort()).toEqual([
       `AGENT_RUN_ID`,
       `CODEX_HOME`,
+      `DENO_JOBS`,
       `ENGINE_RUN_ID`,
       `HOME`,
       `LANG`,

@@ -207,6 +207,12 @@ export function runView(run: Run) {
  */
 const runIdEnv = (id: string) => ({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
 
+/** Cap parallel Deno tests across both clean environments, keeping a lower launch limit. */
+function denoJobs(env: EnvReader): string {
+  const jobs = Number(env.get(`DENO_JOBS`))
+  return Number.isInteger(jobs) && jobs > 0 && jobs < 4 ? String(jobs) : `4`
+}
+
 /** Kept variables of the engine's own environment, for a unit or the usage read. */
 export function keptEnv(env: EnvReader): Record<string, string> {
   const kept: Record<string, string> = {}
@@ -356,6 +362,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
         PATH: pathWith(deps.binDir, deps.env.get(`PATH`)),
         ...RUN_LOCALE,
         ...deps.engineEnv,
+        DENO_JOBS: denoJobs(deps.env),
         ...runIdEnv(run.id),
       },
       main: [...deps.self, `supervise`, run.id, ...(input.noTools ? [`--no-tools`] : [])],
@@ -537,6 +544,7 @@ export function childEnv(
     ...readRunEnv(env, run.mode),
     ...(agent.provider === Provider.Claude ? {} : ghShimEnv(env)),
     ...RUN_LOCALE,
+    DENO_JOBS: denoJobs(env),
     ...runIdEnv(run.id),
     ...agent.signInEnv(signIn),
     ...agent.runEnv?.(paths),

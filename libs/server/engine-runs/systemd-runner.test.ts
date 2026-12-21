@@ -24,12 +24,13 @@ const SPEC: UnitSpec = {
 
 const props = (argv: string[]) => argv.flatMap((word, i) => argv[i - 1] === `-p` ? [word] : [])
 
-Deno.test(`the unit is issuemill-run-<id>, never the old agent-run-<id>`, () => {
+Deno.test(`issuemill-run-<id> joins the shared agent slice`, () => {
   const argv = unitCommand(SPEC)
-  expect(argv.slice(0, 3)).toEqual([
+  expect(argv.slice(0, 4)).toEqual([
     `systemd-run`,
     `--user`,
     `--unit=issuemill-run-${RUN.id}.service`,
+    `--slice=app-issuemill.slice`,
   ])
   expect(argv.join(` `)).not.toContain(`agent-run-`)
 })

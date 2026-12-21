@@ -289,6 +289,13 @@ Deno.test(`a Codex account is signed in by its folder's auth.json, which is neve
   expect(reads).toEqual([])
 })
 
+Deno.test(`a run caps Deno workers at four and keeps a stricter limit`, () => {
+  for (const [jobs, expected] of [[`2`, `2`], [`16`, `4`], [`invalid`, `4`], [`0`, `4`]]) {
+    const env = childEnv(new Map([[`DENO_JOBS`, jobs]]), CODEX_RUN, codexAgent, HOME, PATHS)
+    expect(env.DENO_JOBS).toBe(expected)
+  }
+})
+
 Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and no host variable outside the kept set`, () => {
   const host = new Map([
     [`PATH`, `/usr/bin`],
@@ -308,12 +315,14 @@ Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and no host
     { dir: `/runs/x`, stopFlag: `/runs/x/stop`, messages: `/runs/x/messages` },
   )
   expect(env.CODEX_HOME).toBe(`${HOME}/.config/codex-work`)
+  expect(env.DENO_JOBS).toBe(`4`)
   // Codex loads no harness-rules mod, so the engine puts the gh shim first on PATH itself.
   expect(env.PATH).toBe(`${HOME}/${GH_SHIM_DIR}:/usr/bin`)
   // Only the kept set reaches codex: no other host variable, whatever its name.
   expect(Object.keys(env).sort()).toEqual([
     `AGENT_RUN_ID`,
     `CODEX_HOME`,
+    `DENO_JOBS`,
     `ENGINE_RUN_ID`,
     `HOME`,
     `LANG`,
