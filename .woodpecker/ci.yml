@@ -118,13 +118,16 @@ steps:
     commands:
       # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      # An empty WIP claim can be green without running check. Reuse only a changed commit.
       - |
           if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
              [ "$${CI_PREV_PIPELINE_EVENT}" = pull_request ] &&
              [ "$${CI_PREV_PIPELINE_STATUS}" = success ] &&
              [ "$${CI_PREV_COMMIT_SHA}" = "$${CI_COMMIT_SHA}" ] &&
              [ "$${CI_PREV_COMMIT_REF}" = "$${CI_COMMIT_REF}" ] &&
-             [ "$${CI_PREV_COMMIT_REFSPEC}" = "$${CI_COMMIT_REFSPEC}" ]; then
+             [ "$${CI_PREV_COMMIT_REFSPEC}" = "$${CI_COMMIT_REFSPEC}" ] &&
+             change=$$(git diff-tree --name-only HEAD^ HEAD --) &&
+             [ -n "$$change" ]; then
             echo "check passed on this PR head"
           else
             deno task check

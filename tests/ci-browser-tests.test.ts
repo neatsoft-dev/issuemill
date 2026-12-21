@@ -737,11 +737,14 @@ Deno.test(`only ready PRs and edits without a matching live or green full run st
   ])
 })
 
-Deno.test(`wip.yml shares CI setup and secrets and always runs check directly`, async () => {
+Deno.test(`wip.yml shares CI setup and secrets and checks directly after the claim guard`, async () => {
   const ci = (await workflow()).steps!
   const wip = (await workflow(WIP)).steps!
   expect(wip).toEqual({
-    check: { ...ci.check, commands: [...ci.check.commands!.slice(0, -1), `deno task check`] },
+    check: {
+      ...ci.check,
+      commands: [expect.any(String), ...ci.check.commands!.slice(0, -1), `deno task check`],
+    },
     secrets: ci.secrets,
   })
 })

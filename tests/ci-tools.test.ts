@@ -100,6 +100,70 @@ Deno.test(`the tools image copies only from pinned stages and smoke tests the in
   ) expect(dockerfile).toContain(command)
 })
 
+Deno.test(`only a single empty claim skips WIP install and check`, async () => {
+  const wip = parse(await Deno.readTextFile(`.woodpecker/wip.yml`)) as { steps: typeof steps }
+  const commands = wip.steps.check.commands.join("\n").replaceAll("$$", "$")
+  const result = await new Deno.Command(`sh`, {
+    args: [
+      `-ec`,
+      `dir=$(mktemp -d)
+trap 'find "$dir" -delete' EXIT
+cd "$dir"
+git init -q
+git config user.email ci@example.com
+git config user.name CI
+commit() { git commit -qm test --allow-empty; }
+timeout() { shift; "$@"; }
+deno() { echo "$*"; }
+check() (
+  CI_COMMIT_SHA=$(git rev-parse HEAD)
+  CI_COMMIT_TARGET_BRANCH=$1
+  ${commands}
+)
+touch tracked
+git add tracked
+commit
+git update-ref refs/remotes/origin/main HEAD
+commit
+echo claim
+check main
+echo comparison-error
+(git() { if [ "$1" = diff ]; then return 128; fi; command git "$@"; }; check main)
+echo unknown
+check missing
+echo deleted
+git checkout -q --detach refs/remotes/origin/main
+git rm -q tracked
+commit
+check main
+echo subsequent
+commit
+check main
+echo reverted
+git checkout refs/remotes/origin/main -- tracked
+commit
+check main`,
+    ],
+    clearEnv: true,
+  }).output()
+  expect(result.success, new TextDecoder().decode(result.stderr)).toBe(true)
+  const run = [`install --frozen`, `task check`]
+  expect(new TextDecoder().decode(result.stdout).trim().split("\n")).toEqual([
+    `claim`,
+    `Skipping install and check for an empty claim`,
+    `comparison-error`,
+    ...run,
+    `unknown`,
+    ...run,
+    `deleted`,
+    ...run,
+    `subsequent`,
+    ...run,
+    `reverted`,
+    ...run,
+  ])
+})
+
 Deno.test(`only a successful PR check on the same head and target can replace check on edit`, async () => {
   const ci = parse(await Deno.readTextFile(`.woodpecker/ci.yml`)) as { steps: typeof steps }
   const command = ci.steps.check.commands.at(-1)!.replaceAll("$$", "$")
@@ -115,11 +179,12 @@ Deno.test(`only a successful PR check on the same head and target can replace ch
     CI_PREV_COMMIT_REFSPEC: `target`,
     CI_PREV_COMMIT_MESSAGE: `Ready`,
   }
-  const check = async (changes: Partial<typeof match>, reuse: boolean) => {
+  const check = async (changes: Partial<typeof match>, reuse: boolean, diff = `echo file`) => {
     const result = await new Deno.Command(`sh`, {
       args: [
         `-ec`,
         `PATH=/nonexistent
+git() { test "$*" = "diff-tree --name-only HEAD^ HEAD --" && ${diff}; }
 deno() { echo "deno $*"; }
 ${command}`,
       ],
@@ -135,6 +200,8 @@ ${command}`,
   }
   await check({}, true)
   await check({ CI_PREV_COMMIT_MESSAGE: `[WIP] Draft` }, true)
+  await check({ CI_PREV_COMMIT_MESSAGE: `[WIP] Draft` }, false, `true`)
+  await check({ CI_PREV_COMMIT_MESSAGE: `[WIP] Draft` }, false, `return 128`)
   await check({ CI_PIPELINE_EVENT: `pull_request` }, false)
   await check({
     CI_PREV_PIPELINE_EVENT: ``,

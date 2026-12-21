@@ -21,7 +21,9 @@ until it merges `main`, so the merge rule keeps it from merging before that.
 
 A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
 `secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan
-and always runs `deno task check` directly. Removing `[WIP]` from the title
+and skips dependency installation and `deno task check` only when Git proves the PR head is a
+single empty commit directly on its merge base with the target. A missing base or failed comparison
+runs both commands. The secret scan always runs. Removing `[WIP]` from the title
 starts `ci.yml` and `ci-browser.yml` without a new push (Woodpecker's `pull_request_metadata`
 event with the reason `edited`), and every later push runs them too. A commit pushed while the
 title starts with `[WIP]` has neither `ci/woodpecker/pr/ci` nor `ci/woodpecker/pr/ci-browser`. The
@@ -32,7 +34,8 @@ it. Putting `[WIP]` back without a push runs nothing and keeps the earlier statu
 For title and body edits, both workflows skip a duplicate when the
 previous pipeline on the target branch covers the same PR ref, refspec and commit and is pending,
 running or green with a ready title. An intervening pipeline can hide that match. A successful
-`pull_request` on that same head and target also lets the edit reuse `check` even after a WIP run.
+`pull_request` on that same head and target also lets the edit reuse `check` even after a WIP run
+if Git confirms the last commit changed the tree. This keeps an empty claim from replacing a check.
 Both required statuses still come from the full run.
 
 ```

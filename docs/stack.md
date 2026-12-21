@@ -393,8 +393,9 @@ baked into the build; the container writes them to `/config.json` when it starts
 Docker Compose for both local development and single-node production. Scaling is
 vertical, through per-service resource limits.
 
-CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml`, `check`
-only, while its title starts with `[WIP]`), push to `main`, version tag and nightly cron run on
+CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml` runs
+`secrets` and, except on an empty claim, `check` while its title starts with `[WIP]`),
+push to `main`, version tag and nightly cron run on
 `main`, and the browser steps in `.woodpecker/ci-browser.yml`, at the same time, on all of them
 but a push to `main`. In the browser workflow, `browser` and `e2e-smoke` run together.
 Lighthouse measures alone in the next stage, before the nightly `e2e-full` suite. See
