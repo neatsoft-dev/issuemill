@@ -580,6 +580,7 @@ export async function startingPass(
     batch?: { sql: postgres.Sql; scratch: ScratchPorts }
     replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
+    previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
   },
   starter: StarterDeps,
@@ -688,6 +689,7 @@ async function afterPass(
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
     mainQueue: deps.mainQueue,
+    previousBases: deps.previousBases,
     updates: deps.updates,
     checkouts,
     now: deps.now,

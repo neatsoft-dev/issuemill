@@ -141,6 +141,7 @@ interface Fakes {
   room?: LeadRoom
   merges?: FakeMergeMain
   mainQueue?: Map<string, string>
+  previousBases?: Map<string, string[]>
   updates?: Map<string, Promise<void>>
   checkouts?: CheckoutPorts
   /** The deploy marker's refusal; none by default. */
@@ -175,6 +176,7 @@ async function run(
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
     mainQueue: fakes.mainQueue,
+    previousBases: fakes.previousBases,
     updates: fakes.updates,
     checkouts: fakes.checkouts ?? null,
     now: () => ROOM_NOW,
@@ -1639,6 +1641,104 @@ const checked = (
   oid,
   state,
   contexts: contexts.map(([context, s]) => ({ context, state: s, targetUrl: `` })),
+})
+
+const PUSH_CI = `ci/woodpecker/push/ci`
+const pushed = checked(`SUCCESS`, OTHER, [PUSH_CI, `SUCCESS`])
+
+Deno.test(`#1767 one green PR lands per sweep even if GitHub still reports the previous green push`, async () => {
+  const pulls = Array.from({ length: 12 }, (_, i) => candidate({ pr: `${REPO}#${5 + i}` }))
+  const { fake, writes } = await run(pulls, (gh) => {
+    batch(gh, pulls.map((_, i) => snapshot({ number: 5 + i }, `SUCCESS`)))
+    gh.mainCommits.set(REPO, [pushed])
+    for (const { pr } of pulls) gh.mergeViews.set(pr, view({ baseRefOid: OTHER }))
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect(repoReads(fake).main).toHaveLength(2)
+  expect(fake.calls.filter((args) => args[2] === `view`)).toHaveLength(1)
+})
+
+Deno.test(`#1767 stale PR and main reads cannot reuse a green push across sweeps`, async () => {
+  const previousBases = new Map<string, string[]>()
+  const sweep = async (pr: string, tip: MainCommit) => {
+    const { writes } = await run([candidate({ pr })], (gh, fakes) => {
+      fakes.previousBases = previousBases
+      gh.mergeViews.set(pr, view({ baseRefOid: tip.oid }))
+      gh.mainCommits.set(REPO, [tip])
+    })
+    return writes
+  }
+  const next = `${REPO}#6`
+  expect(await sweep(PR, pushed)).toEqual([mergeOf()])
+  expect(await sweep(next, pushed)).toEqual([])
+  expect(await sweep(next, checked(`SUCCESS`, HEAD, [CI, `SUCCESS`]))).toEqual([])
+  expect(await sweep(next, { ...pushed, oid: HEAD })).toEqual([mergeOf(`6`)])
+  const third = `${REPO}#7`
+  expect(await sweep(third, pushed)).toEqual([])
+  expect(await sweep(third, { ...pushed, oid: MAIN_OID })).toEqual([mergeOf(`7`)])
+})
+
+Deno.test(`#1767 the next sweep waits for the push on the live base, even with other green checks`, async () => {
+  const baseRefOid = `e`.repeat(40)
+  for (
+    const tip of [
+      pushed,
+      commit(null, baseRefOid),
+      checked(`SUCCESS`, baseRefOid, [`ci/woodpecker/cron/ci`, `SUCCESS`]),
+      checked(`PENDING`, baseRefOid, [PUSH_CI, `PENDING`]),
+    ]
+  ) {
+    const { writes, log } = await run([candidate()], (gh) => {
+      gh.mergeViews.set(PR, view({ baseRefOid }))
+      gh.mainCommits.set(REPO, [tip, pushed])
+    })
+    expect(writes).toEqual([])
+    expect(log[0]).toContain(`held:`)
+  }
+  const next = await run([candidate()], (gh) => {
+    gh.mergeViews.set(PR, view({ baseRefOid }))
+    gh.mainCommits.set(REPO, [{ ...pushed, oid: baseRefOid }, pushed])
+  })
+  expect(next.writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#1767 a push restarted after the batch read holds the whole lane with one refresh`, async () => {
+  const pulls = [candidate(), candidate({ pr: `${REPO}#6` })]
+  const { fake, writes } = await run(pulls, (gh) => {
+    batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 }, `SUCCESS`)])
+    gh.mainCommits.set(REPO, [pushed])
+    for (const { pr } of pulls) gh.mergeViews.set(pr, view({ baseRefOid: OTHER }))
+    const exec = gh.exec
+    gh.exec = (args, opts) => {
+      if (args[2] === `view`) {
+        gh.mainCommits.set(REPO, [checked(`PENDING`, OTHER, [PUSH_CI, `PENDING`]), pushed])
+      }
+      return exec(args, opts)
+    }
+  })
+  expect(writes).toEqual([])
+  expect(repoReads(fake).main).toHaveLength(2)
+  expect(fake.calls.filter((args) => args[2] === `view`)).toHaveLength(1)
+})
+
+Deno.test(`#1767 a failed push still admits its reviewed repair alone`, async () => {
+  const { writes } = await run(
+    [candidate(), candidate({ pr: `${REPO}#6`, fixesRedMain: true })],
+    (gh) => {
+      gh.mainCommits.set(REPO, [redMain()[0], pushed])
+      gh.mergeViews.set(`${REPO}#6`, view({ baseRefOid: MAIN_OID }))
+    },
+  )
+  expect(writes).toEqual([mergeOf(`6`)])
+})
+
+Deno.test(`#1767 projects with only PR checks still merge multiple heads without extra reads`, async () => {
+  const { writes, fake } = await run([candidate(), candidate({ pr: `${REPO}#6` })], (gh) => {
+    gh.mainCommits.set(REPO, [checked(`SUCCESS`, OTHER, [CI, `SUCCESS`])])
+    gh.mergeViews.set(`${REPO}#6`, view())
+  })
+  expect(writes).toEqual([mergeOf(), mergeOf(`6`)])
+  expect(repoReads(fake).main).toHaveLength(2)
 })
 
 Deno.test(`a red main whose failed check passed on a newer pending commit does not hold the merge`, () => {

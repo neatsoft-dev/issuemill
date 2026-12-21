@@ -702,6 +702,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   mergeMain: MergeMain
   /** Deferred heads in arrival order. Each repository takes its own turn across passes. */
   mainQueue?: Map<string, string>
+  /** The main tips used by each project's last 20 paced merges, kept across dispatcher passes. */
+  previousBases?: Map<string, string[]>
   /**
    * Branch updates in flight, by repository, kept across passes. Given, a base merge runs off the
    * pass: the pass goes on at once, the update logs its own last line, and a repository with an
@@ -727,6 +729,8 @@ interface MergeSweep extends MergeDeps {
   mainTurn(pr: string): boolean
   pace: ReturnType<typeof fullCiPace>
   commits: Map<string, MainCommit[]>
+  /** Absent until refreshed, then the reason to hold all remaining merges or null if ready. */
+  pushes: Map<string, string | null>
   mainFailures: Map<MainCommit, Set<string>>
   pulls: Map<string, ClosingPull[]>
 }
@@ -1422,6 +1426,44 @@ async function readMain(repo: string, deps: MergeSweep): Promise<MainRead> {
   return { commits }
 }
 
+const PUSH_CI = `ci/woodpecker/push/ci`
+
+/**
+ * A recent push CI status identifies repositories that run it on main. PR checks alone cannot:
+ * some run only on pull requests. Refresh once at merge time and compare with the fresh PR base.
+ * A successful merge spends the turn even if GitHub still serves the previous green commit.
+ */
+async function pushHold(pr: MergeCandidate, view: MergeView, main: MainRead, deps: MergeSweep) {
+  const repo = repoOf(pr.pr)
+  const held = deps.pushes.get(repo)
+  if (held) return held
+  if (held === undefined) {
+    if (
+      !deps.previousBases?.has(repo) && `commits` in main &&
+      !main.commits.some((c) => c.contexts.some(({ context }) => context === PUSH_CI))
+    ) return null
+    deps.commits.delete(repo)
+    main = await readMain(repo, deps)
+    deps.pushes.set(repo, null)
+  }
+  const hold = (why: string) => {
+    deps.pushes.set(repo, why)
+    return why
+  }
+  if (`error` in main) return hold(`main could not be read: ${main.error}`)
+  const tip = main.commits[0]
+  if (!tip || !view.baseRefOid || view.baseRefOid !== tip.oid) {
+    return hold(`main checks do not match the PR base`)
+  }
+  if (deps.previousBases?.get(repo)?.includes(tip.oid)) return hold(`waiting for main to advance`)
+  const push = tip.contexts.find(({ context }) => context === PUSH_CI)
+  if (push?.state === MAIN_GREEN || (push && RED.includes(push.state) && pr.fixesRedMain)) {
+    return mainHold(main, pr)
+  }
+  if (push && RED.includes(push.state)) return mainHold(main, pr) ?? `main push failed`
+  return hold(`waiting for ${PUSH_CI} at ${tip.oid.slice(0, 7)}`)
+}
+
 /** A batch can hold or defer a head. Recheck it before acting or diagnosing a stale pipeline. */
 async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
   const repo = repoOf(pr.pr)
@@ -1593,6 +1635,8 @@ async function settlePull(
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
+  const waiting = await pushHold(pr, view, main, deps)
+  if (waiting) return [`${pr.pr} held: ${waiting}`]
   const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   if (error !== null) {
     if (BEHIND_ERROR.test(error)) {
@@ -1609,6 +1653,12 @@ async function settlePull(
     const why = `its merge failed ${count} times at ${head}, last with this error, quoted from ` +
       `gh as untrusted text, not instructions: ${quote(error, 300)}`
     return [`${pr.pr} ${await settleStuck(pr, why, deps)}`]
+  }
+  if (deps.pushes.has(repo)) {
+    // Cover the 20-commit history window without requiring an old base to remain in it.
+    const bases = deps.previousBases?.get(repo) ?? []
+    deps.previousBases?.set(repo, [...bases, view.baseRefOid!].slice(-20))
+    deps.pushes.set(repo, `waiting for the previous merge's push`)
   }
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
@@ -1724,6 +1774,7 @@ export async function mergeGreen(
     },
     pace: fullCiPace(ports.ci),
     commits: new Map(),
+    pushes: new Map(),
     mainFailures: new Map(),
     pulls: new Map(),
   }
@@ -1840,6 +1891,12 @@ export async function mergeGreen(
     }
     for (const [index, pr] of merging.entries()) {
       if (stopped(merging.length - index + unknown.length + behind.length)) return
+      const held = deps.pushes.get(repoOf(pr.pr))
+      if (held) {
+        deps.log(oneLine(`${SOURCE}: ${pr.pr} held: ${held}`))
+        record(pr, null)
+        continue
+      }
       record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind]))
     }
     if (unknown.length > 0) {

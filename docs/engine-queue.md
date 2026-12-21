@@ -1024,8 +1024,19 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
 (Woodpecker, CircleCI's OAuth integration); merge on green reads both from
 `statusCheckRollup`, and a check run counts only once it is `COMPLETED`. A green check concludes
-`SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
-does not hold a merge. A head that lacks main's newest commits but does not conflict merges as it
+`SUCCESS`, `NEUTRAL` or `SKIPPED`.
+
+When `ci/woodpecker/push/ci` appears on any of the 20 newest commits of main, the dispatcher
+merges at most one PR per pass for that repository. It refreshes main before merging and waits
+for that push check to pass on the PR's current base. Only a reviewed fix for red main may
+merge on a failed push. The dispatcher remembers the bases of its last 20 merges per repository
+until it restarts, so a stale green result on any of them cannot release another merge.
+A [reviewed batch](#reviewed-batches) is not held for the push check: it merges once its own
+combined checks pass and main's newest finished result is green.
+PR checks continue independently.
+Other projects still use the newest finished result while newer checks run.
+
+A head that lacks main's newest commits but does not conflict merges as it
 is, without another CI run, when the repository allows it (`mergeStateStatus` is not `BEHIND`):
 the owner chose merge speed over the rare case of two green PRs that break main together, which the
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
