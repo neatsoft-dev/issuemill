@@ -134,9 +134,6 @@ export async function runTick(
 async function runDry(deps: TickDeps): Promise<Outcome> {
   try {
     const result = await dryTick({ ...deps, github: readOnlyGitHub(deps.github) })
-    if (!result) {
-      return { code: 0, body: { success: true, output: { skipped: `another tick runs` } } }
-    }
     const output = {
       dryRun: true,
       decisions: result.decisions.map((d) => ({ ...d, kind: KINDS[d.kind] })),
@@ -151,8 +148,8 @@ async function runDry(deps: TickDeps): Promise<Outcome> {
 /**
  * `engine:tick`: runs one tick and records it, starting nothing. `--dry-run` instead prints what
  * the tick would decide now and why, by the tick's own code, writing nothing to the database or
- * GitHub. Any other argument answers exit code 2 and runs nothing. A tick another one holds back
- * answers 0 with `skipped`; a failure (Postgres or `gh` away) answers 1.
+ * GitHub; it takes no tick lock, so it prints while another tick runs. Any other argument answers
+ * exit code 2 and runs nothing. A real tick another one holds back answers 0 with `skipped`; a failure (Postgres or `gh` away) answers 1.
  */
 export async function main(args: readonly string[], deps: TickDeps): Promise<Outcome> {
   if (args.length === 1 && args[0] === `--dry-run`) return await runDry(deps)

@@ -1245,6 +1245,28 @@ Deno.test(`a tick another tick holds back writes nothing`, async () => {
   })
 })
 
+Deno.test(`the dry run prints the plan while another tick holds the lock`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('engine-queue-tick:' || current_schema()))`
+      const dry = await main([`--dry-run`], deps(sql, fake))
+      expect(dry.code).toBe(0)
+      expect(dry.body).toMatchObject({
+        success: true,
+        output: {
+          dryRun: true,
+          decisions: [{ kind: `would_start`, issue: `${SHOP}#1` }],
+        },
+      })
+    })
+    expect(fake.calls.filter((argv) => !isRead(argv))).toEqual([])
+    expect(await decisions(sql)).toEqual([])
+    expect(await items(sql)).toEqual([])
+  })
+})
+
 Deno.test(`the dry run prints the tick's decisions and keeps nothing, in the database or on GitHub`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)

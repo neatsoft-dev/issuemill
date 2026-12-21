@@ -793,7 +793,10 @@ decision, queue row, claim or change notice stays, and its GitHub port passes on
 its read list and refuses every other, a write added later too, except the methods every object
 inherits, such as `toString` (`readOnlyGitHub` in
 `read-only.ts`): a pass that would write fails with `a dry run writes
-nothing to GitHub: <method>` instead. It skips the steps that run before the transaction and
+nothing to GitHub: <method>` instead. It takes no tick lock, so it prints the plan while a real
+tick runs; beside that pass it waits for a row the pass is writing, and fails with a serialization
+error if the pass commits a change to a row it then writes, while the real pass only waits for its
+rollback. It skips the steps that run before the transaction and
 write outside it (the "Waiting on you" read, the gate sweep, the owner's answers and notes) and
 the pin bump, so what those would add shows only on the next real pass.
 

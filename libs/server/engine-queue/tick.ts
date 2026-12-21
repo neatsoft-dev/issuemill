@@ -477,11 +477,14 @@ class DryPass extends Error {
  * GitHub (the "Waiting on you" read, the gate sweep, the owner's answers and notes, the
  * `needs-decision` removal), and runs no pin bump, so a pending answer or a newly gate-passed PR
  * shows only on the next real pass. `deps.github` must refuse writes (`readOnlyGitHub`): a write
- * the pass would make throws, and the dry pass with it. Answers `null` when another tick holds the
- * lock.
+ * the pass would make throws, and the dry pass with it. It takes no tick lock, so it runs while a
+ * real tick holds it. Run beside a real pass, a row that pass is writing makes it wait for that
+ * pass, and it can fail with a serialization error if that pass commits a change to a row it then
+ * writes (REPEATABLE READ); the real pass only waits for the dry one's rollback and never fails
+ * from it.
  */
-export async function dryTick(deps: TickDeps): Promise<TickResult | null> {
-  return await onePass({ ...deps, pins: undefined }, deps.now())
+export async function dryTick(deps: TickDeps): Promise<TickResult> {
+  return (await onePass({ ...deps, pins: undefined }, deps.now()))!
 }
 
 /**
@@ -514,7 +517,7 @@ async function onePass(
   lines.push(...answers.lines)
   if (!dry) lines.push(...await reopenRefused(deps.sql, deps.github))
   const run = deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
-    if (!await lockTick(tx)) return null
+    if (!dry && !await lockTick(tx)) return null
     // Before the rows are read and the stops, so a paused pass frees an expired claim too.
     const expired = await expireClaims(tx, now)
     if (!expired) lines.push(`lease expiry left for the next pass: a claim changed during the pass`)
