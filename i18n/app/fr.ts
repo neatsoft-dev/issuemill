@@ -2745,6 +2745,7 @@ export default {
     "other": "PR",
   },
   "EngineOverview.waitsOn": "Attend",
+  "EngineOverview.skipped": "Ignoré :",
   "EngineOverview.waitingTitle": "Vous attend",
   "EngineOverview.waitingCount": "{items} dans {projects}.",
   "EngineOverview.items": {

@@ -917,7 +917,8 @@ function Relations(
 
 /**
  * A queue item: its mark, issue and title, then what its status means; a waiting item adds what it
- * waits on, and a blocked one the reason its last run gave. The whole row opens its issue; the
+ * waits on, and a blocked one the reason its last run gave; a queued or waiting item the tick's last
+ * pass skipped adds that reason, as the engine wrote it. The whole row opens its issue; the
  * issues it waits on are links of their own above it.
  */
 function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps }): JSX.Element {
@@ -964,6 +965,15 @@ function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps
                   <IssueLink issue={issue} from={item.issue} class={WAITS_ON_LINK} />
                 </span>
               ))}
+            </span>
+          )
+          : null}
+        {item.skipped && (item.status === `queued` || item.status === `waiting`)
+          ? (
+            <span class="text-sm text-muted wrap-anywhere" data-e2e="project-queue-skipped">
+              {t.t(`EngineOverview.skipped`)}
+              {` `}
+              <span dir="auto">{item.skipped}</span>
             </span>
           )
           : null}

@@ -143,6 +143,7 @@ import {
   recordLoadHold,
   recordParked,
   recordPass,
+  recordSkips,
   registeredProjects,
   saveBlockerStates,
   savePlan,
@@ -668,6 +669,7 @@ async function onePass(
       !(decision.issue && kept.has(decision.issue) && ROW_KINDS.includes(decision.kind))
     )
     await insertDecisions(tx, tickId, recorded, now, live)
+    await recordSkips(tx, recorded, kept)
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     const own = liveMains(await readRedStreaks(tx), live)

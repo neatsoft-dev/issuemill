@@ -2761,6 +2761,7 @@ export default {
     "other": "PR",
   },
   "EngineOverview.waitsOn": "Ждёт",
+  "EngineOverview.skipped": "Пропущено:",
   "EngineOverview.waitingTitle": "Нужны вы",
   "EngineOverview.waitingCount": "{items} в {projects}.",
   "EngineOverview.items": {

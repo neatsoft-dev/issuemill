@@ -388,6 +388,101 @@ Deno.test(`a shadow project's skipped items stay rows for the parity and shadow 
   })
 })
 
+/** Each queue item's last skip reason and the row's version, as `recordSkips` leaves them. */
+const skipReasons = (sql: postgres.Sql) =>
+  sql`SELECT issue, skip_reason, updated_at, xmin::text AS version FROM queue_items
+    ORDER BY issue`
+
+Deno.test(`a live item the load hold skips keeps the hold's reason on its row`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await tick(deps(sql, github(P1(1)), BUSY))
+    const [row] = await skipReasons(sql)
+    expect(row.skip_reason).toContain(`held: ${WHY}`)
+  })
+})
+
+Deno.test(`a live item its project's lead limit skips keeps that reason, and the started item none`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    await tick(deps(sql, github(P1(1), P1(2))))
+    expect((await skipReasons(sql)).map((row) => [row.issue, row.skip_reason])).toEqual([
+      [`${SHOP}#1`, null],
+      [`${SHOP}#2`, `shop has 1 of 1 lead runs`],
+    ])
+  })
+})
+
+Deno.test(`a queued item the pass never reached after a ceiling stop keeps the stop's reason`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 5)
+    await ownUsage(sql)
+    await meta(sql, `max_leads`, `5`)
+    await ownCeiling(sql, 1)
+    await tickTwo(sql)
+    expect((await skipReasons(sql)).map((row) => [row.issue, row.skip_reason])).toEqual([
+      [`${SHOP}#1`, null],
+      [`${SHOP}#2`, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`a pass that cannot take the lock leaves the last pass's skip reasons`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await tick(deps(sql, github(P1(1)), BUSY))
+    const before = await skipReasons(sql)
+    expect(before[0].skip_reason).not.toBeNull()
+    await sql.begin(async (holder) => {
+      expect(await lockTick(holder)).toBe(true)
+      // Without the lock this pass would start the item and clear its reason.
+      expect(await tick(deps(sql, github(P1(1))))).toBeNull()
+    })
+    expect(await skipReasons(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a dry pass leaves the last pass's skip reasons`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await tick(deps(sql, github(P1(1)), BUSY))
+    const before = await skipReasons(sql)
+    expect(before[0].skip_reason).not.toBeNull()
+    await dryTick(deps(sql, github(P1(1))))
+    expect(await skipReasons(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`an item skipped in one pass and started in the next has no skip reason`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await tick(deps(sql, github(P1(1)), BUSY))
+    expect((await skipReasons(sql))[0].skip_reason).not.toBeNull()
+    await tick(deps(sql, github(P1(1))))
+    expect((await skipReasons(sql))[0].skip_reason).toBeNull()
+  })
+})
+
+Deno.test(`the same skip reason twice leaves the row as it was`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await tick(deps(sql, github(P1(1)), BUSY))
+    const [first] = await skipReasons(sql)
+    expect(first.skip_reason).not.toBeNull()
+    await tick(deps(sql, github(P1(1)), BUSY))
+    const [second] = await skipReasons(sql)
+    expect(second.skip_reason).toBe(first.skip_reason)
+    expect(second.updated_at).toEqual(first.updated_at)
+    expect(second.version).toBe(first.version)
+  })
+})
+
 Deno.test(`a pass writes one summary row: its start, duration and every kind it decided`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)

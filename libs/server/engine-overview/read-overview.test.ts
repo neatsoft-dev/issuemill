@@ -69,6 +69,7 @@ const queueItem = (project: string): EngineQueueItem => ({
   status: `queued`,
   source: `backlog`,
   reason: null,
+  skipped: null,
   attempts: 0,
   prs: [],
   waitsOn: [],

@@ -2219,6 +2219,7 @@ export default {
     "other": "拉取请求",
   },
   "EngineOverview.waitsOn": "等待",
+  "EngineOverview.skipped": "已跳过：",
   "EngineOverview.waitingTitle": "需要你处理",
   "EngineOverview.waitingCount": "{projects}中有 {items}。",
   "EngineOverview.items": {

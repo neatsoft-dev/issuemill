@@ -106,6 +106,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
         status: `waiting`,
         source: `p1`,
         reason: null,
+        skipped: null,
         attempts: 1,
         prs: [`https://github.com/spy4x/seed/pull/41`, `javascript:alert(1)`],
         waitsOn: [`spy4x/seed#39`],

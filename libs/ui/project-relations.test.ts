@@ -18,6 +18,7 @@ const item = (
   status,
   source: `backlog`,
   reason: null,
+  skipped: null,
   attempts: 0,
   prs: [],
   waitsOn: [],

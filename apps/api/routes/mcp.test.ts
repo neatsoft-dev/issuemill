@@ -287,6 +287,7 @@ describe("MCP route", () => {
         source: "plan",
         attempts: 0,
         reason: null,
+        skipped: null,
         prs: [],
         waitsOn: [],
         blockers: [],

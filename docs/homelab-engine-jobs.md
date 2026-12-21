@@ -61,8 +61,9 @@ Lead runs start from an empty environment and still use the keyring.
 
 A systemd user service runs the new engine's tick as soon as a lead slot frees, after a settings
 change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)). Each
-pass writes its decision rows to `tick_decisions`, but none for a live project's skipped items,
-and one summary row to `tick_passes` ([what a pass writes](engine-queue.md#what-a-pass-writes)). A project in shadow mode, which every project is
+pass writes its decision rows to `tick_decisions`, but none for a live project's skipped items
+(`queue_items.skip_reason` keeps the last pass's reason), and one summary row to `tick_passes`
+([what a pass writes](engine-queue.md#what-a-pass-writes)). A project in shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where `claude` is.

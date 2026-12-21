@@ -1919,6 +1919,53 @@ Deno.test(`a pass records no drop of an item a planning run re-ranks during the 
   })
 })
 
+Deno.test(`a pass commits and leaves every skip reason when a planning run re-ranks a row during it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Queued)
+    await sql`UPDATE queue_items SET skip_reason = 'held: load' WHERE issue = ${ISSUE}`
+    // The pass saves no row of this done one, but would clear its reason, and it changes under it.
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
+        skip_reason, planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/shop#9', 'shop', 'Old', 'p1', 2, ${QueueStatus.Done},
+        'stale', ${NOW}, ${NOW})`
+    const log = await passWith(
+      sql,
+      writtenDuringPass(
+        sql,
+        (other) => other`UPDATE queue_items SET rank = 7 WHERE issue = 'acme/shop#9'`,
+      ),
+    )
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
+    expect([...await sql`SELECT 1 FROM tick_passes`].length).toBe(1)
+    const rows = await sql`SELECT issue, skip_reason FROM queue_items ORDER BY issue`
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { issue: ISSUE, skip_reason: `held: load` },
+      { issue: `acme/shop#9`, skip_reason: `stale` },
+    ])
+  })
+})
+
+Deno.test(`a pass records the skip reasons of other rows beside a kept row's last reason`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await queueRow(sql, QueueStatus.Queued)
+    await sql`UPDATE queue_items SET skip_reason = 'held: load' WHERE issue = ${ISSUE}`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
+        skip_reason, planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/shop#9', 'shop', 'Old', 'p1', 2, ${QueueStatus.Done},
+        'stale', ${NOW}, ${NOW})`
+    const gh = shopGh()
+    gh.views.set(ISSUE, { ...gh.view(issue(1, [`p1-critical`]), `acme/shop`), state: `CLOSED` })
+    await passWith(sql, writtenDuringPass(sql, rerankIssue), ghCli(gh.exec))
+    const rows = await sql`SELECT issue, skip_reason FROM queue_items ORDER BY issue`
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { issue: ISSUE, skip_reason: `held: load` },
+      { issue: `acme/shop#9`, skip_reason: null },
+    ])
+  })
+})
+
 const RELEASE_ENTRY = { pr: `acme/libs#7`, head: `a`.repeat(40), release: `minor` }
 
 Deno.test(`a pass leaves a merged item for the next pass when a planning run re-ranks it`, async () => {

@@ -79,6 +79,7 @@ const item = (over: Partial<EngineQueueItem> = {}): EngineQueueItem => ({
   status: `queued`,
   source: ``,
   reason: null,
+  skipped: null,
   attempts: 0,
   prs: [],
   waitsOn: [],
@@ -922,6 +923,27 @@ describe(`A project's sections`, () => {
     ])
     expect(rows[0]).toContain(`CI failed twice`)
     expect(text(`project-queue-waits`)).toBe(`Waits on #99`)
+  })
+
+  it(`says why the tick skipped a queued or waiting item, and says nothing for an item not skipped`, async () => {
+    const reason = `shop waits for 3 running leads to finish, held: CI backlog 6 pending over 4`
+    await mount({
+      overview: overview({
+        queue: {
+          counts: {},
+          open: [
+            item({ issue: `acme/shop#110`, skipped: reason }),
+            item({ issue: `acme/shop#111`, status: `waiting`, skipped: `held: busy` }),
+            item({ issue: `acme/shop#112` }),
+            item({ issue: `acme/shop#113`, status: `claimed`, skipped: `stale` }),
+          ],
+        },
+      }),
+    })
+    expect(all(`project-queue-skipped`).map((line) => line.textContent)).toEqual([
+      `Skipped: ${reason}`,
+      `Skipped: held: busy`,
+    ])
   })
 
   it(`says why each queued or claimed item is queued, from its source`, async () => {

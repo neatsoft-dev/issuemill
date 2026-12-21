@@ -2362,6 +2362,9 @@ CREATE TABLE queue_items (
     -- The Woodpecker pipelines a parked run waits on (spy4x/ringmaster-next#223): a JSON list of
     -- `{ pipeline, after, pendingSince }`, cleared once they settle; NULL for none.
     watches JSONB,
+    -- The reason of the item's `skipped` decision in the last pass, or of that pass's stop when it
+    -- ended before reaching the item. NULL when the pass did not skip it.
+    skip_reason TEXT,
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
     CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),

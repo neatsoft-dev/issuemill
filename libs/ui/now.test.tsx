@@ -369,6 +369,7 @@ describe(`Now's alarms`, () => {
       status: `blocked`,
       source: `backlog`,
       reason: null,
+      skipped: null,
       attempts: 2,
       prs: [],
       waitsOn: [],

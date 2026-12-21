@@ -2843,6 +2843,7 @@ export default {
     "other": "طلبات الدمج",
   },
   "EngineOverview.waitsOn": "ينتظر",
+  "EngineOverview.skipped": "تم تخطيه:",
   "EngineOverview.waitingTitle": "بحاجة إليك",
   "EngineOverview.waitingCount": "{items} في {projects}.",
   "EngineOverview.items": {

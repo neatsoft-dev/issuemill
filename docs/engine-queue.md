@@ -398,9 +398,10 @@ Any other database error still fails the whole pass, which starts nothing.
    cycle, where following the issues each waiting item waits on leads back to it, adds the
    shortest one: `; a wait cycle holds it: a → b → a`, so a lead or the owner breaks it. A lead
    run that ends
-   `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It takes no slot and counts in no total, so the pass ends as it
-   would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)); a
-   live project's is no row ([what a pass writes](#what-a-pass-writes)).
+   `waiting` with no wait leaves the same in the row's `reason`, before the run's summary. It
+   takes no slot and counts in no total, so the pass ends as it would without the row. The parity
+   report reads it ([engine-parity.md](engine-parity.md)); a live project's is no row, but its
+   `queue_items.skip_reason` ([what a pass writes](#what-a-pass-writes)).
    **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
    in the order of [the ranking](#the-ranking)), then gets one row:
    - `skipped`, checked before everything else and any GitHub read: its project has no row in
@@ -552,6 +553,16 @@ A planning refusal stays a row, read to write each refusal once
 ([below](#planning-runs-on-a-live-project)), and so does every skipped decision of a shadow
 project, which the parity and shadow reports read. The pass's output still lists every decision,
 and the dispatcher reads them all ([Trouble pushes](#trouble-pushes)).
+
+A live project's skip is kept as `queue_items.skip_reason`, set in the same transaction by one
+UPDATE per pass: an item's first `skipped` decision gives its reason; a queued or waiting item the
+pass has no decision on, because a pass-wide `stopped` decision, such as the full lead ceiling or
+a pause, ended the walk first, gets that stop's reason; any other item gets `NULL`. Only a row
+whose value changes is written, and never its `updated_at`. A row another writer changed during
+the pass keeps its last reason, and if the UPDATE meets such a change every reason stays as the
+last pass left it, for the next pass to write. A pass refused by the tick lock and a dry pass write
+nothing, so the last pass's reasons stay. The project page's queue shows the reason of a queued or
+waiting item.
 
 Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHub reads), its
 `duration_ms` up to that write, its decisions counted by kind (`counts`, keyed by the
@@ -2334,7 +2345,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
-| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
+| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, `skip_reason` (why the last pass skipped it), blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](#what-a-pass-writes)) |
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |

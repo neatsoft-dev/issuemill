@@ -412,6 +412,11 @@ export interface EngineQueueItem {
    */
   source: string
   reason: string | null
+  /**
+   * Why the tick's last pass skipped the item, as the engine wrote it; null when it was not
+   * skipped or the item comes from the old engine.
+   */
+  skipped: string | null
   attempts: number
   /** The PRs in the answer of the item's last run. */
   prs: string[]

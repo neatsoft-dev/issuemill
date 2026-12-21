@@ -356,6 +356,47 @@ export async function insertDecisions(
   }`
 }
 
+/**
+ * Sets every `queue_items.skip_reason` to what one pass decided, in one UPDATE: the reason of the
+ * item's first `skipped` decision; else NULL when the pass decided anything else about it (a start,
+ * a drop); else, for a queued or waiting item the pass did not reach, the reason of its pass-wide
+ * `stopped` decision. A row whose value stays is not written, and `updated_at` never is, as
+ * {@link saveUnlessChanged} guards on it. A live project's skip is no `tick_decisions` row
+ * ({@link insertDecisions}), so this is where the last pass's reason is kept. It reads only rows
+ * that are queued or waiting, that a decision names, or that hold a reason to clear. A `kept` row
+ * (one a later writer changed, {@link keptLine}) is left out and keeps its last reason. The UPDATE
+ * runs in {@link unlessChanged}: if another row changed during the pass it is undone, every reason
+ * stays as the last pass left it, and the next pass writes them.
+ */
+export async function recordSkips(
+  tx: postgres.TransactionSql,
+  decisions: readonly Decision[],
+  kept: ReadonlySet<string>,
+): Promise<void> {
+  const about = decisions.filter((decision) => decision.issue !== null)
+  const stop = decisions.find((decision) =>
+    decision.kind === DecisionKind.Stopped && decision.project === null && decision.issue === null
+  )
+  await unlessChanged(tx, (inner) =>
+    inner`
+    WITH decided AS (
+      SELECT DISTINCT ON (issue) issue, reason
+      FROM unnest(${about.map((decision) => decision.issue)}::text[], ${
+      about.map((decision) => decision.kind === DecisionKind.Skipped ? decision.reason : null)
+    }::text[]) WITH ORDINALITY AS d(issue, reason, n)
+      ORDER BY issue, reason IS NULL, n)
+    UPDATE queue_items i SET skip_reason = want.reason
+    FROM (
+      SELECT q.id, CASE WHEN decided.issue IS NOT NULL THEN decided.reason
+        WHEN q.status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
+        THEN ${stop?.reason ?? null}::text END AS reason
+      FROM queue_items q LEFT JOIN decided ON decided.issue = q.issue
+      WHERE q.issue <> ALL(${[...kept]}::text[]) AND (decided.issue IS NOT NULL
+        OR q.skip_reason IS NOT NULL OR q.status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting}))
+    ) want
+    WHERE want.id = i.id AND i.skip_reason IS DISTINCT FROM want.reason`)
+}
+
 /** How long the tick keeps inactive history in its working set. */
 export const TICK_KEEP_MS = 30 * 86_400_000
 

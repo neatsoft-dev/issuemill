@@ -30,14 +30,14 @@ const REPO_OF_ISSUE = String.raw`^[\w.-]+/([\w.-]+)#\d+$`
  */
 export function queueRows(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
   return sql`(
-    SELECT q.issue, q.title, q.status, q.source, q.reason, q.attempts, q.waits_on, q.rank,
-      r.result -> 'prs' AS prs
+    SELECT q.issue, q.title, q.status, q.source, q.reason, NULL::text AS skip_reason, q.attempts,
+      q.waits_on, q.rank, r.result -> 'prs' AS prs
     FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
     WHERE NOT EXISTS (SELECT 1 FROM queue_projects p
       WHERE NOT p.shadow AND p.project = substring(q.issue FROM ${REPO_OF_ISSUE}))
     UNION ALL
     SELECT i.issue, i.title, ${sql.json(STATUS_NAMES)} ->> i.status::text, i.source, i.reason,
-      i.attempts, to_jsonb(i.waits_on), i.rank, r.result -> 'prs'
+      i.skip_reason, i.attempts, to_jsonb(i.waits_on), i.rank, r.result -> 'prs'
     FROM queue_items i JOIN queue_projects p ON p.project = i.project AND NOT p.shadow
       LEFT JOIN runs r ON r.id = i.run_id) q`
 }
@@ -74,13 +74,14 @@ export async function readQueue(
       status: string
       source: string
       reason: string | null
+      skipReason: string | null
       attempts: number
       waitsOn: unknown
       prs: unknown
     }[]
   >`
-    SELECT q.issue, q.title, q.status, q.source, q.reason, q.attempts, q.waits_on AS "waitsOn",
-      q.prs
+    SELECT q.issue, q.title, q.status, q.source, q.reason, q.skip_reason AS "skipReason", q.attempts,
+      q.waits_on AS "waitsOn", q.prs
     FROM ${queueRows(sql)}
     WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
     ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
@@ -96,6 +97,7 @@ export async function readQueue(
       status: row.status,
       source: row.source,
       reason: row.reason,
+      skipped: row.skipReason,
       attempts: row.attempts,
       prs: stringList(row.prs),
       waitsOn: stringList(row.waitsOn),

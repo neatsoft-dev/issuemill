@@ -2683,6 +2683,7 @@ export default {
     "other": "PR",
   },
   "EngineOverview.waitsOn": "Espera a",
+  "EngineOverview.skipped": "Omitido:",
   "EngineOverview.waitingTitle": "Te necesita",
   "EngineOverview.waitingCount": "{items} en {projects}.",
   "EngineOverview.items": {

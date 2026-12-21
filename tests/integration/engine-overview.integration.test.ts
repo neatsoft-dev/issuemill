@@ -187,6 +187,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
           status: `blocked`,
           source: `milestone:Issuemill on Seed`,
           reason: `needs the owner`,
+          skipped: null,
           attempts: 2,
           prs: [`https://github.com/acme/seed/pull/9`],
           waitsOn: [],
@@ -198,6 +199,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
           status: `waiting`,
           source: `milestone:Issuemill on Seed`,
           reason: `blocked by acme/ringmaster#61`,
+          skipped: null,
           attempts: 0,
           prs: [],
           waitsOn: [`acme/ringmaster#61`],
@@ -1141,6 +1143,27 @@ Deno.test(`each listed queue item carries its open blockers from both engines' l
       expect(queue.open.map((item) => [item.issue, item.blockers]), String(shown))
         .toEqual(expected)
     }
+  })
+})
+
+Deno.test(`a listed queue item carries the tick's skip reason, and a mirrored item none`, async () => {
+  await withSchema(async (sql, app) => {
+    const at = new Date(FIXTURE_NOW)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${at})`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
+        planned_at, updated_at, skip_reason)
+      VALUES (${uuidV7()}, 'spy4x/seed#1', 'seed', 't', 'plan', 1, ${QueueStatus.Queued},
+        ${at}, ${at}, 'held: CI backlog'),
+        (${uuidV7()}, 'spy4x/seed#2', 'seed', 't', 'plan', 2, ${QueueStatus.Queued},
+        ${at}, ${at}, NULL)`
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+      VALUES ('acme/other#3', 't', 'github', 3, 'queued', ${at}, ${at})`
+    const queue = await readQueue(app, null, null)
+    expect(queue.open.map((item) => [item.issue, item.skipped])).toEqual([
+      [`spy4x/seed#1`, `held: CI backlog`],
+      [`spy4x/seed#2`, null],
+      [`acme/other#3`, null],
+    ])
   })
 })
 

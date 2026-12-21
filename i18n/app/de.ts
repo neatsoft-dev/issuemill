@@ -2614,6 +2614,7 @@ export default {
     "other": "PRs",
   },
   "EngineOverview.waitsOn": "Wartet auf",
+  "EngineOverview.skipped": "Übersprungen:",
   "EngineOverview.waitingTitle": "Braucht dich",
   "EngineOverview.waitingCount": "{items} in {projects}.",
   "EngineOverview.items": {

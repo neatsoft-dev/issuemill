@@ -25,8 +25,9 @@ and stop reason. Why an item started, waited or was dropped is in the table
 `tick_decisions` (`issue`, `at`, `kind`, `reason`; kind 2 skipped, 3 waiting, 4 dropped, 5
 stopped, 14 start, 15 continue, 16 plan), never in the journal: read it there with
 `WHERE issue = '<owner/repo#n>'` and a `LIMIT`; it keeps 30 days. A live project's skipped item
-(kind 2) is no row: its `queue_items` row says what it waits on, the waits in `waits_on`, or, with
-none, that it waits until its issue changes or for 24 hours, before the run's summary in `reason`.
+(kind 2) is no row: its `queue_items.skip_reason` holds the last pass's reason, and its row says
+what it waits on, the waits in `waits_on`, or, with none, that it waits until its issue changes or
+for 24 hours, before the run's summary in `reason`.
 
 {{deployed}} The start folder is a deployed copy with no git history, so `git` cannot read it
 and is refused: judge whether a merged fix is live by that commit.

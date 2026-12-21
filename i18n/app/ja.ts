@@ -2414,6 +2414,7 @@ export default {
     "other": "PR",
   },
   "EngineOverview.waitsOn": "依存先",
+  "EngineOverview.skipped": "スキップ済み：",
   "EngineOverview.waitingTitle": "対応が必要なこと",
   "EngineOverview.waitingCount": "{items}（{projects}）。",
   "EngineOverview.items": {
