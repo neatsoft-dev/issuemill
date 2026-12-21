@@ -7,6 +7,7 @@
 import { RepositoryName } from "@domain/engine"
 import { checkoutOf, install, ownerRepo } from "@server/engine-settings/install.ts"
 import { type } from "arktype"
+import { pipelineRef } from "./ci-flake.ts"
 import { gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
   checkState,
@@ -17,6 +18,7 @@ import {
   readRepos,
 } from "./github.ts"
 import { checksHold, NO_RULE } from "./merge-green.ts"
+import { OWNER_LABELS } from "./owner-held.ts"
 import { safeBranch, stepsOf } from "./scratch-tree.ts"
 
 const OID = /^[0-9a-f]{40}$/
@@ -24,8 +26,13 @@ const OpenHeads = type(`string.json.parse`).to(
   type({ number: `number.integer > 0`, headRefOid: OID }).array(),
 )
 
+/** The owner can pause either a source or the combined PR. */
+export const ownerHeld = (view: MergeView) =>
+  view.labels?.some(({ name }) => OWNER_LABELS.includes(name))
+
 /** Refuse uncertain reads, including a full page that gh may have truncated. */
-function hold(view: MergeView, required: string[]): string | null {
+export function sourceHold(view: MergeView, required: string[]): string | null {
+  if (ownerHeld(view)) return `owner label`
   if (view.author?.login !== install().owner || view.isCrossRepository) {
     return `not an owner PR in this repository`
   }
@@ -35,7 +42,8 @@ function hold(view: MergeView, required: string[]): string | null {
   ) return `not an open, ready source PR`
   if (
     view.baseRefName !== `main` || !safeBranch(view.headRefName) ||
-    view.mergeable !== `MERGEABLE` || ![`BEHIND`, `CLEAN`].includes(view.mergeStateStatus)
+    view.mergeable !== `MERGEABLE` ||
+    ![`BEHIND`, `CLEAN`, `UNSTABLE`].includes(view.mergeStateStatus)
   ) {
     return `not mergeable into main`
   }
@@ -43,39 +51,49 @@ function hold(view: MergeView, required: string[]): string | null {
     !OID.test(view.headRefOid) || !view.comments || view.comments.length >= 100 ||
     gatePassedHead(view.comments) !== view.headRefOid
   ) return `no verified gate on this head`
-  const checks = view.statusCheckRollup
+  return batchChecks(view, required)
+}
+
+/** Require success even for optional checks. Only an obsolete Woodpecker WIP result is exempt. */
+export function batchChecks(view: MergeView, required: string[]): string | null {
+  const all = view.statusCheckRollup
+  if (!required.length || !all || all.length >= 100) return `incomplete checks`
+  const checks = all.filter((c) => (c.name ?? c.context) !== `ci/woodpecker/pr/wip`)
   if (
-    !checks || checks.length >= 100 ||
+    (view.mergeStateStatus === `UNSTABLE` && checks.length === all.length) ||
     checks.some((c) =>
       checkState(c) !== `SUCCESS` || (c.name ? c.status !== `COMPLETED` : !c.context)
     )
   ) return `incomplete or unsuccessful checks`
+  let pipeline: string | undefined
+  for (const check of checks) {
+    const name = check.name ?? check.context ?? ``
+    if (!name.startsWith(`ci/woodpecker/pr/`) || !required.includes(name)) continue
+    const ref = pipelineRef(check.targetUrl ?? ``)
+    if (!ref || (pipeline && pipeline !== `${ref.id}/${ref.number}`)) {
+      return `required Woodpecker checks do not identify one pipeline`
+    }
+    pipeline = `${ref.id}/${ref.number}`
+  }
   return checksHold(checks, { ...NO_RULE, required })
 }
 
-/**
- * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
- * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
- */
-export async function prepareBatch([project, names, ...numbers]: string[], run: Exec) {
-  const required = names?.split(`,`).map((name) => name.trim())
-  if (
-    !RepositoryName.allows(project) || !required?.every(Boolean) || !numbers.length ||
-    numbers.some((n) => !/^[1-9]\d{0,8}$/.test(n)) || new Set(numbers).size !== numbers.length
-  ) {
-    throw new Error(`usage: engine:batch <project> <required-checks-csv> <pr-number>...`)
-  }
-  const repo = ownerRepo(project)
+/** Check repository identity and read main from the trusted checkout. */
+export async function batchCheckout(repo: string, run: Exec) {
   const dir = checkoutOf(repo)
   const github = ghCli(run)
-  const { step, attempt } = stepsOf(run)
+  const { step } = stepsOf(run)
   const git = (...args: string[]) => [`git`, `--no-replace-objects`, `-C`, dir, ...args]
   const origin = (await step(`reading origin`, git(`config`, `--get`, `remote.origin.url`))).trim()
+  const canonical = await github.repoName(repo)
+  const trusted = [
+    `git@github.com:${canonical}`,
+    `https://github.com/${canonical}`,
+    `ssh://git@github.com/${canonical}`,
+  ].includes(origin.replace(/\.git$/, ``))
   if (
-    ![`git@github.com:${repo}`, `https://github.com/${repo}`].includes(
-      origin.replace(/\.git$/, ``),
-    ) ||
-    await github.repoName(repo) !== repo || await github.defaultBranch(repo) !== `main`
+    !trusted || canonical.split(`/`)[0] !== repo.split(`/`)[0] ||
+    await github.defaultBranch(repo) !== `main`
   ) {
     throw new Error(`expected a GitHub checkout of ${repo} with default branch main`)
   }
@@ -85,6 +103,63 @@ export async function prepareBatch([project, names, ...numbers]: string[], run: 
   )
   const base = remote.split(`\t`)[0]
   if (!OID.test(base)) throw new Error(`invalid main commit`)
+  return { git, base, origin, canonical }
+}
+
+/** Include forks and retain shared heads as ineligible. */
+export async function openHeads(repo: string, run: Exec) {
+  const { step } = stepsOf(run)
+  const open = new Map<string, number>()
+  const rows = OpenHeads(
+    await step(`listing open PRs`, [
+      `gh`,
+      `pr`,
+      `list`,
+      `-R`,
+      repo,
+      `--state`,
+      `open`,
+      `--limit`,
+      String(OPEN_PULLS_MAX),
+      `--json`,
+      `number,headRefOid`,
+    ]),
+  )
+  if (
+    rows instanceof type.errors || rows.length >= OPEN_PULLS_MAX ||
+    new Set(rows.map((row) => row.number)).size !== rows.length
+  ) {
+    throw new Error(`incomplete list of open PRs`)
+  }
+  for (const { number, headRefOid } of rows) {
+    // Shared heads cannot be included independently.
+    open.set(headRefOid, open.has(headRefOid) ? 0 : number)
+  }
+  return open
+}
+
+/**
+ * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
+ * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
+ */
+export async function prepareBatch(
+  [project, names, ...numbers]: string[] | [string, string[], ...string[]],
+  run: Exec,
+  minimum = 1,
+) {
+  const required = Array.isArray(names) ? names : names?.split(`,`).map((name) => name.trim())
+  if (
+    !RepositoryName.allows(project) || !required?.length || !required.every(Boolean) ||
+    !numbers.length ||
+    numbers.some((n) => typeof n !== `string` || !/^[1-9]\d{0,8}$/.test(n)) ||
+    new Set(numbers).size !== numbers.length
+  ) {
+    throw new Error(`usage: engine:batch <project> <required-checks-csv> <pr-number>...`)
+  }
+  const repo = ownerRepo(project)
+  const { git, base } = await batchCheckout(repo, run)
+  const github = ghCli(run)
+  const { step, attempt } = stepsOf(run)
   const held: { pr: number; reason: string }[] = []
   const ready: { pr: number; head: string }[] = []
   const included: typeof ready = []
@@ -94,38 +169,13 @@ export async function prepareBatch([project, names, ...numbers]: string[], run: 
       held.push({ pr, reason: `could not read PR` })
       continue
     }
-    const reason = hold(result.value, required)
+    const reason = sourceHold(result.value, required)
     if (reason) held.push({ pr, reason })
     else ready.push({ pr, head: result.value.headRefOid })
   }
   // A merge commit can also close an unselected PR, including one from a fork.
-  const open = new Map<string, number>()
+  const open = ready.length ? await openHeads(repo, run) : new Map<string, number>()
   if (ready.length) {
-    const rows = OpenHeads(
-      await step(`listing open PRs`, [
-        `gh`,
-        `pr`,
-        `list`,
-        `-R`,
-        repo,
-        `--state`,
-        `open`,
-        `--limit`,
-        String(OPEN_PULLS_MAX),
-        `--json`,
-        `number,headRefOid`,
-      ]),
-    )
-    if (
-      rows instanceof type.errors || rows.length >= OPEN_PULLS_MAX ||
-      new Set(rows.map((row) => row.number)).size !== rows.length
-    ) {
-      throw new Error(`incomplete list of open PRs`)
-    }
-    for (const { number, headRefOid } of rows) {
-      // Shared heads cannot be included independently.
-      open.set(headRefOid, open.has(headRefOid) ? 0 : number)
-    }
     await step(
       `fetching pinned commits`,
       git(
@@ -191,7 +241,7 @@ export async function prepareBatch([project, names, ...numbers]: string[], run: 
     if (!OID.test(tip)) throw new Error(`invalid merge commit`)
     included.push({ pr, head })
   }
-  const branch = included.length ? `batch/${tip}` : null
+  const branch = included.length >= minimum ? `batch/${tip}` : null
   if (branch) await step(`creating batch branch`, git(`branch`, `--no-track`, branch, tip))
   return { repo, required, base, branch, head: branch ? tip : null, included, held }
 }

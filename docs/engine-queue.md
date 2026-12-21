@@ -145,7 +145,8 @@ owner opened in an owner repository (`gh search prs`, at most 1,000, GitHub sear
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
 with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
 saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.
-The sweep lists a title containing `[Batch]` as open but leaves it for a [manual merge](#reviewed-batches).
+The sweep lists a title containing `[Batch]` as open but leaves it to the
+[batch process](#reviewed-batches). Only the dispatcher’s saved plans can merge automatically.
 Its item is its one closing issue in its own repository, else the PR itself. GitHub lists a renamed
 repository's PRs under its new name, while the engine keeps the old one (`queue_projects`, queue
 items, red mains), so when a listed repository is not registered, the sweep looks up the current
@@ -1082,9 +1083,29 @@ read again, so a second pass posts no second comment.
 
 #### Reviewed batches
 
-Use a batch when several reviewed PRs would each need another update to main. One protected PR
-tests their combined tree with the repository's usual parallel CI jobs. This requires a repository
-that allows merge commits and a dispatcher with the batch guard deployed.
+On each gate sweep, up to four repositories progress independently. In a live project with
+merge on green, named required checks and merge commits enabled, the dispatcher considers up
+to eight green PRs together before merging them individually or updating their branches.
+Each still needs its own current gate. The usual issue, duplicate, lead, main and stop checks
+apply. A conflicting source or one changing CI definitions stays out of the batch.
+
+The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
+One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
+Each sweep advances the independent code and design reviews or checks the combined PR's CI.
+The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
+returns to the individual gates. Publication takes a turn under the same CI queue limit as
+other PRs. The dispatcher rechecks the sources and base before publication and again before a
+merge commit on the reviewed head. It closes out each original PR, even after a restart.
+
+The owner can put `manual` or `needs-decision` on the combined PR. That holds both the batch
+and individual merges, even past expiry or when no source PR appears in a sweep. Once the
+label is gone, the dispatcher checks whether the batch landed, expired or can still proceed.
+
+A failed gate, a stale plan or two hours without landing releases the repository for individual
+merges. Three operational failures do the same. The dispatcher waits 30 minutes before trying
+another batch in that repository. If the merge request may have landed, the dispatcher keeps
+the saved sources through status outages until it can confirm the outcome and finish close-out.
+A manual batch still follows the steps below.
 
 1. [Stop the project](engine-projects.md#stop-a-project) with a reason such as `reviewed batch`.
    Let any in-flight pass and runs finish. Turning off merge on green alone still allows branch

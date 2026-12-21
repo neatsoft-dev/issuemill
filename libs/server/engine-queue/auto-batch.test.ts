@@ -1,0 +1,440 @@
+import "@server/engine-settings/testing.ts"
+import { expect } from "@std/expect"
+import type { BatchPorts, BatchState } from "./auto-batch.ts"
+import { ghCli } from "./github.ts"
+import { type MergeCandidate, type MergeDeps, mergeGreen, RedAct } from "./merge-green.ts"
+import { fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW, roomOf } from "./testing/fake-ci.ts"
+import { fakeGh } from "./testing/fake-gh.ts"
+
+const repo = `acme/rostok`
+const base = `c`.repeat(40)
+const head = `d`.repeat(40)
+const required = [`ci`]
+
+/** Each pass recreates the sweep. Only the stored state and the simulated upstream survive. */
+function fixture() {
+  const gh = fakeGh()
+  const log: string[] = []
+  const events: string[] = []
+  let stored: BatchState | null = null
+  let now = ROOM_NOW
+  const candidates: MergeCandidate[] = [1, 2].map((n) => ({
+    pr: `${repo}#${n}`,
+    head: String(n).repeat(40),
+    item: `${repo}#${n}`,
+    title: `feature`,
+    checks: { required, merging: true, withoutCi: false },
+    stopped: null,
+    failurePause: null,
+    fixesRedMain: false,
+    redFix: null,
+    builtFor: null,
+  }))
+  gh.mainCommits.set(repo, [{ oid: base, state: `SUCCESS`, contexts: [] }])
+  gh.closingPulls.set(repo, [])
+  for (const pr of candidates) {
+    gh.mergeViews.set(pr.pr, {
+      title: pr.title,
+      author: { login: `acme` },
+      state: `OPEN`,
+      headRefOid: pr.head,
+      isDraft: false,
+      mergeable: `MERGEABLE`,
+      mergeStateStatus: `CLEAN`,
+      baseRefName: `main`,
+      headRefName: `feat/${pr.head}`,
+      isCrossRepository: false,
+      closingIssuesReferences: [],
+      comments: [{
+        author: { login: `acme` },
+        body: `<!-- agent -->\n<!-- gate-passed ${pr.head} -->`,
+      }],
+      statusCheckRollup: [{ context: `ci`, state: `SUCCESS` }],
+    })
+  }
+  const plan = {
+    repo,
+    base,
+    head,
+    branch: `batch/${head}`,
+    included: candidates.map(({ head }, i) => ({ pr: i + 1, head })),
+  }
+  const batches: BatchPorts = {
+    pending: async () => stored ? [repo] : [],
+    locked: async (_, run) =>
+      await run(stored, async (state) => {
+        stored = structuredClone(state)
+      }),
+    enabled: async () => true,
+    review: async (_, __, previous) => {
+      events.push(`review:${previous}`)
+      return previous ? `passed` : `run`
+    },
+    git: {
+      plan: async () => {
+        events.push(`plan`)
+        return plan
+      },
+      valid: async () => {
+        events.push(`valid`)
+        return true
+      },
+      publish: async () => {
+        events.push(`publish`)
+        return 3
+      },
+      status: async (_, pr) => {
+        events.push(`status:${pr}`)
+        return `pending`
+      },
+      merge: async () => {
+        events.push(`merge`)
+      },
+      cleanup: async () => {
+        events.push(`cleanup`)
+      },
+    },
+  }
+  const ports: MergeDeps = {
+    github: ghCli(gh.exec),
+    oldEngineState: async () => `inactive`,
+    deployRefusal: async () => null,
+    ci: fakeCi(),
+    redHeads: fakeRedHeads(),
+    room: roomOf(),
+    startLead: fakeLeads().startLead,
+    mergeMain: async () => {
+      throw Error(`unexpected update`)
+    },
+    checkouts: null,
+    now: () => now,
+    wait: async () => {},
+    log: (line) => log.push(line),
+    batches,
+  }
+  const pass = () => mergeGreen(candidates, ports)
+  const singles = () => gh.calls.filter((argv) => argv[1] === `pr` && argv[2] === `merge`)
+  return {
+    gh,
+    log,
+    events,
+    candidates,
+    plan,
+    batches,
+    ports,
+    pass,
+    singles,
+    expire() {
+      now = new Date(ROOM_NOW.getTime() + 24 * 3600_000)
+    },
+  }
+}
+
+Deno.test(`a sweep resumes the same review and waits for combined CI before merging once`, async () => {
+  const f = fixture()
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `review:null`])
+  await f.pass()
+  expect(f.events.slice(-3)).toEqual([`review:run`, `valid`, `publish`])
+  await f.pass()
+  expect(f.events.at(-1)).toBe(`status:3`)
+  expect(f.singles()).toEqual([])
+  f.batches.git.status = async () => {
+    f.events.push(`green`)
+    return `green`
+  }
+  let finalChecks: string[] = []
+  f.batches.git.merge = async (_, __, checks) => {
+    finalChecks = checks
+    f.events.push(`merge`)
+  }
+  await f.pass()
+  expect(finalChecks).toEqual(required)
+  expect(f.events.slice(-4)).toEqual([`valid`, `green`, `merge`, `cleanup`])
+  expect(f.singles()).toEqual([])
+})
+
+Deno.test(`an owner hold beats expiry even without candidates and reconciles once lifted`, async () => {
+  const f = fixture()
+  await f.pass()
+  await f.pass()
+  f.expire()
+  f.batches.git.status = async () => `held`
+  await f.pass()
+  f.ports.updates = new Map([[repo, Promise.resolve()]])
+  await f.pass()
+  f.ports.updates.clear()
+  expect(f.singles()).toEqual([])
+  expect(f.events).not.toContain(`cleanup`)
+  f.candidates.length = 0
+  await f.pass()
+  expect(f.events).not.toContain(`cleanup`)
+  expect(await f.batches.pending()).toEqual([repo])
+  f.batches.git.status = async () => `merged`
+  await f.pass()
+  expect(f.events.at(-1)).toBe(`cleanup`)
+  expect(await f.batches.pending()).toEqual([])
+})
+
+Deno.test(`an owner hold at the final status read keeps the batch until the owner lifts it`, async () => {
+  const f = fixture()
+  await f.pass()
+  await f.pass()
+  let reads = 0
+  f.batches.git.status = async () => ++reads === 1 ? `green` : `held`
+  await f.pass()
+  expect(reads).toBe(2)
+  expect(f.events).not.toContain(`merge`)
+  expect(f.events).not.toContain(`cleanup`)
+  f.batches.git.status = async () => {
+    throw Error(`unreadable labels`)
+  }
+  for (let i = 0; i < 3; i++) await f.pass()
+  expect(f.events).not.toContain(`cleanup`)
+  expect(f.singles()).toEqual([])
+  f.batches.git.status = async () => `green`
+  await f.pass()
+  expect(f.events.slice(-2)).toEqual([`merge`, `cleanup`])
+})
+
+Deno.test(`a failed review releases singles without recreating the same batch next sweep`, async () => {
+  const f = fixture()
+  f.batches.review = async () => `failed`
+  await f.pass()
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `cleanup`])
+  expect(f.singles().length).toBeGreaterThan(0)
+})
+
+Deno.test(`stale, expired or red combined checks release singles and never merge a batch`, async () => {
+  for (const reason of [`stale`, `expired`, `red`]) {
+    const f = fixture()
+    await f.pass()
+    await f.pass()
+    if (reason === `expired`) f.expire()
+    f.batches.git.status = async () => reason === `red` ? `failed` : `green`
+    if (reason === `stale`) f.batches.git.valid = async () => false
+    await f.pass()
+    expect(f.events.at(-1)).toBe(`cleanup`)
+    expect(f.events).not.toContain(`merge`)
+    expect(f.singles().length).toBeGreaterThan(0)
+  }
+})
+
+Deno.test(`a plan cannot substitute a different source head for review`, async () => {
+  const f = fixture()
+  f.plan.included[0].head = base
+  await f.pass()
+  expect(f.events).toEqual([`plan`, `cleanup`])
+  expect(f.singles().length).toBeGreaterThan(0)
+})
+
+Deno.test(`lead ownership, disabled merging, red main and failure pauses preclude batching`, async () => {
+  for (const reason of [`lead`, `disabled`, `red`, `pause`, `stop`, `issue`]) {
+    const f = fixture()
+    const pr = f.candidates[0]
+    if (reason === `lead`) await f.ports.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)
+    if (reason === `disabled`) pr.checks.merging = false
+    if (reason === `red`) {
+      f.gh.mainCommits.set(repo, [{ oid: base, state: `FAILURE`, contexts: [] }])
+    }
+    if (reason === `pause`) pr.failurePause = `held`
+    if (reason === `stop`) pr.stopped = `maintenance`
+    if (reason === `issue`) pr.builtFor = `${repo}#42`
+    await f.pass()
+    expect(f.events).toEqual([])
+  }
+})
+
+Deno.test(`a concurrent writer holds the entire repository lane`, async () => {
+  const f = fixture()
+  f.batches.locked = async () => {}
+  await f.pass()
+  expect(f.events).toEqual([])
+  expect(f.singles()).toEqual([])
+})
+
+Deno.test(`two repositories publish concurrently and pending CI leaves the other free to merge`, async () => {
+  const f = fixture()
+  const other = `acme/seed`
+  const states = new Map<string, BatchState | null>()
+  f.batches.locked = async (name, run) => {
+    await run(states.get(name) ?? null, async (state) => {
+      states.set(name, structuredClone(state))
+    })
+  }
+  f.gh.mainCommits.set(other, f.gh.mainCommits.get(repo)!)
+  for (const source of [...f.candidates]) {
+    const pr = source.pr.replace(repo, other)
+    f.candidates.push({ ...source, pr, item: pr })
+    f.gh.mergeViews.set(pr, f.gh.mergeViews.get(source.pr))
+  }
+  f.batches.git.plan = async (project) => ({ ...f.plan, repo: `acme/${project}` })
+  let active = 0
+  let peak = 0
+  f.batches.git.publish = async () => {
+    peak = Math.max(peak, ++active)
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    active--
+    return 3
+  }
+  await f.pass()
+  await f.pass()
+  expect(peak).toBe(2)
+  f.batches.git.status = async (plan) => plan.repo === other ? `green` : `pending`
+  f.batches.git.merge = async (plan) => {
+    f.events.push(plan.repo)
+  }
+  await f.pass()
+  expect(f.events).toContain(other)
+  expect(f.events).not.toContain(repo)
+  expect(f.singles()).toEqual([])
+})
+
+Deno.test(`a lost merge reply and two status timeouts preserve source close-out across restarts`, async () => {
+  const f = fixture()
+  f.candidates[0].builtFor = `${repo}#42`
+  f.gh.restIssues.set(`${repo}#42`, {
+    number: 42,
+    state: `open`,
+    repository_url: `https://api.github.com/repos/${repo}`,
+  })
+  await f.pass()
+  await f.pass()
+  f.batches.git.status = async () => `green`
+  f.batches.git.merge = async () => {
+    throw Error(`lost response`)
+  }
+  await f.pass()
+  expect(f.events).not.toContain(`cleanup`)
+  f.candidates.length = 0
+  f.batches.git.status = async () => {
+    throw Error(`timeout`)
+  }
+  await f.pass()
+  await f.pass()
+  expect(f.events).not.toContain(`cleanup`)
+  f.batches.git.status = async () => `merged`
+  f.gh.calls.length = 0
+  await f.pass()
+  expect(f.events.at(-1)).toBe(`cleanup`)
+  expect(f.gh.calls.some((args) => args.includes(`42`))).toBe(true)
+  expect(await f.batches.pending()).toEqual([])
+})
+
+Deno.test(`a stop while combined CI turns red blocks cleanup and fallback singles`, async () => {
+  const f = fixture()
+  await f.pass()
+  await f.pass()
+  f.batches.git.status = async () => {
+    f.batches.enabled = async () => false
+    return `failed`
+  }
+  await f.pass()
+  expect(f.singles()).toEqual([])
+  expect(f.events).not.toContain(`cleanup`)
+})
+
+for (
+  const change of [
+    `red main`,
+    `moved green main`,
+    `lead takeover`,
+    `duplicate PR`,
+    `canceled issue`,
+  ]
+) {
+  Deno.test(`a late ${change} blocks a combined merge during validation`, async () => {
+    const f = fixture()
+    const pr = f.candidates[0]
+    const issue = `${repo}#42`
+    pr.builtFor = issue
+    const rest = {
+      number: 42,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/${repo}`,
+    }
+    f.gh.restIssues.set(issue, rest)
+    await f.pass()
+    await f.pass()
+    expect(f.events).toContain(`publish`)
+    f.batches.git.status = async () => `green`
+    f.batches.git.valid = async () => {
+      if (change === `red main`) {
+        f.gh.mainCommits.set(repo, [{ oid: base, state: `FAILURE`, contexts: [] }])
+      }
+      if (change === `moved green main`) {
+        f.gh.mainCommits.set(repo, [{ oid: head, state: `SUCCESS`, contexts: [] }])
+      }
+      if (change === `lead takeover`) {
+        await f.ports.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)
+      }
+      if (change === `canceled issue`) {
+        f.gh.restIssues.set(issue, { ...rest, state: `closed`, state_reason: `not_planned` })
+      }
+      if (change === `duplicate PR`) {
+        f.gh.closingPulls.set(repo, [{
+          number: 4,
+          author: { login: `acme` },
+          closingIssuesReferences: [
+            { number: 42, repository: { name: `rostok`, owner: { login: `acme` } } },
+          ],
+        }])
+      }
+      return true
+    }
+    await f.pass()
+    expect(f.events).not.toContain(`merge`)
+    if (change !== `moved green main`) {
+      expect(f.singles().some((args) => args[3] === `1`)).toBe(false)
+    }
+  })
+}
+
+Deno.test(`a competing owner PR for a source issue prevents a combined merge`, async () => {
+  const f = fixture()
+  f.candidates[0].builtFor = `${repo}#42`
+  f.gh.restIssues.set(`${repo}#42`, {
+    number: 42,
+    state: `open`,
+    repository_url: `https://api.github.com/repos/${repo}`,
+  })
+  await f.pass()
+  await f.pass()
+  f.batches.git.status = async () => `green`
+  f.gh.closingPulls.set(repo, [{
+    number: 4,
+    author: { login: `acme` },
+    closingIssuesReferences: [
+      { number: 42, repository: { name: `rostok`, owner: { login: `acme` } } },
+    ],
+  }])
+  await f.pass()
+  expect(f.events).not.toContain(`merge`)
+  expect(f.events.at(-1)).toBe(`cleanup`)
+})
+
+Deno.test(`an abort during source validation prevents publication`, async () => {
+  const f = fixture()
+  const controller = new AbortController()
+  f.ports.signal = controller.signal
+  await f.pass()
+  f.batches.git.valid = async () => {
+    controller.abort()
+    return true
+  }
+  await f.pass()
+  expect(f.events).not.toContain(`publish`)
+})
+
+Deno.test(`a full CI queue holds publication and keeps the passed review`, async () => {
+  const f = fixture()
+  f.ports.ci.pendingRepos = async () => Array(10).fill(repo)
+  await f.pass()
+  await f.pass()
+  expect(f.events).not.toContain(`publish`)
+  f.ports.ci.pendingRepos = async () => []
+  await f.pass()
+  expect(f.events.filter((event) => event.startsWith(`review`))).toHaveLength(2)
+  expect(f.events.at(-1)).toBe(`publish`)
+})

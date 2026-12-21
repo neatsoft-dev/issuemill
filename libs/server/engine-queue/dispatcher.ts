@@ -12,11 +12,22 @@ import { recover } from "./recovery.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { CiPipelines } from "./ci-flake.ts"
+import { batchStore } from "./auto-batch.ts"
+import { batchGit } from "./batch-git.ts"
+import { batchReview } from "./batch-review.ts"
+import type { ScratchPorts } from "./scratch-tree.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
-import { type LeadRoom, leadRoom, mergeGreen, NO_ROOM, type RoomState } from "./merge-green.ts"
+import {
+  type LeadRoom,
+  leadRoom,
+  type MergeDeps,
+  mergeGreen,
+  NO_ROOM,
+  type RoomState,
+} from "./merge-green.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import {
   ceilingOf,
@@ -566,6 +577,7 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
  */
 export async function startingPass(
   deps: TickDeps & {
+    batch?: { sql: postgres.Sql; scratch: ScratchPorts }
     replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
     updates?: Map<string, Promise<void>>
@@ -614,7 +626,7 @@ function stopping(signal: AbortSignal, log: (text: string) => void) {
 
 /** What {@link afterPass} takes from {@link startingPass}'s arguments. */
 interface AfterDeps {
-  deps: TickDeps & { mainQueue?: Map<string, string>; updates?: Map<string, Promise<void>> }
+  deps: Parameters<typeof startingPass>[0]
   starter: StarterDeps
   /** The starter with the tick's load signals, for the leads the merges start. */
   starts: StarterDeps
@@ -654,16 +666,15 @@ async function afterPass(
   const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
-  // Only the guard before the entire merge sweep checks this marker. A read failure
-  // throws into the guard and keeps the normal cooldown, as does an active old engine.
+  // A read failure keeps the normal cooldown, as does an active old engine.
   let deploying = false
   const slots = room ? chainRoom(room, running) : NO_ROOM
-  await mergeGreen(toMerge, {
+  const ports: MergeDeps = {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
     deployRefusal: async () => {
       const reason = await starter.deployRefusal()
-      deploying = !!reason
+      deploying ||= !!reason
       return reason
     },
     ci,
@@ -683,7 +694,30 @@ async function afterPass(
     wait: (ms) => delay(ms, { signal }).catch(() => {}),
     signal,
     log,
-  })
+  }
+  if (deps.batch && checkouts && tick.sweptAt) {
+    const lock = await deps.batch.sql.reserve()
+    try {
+      ports.batches = {
+        ...batchStore(lock, deps.now),
+        git: batchGit(checkouts.exec, deps.batch.scratch),
+        review: (project, plan, previous) =>
+          batchReview(
+            deps.sql,
+            starts,
+            project,
+            plan.base,
+            plan.head,
+            previous,
+            checkouts.exec,
+            deps.scan,
+          ),
+      }
+      await mergeGreen(toMerge, ports)
+    } finally {
+      lock.release()
+    }
+  } else await mergeGreen(toMerge, ports)
   if (deploying && tick.sweptAt) {
     await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
   }

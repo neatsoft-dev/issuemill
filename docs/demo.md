@@ -166,7 +166,7 @@ updates the demo in the same PR:
 - **Answers and inbox triage** (`ask_answers`, `waiting_triage`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing
   to answer.
-- **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
+- **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`, `queue_batches`,
   `tick_load_holds`, `tick_passes`, `recovery_claims`, `tick_red_mains`, `red_main_streaks`, `tick_release_steps`, `tick_push_marks`, `queue_releases`, [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the

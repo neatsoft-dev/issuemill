@@ -218,6 +218,8 @@ export async function main(signal: AbortSignal): Promise<number> {
     return 1
   }
   await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
+  // The concurrent tick already needs the waiting lock and a free connection for queries.
+  const batchSql = createHostSql(processEnv)!
   const updates = new Map<string, Promise<void>>()
   try {
     const scratch = {
@@ -227,6 +229,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     const tick = {
       sql,
+      batch: { sql: batchSql, scratch },
       github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
       now: () => new Date(),
       signals: hostSignals(),
@@ -316,7 +319,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   } finally {
     // A branch update off the pass ends first: a push without its gate marker loses the gate.
     await Promise.allSettled(updates.values())
-    await sql.end({ timeout: 5 })
+    await Promise.all([sql.end({ timeout: 5 }), batchSql.end({ timeout: 5 })])
   }
 }
 

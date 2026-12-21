@@ -2,8 +2,10 @@ import { setInstall } from "@server/engine-settings/install.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { expect } from "@std/expect"
-import { prepareBatch } from "./batch.ts"
+import { batchGit } from "./batch-git.ts"
+import { batchCheckout, batchChecks, prepareBatch } from "./batch.ts"
 import type { Exec } from "./github.ts"
+import { runtimeScratchFiles, type ScratchPorts } from "./scratch-tree.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
 const checks = [{ name: `ci`, status: `COMPLETED`, conclusion: `SUCCESS` }]
@@ -166,6 +168,8 @@ Deno.test(`untrusted, stale, incomplete and failing PRs create no branch`, () =>
       { author: other },
       { isCrossRepository: true },
       { isDraft: true },
+      { labels: [{ name: `manual` }] },
+      { labels: [{ name: `needs-decision` }] },
       { state: `CLOSED` },
       { baseRefName: `other` },
       { title: `[WIP] edit` },
@@ -196,4 +200,217 @@ Deno.test(`untrusted, stale, incomplete and failing PRs create no branch`, () =>
     expect(result.included).toEqual([])
     expect(result.branch).toBeNull()
     expect(await git(`branch`, `--list`, `batch/*`)).toBe(``)
+  }))
+
+Deno.test(`required Woodpecker results must identify one trusted pipeline`, () => {
+  const required = [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]
+  const check = (second: string) =>
+    batchChecks({
+      ...view(`a`.repeat(40)),
+      statusCheckRollup: required.map((context, i) => ({
+        context,
+        state: `SUCCESS`,
+        targetUrl: i ? second : `https://ci.example.com/repos/3/pipeline/20`,
+      })),
+    }, required)
+  expect(check(`https://ci.example.com/repos/3/pipeline/20`)).toBeNull()
+  expect(check(`https://ci.example.com/repos/3/pipeline/21`)).not.toBeNull()
+  expect(check(`https://ci.example.com/repos/4/pipeline/20`)).not.toBeNull()
+  expect(check(``)).not.toBeNull()
+})
+
+Deno.test(`a renamed repository must match its canonical GitHub origin and owner`, async () => {
+  const gh = fakeGh()
+  const old = `acme/old-shop`
+  gh.renames.set(old, `acme/shop`)
+  let origin = `git@github.com:acme/shop.git`
+  const run: Exec = (argv, opts) => {
+    if (argv[0] === `gh`) return gh.exec(argv, opts)
+    const stdout = argv.includes(`config`) ? origin : `a`.repeat(40)
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  }
+  expect((await batchCheckout(old, run)).base).toBe(`a`.repeat(40))
+  gh.renames.set(old, `acme/unrelated`)
+  await expect(batchCheckout(old, run)).rejects.toThrow()
+  gh.renames.set(old, `other/shop`)
+  origin = `git@github.com:other/shop.git`
+  await expect(batchCheckout(old, run)).rejects.toThrow()
+})
+
+Deno.test(`automatic batches recheck sources, main and all open heads before landing`, () =>
+  fixture(async ({ git, commit, dir, base, open }) => {
+    const first = await commit(`one`, `first`)
+    const last = await commit(`two`, `last`)
+    const unrelated = await commit(`other`, `third`)
+    const remote = `${dir}.git`
+    await git(`clone`, `--bare`, dir, remote)
+    await git(`config`, `--unset`, `url.${dir}.insteadOf`)
+    await git(`config`, `url.${remote}.insteadOf`, `git@github.com:acme/shop.git`)
+    const gh = fakeGh()
+    const repo = `acme/shop`
+    const stale = { context: `ci/woodpecker/pr/wip`, state: `FAILURE` }
+    const source = {
+      ...view(first),
+      mergeStateStatus: `UNSTABLE`,
+      statusCheckRollup: [...checks, stale],
+    }
+    gh.mergeViews.set(`${repo}#11`, source)
+    gh.mergeViews.set(`${repo}#12`, view(last))
+    open.push({ number: 11, headRefOid: first }, { number: 12, headRefOid: last })
+    let enabled = false
+    const writes: string[][] = []
+    const pushes: string[] = []
+    const scratch: ScratchPorts = {
+      home: dir,
+      files: runtimeScratchFiles,
+      async run(argv, opts) {
+        if (!argv.includes(`push`)) return await runCommand(argv, opts)
+        expect(argv.slice(0, 5)).toEqual([`timeout`, `--kill-after=5s`, `900s`, `git`, `-C`])
+        expect(argv[5]).not.toBe(dir)
+        expect(argv).not.toContain(`--no-verify`)
+        expect(argv.some((arg) => arg.startsWith(`--force-with-lease=refs/heads/batch/`))).toBe(
+          true,
+        )
+        pushes.push(await git(`-C`, argv[5], `rev-parse`, `HEAD`))
+        return await runCommand(argv.slice(3), opts)
+      },
+    }
+    const api = batchGit(async (argv, opts) => {
+      if (argv[0] !== `gh`) return await runCommand(argv, opts)
+      const ok = (stdout: string) => ({ success: true, stdout, stderr: ``, code: 0 })
+      if (argv.includes(`.allow_merge_commit`)) return ok(String(enabled))
+      if (argv.includes(`PUT`)) {
+        writes.push(argv)
+        return ok(`false`)
+      }
+      if (argv.includes(`number,headRefOid`)) return ok(JSON.stringify(open))
+      const result = await gh.exec(argv, opts)
+      if (argv[1] === `pr` && [`create`, `comment`, `merge`, `close`].includes(argv[2])) {
+        writes.push(argv)
+        if (argv[2] === `create`) {
+          const { title, body, head } = gh.createdPulls[0]
+          const oid = await git(`--git-dir`, remote, `rev-parse`, head)
+          open.push({ number: 1, headRefOid: oid })
+          gh.branchPulls.set(`${repo}:${head}`, [
+            { number: 1, headRefOid: oid, isCrossRepository: false },
+          ])
+          gh.mergeViews.set(`${repo}#1`, {
+            ...view(oid),
+            title,
+            body,
+            headRefName: head,
+            comments: [],
+            mergeStateStatus: `CLEAN`,
+          })
+        }
+        if (argv[2] === `comment`) {
+          const pr = gh.mergeViews.get(`${repo}#1`) as ReturnType<typeof view>
+          pr.comments.push({ author, body: argv[argv.indexOf(`--body`) + 1] })
+        }
+      }
+      return result
+    }, scratch)
+    const required = [`ci`]
+    const plan = () => api.plan(`shop`, required, [11, 12])
+    expect(await plan()).toBeNull()
+    enabled = true
+    expect(await api.plan(`shop`, [`ci,ci`], [11, 12])).toBeNull()
+    gh.mergeViews.set(`${repo}#12`, { ...view(last), isDraft: true })
+    expect(await plan()).toBeNull()
+    expect(await git(`branch`, `--list`, `batch/*`)).toBe(``)
+    gh.mergeViews.set(`${repo}#12`, view(last))
+    const batch = (await plan())!
+    expect(batch.included).toEqual([{ pr: 11, head: first }, { pr: 12, head: last }])
+    expect(await api.valid(batch, required)).toBe(true)
+    expect(await api.valid(batch, [`missing`])).toBe(false)
+    enabled = false
+    expect(await api.valid(batch, required)).toBe(false)
+    enabled = true
+    await git(`--git-dir`, remote, `update-ref`, `refs/heads/main`, unrelated)
+    expect(await api.valid(batch, required)).toBe(false)
+    await git(`--git-dir`, remote, `update-ref`, `refs/heads/main`, base)
+    open.push({ number: 99, headRefOid: await git(`rev-parse`, `${batch.head}^1`) })
+    expect(await api.valid(batch, required)).toBe(false)
+    open.pop()
+    gh.mergeViews.set(`${repo}#11`, { ...source, comments: [] })
+    expect(await api.valid(batch, required)).toBe(false)
+    gh.mergeViews.set(`${repo}#11`, source)
+    expect(writes).toEqual([])
+    const pr = await api.publish(batch)
+    expect(await api.publish(batch)).toBe(pr)
+    expect(writes.map((args) => args[2])).toEqual([`create`, `comment`])
+    expect(gh.createdPulls[0].title).toMatch(/^\[Batch\]/)
+    expect(gh.createdPulls[0].body).toMatch(/^<!-- agent -->/)
+    expect(await api.valid(batch, required)).toBe(true)
+    const ref = `${repo}#${pr}`
+    const original = gh.mergeViews.get(ref) as ReturnType<typeof view>
+    const status = (patch: Record<string, unknown>) => {
+      gh.mergeViews.set(ref, { ...original, ...patch })
+      return api.status(batch, pr, required)
+    }
+    expect(await status({ statusCheckRollup: [stale] })).toBe(`pending`)
+    expect(await status({ statusCheckRollup: [...checks, stale] })).toBe(`green`)
+    expect(await api.status(batch, pr, [`ci`, `browser`])).toBe(`pending`)
+    await expect(api.merge(batch, pr, [`ci`, `browser`])).rejects.toThrow(`not green`)
+    for (const name of [`manual`, `needs-decision`]) {
+      const labels = [{ name }]
+      gh.mergeViews.set(`${repo}#11`, { ...source, labels })
+      expect(await api.valid(batch, required, pr)).toBe(false)
+      gh.mergeViews.set(`${repo}#11`, source)
+      expect(await status({ labels, title: `Paused by owner` })).toBe(`held`)
+      expect(await status({ labels })).toBe(`held`)
+      await expect(api.merge(batch, pr, required)).rejects.toThrow(`not green`)
+      expect(await status({ labels, comments: [] })).toBe(`held`)
+      expect(await api.publish(batch)).toBe(pr)
+      await api.cleanup(batch, null)
+      expect(writes).toHaveLength(2)
+      expect(await git(`rev-parse`, batch.branch)).toBe(batch.head)
+      expect(await git(`ls-remote`, `origin`, `refs/heads/${batch.branch}`)).toContain(batch.head)
+    }
+    for (
+      const patch of [
+        { author: { login: `other` } },
+        { isCrossRepository: true },
+        { headRefName: `other` },
+        { headRefOid: last },
+        { baseRefName: `other` },
+        { state: `CLOSED` },
+        { isDraft: true },
+        { comments: [] },
+        { statusCheckRollup: [{ context: `ci`, state: `FAILURE` }] },
+        { comments: [...original.comments, { author, body: `<!-- agent -->\nReview failed` }] },
+      ]
+    ) expect(await status(patch)).toBe(`failed`)
+    await expect(api.publish(batch)).rejects.toThrow()
+    expect(writes).toHaveLength(2)
+    expect(await status({})).toBe(`green`)
+    await expect(api.merge(batch, pr, required)).rejects.toThrow(`not confirmed`)
+    expect(writes.at(-1)).toEqual([
+      `gh`,
+      `api`,
+      `-X`,
+      `PUT`,
+      `repos/${repo}/pulls/${pr}/merge`,
+      `-f`,
+      `merge_method=merge`,
+      `-f`,
+      `sha=${batch.head}`,
+      `--jq`,
+      `.merged`,
+    ])
+    await expect(status({ state: `MERGED` })).rejects.toThrow(`not confirmed`)
+    gh.compares.set(`${repo}:main...${batch.head}`, `behind`)
+    expect(await status({ state: `MERGED` })).toBe(`merged`)
+    await status({ author: { login: `other` } })
+    await api.cleanup(batch, null)
+    expect(await git(`rev-parse`, batch.branch)).toBe(batch.head)
+    expect(await git(`ls-remote`, `origin`, `refs/heads/${batch.branch}`)).toContain(batch.head)
+    await status({ state: `MERGED` })
+    await git(`branch`, `-f`, batch.branch, first)
+    await api.cleanup(batch, pr)
+    expect(await git(`rev-parse`, batch.branch)).toBe(first)
+    expect(await git(`ls-remote`, `origin`, `refs/heads/${batch.branch}`)).toBe(``)
+    expect(writes).toHaveLength(3)
+    expect(pushes).toEqual([batch.head, batch.head])
+    expect(await git(`worktree`, `list`, `--porcelain`)).not.toContain(`detached`)
   }))

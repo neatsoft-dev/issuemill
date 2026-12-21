@@ -1,0 +1,274 @@
+/** One durable combined review and CI run per repository. No pass waits for either. */
+import type postgres from "postgres"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import type { batchGit, BatchPlan } from "./batch-git.ts"
+import type { MergedPull } from "./close-out.ts"
+import type { MergeCandidate } from "./merge-green.ts"
+import { READ_POOL, readRepos } from "./github.ts"
+
+interface Source extends MergedPull {
+  builtFor: string | null
+}
+
+/** Save the exact source close-outs before the merge can remove them from the next gate sweep. */
+interface Active {
+  plan: BatchPlan
+  sources: Source[]
+  required: string[]
+  review: string | null
+  pr: number | null
+  started: number
+  failures: number
+  /** Persist before sending the merge request. A timeout cannot tell us whether it landed. */
+  reconciling?: boolean
+  /** Only a successful status read can lift a known owner hold. */
+  ownerHeld?: boolean
+}
+
+export type BatchState = Active | { retryAt: number }
+type Save = (state: BatchState | null) => Promise<void>
+type Lane = (state: BatchState | null, save: Save) => Promise<void>
+
+export interface BatchPorts {
+  pending(): Promise<string[]>
+  locked(repo: string, run: Lane): Promise<void>
+  enabled(project: string, required: string[], items: string[]): Promise<boolean>
+  git: ReturnType<typeof batchGit>
+  review(project: string, plan: BatchPlan, previous: string | null): Promise<string | null>
+}
+
+/**
+ * All lanes of one sweep share this reserved session. A competing dispatcher must skip the
+ * repository, including its singles. Writes commit independently before each external effect.
+ */
+export function batchStore(db: postgres.ReservedSql, now: () => Date) {
+  return {
+    async pending() {
+      const rows = await db<{ repo: string }[]>`SELECT repo FROM queue_batches b
+        JOIN queue_projects p ON p.project = split_part(b.repo, '/', 2)
+        JOIN project_accounts a ON a.project = p.project
+        WHERE state ? 'plan' AND NOT shadow AND merge_on_green
+          AND NOT EXISTS (SELECT FROM project_stops s WHERE s.project = p.project)
+          AND NOT EXISTS (SELECT FROM engine_pause WHERE until IS NULL OR until > ${now()})`
+      return rows.map(({ repo }) => repo)
+    },
+    async locked(repo: string, run: Lane) {
+      const key = `queue-batch:${repo}`
+      const [row] = await db`SELECT pg_try_advisory_lock(hashtextextended(${key},0)) AS won`
+      if (!row.won) return
+      try {
+        const [saved] = await db<
+          { state: BatchState }[]
+        >`SELECT state FROM queue_batches WHERE repo = ${repo}`
+        await run(saved?.state ?? null, async (state) => {
+          if (!state) await db`DELETE FROM queue_batches WHERE repo = ${repo}`
+          else {
+            const json = JSON.stringify(state)
+            await db`INSERT INTO queue_batches (repo, state) VALUES (${repo}, ${json}::text::jsonb)
+              ON CONFLICT (repo) DO UPDATE SET state = excluded.state`
+          }
+        })
+      } finally {
+        await db`SELECT pg_advisory_unlock(hashtextextended(${key},0))`
+      }
+    },
+    async enabled(project: string, required: string[], items: string[]) {
+      const rows = await db`SELECT 1 FROM queue_projects p JOIN project_accounts USING (project)
+        WHERE project = ${project} AND NOT shadow AND merge_on_green
+          AND required_checks = ${required}::text[]
+          AND NOT EXISTS (SELECT FROM project_stops WHERE project = p.project)
+          AND NOT EXISTS (SELECT FROM engine_pause WHERE until IS NULL OR until > ${now()})
+          AND NOT EXISTS (SELECT FROM runs WHERE status = ${RunStatus.Running} AND issue = ANY(${items}::text[]))
+          AND NOT EXISTS (SELECT FROM engine_runs WHERE status = 'running' AND issue = ANY(${items}::text[]))`
+      return rows.length > 0
+    },
+  }
+}
+
+interface Sweep {
+  repo: string
+  ready: MergeCandidate[]
+  inspect(pr: MergeCandidate, base?: string): Promise<Source | null>
+  refresh(): void
+  close(source: Source): Promise<void>
+  pace(pr: string, required: readonly string[]): Promise<string | undefined>
+  now(): Date
+  log(line: string): void
+  stopped(): Promise<boolean>
+}
+
+const MAX_AGE = 2 * 60 * 60_000
+const RETRY_AFTER = 30 * 60_000
+
+/**
+ * True reserves this pass for the batch. A failed, stale or expired batch gives singles a turn
+ * immediately and a cooldown prevents the same broken combination from starving them.
+ */
+export async function autoBatch(
+  ports: BatchPorts,
+  state: BatchState | null,
+  save: Save,
+  sweep: Sweep,
+): Promise<boolean> {
+  const { repo, ready, inspect, now } = sweep
+  const project = repo.split(`/`)[1]
+  const log = (message: string) => sweep.log(`merge-green: ${repo} batch: ${message}`)
+  if (state && `retryAt` in state) {
+    if (now().getTime() < state.retryAt) return false
+    state = null
+  }
+  const { git } = ports
+  let batch = state
+  const hold = async (active: Active) => {
+    log(`#${active.pr} held by owner label`)
+    if (!active.ownerHeld) {
+      active.ownerHeld = true
+      await save(active)
+    }
+    return true
+  }
+  const required = [...(ready[0]?.checks.required ?? batch?.required ?? [])]
+  const items = ready.map((pr) => pr.item)
+  const enabled = async () =>
+    !await sweep.stopped() && await ports.enabled(project, required, items)
+  const fallback = async () => {
+    sweep.refresh()
+    return !await enabled()
+  }
+  const release = async (why: string, merged = false) => {
+    log(why)
+    if (!await enabled()) return true
+    if (batch) {
+      if (merged) {
+        for (const source of batch.sources) await sweep.close(source)
+      }
+      await git.cleanup(batch.plan, batch.pr)
+    }
+    await save(merged ? null : { retryAt: now().getTime() + RETRY_AFTER })
+    return merged || await fallback()
+  }
+  try {
+    const eligible = ready.filter((pr) =>
+      pr.checks.merging && pr.checks.required.length && !pr.failurePause
+    )
+    if (batch?.pr) {
+      const status = await git.status(batch.plan, batch.pr, batch.required)
+      if (status === `held`) return await hold(batch)
+      batch.ownerHeld = false
+      if (status === `merged`) return await release(`resuming close-out`, true)
+      batch.reconciling = false
+      if (batch.failures >= 3) return await release(`merge retry limit reached`)
+      if (status === `failed`) return await release(`combined checks failed`)
+      if (
+        now().getTime() - batch.started < MAX_AGE && status === `pending` &&
+        batch.plan.included.every(({ pr, head }) =>
+          eligible.some((r) => r.pr === `${repo}#${pr}` && r.head === head)
+        )
+      ) {
+        log(`#${batch.pr} waiting for CI`)
+        return true
+      }
+    }
+    if (batch && now().getTime() - batch.started >= MAX_AGE) return await release(`expired`)
+    if (eligible.length < 2) return batch ? await release(`sources no longer eligible`) : false
+    const sources = new Map<number, Source>()
+    const selected = batch?.plan.included
+    const page = eligible.filter((r) =>
+      !selected ||
+      selected.some((s) => r.pr === `${repo}#${s.pr}` && s.head === r.head)
+    ).slice(0, READ_POOL)
+    if (batch?.pr) {
+      // A published batch gets one fresh source inspection, after the combined CI read.
+      for (const source of batch.sources) {
+        if (page.some((r) => r.pr === source.pr)) {
+          sources.set(Number(source.pr.split(`#`)[1]), source)
+        }
+      }
+    } else {
+      for await (const [pr, result] of readRepos(page, (source) => inspect(source))) {
+        if (result.status !== `fulfilled` || !result.value) continue
+        sources.set(Number(pr.pr.split(`#`)[1]), result.value)
+      }
+    }
+    if (sources.size < 2) return batch ? await release(`source hold`) : await fallback()
+    if (!await enabled()) return true
+    if (!batch) {
+      const plan = await git.plan(project, required, [...sources.keys()])
+      if (!plan) return await fallback()
+      batch = {
+        plan,
+        required,
+        sources: [],
+        review: null,
+        pr: null,
+        started: now().getTime(),
+        failures: 0,
+      }
+    }
+    const { plan, pr } = batch
+    if (
+      plan.repo !== repo || plan.included.length < 2 ||
+      plan.included.some(({ pr, head }) => sources.get(pr)?.head !== head) ||
+      JSON.stringify(required) !== JSON.stringify(batch.required)
+    ) return await release(`stale plan`)
+    batch.sources = plan.included.map(({ pr }) => sources.get(pr)!)
+    await save(batch)
+    if (batch.review !== `passed`) {
+      batch.review = await ports.review(project, plan, batch.review)
+      if (batch.review === `failed`) return await release(`combined review failed`)
+      await save(batch)
+      if (batch.review !== `passed`) {
+        log(`waiting for combined review`)
+        return true
+      }
+    }
+    if (!pr) {
+      const held = await sweep.pace(batch.sources[0].pr, required)
+      if (held) {
+        log(held)
+        return true
+      }
+    }
+    if (!await git.valid(plan, required, pr ?? undefined)) {
+      return await release(`base or source changed`)
+    }
+    if (!pr) {
+      if (!await enabled()) return true
+      batch.pr = await git.publish(plan)
+      await save(batch)
+      log(`published #${batch.pr}`)
+      return true
+    }
+    const status = await git.status(plan, pr, required)
+    if (status === `held`) return await hold(batch)
+    if (status === `pending`) return true
+    if (status === `failed`) return await release(`checks changed`)
+    if (status === `green`) {
+      // Source gates and issue ownership can change while the combined checks are read.
+      sweep.refresh()
+      const fresh: Source[] = []
+      for await (const [, result] of readRepos(page, (source) => inspect(source, plan.base))) {
+        if (result.status !== `fulfilled` || !result.value) return await release(`source hold`)
+        fresh.push(result.value)
+      }
+      batch.sources = fresh
+      batch.reconciling = true
+      await save(batch)
+      if (!await enabled()) return true
+      await git.merge(plan, pr, required)
+    }
+    return await release(`#${pr} merged`, true)
+  } catch (error) {
+    log(`operation failed: ${error instanceof Error ? error.message : error}`)
+    if (!batch) return await fallback()
+    if (batch.ownerHeld) return true
+    if (++batch.failures < 3 || batch.reconciling) {
+      await save(batch)
+      return true
+    }
+    if (!await enabled()) return true
+    await save({ retryAt: now().getTime() + RETRY_AFTER })
+    await git.cleanup(batch.plan, batch.pr)
+    return await fallback()
+  }
+}

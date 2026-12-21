@@ -260,8 +260,8 @@ export async function pushHead(
 }
 
 /**
- * Pushes the fully qualified `refspec` from the worktree to `origin`, a step named `name`, never
- * forced, under the push's deadline, as {@link pushHead} does.
+ * Pushes the fully qualified `refspec` under the push deadline. Batches create or delete
+ * only their pinned remote ref, with a lease on its previous value.
  */
 export async function pushRef(
   ports: ScratchPorts,
@@ -269,8 +269,10 @@ export async function pushRef(
   tree: Tree,
   refspec: string,
   name: string,
+  target?: { origin: string; lease: string },
 ): Promise<void> {
   const pushMs = ports.pushMs ?? PUSH_MS
   const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${pushMs / 1000}s`]
-  await steps.step(name, [...bounded, ...tree.git(`push`, `origin`, refspec)], pushMs + GRACE_MS)
+  const remote = target ? [`--force-with-lease=${target.lease}`, target.origin] : [`origin`]
+  await steps.step(name, [...bounded, ...tree.git(`push`, ...remote, refspec)], pushMs + GRACE_MS)
 }

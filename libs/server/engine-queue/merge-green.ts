@@ -18,6 +18,7 @@ import type { FollowUpCause } from "@domain/engine"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
+import { autoBatch, type BatchPorts, type BatchState } from "./auto-batch.ts"
 import {
   type CiPipelines,
   judgeRed,
@@ -688,6 +689,7 @@ export const NO_ROOM: LeadRoom = {
 
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
+  batches?: BatchPorts
   github: GitHub
   /** Woodpecker, for the red pipelines. */
   ci: CiPipelines
@@ -1734,7 +1736,8 @@ export async function mergeGreen(
   for (const [project, { count, why }] of held) {
     deps.log(oneLine(`${SOURCE}: held ${count} PR(s) of ${project}: ${projectStopped(why)}`))
   }
-  if (open.length === 0) return
+  const pending = await deps.batches?.pending() ?? []
+  if (open.length === 0 && !pending.length) return
   const refused = await guard(deps)
   if (refused) {
     deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
@@ -1760,7 +1763,12 @@ export async function mergeGreen(
     return true
   }
   /** One repository's PRs, in rank order, one after another; a branch update off the pass is not. */
-  const lane = async (open: MergeCandidate[]) => {
+  const lane = async (
+    repo: string,
+    open: MergeCandidate[],
+    state: BatchState | null,
+    save: (state: BatchState | null) => Promise<void>,
+  ) => {
     const merging: MergeCandidate[] = []
     const unknown: MergeCandidate[] = []
     const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
@@ -1776,6 +1784,59 @@ export async function mergeGreen(
     for (const [index, pr] of open.entries()) {
       if (stopped(open.length - index + merging.length + unknown.length + behind.length)) return
       record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
+    }
+    const busy = deps.updates?.has(repo) || deps.mainAttempted.has(repo)
+    if (busy && state && `plan` in state) return
+    if (deps.batches && !deps.signal?.aborted && !busy) {
+      const ready = [...merging, ...behind.map(({ pr }) => pr)]
+      let batchMain: Promise<MainRead> | undefined
+      if (
+        await autoBatch(deps.batches, state, save, {
+          repo,
+          ready,
+          now: deps.now,
+          log: deps.log,
+          pace: deps.pace,
+          stopped: async () => !!deps.signal?.aborted || !!await guard(deps),
+          refresh() {
+            batchMain = undefined
+            deps.commits.delete(repo)
+            deps.pulls.delete(repo)
+          },
+          async inspect(pr, base) {
+            if (await deps.redHeads.lead(pr.pr, pr.head, pr.item) !== LeadState.None) return null
+            const view = await deps.github.mergeView(pr.pr)
+            const main = await (batchMain ??= readMain(repo, deps))
+            if (base && (`error` in main || main.commits[0]?.oid !== base)) return null
+            const decision = verdict(pr, view, main)
+            if (
+              ![MergeAct.Merge, MergeAct.Behind].includes(decision.act) ||
+              mainHold(main, { ...pr, fixesRedMain: false })
+            ) return null
+            const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
+            if (await issuesHold(deps, pr, issues)) return null
+            return {
+              pr: pr.pr,
+              head: pr.head,
+              builtFor: pr.builtFor,
+              branch: view.headRefName,
+              issues,
+            }
+          },
+          async close(source) {
+            const lines = await closeOut(deps.github, deps.checkouts, source)
+            if (source.builtFor) {
+              const view = await deps.github.mergeView(source.pr)
+              if (view.headRefOid === source.head) {
+                lines.push(
+                  ...await closeNarrowed(deps.github, source.pr, source.builtFor, view.body),
+                )
+              }
+            }
+            for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
+          },
+        })
+      ) return
     }
     for (const [index, pr] of merging.entries()) {
       if (stopped(merging.length - index + unknown.length + behind.length)) return
@@ -1803,8 +1864,13 @@ export async function mergeGreen(
       reserved.get(repo)?.delete(pr.pr)
     }
   }
-  const lanes = Map.groupBy(open, (pr) => repoOf(pr.pr)).values()
-  await Array.fromAsync(pooledMap(MERGE_LANES, lanes, lane))
+  const lanes = Map.groupBy(open, (pr) => repoOf(pr.pr))
+  for (const repo of pending) if (!lanes.has(repo)) lanes.set(repo, [])
+  await Array.fromAsync(pooledMap(MERGE_LANES, lanes, async ([repo, prs]) => {
+    if (!deps.batches) return await lane(repo, prs, null, async () => {})
+    await deps.batches.locked(repo, (state, save) => lane(repo, prs, state, save))
+      .catch((error) => deps.log(oneLine(`${SOURCE}: ${repo} held: ${messageOf(error)}`)))
+  }))
   if (deps.updates) {
     const seconds = ((deps.now().getTime() - began.getTime()) / 1000).toFixed(1)
     const running = deps.updates.size

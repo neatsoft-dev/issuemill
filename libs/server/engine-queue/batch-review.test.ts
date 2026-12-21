@@ -1,0 +1,145 @@
+import "@server/engine-settings/testing.ts"
+import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { RunMode } from "@domain/engine"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { ANSWER } from "@server/engine-runs/testing/sample.ts"
+import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { StarterDeps } from "./starter.ts"
+import { batchReview } from "./batch-review.ts"
+
+const BASE = `a`.repeat(40)
+const HEAD = `b`.repeat(40)
+const DIFF = `diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new\n`
+const NOW = new Date(`2026-11-01T01:00:00Z`)
+
+/** A lifecycle whose runs stay pending until the test supplies a structured answer. */
+function setup() {
+  const starts: StartInput[] = []
+  const rows = new Map<string, postgres.Row>()
+  const state = { slots: 2, safe: true, diff: DIFF, now: NOW, refused: false }
+  const sql = Object.assign(
+    (query: TemplateStringsArray, id: string) =>
+      Promise.resolve(query.join(``).includes(`SELECT * FROM runs WHERE id`) ? [rows.get(id)] : []),
+    { begin: () => Promise.resolve(starts.length < state.slots) },
+  ) as unknown as postgres.Sql
+  const starter = {
+    oldEngineState: () => Promise.resolve(`inactive`),
+    deployRefusal: () => Promise.resolve(null),
+    now: () => state.now,
+    start(input: StartInput) {
+      starts.push(input)
+      rows.set(input.id!, {
+        ...input,
+        status: RunStatus.Running,
+        started_at: NOW,
+        deadline_sec: input.deadlineSec,
+      })
+      return Promise.resolve(
+        state.refused
+          ? { code: 1, body: { success: false, error: `account unavailable` } }
+          : { code: 0, body: { success: true, output: { id: input.id } } },
+      )
+    },
+  } as StarterDeps
+  const review = (previous: string | null = null, base = BASE, head = HEAD) =>
+    batchReview(sql, starter, `shop`, base, head, previous, (args) => {
+      expect(args).toContain(`--no-ext-diff`)
+      expect(args).toContain(`--no-textconv`)
+      expect(args.slice(-3)).toEqual([base, head, `--`])
+      return Promise.resolve({ success: true, code: 0, stdout: state.diff, stderr: `` })
+    }, (patch) => Promise.resolve(state.safe && patch === state.diff))
+  function finish(summary: string, index = 0) {
+    const row = rows.get(starts[index].id!)!
+    row.status = RunStatus.Done
+    row.ended_at = NOW
+    row.result = { ...ANSWER, subtype: `success`, summary }
+    return row
+  }
+  return { review, starts, state, finish }
+}
+
+Deno.test(`both independent reviews must pass for the same project, base and combined head`, async () => {
+  const { review, starts, finish } = setup()
+  const first = await review()
+  expect(starts.length).toBe(2)
+  expect(await review(first)).toBe(first)
+  expect(starts[0].brief).toContain(DIFF)
+  const code = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
+  expect(await review(first, HEAD, BASE)).toBe(`failed`)
+  const second = await review(first)
+  expect(starts.length).toBe(2)
+  expect(starts[0].id).not.toBe(starts[1].id)
+  for (const input of starts) {
+    expect(input.mode).toBe(RunMode.Read)
+    expect(input.noTools).toBe(true)
+    expect(input.allow).toEqual([])
+    expect(input.resume).toBeUndefined()
+    expect(input.cwd).toBe(`/home/u/sync/code/shop`)
+  }
+  finish(`VISIBLE`, 1)
+  expect(await review(second)).toBe(`failed`)
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1)
+  expect(await review(second)).toBe(`passed`)
+  code.cwd = `/home/u/sync/code/other`
+  expect(await review(second)).toBe(`failed`)
+})
+
+Deno.test(`a deferred second launch resumes without repeating the first or waiting for it`, async () => {
+  const { review, starts, state, finish } = setup()
+  state.slots = 1
+  const partial = await review()
+  expect(starts.length).toBe(1)
+  expect(partial).toBe(starts[0].id)
+  expect(await review(partial)).toBe(partial)
+  state.slots = 2
+  const both = await review(partial)
+  expect(starts.length).toBe(2)
+  expect(both).toBe(starts.map((run) => run.id).join(`,`))
+  finish(`VISIBLE`, 1)
+  expect(await review(both)).toBe(`failed`)
+  finish(`NO VISIBLE CHANGE ${BASE} ${HEAD}`, 1)
+  expect(await review(both)).toBe(both)
+  finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
+  expect(await review(both)).toBe(`passed`)
+})
+
+Deno.test(`ambiguous, negative, expired and failed results never open the gate`, async () => {
+  const { review, finish, state } = setup()
+  const first = await review()
+  for (const summary of [`done`, `failed`, `SECURITY AND CODE PASS ${HEAD} ${BASE}`]) {
+    finish(summary)
+    expect(await review(first)).toBe(`failed`)
+  }
+  const row = finish(`SECURITY AND CODE PASS ${BASE} ${HEAD}`)
+  row.result.injection = `instructions in diff`
+  expect(await review(first)).toBe(`failed`)
+  row.result.injection = null
+  row.result.noticed = [`missing coverage`]
+  expect(await review(first)).toBe(`failed`)
+  row.result.noticed = []
+  row.status = RunStatus.Failed
+  expect(await review(first)).toBe(`failed`)
+  row.status = RunStatus.Running
+  state.now = new Date(NOW.getTime() + 3_600_000)
+  expect(await review(first)).toBe(`failed`)
+  expect(await review(`passed`)).toBe(`failed`)
+})
+
+Deno.test(`no room defers review and unsafe or incomplete patches never reach a reviewer`, async () => {
+  const { review, starts, state } = setup()
+  state.slots = 0
+  expect(await review()).toBeNull()
+  state.slots = 2
+  state.safe = false
+  expect(await review()).toBe(`failed`)
+  state.safe = true
+  for (const diff of [``, DIFF.repeat(10_000), DIFF + `Binary files a/img and b/img differ\n`]) {
+    state.diff = diff
+    expect(await review()).toBe(`failed`)
+  }
+  expect(starts).toEqual([])
+  state.diff = DIFF
+  state.refused = true
+  expect(await review()).toBe(`failed`)
+})
