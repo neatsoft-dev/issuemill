@@ -45,7 +45,8 @@ export function queueRows(sql: postgres.Sql): postgres.PendingQuery<postgres.Row
 /**
  * The queue ({@link queueRows}), of `project` when given: how many items have each status, and
  * the blocked, waiting, claimed and queued items, in that order and then by rank, at most `shown`
- * ({@link QUEUE_SHOWN} for the queue card, `null` for every open item).
+ * ({@link QUEUE_SHOWN} for the queue card, `null` for every open item), and, when `sees` is given,
+ * of the projects it lets through only, counts included.
  * An item's project is its issue's repository; its PRs are the strings of its last run's
  * `result.prs`; its blockers are its open "blocked by" links ({@link readBlockers}).
  */
@@ -53,8 +54,12 @@ export async function readQueue(
   sql: postgres.Sql,
   project: string | null = null,
   shown: number | null = QUEUE_SHOWN,
+  sees?: (project: string) => boolean,
 ): Promise<EngineQueue> {
-  const mine = (issue: string) => project === null || projectOf(issue, ``, ``) === project
+  const mine = (issue: string) => {
+    const of = projectOf(issue, ``, ``)
+    return (project === null || of === project) && (sees === undefined || sees(of))
+  }
   const counts = (await sql<{ issue: string; status: string }[]>`
     SELECT issue, status FROM ${queueRows(sql)} ORDER BY status, issue`)
     .filter((row) => mine(row.issue))
@@ -80,7 +85,7 @@ export async function readQueue(
     WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
     ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
       ELSE 3 END, q.rank, q.issue
-    LIMIT ${project === null ? shown : null}`
+    LIMIT ${project === null && sees === undefined ? shown : null}`
   const listed = open.filter((row) => mine(row.issue)).slice(0, shown ?? undefined)
   const blockers = await readBlockers(sql, listed.map((row) => row.issue))
   return {

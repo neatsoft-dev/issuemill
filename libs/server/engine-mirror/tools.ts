@@ -28,6 +28,8 @@ import {
   type RunSpend,
 } from "./read.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"
+import { type GroupScope, readProjectGroups, readRunScope } from "@server/engine-settings/groups.ts"
+import { projectScope } from "@server/engine-overview/project-scope.ts"
 
 /** One row of `needs_me`: an open ask, or a blocked queue item without one. */
 export interface NeedsMeRow {
@@ -91,17 +93,25 @@ export interface EngineReader {
 }
 
 /**
- * The reader over the API's `sql` (camelCase columns), with `now` for today. The queue and the
- * waiting rows are Now's reads, so the tools and Now answer by one rule.
+ * The reader over the API's `sql` (camelCase columns) of what `scope` sees, with `now` for today.
+ * The runs are those of the groups `scope` sees, as the Runs page reads them (`readRunScope`: a
+ * run's project's group, else its account's); the queue, the waiting rows and the spend are those
+ * of the projects of those groups, as Now and the Spend page read them (`projectScope`). The queue
+ * and the waiting rows are Now's reads, so the tools and Now answer by one rule.
  */
-export function engineReader(sql: postgres.Sql, now: () => Date = () => new Date()): EngineReader {
+export function engineReader(
+  sql: postgres.Sql,
+  scope: GroupScope,
+  now: () => Date = () => new Date(),
+): EngineReader {
+  const sees = async () => projectScope(scope, await readProjectGroups(sql)).sees
   return {
-    listRuns: (filter) => listRuns(sql, filter),
-    getRun: (id) => getRun(sql, id),
-    queue: (project, limit) => readQueue(sql, project, limit),
-    waiting: async (project) => needsMe(await readWaiting(sql, project)),
+    listRuns: async (filter) => listRuns(sql, filter, await readRunScope(sql, scope)),
+    getRun: async (id) => getRun(sql, id, await readRunScope(sql, scope)),
+    queue: async (project, limit) => readQueue(sql, project, limit, await sees()),
+    waiting: async (project) => needsMe(await readWaiting(sql, project, await sees())),
     today: () => localDayOf(sql, now()),
-    spend: (since, until) => readRunSpend(sql, since, until),
+    spend: async (since, until) => readRunSpend(sql, since, until, await sees()),
   }
 }
 

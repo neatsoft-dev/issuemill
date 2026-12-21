@@ -5,6 +5,7 @@ import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
+import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { RUN_EVENTS_MAX } from "@server/engine-mirror/read.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
@@ -24,8 +25,10 @@ import { migratedSchema } from "./migrated-schema.ts"
 /**
  * The MCP server (docs/mcp.md) against a real Postgres with every migration applied, through the
  * real token lookup and the real engine queries: who gets in, and that each tool answers what the
- * old dashboard shows for the same rows. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
- * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ * old dashboard shows for the same rows. The tools are called with an administrator's token, which
+ * sees these projects of no group; `mcp-scope.integration.test.ts` covers the groups. Needs
+ * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are
+ * missing rather than skipping.
  */
 
 // 03:00 on 2026-11-12 in Asia/Ho_Chi_Minh (UTC+7), still 2026-11-11 in UTC: today is the local
@@ -83,7 +86,8 @@ function buildApp(sql: postgres.Sql) {
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
       limitByIp: passThrough,
       limitByToken: passThrough,
-      reader: engineReader(sql, () => NOW),
+      reader: async (userId, role) =>
+        engineReader(sql, await readGroupScope(sql, userId, role), () => NOW),
     }),
   )
   let id = 1
@@ -403,7 +407,7 @@ Deno.test("needs_me answers Now's waiting rows, oldest first, without the old en
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     expect(await tool(secret, "needs_me")).toEqual({
       rows: [ACTION_ROW, DECISION_ROW, BLOCKED_ROW, QUESTION_ROW],
       checkedAt: "2026-11-12T09:30:00.000Z",
@@ -421,7 +425,7 @@ Deno.test("needs_me leaves out an ask and a blocked item answered on Now, and li
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
-    const { secret, userId } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret, userId } = await personWithToken(sql, UserRole.ADMIN)
     const actor = { userId, requestId: null }
     // An answer to an earlier block of the same item addresses a row that is gone.
     await sql`INSERT INTO ask_answers (id, issue, blocked_since, kind, answered_by)
@@ -460,7 +464,7 @@ Deno.test("answers the new engine's GitHub question by one of its options, and l
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
-    const { secret, userId } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret, userId } = await personWithToken(sql, UserRole.ADMIN)
     const actor = { userId, requestId: null }
     const askId = QUESTION_ROW.ask.id
     expect((await answerRow(sql, { askId, option: 2 }, actor, null)).outcome).toBe(
@@ -480,7 +484,7 @@ Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as the old 
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     // The old dashboard's sum: runs started from local midnight to the next local midnight.
     const [{ spent }] = await sql<{ spent: string }[]>`
       SELECT sum(cost_micros)::text AS spent FROM engine_runs
@@ -524,7 +528,7 @@ Deno.test("list_runs answers runs newest first, filtered and limited", async () 
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     const ids = async (args: unknown) =>
       (await tool(secret, "list_runs", args)).runs.map((row: { id: string }) => row.id)
     expect(await ids({})).toEqual([R4, R3, R5, R2, R1])
@@ -552,7 +556,7 @@ Deno.test("get_run answers one run with its timeline and parsed result", async (
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     const { run: detail } = await tool(secret, "get_run", { id: R2 })
     expect(detail.result).toEqual({
       summary: "Tests red",
@@ -577,7 +581,7 @@ Deno.test("get_run answers at most its first 200 timeline events, oldest first",
         'note', 'note ' || i
       FROM generate_series(1, 200) AS i`
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     const { run: detail } = await tool(secret, "get_run", { id: R1 })
     expect(RUN_EVENTS_MAX).toBe(200)
     expect(detail.events).toHaveLength(RUN_EVENTS_MAX)
@@ -625,7 +629,7 @@ Deno.test("list_runs answers the new engine's runs beside the old one's, filtere
     await seedEngine(sql)
     await seedNewRuns(sql)
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     const ids = async (args: unknown) =>
       (await tool(secret, "list_runs", args)).runs.map((row: { id: string }) => row.id)
     expect(await ids({})).toEqual([R4, R3, N2, N1, R5, R2, R1])
@@ -658,7 +662,7 @@ Deno.test("get_run answers a new engine's run with its result and its timeline f
     await addEvent(sql, N1, RunEventKind.Note, "export written", new Date("2026-11-12T10:10:00Z"))
     await addEvent(sql, N1, RunEventKind.End, "done", new Date("2026-11-12T10:30:00Z"))
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     expect((await tool(secret, "get_run", { id: N1 })).run).toEqual({
       id: N1,
       name: RUN.name,
@@ -687,7 +691,7 @@ Deno.test("spend counts the new engine's runs beside the old one's, by day and b
     await seedEngine(sql)
     await seedNewRuns(sql)
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     expect(await tool(secret, "spend")).toEqual({
       zone: "Asia/Ho_Chi_Minh",
       today: { day: "2026-11-12", micros: 3_001_200 },
@@ -710,7 +714,7 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
     await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at, title)
       VALUES ('spy4x/seed#2', 'spy4x/seed#1', 'blocked_by', TRUE, now(), 'Login')`
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     const queue = await tool(secret, "queue")
     expect(queue.counts).toEqual({ blocked: 2, queued: 1, done: 1 })
     expect(queue.open.map((item: { issue: string }) => item.issue)).toEqual([
@@ -748,7 +752,7 @@ Deno.test("queue limits open items independently of the Now page and keeps full 
     }))
     await sql`INSERT INTO engine_queue ${sql(items)}`
     const { tool } = buildApp(sql)
-    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
     const queue = await tool(secret, "queue")
     expect(queue.open).toHaveLength(50)
     expect(queue.total).toBe(items.length)

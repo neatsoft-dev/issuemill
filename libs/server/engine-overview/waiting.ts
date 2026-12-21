@@ -171,7 +171,8 @@ export function waitingRows(
 
 /**
  * What waits on the owner, of `project` when given, and how fresh the engine's last GitHub check
- * of those repositories is. An ask is open while it is not closed, except a run's decision whose
+ * of those repositories is; when `sees` is given, of the projects it lets through only, the
+ * check's time included. An ask is open while it is not closed, except a run's decision whose
  * queue item is no longer blocked by that run: the old engine closes those on its next tick and
  * hides them until then. The old engine is switched off, so its GitHub asks are left out: the new
  * engine's own open GitHub asks (sourced `github:`) stand for them, and its `waiting_checks` say
@@ -189,8 +190,10 @@ export function waitingRows(
 export async function readWaiting(
   sql: postgres.Sql,
   project: string | null = null,
+  sees?: (project: string) => boolean,
 ): Promise<EngineWaiting> {
-  const mine = (name: string) => project === null || name === project
+  const mine = (name: string) =>
+    (project === null || name === project) && (sees === undefined || sees(name))
   const mirrored = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.created_at AS "createdAt"

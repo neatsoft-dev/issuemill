@@ -12,7 +12,8 @@ dashboard for the same rows.
 ## Quick start
 
 1. In the app, open **Profile → API tokens** and press **New token**. Any group and either access
-   will do: the engine's data belongs to no group. Copy the token; it is shown once.
+   will do: the tools answer what your account's groups see, never only the token's group ([Who
+   gets in](#who-gets-in)). Copy the token; it is shown once.
 2. Start a session and list the tools:
 
 ```sh
@@ -127,6 +128,17 @@ Every request needs `Authorization: Bearer <token>`; a session cookie is ignored
 
 A revoked, expired or below-operator token is audited as the token API's refusals are. The server
 is stateless: no session id, and every answer is JSON, never a stream.
+
+The tools answer only what the token's owner sees now, by their live role and group memberships
+([Groups](engine-projects.md#groups)), whatever group the token was made in: the projects of their
+groups, and those of no group (a deleted group's included) for an administrator, as Projects shows
+them. `list_runs` and `get_run` take a run's group as the Runs page does, its project's, else, for
+a project of no group, its account's, so an operator also gets a new run of a project of no group
+on one of their group's accounts. `queue`, `needs_me` and `spend` take the project's group, as Now
+and Spend do, so they leave that run's project out; `queue`'s counts and total and `spend`'s
+totals count only the projects shown. Another group's run answers `get_run` with `{ "run": null }`,
+as a missing id does, and a `project` naming another group's project answers an empty result,
+never an error.
 
 ## Next
 

@@ -370,7 +370,8 @@ app.route(
     auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
     limitByIp: tokenRateLimits.failuresByIp,
     limitByToken: tokenRateLimits.byToken,
-    reader: engineReader(sql),
+    // The tools read what the token owner's groups see, never the token's group alone.
+    reader: async (userId, role) => engineReader(sql, await readGroupScope(sql, userId, role)),
   }),
 )
 // A person's copy of their data: asked for here, built by the worker, kept in the file store.

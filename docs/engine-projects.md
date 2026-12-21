@@ -183,7 +183,8 @@ exist: reads leave it out (Now included: [Who sees what](engine-overview.md#who-
 too, its figures included: [Who sees what](spend-page.md#who-sees-what); the stored daily digests
 only to who sees every live group and the projects of no group, [Who may read
 them](digest-pages.md#who-may-read-them); the push status holds no project or group and is the
-administrator's alone, [Push state](engine-pushes.md#push-state-and-test-pushes)), and a
+administrator's alone, [Push state](engine-pushes.md#push-state-and-test-pushes); the MCP server's
+tools, by the token owner's groups, [Who gets in](mcp.md#who-gets-in)), and a
 write answers 404 as for a missing name. Only its name stays visible, as taken, to an administrator
 adding a project of that name ([What it checks](#what-it-checks)). A run belongs to its project's group, or, for a project of
 no group, to its account's (an old engine's run, which names no account, then to none). Runs and

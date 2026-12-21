@@ -28,8 +28,13 @@ export interface McpRouteDependencies {
   limitByIp: MiddlewareHandler<TokenApiContext>
   /** Spent per token once it is accepted, before its scope is checked. */
   limitByToken: MiddlewareHandler<TokenApiContext>
-  /** What the tools read: the engine mirror's tables. */
-  reader: EngineReader
+  /** What the tools read for person `userId` of live role `role`: what their groups see. */
+  reader(userId: number, role: UserRole): Promise<EngineReader>
+}
+
+/** The context of a request: the token, and its owner's live role once it is an operator's. */
+interface McpContext {
+  Variables: TokenApiContext["Variables"] & { ownerRole?: UserRole }
 }
 
 /** The largest JSON-RPC body read, in bytes: a tool call is a few hundred. */
@@ -52,11 +57,12 @@ export const MCP_SERVER_INFO = { name: `ringmaster`, version: `1.0.0` }
  * 3. A live token of an account below operator gets 403 `TOKEN_SCOPE`, audited as `scope`.
  * 4. The MCP transport answers.
  *
- * A token is made for one group, but the engine's data belongs to no group: any operator's token
- * reads all of it, whatever its group and its read or write access. Every tool only reads.
+ * The tools read what the token's owner sees now, by their live role and memberships
+ * (`reader`), whatever group the token was made for and whatever its read or write access. Every
+ * tool only reads.
  */
-export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenApiContext> {
-  return new Hono<TokenApiContext>()
+export function createMcpRoute(dependencies: McpRouteDependencies): Hono<McpContext> {
+  return new Hono<McpContext>()
     .use(async (c, next) => {
       const token = await dependencies.authenticate(c, bearerTokenFromHeaders(c.req.raw.headers))
       if (!token) {
@@ -75,7 +81,8 @@ export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenAp
     .use(dependencies.limitByToken)
     .use(async (c, next) => {
       const token = c.get(`apiToken`)
-      if (!canOpenAdmin(await dependencies.roleOf(token.userId))) {
+      const role = await dependencies.roleOf(token.userId)
+      if (role === null || !canOpenAdmin(role)) {
         await dependencies.auditRefusal(c, token.id, `scope`)
         c.header(`WWW-Authenticate`, `Bearer realm="mcp", error="insufficient_scope"`)
         return errorResponse(c, `forbidden`, {
@@ -84,11 +91,14 @@ export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenAp
           status: 403,
         })
       }
+      c.set(`ownerRole`, role)
       return await next()
     })
     .all(`/`, async (c) => {
       // Stateless: a server and a transport per request, which the SDK requires in this mode.
-      const server = mcpServer(dependencies.reader)
+      const server = mcpServer(() =>
+        dependencies.reader(c.get(`apiToken`).userId, c.get(`ownerRole`)!)
+      )
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -104,16 +114,17 @@ export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenAp
 }
 
 /**
- * The low-level MCP server with the engine tools; a refused argument is `InvalidParams`. Any other
- * error is logged and answered as `InternalError` with a generic message, so its raw text (such
- * as a Postgres message) never reaches the client.
+ * The low-level MCP server with the engine tools, each call reading through the reader `reader`
+ * answers; a refused argument is `InvalidParams`. Any other error is logged and answered as
+ * `InternalError` with a generic message, so its raw text (such as a Postgres message) never
+ * reaches the client.
  */
-function mcpServer(reader: EngineReader): Server {
+function mcpServer(reader: () => Promise<EngineReader>): Server {
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: TOOLS }))
   server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
     try {
-      const result = await callTool(reader, request.params.name, request.params.arguments)
+      const result = await callTool(await reader(), request.params.name, request.params.arguments)
       return { content: [{ type: `text`, text: JSON.stringify(result) }] }
     } catch (error) {
       if (error instanceof ToolInputError) {

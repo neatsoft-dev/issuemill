@@ -89,6 +89,7 @@ function buildApp(limit = 100) {
     },
   })
   const fake = fakeReader()
+  const readers: string[] = []
   const route = createMcpRoute({
     authenticate: (_c, presented) => {
       looked.push(presented)
@@ -100,7 +101,7 @@ function buildApp(limit = 100) {
     ),
     limitByIp: limits.failuresByIp,
     limitByToken: limits.byToken,
-    reader: fake.reader,
+    reader: (userId, role) => (readers.push(`${userId} ${role}`), Promise.resolve(fake.reader)),
   })
   // A signed-in session, as a browser with a cookie would have: the route must not use it.
   const app = new Hono<APIContext>().basePath("/api")
@@ -110,7 +111,7 @@ function buildApp(limit = 100) {
     await next()
   })
   app.route("/mcp", route)
-  return { app, looked, refusals, ...fake }
+  return { app, looked, refusals, readers, ...fake }
 }
 
 function headers(authorization?: string): Record<string, string> {
@@ -253,6 +254,18 @@ describe("MCP route", () => {
       for (const tool of tools) expect(tool.inputSchema.type).toBe("object")
       expect(tools.find((tool) => tool.name === "queue")!.description)
         .toContain("limit 1 to 200 (default 50)")
+    })
+
+    it("reads for the token's owner by their live role, read on each request", async () => {
+      const { app, readers } = buildApp()
+      await toolJson(app, "get_run", { id: RUN_ID })
+      ROLES.set(1, UserRole.ADMIN)
+      try {
+        await toolJson(app, "get_run", { id: RUN_ID })
+      } finally {
+        ROLES.set(1, UserRole.OPERATOR)
+      }
+      expect(readers).toEqual([`1 ${UserRole.OPERATOR}`, `1 ${UserRole.ADMIN}`])
     })
 
     it("passes list_runs filters to the reader with the default limit", async () => {
