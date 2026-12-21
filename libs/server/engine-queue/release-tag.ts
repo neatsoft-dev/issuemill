@@ -33,6 +33,7 @@ import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
 import { checkRepo, SHA, VERSION } from "./release-bump.ts"
 import {
+  announcing,
   failRelease,
   FinalStop,
   MAX_ATTEMPTS,
@@ -112,7 +113,7 @@ export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<Me
 
 /** {@link TagSaves} on `queue_releases`, each guarded by the stage the row leaves. */
 export function sqlTagSaves(sql: postgres.Sql, now: () => Date): TagSaves {
-  const changed = (result: { count: number }) => result.count > 0
+  const changed = announcing(sql)
   return {
     ...sqlStopSaves(sql, now),
     merged: async (id, commit) =>

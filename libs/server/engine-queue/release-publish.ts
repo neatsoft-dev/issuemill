@@ -27,6 +27,7 @@ import type { Recipe } from "./recipe.ts"
 import { projectOf, pullUrl } from "./refs.ts"
 import { VERSION } from "./release-bump.ts"
 import {
+  announcing,
   failRelease,
   type Limit,
   QUEUE_LIMIT,
@@ -99,7 +100,7 @@ export async function publishingAt(
 
 /** {@link PublishSaves} on `queue_releases`, each guarded by the stage the row leaves. */
 export function sqlPublishSaves(sql: postgres.Sql, now: () => Date): PublishSaves {
-  const changed = (result: { count: number }) => result.count > 0
+  const changed = announcing(sql)
   return {
     ...sqlStopSaves(sql, now),
     pipeline: async (id, url) =>

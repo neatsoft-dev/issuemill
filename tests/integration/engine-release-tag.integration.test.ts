@@ -14,6 +14,7 @@ import {
 } from "@server/engine-queue/release-tag.ts"
 import type { ScratchFiles, ScratchRun } from "@server/engine-queue/scratch-tree.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -134,6 +135,19 @@ function host(gh: FakeGh) {
 const row = async (sql: postgres.Sql, id: string) =>
   (await sql`SELECT stage, merge_commit, tag, since, error, attempts
     FROM queue_releases WHERE id = ${id}`)[0]
+
+Deno.test(`a tag save that changed a row announces one change, and one on a release in another stage none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    const saves = sqlTagSaves(sql, () => NOW)
+    const id = await release(sql, `bump-pr`)
+    const hints = (act: () => Promise<unknown>) => hintsDuring(sql, schema, act)
+    expect(await hints(() => saves.tagged(id, `v1.5.0`))).toEqual([])
+    expect(await hints(() => saves.merged(id, SQUASH))).toEqual([1])
+    expect(await hints(() => saves.merged(id, SQUASH))).toEqual([])
+    expect(await hints(() => saves.checking(id, 1))).toEqual([1])
+    expect(await hints(() => saves.tagged(id, `v1.5.0`))).toEqual([1])
+  })
+})
 
 Deno.test(`a save to a release that left the stage it read changes nothing`, async () => {
   await withSchema(async (sql) => {

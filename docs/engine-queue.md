@@ -543,7 +543,9 @@ Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHu
 `tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
 `stopped` row, else its stop or load hold, `NULL` when it ran to the end. Then it deletes the rows
 of `tick_decisions` and `tick_passes` older than 30 days. A held pass also prunes
-`tick_load_holds` on that schedule. A dry run rolls back all writes.
+`tick_load_holds` on that schedule. A dry run rolls back all writes. A pass that took the lock
+announces `engine_change` once at its commit ([engine-mirror.md](engine-mirror.md#change-notifications)),
+so an open page shows its decisions; a dry run and a pass that did not get the lock announce nothing.
 
 The same 30 days, measured from the pass start, apply to inactive queue history.
 
@@ -1407,6 +1409,10 @@ pass that does not move its row in one of three ways (`release-stop.ts`). Each f
 The dispatcher's idle pass runs every 5 minutes and passes run on events too, so a retry runs
 within minutes and three retries take about a quarter of an hour.
 
+Every release save that changed a row, in any stage, announces `engine_change` right after its
+write ([engine-mirror.md](engine-mirror.md#change-notifications)). A save on a row that left the
+stage it read changes nothing and announces nothing.
+
 ### The release's merge and tag
 
 In the same pass, before the bumps, the dispatcher moves each release of a live project on from
@@ -1519,6 +1525,10 @@ An item waiting on the version (`jsr:@scope/name@x.y.z` in `waits_on`) wakes on 
 wakes](#condition-wakes)).
 
 ### A red main of a live project
+
+A claim, a fix-issue link or a removal of a `tick_red_mains` row that changed a row announces
+`engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)); a claim that finds
+the row there announces nothing.
 
 Each pass of the dispatcher, before the tick and outside its transaction, reads main of every live
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's

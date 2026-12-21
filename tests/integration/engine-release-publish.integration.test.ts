@@ -10,6 +10,7 @@ import {
   sqlPublishSaves,
 } from "@server/engine-queue/release-publish.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -108,6 +109,18 @@ const row = async (sql: postgres.Sql, id: string) =>
 
 const comments = (gh: FakeGh) =>
   gh.calls.filter((argv) => argv[1] === `issue` && argv[2] === `comment`).length
+
+Deno.test(`a publish save that changed a row announces one change, and one on a release in another stage none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    const saves = sqlPublishSaves(sql, () => LATER)
+    const id = await release(sql, `tag-build`)
+    const hints = (act: () => Promise<unknown>) => hintsDuring(sql, schema, act)
+    expect(await hints(() => saves.published(id))).toEqual([])
+    expect(await hints(() => saves.built(id))).toEqual([1])
+    expect(await hints(() => saves.built(id))).toEqual([])
+    expect(await hints(() => saves.published(id))).toEqual([1])
+  })
+})
 
 Deno.test(`a save to a release that left the stage it read changes nothing`, async () => {
   await withSchema(async (sql) => {

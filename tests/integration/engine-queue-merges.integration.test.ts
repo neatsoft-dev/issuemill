@@ -4,7 +4,7 @@ import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-main.ts"
+import { hostLiveRedDeps, liveRedMains, sqlRedStore } from "@server/engine-queue/live-red-main.ts"
 import { projectStopped } from "@server/engine-queue/holds.ts"
 import { readInputs } from "@server/engine-queue/mirror.ts"
 import {
@@ -27,6 +27,7 @@ import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { saveUsage } from "@server/engine-runs/usage.ts"
 import { onAccount } from "./engine-groups.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import {
   BETWEEN,
   BUSY,
@@ -305,6 +306,21 @@ Deno.test(`a live project's red main is recorded from GitHub and the shadow tick
       { repo: SHOP, pipeline: 7, issue: null },
     ])
     expect(fake.calls.filter((call) => call[2] === `create`).map((call) => call[4])).toEqual([SEED])
+  })
+})
+
+Deno.test(`a red-main claim, issue set and removal that change a row announce one change each, and a read or a conflict none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    const store = sqlRedStore(sql)
+    const claim = { repo: SEED, pipeline: 12, issue: null }
+    const hints = (act: () => Promise<unknown>) => hintsDuring(sql, schema, act)
+    expect(await hints(() => store.claim(claim))).toEqual([1])
+    expect(await hints(() => store.claim(claim))).toEqual([])
+    expect(await hints(() => store.read(SEED))).toEqual([])
+    expect(await hints(() => store.setIssue(SEED, `${SEED}#1`))).toEqual([1])
+    expect(await hints(() => store.setIssue(SHOP, `${SHOP}#1`))).toEqual([])
+    expect(await hints(() => store.remove(SEED))).toEqual([1])
+    expect(await hints(() => store.remove(SEED))).toEqual([])
   })
 })
 

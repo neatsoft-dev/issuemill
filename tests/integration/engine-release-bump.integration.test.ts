@@ -8,6 +8,7 @@ import { queuedToOpen, releaseBumper, sqlBumpSaves } from "@server/engine-queue/
 import { releaseResolver } from "@server/engine-queue/release-stop.ts"
 import type { ScratchFiles, ScratchRun } from "@server/engine-queue/scratch-tree.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -154,7 +155,7 @@ Deno.test(`a second queued release of a repository waits while the first is in f
 })
 
 Deno.test(`a failed release of a repository holds its queued release until it is resolved`, async () => {
-  await withSchema(async (sql) => {
+  await withSchema(async (sql, _app, schema) => {
     const RESOLVE_NOW = new Date(NOW.getTime() + 60_000)
     const failedAt = async (pr: string | null, minutes: number) => {
       const id = await release(sql, UI, `failed`, minutes)
@@ -169,17 +170,20 @@ Deno.test(`a failed release of a repository holds its queued release until it is
     gh.prStates.set(`${UI}#7`, { state: `CLOSED` })
     gh.prStates.set(`${UI}#8`, { state: `MERGED` })
     let onJsr = false
+    const lines: string[][] = []
     const resolver = releaseResolver(sql, {
       github: ghCli(gh.exec),
       jsrPublished: (ref) => Promise.resolve(onJsr && ref === `jsr:@spy4x/preact-ui@1.5.0`),
     }, () => RESOLVE_NOW)
     // The closed PR is one way out; the merged one still holds the repository until JSR shows it.
-    expect(await resolver()).toEqual([
+    expect(await hintsDuring(sql, schema, async () => lines.push(await resolver()))).toEqual([1])
+    expect(lines.pop()).toEqual([
       `the failed release of ${UI} no longer holds it: ${UI}#7 was closed unmerged`,
     ])
     expect(await ids(sql)).toEqual([])
     onJsr = true
-    expect(await resolver()).toEqual([
+    expect(await hintsDuring(sql, schema, async () => lines.push(await resolver()))).toEqual([1])
+    expect(lines.pop()).toEqual([
       `the failed release of ${UI} no longer holds it: 1.5.0 is on JSR`,
     ])
     expect(await ids(sql)).toEqual([queued])
@@ -189,6 +193,8 @@ Deno.test(`a failed release of a repository holds its queued release until it is
       [closed, `resolved`, RESOLVE_NOW],
       [published, `resolved`, RESOLVE_NOW],
     ])
+    // Nothing left failed: no save, no hint.
+    expect(await hintsDuring(sql, schema, () => resolver())).toEqual([])
   })
 })
 
@@ -306,6 +312,20 @@ Deno.test(`a stopped bump saves its error and one attempt and stays queued`, asy
       error: `the queued step stopped: gh pr create failed: GitHub refused the pull request`,
       attempts: 1,
     })
+  })
+})
+
+Deno.test(`a bump save that changed a row announces one change, and one on a release in another stage none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    const saves = sqlBumpSaves(sql, () => NOW)
+    const queued = await release(sql, UI, `queued`)
+    const moved = await release(sql, LIBS, `checks`)
+    const hints = (act: () => Promise<unknown>) => hintsDuring(sql, schema, act)
+    expect(await hints(() => saves.opened(queued, `${UI}#5`, HEAD))).toEqual([1])
+    expect(await hints(() => saves.opened(queued, `${UI}#5`, HEAD))).toEqual([])
+    expect(await hints(() => saves.version(moved, `9.9.9`))).toEqual([])
+    expect(await hints(() => saves.fail(moved, `queued`, `x`))).toEqual([])
+    expect(await hints(() => saves.fail(moved, `checks`, `x`))).toEqual([1])
   })
 })
 

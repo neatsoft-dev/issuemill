@@ -13,6 +13,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { DEFAULT_CI_PENDING } from "@domain/engine"
 import {
@@ -293,15 +294,18 @@ export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
     return row ? { ...row } : null
   },
   async claim({ repo, pipeline, issue }) {
-    await sql`
+    const result = await sql`
       INSERT INTO tick_red_mains (repo, pipeline, issue)
       VALUES (${repo}, ${pipeline}, ${issue}) ON CONFLICT (repo) DO NOTHING`
+    await announceEngineChange(sql, result.count)
   },
   async setIssue(repo, issue) {
-    await sql`UPDATE tick_red_mains SET issue = ${issue} WHERE repo = ${repo}`
+    const result = await sql`UPDATE tick_red_mains SET issue = ${issue} WHERE repo = ${repo}`
+    await announceEngineChange(sql, result.count)
   },
   async remove(repo) {
-    await sql`DELETE FROM tick_red_mains WHERE repo = ${repo}`
+    const result = await sql`DELETE FROM tick_red_mains WHERE repo = ${repo}`
+    await announceEngineChange(sql, result.count)
   },
 })
 

@@ -39,6 +39,7 @@ import {
   type Tree,
 } from "./scratch-tree.ts"
 import {
+  announcing,
   FinalStop,
   sqlStopSaves,
   type StoppableRelease,
@@ -169,7 +170,7 @@ export async function queuedToOpen(sql: postgres.Sql): Promise<QueuedRelease[]> 
 
 /** {@link BumpSaves} on `queue_releases`, each guarded by the row still being `queued`. */
 export function sqlBumpSaves(sql: postgres.Sql, now: () => Date): BumpSaves {
-  const changed = (result: { count: number }) => result.count > 0
+  const changed = announcing(sql)
   return {
     ...sqlStopSaves(sql, now),
     version: async (id, version) =>

@@ -14,6 +14,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { GitHub } from "./github.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
@@ -79,9 +80,18 @@ export interface StopSaves {
   clock(id: string, stage: Stage): Promise<boolean>
 }
 
+/**
+ * What a release save does with its statement's result: announces the rows it changed
+ * (`engine_change`, right after the write) and answers whether it changed any.
+ */
+export const announcing = (sql: postgres.Sql) => async (result: { count: number }) => {
+  await announceEngineChange(sql, result.count)
+  return result.count > 0
+}
+
 /** {@link StopSaves} on `queue_releases`, each guarded by the stage the row was read in. */
 export function sqlStopSaves(sql: postgres.Sql, now: () => Date): StopSaves {
-  const changed = (result: { count: number }) => result.count > 0
+  const changed = announcing(sql)
   return {
     retry: async (id, stage, error, attempts) =>
       changed(
@@ -243,10 +253,13 @@ export function releaseResolver(
   ports: Omit<ResolvePorts, `resolved`>,
   now: () => Date,
 ): ReleaseResolves {
+  const changed = announcing(sql)
   const resolved = async (id: string) =>
-    (await sql`UPDATE queue_releases SET stage = 'resolved', attempts = 0, since = ${now()},
+    changed(
+      await sql`UPDATE queue_releases SET stage = 'resolved', attempts = 0, since = ${now()},
         updated_at = ${now()}
-        WHERE id = ${id} AND stage = 'failed'`).count > 0
+        WHERE id = ${id} AND stage = 'failed'`,
+    )
   return async () => {
     const lines: string[] = []
     try {

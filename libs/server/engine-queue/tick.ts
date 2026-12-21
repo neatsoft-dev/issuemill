@@ -11,6 +11,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.ts"
@@ -689,6 +690,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
       standby,
     }
     if (dry) throw new DryPass(result)
+    await announceEngineChange(tx, 1)
     return result
   }) as Promise<TickResult | null>
   if (!dry) return await run

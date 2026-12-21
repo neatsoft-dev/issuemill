@@ -12,13 +12,14 @@ import { AFTER_MERGE, RELEASE_RECORDED, RELEASE_STOPPED } from "@server/engine-q
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
-import { tick } from "@server/engine-queue/tick.ts"
-import { readItems } from "@server/engine-queue/store.ts"
+import { dryTick, tick } from "@server/engine-queue/tick.ts"
+import { lockTick, readItems } from "@server/engine-queue/store.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import {
   BETWEEN,
   BUSY,
@@ -349,6 +350,27 @@ Deno.test(`a pass writes one summary row: its start, duration and every kind it 
     expect(await passes(sql)).toEqual([
       { tick_id: result?.tickId, started_at: NOW, duration_ms: 1_500, counts, stop: null },
     ])
+  })
+})
+
+Deno.test(`a pass announces one change at its commit, and a dry pass none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    expect(await hintsDuring(sql, schema, () => tick(deps(sql, fake)))).toEqual([1])
+    expect(await hintsDuring(sql, schema, () => dryTick(deps(sql, fake)))).toEqual([])
+  })
+})
+
+Deno.test(`a pass that cannot take the lock announces nothing`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await sql.begin(async (holder) => {
+      expect(await lockTick(holder)).toBe(true)
+      expect(await hintsDuring(sql, schema, () => tick(deps(sql, github(issue(1)))))).toEqual([])
+    })
   })
 })
 
