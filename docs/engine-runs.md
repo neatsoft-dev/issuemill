@@ -7,13 +7,13 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
 ([engine-queue.md](engine-queue.md#when-a-pass-runs)).
 
 **You need:** this instance's Postgres with its migrations applied, a systemd user manager
-(`systemctl --user`), and `claude` on the `PATH`.
+(`systemctl --user`), and `claude-as` and `claude` on the `PATH`.
 
 ## What it does
 
 1. `start` adds a row to `runs` (status `running`), writes the brief to the run's folder, and
    starts the unit `issuemill-run-<id>.service` with `systemd-run --user`.
-2. The unit's main process is `engine:run supervise <id>`. It runs `claude -p` in an empty
+2. The unit's main process is `engine:run supervise <id>`. It runs `claude-as <name> -p` for a subscription in an empty
    environment plus the variables in "Variables" (below), with the brief on its input and its
    stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. What the
@@ -104,6 +104,7 @@ finish`. A row under a minute old, or one whose unit systemd cannot report, stay
 | `--model <m>`            |         | Required. `haiku`, `opus`, a full model id                            |
 | `--cwd <dir>`            |         | Required. The absolute folder the run works in                        |
 | `--brief <file>\|-`      |         | Required. The brief, from a file or standard input; at most 1 MiB     |
+| `--account <name>`       |         | Required outside a project. In a project it must match its selection. |
 | `--name <n>`             | `run`   | A label, up to 100 characters                                         |
 | `--effort <e>`           | medium  | `low`, `medium`, `high`, `xhigh` or `max`                             |
 | `--deadline <d>`         | `2h`    | `90s`, `5m`, `2h`, `1d`; at most 7 days. The unit is killed after it  |
@@ -111,11 +112,11 @@ finish`. A row under a minute old, or one whose unit systemd cannot report, stay
 | `--max-turns <n>`        | `300`   | At most 99999                                                         |
 | `--allow <tool>`         |         | Repeatable: a tool a read run may use, such as `Bash(git log:*)`      |
 
-Example:
+Example for an account named `team`:
 
 ```sh
 printf "Reply with status done and summary 'hello'" |
-  deno task engine:run start --mode read --model haiku --cwd "$PWD" --deadline 5m \
+  deno task engine:run start --account team --mode read --model haiku --cwd "$PWD" --deadline 5m \
     --budget-usd 0.5 --max-turns 3 --brief -
 deno task engine:run wait <id>
 ```
@@ -147,13 +148,12 @@ run").
 
 ## Accounts
 
-A run uses its project's account or [group fallback](engine-providers.md#group-pools),
-`personal` for a run of no project, and records it in `runs.account`. A read or planning run of no
-project, such as the daily retro, signs in instead as the first Claude account bound to a project
-of `ENGINE_TOOLING_REPOS` (in that order) that has no hold and whose group is under its daily
-limit, while `personal` has a hold; with none free it is refused with `personal`'s hold, and no
-other account is ever borrowed. `start` refuses a run of a
-project with no account (`Project <name> belongs to no group and has no account`), and one whose
+A run records its project's account or [group fallback](engine-providers.md#group-pools) in
+`runs.account`. Jobs in the deployed checkout use the engine project's binding. Outside a project,
+manual and scheduled calls must pass `--account <name>`. Inside a project the flag checks the
+selected account. A mismatch stops the run. A held account cannot borrow a tooling login.
+
+`start` refuses a run of a project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
 which only a lost database tie allows ([Groups](engine-projects.md#groups)). It also refuses a run
 whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
@@ -162,10 +162,10 @@ file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/c
 `sk-ant-api`). The cause names which mistake it is, never the file's value: neither file holds one,
 both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
 (`so move it to api-key`).
-The supervisor reads the file again when `claude` starts and passes a token only as
-`CLAUDE_CODE_OAUTH_TOKEN` and a key only as `ANTHROPIC_API_KEY` in the child's environment, whose
-other variables "Variables" lists: no command line, prompt, event, log, row or API answer holds
-it. A file removed in between fails the run with that error event. A failed sign-in never triggers a switch to another account.
+The supervisor checks the sign-in again before launch. For a subscription it runs
+`claude-as <name>`, which reads its own token. Only an explicit API key runs `claude` directly
+with `ANTHROPIC_API_KEY` in the child's environment. Neither secret appears in the command line,
+prompt, event, log, row or API answer. A file removed in between fails the run with that error event. A failed sign-in never triggers a switch to another account.
 
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
@@ -578,7 +578,7 @@ The chat starter answers each question (`deno task engine:chat`, the systemd use
    deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
 4. A follow-up resumes the chat's newest earlier answer whose run ran `claude` (its `turns` is
-   set, from claude's result event): `claude --resume <that run> --fork-session --session-id <this
+   set, from claude's result event): `claude-as <name> --resume <that run> --fork-session --session-id <this
    run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only the newest one
    holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the run's current
    row. A follow-up whose earlier runs all failed before `claude` ran gets a first turn's brief.
@@ -738,7 +738,7 @@ rollback still need ([homelab-engine-jobs.md](homelab-engine-jobs.md#cutover-to-
 ## The systemd proof
 
 `deno task test:engine-systemd` runs on the host only, never in `check`. It fails when
-`systemd-run --user` or Docker is missing. With a throwaway Postgres and a fake `claude` first on
+`systemd-run --user` or Docker is missing. With a throwaway Postgres and a fake `claude-as` first on
 the `PATH`, it proves that a short run ends `done` with its cost and answer in Postgres and its
 unit gone, and that a run with a 5s deadline is killed with its child process and recorded as
 `timeout`. It removes its units, container and folder on exit.

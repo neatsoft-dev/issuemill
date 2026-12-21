@@ -16,10 +16,7 @@ import type { Provider } from "./provider.ts"
  */
 export const AccountName = type(/^[a-z0-9][a-z0-9-]{0,39}$/)
 
-/**
- * The account of a run that belongs to no project, and the machine's default login. A project
- * never falls back to it: one without an account runs nothing.
- */
+/** Legacy account for historical rows. New launches require a binding or an explicit name. */
 export const DEFAULT_ACCOUNT = `personal`
 
 /** The longest command a Claude account may have, in characters. */
@@ -38,6 +35,21 @@ export const AccountCommand = type(`string <= ${ACCOUNT_COMMAND_MAX}`).narrow((t
 
 /** The program and arguments of an {@link AccountCommand}: its words between spaces. */
 export const commandArgv = (command: string): string[] => command.split(` `).filter(Boolean)
+
+/** Only an explicit API key may bypass the subscription launcher. */
+export function claudeCommand(account: string | undefined, apiKey = false): string[] {
+  if (AccountName(account) instanceof type.errors || !account) {
+    throw new Error(`Missing or invalid Claude account`)
+  }
+  return apiKey ? [`claude`] : [`claude-as`, account]
+}
+
+/** Stored commands predate named launches. Never execute a different profile or extra arguments. */
+export function matchesClaudeAccount(account: string, command: string[] | null): boolean {
+  return !(AccountName(account) instanceof type.errors) &&
+    (command === null ||
+      (command.length === 2 && command[0] === `claude-as` && command[1] === account))
+}
 
 /**
  * The account `project` runs on, given the set ones by project, or `null` when it has none: such a

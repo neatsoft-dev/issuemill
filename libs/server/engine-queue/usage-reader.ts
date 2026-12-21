@@ -10,7 +10,14 @@
 import type postgres from "postgres"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { liveProjects } from "./store.ts"
-import { accountOf, commandArgv, type OfferedAccount, Provider } from "@domain/engine"
+import {
+  accountOf,
+  claudeCommand,
+  commandArgv,
+  matchesClaudeAccount,
+  type OfferedAccount,
+  Provider,
+} from "@domain/engine"
 import {
   readAccountProviders,
   readProjectAccounts,
@@ -61,8 +68,7 @@ export interface UsageAccount {
 }
 
 /**
- * Runs `argv` as `account`. With a command the child signs itself in; without one the host hands
- * it the account's token. Rejects when there is no sign-in to hand over.
+ * Runs `argv` as `account`. The host selects the API-key path only for an explicit key.
  */
 export type AccountExec = (
   account: UsageAccount,
@@ -74,17 +80,20 @@ export type AccountExec = (
 export type UsageRead = { success: true; output: UsageReading } | { success: false; error: string }
 
 /**
- * Pings `account` through its command, plain `claude` without one, and reads its weekly usage
+ * Pings `account` through its named launcher, and reads its weekly usage
  * (and its session, when the event has that window) from the stream's last `rate_limit_event`. A
  * weekly window in the stream counts whatever the exit code, since at the weekly limit the CLI may
  * exit 1 with the reading printed. A failure says which it was: the timeout fired, the command
- * exited non-zero with no weekly window (with its last stderr line), or the stream had none.
+ * exited non-zero with no weekly window, or the stream had none.
  */
 export async function readAccountUsage(
   run: AccountExec,
   account: UsageAccount,
 ): Promise<UsageRead> {
-  const command = account.command ?? [`claude`]
+  if (!matchesClaudeAccount(account.account, account.command)) {
+    return { success: false, error: `invalid Claude account command` }
+  }
+  const command = claudeCommand(account.account)
   const name = command.join(` `)
   const signal = AbortSignal.timeout(USAGE_READ_TIMEOUT_MS)
   const result = await run(account, [...command, ...PING_ARGS], { signal })
@@ -94,9 +103,7 @@ export async function readAccountUsage(
   const limits = readEvents(result.stdout.split(`\n`)).limits
   if (limits?.weekly) return { success: true, output: limits }
   if (!result.success) {
-    const line = result.stderr.split(`\n`).map((text) => text.trim()).filter(Boolean).at(-1)
-    const tail = line ? `: ${line.slice(0, 200)}` : ``
-    return { success: false, error: `${name} failed with exit code ${result.code}${tail}` }
+    return { success: false, error: `${name} failed with exit code ${result.code}` }
   }
   return { success: false, error: `${name} printed no weekly usage` }
 }

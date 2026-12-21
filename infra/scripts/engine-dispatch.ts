@@ -6,8 +6,7 @@
  * SIGTERM, then ends the pass before its next phase and closes the pool. It is the only engine
  * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
  * may run `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's
- * unit, and `claude`, which reads the usage of `personal` through the host's default login, with
- * no token (`usage-reader.ts`), `git` and `deno`, which bump an app's
+ * unit, the named Claude launcher for usage (`usage-reader.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/issuemill/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
@@ -77,6 +76,7 @@ import {
   usageRefresher,
   usageStore,
 } from "../../libs/server/engine-queue/usage-reader.ts"
+import { claudeCommand } from "../../libs/domain/engine/account.ts"
 import { claudeAgent, offeredAccounts } from "../../libs/server/engine-runs/agent.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
@@ -100,30 +100,23 @@ import { hostCiReads, hostConditionReads, hostSignals, hostTagPipeline } from ".
 /**
  * How the usage ping runs on this host: with only the engine's kept variables of `env`
  * ({@link keptEnv}: `PATH` finds the command, `HOME` its sign-in files) and nothing inherited, so
- * an `ANTHROPIC_API_KEY` the dispatcher holds never reaches it. An account with a command, such as
- * `claude-as personal`, signs itself in; one without gets its own sign-in from its files under
- * `HOME`, as a run does, and the ping rejects with the cause when it has none. It runs in `/`, not
- * in this repo, so Claude Code loads no project files (about 3 s and 20,000 tokens less per ping).
+ * an inherited API key never reaches it. Run in / so Claude loads no project files.
  */
-export const usageRun = (env: EnvReader): AccountExec => async (account, argv, { signal }) => {
-  let signIn: Record<string, string> = {}
-  if (account.command === null) {
+export const usageRun =
+  (env: EnvReader, exec = runCommand): AccountExec => async (account, argv, { signal }) => {
     const home = env.get(`HOME`)
-    const read = home
-      ? await claudeAgent.readSignIn(hostAccountFiles, home, account.account)
-      : { signIn: null, cause: `HOME is not set` }
-    if (read.signIn === null) {
-      throw new Error(`no sign-in${`cause` in read ? `: ${read.cause}` : ``}`)
-    }
-    signIn = claudeAgent.signInEnv(read.signIn)
+    if (!home) throw new Error(`no sign-in: HOME is not set`)
+    const read = await claudeAgent.readSignIn(hostAccountFiles, home, account.account)
+    if (read.signIn === null) throw new Error(`no sign-in: ${read.cause ?? `invalid account`}`)
+    const signIn = claudeAgent.signInEnv(read.signIn)
+    const command = claudeCommand(account.account, !!signIn.ANTHROPIC_API_KEY)
+    return await exec([...command, ...argv.slice(2)], {
+      signal,
+      env: { ...keptEnv(env), ...signIn },
+      cwd: `/`,
+      spawn: clearEnvSpawner,
+    })
   }
-  return await runCommand(argv, {
-    signal,
-    env: { ...keptEnv(env), ...signIn },
-    cwd: `/`,
-    spawn: clearEnvSpawner,
-  })
-}
 
 /** How long the read of the old engine's state may take. */
 const GUARD_TIMEOUT_MS = 10_000

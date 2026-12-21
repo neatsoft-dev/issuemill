@@ -7,7 +7,7 @@
 import { type } from "arktype"
 import { parseDuration } from "./duration.ts"
 import type { StartInput } from "./lifecycle.ts"
-import { RunMode } from "@domain/engine"
+import { AccountName, RunMode } from "@domain/engine"
 
 /** Flags that never take a value. */
 const BARE = new Set([`now`, `no-tools`])
@@ -51,6 +51,7 @@ function flagObject(flags: Map<string, string[]>): Record<string, string | strin
 
 /** `start`'s flags, as typed. Text that reaches systemd or a path holds no control character. */
 export const StartFlags = type({
+  "account?": AccountName,
   "name?": /^[\w][\w .:#/-]{0,99}$/,
   model: /^[a-z0-9][a-z0-9.\[\]-]{0,63}$/,
   "effort?": `'low' | 'medium' | 'high' | 'xhigh' | 'max'`,
@@ -72,6 +73,7 @@ export type StartFlags = typeof StartFlags.infer
 /** The arguments of `start`, checked, or an error. */
 export function startFlags(parsed: Parsed): StartFlags {
   if (parsed.rest.length > 0) throw new Error(`start takes no words: ${parsed.rest[0]}`)
+  if ((parsed.flags.get(`account`)?.length ?? 0) > 1) throw new Error(`give --account once`)
   const flags = StartFlags(flagObject(parsed.flags))
   if (flags instanceof type.errors) throw new Error(flags.summary)
   return flags
@@ -82,6 +84,7 @@ export function startInput(flags: StartFlags, brief: string): StartInput {
   if (!brief.trim()) throw new Error(`the brief is empty`)
   const budget = flags[`budget-usd`] ?? 20
   return {
+    ...(flags.account ? { account: flags.account } : {}),
     name: flags.name ?? `run`,
     mode: flags.mode === `read` ? RunMode.Read : RunMode.Write,
     model: flags.model,

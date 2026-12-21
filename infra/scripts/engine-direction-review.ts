@@ -33,7 +33,7 @@ export const PERMISSIONS = [
   `-N=$DB_HOST:$DB_PORT`,
   `-R`,
   `-W=$HOME/${RUNS_DIR}`,
-  `--allow-run=systemctl,systemd-run,git,claude`,
+  `--allow-run=systemctl,systemd-run,git,claude,claude-as`,
 ] as const
 
 /** How long the read of the old engine's state may take. */

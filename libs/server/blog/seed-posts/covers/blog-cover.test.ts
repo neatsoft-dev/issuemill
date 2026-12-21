@@ -35,6 +35,7 @@ function deps(
   const calls = { run: [] as string[][], removed: [] as string[], renamed: [] as string[][] }
   let drawn = false
   const result: CoverDeps = {
+    account: `team-2`,
     fs: {
       readText: (path: string) =>
         Promise.resolve(path === DRAFT && drawn ? (options.draft ?? GOOD_SVG) : null),
@@ -140,14 +141,15 @@ describe(`blog cover script`, () => {
   })
 
   it(`falls back to claude on Opus, with the same request, when codex is missing`, async () => {
-    const { deps: d, calls } = deps({ outcomes: { claude: `draws` } })
+    const { deps: d, calls } = deps({ outcomes: { "claude-as": `draws` } })
     expect(await makeCover(`hello`, `A seedling.`, d)).toEqual({
       file: `/covers/hello.svg`,
       provider: `claude`,
     })
     const [codex, claude] = calls.run
     expect(claude).toEqual([
-      `claude`,
+      `claude-as`,
+      `team-2`,
       `-p`,
       codex[5],
       `--model`,
@@ -158,10 +160,10 @@ describe(`blog cover script`, () => {
 
   it(`falls back to agy on Gemini when codex fails and claude saves no draft`, async () => {
     const { deps: d, calls } = deps({
-      outcomes: { codex: `fails`, claude: `nothing`, agy: `draws` },
+      outcomes: { codex: `fails`, "claude-as": `nothing`, agy: `draws` },
     })
     expect((await makeCover(`hello`, `A seedling.`, d)).provider).toBe(`agy`)
-    expect(calls.run.map(([cli]) => cli)).toEqual([`codex`, `claude`, `agy`, `magick`])
+    expect(calls.run.map(([cli]) => cli)).toEqual([`codex`, `claude-as`, `agy`, `magick`])
     expect(calls.run[2]).toEqual([
       `agy`,
       `-p`,
@@ -173,7 +175,7 @@ describe(`blog cover script`, () => {
   })
 
   it(`never credits a partial draft left by a failed CLI to the next one`, async () => {
-    const { deps: d, calls } = deps({ outcomes: { codex: `partial`, claude: `nothing` } })
+    const { deps: d, calls } = deps({ outcomes: { codex: `partial`, "claude-as": `nothing` } })
     const error = await makeCover(`hello`, `A seedling.`, d).catch((error) => error)
     expect(error).toBeInstanceOf(CoverError)
     expect(error.message).toContain(`claude saved no SVG`)
@@ -182,7 +184,7 @@ describe(`blog cover script`, () => {
 
   it(`reports each CLI's failure when none draws, and removes the draft`, async () => {
     const { deps: d, calls } = deps({
-      outcomes: { codex: `fails`, claude: `nothing`, agy: `missing` },
+      outcomes: { codex: `fails`, "claude-as": `nothing`, agy: `missing` },
     })
     const error = await makeCover(`hello`, `A seedling.`, d).catch((error) => error)
     expect(error).toBeInstanceOf(CoverError)
@@ -253,4 +255,10 @@ describe(`checkCoverSvg`, () => {
       expect(() => checkCoverSvg(svg), name).not.toThrow()
     }
   })
+})
+
+Deno.test(`a cover without a named account skips Claude`, async () => {
+  const { deps: d, calls } = deps({ outcomes: { agy: `draws` } })
+  await makeCover(`hello`, `A seedling.`, { ...d, account: undefined })
+  expect(calls.run.map(([cli]) => cli)).toEqual([`codex`, `agy`, `magick`])
 })

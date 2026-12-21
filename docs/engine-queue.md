@@ -854,20 +854,16 @@ time, so an older reading read late cannot overwrite a newer one: a reading whos
 before the stored one, or at the same time with a lower percent, leaves the row as it is.
 
 Every Claude account of a live project also has a fallback ([When a pass runs](#when-a-pass-runs)):
-a one-turn ping that reports the same event, written the same way. It runs through the account's
-command, set on the host with
-`deno task engine:settings set command "claude-as personal" --account personal` (`off` clears it;
-[homelab-engine-jobs.md](homelab-engine-jobs.md#read-and-change-the-settings)). The command is
-split on spaces into a program and its arguments, never run by a shell, and the dispatcher may
-start only `claude` and `claude-as` (its `--allow-run`). Such a command signs itself in, so the
-ping hands it no sign-in. An account without one is pinged as plain `claude` with its own sign-in
-in `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as its runs are. `claude -p /usage` cannot
+a one-turn ping that reports the same event, written the same way. For subscriptions it uses `claude-as <name>`.
+A stored command must match that launcher and account exactly. Extra arguments, another name or
+another executable stop the ping. Clear an obsolete setting with
+`deno task engine:settings set command off --account <name>`. Only an explicit API key uses
+`claude` with `ANTHROPIC_API_KEY`. `claude -p /usage` cannot
 be the read: an account's `claude-as <profile> --setup` token lacks the `user:profile` scope that
 command needs, and it prints only the cost summary. The ping runs in `/` with `--safe-mode` and
 `--setting-sources ""`, so Claude Code loads no project file, skill, MCP server or user setting
 (about 1.3 s and 19,000 tokens, against 4.3 s and 39,000 in the repo); never `--bare`, which
-ignores OAuth tokens. Runs themselves still start plain `claude` with the account's sign-in, whatever its
-command. An account with no reading, or one older than 15 minutes, shows on the Limits page as
+ignores OAuth tokens. An account with no reading, or one older than 15 minutes, shows on the Limits page as
 having no recent usage report. The readings are
 information for the Limits page, they tell a refusal with no reset which window refused
 ([above](#a-refusal-at-the-usage-limit)), and their weekly percent and reset set an account's

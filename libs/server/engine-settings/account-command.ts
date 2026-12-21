@@ -2,7 +2,7 @@
  * The command the usage ping runs as each Claude Code account (docs/engine-queue.md, "Accounts"),
  * such as `claude-as personal`: stored in `account_commands` and set only from `engine:settings`
  * on the host, since it names a program the dispatcher runs. Runs do not use it. An account
- * without a row is pinged as plain `claude` with its token.
+ * without a row uses the same named launcher for a subscription.
  *
  * @module
  */

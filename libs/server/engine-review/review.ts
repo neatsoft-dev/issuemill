@@ -19,8 +19,8 @@ import { type } from "arktype"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
-import { checkoutOf, codeProject, ownerRepo } from "@server/engine-settings/install.ts"
-import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
+import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
+import { INSTALL_DIR, runProject } from "@server/engine-runs/harness.ts"
 import { retroStop } from "@server/engine-lessons/retro.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -172,7 +172,7 @@ export function reviewReads(
     },
     ownPause: () => readOwnPause(sql, now()),
     groupHold: async (cwd) => {
-      const { account } = await readRunAccount(sql, codeProject(null, cwd))
+      const { account } = await readRunAccount(sql, runProject(null, cwd))
       return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
     lastReview: (cwd) => lastRunOf(sql, marked(), cwd),

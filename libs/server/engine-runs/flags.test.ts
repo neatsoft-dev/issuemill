@@ -116,3 +116,9 @@ Deno.test(`a run id is one UUID with only the flags the command allows`, () => {
   expect(() => runId(parseFlags([RUN.id, RUN.id]))).toThrow(`one run id`)
   expect(() => runId(parseFlags([`../etc`]))).toThrow(`not a run id`)
 })
+
+Deno.test(`#1782 start accepts only one valid named account`, () => {
+  expect(startInput(flags(`--account`, `team-2`), `work`)).toHaveProperty(`account`, `team-2`)
+  expect(() => flags(`--account`, `../other`)).toThrow()
+  expect(() => flags(`--account`, `team`, `--account`, `other`)).toThrow()
+})

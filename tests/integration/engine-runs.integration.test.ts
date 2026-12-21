@@ -120,7 +120,7 @@ const INPUT: StartInput = {
   mode: RunMode.Read,
   model: `haiku`,
   effort: `low`,
-  cwd: `/work`,
+  cwd: `/home/u/sync/code/seed`,
   deadlineSec: 300,
   budgetMicros: 500_000,
   maxTurns: 3,
@@ -434,20 +434,21 @@ Deno.test(`a write run's claude never gets DB_HOST or DB_PORT`, async () => {
 
 const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/u/sync/code/client-app` }
 
-Deno.test(`a run signs in as its project's account, and a run of no project as personal`, async () => {
+Deno.test(`project and manual runs launch their own named accounts`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await onAccount(sql, `client-app`, `neatsoft`)
     const client = await started(w, NEATSOFT_INPUT)
-    const other = await started(w)
+    const other = await started(w, { ...INPUT, cwd: `/work`, account: `personal` })
     expect((await getRun(sql, client))!.account).toBe(`neatsoft`)
     expect((await getRun(sql, other))!.account).toBe(`personal`)
     await supervise(w.deps, client)
     await supervise(w.deps, other)
-    expect(w.childEnvs.map((env) => env.CLAUDE_CODE_OAUTH_TOKEN)).toEqual([
-      TOKENS.neatsoft,
-      TOKENS.personal,
+    expect(w.execs.map((argv) => argv.slice(7, 10))).toEqual([
+      [`claude-as`, `neatsoft`, `-p`],
+      [`claude-as`, `personal`, `-p`],
     ])
+    for (const env of w.childEnvs) expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
   })
 })
 
@@ -665,7 +666,7 @@ Deno.test(`a harness that cannot be read fails the run in the supervisor before 
   })
 })
 
-Deno.test(`a planted token reaches only claude's environment: no row, file, log, unit or argument holds it`, async () => {
+Deno.test(`a planted token stays out of the launcher environment: no row, file, log, unit or argument holds it`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     w.claude.run = (events) => {
@@ -676,8 +677,8 @@ Deno.test(`a planted token reaches only claude's environment: no row, file, log,
     await supervise(w.deps, id)
     w.env.set(`SERVICE_RESULT`, `success`)
     await finish(w.deps, id)
-    // The positive control: the token did reach claude.
-    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
+    expect(w.execs[0].slice(7, 10)).toEqual([`claude-as`, `personal`, `-p`])
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
     const seen = await everythingKept(sql, w)
     expect(seen).toContain(id)
     expect(seen).not.toContain(TOKENS.personal)
@@ -711,6 +712,7 @@ Deno.test(`an API-key account's key reaches claude only as ANTHROPIC_API_KEY: no
     await supervise(w.deps, id)
     w.env.set(`SERVICE_RESULT`, `success`)
     await finish(w.deps, id)
+    expect(w.execs[0].slice(7, 9)).toEqual([`claude`, `-p`])
     expect(w.childEnvs[0].ANTHROPIC_API_KEY).toBe(API_KEY)
     expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
     const seen = await everythingKept(sql, w)
@@ -725,7 +727,7 @@ Deno.test(`an ANTHROPIC_API_KEY in the engine's environment never reaches a toke
     w.env.set(`ANTHROPIC_API_KEY`, API_KEY)
     const id = await started(w)
     await supervise(w.deps, id)
-    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
     expect(w.childEnvs[0].ANTHROPIC_API_KEY).toBeUndefined()
   })
 })
@@ -1917,59 +1919,41 @@ Deno.test(`a read run on a held account is refused with the hold's message and l
   })
 })
 
-Deno.test(`a read or plan run of no project on a held personal runs on the first free Claude account of a tooling project, never on another`, async () => {
+Deno.test(`#1782 no implicit account, project override or borrowing a tooling account on hold`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    w.tokens.set(`second`, `fake-token-second`)
-    await sql`INSERT INTO engine_accounts (account, provider) VALUES
-      ('personal', ${Provider.Claude}), ('neatsoft', ${Provider.Claude}),
-      ('second', ${Provider.Claude}), (${CODEX_ACCOUNT}, ${Provider.Codex})
-      ON CONFLICT (account) DO NOTHING`
-    const limit = await heldBefore(w, null, 60_000)
-    const refused = {
-      success: false,
-      error: limitHold(`personal`, limit.toISOString()),
-    }
-    const accountOf = async (input: StartInput) =>
-      (await getRun(sql, await started(w, input)))!.account
-    // A client's account that no tooling project uses is never borrowed.
-    await onAccount(sql, `client-app`, `neatsoft`)
-    expect((await start(w.deps, INPUT)).body).toEqual(refused)
-    // Tooling projects in the list's order: a Codex account is skipped, then Claude `neatsoft`.
-    await onAccount(sql, `dotfiles`, CODEX_ACCOUNT)
     await onAccount(sql, `ringmaster`, `neatsoft`)
-    expect(await accountOf(INPUT)).toBe(`neatsoft`)
-    expect(await accountOf({ ...INPUT, mode: RunMode.Plan })).toBe(`neatsoft`)
-    // A write run is not refused for the hold and stays on personal.
-    expect(await accountOf({ ...INPUT, mode: RunMode.Write })).toBe(`personal`)
-    // The fallback is held too: refused with personal's message.
-    await heldBefore(w, null, 60_000, `neatsoft`)
-    expect((await start(w.deps, INPUT)).body).toEqual(refused)
-    // The next tooling account is free: the first one in order wins.
-    const client = await otherGroup(sql)
-    await accountInGroup(sql, `second`, client)
-    await onAccount(sql, `dotfiles`, `second`)
-    expect(await accountOf(INPUT)).toBe(`second`)
-    // A fallback whose group reached its daily limit is not used.
-    await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${client}`
-    expect((await start(w.deps, INPUT)).body).toEqual(refused)
-    // No tooling repositories: refused as before.
-    await sql`UPDATE group_daily_limits SET usd = 1000 WHERE group_id = ${client}`
-    expect(await accountOf(INPUT)).toBe(`second`)
-    setInstall(readInstall(
-      new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
-        `ENGINE_CODE_ROOT`,
-        TEST_INSTALL.codeRoot,
-      ]]),
-    ))
-    try {
-      expect((await start(w.deps, INPUT)).body).toEqual(refused)
-    } finally {
-      setInstall(TEST_INSTALL)
+    await sql`INSERT INTO engine_accounts (account,provider) VALUES ('neatsoft',${Provider.Claude})`
+    const manual = { ...INPUT, cwd: `/work` }
+    expect((await start(w.deps, manual)).body).toMatchObject({ success: false })
+    expect((await start(w.deps, { ...INPUT, account: `neatsoft` })).body).toMatchObject({
+      success: false,
+    })
+    const limit = await heldBefore(w, null, 60_000)
+    for (const mode of [RunMode.Read, RunMode.Plan]) {
+      expect((await start(w.deps, { ...manual, mode, account: `personal` })).body).toEqual({
+        success: false,
+        error: limitHold(`personal`, limit.toISOString()),
+      })
     }
-    // personal not held: it runs on personal though a fallback exists.
-    await sql`DELETE FROM engine_account_holds`
-    expect(await accountOf(INPUT)).toBe(`personal`)
+    expect(w.runner.started).toEqual([])
+    const startedByHand = await cliMain([
+      `start`,
+      `--account`,
+      `neatsoft`,
+      `--mode`,
+      `read`,
+      `--model`,
+      `haiku`,
+      `--cwd`,
+      manual.cwd,
+      `--brief`,
+      `-`,
+    ], { ...w.deps, readBrief: () => Promise.resolve(new TextEncoder().encode(INPUT.brief)) })
+    if (!startedByHand.body.success) throw new Error(startedByHand.body.error)
+    const { id } = startedByHand.body.output as { id: string }
+    expect((await getRun(sql, id))!.account).toBe(`neatsoft`)
+    expect((await unitClaudeArgs(w)).slice(7, 10)).toEqual([`claude-as`, `neatsoft`, `-p`])
   })
 })
 
@@ -2752,8 +2736,8 @@ Deno.test(`a read run of a Codex project runs Claude Code on personal`, async ()
     const run = (await getRun(sql, id))!
     expect([run.account, run.provider]).toEqual([`personal`, Provider.Claude])
     await supervise(w.deps, id)
-    expect(w.execs[0]).toContain(`claude`)
-    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
+    expect(w.execs[0].slice(7, 10)).toEqual([`claude-as`, `personal`, `-p`])
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
   })
 })
 

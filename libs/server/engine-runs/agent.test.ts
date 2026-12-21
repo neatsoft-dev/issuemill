@@ -5,7 +5,9 @@ import type { AccountFilesPort } from "./account-token.ts"
 import { agentFor, agentOf, agyAgent, claudeAgent, codexAgent, offeredAccounts } from "./agent.ts"
 import { claudeArgs } from "./claude-args.ts"
 import { LIMIT_REFUSAL_EVENTS } from "./testing/limit-refusal.ts"
-import { RUN } from "./testing/sample.ts"
+import { RUN as SAMPLE } from "./testing/sample.ts"
+
+const RUN = { ...SAMPLE, account: `team-2` }
 
 const PATHS = {
   dir: `/state/runs/id`,
@@ -50,8 +52,8 @@ Deno.test(`the Claude agent starts the same claude command line and writes no fi
   expect(claudeAgent.readChildCost).toBeUndefined()
 })
 
-Deno.test(`the Claude agent hands its token over in CLAUDE_CODE_OAUTH_TOKEN only`, () => {
-  expect(claudeAgent.signInEnv(`fake-token`)).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: `fake-token` })
+Deno.test(`the named launcher reads its own token`, () => {
+  expect(claudeAgent.signInEnv(`fake-token`)).toEqual({})
 })
 
 Deno.test(`the Claude agent hands an API key over in ANTHROPIC_API_KEY only`, () => {
@@ -119,4 +121,11 @@ Deno.test(`the accounts on offer list every agent's sign-ins, a name under two t
     { account: `both`, provider: Provider.Codex },
     { account: `work`, provider: Provider.Codex },
   ])
+})
+
+Deno.test(`#1782 Claude refuses unnamed runs and passes only a validated account to the launcher`, () => {
+  for (const account of [undefined, ``, `--setup`, `../bad`]) {
+    expect(() => claudeAgent.args({ ...RUN, account }, PATHS, null)).toThrow()
+  }
+  expect(claudeAgent.args(RUN, PATHS, null).slice(0, 3)).toEqual([`claude-as`, `team-2`, `-p`])
 })

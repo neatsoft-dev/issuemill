@@ -5,7 +5,7 @@
  * @module
  */
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
-import { RunMode } from "@domain/engine"
+import { claudeCommand, RunMode } from "@domain/engine"
 import { type Harness, harnessArgs } from "./harness.ts"
 import { GRACEFUL_STOP_SEC, HANDOFF_AT_SEC, type Run } from "./run.ts"
 
@@ -97,9 +97,10 @@ export function claudeArgs(
   stopFlag: string,
   messagesDir: string,
   harness: Harness | null,
+  apiKey = false,
 ): string[] {
   const args = [
-    `claude`,
+    ...claudeCommand(run.account, apiKey),
     `-p`,
     `--output-format`,
     `stream-json`,

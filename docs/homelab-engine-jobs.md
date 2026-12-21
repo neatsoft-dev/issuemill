@@ -18,7 +18,7 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 - `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and
   its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
-- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading, the
+- `claude-as` and `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading, the
   retro run and the review runs.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
@@ -66,7 +66,7 @@ pass writes its decision rows to `tick_decisions`, but none for a live project's
 ([what a pass writes](engine-queue.md#what-a-pass-writes)). A project in shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
-`inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where `claude` is.
+`inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where both Claude launchers live.
 
 Install or refresh it; `restart` makes a running dispatcher load the new code:
 
@@ -575,9 +575,8 @@ These take `--project <name or owner/repo>` too:
 Limits. There is no `off`: a limit of 0 starts nothing of the group's projects
 ([Daily dollar limits](engine-budget.md)). It is the only dollar limit.
 
-`command` takes `--account <name>` instead: the command the dispatcher's usage ping starts for a
-signed-in Claude account, such as `claude-as personal`, at most 200 characters with no control
-characters; `off` clears it, and the ping then starts plain `claude` with the account's sign-in
+`command` takes `--account <name>` and accepts only `claude-as <name>` for that same account.
+`off` clears the stored command. The dispatcher still derives the named subscription launcher
 ([engine-queue.md](engine-queue.md#accounts)). It is split on spaces, never run by a shell. It
 is set only here, never from the app, so no web session can choose what runs on the host. A set
 writes an `account.command_set` audit row; a set to the value it holds writes nothing. The read

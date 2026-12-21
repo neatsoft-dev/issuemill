@@ -1,8 +1,8 @@
 /**
  * The Claude accounts' sign-ins on the host (docs/engine-runs.md, "Accounts"): one folder per
  * profile, `~/.config/claude-<name>/`, holding either `token`, the subscription's setup token as
- * `claude-as <name> --setup` writes it, or `api-key`, an Anthropic API key. The sign-in is read
- * when a run or a usage reading needs it and handed to that one `claude` process only; it is never
+ * `claude-as <name> --setup` writes it, or `api-key`, an Anthropic API key. The host checks both files.
+ * The launcher reads its own token. Only an explicit key goes to Claude directly. Neither is
  * logged, stored, printed or put on a command line.
  *
  * @module

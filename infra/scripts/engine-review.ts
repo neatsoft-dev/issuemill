@@ -25,14 +25,14 @@ import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 import { clearEnvSpawner, hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
-import { noSignIn } from "../../libs/domain/engine/account.ts"
+import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
 import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
 import { RunMode } from "../../libs/domain/engine/run-mode.ts"
 import { readAccountProvider } from "../../libs/server/engine-settings/account.ts"
 import { claudeAgent } from "../../libs/server/engine-runs/agent.ts"
 import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
 import { readRunAccount, type RunAccount } from "../../libs/server/engine-settings/groups.ts"
-import { codeProject } from "../../libs/server/engine-settings/install.ts"
+import { runProject } from "../../libs/server/engine-runs/harness.ts"
 import type postgres from "postgres"
 
 /** The `engine:review` task's permissions; `engine-review.test.ts` holds the task to them. */
@@ -42,7 +42,7 @@ export const PERMISSIONS = [
   `-N=$DB_HOST:$DB_PORT`,
   `-R`,
   `-W=$HOME/${RUNS_DIR}`,
-  `--allow-run=systemctl,systemd-run,deno,claude`,
+  `--allow-run=systemctl,systemd-run,deno,claude,claude-as`,
 ] as const
 
 /** How long the read of the old engine's state may take. */
@@ -78,7 +78,7 @@ export interface DryRunDeps {
 export async function dryRunEnv(
   deps: DryRunDeps,
   cwd: string,
-): Promise<{ env: Record<string, string> } | { refused: string }> {
+): Promise<{ command: string[]; env: Record<string, string> } | { refused: string }> {
   const run = await deps.runAccount(cwd)
   const refused = (account: string | null, cause: string) => ({
     refused: `the dry run cannot sign in${account === null ? `` : ` as ${account}`}: ${cause}`,
@@ -94,7 +94,11 @@ export async function dryRunEnv(
   const { account } = placement
   const reading = await deps.signIn(account)
   if (reading.signIn === null) return refused(account, noSignIn(account, reading.cause))
-  return { env: { ...reviewEnv(deps.get), ...claudeAgent.signInEnv(reading.signIn) } }
+  const credentials = claudeAgent.signInEnv(reading.signIn)
+  return {
+    command: claudeCommand(account, !!credentials.ANTHROPIC_API_KEY),
+    env: { ...reviewEnv(deps.get), ...credentials },
+  }
 }
 
 /**
@@ -111,13 +115,13 @@ export async function askSignedIn(
 ): Promise<{ code: number; text: string }> {
   const ready = await dryRunEnv({
     runAccount: (dir) =>
-      readRunAccount(sql, codeProject(null, dir), { mode: RunMode.Read, now: new Date() }),
+      readRunAccount(sql, runProject(null, dir), { mode: RunMode.Read, now: new Date() }),
     signIn: (account) => signIn(Provider.Claude, account),
     provider: (account) => readAccountProvider(sql, account),
     get: (name) => processEnv.get(name),
   }, cwd)
   if (`refused` in ready) return { code: 1, text: ready.refused }
-  return await answer([`claude`, `-p`, brief, ...argv], cwd, timeoutMs, ready.env)
+  return await answer([...ready.command, `-p`, brief, ...argv], cwd, timeoutMs, ready.env)
 }
 
 /**

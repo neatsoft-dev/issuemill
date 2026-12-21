@@ -22,7 +22,8 @@ import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
-import { accountInGroup, ENGINE_GROUP, engineGroup } from "./engine-groups.ts"
+import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
+import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -36,7 +37,10 @@ const DAY = 86_400_000
 const RUNS_DIR = `/state/runs`
 const TEMPLATE = `# Retro\n\nRead {{database}}; logs in {{state}}.\n`
 
-const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
+const { withSchema, withFreshSchema } = migratedSchema({
+  max: 4,
+  seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
+})
 
 /** `engine:lesson` with `args` at `now`, inside run `runId` when given. */
 function lesson(sql: postgres.Sql, args: string[], now = T0, runId?: string) {
@@ -85,6 +89,7 @@ async function runWithDenials(
     model: `haiku`,
     effort: `low`,
     cwd: `/work`,
+    account: `personal`,
     deadlineSec: 300,
     budgetMicros: 500_000,
     maxTurns: 3,
@@ -400,7 +405,7 @@ function retro(sql: postgres.Sql, now = T0) {
         now: () => now,
         state: RUNS_DIR,
         updateState: `/home/owner/.local/state/issuemill/engine-update.json`,
-        cwd: `/home/owner/apps/issuemill`,
+        cwd: INSTALL_DIR,
       }),
   }
 }
@@ -515,6 +520,7 @@ Deno.test(`today's spend of a run with no project at its account's group limit s
       model: `haiku`,
       effort: `low`,
       cwd: `/x`,
+      account: DEFAULT_ACCOUNT,
       deadlineSec: 60,
       budgetMicros: 1,
       maxTurns: 1,

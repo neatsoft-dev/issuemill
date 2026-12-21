@@ -21,7 +21,9 @@ import {
 import { LEAD_BRIEF_FILE } from "@server/engine-queue/starter.ts"
 import { setInstall } from "@server/engine-settings/install.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { RUN } from "./testing/sample.ts"
+import { RUN as SAMPLE } from "./testing/sample.ts"
+
+const RUN = { ...SAMPLE, account: `team-2` }
 
 const FLAG = `/state/runs/id/stop`
 const MESSAGES = `/state/runs/id/messages`
@@ -113,7 +115,8 @@ Deno.test(`a relative path or any other ENGINE_HARNESS value stops the engine`, 
 
 Deno.test(`the machine's own setup starts claude with no harness arguments, only the headless rule`, () => {
   expect(claudeArgs(LEAD, FLAG, MESSAGES, null)).toEqual([
-    `claude`,
+    `claude-as`,
+    `team-2`,
     `-p`,
     `--output-format`,
     `stream-json`,

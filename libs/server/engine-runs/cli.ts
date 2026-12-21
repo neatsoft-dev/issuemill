@@ -4,6 +4,8 @@
  *
  * @module
  */
+import { OTHER, WORKSPACE } from "@domain/engine"
+import { runProject } from "./harness.ts"
 import { parseDuration } from "./duration.ts"
 import { BRIEF_MAX_BYTES, type Parsed, parseFlags, runId, startFlags, startInput } from "./flags.ts"
 import {
@@ -26,7 +28,7 @@ export interface CliDeps extends EngineDeps {
 /** The commands, as `help` lists them. */
 export const USAGE = [
   `start --mode read|write --model <m> --cwd <dir> --brief <file>|- [--name <n>] [--effort <e>]`,
-  `      [--deadline 2h] [--budget-usd 20] [--max-turns 300] [--allow <tool>]...`,
+  `      [--account <name>] [--deadline 2h] [--budget-usd 20] [--max-turns 300] [--allow <tool>]...`,
   `supervise <id> [--no-tools] | finish <id>   (the unit runs these)`,
   `wait <id> [--timeout 1h] | stop <id> [--now] | status [<id>]`,
 ].join(`\n`)
@@ -45,6 +47,9 @@ async function plan(
   switch (command) {
     case `start`: {
       const flags = startFlags(parsed)
+      if (!flags.account && [OTHER, WORKSPACE].includes(runProject(null, flags.cwd))) {
+        throw new Error(`a start outside a project needs --account <name>`)
+      }
       const bytes = await deps.readBrief(flags.brief, BRIEF_MAX_BYTES)
       const input = startInput(flags, new TextDecoder().decode(bytes))
       return () => start(deps, input)

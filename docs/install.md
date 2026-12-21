@@ -107,23 +107,16 @@ Adding a project and changing settings in the app need the second factor.
 
 ## 6. Sign in to Claude Code
 
-Each run signs in with an account's token file, `~/.config/claude-<account>/token`
-([engine-runs.md](engine-runs.md#accounts)), never with your machine's default Claude login. Make
-one for the account `personal`:
+Install `claude-as` on the engine user's PATH alongside Claude Code. The launcher must read
+`~/.config/claude-<name>/token` for the requested name and stop if the token is missing.
+Use the project's account name. This example uses `personal`.
 
 ```sh
-claude setup-token
-mkdir -p ~/.config/claude-personal
-(umask 077 && cat > ~/.config/claude-personal/token)   # paste the token, then Enter and Ctrl-D
+claude-as personal --setup
 ```
 
-Do this yourself: the token is your subscription's sign-in. Keep the file readable by you alone.
-
-The dispatcher reads each account's usage with a one-turn ping on that token, so no default login
-(`claude /login`) is needed. To ping through a wrapper that signs itself in, such as `claude-as`,
-set the account's command once the engine runs:
-`deno task engine:settings set command "claude-as personal" --account personal`
-([homelab-engine-jobs.md](homelab-engine-jobs.md#read-and-change-the-settings)).
+Keep the token readable by you alone. Runs, usage pings and review dry runs use this named
+launcher automatically. See [Accounts](engine-runs.md#accounts) for API keys.
 
 ## 7. Give it a GitHub token
 

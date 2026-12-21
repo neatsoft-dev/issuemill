@@ -7,7 +7,7 @@ import type { RunAccount } from "../../libs/server/engine-settings/groups.ts"
 import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
 import { Provider } from "../../libs/domain/engine/provider.ts"
 
-Deno.test(`the engine:review task reaches only the database, writes only the runs folder and runs only systemctl, systemd-run, deno and claude`, async () => {
+Deno.test(`the engine:review task reaches only the database, writes only the runs folder and runs only systemctl, systemd-run, deno and the two Claude launchers`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -21,7 +21,7 @@ Deno.test(`the engine:review task reaches only the database, writes only the run
     `-N=$DB_HOST:$DB_PORT`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,deno,claude`,
+    `--allow-run=systemctl,systemd-run,deno,claude,claude-as`,
   ])
 })
 
@@ -84,10 +84,11 @@ function dryDeps(
   return { deps, calls }
 }
 
-Deno.test(`a dry run with a setup token gets HOME, PATH and CLAUDE_CODE_OAUTH_TOKEN only`, async () => {
+Deno.test(`a dry run with a setup token uses its named launcher with HOME and PATH only`, async () => {
   const { deps, calls } = dryDeps({ account: `neatsoft`, problem: null }, { signIn: SETUP_TOKEN })
   expect(await dryRunEnv(deps, CWD)).toEqual({
-    env: { HOME: `/home/owner`, PATH: `/usr/bin`, CLAUDE_CODE_OAUTH_TOKEN: SETUP_TOKEN },
+    command: [`claude-as`, `neatsoft`],
+    env: { HOME: `/home/owner`, PATH: `/usr/bin` },
   })
   expect(calls).toEqual({ runAccount: [CWD], signIn: [`neatsoft`] })
 })
@@ -107,6 +108,7 @@ Deno.test(`a dry run of a project without an eligible Claude account reads no si
 Deno.test(`a dry run with an API key gets HOME, PATH and ANTHROPIC_API_KEY only`, async () => {
   const { deps } = dryDeps({ account: `neatsoft`, problem: null }, { signIn: API_KEY })
   expect(await dryRunEnv(deps, CWD)).toEqual({
+    command: [`claude`],
     env: { HOME: `/home/owner`, PATH: `/usr/bin`, ANTHROPIC_API_KEY: API_KEY },
   })
 })
@@ -152,7 +154,7 @@ Deno.test(`a dry run whose account has no sign-in is refused, naming the account
   })
 })
 
-Deno.test(`a dry run's claude gets the account's token and none of the engine's own secrets`, async () => {
+Deno.test(`a dry run's claude receives no credentials`, async () => {
   const engine = new Map([
     [`HOME`, `/home/owner`],
     [`PATH`, `/usr/bin`],
@@ -168,7 +170,8 @@ Deno.test(`a dry run's claude gets the account's token and none of the engine's 
   )
   const answer = await dryRunEnv(deps, CWD)
   expect(answer).toEqual({
-    env: { HOME: `/home/owner`, PATH: `/usr/bin`, CLAUDE_CODE_OAUTH_TOKEN: SETUP_TOKEN },
+    command: [`claude-as`, `neatsoft`],
+    env: { HOME: `/home/owner`, PATH: `/usr/bin` },
   })
   for (const secret of [`engine-db-secret`, `engine-gh-secret`, `engine-own-token`]) {
     expect(JSON.stringify(answer)).not.toContain(secret)

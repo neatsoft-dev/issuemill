@@ -24,12 +24,14 @@ import {
   AccountCommand,
   accountOf,
   CeilingBody,
+  commandArgv,
   EngineError,
   type EngineFixedCode,
   GroupLimitBody,
   LeadLimitBody,
   type LoadLimits,
   LoadLimitsBody,
+  matchesClaudeAccount,
   MICROS_PER_USD,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
@@ -535,7 +537,10 @@ export const SETTINGS: Record<string, Setting> = {
       if (!state.signedIn.includes(account)) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
       if (state.providers[account] !== Provider.Claude) throw new Refusal(NOT_CLAUDE)
       const command = value === `off` ? null : AccountCommand(value)
-      if (command instanceof type.errors) throw new Refusal(BAD_COMMAND)
+      if (
+        command instanceof type.errors ||
+        !matchesClaudeAccount(account, command === null ? null : commandArgv(command))
+      ) throw new Refusal(BAD_COMMAND)
       return store.setAccountCommand(account, command, actor)
     },
   },
@@ -559,7 +564,7 @@ class Refusal extends Error {}
 
 /** Why a command is refused. */
 export const BAD_COMMAND = `write a command of 1 to ${ACCOUNT_COMMAND_MAX} characters with no ` +
-  `control character, such as "claude-as personal", or off to start plain claude; nothing was saved`
+  `control character, such as "claude-as personal", using the same account name, or off to clear it; nothing was saved`
 
 /** Why a command is refused for an account of another coding agent. */
 const NOT_CLAUDE = `the command is only for Claude Code accounts, where the usage ping ` +

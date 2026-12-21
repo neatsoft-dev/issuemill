@@ -27,7 +27,7 @@ import { holdOnTwoFailures } from "./failure-pause.ts"
 import { answerStatus, finalStatus } from "./final-status.ts"
 import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
-import { type Harness, rulesThenBrief } from "./harness.ts"
+import { type Harness, rulesThenBrief, runProject } from "./harness.ts"
 import { BRIEF_MAX_BYTES } from "./flags.ts"
 import { ingest } from "./ingest.ts"
 import type { StreamState } from "./stream.ts"
@@ -44,7 +44,6 @@ import {
   runPlacement,
   signInHold,
 } from "@domain/engine"
-import { codeProject } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
@@ -159,6 +158,7 @@ export const WAIT_POLL_MS = 10_000
 
 /** What `start` takes, checked already (`flags.ts`). */
 export interface StartInput {
+  account?: string
   name: string
   mode: RunMode
   model: string
@@ -268,9 +268,7 @@ function pathWith(dir: string, path = ``): string {
  * selected account has no sign-in on the host, or is signed in there under
  * two agents, since the run could not tell which to start: each leaves no row, no files and no
  * unit, and other projects' runs go on. The run uses its project account or eligible group fallback,
- * `personal` for a run of no project (`readRunAccount`), except that a read or planning one falls
- * back to a free Claude account of a tooling project while `personal` has a hold; the project page
- * shows the same refusal.
+ * or an explicit account outside a project. A named account must match the placement.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
  * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
  * to is refused. A read or planning run is also refused while its account has a hold
@@ -278,8 +276,12 @@ function pathWith(dir: string, path = ``): string {
  * provider's refusal. Writes and leads are not: the queue and the dispatcher hold those back.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
-  const project = codeProject(input.issue ?? null, input.cwd)
-  const signIn = await readRunAccount(deps.sql, project, { mode: input.mode, now: deps.now() })
+  const binding = runProject(input.issue ?? null, input.cwd)
+  const signIn = await readRunAccount(deps.sql, binding, {
+    mode: input.mode,
+    now: deps.now(),
+    account: input.account,
+  })
   if (signIn.problem !== null) return fail(signIn.problem)
   const { pool } = signIn
   const placement = runPlacement(
@@ -290,7 +292,10 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   )
   if (!placement) return fail(`no eligible account in the group pool for ${MODE_NAMES[input.mode]}`)
   const { account, provider } = placement
-  if (pool) {
+  if (input.account && input.account !== account) {
+    return fail(`--account does not match the selected project account`)
+  }
+  if (pool || input.account) {
     const hold = await readAccountGroupHold(deps.sql, account, deps.now())
     if (hold) return fail(hold)
   }
@@ -454,7 +459,8 @@ export async function supervise(
   if (!run) return fail(`no run ${id}`)
   if (run.status !== RunStatus.Running) return fail(`run ${id} is ${STATUS_NAMES[run.status]}`)
   const paths = runFiles(deps.runsDir, id)
-  const account = run.account ?? DEFAULT_ACCOUNT
+  const account = run.account
+  if (!account) return fail(`run has no account`)
   const agent = agentOf(run)
   const reading = await deps.signIn(agent.provider, account)
   const signIn = reading.signIn
@@ -489,7 +495,7 @@ export async function supervise(
     prompt,
     paths.events,
     paths.stderr,
-    ...agent.args({ ...run, noTools: options.noTools }, paths, harness),
+    ...agent.args({ ...run, noTools: options.noTools }, paths, harness, !!env.ANTHROPIC_API_KEY),
   ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.

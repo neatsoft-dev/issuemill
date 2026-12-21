@@ -65,3 +65,19 @@ Deno.test(`a failure while a command runs exits 1 with the reason`, async () => 
   const outcome = await main([`status`, RUN.id], untouched())
   expect(outcome).toEqual({ code: 1, body: { success: false, error: `touched sql` } })
 })
+
+Deno.test(`#1782 a projectless start needs an explicit account before reading a brief`, async () => {
+  const outcome = await main([
+    `start`,
+    `--mode`,
+    `read`,
+    `--model`,
+    `haiku`,
+    `--cwd`,
+    `/work`,
+    `--brief`,
+    `-`,
+  ], untouched())
+  expect(outcome.code).toBe(2)
+  if (!outcome.body.success) expect(outcome.body.error).toContain(`--account`)
+})

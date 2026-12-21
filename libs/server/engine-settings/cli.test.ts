@@ -399,7 +399,7 @@ Deno.test(`command of a non-Claude account exits 1 with nothing saved, whether i
   }
 })
 
-Deno.test(`command off clears an account's command, so it starts as plain claude again`, async () => {
+Deno.test(`command off clears an account's command, so the engine derives the named command`, async () => {
   const { store, calls } = fakeStore()
   expect((await run(`set command off --account personal`, store)).code).toBe(0)
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([[`personal`, null]])
@@ -409,6 +409,9 @@ Deno.test(`a command with a control character, of an account not signed in, or w
   const cases: [string[], string][] = [
     [[`set`, `command`, `claude\u0000`, `--account`, `work`], `command: `],
     [[`set`, `command`, `claude-as\twork`, `--account`, `work`], `command: `],
+    [[`set`, `command`, `claude`, `--account`, `work`], `command: `],
+    [[`set`, `command`, `claude-as other`, `--account`, `work`], `command: `],
+    [[`set`, `command`, `claude-as work --setup`, `--account`, `work`], `command: `],
     [[`set`, `command`, `  `, `--account`, `work`], `command: `],
     [[`set`, `command`, `x`.repeat(201), `--account`, `work`], `command: `],
     [[`set`, `command`, `claude-as`, `--account`, `nobody`], `no sign-in on this machine`],

@@ -77,40 +77,49 @@ Deno.test(`a clean-env child sees only the variables it is given, no inherited A
   })
 })
 
-Deno.test(`a usage ping through an account's command gets HOME and PATH, no token and no API key`, async () => {
-  const env = {
-    get: (name: string) =>
-      ({ HOME: `/home/owner`, PATH: `/usr/bin:/bin`, ANTHROPIC_API_KEY: `sk-from-the-dispatcher` })[
-        name
-      ],
-  }
-  await withApiKey(async () => {
-    const account = { account: `personal`, command: [ENV_BIN] }
-    const result = await usageRun(env)(account, [ENV_BIN], { signal: AbortSignal.timeout(10_000) })
-    expect(result.success).toBe(true)
-    expect(names(result.stdout).sort()).toEqual([`HOME`, `PATH`])
-  })
-})
-
-Deno.test(`a usage ping runs in the root directory, outside any repo`, async () => {
-  const env = { get: (name: string) => ({ HOME: `/home/owner`, PATH: `/usr/bin:/bin` })[name] }
-  const account = { account: `personal`, command: [ENV_BIN] }
-  const result = await usageRun(env)(account, [ENV_BIN, `pwd`], {
-    signal: AbortSignal.timeout(10_000),
-  })
-  expect(result.stdout.trim()).toBe(`/`)
-})
-
-Deno.test(`a usage ping of an account without a command gets its token from its token file`, async () => {
+Deno.test(`#1782 usage launches the named account in / without inherited or setup credentials`, async () => {
   await inTempDir(async (home) => {
     await Deno.mkdir(join(home, `.config/claude-neatsoft`), { recursive: true })
     await Deno.writeTextFile(join(home, `.config/claude-neatsoft/token`), `fake-setup-token\n`)
     const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin:/bin` })[name] }
-    const result = await usageRun(env)({ account: `neatsoft`, command: null }, [ENV_BIN], {
-      signal: AbortSignal.timeout(10_000),
+    await withApiKey(async () => {
+      const run = usageRun(env, (argv, options) => {
+        expect(argv).toEqual([`claude-as`, `neatsoft`, `-p`])
+        expect(options?.cwd).toBe(`/`)
+        return runCommand([ENV_BIN], options)
+      })
+      for (const command of [null, [`claude-as`, `neatsoft`]]) {
+        const result = await run(
+          { account: `neatsoft`, command },
+          [`claude-as`, `neatsoft`, `-p`],
+          { signal: AbortSignal.timeout(10_000) },
+        )
+        expect(result.success).toBe(true)
+        expect(names(result.stdout).sort()).toEqual([`HOME`, `PATH`])
+      }
     })
-    expect(names(result.stdout).sort()).toEqual([`CLAUDE_CODE_OAUTH_TOKEN`, `HOME`, `PATH`])
-    expect(result.stdout).toContain(`CLAUDE_CODE_OAUTH_TOKEN=fake-setup-token\n`)
+  })
+})
+
+Deno.test(`a usage ping with an explicit API key runs claude with that key only`, async () => {
+  await inTempDir(async (home) => {
+    await Deno.mkdir(join(home, `.config/claude-team`), { recursive: true })
+    await Deno.writeTextFile(join(home, `.config/claude-team/api-key`), `sk-ant-api-fake`)
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin:/bin` })[name] }
+    const run = usageRun(env, (argv, options) => {
+      expect(argv).toEqual([`claude`, `-p`])
+      expect(options?.env).toEqual({
+        HOME: home,
+        PATH: `/usr/bin:/bin`,
+        ANTHROPIC_API_KEY: `sk-ant-api-fake`,
+      })
+      return runCommand([ENV_BIN], options)
+    })
+    expect(
+      (await run({ account: `team`, command: null }, [`claude-as`, `team`, `-p`], {
+        signal: AbortSignal.timeout(10_000),
+      })).success,
+    ).toBe(true)
   })
 })
 

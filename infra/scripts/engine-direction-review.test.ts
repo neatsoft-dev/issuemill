@@ -4,7 +4,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-direction-review.ts"
 
-Deno.test(`the engine:direction-review task reaches only the database, writes only the runs folder and runs only systemctl, systemd-run, git and claude`, async () => {
+Deno.test(`the engine:direction-review task reaches only the database, writes only the runs folder and runs only systemctl, systemd-run, git and the two Claude launchers`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -18,7 +18,7 @@ Deno.test(`the engine:direction-review task reaches only the database, writes on
     `-N=$DB_HOST:$DB_PORT`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,git,claude`,
+    `--allow-run=systemctl,systemd-run,git,claude,claude-as`,
   ])
   expect(words.at(-1)).toBe(`./infra/scripts/engine-direction-review.ts`)
 })

@@ -185,8 +185,7 @@ Deno.test(`a ping runs the account's command with the one-turn haiku arguments, 
     expect(PING_ARGS).toEqual(ping)
     expect(seen).toEqual([
       { account: PERSONAL, argv: [`claude-as`, `personal`, ...ping], options: { signal } },
-      // No command: plain `claude`, which the host starts with the account's token.
-      { account: NEATSOFT, argv: [`claude`, ...ping], options: { signal } },
+      { account: NEATSOFT, argv: [`claude-as`, `neatsoft`, ...ping], options: { signal } },
     ])
     expect(timeouts).toEqual([USAGE_READ_TIMEOUT_MS, USAGE_READ_TIMEOUT_MS])
     expect(USAGE_READ_TIMEOUT_MS).toBe(60_000)
@@ -246,11 +245,11 @@ Deno.test(`a ping that exits non-zero with no weekly window fails with the exit 
   })
 })
 
-Deno.test(`a failed exit names only its last non-empty stderr line, cut to 200 characters`, async () => {
+Deno.test(`a failed exit never logs the launcher output`, async () => {
   const long = `x`.repeat(250)
   expect(await read(``, 2, `first\n  ${long}  \n\n`)).toEqual({
     success: false,
-    error: `claude-as personal failed with exit code 2: ${`x`.repeat(200)}`,
+    error: `claude-as personal failed with exit code 2`,
   })
 })
 
@@ -264,7 +263,7 @@ Deno.test(`every Claude account of a live project is read through its own comman
   const { state, refresh } = world({ accounts: [NEATSOFT, PERSONAL] })
   await refresh()
   expect(state.calls.map(({ account, argv }) => [account, argv[0]])).toEqual([
-    [`neatsoft`, `claude`],
+    [`neatsoft`, `claude-as`],
     [`personal`, `claude-as`],
   ])
   expect(state.rows).toEqual({
@@ -335,7 +334,7 @@ const neatsoftFails: AccountExec = (account) =>
 Deno.test(`one account's failed ping is logged by name and the other's reading is saved`, async () => {
   const { state, refresh } = world({ accounts: [NEATSOFT, PERSONAL], run: neatsoftFails })
   const { log } = await poll(refresh)
-  expect(log).toEqual([`${NOT_READ} neatsoft: claude failed with exit code 1`])
+  expect(log).toEqual([`${NOT_READ} neatsoft: claude-as neatsoft failed with exit code 1`])
   expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`])
   expect(Object.keys(state.rows)).toEqual([`personal`])
 })
@@ -368,7 +367,7 @@ const FAILED_READS: [string, AccountExec, string][] = [
   [
     `exit 1 with stderr`,
     () => Promise.resolve(ran(``, 1, `Error: one\n  Error: not logged in  \n`)),
-    `claude-as personal failed with exit code 1: Error: not logged in`,
+    `claude-as personal failed with exit code 1`,
   ],
   [`a timeout`, timedOut, `claude-as personal timed out after 60 s`],
   [`a ping that throws`, () => Promise.reject(new Error(`no sign-in`)), `no sign-in`],
@@ -557,3 +556,17 @@ Deno.test(`a failed usage refresh rejects the poll, so the dispatcher logs it`, 
 function claude(account: string): OfferedAccount {
   return { account, provider: Provider.Claude }
 }
+
+Deno.test(`#1782 unsafe usage commands never start or reach diagnostics`, async () => {
+  for (
+    const command of [[`claude`], [`claude-as`, `other`], [`claude-as`, `team`, `--setup`], [
+      `other`,
+    ]]
+  ) {
+    const read = await readAccountUsage(() => {
+      throw new Error(`unexpected launch`)
+    }, { account: `team`, command })
+    expect(read.success).toBe(false)
+    expect(JSON.stringify(read)).not.toContain(`other`)
+  }
+})

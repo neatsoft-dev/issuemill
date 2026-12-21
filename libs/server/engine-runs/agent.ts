@@ -68,7 +68,7 @@ export interface Agent {
    * installation's agents and rules from `harness` (`null` adds nothing); the other agents' take
    * neither, and read the rules in front of the brief instead (`supervise`).
    */
-  args(run: Run, paths: AgentPaths, harness: Harness | null): string[]
+  args(run: Run, paths: AgentPaths, harness: Harness | null, apiKey?: boolean): string[]
   /** What the CLI reads on standard input for the prompt `text`; absent → the text as it is. */
   stdin?(text: string): string
   /** Files the command line names, which the supervisor writes into the run's folder first. */
@@ -119,19 +119,17 @@ export interface Agent {
 }
 
 /**
- * Claude Code: `claude -p` with a `stream-json` stream, signed in by a subscription's setup token
- * in `CLAUDE_CODE_OAUTH_TOKEN` or an Anthropic API key in `ANTHROPIC_API_KEY`, never both.
+ * The named launcher reads its subscription token. Only an explicit API key goes in the environment.
  */
 export const claudeAgent: Agent = {
   provider: Provider.Claude,
-  args: (run, paths, harness) => claudeArgs(run, paths.stopFlag, paths.messages, harness),
+  args: (run, paths, harness, apiKey) =>
+    claudeArgs(run, paths.stopFlag, paths.messages, harness, apiKey),
   runFiles: () => [],
   readSignIn: readClaudeSignIn,
   signedInAccounts,
   signInEnv: (signIn): Record<string, string> =>
-    signIn.startsWith(ANTHROPIC_API_KEY_PREFIX)
-      ? { ANTHROPIC_API_KEY: signIn }
-      : { CLAUDE_CODE_OAUTH_TOKEN: signIn },
+    signIn.startsWith(ANTHROPIC_API_KEY_PREFIX) ? { ANTHROPIC_API_KEY: signIn } : {},
   readEvents: (lines) => readEvents(lines),
   readRefusal,
   reportsCost: true,

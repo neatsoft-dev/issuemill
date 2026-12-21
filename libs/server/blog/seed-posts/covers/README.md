@@ -55,7 +55,8 @@ three to five minutes, and each CLI stops after ten. The script prints the cover
 CLI drew it.
 
 When Codex cannot draw (it is not installed, its run fails, or it saves no draft), the script
-sends the same request to Claude on Opus (`claude -p … --model opus`), then to Gemini through
+tries Claude on Opus only if you passed `--account <name>` before the slug. It uses
+`claude-as <name> -p … --model opus`. The final fallback is Gemini through
 the Antigravity CLI (`agy -p … --model "Gemini 4 Neon (Medium)"`); one of the three must be
 installed and signed in. A draft that breaks a rule is not handed on: the run fails with it.
 

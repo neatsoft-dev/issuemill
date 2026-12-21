@@ -3,7 +3,7 @@
 # manager (docs/engine-runs.md, "The systemd proof"). Host only, never in `check`: it needs
 # `systemd-run --user`, Docker and Deno, and fails loudly when one is missing.
 #
-# It starts a throwaway Postgres, puts a fake `claude` first on PATH, and checks two runs:
+# It starts a throwaway Postgres, puts a fake `claude-as` first on PATH, and checks two runs:
 #   a. a short run ends `done`, its cost and result are in Postgres, and its unit is gone;
 #   b. a run with a 5s deadline is killed with its whole process tree and recorded as `timeout`.
 # Units, the container and the temp folder are removed on exit, whatever happens.
@@ -47,11 +47,12 @@ umask 077
 printf 'DB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\n' tester "$PASS" engine_proof > "$TMP/env"
 export ENGINE_ENV_FILE="$TMP/env" ENGINE_RUNS_DIR="$TMP/runs"
 
-# The fake `claude`: answers a short brief at once; a long one starts a child `sleep`, records
+# The fake `claude-as`: answers a short brief at once; a long one starts a child `sleep`, records
 # its PID and sleeps past any deadline.
 mkdir "$TMP/bin" "$TMP/work"
-cat > "$TMP/bin/claude" <<FAKE
+cat > "$TMP/bin/claude-as" <<FAKE
 #!/bin/sh
+[ "\$1" = proof ] || exit 2
 brief=\$(cat)
 echo '{"type":"assistant","message":{"id":"msg_1","model":"claude-haiku-4-5","usage":{"output_tokens":1000},"content":[]}}'
 if [ "\$brief" = long ]; then
@@ -62,8 +63,12 @@ if [ "\$brief" = long ]; then
 fi
 echo '{"type":"result","subtype":"success","total_cost_usd":0.0042,"num_turns":1,"structured_output":{"status":"done","summary":"hello","prs":[],"needs_owner":null,"injection":null,"noticed":[],"alert":null,"good_news":null,"handoff":null,"decision":null}}'
 FAKE
-chmod 700 "$TMP/bin/claude"
+chmod 700 "$TMP/bin/claude-as"
 export PATH="$TMP/bin:$PATH"
+export DENO_DIR="${DENO_DIR:-$HOME/.cache/deno}"
+export HOME="$TMP/home"
+mkdir -p "$HOME/.config/claude-proof"
+printf 'fake-setup-token' > "$HOME/.config/claude-proof/token"
 
 run() { (cd "$ROOT" && deno task -q engine:run "$@"); }
 field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
@@ -72,7 +77,7 @@ field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
 start_run() {
   printf '%s' "$1" > "$TMP/$1.md"
   local out id
-  out=$(run start --mode read --model haiku --cwd "$TMP/work" --deadline "$2" --budget-usd 0.5 \
+  out=$(run start --account proof --mode read --model haiku --cwd "$TMP/work" --deadline "$2" --budget-usd 0.5 \
     --max-turns 3 --name "proof-$1" --brief "$TMP/$1.md") || fail "start: $out"
   id=$(echo "$out" | field id)
   [ -n "$id" ] || fail "no id in: $out"

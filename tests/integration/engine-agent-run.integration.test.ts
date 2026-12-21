@@ -43,6 +43,7 @@ async function aRun(sql: postgres.Sql): Promise<string> {
     model: `haiku`,
     effort: `low`,
     cwd: `/work`,
+    account: `personal`,
     deadlineSec: 300,
     budgetMicros: 500_000,
     maxTurns: 3,

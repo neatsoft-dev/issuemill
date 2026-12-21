@@ -12,7 +12,9 @@ import {
 } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { RunMode } from "@domain/engine"
-import { RUN } from "./testing/sample.ts"
+import { RUN as SAMPLE } from "./testing/sample.ts"
+
+const RUN = { ...SAMPLE, account: `team-2` }
 
 const FLAG = `/state/runs/id/stop`
 const MESSAGES = `/state/runs/id/messages`
@@ -97,7 +99,14 @@ Deno.test(`every run that may start agents gets the headless rule, read runs do 
 
 Deno.test(`the run's limits, model and id reach claude`, () => {
   const args = claudeArgs(RUN, FLAG, MESSAGES, null)
-  expect(args.slice(0, 5)).toEqual([`claude`, `-p`, `--output-format`, `stream-json`, `--verbose`])
+  expect(args.slice(0, 6)).toEqual([
+    `claude-as`,
+    `team-2`,
+    `-p`,
+    `--output-format`,
+    `stream-json`,
+    `--verbose`,
+  ])
   expect(after(args, `--model`)).toBe(`haiku`)
   expect(after(args, `--effort`)).toBe(`low`)
   expect(after(args, `--max-turns`)).toBe(`3`)

@@ -74,6 +74,7 @@ async function runWith(w: World, fields: Record<string, unknown>): Promise<strin
     model: `haiku`,
     effort: `low`,
     cwd: `/work`,
+    account: `personal`,
     deadlineSec: 300,
     budgetMicros: 500_000,
     maxTurns: 3,

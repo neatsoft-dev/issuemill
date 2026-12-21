@@ -9,12 +9,11 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
-import { codeProject } from "@server/engine-settings/install.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
-import { fillInstall } from "@server/engine-runs/harness.ts"
+import { fillInstall, runProject } from "@server/engine-runs/harness.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { retroBrief } from "./brief.ts"
@@ -149,7 +148,7 @@ export function retroReads(
     ownPause: () => readOwnPause(sql, now()),
     groupHold: async (cwd) => {
       // A run the start would refuse for its account is not held here: the start says why.
-      const { account } = await readRunAccount(sql, codeProject(null, cwd))
+      const { account } = await readRunAccount(sql, runProject(null, cwd))
       return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
     lastRetro: async () => {
