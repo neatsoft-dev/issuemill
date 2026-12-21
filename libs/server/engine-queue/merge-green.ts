@@ -20,6 +20,7 @@ import { install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import { autoBatch, type BatchPorts, type BatchState } from "./auto-batch.ts"
 import {
+  canceledWip,
   type CiPipelines,
   judgeRed,
   MAX_STEP_NAME,
@@ -345,21 +346,23 @@ const isFull = ({ context }: Rollup[number]) =>
   context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
 
 /**
- * `rollup` without its wip checks ({@link WIP_CHECK}) when it has any other check, else `rollup`
- * itself. A wip check runs only while the title has `[WIP]`, so one that failed stays red on the head for good.
+ * A WIP failure can be the only comparison with main. Only discard an ERROR if
+ * Woodpecker confirms that the WIP run on this head was canceled, and full CI exists.
  */
-function withoutStaleWip(rollup: Rollup): Rollup {
-  const rest = rollup.filter((check) => !isWip(check))
-  return rest.length > 0 ? rest : rollup
+export async function mergeChecks(view: MergeView, ci?: CiPipelines): Promise<Rollup> {
+  const checks = view.statusCheckRollup ?? []
+  if (!ci || !checks.some(isFull)) return checks
+  const wip = checks.find((check) =>
+    check.context === `ci/woodpecker/pr/wip` && check.state === `ERROR`
+  )
+  const ref = wip && pipelineRef(wip.targetUrl ?? ``)
+  if (!ref) return checks
+  const run = await ci.pipeline(ref)
+  return run && canceledWip(run, view.headRefOid) ? checks.filter((check) => check !== wip) : checks
 }
 
-/**
- * The addresses of the failed checks when every check on the head finished and one failed, else
- * `null`: a check still running holds the PR, and a restart waits for it. A wip check counts
- * only when no other check exists ({@link withoutStaleWip}).
- */
-export function redChecks(all: Rollup): string[] | null {
-  const rollup = withoutStaleWip(all)
+/** A restart waits for every check to finish. Return all failed addresses, or null. */
+export function redChecks(rollup: Rollup): string[] | null {
   const states = rollup.map(checkState)
   if (!states.every((state) => GREEN.includes(state) || RED_CHECK.includes(state))) return null
   const red = rollup.filter((_, i) => RED_CHECK.includes(states[i]))
@@ -427,14 +430,14 @@ export const NO_CI =
  * project's `rule`. A check counts by a check run's name or a status's context, and a check run
  * only once it completed ({@link checkState}). A head with no checks waits for a lost webhook when
  * the project lists required checks, merges when the project has no CI, and else holds with
- * {@link NO_CI}. A wip check counts only when no other check exists ({@link withoutStaleWip}).
+ * {@link NO_CI}. WIP alone never authorizes a merge.
  */
 export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
   if (rollup.length === 0) {
     if (rule.required.length > 0) return NO_CHECKS
     return rule.withoutCi ? null : NO_CI
   }
-  const checks = withoutStaleWip(rollup).map((check) => ({
+  const checks = rollup.map((check) => ({
     name: check.name ?? check.context ?? ``,
     green: GREEN.includes(checkState(check)),
   }))
@@ -1487,12 +1490,9 @@ async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep, deferConfl
   }
   if (pull.mergeable === `CONFLICTING` && deferConflict) return Defer.Conflict
   if (pull.mergeable !== `MERGEABLE`) return null
-  // A failed wip can keep GitHub's rollup red after the full checks pass. Leave a
-  // running wip to the fresh read so pipeline cleanup still sees it.
-  const staleFailure = RED.includes(rollup.state) && redChecks(checks.filter(isWip))
   const green = rollup.state === MAIN_GREEN &&
     checks.every((check) => GREEN.includes(checkState(check)))
-  if ((green || staleFailure) && !checksHold(checks, pr.checks)) {
+  if (green && !checksHold(checks, pr.checks)) {
     const why = mainHold(await readMain(repo, deps), pr)
     if (why) return { line: `held: ${why}`, checks, pending: false }
     return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
@@ -1590,7 +1590,11 @@ async function settlePull(
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
   const repo = repoOf(pr.pr)
   const main = await readMain(repo, deps)
-  const decided = verdict(pr, view, main)
+  const decided = verdict(
+    pr,
+    { ...view, statusCheckRollup: await mergeChecks(view, deps.ci) },
+    main,
+  )
   if (lead === LeadState.Asked && decided.act !== MergeAct.Merge) {
     return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
   }
@@ -1901,7 +1905,10 @@ export async function mergeGreen(
             const view = await deps.github.mergeView(pr.pr)
             const main = await (batchMain ??= readMain(repo, deps))
             if (base && (`error` in main || main.commits[0]?.oid !== base)) return null
-            const decision = verdict(pr, view, main)
+            const decision = verdict(pr, {
+              ...view,
+              statusCheckRollup: await mergeChecks(view, deps.ci),
+            }, main)
             if (
               ![MergeAct.Merge, MergeAct.Behind].includes(decision.act) ||
               mainHold(main, { ...pr, fixesRedMain: false })

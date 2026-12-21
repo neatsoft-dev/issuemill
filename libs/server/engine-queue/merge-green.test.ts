@@ -1067,13 +1067,48 @@ Deno.test(`a head with only wip checks does not merge`, () => {
   held({ statusCheckRollup: [status(`ci/woodpecker/pr/wip`)] }, `only its wip check ran`)
 })
 
-// A wip check runs only while the title has `[WIP]`, so a red one stays on the head for good.
 const RED_WIP = { ...status(`ci/woodpecker/pr/wip`, `FAILURE`), targetUrl: pipelineUrl(40) }
 
-Deno.test(`a stale red wip check beside green required checks merges`, () => {
+Deno.test(`#1454 a failed wip beside green full checks blocks the merge`, async () => {
   const rollup = [RED_WIP, status(CI), status(BROWSER)]
+  expect(checksHold(rollup, WOODPECKER_RULE)).toBe(`1 check(s) are not green`)
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
-    .toEqual({ act: MergeAct.Merge })
+    .toEqual({ act: MergeAct.Red, urls: [pipelineUrl(40)] })
+  const { writes } = await run([listed()], (gh) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+  })
+  expect(writes.some((argv) => argv[2] === `merge`)).toBe(false)
+})
+
+Deno.test(`#1454 a wip error needs a confirmed cancellation on this head before merging`, async () => {
+  const killed = {
+    commit: HEAD,
+    started: 1,
+    finished: 59,
+    timeout: 10,
+    status: `killed`,
+    workflows: [{ name: `wip`, state: `killed`, children: [{ name: `test`, state: `killed` }] }],
+  }
+  const rollup = [{ ...RED_WIP, state: `ERROR` }, status(CI), status(BROWSER)]
+  for (
+    const pipeline of [
+      undefined,
+      { ...killed, commit: OTHER },
+      { ...killed, timeout: undefined },
+      { ...killed, finished: 601 },
+      {
+        ...killed,
+        workflows: [{ ...killed.workflows[0], children: [{ name: `test`, state: `failure` }] }],
+      },
+      killed,
+    ]
+  ) {
+    const { writes } = await run([listed()], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+      if (pipeline) ci.pipelines.set(`3/40`, pipeline)
+    })
+    expect(writes.some((argv) => argv[2] === `merge`)).toBe(pipeline === killed)
+  }
 })
 
 Deno.test(`a head with only a red wip check is held and reads as red`, () => {
@@ -1081,16 +1116,16 @@ Deno.test(`a head with only a red wip check is held and reads as red`, () => {
   expect(redChecks([RED_WIP])).toEqual([pipelineUrl(40)])
 })
 
-Deno.test(`a stale red wip check beside a running required check holds on checks`, () => {
+Deno.test(`a red wip check beside a running required check holds on checks`, () => {
   const rollup = [RED_WIP, status(CI), status(BROWSER, `PENDING`)]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
-    .toEqual({ act: MergeAct.Hold, why: `1 check(s) are not green`, checks: true })
+    .toEqual({ act: MergeAct.Hold, why: `2 check(s) are not green`, checks: true })
 })
 
-Deno.test(`a red required check beside a stale red wip check names only the required one`, () => {
+Deno.test(`a red required check and a failed wip both reach diagnosis`, () => {
   const rollup = [RED_WIP, { ...status(CI, `FAILURE`), targetUrl: pipelineUrl(41) }]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
-    .toEqual({ act: MergeAct.Red, urls: [pipelineUrl(41)] })
+    .toEqual({ act: MergeAct.Red, urls: [pipelineUrl(40), pipelineUrl(41)] })
 })
 
 Deno.test(`a green wip check beside green required checks merges`, () => {
@@ -1923,13 +1958,14 @@ Deno.test(`#1566 a lead claiming a head during the batch takes precedence over i
   expect(fake.calls).toEqual([])
 })
 
-Deno.test(`#1566 red main holds green full checks with a stale failed wip without a PR read`, async () => {
+Deno.test(`#1454 a failed wip in a snapshot needs diagnosis even beside green full checks`, async () => {
   const { fake, log, writes } = await run([listed()], (gh) => {
     batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
     gh.mainCommits.set(REPO, redMain())
+    gh.mergeViews.set(PR, view({ headRefOid: OTHER }))
   })
-  expect(mergeReads(fake, PR)).toBe(0)
-  expect(log[0]).toContain(`main is red`)
+  expect(mergeReads(fake, PR)).toBe(1)
+  expect(log[0]).toContain(`head moved`)
   expect(writes).toEqual([])
 })
 
@@ -4793,7 +4829,7 @@ Deno.test(`a red head whose first lead run ended names the failure pause, not a 
   expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
 })
 
-Deno.test(`pipeline cleanup waits for the title change and cannot block a merge`, async () => {
+Deno.test(`a pending wip waits for cleanup after the title change`, async () => {
   const attempts: unknown[] = []
   const wip = woodpecker(`wip`, 1)
   const both = [wip, woodpecker(`ci`, 2, `SUCCESS`)]
@@ -4811,7 +4847,7 @@ Deno.test(`pipeline cleanup waits for the title change and cannot block a merge`
   const { log } = await sweep(`feature`)
   expect(attempts).toEqual([[REPO, 5, HEAD]])
   expect(log).toContain(`merge-green: ${PR} could not cancel redundant pipelines`)
-  expect(log).toContain(`merge-green: ${PR} merged at aaaaaaa`)
+  expect(log).toContain(`merge-green: ${PR} held: 1 check(s) are not green`)
 })
 
 for (const title of [`feature`, `[WIP] feature`]) {

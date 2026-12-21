@@ -7,7 +7,7 @@
 import { RepositoryName } from "@domain/engine"
 import { checkoutOf, install, ownerRepo } from "@server/engine-settings/install.ts"
 import { type } from "arktype"
-import { pipelineRef } from "./ci-flake.ts"
+import { type CiPipelines, pipelineRef } from "./ci-flake.ts"
 import { gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
   checkState,
@@ -17,7 +17,7 @@ import {
   OPEN_PULLS_MAX,
   readRepos,
 } from "./github.ts"
-import { checksHold, NO_RULE } from "./merge-green.ts"
+import { checksHold, mergeChecks, NO_RULE, type Rollup } from "./merge-green.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
 import { safeBranch, stepsOf } from "./scratch-tree.ts"
 
@@ -31,7 +31,11 @@ export const ownerHeld = (view: MergeView) =>
   view.labels?.some(({ name }) => OWNER_LABELS.includes(name))
 
 /** Refuse uncertain reads, including a full page that gh may have truncated. */
-export function sourceHold(view: MergeView, required: string[]): string | null {
+export async function sourceHold(
+  view: MergeView,
+  required: string[],
+  ci?: CiPipelines,
+): Promise<string | null> {
   if (ownerHeld(view)) return `owner label`
   if (view.author?.login !== install().owner || view.isCrossRepository) {
     return `not an owner PR in this repository`
@@ -51,14 +55,17 @@ export function sourceHold(view: MergeView, required: string[]): string | null {
     !OID.test(view.headRefOid) || !view.comments || view.comments.length >= 100 ||
     gatePassedHead(view.comments) !== view.headRefOid
   ) return `no verified gate on this head`
-  return batchChecks(view, required)
+  return batchChecks(view, required, await mergeChecks(view, ci))
 }
 
-/** Require success even for optional checks. Only an obsolete Woodpecker WIP result is exempt. */
-export function batchChecks(view: MergeView, required: string[]): string | null {
+/** Require success even for optional checks. Only a confirmed cancellation explains UNSTABLE. */
+export function batchChecks(
+  view: MergeView,
+  required: string[],
+  checks: Rollup = view.statusCheckRollup ?? [],
+): string | null {
   const all = view.statusCheckRollup
   if (!required.length || !all || all.length >= 100) return `incomplete checks`
-  const checks = all.filter((c) => (c.name ?? c.context) !== `ci/woodpecker/pr/wip`)
   if (
     (view.mergeStateStatus === `UNSTABLE` && checks.length === all.length) ||
     checks.some((c) =>
@@ -146,6 +153,7 @@ export async function prepareBatch(
   [project, names, ...numbers]: string[] | [string, string[], ...string[]],
   run: Exec,
   minimum = 1,
+  ci?: CiPipelines,
 ) {
   const required = Array.isArray(names) ? names : names?.split(`,`).map((name) => name.trim())
   if (
@@ -169,7 +177,7 @@ export async function prepareBatch(
       held.push({ pr, reason: `could not read PR` })
       continue
     }
-    const reason = sourceHold(result.value, required)
+    const reason = await sourceHold(result.value, required, ci)
     if (reason) held.push({ pr, reason })
     else ready.push({ pr, head: result.value.headRefOid })
   }

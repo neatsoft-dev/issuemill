@@ -2329,7 +2329,7 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
   })
 })
 
-Deno.test(`a pass logs a refused pipeline cancellation and still merges the green PR`, async () => {
+Deno.test(`a pass logs a refused pipeline cancellation and waits for WIP`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     const fake = gatePassedGh()
@@ -2357,8 +2357,8 @@ Deno.test(`a pass logs a refused pipeline cancellation and still merges the gree
     )
     expect(cancellations).toEqual([[`acme/shop`, 9, GATE_HEAD]])
     expect(log).toContain(`merge-green: ${GATE_PR} could not cancel redundant pipeline 41`)
-    expect(fake.calls.filter(isMerge)).toHaveLength(1)
-    expect(log).toContain(`merge-green: ${GATE_PR} merged at aaaaaaa`)
+    expect(fake.calls.filter(isMerge)).toHaveLength(0)
+    expect(log).toContain(`merge-green: ${GATE_PR} held: 1 check(s) are not green`)
   })
 })
 

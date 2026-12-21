@@ -6,6 +6,7 @@ import { batchGit } from "./batch-git.ts"
 import { batchCheckout, batchChecks, prepareBatch } from "./batch.ts"
 import type { Exec } from "./github.ts"
 import { runtimeScratchFiles, type ScratchPorts } from "./scratch-tree.ts"
+import { fakeCi, pipelineUrl } from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
 const checks = [{ name: `ci`, status: `COMPLETED`, conclusion: `SUCCESS` }]
@@ -185,6 +186,7 @@ Deno.test(`untrusted, stale, incomplete and failing PRs create no branch`, () =>
       { statusCheckRollup: Array(100).fill(checks[0]) },
       { statusCheckRollup: [{ state: `SUCCESS`, context: `other` }] },
       { statusCheckRollup: [...checks, { context: `extra`, state: `FAILURE` }] },
+      { statusCheckRollup: [...checks, { context: `ci/woodpecker/pr/wip`, state: `FAILURE` }] },
       { statusCheckRollup: [{ ...checks[0], status: `IN_PROGRESS` }] },
       { statusCheckRollup: [{ ...checks[0], conclusion: `SKIPPED` }] },
     ]
@@ -248,11 +250,10 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
     await git(`config`, `url.${remote}.insteadOf`, `git@github.com:acme/shop.git`)
     const gh = fakeGh()
     const repo = `acme/shop`
-    const stale = { context: `ci/woodpecker/pr/wip`, state: `FAILURE` }
+    const failed = { context: `ci/woodpecker/pr/wip`, state: `FAILURE` }
     const source = {
       ...view(first),
-      mergeStateStatus: `UNSTABLE`,
-      statusCheckRollup: [...checks, stale],
+      statusCheckRollup: [...checks, { ...failed, state: `SUCCESS` }],
     }
     gh.mergeViews.set(`${repo}#11`, source)
     gh.mergeViews.set(`${repo}#12`, view(last))
@@ -275,7 +276,8 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
         return await runCommand(argv.slice(3), opts)
       },
     }
-    const api = batchGit(async (argv, opts) => {
+    const ci = fakeCi()
+    const exec: Exec = async (argv, opts) => {
       if (argv[0] !== `gh`) return await runCommand(argv, opts)
       const ok = (stdout: string) => ({ success: true, stdout, stderr: ``, code: 0 })
       if (argv.includes(`.allow_merge_commit`)) return ok(String(enabled))
@@ -309,7 +311,8 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
         }
       }
       return result
-    }, scratch)
+    }
+    const api = batchGit(exec, scratch, ci)
     const required = [`ci`]
     const plan = () => api.plan(`shop`, required, [11, 12])
     expect(await plan()).toBeNull()
@@ -348,8 +351,25 @@ Deno.test(`automatic batches recheck sources, main and all open heads before lan
       gh.mergeViews.set(ref, { ...original, ...patch })
       return api.status(batch, pr, required)
     }
-    expect(await status({ statusCheckRollup: [stale] })).toBe(`pending`)
-    expect(await status({ statusCheckRollup: [...checks, stale] })).toBe(`green`)
+    expect(await status({ statusCheckRollup: [failed] })).toBe(`failed`)
+    expect(await status({ statusCheckRollup: [...checks, failed] })).toBe(`failed`)
+    expect(await status({ statusCheckRollup: [...checks, { ...failed, state: `ERROR` }] })).toBe(
+      `failed`,
+    )
+    const error = { ...failed, state: `ERROR`, targetUrl: pipelineUrl(40) }
+    const full = { context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }
+    ci.pipelines.set(`3/40`, {
+      commit: batch.head,
+      started: 0,
+      status: `killed`,
+      workflows: [{ name: `wip`, state: `killed`, children: [] }],
+    })
+    expect(
+      await status({
+        mergeStateStatus: `UNSTABLE`,
+        statusCheckRollup: [...checks, full, error],
+      }),
+    ).toBe(`green`)
     expect(await api.status(batch, pr, [`ci`, `browser`])).toBe(`pending`)
     await expect(api.merge(batch, pr, [`ci`, `browser`])).rejects.toThrow(`not green`)
     for (const name of [`manual`, `needs-decision`]) {

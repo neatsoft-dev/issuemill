@@ -9,9 +9,10 @@ import {
   prepareBatch,
   sourceHold,
 } from "./batch.ts"
+import type { CiPipelines } from "./ci-flake.ts"
 import { gatePassedHead } from "./gate-sweep.ts"
 import { checkState, type Exec, ghCli, type MergeView, readRepos } from "./github.ts"
-import { RED_CHECK } from "./merge-green.ts"
+import { mergeChecks, RED_CHECK } from "./merge-green.ts"
 import { inScratchTree, pushRef, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
 
 export interface BatchPlan {
@@ -43,7 +44,7 @@ function verify(plan: BatchPlan) {
 }
 
 /** Publication resumes after either the push or PR creation. Only the reviewed head can land. */
-export function batchGit(exec: Exec, scratch: ScratchPorts) {
+export function batchGit(exec: Exec, scratch: ScratchPorts, ci: CiPipelines) {
   const run: Exec = (argv, opts) => argv[0] === `gh` ? exec(argv, opts) : scratch.run(argv, opts)
   const github = ghCli(run)
   const { step } = stepsOf(run)
@@ -115,17 +116,15 @@ export function batchGit(exec: Exec, scratch: ScratchPorts) {
       await confirmMerge(plan, view)
       return `merged`
     }
+    const checks = await mergeChecks(view, ci)
     if (
       view.state !== `OPEN` || view.isDraft || !view.comments || view.comments.length >= 100 ||
       gatePassedHead(view.comments) !== plan.head || view.mergeable === `CONFLICTING` ||
-      view.statusCheckRollup?.some((c) =>
-        (c.name ?? c.context) !== `ci/woodpecker/pr/wip` &&
-        RED_CHECK.includes(checkState(c))
-      )
+      checks.some((c) => RED_CHECK.includes(checkState(c)))
     ) return `failed`
     if (
       view.mergeable !== `MERGEABLE` || ![`CLEAN`, `UNSTABLE`].includes(view.mergeStateStatus) ||
-      batchChecks(view, required)
+      batchChecks(view, required, checks)
     ) return `pending`
     return `green`
   }
@@ -140,6 +139,7 @@ export function batchGit(exec: Exec, scratch: ScratchPorts) {
         [project, required, ...numbers.map(String)],
         run,
         2,
+        ci,
       )
       return head && branch ? { repo, base, head, branch, included } : null
     },
@@ -152,7 +152,9 @@ export function batchGit(exec: Exec, scratch: ScratchPorts) {
       const read = (row: BatchPlan[`included`][number]) => github.mergeView(`${repo}#${row.pr}`)
       for await (const [row, result] of readRepos(included, read)) {
         if (result.status === `rejected`) throw result.reason
-        if (result.value.headRefOid !== row.head || sourceHold(result.value, required)) return false
+        if (result.value.headRefOid !== row.head || await sourceHold(result.value, required, ci)) {
+          return false
+        }
       }
       const open = await openHeads(repo, run)
       if (open.has(head)) {

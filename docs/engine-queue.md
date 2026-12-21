@@ -973,8 +973,13 @@ or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs
 duplicate full runs only if the kept run can still replace every full check.
 
 The batch can also hold green heads blocked by main and red heads whose failed steps all
-failed on main. Once the full checks pass, a failed wip check left on the head does not
-force a separate PR read for a main hold. The pass reads main’s failed steps once per deciding commit.
+failed on main. The pass reads main’s failed steps once per deciding commit.
+
+A failed wip check on the head blocks individual merges, batch selection and the combined PR.
+It may be the only run that compared migration names with main. With full CI present, the
+dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
+without failed steps or a timeout. The local batch command cannot verify cancellations and holds
+those heads.
 
 The dispatcher remembers the head of each PR waiting for a merge of main. A conflict or a
 previously diagnosed red head can wait without another individual read when another PR has
@@ -1024,9 +1029,9 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
 | GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
-| Every check finished and one failed; a `*/wip` check never counts, since a head with only `*/wip` checks is held in the row after next | A red pipeline, below |
+| Every check finished and one failed, with at least one check other than `*/wip` | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
-| No checks, only `*/wip` checks, or any check not green; a `*/wip` check beside others is ignored, since it runs only while the title has `[WIP]` and a red one would stay on the head for good | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
+| No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |

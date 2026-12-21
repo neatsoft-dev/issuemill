@@ -739,7 +739,7 @@ async function afterPass(
       deferred: deps.batch.deferred,
       batches: {
         ...batchStore(lock, deps.now),
-        git: batchGit(checkouts.exec, deps.batch.scratch),
+        git: batchGit(checkouts.exec, deps.batch.scratch, ci),
         review: (project, plan, previous) =>
           batchReview(
             deps.sql,

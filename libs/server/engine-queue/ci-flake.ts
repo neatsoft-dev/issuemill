@@ -527,6 +527,7 @@ const RED = [`failure`, `error`, `killed`]
  * repository's time limit, which {@link CiPipelines.pipeline} adds from a second read.
  */
 export const Pipeline = type({
+  "commit?": `string`,
   status: `string`,
   /** When it started and finished, in Unix seconds; 0 or absent when it did not. */
   "started?": `number`,
@@ -775,6 +776,17 @@ function timedOut(pipeline: Pipeline): boolean {
 function canceledRun(pipeline: Pipeline): boolean {
   return STOPPED.includes(pipeline.status) && !timedOut(pipeline) &&
     redSteps(pipeline).every((step) => step.state === `killed`)
+}
+
+/** Exempt a WIP error only with a full cancellation record for this head, including timing. */
+export function canceledWip(run: Pipeline, head: string): boolean {
+  const { started, finished, timeout, workflows } = run
+  if (run.commit !== head || workflows?.length !== 1 || !canceledRun(run)) return false
+  const [flow] = workflows
+  if (flow.name !== `wip` || !STOPPED.includes(flow.state) || !flow.children) return false
+  // A queued run can be canceled before it starts. Otherwise rule out a timeout.
+  return started === 0 ||
+    (!!started && started > 0 && !!finished && finished >= started && !!timeout && timeout > 0)
 }
 
 /** What to do about a red pipeline. */
