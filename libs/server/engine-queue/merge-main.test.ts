@@ -5,7 +5,7 @@ import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
 import { mergeGreen, NO_RULE } from "./merge-green.ts"
-import { fakeAsks, fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW } from "./testing/fake-ci.ts"
+import { fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW } from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { MainMerged, mergeMainer, type MergeMainPull } from "./merge-main.ts"
 import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
@@ -409,7 +409,6 @@ Deno.test(`#1460: a conflicting squash includes the PR's line and changes the ne
       deployRefusal: () => Promise.resolve(null),
       ci: fakeCi(),
       redHeads: fakeRedHeads(),
-      ask: fakeAsks().ask,
       room: { why: () => Promise.resolve(null), take: () => {} },
       startLead: leads.startLead,
       mergeMain: (pull) => r.merge(head, pull),

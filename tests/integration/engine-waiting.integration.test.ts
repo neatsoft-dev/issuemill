@@ -159,7 +159,9 @@ const EXPECTED_ROWS = [
 ]
 
 /** The open asks the old engine's `syncGithubAsks` makes of {@link EXPECTED_ROWS}. */
-const EXPECTED_ASKS = EXPECTED_ROWS.map(([project, kind, title, link, reason, , since]) => ({
+const EXPECTED_ASKS = EXPECTED_ROWS.filter(([, kind]) =>
+  ![`gate-failed`, `no-green-check`].includes(kind)
+).map(([project, kind, title, link, reason, , since]) => ({
   project,
   issue: link.replace(/^https:\/\/github\.com\/(.+)\/(?:issues|pull)\/(\d+)$/, `$1#$2`),
   run_id: null,
@@ -222,7 +224,7 @@ const checks = (sql: postgres.Sql) =>
 
 const deps = (sql: postgres.Sql, fake: FakeGh) => ({ sql, github: ghCli(fake.exec) })
 
-Deno.test(`a read lists what waits on the owner and opens one ask each, as the old engine does`, async () => {
+Deno.test(`a read keeps technical PRs in waiting without opening owner asks`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
     const fake = github()
@@ -231,7 +233,7 @@ Deno.test(`a read lists what waits on the owner and opens one ask each, as the o
       read: true,
       repos: 3,
       rows: 8,
-      opened: 8,
+      opened: 6,
       closed: 0,
       stale: 0,
       errors: [],
@@ -334,7 +336,7 @@ Deno.test(`a failed repository read is recorded, keeps its rows and the others a
     expect(outcome.errors).toEqual([
       `waiting: could not read ${DOTFILES}: gh issue list failed: could not list ${DOTFILES}`,
     ])
-    expect([outcome.repos, outcome.rows, outcome.closed]).toEqual([2, 0, 7])
+    expect([outcome.repos, outcome.rows, outcome.closed]).toEqual([2, 0, 5])
     expect(await waitingRows(sql)).toEqual([EXPECTED_ROWS[0]])
     expect((await asks(sql)).map((ask) => ask.source)).toEqual([
       `github:manual:${url(DOTFILES, `issues`, 7)}`,
@@ -431,6 +433,58 @@ for (
     })
   })
 }
+
+Deno.test(`CI approval and a repeated refusal still open specific human requests`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = github()
+    const refusal = {
+      author: { login: `acme` },
+      body: `<!-- agent -->\nReviewer gate failed: Lost edits`,
+    }
+    fake.waitingPulls.set(SHOP, [
+      ghPull(SHOP, 10, {
+        comments: [{ ...refusal, createdAt: UPDATED }, { ...refusal, createdAt: GATE_AT }],
+      }),
+      ghPull(SHOP, 11, { statusCheckRollup: [{ conclusion: `ACTION_REQUIRED` }] }),
+    ])
+    await checkWaiting(deps(sql, fake), NOW)
+    expect(
+      (await asks(sql)).filter((ask) => ask.url?.includes(`/pull/`)).map((ask) => ask.question),
+    ).toEqual([
+      `Which change should resolve the repeated review finding “Lost edits”?`,
+      `Approve the CI run for acme/shop#11`,
+    ])
+  })
+})
+
+Deno.test(`a cut PR list rechecks missing PRs and keeps the last state on failed reads`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = github()
+    fake.waitingPulls.set(SHOP, [ghPull(SHOP, 999)])
+    await checkWaiting(deps(sql, fake), NOW)
+    fake.waitingPulls.set(
+      SHOP,
+      Array.from({ length: 101 }, (_, i) => ghPull(SHOP, i + 1, { updatedAt: NOW.toISOString() })),
+    )
+    const base = deps(sql, fake)
+    const read = async (step: number) => {
+      await checkWaiting(base, later(step * WAITING_EVERY_MS))
+      return await sql`SELECT title FROM waiting WHERE kind = 'no-green-check'`
+    }
+    expect(await read(1)).toEqual([{ title: `PR 999` }])
+    fake.waitingPulls.set(SHOP, [
+      ...fake.waitingPulls.get(SHOP)!,
+      ghPull(SHOP, 999, {
+        state: `OPEN`,
+        statusCheckRollup: [{ state: `SUCCESS` }],
+      }),
+    ])
+    expect(await read(2)).toEqual([])
+    expect(fake.calls.some((call) => call.slice(1, 4).join(` `) === `pr view 999`)).toBe(true)
+  })
+})
 
 Deno.test(`an item that left closes its ask, and one that comes back unanswered opens it again`, async () => {
   await withSchema(async (sql) => {
@@ -560,7 +614,7 @@ Deno.test(`a project no longer read loses its rows and check, and its asks close
     await sql`DELETE FROM queue_projects WHERE project = 'shop'`
     const at = later(WAITING_EVERY_MS)
     const outcome = await checkWaiting(deps(sql, fake), at)
-    expect([outcome.repos, outcome.closed]).toEqual([2, 7])
+    expect([outcome.repos, outcome.closed]).toEqual([2, 5])
     expect(await waitingRows(sql)).toEqual([EXPECTED_ROWS[0]])
     expect((await checks(sql)).map((row) => row.repo)).toEqual([DOTFILES, RINGMASTER])
     const closed = await sql`SELECT DISTINCT closed_at FROM asks WHERE project = 'shop'`
@@ -832,8 +886,8 @@ const hints = (sql: postgres.Sql, schema: string, fake: FakeGh, at: Date) =>
 Deno.test(`a read that wrote rows and opened asks sends one engine_change hint`, async () => {
   await withSchema(async (sql, _app, schema) => {
     await project(sql, SHOP)
-    // 8 waiting rows inserted and 8 asks opened; no check carries an error.
-    expect(await hints(sql, schema, github(), NOW)).toEqual([16])
+    // 8 waiting rows inserted and 6 asks opened; no check carries an error.
+    expect(await hints(sql, schema, github(), NOW)).toEqual([14])
   })
 })
 
@@ -884,8 +938,8 @@ Deno.test(`a project no longer read sends one engine_change hint`, async () => {
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     await sql`DELETE FROM queue_projects WHERE project = 'shop'`
-    // 7 rows deleted, its check deleted and its 7 asks closed.
-    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS))).toEqual([15])
+    // 7 rows deleted, its check deleted and its 5 asks closed.
+    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS))).toEqual([13])
   })
 })
 

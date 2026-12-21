@@ -1,2 +1,2 @@
-export { REASONS, saysGateFailed } from "./classify.ts"
+export { REASONS } from "./classify.ts"
 export { checkWaiting, WAITING_EVERY_MS, type WaitingOutcome } from "./waiting.ts"

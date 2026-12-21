@@ -134,7 +134,7 @@ const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
 export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
 /** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
 export const WAITING_PR_FIELDS =
-  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments`
+  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state`
 
 /** An open issue as the "Waiting on you" read takes it, with its URL and body. */
 export const WaitingIssue = type({
@@ -157,8 +157,16 @@ export const WaitingPull = type({
   author: Login,
   createdAt: Time,
   updatedAt: Time,
+  "headRefOid?": `string`,
+  "state?": `"OPEN" | "CLOSED" | "MERGED"`,
   /** Check runs carry a `conclusion`, commit statuses a `state`. */
-  statusCheckRollup: type({ "conclusion?": `string | null`, "state?": `string | null` }).array()
+  statusCheckRollup: type({
+    "conclusion?": `string | null`,
+    "state?": `string | null`,
+    "status?": `string | null`,
+    "name?": `string | null`,
+    "context?": `string | null`,
+  }).array()
     .or(`null`),
   comments: type({ author: Login, body: `string`, createdAt: Time }).array().or(`null`),
 })
@@ -243,10 +251,11 @@ const PrStateView = type({ state: `"OPEN" | "MERGED" | "CLOSED"` })
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
   `author,state,headRefOid,title,isDraft,mergeable,mergeStateStatus,comments,` +
-  `statusCheckRollup,body,baseRefName,headRefName,isCrossRepository,closingIssuesReferences`
+  `statusCheckRollup,body,baseRefName,headRefName,isCrossRepository,closingIssuesReferences,labels`
 
 /** A pull request as merge on green reads it. A check run has a `name`, a status a `context`. */
 export const MergeView = type({
+  "labels?": type({ name: `string` }).array(),
   title: `string`,
   author: Login,
   state: `string`,
@@ -976,6 +985,8 @@ export interface GitHub {
   waitingIssues(repo: string): Promise<WaitingIssue[]>
   /** Open pull requests with checks and comments, up to WAITING_PULLS_LIMIT plus one. */
   waitingPulls(repo: string): Promise<WaitingPull[]>
+  /** Recheck a previously seen pull outside the open list. */
+  waitingPull(ref: string): Promise<WaitingPull>
   /** The open pull requests `owner` opened, at most 1,000. */
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
   /**
@@ -1524,6 +1535,10 @@ export function ghCli(exec: Exec): GitHub {
         ],
         WaitingIssue.array(),
       ),
+    waitingPull(ref) {
+      const [repo, n] = parts(ref)
+      return gh([`pr`, `view`, n, `-R`, repo, `--json`, WAITING_PR_FIELDS], WaitingPull)
+    },
     waitingPulls: (repo) =>
       gh(
         [

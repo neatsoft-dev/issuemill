@@ -524,7 +524,15 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   }
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]
-    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.waitingPulls.get(repo) ?? [])
+    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
+      (fake.waitingPulls.get(repo) ?? []).slice(0, Number(args[args.indexOf(`--limit`) + 1])),
+    )
+  }
+  if (args[0] === `pr` && args[1] === `view` && args.includes(WAITING_PR_FIELDS)) {
+    const pull = fake.waitingPulls.get(args[4])?.find((pr) =>
+      (pr as { number: number }).number === Number(args[2])
+    )
+    return pull ? json(pull) : failed(`HTTP 502`)
   }
   if (args[0] === `pr` && args[1] === `list` && args.includes(BRANCH_PR_FIELDS)) {
     const [repo, branch] = [args[3], args[5]]

@@ -81,6 +81,10 @@ Deno.test(`an owner PR whose newest comment is an agent's failed-gate comment is
         comments: [comment(failed, `stranger`)],
         statusCheckRollup: [{ state: `SUCCESS` }],
       }),
+      pr(10, {
+        comments: [comment(failed), comment(`I resolved this with the reviewer.`)],
+        statusCheckRollup: [{ state: `SUCCESS` }],
+      }),
       pr(9, {
         comments: [comment(failed), comment(`<!-- agent -->\nMerged after the fix.`)],
         statusCheckRollup: [{ conclusion: `SUCCESS` }],
@@ -89,14 +93,48 @@ Deno.test(`an owner PR whose newest comment is an agent's failed-gate comment is
   ).toEqual([[`6`, `gate-failed`]])
 })
 
-Deno.test(`a failed gate is a sentence naming the gate or review and a failure, or needs-fix`, () => {
+Deno.test(`only an explicit negative verdict fails the review`, () => {
   expect(saysGateFailed(`The review failed.`)).toBe(true)
-  expect(saysGateFailed(`Failing: the gate`)).toBe(true)
-  expect(saysGateFailed(`Labelled needs-fix`)).toBe(true)
+  expect(saysGateFailed(`Reviewer gate passed despite failures on main.`)).toBe(false)
+  expect(saysGateFailed(`Resolved the earlier needs-fix.`)).toBe(false)
+  for (
+    const verdict of [
+      `Verdict: needs-fix`,
+      `## Verdict: NEEDS-FIX`,
+      `Reviewer verdict: needs-fix`,
+      `Re-review: needs-fix`,
+    ]
+  ) {
+    expect(saysGateFailed(verdict)).toBe(true)
+  }
   // Different sentences, or "gate" inside another word: not it.
   expect(saysGateFailed(`The review passed. The deploy failed.`)).toBe(false)
   expect(saysGateFailed(`The review passed\nA deploy failed`)).toBe(false)
   expect(saysGateFailed(`The tollgate failed`)).toBe(false)
+})
+
+Deno.test(`only two successive refusals for the same unresolved cause ask a specific question`, () => {
+  const refusal = (cause: string) => ({
+    author: { login: `acme` },
+    body: `<!-- agent -->\nReviewer gate failed: ${cause}`,
+    createdAt: minutesAgo(90),
+  })
+  const first = refusal(`Lost edits`)
+  const second = { ...first, createdAt: minutesAgo(80) }
+  const rows = classify(`shop`, [], [
+    pr(1, { comments: [first] }),
+    pr(2, { comments: [first, refusal(`Bad focus`)] }),
+    pr(3, { comments: [first, second] }),
+    pr(4, {
+      comments: [first, { ...second, body: `<!-- agent -->\nReviewer gate passed.` }, second],
+    }),
+  ], NOW)
+  expect(rows.map((row) => row.reason)).toEqual([
+    REASONS[`gate-failed`],
+    REASONS[`gate-failed`],
+    `Which change should resolve the repeated review finding “Lost edits”?`,
+    REASONS[`gate-failed`],
+  ])
 })
 
 Deno.test(`an owner PR with no passing check is listed only after an hour without an update`, () => {

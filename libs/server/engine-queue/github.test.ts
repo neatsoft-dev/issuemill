@@ -764,7 +764,7 @@ Deno.test(`the fresh read of a pull request asks for every field the merge and i
     `acme/shop`,
     `--json`,
     `author,state,headRefOid,title,isDraft,mergeable,mergeStateStatus,comments,` +
-    `statusCheckRollup,body,baseRefName,headRefName,isCrossRepository,closingIssuesReferences`,
+    `statusCheckRollup,body,baseRefName,headRefName,isCrossRepository,closingIssuesReferences,labels`,
   ]])
 })
 

@@ -14,7 +14,6 @@
  */
 import type postgres from "postgres"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
-import { saysGateFailed } from "@server/engine-waiting/+lib.ts"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
@@ -57,7 +56,13 @@ export function gatePassedHead(comments: readonly GateComment[]): string | null 
     if (!body.trimStart().startsWith(`<!-- agent -->`)) continue
     const marker = GATE_PASSED.exec(body)
     if (marker) return marker[1]
-    if (saysGateFailed(body)) return null
+    // Revoking a merge is deliberately more conservative than scheduling a repair.
+    if (
+      /needs-fix/i.test(body) ||
+      body.split(/[.\n]/).some((sentence) =>
+        /\b(gate|review)\b/i.test(sentence) && /\bfail/i.test(sentence)
+      )
+    ) return null
   }
   return null
 }
@@ -91,7 +96,7 @@ const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
 
 /** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
-export function itemOf(pr: string, view: GateView): string {
+export function itemOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string {
   const repo = pr.slice(0, pr.indexOf(`#`))
   const closing = (view.closingIssuesReferences ?? []).flatMap((ref) => {
     const issue = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`

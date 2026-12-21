@@ -7,7 +7,7 @@
  * @module
  */
 import type { DecisionOption } from "@domain/engine"
-import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
+import { checkState, type WaitingIssue, type WaitingPull } from "@server/engine-queue/github.ts"
 import { TEXT_MAX } from "@server/engine-queue/refs.ts"
 import { install } from "@server/engine-settings/install.ts"
 
@@ -58,17 +58,46 @@ export const REASONS: Record<Exclude<WaitingKind, `outside`> | `pick`, string> =
 export const outsideReason = (login: string): string =>
   `Opened by ${login}. Agents leave it alone until you ask.`
 
-/**
- * Whether an agent's comment says the reviewer gate failed: one sentence (up to a `.` or a line
- * break) that names the gate or the review and a failure, or `needs-fix` anywhere. The old engine's
- * single pattern matched the same sentences but backtracked in time quadratic in a sentence's
- * length; two searches per sentence stay linear.
- */
-export function saysGateFailed(body: string): boolean {
-  if (/needs-fix/i.test(body)) return true
-  return body.split(/[.\n]/).some((sentence) =>
-    /\b(gate|review)\b/i.test(sentence) && /\bfail/i.test(sentence)
+/** Only a verdict line counts. A mention of an earlier failure is not a new refusal. */
+const FAILURE =
+  /^(?:#{1,6} +)?(?:the )?(?:(?:reviewer gate|review|gate) failed|(?:(?:reviewer verdict|verdict|re-review|security review|design review): *)?needs-fix)\b/i
+const verdictText = (body: string) =>
+  body.slice(0, TEXT_MAX).trimStart().replace(/^<!-- agent -->/, ``).trimStart().replaceAll(
+    `**`,
+    ``,
   )
+
+export function saysGateFailed(body: string): boolean {
+  return FAILURE.test(verdictText(body))
+}
+
+export const CI_APPROVAL = `Approve the CI run for `
+export const REVIEW_QUESTION = `Which change should resolve the repeated review finding`
+
+/** Only two distinct, successive refusals naming the same cause warrant an owner question. */
+export function reviewFailure(
+  comments: readonly {
+    author: WaitingPull[`author`]
+    body: string
+    createdAt?: string
+  }[],
+): string | null {
+  const [last, previous] = comments.slice(-2).reverse()
+  const refused = (comment: typeof last) =>
+    comment?.author?.login === install().owner &&
+    comment.body.trimStart().startsWith(`<!-- agent -->`) && saysGateFailed(comment.body)
+  if (!refused(last)) return null
+  const cause = (body: string) =>
+    verdictText(body).replace(FAILURE, ``)
+      .match(/^\s*[:—-]\s*([^\n]+)/)?.[1].trim()
+  const finding = cause(last.body)
+  if (
+    finding && refused(previous) && previous.createdAt !== last.createdAt &&
+    finding === cause(previous.body)
+  ) {
+    return `${REVIEW_QUESTION} “${finding}”?`
+  }
+  return REASONS[`gate-failed`]
 }
 
 /** An option line: `- **A. Label.** detail`, `- **A**: detail` or `- A. detail`. */
@@ -236,17 +265,17 @@ export function classify(
       row(pr, `outside`, outsideReason(login(pr)), pr.createdAt)
       continue
     }
-    const last = (pr.comments ?? []).at(-1)
-    if (
-      last && login(last) === owner && last.body.trimStart().startsWith(`<!-- agent -->`) &&
-      saysGateFailed(last.body.slice(0, TEXT_MAX))
-    ) {
-      row(pr, `gate-failed`, REASONS[`gate-failed`], last.createdAt)
+    if (pr.statusCheckRollup?.some((check) => checkState(check) === `ACTION_REQUIRED`)) {
+      row(pr, `no-green-check`, `${CI_APPROVAL}${refOfUrl(pr.url)}`, pr.updatedAt)
       continue
     }
-    const green = (pr.statusCheckRollup ?? []).some((check) =>
-      check.conclusion === `SUCCESS` || check.state === `SUCCESS`
-    )
+    const last = (pr.comments ?? []).at(-1)
+    const failure = reviewFailure(pr.comments ?? [])
+    if (last && failure) {
+      row(pr, `gate-failed`, failure, last.createdAt)
+      continue
+    }
+    const green = (pr.statusCheckRollup ?? []).some((check) => checkState(check) === `SUCCESS`)
     if (!green && now - Date.parse(pr.updatedAt) >= IDLE_PR_MS) {
       row(pr, `no-green-check`, REASONS[`no-green-check`], pr.updatedAt)
     }

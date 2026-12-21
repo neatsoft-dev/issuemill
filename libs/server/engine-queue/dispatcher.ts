@@ -8,9 +8,7 @@
  */
 import type postgres from "postgres"
 import { delay } from "@std/async"
-import { type } from "arktype"
-import { RunMode } from "@domain/engine"
-import { AskInputType, clipQuestion, recordAsk } from "@server/engine-asks/+lib.ts"
+import { recover } from "./recovery.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { CiPipelines } from "./ci-flake.ts"
@@ -668,6 +666,7 @@ async function afterPass(
   // Only the guard before the entire merge sweep checks this marker. A read failure
   // throws into the guard and keeps the normal cooldown, as does an active old engine.
   let deploying = false
+  const slots = room ? chainRoom(room, running) : NO_ROOM
   await mergeGreen(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
@@ -678,25 +677,7 @@ async function afterPass(
     },
     ci,
     redHeads: redHeads(deps.sql, deps.now),
-    ask: async (pr, question, context) => {
-      // Sourced on the second lead run, as a run's own `needs_owner` is, so "Needs you" lists it.
-      const [lead] = await deps.sql<{ id: string }[]>`SELECT id FROM runs
-        WHERE issue = ${pr.item} AND mode = ${RunMode.Lead} ORDER BY started_at DESC LIMIT 1`
-      if (!lead) throw new Error(`no lead run on ${pr.item}`)
-      const ask = AskInputType({
-        project: projectOf(pr.item),
-        issue: pr.item,
-        runId: lead.id,
-        source: `run:${lead.id}`,
-        kind: `action`,
-        question: clipQuestion(question),
-        options: [],
-        context,
-      })
-      if (ask instanceof type.errors) throw new Error(ask.summary.slice(0, 300))
-      await recordAsk(deps.sql, deps.now(), ask)
-    },
-    room: room ? chainRoom(room, running) : NO_ROOM,
+    room: slots,
     startLead: async (item, cause) =>
       await startRoom(deps.sql, starter)(
         { project: projectOf(item.issue), issue: item.issue },
@@ -719,6 +700,12 @@ async function afterPass(
   const wait = await releaseWait(deps.sql, starter, deps.now())
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
   else {
+    if (room && !room.stop && !signal.aborted) {
+      await recover(deps, starts, slots, startRoom(deps.sql, starter), signal).catch((error) =>
+        log(`dispatcher: recovery failed: ${error instanceof Error ? error.message : error}`)
+      )
+    }
+    if (signal.aborted) return
     const bumped = await bumps().catch((error) => [
       `release bumps not run: ${error instanceof Error ? error.message : error}`,
     ])

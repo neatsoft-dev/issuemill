@@ -26,6 +26,7 @@ export const GITHUB_READS = [
   `claimActivity`,
   `waitingIssues`,
   `waitingPulls`,
+  `waitingPull`,
   `ownOpenPulls`,
   `repoName`,
   `defaultBranch`,

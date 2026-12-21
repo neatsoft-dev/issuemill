@@ -5,12 +5,12 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli, runTick } from "@server/engine-queue/cli.ts"
-import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
   readSignals,
   startingPass as passUntilStarts,
   startRoom,
 } from "@server/engine-queue/dispatcher.ts"
+import { recover } from "@server/engine-queue/recovery.ts"
 import { ghCli, MERGE_PR_FIELDS } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
 import { LeadState, RedAct } from "@server/engine-queue/merge-green.ts"
@@ -1028,7 +1028,9 @@ Deno.test(`a run with no answer extends its lease, is rescued and its brief name
     expect(await settledOf(sql)).toMatchObject({
       status: QueueStatus.Queued,
       reason: `failed: no answer`,
-      handoff: `Older handoff\n\n${RESCUED.join(`\n`)}`,
+      handoff: `Older handoff\n\n${
+        RESCUED.join(`\n`)
+      }\nFailed run ${id} (failed). Inspect its events before retrying.`,
       attempts: 1,
       run_id: id,
       lease_until: null,
@@ -1050,7 +1052,7 @@ Deno.test(`the rescue never shortens a lease that already runs longer`, async ()
       return []
     })
     expect(lease).toEqual(later)
-    expect((await settledOf(sql)).handoff).toBeNull()
+    expect((await settledOf(sql)).handoff).toContain(`Failed run ${id} (timeout)`)
   })
 })
 
@@ -1090,7 +1092,7 @@ Deno.test(`a rescue that throws still settles the item as a failed attempt`, asy
     expect(await settledOf(sql)).toMatchObject({
       status: QueueStatus.Queued,
       reason: `budget: no answer`,
-      handoff: null,
+      handoff: `Failed run ${id} (budget). Inspect its events before retrying.`,
       attempts: 1,
       run_id: id,
     })
@@ -2204,7 +2206,13 @@ function gatePassedGh() {
     author: { login: `acme` },
     body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${GATE_HEAD} -->`,
   }]
-  const pull = { title: `feat: thing`, author: { login: `acme` }, headRefOid: GATE_HEAD, comments }
+  const pull = {
+    title: `feat: thing`,
+    author: { login: `acme` },
+    headRefOid: GATE_HEAD,
+    comments,
+    labels: [],
+  }
   fake.search = [{ number: 9, repository: { nameWithOwner: `acme/shop` }, url: `x` }]
   fake.gateViews.set(GATE_PR, { ...pull, url: `x`, closingIssuesReferences: [] })
   fake.mergeViews.set(GATE_PR, {
@@ -2710,21 +2718,24 @@ Deno.test(`a red head's lead state is none, live, ended or asked`, async () => {
   })
 })
 
-Deno.test(`a red head still red after two ended lead runs is asked to the owner once`, async () => {
+Deno.test(`a red head gets one diagnosis with both outcomes after two failed repairs`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     const fake = gatePassedGh()
+    fake.issues.set(`acme/shop`, [])
     const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
     fake.mergeViews.set(GATE_PR, {
       ...fake.mergeViews.get(GATE_PR) as object,
       statusCheckRollup: [red],
     })
     for (const act of [RedAct.Lead, RedAct.Retaken]) {
-      await sql`INSERT INTO ci_red_heads (pr, head, act, at) VALUES (${GATE_PR}, ${GATE_HEAD}, ${act}, ${NOW})`
+      await sql`INSERT INTO ci_red_heads (pr, head, act, at, item) VALUES (${GATE_PR}, ${GATE_HEAD}, ${act}, ${NOW}, ${GATE_PR})`
     }
-    const id = uuidV7()
-    await runRow(sql, id, RunStatus.Done)
-    await sql`UPDATE runs SET issue = ${GATE_PR}, cause = 'red-ci' WHERE id = ${id}`
+    for (const status of [RunStatus.Timeout, RunStatus.Failed]) {
+      const id = uuidV7()
+      await runRow(sql, id, status)
+      await sql`UPDATE runs SET issue = ${GATE_PR}, cause = 'red-ci' WHERE id = ${id}`
+    }
     const started: StartInput[] = []
     const { deps } = starter(sql, (input) => {
       started.push(input)
@@ -2743,25 +2754,199 @@ Deno.test(`a red head still red after two ended lead runs is asked to the owner 
       }
       await startingPass(tick, { ...deps, now: () => at }, (text) => log.push(text))
     }
-    expect(log.filter((line) => line.startsWith(`merge-green: ${GATE_PR}`))).toEqual([
-      `merge-green: ${GATE_PR} held: asked the owner about its red head aaaaaaa after two lead runs`,
-      `merge-green: ${GATE_PR} held: the owner was asked about its red head aaaaaaa`,
-    ])
-    const question =
-      `${GATE_PR} is still red at aaaaaaa after two lead runs: push a fix or merge it by hand`
-    expect(
-      await sql`SELECT project, issue, run_id, source, kind, question FROM asks`,
-    ).toEqual([{
-      project: `shop`,
-      issue: GATE_PR,
-      run_id: id,
-      source: `run:${id}`,
-      kind: `action`,
-      question,
-    }])
-    // "Needs you" lists it, under the second lead run.
-    const { rows } = await readWaiting(sql)
-    expect(rows.map((row) => [row.runId, row.issue])).toEqual([[id, GATE_PR]])
+    expect(started.map((input) => input.issue)).toEqual([GATE_PR])
+    expect(started[0].brief).toContain(`timeout`)
+    expect(started[0].brief).toContain(`failed`)
+    expect(started[0].brief).toContain(GATE_HEAD)
+    expect(await sql`SELECT id FROM asks`).toEqual([])
+  })
+})
+
+Deno.test(`recovery respects live owner holds, pending checks and both PR and issue labels`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    const failed = {
+      author: { login: `acme` },
+      createdAt: NOW.toISOString(),
+      body: `<!-- agent -->\nReviewer gate failed: Lost edits`,
+    }
+    const candidates = [
+      { statusCheckRollup: [{ conclusion: `ACTION_REQUIRED` }] },
+      { comments: [failed, { ...failed, createdAt: FUTURE.toISOString() }] },
+      { statusCheckRollup: [{ state: `PENDING` }] },
+      { statusCheckRollup: [{ status: `IN_PROGRESS`, conclusion: `FAILURE` }] },
+      { labels: [{ name: `manual` }] },
+      { labels: [{ name: `needs-decision` }] },
+      ...[1, 2, 3].map((number) => ({
+        closingIssuesReferences: [{
+          number,
+          repository: { name: `shop`, owner: { login: `acme` } },
+        }],
+      })),
+      {},
+    ]
+    for (const [index, changes] of candidates.entries()) {
+      const n = index + 10
+      fake.mergeViews.set(`acme/shop#${n}`, {
+        ...fake.mergeViews.get(GATE_PR) as object,
+        comments: [failed],
+        statusCheckRollup: [],
+        labels: [],
+        ...changes,
+      })
+      await sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+        VALUES ('shop', 'gate-failed', 'PR', ${`https://github.com/acme/shop/pull/${n}`},
+          'Review failed', 'acme', ${NOW})`
+    }
+    fake.views.set(`acme/shop#2`, fake.view(issue(2, [`manual`]), `acme/shop`))
+    fake.views.set(`acme/shop#3`, fake.view(issue(3, [`needs-decision`]), `acme/shop`))
+    await sql`INSERT INTO asks (id, project, issue, source, kind, question, created_at)
+      VALUES (${uuidV7()}, 'shop', ${ISSUE}, 'ask:session', 'decision', 'Which option?', ${NOW})`
+    const starts: string[] = []
+    const { deps } = starter(sql, (input) => {
+      starts.push(input.issue!)
+      return Promise.resolve()
+    })
+    await recover(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+      deps,
+      {
+        why: () => Promise.resolve(null),
+        take: () => {},
+      },
+      startRoom(sql, deps),
+      new AbortController().signal,
+    )
+    expect(starts).toEqual([`acme/shop#19`])
+    expect(await sql`SELECT pr FROM ci_red_heads`).toEqual([{ pr: `acme/shop#19` }])
+    expect(await sql`SELECT id FROM ask_answers`).toEqual([])
+  })
+})
+
+Deno.test(`recovery continues to an older job when the first launch throws`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const first = uuidV7()
+    const next = uuidV7()
+    await runRow(sql, first, RunStatus.Timeout)
+    await runRow(sql, next, RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop', name = id::text`
+    await sql`UPDATE runs SET started_at = ${PAST}, ended_at = ${PAST} WHERE id = ${next}`
+    const starts: string[] = []
+    const { deps } = starter(sql, (input) => {
+      starts.push(input.name)
+      if (starts.length === 1) throw new Error(`launch failed`)
+      return Promise.resolve()
+    })
+    await recover(
+      tickDeps(sql, NOW),
+      deps,
+      {
+        why: () => Promise.resolve(null),
+        take: () => {},
+      },
+      startRoom(sql, deps),
+      new AbortController().signal,
+    )
+    expect(starts).toEqual([`diagnose ${first}`, `diagnose ${next}`])
+  })
+})
+
+Deno.test(`one failed review starts one repair after a project hold lifts on the three-hour sweep`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    fake.issues.set(`acme/shop`, [])
+    fake.search = []
+    fake.waitingIssues.set(`acme/shop`, [])
+    const comments = [{
+      author: { login: `acme` },
+      body: `<!-- agent -->\nReviewer gate failed: Lost edits`,
+      createdAt: NOW.toISOString(),
+    }]
+    const pull = {
+      ...fake.mergeViews.get(GATE_PR) as object,
+      comments,
+      number: 9,
+      url: `https://github.com/acme/shop/pull/9`,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    }
+    fake.waitingPulls.set(`acme/shop`, [pull])
+    fake.mergeViews.set(GATE_PR, pull)
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('shop', 'paused', 1)`
+    for (const hours of [0, 1, 3, 6]) {
+      const at = new Date(NOW.getTime() + hours * 3_600_000)
+      if (hours === 1) await sql`DELETE FROM project_stops WHERE project = 'shop'`
+      await freshUsage(sql, at)
+      await startingPass({ ...tickDeps(sql, at), github: ghCli(fake.exec) }, {
+        ...deps,
+        now: () => at,
+      }, () => {})
+      expect(started.length).toBe(hours < 3 ? 0 : 1)
+    }
+    expect(started[0].brief).toContain(`Repair the failed review`)
+    expect(await sql`SELECT id FROM asks`).toEqual([])
+  })
+})
+
+Deno.test(`a blocked second failure returns to the queue once with evidence and no owner answer`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Timeout)
+    await sql`UPDATE runs SET issue = ${ISSUE}`
+    await queueRow(sql, QueueStatus.Blocked, id)
+    await sql`UPDATE queue_items SET attempts = 2, reason = 'timeout: no answer'`
+    const { deps } = starter(sql, () => Promise.reject(new Error(`unexpected launch`)))
+    await startingPass(tickDeps(sql, NOW), deps, () => {})
+    const row = await settledOf(sql)
+    expect(row.status).toBe(QueueStatus.Queued)
+    expect(row.attempts).toBe(2)
+    expect(row.handoff).toContain(id)
+    expect(await sql`SELECT id FROM ask_answers`).toEqual([])
+  })
+})
+
+Deno.test(`recovery diagnoses a failed job once on its live project, never an unknown checkout`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Budget)
+    await runRow(sql, uuidV7(), RunStatus.Failed)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop' WHERE id = ${id}`
+    const obsolete = uuidV7()
+    await runRow(sql, obsolete, RunStatus.Failed)
+    await runRow(sql, uuidV7(), RunStatus.Done)
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop', name = 'weekly'
+      WHERE id = ${obsolete} OR status = ${RunStatus.Done}`
+    await sql`UPDATE runs SET started_at = ${PAST} WHERE id = ${obsolete}`
+    const started: StartInput[] = []
+    const { deps } = starter(sql, async (input) => {
+      started.push(input)
+      await runRow(sql, input.id!, RunStatus.Failed)
+      await sql`UPDATE runs SET name = ${input.name}, cwd = ${input.cwd} WHERE id = ${input.id!}`
+    })
+    for (const hours of [0, 1, 3]) {
+      const at = new Date(NOW.getTime() + hours * 3_600_000)
+      await freshUsage(sql, at)
+      const fake = shopGh()
+      fake.issues.set(`acme/shop`, [])
+      await startingPass({ ...tickDeps(sql, at), github: ghCli(fake.exec) }, {
+        ...deps,
+        now: () => at,
+      }, () => {})
+    }
+    expect(started.map((input) => input.cwd)).toEqual([`/home/u/sync/code/shop`])
+    expect(started[0].brief).toContain(id)
+    expect(started[0].brief).toContain(`budget`)
   })
 })
 

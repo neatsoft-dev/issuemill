@@ -100,6 +100,20 @@ Deno.test(`a PR by the owner whose gate passed on its head is found under its ow
   })
 })
 
+Deno.test(`a refusal after a passed gate revokes that head even in a heading or review note`, () => {
+  for (
+    const verdict of [
+      `## Verdict: NEEDS-FIX`,
+      `Reviewer verdict: needs-fix`,
+      `Re-review: needs-fix`,
+      `Security review of this head failed.`,
+      `Remaining findings\nDesign review: needs-fix`,
+    ]
+  ) {
+    expect(gatePassedHead([passed(), owner(`${AGENT}\n${verdict}`)])).toBeNull()
+  }
+})
+
 Deno.test(`a newer agent comment saying the gate failed leaves the PR`, async () => {
   const failed = owner(`${AGENT}\nThe reviewer gate failed: two findings.`)
   const result = await find(github({ [PR]: view({ comments: [passed(), failed] }) }))

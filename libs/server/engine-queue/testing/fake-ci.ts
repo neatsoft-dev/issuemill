@@ -12,7 +12,6 @@ import {
   leadRoom,
   type LeadStart,
   LeadState,
-  type MergeCandidate,
   RedAct,
   type RedHeads,
   type RoomState,
@@ -150,21 +149,6 @@ export function roomOf(limit = 9, over: Partial<RoomState> = {}): LeadRoom {
 
 /** When {@link roomOf}'s pass runs. */
 export const ROOM_NOW = new Date(`2026-11-12T05:00:00.000Z`)
-
-/** An ask port that records each PR, question and context, and throws while `fail` is set. */
-export function fakeAsks() {
-  const asked: { pr: string; question: string; context: string }[] = []
-  const fake = {
-    asked,
-    fail: false,
-    ask: (pr: MergeCandidate, question: string, context: string) => {
-      if (fake.fail) return Promise.reject(new Error(`no database`))
-      asked.push({ pr: pr.pr, question, context })
-      return Promise.resolve()
-    },
-  }
-  return fake
-}
 
 /** A lead starter that records each item and its cause, and answers `answer`. */
 export function fakeLeads(answer: LeadStart = { line: `started a lead run`, notStarted: false }) {

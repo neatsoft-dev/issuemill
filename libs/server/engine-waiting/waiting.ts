@@ -13,16 +13,18 @@ import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 // The asks entry point loads answers.ts, which imports this module through settings and gate-sweep.
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import {
+  checkState,
   type GitHub,
   readRepos,
   WAITING_ISSUES_LIMIT,
   WAITING_PULLS_LIMIT,
+  type WaitingPull,
 } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
-import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
+import { CI_APPROVAL, classify, refOfUrl, REVIEW_QUESTION, type WaitingItem } from "./classify.ts"
 
 /** The tick reads GitHub at most this often. */
 export const WAITING_EVERY_MS = 10 * 60_000
@@ -153,10 +155,31 @@ async function readAll(
       const cut = []
       if (issues.length > WAITING_ISSUES_LIMIT) cut.push(`issues`)
       if (pulls.length > WAITING_PULLS_LIMIT) cut.push(`pull requests`)
+      // The extra PR only signals truncation. Recheck known missing PRs by number, including
+      // those whose only remaining record is an old ask. A failed read leaves the project intact.
+      const visible = pulls.slice(0, WAITING_PULLS_LIMIT)
+      if (pulls.length > WAITING_PULLS_LIMIT) {
+        const known = await sql<{ url: string }[]>`
+          SELECT url FROM waiting WHERE project = ${project}
+          UNION SELECT url FROM asks WHERE project = ${project} AND closed_at IS NULL
+            AND source LIKE 'github:%'
+          UNION SELECT 'https://github.com/' || replace(h.pr, '#', '/pull/')
+            FROM ci_red_heads h JOIN asks a ON a.issue = h.item
+            WHERE a.project = ${project} AND a.closed_at IS NULL AND a.kind = 'action'`
+        const listed = new Set(visible.map((pr) => pr.url))
+        for (const { url } of known) {
+          if (!url?.startsWith(`https://github.com/${repo}/pull/`) || listed.has(url)) continue
+          const ref = refOfUrl(url)
+          if (!ref) continue
+          const pr = await github.waitingPull(ref)
+          if (pr.url !== url || !pr.state) throw new Error(`incomplete PR read for ${ref}`)
+          if (pr.state === `OPEN`) visible.push(pr)
+        }
+      }
       const rows = classify(
         project,
         issues.slice(0, WAITING_ISSUES_LIMIT),
-        pulls.slice(0, WAITING_PULLS_LIMIT),
+        visible,
         now.getTime(),
       )
       const synced = await sql.begin(async (tx) => {
@@ -174,7 +197,13 @@ async function readAll(
           )
         }
         const synced = await syncGithubAsks(tx, project, rows, now, cut.length === 0)
-        const gone = await closeGoneRedActions(tx, repo, pulls, now)
+        const gone = await closeGoneRedActions(
+          tx,
+          repo,
+          visible,
+          now,
+          pulls.length > WAITING_PULLS_LIMIT,
+        )
         const check = await saveCheck(tx, repo, now, null)
         return { ...synced, gone, changed: rowsChanged(before, after) + check }
       })
@@ -270,8 +299,14 @@ export async function syncGithubAsks(
   const keep = new Set<string>()
   let opened = 0
   for (const row of rows) {
+    if (
+      (row.kind === `no-green-check` && !row.reason.startsWith(CI_APPROVAL)) ||
+      (row.kind === `gate-failed` && !row.reason.startsWith(REVIEW_QUESTION))
+    ) continue
     const source = `github:${row.kind}:${row.url}`
-    const question = clipQuestion(row.title)
+    const question = clipQuestion(
+      row.kind === `gate-failed` || row.kind === `no-green-check` ? row.reason : row.title,
+    )
     keep.add(`${source}\n${question}`)
     const options = sql.json(optionsOf(row))
     const written = await sql`INSERT INTO asks
@@ -287,10 +322,10 @@ export async function syncGithubAsks(
       RETURNING id`
     opened += written.length
   }
-  if (!complete) return { opened, closed: 0 }
   const open = await sql<{ id: string; source: string; question: string }[]>`
     SELECT id, source, question FROM asks
-     WHERE project = ${project} AND source LIKE 'github:%' AND closed_at IS NULL`
+     WHERE project = ${project} AND source LIKE 'github:%' AND closed_at IS NULL
+       AND (${complete} OR url LIKE 'https://github.com/%/pull/%')`
   const gone = open.filter((ask) => !keep.has(`${ask.source}\n${ask.question}`)).map((a) => a.id)
   if (gone.length === 0) return { opened, closed: 0 }
   const closed = await sql`UPDATE asks SET closed_at = ${at}
@@ -308,18 +343,26 @@ export async function syncGithubAsks(
 export async function closeGoneRedActions(
   sql: postgres.Sql | postgres.TransactionSql,
   repo: string,
-  pulls: readonly { number: number }[],
+  pulls: readonly WaitingPull[],
   at: Date,
+  rechecked = false,
 ): Promise<number> {
-  if (pulls.length >= WAITING_PULLS_LIMIT) return 0
+  if (!rechecked && pulls.length >= WAITING_PULLS_LIMIT) return 0
   const open = pulls.map((pull) => `${repo}#${pull.number}`)
+  const active = pulls.filter((pull) =>
+    !pull.statusCheckRollup?.length ||
+    !pull.statusCheckRollup.every((check) => checkState(check) === `SUCCESS`)
+  )
+    .map((pull) => `${repo}#${pull.number}`)
   const closed = await sql`UPDATE asks SET closed_at = ${at}
     WHERE kind = 'action' AND closed_at IS NULL AND starts_with(issue, ${`${repo}#`})
       AND EXISTS (SELECT 1 FROM runs r
         WHERE asks.source = 'run:' || r.id AND r.cause = 'red-ci'
           AND EXISTS (SELECT 1 FROM ci_red_heads h WHERE h.item = r.issue)
           AND NOT EXISTS (SELECT 1 FROM ci_red_heads h
-            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])))
+            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])
+              AND (asks.question NOT LIKE '% is still red at % after two lead runs: push a fix or merge it by hand'
+                OR h.pr = ANY(${active}::text[]))))
     RETURNING id`
   return closed.length
 }

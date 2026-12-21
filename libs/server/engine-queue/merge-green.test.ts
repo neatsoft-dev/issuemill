@@ -40,7 +40,6 @@ import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "
 import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
 import { TEXT_MAX } from "./refs.ts"
 import {
-  fakeAsks,
   fakeCi,
   fakeLeads,
   fakeRedHeads,
@@ -139,8 +138,6 @@ interface Fakes {
   ci: ReturnType<typeof fakeCi>
   heads: ReturnType<typeof fakeRedHeads>
   leads: ReturnType<typeof fakeLeads>
-  /** The owner asks; none by default. */
-  asks?: ReturnType<typeof fakeAsks>
   room?: LeadRoom
   merges?: FakeMergeMain
   mainQueue?: Map<string, string>
@@ -162,7 +159,6 @@ async function run(
   fakes: Fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() },
 ) {
   const merges = fakes.merges ?? fakeMergeMain()
-  const asks = fakes.asks ?? fakeAsks()
   const fake = fakes.gh
   if (!fake.mainCommits.has(REPO)) fake.mainCommits.set(REPO, GREEN_MAIN)
   if (!fake.mergeViews.has(PR)) fake.mergeViews.set(PR, view())
@@ -175,7 +171,6 @@ async function run(
     deployRefusal: fakes.deploy ?? (() => Promise.resolve(null)),
     ci: fakes.ci,
     redHeads: fakes.heads,
-    ask: asks.ask,
     room: fakes.room ?? roomOf(),
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
@@ -190,7 +185,7 @@ async function run(
   const writes = fake.calls.filter((argv) =>
     argv[1] === `pr` && ![`view`, `list`].includes(argv[2])
   )
-  return { fake, log, writes, ...fakes, asks, merges }
+  return { fake, log, writes, ...fakes, merges }
 }
 
 const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
@@ -1737,7 +1732,6 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     deployRefusal: () => Promise.resolve(null),
     ci: fakeCi(),
     redHeads: fakeRedHeads(),
-    ask: fakeAsks().ask,
     room: roomOf(),
     startLead: fakeLeads().startLead,
     mergeMain: fakeMergeMain().mergeMain,
@@ -1796,17 +1790,18 @@ function batch(fake: FakeGh, nodes: unknown[], reads: string[] = []) {
   }
 }
 
-Deno.test(`#1566 a mixed batch skips live leads and owner asks`, async () => {
+Deno.test(`#1566 a mixed batch skips live leads and refreshes a legacy ask separately`, async () => {
   const reads: string[] = []
   const pulls = [5, 6, 7].map((n) => candidate({ pr: `${REPO}#${n}` }))
   const { fake } = await run(pulls, (gh, { heads }) => {
     void heads.claim(pulls[1].pr, HEAD, RedAct.Lead, pulls[1].item)
     void heads.claim(pulls[2].pr, HEAD, RedAct.Asked, pulls[2].item)
+    gh.mergeViews.set(pulls[2].pr, view({ state: `CLOSED` }))
     batch(gh, [snapshot()], reads)
   })
   expect(reads).toHaveLength(1)
   expect(reads[0].match(/pullRequest\(number: \d+\)/g)).toEqual([`pullRequest(number: 5)`])
-  expect(fake.calls).toEqual([])
+  expect(fake.calls.some((args) => args[2] === `view` && args[3] === `7`)).toBe(true)
 })
 
 Deno.test(`#1566 a lead claiming a head during the batch takes precedence over its snapshot`, async () => {
@@ -4527,14 +4522,13 @@ Deno.test(`a deferred BEHIND PR is held without merging main when an earlier mer
 
 const REAL = [`AssertionError: expected 1 to be 2`]
 const TOOK = `merge-green: ${PR} held: a lead run already took its red head aaaaaaa`
-const ASKED = `merge-green: ${PR} held: the owner was asked about its red head aaaaaaa`
 
 /** Heads that recorded `acts` on {@link PR} at {@link HEAD}, whose lead run since has `ended`. */
 function leftBy(ended: boolean, ...acts: RedAct[]) {
   const heads = fakeRedHeads()
   for (const act of acts) heads.rows.set(row(act), { count: 1, since: ROOM_NOW })
   heads.ended = ended
-  return { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads(), asks: fakeAsks() }
+  return { gh: fakeGh(), ci: fakeCi(), heads, leads: fakeLeads() }
 }
 
 Deno.test(`a head whose lead run is still running is held with no GitHub or CI read`, async () => {
@@ -4564,7 +4558,7 @@ Deno.test(`a head on its second lead run, still running, is held with no read`, 
 })
 
 Deno.test(`a head whose first lead run ended, whatever its status, gets a second lead run`, async () => {
-  const { heads, leads, asks, log } = await run(
+  const { heads, leads, log } = await run(
     [candidate()],
     redOn(REAL),
     undefined,
@@ -4572,74 +4566,51 @@ Deno.test(`a head whose first lead run ended, whatever its status, gets a second
   )
   expect(log).toEqual([`merge-green: ${PR} started a lead run`])
   expect(leads.started.length).toBe(1)
-  expect(asks.asked).toEqual([])
   expect(heads.rows.has(row(RedAct.Retaken))).toBe(true)
   expect(heads.rows.has(row(RedAct.Lead))).toBe(true)
 })
 
-Deno.test(`a head whose second lead run ended too raises one ask naming the PR, head and step`, async () => {
+Deno.test(`a head still red after two runs waits for diagnosis without an owner ask`, async () => {
   const fakes = leftBy(true, RedAct.Lead, RedAct.Retaken)
-  const { heads, leads, asks, log } = await run([candidate()], redOn(REAL), undefined, fakes)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: asked the owner about its red head aaaaaaa after two lead runs`,
-  ])
+  const { leads, log } = await run([candidate()], redOn(REAL), undefined, fakes)
+  expect(log).toEqual([`merge-green: ${PR} held: red head aaaaaaa awaits diagnosis`])
   expect(leads.started).toEqual([])
-  expect(heads.rows.has(row(RedAct.Asked))).toBe(true)
-  expect(asks.asked.length).toBe(1)
-  expect(asks.asked[0].pr).toBe(PR)
-  expect(asks.asked[0].question).toContain(PR)
-  expect(asks.asked[0].question).toContain(`aaaaaaa`)
-  expect(asks.asked[0].context).toContain(`"ci/test"`)
-  expect(asks.asked[0].context).toContain(RED_URL)
 })
 
-Deno.test(`a red check with no readable pipeline is named in the ask by its check name`, async () => {
-  const { asks } = await run(
+Deno.test(`a green rerun on a legacy red alert can merge after the same gate and checks`, async () => {
+  const { writes } = await run(
     [candidate()],
-    (gh) => void gh.mergeViews.set(PR, view({ statusCheckRollup: [check(`lint`, `FAILURE`)] })),
     undefined,
-    leftBy(true, RedAct.Lead, RedAct.Retaken),
+    undefined,
+    leftBy(true, RedAct.Lead, RedAct.Retaken, RedAct.Asked),
   )
-  expect(asks.asked.map(({ context }) => context)).toEqual([expect.stringContaining(`"lint"`)])
+  expect(writes).toEqual([mergeOf()])
 })
 
-Deno.test(`a head the owner was asked about is held with no read, and asked no second time`, async () => {
-  const first = await run(
-    [candidate()],
-    redOn(REAL),
-    undefined,
-    leftBy(true, RedAct.Lead, RedAct.Retaken),
-  )
-  const again = await run([candidate()], redOn(REAL), undefined, {
-    gh: fakeGh(),
-    ci: fakeCi(),
-    heads: first.heads,
-    leads: fakeLeads(),
-    asks: first.asks,
+Deno.test(`protected PR labels stop even a gate-passed red head from launching a repair`, async () => {
+  for (const name of [`manual`, `needs-decision`]) {
+    const { leads, writes } = await run([candidate()], (gh) => {
+      gh.mergeViews.set(PR, {
+        ...view({ statusCheckRollup: [check(`ci`, `FAILURE`)] }),
+        labels: [{ name }],
+      })
+    })
+    expect(leads.started).toEqual([])
+    expect(writes).toEqual([])
+  }
+})
+
+Deno.test(`an explicit CI approval requirement starts no repair`, async () => {
+  const { leads, writes } = await run([candidate()], (gh) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: [check(`ci`, `ACTION_REQUIRED`)] }))
   })
-  expect(again.log).toEqual([ASKED])
-  expect(again.fake.calls).toEqual([])
-  expect(again.ci.reads).toEqual([])
-  expect(again.leads.started).toEqual([])
-  expect(first.asks.asked.length).toBe(1)
-})
-
-Deno.test(`an ask that fails to save gives its record back, and the next pass asks again`, async () => {
-  const fakes = leftBy(true, RedAct.Lead, RedAct.Retaken)
-  fakes.asks.fail = true
-  const first = await run([candidate()], redOn(REAL), undefined, fakes)
-  expect(first.log).toEqual([
-    `merge-green: ${PR} held: asking the owner about its red head aaaaaaa failed: no database`,
-  ])
-  expect(first.heads.rows.has(row(RedAct.Asked))).toBe(false)
-  fakes.asks.fail = false
-  const again = await run([candidate()], redOn(REAL), undefined, { ...fakes, gh: fakeGh() })
-  expect(again.asks.asked.length).toBe(1)
+  expect(leads.started).toEqual([])
+  expect(writes).toEqual([])
 })
 
 Deno.test(`a new head after the owner was asked takes the normal path`, async () => {
   const fakes = leftBy(true, RedAct.Lead, RedAct.Retaken, RedAct.Asked)
-  const { leads, asks, log } = await run(
+  const { leads, log } = await run(
     [candidate({ head: OTHER })],
     (gh, f) => {
       redOn(REAL)(gh, f)
@@ -4650,7 +4621,6 @@ Deno.test(`a new head after the owner was asked takes the normal path`, async ()
   )
   expect(log).toEqual([`merge-green: ${PR} started a lead run`])
   expect(leads.started.length).toBe(1)
-  expect(asks.asked).toEqual([])
 })
 
 Deno.test(`a second lead run waits for room without reading GitHub, CI or logs (#1488)`, async () => {
@@ -4672,15 +4642,6 @@ Deno.test(`a red head whose first lead run ended names the failure pause, not a 
   ])
   expect(leads.started).toEqual([])
   expect(heads.rows.has(row(RedAct.Retaken))).toBe(false)
-})
-
-Deno.test(`a head whose second lead run ended asks the owner even with no room`, async () => {
-  const fakes = { ...leftBy(true, RedAct.Lead, RedAct.Retaken), room: roomOf(0) }
-  const { asks, log } = await run([candidate()], redOn(REAL), undefined, fakes)
-  expect(log).toEqual([
-    `merge-green: ${PR} held: asked the owner about its red head aaaaaaa after two lead runs`,
-  ])
-  expect(asks.asked.length).toBe(1)
 })
 
 Deno.test(`pipeline cleanup waits for the title change and cannot block a merge`, async () => {

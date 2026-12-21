@@ -30,6 +30,7 @@ import {
   redSteps,
 } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
+import { OWNER_LABELS } from "./owner-held.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
 import { type GatePassed, gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
@@ -490,6 +491,10 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     return hold(`its head has no passed gate`)
   }
   if (view.isDraft) return hold(`it is a draft`)
+  if (view.labels?.some(({ name }) => OWNER_LABELS.includes(name))) return hold(`owner label`)
+  if (view.statusCheckRollup?.some((check) => checkState(check) === `ACTION_REQUIRED`)) {
+    return hold(`CI needs approval`)
+  }
   // Before the title: a `[WIP]` PR that conflicts gets main first, and its title waits.
   if (view.mergeable === `CONFLICTING`) return { act: MergeAct.MergeMain }
   if (view.mergeable !== `MERGEABLE`) return hold(`GitHub says it is ${view.mergeable}`)
@@ -648,26 +653,28 @@ export interface RoomState {
  */
 export function leadRoom(state: RoomState): LeadRoom {
   const started = [...state.started]
+  // An issue-free diagnosis takes its project's slot without inventing an issue reference.
   const slot = (item: string): Slot => ({
-    project: projectOf(item),
-    issue: item,
+    project: item.includes(`#`) ? projectOf(item) : item.split(`/`)[1],
+    issue: item.includes(`#`) ? item : null,
     exclusive: state.items.find(({ issue }) => issue === item)?.exclusive ?? false,
     source: RED_SOURCE,
   })
   return {
     async why(item) {
       if (state.stop) return state.stop
-      if (state.headroom && !state.focus.has(repoOf(item))) {
+      const candidate = slot(item)
+      if (state.headroom && !state.focus.has(candidate.issue ? repoOf(item) : item)) {
         return `held for the focus: ${state.headroom}`
       }
-      const stop = projectHold(state.inputs, projectOf(item))
+      const stop = projectHold(state.inputs, candidate.project)
       if (stop !== null) return stop
-      const idle = idleHold(state.inputs.idleHolds, projectOf(item), state.now)
+      const idle = idleHold(state.inputs.idleHolds, candidate.project, state.now)
       if (idle) return projectHeld(idle)
       const resting = emptyParkHold(state.inputs.endedRuns.get(item) ?? [], state.now)
       if (resting) return emptyParkHeld(resting)
-      const full = noLeadRoom(slot(item), state.items, state.inputs, started)
-      return full ? full.why : await state.overlap(item)
+      const full = noLeadRoom(candidate, state.items, state.inputs, started)
+      return full ? full.why : candidate.issue ? await state.overlap(item) : null
     },
     take: (item) => void started.push(slot(item)),
   }
@@ -685,8 +692,6 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   /** Woodpecker, for the red pipelines. */
   ci: CiPipelines
   redHeads: RedHeads
-  /** Asks the owner `question` about `pr`, with `context` (`recordAsk`); once per question. */
-  ask(pr: MergeCandidate, question: string, context: string): Promise<void>
   /** The room for lead runs this pass. */
   room: LeadRoom
   /** Starts a lead run on `item` for `cause`, outside the queue (`startUnqueued`, `starter.ts`). */
@@ -855,7 +860,7 @@ async function heldForMain(
  * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
  * failure or an unknown one starts a lead run on its item, one per head and one more after a
  * run that ended ({@link RedHeads}), when the room allows it ({@link LeadRoom}); a head still red
- * after the second one ended gets one ask to the owner ({@link askOwner}); else the head waits
+ * after the second one ended goes to the recovery sweep; else the head waits
  * for a later sweep, unrecorded. A head whose every red pipeline was canceled goes to
  * {@link settleCanceled}. A head not restarted before whose every failing test
  * is in a file the PR does not change, while main is green, gets the base branch merged in
@@ -882,11 +887,10 @@ async function settleRed(
   const head = pr.head.slice(0, 7)
   if (call.kind === RedKind.Canceled) return await settleCanceled(pr, call.pipelines, deps)
   const lead = async (reason: string): Promise<string> => {
-    // The second lead run ended and the head is red: no third run starts, so the ask needs no room.
     if (
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
       await deps.redHeads.lead(pr.pr, pr.head, pr.item) === LeadState.Ended
-    ) return await askOwner(pr, view, urls, deps)
+    ) return `held: red head ${head} awaits diagnosis`
     const noRoom = await roomHold(pr, deps)
     if (noRoom) return noRoom
     if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) return tookHead(head)
@@ -962,39 +966,6 @@ async function settleRed(
     return deps.updates ? offPass(pr, `origin/${view.baseRefName}`, deps, merge) : await merge()
   }
   return await restart(``)
-}
-
-/**
- * Raises one ask to the owner about `pr`, whose red head both lead runs left red: the question names
- * the PR and the head, so it is the same on every pass; the context names the failed steps (the
- * red Woodpecker steps, else the red checks) and where their logs are. The record
- * ({@link RedAct.Asked}) is written first, so a head is asked once, and given back when the ask
- * cannot be saved, for a later sweep to try again.
- */
-async function askOwner(
-  pr: MergeCandidate,
-  view: MergeView,
-  urls: string[],
-  deps: MergeDeps,
-): Promise<string> {
-  const head = pr.head.slice(0, 7)
-  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Asked, pr.item)) return askedHead(head)
-  try {
-    const steps = await redStepsAt(deps.ci, urls) ??
-      (view.statusCheckRollup ?? []).filter((check) => RED_CHECK.includes(checkState(check))).map((
-        check,
-      ) => check.name ?? check.context ?? ``)
-    const names = [...steps].slice(0, 10).map((step) => quote(step, MAX_STEP_NAME)).join(`, `)
-    await deps.ask(
-      pr,
-      `${pr.pr} is still red at ${head} after two lead runs: push a fix or merge it by hand`,
-      `Failed steps: ${names}${readLog(urls)}`,
-    )
-  } catch (error) {
-    await deps.redHeads.release(pr.pr, pr.head, RedAct.Asked)
-    return `held: asking the owner about its red head ${head} failed: ${messageOf(error)}`
-  }
-  return `held: asked the owner about its red head ${head} after two lead runs`
 }
 
 /** The merged PR a landing commit came from: its reference and its view. */
@@ -1544,11 +1515,10 @@ async function settlePull(
   behindUpdated = new Set<string>(),
   outOfDate = false,
 ): Promise<string[] | Defer> {
-  // A red head a lead run holds, or the owner was asked about, costs no GitHub or CI read.
+  // A running lead holds its head. A historical owner alert must not hide a green rerun.
   const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
   if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
-  if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
-  // A head whose second lead run ended goes on to the owner's ask, which needs no room.
+  // After two attempts, the recovery sweep owns diagnosis.
   if (lead === LeadState.Ended && !await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken)) {
     const noRoom = await roomHold(pr, deps)
     if (noRoom) return [`${pr.pr} ${noRoom}`]
@@ -1572,6 +1542,9 @@ async function settlePull(
   const repo = repoOf(pr.pr)
   const main = await readMain(repo, deps)
   const decided = verdict(pr, view, main)
+  if (lead === LeadState.Asked && decided.act !== MergeAct.Merge) {
+    return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
+  }
   // Clean up on the first read only. A deferred green batch head had no pending checks.
   if (
     defer.includes(Defer.Merge) && view.state === `OPEN` &&

@@ -1359,13 +1359,18 @@ row is written before the restart or rerun, and one the CI refuses is not tried 
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start
 gives its row back. One whose run ended, with any status (a run at the usage limit ends failed at
 once), and whose head did not move, gives it back once, which its own row (act 4) records, so a
-head gets two lead runs at most. A head still red after the second one ended gets one ask to the
-owner (act 12, written first and given back when the ask cannot be saved), naming the PR, the
-head and the failed steps. The ask is an `action` ask on the second lead run (source `run:<id>`),
-so the owner sees it in Now's "Needs you". A head whose lead run has not ended, or that was asked
-about, is held before any GitHub or CI read, so the sweep spends nothing on it; a new push is a
-new head and starts over. A CI rerun that turns the same head green does not merge it: the owner
-merges it by hand.
+head gets two repair runs at most. A head still red after the second gets one diagnosis.
+The dispatcher checks for these and for stalled PRs without a passed gate every three hours.
+It reads the current PR before claiming work, skips forks, drafts, batches, other authors and
+owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
+run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
+A changed head has its own limit. All the usual review and merge checks still apply.
+
+The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
+without an issue when the checkout identifies a live project. It uses the project's checkout
+and account. It looks back seven days and excludes later attempts, jobs waiting on the owner,
+ordinary queue retries and the diagnoses themselves. The `recovery_claims` table reserves
+the sweep and each diagnosis across restarts. An unavailable slot leaves the job for a later sweep.
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the

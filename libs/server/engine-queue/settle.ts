@@ -347,6 +347,12 @@ export async function settleRun(
       // Nothing here stops the item from settling: it settles without the lines.
     }
   }
+  if (FAILED_ENDS.includes(run.status) && needsRescue(run)) {
+    rescued = [
+      ...rescued,
+      `Failed run ${run.id} (${STATUS_NAMES[run.status]}). Inspect its events before retrying.`,
+    ]
+  }
   const row = settlement(run, item, open, rescued, refusal)
   if (!row) return
   // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).

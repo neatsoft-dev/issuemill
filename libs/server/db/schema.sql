@@ -3034,6 +3034,12 @@ CREATE TABLE engine_priority_policy (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- One dispatcher sweep per three hours and one diagnosis per failed run or PR head.
+CREATE TABLE recovery_claims (
+    key TEXT PRIMARY KEY,
+    at TIMESTAMPTZ(3) NOT NULL
+);
+
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (

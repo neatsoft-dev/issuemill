@@ -2,10 +2,8 @@
 
 How the new engine records what waits on the owner: a decision, an action, a reported injection,
 as the old engine's asks do ([spy4x/ringmaster-prototype#181](https://github.com/spy4x/ringmaster-prototype/issues/181)).
-An ended run's answer, `engine:ask` and merge on green add them to the `asks` table (merge on
-green adds one `action` ask for a red PR after two lead runs, sourced `run:<id>` on the second
-lead run, so Now's "Needs you" lists it), and the tick mirrors what waits
-on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
+An ended run's answer and `engine:ask` add them to the `asks` table.
+The tick mirrors what waits on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
 push.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
