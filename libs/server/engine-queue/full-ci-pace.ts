@@ -8,21 +8,23 @@ import { repoOf } from "./refs.ts"
  *
  * A PR starts one workflow per required `ci/woodpecker/` check, at least one. Other required
  * checks (GitHub Actions ones such as `check` and `e2e (1/3)`) never use the shared
- * Woodpecker. A repository with nothing queued or admitted always proceeds.
+ * Woodpecker. A repository with nothing queued or admitted always proceeds. Concurrent callers
+ * share the first read of the queue.
  */
 export function fullCiPace(ci: CiPipelines) {
   const limit = install().ciPendingRepoLimit
   const counts = new Map<string, number>()
-  let read = false
-  return async (pr: string, required: readonly string[]) => {
-    if (!read) {
-      read = true
-      const pending = await ci.pendingRepos?.().catch(() => null)
-      for (const repo of pending ?? []) {
-        const key = repo.toLowerCase()
-        counts.set(key, (counts.get(key) ?? 0) + 1)
-      }
+  // One read for every caller, including lanes that ask while the first read is in flight.
+  let read: Promise<void> | undefined
+  const readPending = async () => {
+    const pending = await ci.pendingRepos?.().catch(() => null)
+    for (const repo of pending ?? []) {
+      const key = repo.toLowerCase()
+      counts.set(key, (counts.get(key) ?? 0) + 1)
     }
+  }
+  return async (pr: string, required: readonly string[]) => {
+    await (read ??= readPending())
     const key = repoOf(pr).toLowerCase()
     const count = counts.get(key) ?? 0
     const n = Math.max(1, required.filter((name) => name.startsWith(`ci/woodpecker/`)).length)

@@ -970,8 +970,11 @@ PRs. A failed or incomplete read, including any PR with more than 100 closing is
 the merge. The next candidate retries the read. A PR that fixes its repository's red main reads
 no open PRs, so none of these holds applies to it.
 
-The first row that applies decides. Every PR is read before the
-pass merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
+The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
+to 4 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
+lane the steps below run one after another, so a repository never has two writes at once. A stop
+logs one line with the PRs left across all lanes. In a lane every PR is read before the
+lane merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
 minutes. The first read can come from the batch. Only a fresh individual read can authorize a
 merge, including a merge of main into the branch.
 When GitHub's GraphQL API calls a PR `UNKNOWN`, the read asks the REST API too, which often
@@ -986,7 +989,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
 | It is a draft                                                                  | Held                                         |
 | GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
-| GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs share | Held |
+| GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed; a `*/wip` check never counts, since a head with only `*/wip` checks is held in the row after next | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
@@ -1010,7 +1013,7 @@ is, without another CI run, when the repository allows it (`mergeStateStatus` is
 the owner chose merge speed over the rare case of two green PRs that break main together, which the
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
-`origin/<base>` into the PR's branch after the pass's merges and moves its gate marker instead.
+`origin/<base>` into the PR's branch after its repository's merges and moves its gate marker instead.
 Each pass attempts at most one base merge per repository, including conflicts and failures in
 untouched files. Even a failed attempt uses that repository's turn. The dispatcher remembers
 waiting PRs in arrival order within each repository until it restarts. If merging main into a

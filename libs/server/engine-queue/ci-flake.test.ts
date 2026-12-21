@@ -1561,3 +1561,11 @@ Deno.test(`the queue read counts pending and waiting-on-dependencies workflows w
     expect(await ci.pendingRepos?.(), JSON.stringify(answer)).toEqual(repos)
   }
 })
+
+Deno.test(`concurrent first calls read the queue once and all count it`, async () => {
+  const { calls, ci } = host(() => Response.json({ pending: queued(REPO, 6) }))
+  const pace = fullCiPace(ci)
+  const held = await Promise.all([pace(`${REPO}#1`, BOTH), pace(`${REPO}#2`, BOTH)])
+  expect(calls).toHaveLength(1)
+  expect(held.every((reason) => reason?.includes(`6 pending`))).toBe(true)
+})

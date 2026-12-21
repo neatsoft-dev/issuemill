@@ -7,7 +7,7 @@
  * red only in files it does not change while main is green, which gets its base branch merged in
  * first. A PR GitHub calls `CONFLICTING` gets its base branch merged in, or a lead run
  * (`merge-main.ts`); one that is only behind main merges as it is unless GitHub calls its
- * `mergeStateStatus` `BEHIND`, which merges its base branch in after the pass's merges. Each
+ * `mergeStateStatus` `BEHIND`, which merges its base branch in after its repository's merges. Each
  * repository gets one base merge attempt per pass across all reasons. Only active projects
  * enter the sweep. Outcomes are log lines, and one PR's failure never stops the next.
  *
@@ -16,6 +16,7 @@
 import type { FollowUpCause } from "@domain/engine"
 import { pauseStopsMerges } from "@server/engine-runs/failure-pause.ts"
 import { install } from "@server/engine-settings/install.ts"
+import { pooledMap } from "@std/async"
 import {
   type CiPipelines,
   judgeRed,
@@ -313,7 +314,7 @@ export enum MergeAct {
   MergeMain,
   /**
    * Green and mergeable, but GitHub calls `mergeStateStatus` `BEHIND`: merge its base branch into
-   * it after the pass's merges (`merge-main.ts`).
+   * it after its repository's merges (`merge-main.ts`).
    */
   Behind,
 }
@@ -404,6 +405,12 @@ export const WIP_TRIGGER_AFTER_MS = 10 * 60 * 1000
  * read the PR waits for the next sweep, by which time main has often moved again.
  */
 export const UNKNOWN_WAIT_MS = 5_000
+
+/**
+ * How many repositories the merge pass works on at once. A cap keeps GitHub's request rate bounded:
+ * an earlier pass exhausted its GraphQL capacity (spy4x/issuemill#1566).
+ */
+export const MERGE_LANES = 4
 
 /**
  * Why a head with no checks is held when its project lists no required check and does not allow
@@ -1636,19 +1643,21 @@ async function issuesHold(
 }
 
 /**
- * Acts on `candidates` one after another, after the tick has committed. A pass without one reads
+ * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
+ * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
  * nothing. A PR whose project is stopped ({@link MergeCandidate.stopped}) is held unread: each
  * stopped project logs one line with how many PRs it holds, and the first pass after the stop
  * ends reads them again. The start guard (`guard`, `starter.ts`) runs once for all remaining PRs.
  * While the old engine may be running or a deploy runs, this pass writes nothing, because two
  * engines must never merge at once. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
- * logs how many it left; the PR it is on finishes, since a merge cut half-way would skip its
- * close-out. Every PR is read before the pass merges any, since a merge makes GitHub call the
- * repository's other PRs `UNKNOWN` for minutes: a PR that would merge is read again after that
- * first round, right before its merge, and a PR GitHub calls `UNKNOWN` is read again after the
- * others, all such PRs behind one {@link UNKNOWN_WAIT_MS} wait, so each adds no wait of its own.
- * PRs that are `BEHIND` run after the merges. Base merges share one attempt per repository per pass.
+ * logs one line with how many it left over all lanes; the PRs in flight finish, since a merge cut
+ * half-way would skip its close-out. Every PR is read before its lane merges any, since a merge
+ * makes GitHub call the repository's other PRs `UNKNOWN` for minutes: a PR that would merge is
+ * read again after that first round, right before its merge, and a PR GitHub calls `UNKNOWN` is
+ * read again after the others, all such PRs of a lane behind one {@link UNKNOWN_WAIT_MS} wait, so
+ * each adds no wait of its own and a lane without one never waits. PRs that are `BEHIND` run after
+ * their lane's merges. Base merges share one attempt per repository per pass.
  * Never throws.
  */
 export async function mergeGreen(
@@ -1717,69 +1726,75 @@ export async function mergeGreen(
   }
   // Inspect deferred requests in order so a pending head frees its turn for the next waiter.
   if (rank.size) open.sort((a, b) => (rank.get(a.pr) ?? rank.size) - (rank.get(b.pr) ?? rank.size))
-  const merging: MergeCandidate[] = []
-  const unknown: MergeCandidate[] = []
-  const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
-  const record = (pr: MergeCandidate, deferred: Defer | null) => {
-    if (!deferred) {
-      reserved.get(repoOf(pr.pr))?.delete(pr.pr)
-      return
-    }
-    if (deferred === Defer.Merge) merging.push(pr)
-    else if (deferred === Defer.Unknown) unknown.push(pr)
-    else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
+  let left = 0
+  const stopped = (count: number) => {
+    if (!deps.signal?.aborted) return false
+    left += count
+    return true
   }
-  for (const [index, pr] of open.entries()) {
-    if (stopped(open.length - index + merging.length + unknown.length + behind.length, deps)) {
-      return
+  /** One repository's PRs, in rank order: its whole sequence, so its writes never overlap. */
+  const lane = async (open: MergeCandidate[]) => {
+    const merging: MergeCandidate[] = []
+    const unknown: MergeCandidate[] = []
+    const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
+    const record = (pr: MergeCandidate, deferred: Defer | null) => {
+      if (!deferred) {
+        reserved.get(repoOf(pr.pr))?.delete(pr.pr)
+        return
+      }
+      if (deferred === Defer.Merge) merging.push(pr)
+      else if (deferred === Defer.Unknown) unknown.push(pr)
+      else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
     }
-    record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
-  }
-  for (const [index, pr] of merging.entries()) {
-    if (stopped(merging.length - index + unknown.length + behind.length, deps)) return
-    record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind]))
-  }
-  if (unknown.length > 0) {
-    if (stopped(unknown.length + behind.length, deps)) return
-    await deps.wait(UNKNOWN_WAIT_MS)
-    for (const [index, pr] of unknown.entries()) {
-      if (stopped(unknown.length - index + behind.length, deps)) return
-      record(pr, await settleOrLog(pr, deps, [Defer.Behind]))
+    for (const [index, pr] of open.entries()) {
+      if (stopped(open.length - index + merging.length + unknown.length + behind.length)) return
+      record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
+    }
+    for (const [index, pr] of merging.entries()) {
+      if (stopped(merging.length - index + unknown.length + behind.length)) return
+      record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind]))
+    }
+    if (unknown.length > 0) {
+      if (stopped(unknown.length + behind.length)) return
+      await deps.wait(UNKNOWN_WAIT_MS)
+      for (const [index, pr] of unknown.entries()) {
+        if (stopped(unknown.length - index + behind.length)) return
+        record(pr, await settleOrLog(pr, deps, [Defer.Behind]))
+      }
+    }
+    const behindUpdated = new Set<string>()
+    for (const [index, { pr, outOfDate }] of behind.entries()) {
+      if (stopped(behind.length - index)) return
+      const repo = repoOf(pr.pr)
+      if (deps.mainAttempted.has(repo)) {
+        deferMain(pr.pr)
+        const why = behindUpdated.has(repo) ? behindHeld(repo) : MAIN_WAIT
+        deps.log(oneLine(`${SOURCE}: ${pr.pr} ${why}`))
+        continue
+      }
+      await settleOrLog(pr, deps, [], behindUpdated, outOfDate)
+      reserved.get(repo)?.delete(pr.pr)
     }
   }
-  const behindUpdated = new Set<string>()
-  for (const [index, { pr, outOfDate }] of behind.entries()) {
-    if (stopped(behind.length - index, deps)) return
-    const repo = repoOf(pr.pr)
-    if (deps.mainAttempted.has(repo)) {
-      deferMain(pr.pr)
-      const why = behindUpdated.has(repo) ? behindHeld(repo) : MAIN_WAIT
-      deps.log(oneLine(`${SOURCE}: ${pr.pr} ${why}`))
-      continue
-    }
-    await settleOrLog(pr, deps, [], behindUpdated, outOfDate)
-    reserved.get(repo)?.delete(pr.pr)
+  const lanes = Map.groupBy(open, (pr) => repoOf(pr.pr)).values()
+  await Array.fromAsync(pooledMap(MERGE_LANES, lanes, lane))
+  if (left > 0) {
+    deps.log(`${SOURCE}: stopping, ${left} PR(s) left for the next pass`)
+    return
   }
   for (const ref of queue.keys()) if (!waiting.has(ref)) queue.delete(ref)
 }
 
 /** Why {@link settlePull} answered without acting, for {@link mergeGreen} to act on later. */
 enum Defer {
-  /** GitHub called it `UNKNOWN`: read again after the pass's one {@link UNKNOWN_WAIT_MS} wait. */
+  /** GitHub called it `UNKNOWN`: read again after its lane's one {@link UNKNOWN_WAIT_MS} wait. */
   Unknown = 1,
-  /** It would merge: read again once every PR of the pass was read, right before its merge. */
+  /** It would merge: read again once all its repository's PRs were read, right before its merge. */
   Merge = 2,
-  /** It is behind its base branch: re-read and merge main after the pass's merges. */
+  /** It is behind its base branch: re-read and merge main after its repository's merges. */
   Behind = 3,
-  /** Its merge failed as out of date: re-read and merge main after the pass's merges. */
+  /** Its merge failed as out of date: re-read and merge main after its repository's merges. */
   OutOfDate = 4,
-}
-
-/** Whether `deps.signal` aborted; if so it logs the `left` PRs the next pass takes. */
-function stopped(left: number, deps: MergeDeps): boolean {
-  if (!deps.signal?.aborted) return false
-  deps.log(`${SOURCE}: stopping, ${left} PR(s) left for the next pass`)
-  return true
 }
 
 /** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */

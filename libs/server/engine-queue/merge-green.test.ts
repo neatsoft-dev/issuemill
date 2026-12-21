@@ -1843,7 +1843,7 @@ Deno.test(`#1566 pending heads across repositories share one batch without PR or
   )
   expect(reads).toHaveLength(1)
   expect(fake.calls).toEqual([])
-  expect(cleanup).toEqual([REPO, REPO, `acme/ringmaster`])
+  expect(cleanup.toSorted()).toEqual([`acme/ringmaster`, REPO, REPO])
   expect(heads.rows.size).toBe(3)
   expect(writes).toEqual([])
   expect(log).toHaveLength(3)
@@ -4172,17 +4172,21 @@ Deno.test(`#1704 one BEHIND PR updates in each repository in the same pass`, asy
     undefined,
     mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }, { mainQueue }),
   )
-  expect(merges.calls.map((call) => call.pr)).toEqual([PR, other])
+  expect(merges.calls.map((call) => call.pr).toSorted()).toEqual([PR, other])
   expect([...mainQueue.keys()]).toEqual([six, seven])
   expect(writes.filter((argv) => argv[2] === `merge`)).toEqual([])
-  expect(log).toEqual([
+  // Lines of the two repositories interleave; each repository's own stay in order.
+  expect(log.filter((line) => line.includes(`${REPO}#`) || line.includes(`in ${REPO} `))).toEqual([
     `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
     `moved to it`,
     `merge-green: ${six} held: waiting for another behind PR in ${REPO} to update first`,
     `merge-green: ${seven} held: waiting for another behind PR in ${REPO} to update first`,
+  ])
+  expect(log.filter((line) => line.startsWith(`merge-green: ${other} `))).toEqual([
     `merge-green: ${other} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
     `moved to it`,
   ])
+  expect(log).toHaveLength(4)
 })
 
 Deno.test(`#1704 each repository keeps its oldest waiting turn ahead of new conflicts`, async () => {
@@ -4895,4 +4899,102 @@ Deno.test(`#1496: a head that moves after the landing check keeps the PR and its
   expect(writes).toEqual([])
   expect(leads.started).toEqual([])
   expect(log).toEqual([`merge-green: ${PR} held: the PR changed while checking its landing commit`])
+})
+
+/** Makes every merge of `fake` wait for its `release`; `started` lists the merges begun, in order. */
+function gatedMerges(fake: FakeGh) {
+  const started: string[] = []
+  const gates = new Map<string, () => void>()
+  const inner = fake.exec.bind(fake)
+  fake.exec = async (argv, options) => {
+    if (argv[2] !== `merge`) return await inner(argv, options)
+    const ref = `${argv[5]}#${argv[3]}`
+    started.push(ref)
+    await new Promise<void>((resolve) => gates.set(ref, resolve))
+    return await inner(argv, options)
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  return {
+    started,
+    release: (ref: string) => gates.get(ref)!(),
+    /** Waits until `count` merges began, and fails loudly when they never do. */
+    async began(count: number) {
+      for (let i = 0; i < 100 && started.length < count; i++) await tick()
+      expect(started.length).toBeGreaterThanOrEqual(count)
+    },
+    /** Lets the pass run on, so a merge that should have begun has. */
+    settle: async () => {
+      for (let i = 0; i < 20; i++) await tick()
+    },
+  }
+}
+
+/** The other repository's PR of {@link NEXT}, which merges like {@link PR}. */
+const other = (pr = NEXT) => candidate({ pr, item: `acme/ringmaster#1` })
+const readyOther = (fake: FakeGh, ...prs: string[]) => {
+  fake.mainCommits.set(`acme/ringmaster`, GREEN_MAIN)
+  fake.closingPulls.set(`acme/ringmaster`, [])
+  for (const pr of prs) fake.mergeViews.set(pr, view())
+}
+
+Deno.test(`#1566 merges of two repositories overlap`, async () => {
+  let gate!: ReturnType<typeof gatedMerges>
+  const pass = run([candidate(), other()], (fake) => {
+    gate = gatedMerges(fake)
+    readyOther(fake, NEXT)
+  })
+  try {
+    await gate.began(2)
+    expect(gate.started.toSorted()).toEqual([NEXT, PR])
+  } finally {
+    for (const ref of gate.started) gate.release(ref)
+  }
+  expect((await pass).writes.length).toBe(2)
+})
+
+Deno.test(`#1566 merges of one repository never overlap`, async () => {
+  const next = `${REPO}#6`
+  let gate!: ReturnType<typeof gatedMerges>
+  const pass = run([candidate(), candidate({ pr: next })], (fake) => {
+    gate = gatedMerges(fake)
+    fake.mergeViews.set(next, view())
+  })
+  try {
+    await gate.began(1)
+    await gate.settle()
+    expect(gate.started).toEqual([PR])
+    gate.release(PR)
+    await gate.began(2)
+    expect(gate.started).toEqual([PR, next])
+  } finally {
+    for (const ref of gate.started) gate.release(ref)
+  }
+  expect((await pass).writes.length).toBe(2)
+})
+
+Deno.test(`#1566 a stop with merges of two repositories in flight logs one total of PRs left`, async () => {
+  const stop = new AbortController()
+  const [six, eight] = [`${REPO}#6`, `acme/ringmaster#8`]
+  let gate!: ReturnType<typeof gatedMerges>
+  const pass = run(
+    [candidate(), candidate({ pr: six }), other(), other(eight)],
+    (fake) => {
+      gate = gatedMerges(fake)
+      fake.mergeViews.set(six, view())
+      readyOther(fake, NEXT, eight)
+    },
+    undefined,
+    { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), signal: stop.signal },
+  )
+  try {
+    await gate.began(2)
+    stop.abort()
+  } finally {
+    for (const ref of gate.started) gate.release(ref)
+  }
+  const { log, writes } = await pass
+  expect(writes.length).toBe(2)
+  expect(log.filter((line) => line.includes(`stopping`))).toEqual([
+    `merge-green: stopping, 2 PR(s) left for the next pass`,
+  ])
 })
