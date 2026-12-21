@@ -126,7 +126,9 @@ function buildApp(
       case `engine`:
         return createAdminEngineRoutes({
           limit: passThrough,
-          overview: () => (calls.push(["engine"]), Promise.resolve(ENGINE_OVERVIEW)),
+          overview: (viewer) => (
+            calls.push(["engine", viewer.id, viewer.role]), Promise.resolve(ENGINE_OVERVIEW)
+          ),
           run: (id) => (
             calls.push(["engine-run", id]),
               Promise.resolve(id === ENGINE_RUN.id ? ENGINE_RUN : null)
@@ -342,12 +344,12 @@ describe("operator area routes", () => {
     expect((await send(app, { method: "GET", path: "/admin/users/abc" })).status).toBe(404)
   })
 
-  it("answers the engine overview to an operator", async () => {
+  it("answers the engine overview to an operator, read for the signed-in person's id and role", async () => {
     const { app, calls } = buildApp()
     const response = await send(app, ROUTES.at(-1)!)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(ENGINE_OVERVIEW)
-    expect(calls).toEqual([["engine"]])
+    expect(calls).toEqual([["engine", 7, UserRole.OPERATOR]])
   })
 
   it("answers a run to an operator, and 404 for an unknown run or an id that is no UUID", async () => {

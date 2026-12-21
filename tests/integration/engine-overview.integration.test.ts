@@ -24,7 +24,15 @@ import {
   SAMPLE_ROWS,
   type SqliteRow,
 } from "@server/engine-mirror/testing/old-engine.ts"
+import { Hono, type MiddlewareHandler } from "hono"
+import type { EngineOverview } from "@domain/engine"
+import { UserRole } from "@domain/identity"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import type { APIContext } from "../../apps/api/_types.ts"
+import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
+import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
+import { engineAdminModule } from "../../apps/api/routes/admin/engine.ts"
+import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { readRunList, readRunning, readRunPage, readRuns } from "@server/engine-overview/runs.ts"
@@ -376,6 +384,46 @@ for (const [live, minutes, shown, ended] of PAUSE_END_ROWS) {
     })
   })
 }
+
+Deno.test(`an administrator who is no member of a group sees none of its projects on the overview, one who is sees them`, async () => {
+  await withSchema(async (sql) => {
+    await mirrored(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
+    await onAccount(sql, `ringmaster`, `neatsoft`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await onAccount(sql, `seed`, `client`)
+    const admin = async (member: boolean) => {
+      const [{ id }] = await sql<{ id: number }[]>`
+        WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+        INSERT INTO users (id, role) SELECT id, ${UserRole.ADMIN} FROM auth_user RETURNING id`
+      if (member) await joinEngineGroup(sql, id)
+      return id
+    }
+    // The admin app's route, as `GET /api/admin/engine/overview` runs it, signed in as `id`.
+    const seen = async (id: number): Promise<EngineOverview> => {
+      const routes = engineAdminModule.routes({
+        sql,
+        limit: (async (_c, next) => await next()) satisfies MiddlewareHandler<APIContext>,
+        now: () => new Date(FIXTURE_NOW),
+      } as unknown as AdminModuleContext)
+      const app = new Hono<APIContext>()
+        .use(async (c, next) => {
+          c.set(`auth`, buildAuthData({ user: { id, role: UserRole.ADMIN } }))
+          await next()
+        })
+        .route(`/`, routes)
+      return await (await app.request(`/engine/overview`)).json()
+    }
+    const member = await seen(await admin(true))
+    expect(member.projects).toEqual([`ringmaster`])
+    expect(member.runs.map((run) => run.project)).not.toContain(`seed`)
+    const outsider = await seen(await admin(false))
+    expect(outsider.projects).toEqual([])
+    // An administrator sees the projects of no group: the fixture's run of `other`.
+    expect(outsider.runs.map((run) => run.project)).toEqual([`other`])
+    expect(outsider.running).toEqual([])
+  })
+})
 
 Deno.test(`an empty mirror reads as the first run, with nothing in any card`, async () => {
   await withSchema(async (sql) => {

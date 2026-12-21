@@ -3,7 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
-import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { ADMIN, signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * The admin app's Engine pages (`/engine` and `/engine/runs/:id`): an operator finds a mirrored
@@ -15,7 +15,6 @@ const appBase = "http://app.localhost"
 const adminBase = "http://admin.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -38,8 +37,9 @@ async function signInOperator(
     data: { email, password },
   })
   expect(signedUp.ok(), await signedUp.text()).toBe(true)
+  // An administrator also sees the projects of no group, which the run's project `seed` is.
   const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
+    data: { login: email, role: ADMIN },
   })
   expect(promoted.ok(), await promoted.text()).toBe(true)
   const ops = await admin.newPage()

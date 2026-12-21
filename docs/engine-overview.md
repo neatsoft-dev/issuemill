@@ -18,7 +18,7 @@ when a pass of either changes rows. Each project also has [a page of its own](en
 | Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |
 | `GET /api/engine/overview`         | The SPA's read, cut to your groups. Anyone below operator gets 404.   |
 | `GET /api/engine/projects/:name`   | The SPA's read of a project's page. 404 below operator, too.          |
-| `GET /api/admin/engine/overview`   | The admin app's read.                                                 |
+| `GET /api/admin/engine/overview`   | The admin app's read, cut to your groups too.                         |
 
 The admin app has no project pages: it shows the overview with project names as plain text.
 
@@ -172,7 +172,7 @@ Now shows only the projects of your groups, every one of them at once
 they are a member of, and an administrator also those of no group. A project of another group does
 not appear. The API reads the overview of all projects once and cuts it for each request
 (`scopedOverview` in `libs/server/engine-overview/read-overview.ts`), with the groups read fresh,
-so a project that moves shows on the next read.
+so a project that moves shows on the next read. The admin app's overview is cut the same way.
 
 - **Cut to your groups:** everything that names a project, an issue or a group: the project list,
   the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the

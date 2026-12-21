@@ -179,7 +179,7 @@ delete takes its accounts and its projects' rows with it, so those projects then
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
 an administrator also sees those of no group. A blocked or deleted person sees no group's, though
 their memberships stay (`readGroupScope`). To anyone else a project of another group does not
-exist: reads leave it out (Now included: [Who sees what](engine-overview.md#who-sees-what); Spend
+exist: reads leave it out (Now included, and the admin app's overview too: [Who sees what](engine-overview.md#who-sees-what); Spend
 too, its figures included: [Who sees what](spend-page.md#who-sees-what); the stored daily digests
 only to who sees every live group and the projects of no group, [Who may read
 them](digest-pages.md#who-may-read-them); the push status holds no project or group and is the
