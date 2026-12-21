@@ -1417,7 +1417,7 @@ every save only while the row is still `queued`, so a rerun never repeats it:
 | No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push                 |
 | No `head`, the branch holds another commit           | Fails: the tick never overwrites a branch it did not push                                 |
 | A `head`, a PR on the branch at that head, any state | Adopts it                                                                                 |
-| A `head`, no PR on the branch at that head           | Opens one into `main`, titled `chore: release <version>`                                  |
+| A `head`, no PR on the branch at that head           | Opens one into `main`, titled `chore: release <version>`; its body ends with a "Dependency floors" line: the `npm:`/`jsr:` entries of `deno.jsonc` and `*/deno.json` that differ between the highest earlier release tag on origin and the branch (majors first, at most 50), `none`, or `could not be read (<why>)`, which never stops the bump. An adopted PR reads nothing |
 | The PR list cannot be read                           | One line; the row keeps its `head` for the next pass, a wait                              |
 | The PR adopted or opened                             | `stage = 'bump-pr'`, `pr`, `bump = {"pr", "head"}`, `error` cleared, `attempts = 0`, `since` now |
 

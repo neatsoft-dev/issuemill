@@ -5,11 +5,15 @@ import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
 import {
+  baseTagOf,
+  bumpBody,
   type BumpPorts,
+  type Floor,
   jsrLatest,
   type Level,
   nextVersion,
   openBump,
+  parseFloors,
   type QueuedRelease,
 } from "./release-bump.ts"
 import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
@@ -119,12 +123,17 @@ async function rig() {
     log: [] as string[],
     saved: {} as Record<string, string>,
     queued: true,
+    /** A command whose text contains this fails, as a broken `git` would. */
+    failOn: null as string | null,
     jsr: answer(`{"latest":"1.4.2"}`) as (url: string) => Promise<Response>,
     bump: (dir: string, version: string): Promise<RunCommandResult> =>
       Deno.writeTextFile(join(dir, `version.txt`), `${version}\n`).then(() => ok()),
   }
   const run: ScratchRun = (argv, options) => {
     state.log.push(argv.join(` `))
+    if (state.failOn && argv.join(` `).includes(state.failOn)) {
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `boom` })
+    }
     if (argv[0] === `timeout` && argv[3] === `deno`) return state.bump(options.cwd!, argv.at(-1)!)
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
@@ -187,6 +196,26 @@ async function pushBranch(main: string, branch: string, subject: string): Promis
   return head
 }
 
+/** Commits `manifest` as `deno.jsonc` on main, pushes it and tags it `v1.4.2` on origin. */
+async function tagReleased(main: string, manifest: string): Promise<void> {
+  await Deno.writeTextFile(join(main, `deno.jsonc`), manifest)
+  await git(main, `add`, `.`)
+  await git(main, `commit`, `-q`, `-m`, `manifest`)
+  await git(main, `push`, `-q`, `origin`, `main`)
+  await git(main, `tag`, `v1.4.2`)
+  await git(main, `push`, `-q`, `origin`, `v1.4.2`)
+}
+
+/** A `deno.jsonc` whose import `ws` is at `version`. */
+const manifestOf = (version: string) => `{\n  "imports": {\n    "ws": "npm:ws@${version}"\n  }\n}\n`
+
+/** A bump that writes the version and moves the manifest's `ws` to 8.23.1. */
+const bumpWithManifest = async (dir: string, version: string): Promise<RunCommandResult> => {
+  await Deno.writeTextFile(join(dir, `version.txt`), `${version}\n`)
+  await Deno.writeTextFile(join(dir, `deno.jsonc`), manifestOf(`8.23.1`))
+  return ok()
+}
+
 const NO_LEFTOVERS = { trees: 1, kept: 0, refs: `` }
 
 Deno.test(`the next version raises the patch, the minor or the major number`, () => {
@@ -238,7 +267,9 @@ Deno.test(`a queued release pushes its bump, saves the head before the PR, opens
       base: `main`,
       head: `release/v1.5.0`,
       title: `chore: release 1.5.0`,
-      body: `<!-- agent -->\nThe tick's release in code for ${ISSUE}: the recipe's version bump.`,
+      body:
+        `<!-- agent -->\nThe tick's release in code for ${ISSUE}: the recipe's version bump.\n\n` +
+        `Dependency floors: could not be read (no earlier release tag).`,
       number: 1,
     }])
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
@@ -613,6 +644,254 @@ Deno.test(`a malformed repository or saved version fails the release before any 
     await r.open({ version: `1.4.3; rm` })
     expect(r.state.saved.failed).toBe(`the queued step stopped: the saved version is no x.y.z`)
     expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+/** The lines of a manifest diff of `file`, each `[side, key, spec]` a floor line. */
+const diffOf = (file: string, ...lines: string[]) =>
+  [`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, `@@ -1,3 +1,3 @@`, ...lines]
+    .join(`\n`)
+
+const floor = (over: Partial<Floor>): Floor => ({
+  file: `deno.jsonc`,
+  key: `ws`,
+  before: `npm:ws@8.22.1`,
+  after: `npm:ws@8.23.1`,
+  major: false,
+  ...over,
+})
+
+Deno.test(`the floors of a manifest diff are paired by file and key and flagged major`, () => {
+  const cases: [string, string, Floor[]][] = [
+    [`no change`, ``, []],
+    [`a change outside npm and jsr`, diffOf(`deno.jsonc`, `-  "a": "1"`, `+  "a": "2"`), []],
+    [
+      `a minor change`,
+      diffOf(`deno.jsonc`, `-    "ws": "npm:ws@8.22.1",`, `+    "ws": "npm:ws@8.23.1",`),
+      [floor({})],
+    ],
+    [
+      `a major change, a caret and a jsr scope`,
+      diffOf(
+        `deno.jsonc`,
+        `-    "hono": "jsr:@hono/hono@^4.13.8",`,
+        `+    "hono": "jsr:@hono/hono@~5.0.0",`,
+      ),
+      [floor({
+        key: `hono`,
+        before: `jsr:@hono/hono@^4.13.8`,
+        after: `jsr:@hono/hono@~5.0.0`,
+        major: true,
+      })],
+    ],
+    [
+      `a 0.x minor change is major`,
+      diffOf(`deno.jsonc`, `-    "x": "npm:x@0.3.1",`, `+    "x": "npm:x@0.4.0",`),
+      [floor({ key: `x`, before: `npm:x@0.3.1`, after: `npm:x@0.4.0`, major: true })],
+    ],
+    [
+      `a 0.x patch change is not major`,
+      diffOf(`deno.jsonc`, `-    "x": "npm:x@0.3.1",`, `+    "x": "npm:x@0.3.2",`),
+      [floor({ key: `x`, before: `npm:x@0.3.1`, after: `npm:x@0.3.2` })],
+    ],
+    [
+      `a removed entry`,
+      diffOf(`deno.jsonc`, `-    "bar": "npm:bar@2.0.0",`),
+      [floor({ key: `bar`, before: `npm:bar@2.0.0`, after: null })],
+    ],
+    [
+      `an added entry`,
+      diffOf(`x/deno.json`, `+    "foo": "npm:foo@1.0.0",`),
+      [floor({ file: `x/deno.json`, key: `foo`, before: null, after: `npm:foo@1.0.0` })],
+    ],
+    [
+      `a moved line`,
+      diffOf(`deno.jsonc`, `-    "ws": "npm:ws@8.22.1",`, `+    "ws": "npm:ws@8.22.1",`),
+      [],
+    ],
+    [
+      `the same key in two files`,
+      diffOf(`a/deno.json`, `-    "ws": "npm:ws@1.0.0",`, `+    "ws": "npm:ws@1.1.0",`) + `\n` +
+      diffOf(`b/deno.json`, `+    "ws": "npm:ws@2.0.0",`),
+      [
+        floor({ file: `a/deno.json`, before: `npm:ws@1.0.0`, after: `npm:ws@1.1.0` }),
+        floor({ file: `b/deno.json`, before: null, after: `npm:ws@2.0.0` }),
+      ],
+    ],
+    [
+      `an unparsable version`,
+      diffOf(`deno.jsonc`, `-    "x": "npm:x@latest",`, `+    "x": "npm:x@next",`),
+      [floor({ key: `x`, before: `npm:x@latest`, after: `npm:x@next` })],
+    ],
+    [
+      `majors first, then by file and key`,
+      diffOf(
+        `deno.jsonc`,
+        `-    "b": "npm:b@1.0.0",`,
+        `+    "b": "npm:b@1.1.0",`,
+        `-    "z": "npm:z@1.0.0",`,
+        `+    "z": "npm:z@2.0.0",`,
+        `-    "a": "npm:a@1.0.0",`,
+        `+    "a": "npm:a@1.0.1",`,
+      ),
+      [
+        floor({ key: `z`, before: `npm:z@1.0.0`, after: `npm:z@2.0.0`, major: true }),
+        floor({ key: `a`, before: `npm:a@1.0.0`, after: `npm:a@1.0.1` }),
+        floor({ key: `b`, before: `npm:b@1.0.0`, after: `npm:b@1.1.0` }),
+      ],
+    ],
+  ]
+  for (const [name, diff, expected] of cases) expect(parseFloors(diff), name).toEqual(expected)
+})
+
+// `git diff v1.141.0 v1.147.0 -- deno.jsonc '*/deno.json'` of ts-libs, its deno.jsonc hunks.
+const TS_LIBS_DIFF = `diff --git a/deno.jsonc b/deno.jsonc
+index 0ade7334..71568970 100644
+--- a/deno.jsonc
++++ b/deno.jsonc
+@@ -207,7 +215,7 @@
+     "hono": "jsr:@hono/hono@4.13.8",
+
+     // Postgres driver for \`server/db\` (#15).
+-    "postgres": "npm:postgres@3.4.7",
++    "postgres": "npm:postgres@4.2.0",
+
+     // Authenticator-app codes (TOTP) and their enrolment QR code for the sign-in set (#75).
+     // Both are on the house "keep" list; the template uses the same two packages.
+@@ -248,7 +256,7 @@
+
+     // WebSocket server for \`platform/server/serve\` on Node (#833): Node has none built in. Loaded
+     // only on Node, and a literal specifier so a \`deno bundle\` of the app carries it.
+-    "ws": "npm:ws@8.22.1",
++    "ws": "npm:ws@8.23.1",
+
+     // PDF text with positions for \`bank-statements/pdf\` (#820): a serverless build of Mozilla's
+     // pdf.js with the worker inlined, no dependencies of its own. Only the text layer is read;
+`
+
+Deno.test(`the ts-libs diff v1.141.0..v1.147.0 names postgres 3.4.7 to 4.2.0 as a major change, first`, () => {
+  expect(parseFloors(TS_LIBS_DIFF)).toEqual([
+    floor({
+      key: `postgres`,
+      before: `npm:postgres@3.4.7`,
+      after: `npm:postgres@4.2.0`,
+      major: true,
+    }),
+    floor({}),
+  ])
+})
+
+Deno.test(`the last release tag is the highest one below the version, from the tags origin lists`, () => {
+  const sha = `a`.repeat(40)
+  const listed = [
+    `v1.4.0`,
+    `v1.10.0`,
+    `v1.4.2`,
+    `v1.4.3`,
+    `v1.5.0`,
+    `v1.4.1^{}`,
+    `vx.1.2`,
+    `other-1.9.9`,
+  ]
+    .map((name) => `${sha}\trefs/tags/${name}`).join(`\n`)
+  expect(baseTagOf(listed, `v{version}`, `1.5.0`)).toBe(`v1.4.3`)
+  expect(baseTagOf(listed, `v{version}`, `1.4.0`)).toBeNull()
+  expect(baseTagOf(listed, `v{version}`, `9.0.0`)).toBe(`v1.10.0`)
+  expect(baseTagOf(listed, `other-{version}`, `9.0.0`)).toBe(`other-1.9.9`)
+})
+
+const BODY =
+  `<!-- agent -->\nThe tick's release in code for ${ISSUE}: the recipe's version bump.\n\n`
+
+Deno.test(`the body lists each floor with majors marked, strips backticks and caps the list at 50`, () => {
+  const floors = [
+    floor({
+      key: `postgres\``,
+      before: `npm:postgres@3.4.7`,
+      after: `npm:postgres@4.2.0`,
+      major: true,
+    }),
+    floor({}),
+    floor({ file: `x/deno.json`, key: `foo`, before: null, after: `npm:foo@1.0.0` }),
+    floor({ file: `x/deno.json`, key: `bar`, before: `npm:bar@2.0.0`, after: null }),
+  ]
+  expect(bumpBody(ISSUE, { base: `v1.4.2`, floors })).toBe(
+    BODY + `Dependency floors since v1.4.2:\n\n` +
+      `- **Major:** \`postgres\` in \`deno.jsonc\`: \`npm:postgres@3.4.7\` → \`npm:postgres@4.2.0\`\n` +
+      `- \`ws\` in \`deno.jsonc\`: \`npm:ws@8.22.1\` → \`npm:ws@8.23.1\`\n` +
+      `- \`foo\` in \`x/deno.json\`: added \`npm:foo@1.0.0\`\n` +
+      `- \`bar\` in \`x/deno.json\`: removed \`npm:bar@2.0.0\``,
+  )
+  expect(bumpBody(ISSUE, { base: `v1.4.2`, floors: [] })).toBe(
+    BODY + `Dependency floors since v1.4.2: none.`,
+  )
+  const many = Array.from({ length: 60 }, (_, i) => floor({ key: `k${i}` }))
+  const lines = bumpBody(ISSUE, { base: `v1.4.2`, floors: many }).split(`\n`)
+  expect(lines.filter((line) => line.startsWith(`- \``)).length).toBe(50)
+  expect(lines.at(-1)).toBe(`- and 10 more`)
+})
+
+Deno.test(`a bump PR's body lists the floors the bump changed since the last release tag`, async () => {
+  const r = await rig()
+  try {
+    await tagReleased(r.main, manifestOf(`8.22.1`))
+    r.state.bump = bumpWithManifest
+    await r.open()
+    expect(r.gh.createdPulls[0].body).toBe(
+      BODY + `Dependency floors since v1.4.2:\n\n` +
+        `- \`ws\` in \`deno.jsonc\`: \`npm:ws@8.22.1\` → \`npm:ws@8.23.1\``,
+    )
+    expect(r.state.log).toContain(`git -C ${r.main} ls-remote --tags origin`)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a bump that changes no floor says none`, async () => {
+  const r = await rig()
+  try {
+    await tagReleased(r.main, manifestOf(`8.22.1`))
+    await r.open()
+    expect(r.gh.createdPulls[0].body).toBe(BODY + `Dependency floors since v1.4.2: none.`)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a floors diff that fails still opens the PR, says why and leaves nothing behind`, async () => {
+  const r = await rig()
+  try {
+    await tagReleased(r.main, manifestOf(`8.22.1`))
+    r.state.failOn = `refs/tags/v1.4.2:`
+    expect(await r.open()).toEqual([`release of ${REPO} 1.4.3: opened ${REPO}#1`])
+    expect(r.gh.createdPulls[0].body).toBe(
+      BODY + `Dependency floors: could not be read (fetching the floors failed: boom).`,
+    )
+    r.state.failOn = `ls-remote --tags`
+    await r.open({ version: `1.4.3`, head: SHA })
+    expect(r.gh.createdPulls[1].body).toContain(
+      `could not be read (reading the release tags failed`,
+    )
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a saved head that is not the branch tip leaves the floors unread, and the PR opens`, async () => {
+  const r = await rig()
+  try {
+    await tagReleased(r.main, manifestOf(`8.22.1`))
+    await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#1`,
+    ])
+    expect(r.gh.createdPulls[0].body).toBe(
+      BODY + `Dependency floors: could not be read (the branch tip is not the saved head).`,
+    )
   } finally {
     await r.cleanup()
   }

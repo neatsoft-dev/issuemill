@@ -4,7 +4,10 @@
  * version from JSR's latest of the recipe's first package plus its level, the recipe's `bump` runs
  * in the scratch worktree of `scratch-tree.ts` at `origin/main`, its change is committed as
  * `chore: release <version>`, pushed to `release/v<version>` and opened as a pull request; the row
- * then moves to `bump-pr`. Before it saves a version, it asks GitHub whether the tag of JSR's
+ * then moves to `bump-pr`. The body of a pull request it opens lists the dependency floors (the
+ * `npm:` and `jsr:` entries of `deno.jsonc` and every `deno.json` below it) the bump changes since the last
+ * release tag on origin, majors first ({@link readFloors}); a read that fails says so and never
+ * stops the bump. Before it saves a version, it asks GitHub whether the tag of JSR's
  * latest already contains the merge commit of the row's `source`; if so the row settles `done` at
  * that version with no bump, push or pull request. It runs in the dispatcher after the tick
  * commits, so neither the bump nor the push holds a transaction open.
@@ -203,9 +206,153 @@ export function sqlBumpSaves(sql: postgres.Sql, now: () => Date): BumpSaves {
 /** The bump commit's subject, which also marks a pushed branch as the tick's own. */
 export const bumpSubject = (version: string): string => `chore: release ${version}`
 
-/** The bump PR's body. */
-export const bumpBody = (issue: string): string =>
-  `<!-- agent -->\nThe tick's release in code for ${issue}: the recipe's version bump.`
+/** One `npm:` or `jsr:` entry of a manifest that differs between two releases. */
+export interface Floor {
+  /** The manifest, relative to the repository root. */
+  file: string
+  key: string
+  /** The spec in the last release, `null` when the entry is new. */
+  before: string | null
+  /** The spec in the bump, `null` when the entry is gone. */
+  after: string | null
+  /** The first version number moved (the second, below 1.0). */
+  major: boolean
+}
+
+/** What the body says of the floors: the changes since `base`, or why they could not be read. */
+export type Floors = { base: string; floors: Floor[] } | { error: string }
+
+/** The most floors the body lists; the rest is one line. */
+const FLOORS_MAX = 50
+/** A `"key": "npm:…"` or `"key": "jsr:…"` line of a diff, with its side. */
+const FLOOR_LINE = /^([-+])\s*"([^"]+)":\s*"((?:npm|jsr):[^"]+)"/
+
+/** The first two numbers of the version a spec asks for, or `null` when it names none. */
+function numbersOf(spec: string): [number, number] | null {
+  const found = /^(\d+)\.(\d+)/.exec(spec.slice(spec.lastIndexOf(`@`) + 1).replace(/^[\^~=]+/, ``))
+  return found ? [Number(found[1]), Number(found[2])] : null
+}
+
+/**
+ * The `npm:` and `jsr:` entries a `git diff` of manifests changed, paired by file and key, majors
+ * first, then by file and key. An entry on both sides with the same spec (a moved line) is not one.
+ */
+export function parseFloors(diff: string): Floor[] {
+  const pairs = new Map<string, Floor>()
+  let file = ``
+  for (const line of diff.split(`\n`)) {
+    const header = /^(?:---|\+\+\+) [ab]\/(.+)$/.exec(line)
+    if (header) file = header[1]
+    const found = header ? null : FLOOR_LINE.exec(line)
+    if (!found) continue
+    const [, side, key, spec] = found
+    const id = `${file}\0${key}`
+    const pair = pairs.get(id) ?? { file, key, before: null, after: null, major: false }
+    pair[side === `-` ? `before` : `after`] = spec
+    pairs.set(id, pair)
+  }
+  const floors = [...pairs.values()].filter((pair) => pair.before !== pair.after)
+  for (const pair of floors) {
+    const [from, to] = [pair.before, pair.after].map((spec) => spec && numbersOf(spec))
+    pair.major = !!from && !!to &&
+      (from[0] !== to[0] || from[0] === 0 && from[1] !== to[1])
+  }
+  const order = (a: Floor, b: Floor) =>
+    Number(b.major) - Number(a.major) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+    (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+  return floors.sort(order)
+}
+
+/**
+ * The last release's tag: the highest version below `version` among the tags `git ls-remote --tags`
+ * printed in `listed` that fit the recipe's `tag` template, or `null` when there is none.
+ */
+export function baseTagOf(listed: string, template: string, version: string): string | null {
+  const [prefix, suffix] = template.split(`{version}`)
+  const own = `refs/tags/${prefix}`
+  const order = (a: string, b: string) => {
+    const [x, y] = [a.split(`.`).map(Number), b.split(`.`).map(Number)]
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+  }
+  const best = listed.split(`\n`).map((line) => line.split(`\t`)[1] ?? ``)
+    .filter((ref) => ref.startsWith(own) && ref.endsWith(suffix))
+    .map((ref) => ref.slice(own.length, ref.length - suffix.length))
+    .filter((found) => VERSION.test(found) && order(found, version) < 0)
+    .sort(order).at(-1)
+  return best ? template.replace(`{version}`, best) : null
+}
+
+/** `text` with no backtick, so a name from a repository's file cannot break out of its code span. */
+const plain = (text: string) => text.replaceAll(`\``, ``)
+
+/** The bump PR's body: the issue, and the dependency floors the bump moves ({@link Floors}). */
+export function bumpBody(issue: string, floors: Floors): string {
+  const head =
+    `<!-- agent -->\nThe tick's release in code for ${issue}: the recipe's version bump.\n\n`
+  if (`error` in floors) return `${head}Dependency floors: could not be read (${floors.error}).`
+  const since = `Dependency floors since ${plain(floors.base)}:`
+  if (!floors.floors.length) return `${head}${since} none.`
+  const code = (spec: string | null) => `\`${plain(spec ?? ``)}\``
+  const bullets = floors.floors.slice(0, FLOORS_MAX).map((f) => {
+    const what = f.before && f.after
+      ? `${code(f.before)} → ${code(f.after)}`
+      : f.after
+      ? `added ${code(f.after)}`
+      : `removed ${code(f.before)}`
+    return `- ${f.major ? `**Major:** ` : ``}${code(f.key)} in ${code(f.file)}: ${what}`
+  })
+  if (floors.floors.length > FLOORS_MAX) {
+    bullets.push(`- and ${floors.floors.length - FLOORS_MAX} more`)
+  }
+  return `${head}${since}\n\n${bullets.join(`\n`)}`
+}
+
+/**
+ * The floors the bump at `head` moves since the last release: the release's tag
+ * ({@link baseTagOf} of what origin lists) against the pushed branch, in a scratch tree of its own,
+ * over the root `deno.jsonc` and every `deno.json` below it. Never throws and never waits on more than its
+ * steps' deadlines: any failure is the {@link Floors} `error`, one short line without a backtick.
+ */
+async function readFloors(
+  ports: ScratchPorts,
+  r: QueuedRelease,
+  version: string,
+  branch: string,
+  head: string,
+): Promise<Floors> {
+  try {
+    const steps = stepsOf(ports.run)
+    const listed = await steps.step(
+      `reading the release tags`,
+      [`git`, `-C`, checkoutOf(r.repo), `ls-remote`, `--tags`, `origin`],
+    )
+    const base = baseTagOf(listed, r.recipe.tag, version)
+    if (!base) return { error: `no earlier release tag` }
+    const [from, to] = [`a`, `b`].map((side) =>
+      `refs/ringmaster-next/release/${r.id}-floors-${side}`
+    )
+    const spec = {
+      repo: r.repo,
+      fetch: [`+refs/tags/${base}:${from}`, `+refs/heads/${branch}:${to}`],
+      refs: [from, to],
+      at: to,
+      fetchStep: `fetching the floors`,
+    }
+    const diff = await inScratchTree(ports, steps, spec, async (tree) => {
+      if (await commitOf(steps, tree) !== head) {
+        throw new StepStop(`the branch tip is not the saved head`)
+      }
+      return await steps.step(
+        `diffing the manifests`,
+        tree.git(`diff`, from, to, `--`, `deno.jsonc`, `*/deno.json`),
+      )
+    })
+    return { base, floors: parseFloors(diff) }
+  } catch (error) {
+    const why = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ` `)
+    return { error: plain(why).slice(0, 200) }
+  }
+}
 
 /** The trimmed stdout of a step that must print one commit id. */
 async function commitOf(steps: Steps, tree: Tree): Promise<string> {
@@ -351,9 +498,13 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
       return await wait(why, `release of ${r.repo} ${version}: ${why}`)
     }
     const found = pulls.find((pull) => pull.headRefOid === head)
-    const pr = found
-      ? `${r.repo}#${found.number}`
-      : await github.createPull(r.repo, `main`, branch, bumpSubject(version), bumpBody(r.issue))
+    const pr = found ? `${r.repo}#${found.number}` : await github.createPull(
+      r.repo,
+      `main`,
+      branch,
+      bumpSubject(version),
+      bumpBody(r.issue, await readFloors(ports.scratch, r, version, branch, head)),
+    )
     if (!await saves.opened(r.id, pr, head)) return moved
     return [`release of ${r.repo} ${version}: opened ${pr}`]
   } catch (error) {

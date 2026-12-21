@@ -291,7 +291,12 @@ Deno.test(`a rerun after a crash between the push and the PR opens one PR and bu
     const before = calls.length
     gh.failing.delete(UI)
     expect(await bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
-    expect(calls.length).toBe(before)
+    // The rerun only reads the release tags for the body's floors: no bump, commit or push.
+    expect(calls.slice(before).map((argv) => argv.slice(-3))).toEqual([[
+      `ls-remote`,
+      `--tags`,
+      `origin`,
+    ]])
     expect(gh.createdPulls.length).toBe(1)
     expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, pr: `${UI}#1` })
   })
