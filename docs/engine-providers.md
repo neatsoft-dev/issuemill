@@ -170,12 +170,30 @@ those plans, so it is not an option. Like Codex, this is built from the document
 real run.
 
 **Sign-in.** Antigravity keeps its sign-in in the OS keyring, one per OS user, and no variable
-moves it. So a host has at most one Antigravity account. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`)
+moves it. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`)
 offers the account `agy`. An existing `~/.config/agy-<name>/` selects that name instead.
-With two `agy-` folders, no
-Antigravity account is offered. The engine never reads the keyring: Google's terms forbid using the
+With two or more `agy-` folders there, no Antigravity account or alias is offered.
+The engine never reads the keyring: Google's terms forbid using the
 token outside Antigravity. It checks `~/.gemini/antigravity-cli/settings.json`, and refuses the
 account while that file sets `modelProvider` (which would bill an API key) or is not a JSON object.
+
+**Sharing the subscription across groups.** Only the account named `agy` supports aliases.
+Leave it in its current group. For each additional group approved to use that same login and
+quota, create an empty marker on the engine host. Never copy credentials.
+
+```sh
+mkdir -p ~/.config/issuemill/agy-aliases/agy-personal ~/.config/issuemill/agy-aliases/agy-work
+```
+
+Each entry named `agy-<suffix>` offers that full account name. Use lowercase letters, digits
+and hyphens, starting the suffix with a letter or digit, up to 40 characters including `agy-`.
+After the dispatcher discovers the names, assign each unused alias to its own group in Limits.
+Add it to that group's [pool](#group-pools) and reload the engine environment. Keep the group's
+own Claude account for Read and Plan. A name shared with another provider is unavailable.
+
+To undo this, restore the previous pools and reload the engine environment. Move any projects
+on an alias back to a primary in their group before removing its empty marker with `rmdir`.
+Launch checks the marker and subscription settings again.
 
 **Command line.**
 

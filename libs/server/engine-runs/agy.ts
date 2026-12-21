@@ -278,7 +278,7 @@ function namesProvider(bytes: Uint8Array): boolean {
 export const agyPath = (path: string): string =>
   path.split(`:`).filter((part) => part.startsWith(`/`)).join(`:`)
 
-/** The OS user has one keyring login. A single explicit name takes precedence over PATH. */
+/** Only the default keyring login can have group aliases. A named login still overrides PATH. */
 export async function agyAccounts(
   files: AccountFilesPort,
   home: string,
@@ -287,13 +287,23 @@ export async function agyAccounts(
   const folders = (await files.list(`${home}/.config`)).filter((name) => name.startsWith(`agy-`))
   if (folders.length > 1) return []
   const account = folders.length ? folders[0].slice(4) : `agy`
-  if (requested !== undefined && requested !== account) return []
   if (AccountName(account) instanceof type.errors) return []
   if (!folders.length && !await files.agyOnPath?.()) return []
   try {
+    const accounts = [account]
+    if (account === `agy`) {
+      for (const name of await files.list(`${home}/.config/issuemill/agy-aliases`)) {
+        if (
+          name.startsWith(`agy-`) && AccountName.allows(name.slice(4)) && AccountName.allows(name)
+        ) {
+          accounts.push(name)
+        }
+      }
+    }
+    if (requested !== undefined && !accounts.includes(requested)) return []
     const settings = await files.readFrom(agySettingsFile(home), 0, SETTINGS_MAX_BYTES + 1)
     if (settings && (settings.length > SETTINGS_MAX_BYTES || namesProvider(settings))) return []
-    return [account]
+    return accounts
   } catch {
     // An unreadable provider setting could bill an API key.
     return []

@@ -281,11 +281,54 @@ Deno.test(`an Antigravity account is refused when its settings name an API provi
   }
 })
 
+const ALIASES = `${HOME}/.config/issuemill/agy-aliases`
+
+Deno.test(`one agy login offers explicit aliases and rechecks them at launch`, async () => {
+  const files: Record<string, string> = {
+    [`${ALIASES}/agy-personal/.keep`]: ``,
+    [`${ALIASES}/agy-work/.keep`]: ``,
+  }
+  const { port, reads } = accountHost(files)
+  expect(await agyAgent.signedInAccounts(port, HOME)).toEqual([])
+  expect(await readAgySignIn(port, HOME, `agy-personal`)).toBeNull()
+  const installed = { ...port, agyOnPath: () => Promise.resolve(true) }
+  expect(await agyAgent.signedInAccounts(installed, HOME)).toEqual([
+    `agy`,
+    `agy-personal`,
+    `agy-work`,
+  ])
+  for (const account of [`agy`, `agy-personal`, `agy-work`]) {
+    expect(await readAgySignIn(installed, HOME, account)).toBe(`${HOME}/.config/agy-${account}`)
+  }
+  expect(new Set(reads)).toEqual(new Set([SETTINGS]))
+  delete files[`${ALIASES}/agy-work/.keep`]
+  expect(await readAgySignIn(installed, HOME, `agy-work`)).toBeNull()
+  files[SETTINGS] = `{"modelProvider":"gemini"}`
+  expect(await agyAgent.signedInAccounts(installed, HOME)).toEqual([])
+  expect(await readAgySignIn(installed, HOME, `agy-personal`)).toBeNull()
+})
+
+Deno.test(`agy aliases never follow a renamed login or offer malformed names`, async () => {
+  const files: Record<string, string> = { [`${ALIASES}/agy-work/.keep`]: `` }
+  const { port } = accountHost(files)
+  files[`${HOME}/.config/agy-google/.keep`] = ``
+  expect(await agyAgent.signedInAccounts(port, HOME)).toEqual([`google`])
+  expect(await readAgySignIn(port, HOME, `agy-work`)).toBeNull()
+  delete files[`${HOME}/.config/agy-google/.keep`]
+  files[`${HOME}/.config/agy-agy/.keep`] = ``
+  for (const name of [`work`, `agy-`, `agy--work`, `agy-Work`, `agy-${`a`.repeat(37)}`]) {
+    files[`${ALIASES}/${name}/.keep`] = ``
+  }
+  expect(await agyAgent.signedInAccounts(port, HOME)).toEqual([`agy`, `agy-work`])
+})
+
 Deno.test(`two agy- folders offer no Antigravity account, as the keyring holds one`, async () => {
   const { port } = accountHost({
     [`${HOME}/.config/agy-google/.keep`]: ``,
     [`${HOME}/.config/agy-work/.keep`]: ``,
+    [`${ALIASES}/agy-work/.keep`]: ``,
   })
+  expect(await readAgySignIn(port, HOME, `agy-work`)).toBeNull()
   expect(await readAgySignIn(port, HOME, `google`)).toBeNull()
   expect(await agyAgent.signedInAccounts(port, HOME)).toEqual([])
 })

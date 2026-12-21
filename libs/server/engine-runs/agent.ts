@@ -160,7 +160,7 @@ export const codexAgent: Agent = {
 
 /**
  * Antigravity: `agy` in print mode on a Google AI Pro or Ultra plan, signed in through the OS keyring, which
- * the engine never reads. At most one account per host ({@link readAgySignIn}).
+ * the engine never reads. Group aliases share one login ({@link readAgySignIn}).
  */
 export const agyAgent: Agent = {
   provider: Provider.Antigravity,
