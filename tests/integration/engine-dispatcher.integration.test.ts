@@ -100,9 +100,13 @@ async function project(sql: postgres.Sql, repo: string, leads: number | null) {
   const name = repo.split(`/`)[1]
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES (${name}, ${repo}, ${NOW}, 0)`
+  await sql`INSERT INTO projects_added (name, repo, added_at, position)
+    VALUES (${name}, ${repo}, ${NOW}, 0)`
   await onAccount(sql, name, `personal`)
   if (leads !== null) {
     await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES (${name}, ${leads}, ${NOW})`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
       VALUES (${name}, ${leads}, ${NOW})`
   }
 }
@@ -166,8 +170,7 @@ Deno.test(`with a live project, the signals read the own pause and lead limits`,
     await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
     expect((await readSignals(sql)).free).toBe(false)
     await sql`DELETE FROM engine_pause`
-    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
-      VALUES ('shop', 0, 1)`
+    await sql`UPDATE project_lead_limits SET max_leads = 0, updated_by = 1 WHERE project = 'shop'`
     expect((await readSignals(sql)).free).toBe(false)
     // A project added here has a slot through the limit set here.
     await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', 'acme/oko')`
@@ -184,8 +187,10 @@ Deno.test(`with a live project, the signals obey the own ceiling over the mirror
       VALUES ('shop', FALSE, ${NOW})`
     await run(sql, uuidV7(), 3)
     await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '1')`
+    expect((await readSignals(sql)).free).toBe(true)
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (1, 1)`
     expect((await readSignals(sql)).free).toBe(false)
-    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (2, 1)`
+    await sql`UPDATE engine_ceiling SET max_leads = 2`
     expect((await readSignals(sql)).free).toBe(true)
     await sql`UPDATE engine_ceiling SET max_leads = 0`
     expect((await readSignals(sql)).free).toBe(true)
@@ -196,8 +201,7 @@ Deno.test(`with no live project, the signals ignore the own pause and lead limit
   await withSchema(async (sql) => {
     await project(sql, `acme/shop`, 1)
     await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
-    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
-      VALUES ('shop', 0, 1)`
+    await sql`UPDATE project_lead_limits SET max_leads = 0, updated_by = 1 WHERE project = 'shop'`
     expect((await readSignals(sql)).free).toBe(true)
   })
 })
@@ -3418,7 +3422,7 @@ for (const limit of [`ceiling`, `project`]) {
       expect(started).toEqual([])
       await sql`DELETE FROM engine_pause`
       if (limit === `project`) await sql`UPDATE engine_ceiling SET max_leads = 0`
-      else await sql`UPDATE engine_project_limits SET max_leads = 2`
+      else await sql`UPDATE project_lead_limits SET max_leads = 2`
       const other = `acme/shop#2`
       await sql`UPDATE queue_items SET issue = ${other}`
       await queueRow(sql, QueueStatus.Queued)
@@ -3507,12 +3511,12 @@ Deno.test(`a standby start is refused while the CI backlog is over its limit`, a
   })
 })
 
-Deno.test(`a standby start follows the mirrored limits when no own limits are set`, async () => {
+Deno.test(`a standby start ignores the mirrored limits when no own limits are set`, async () => {
   await withSchema(async (sql) => {
     await queuedShop(sql)
-    // The default pressure limit (40) would refuse 51; the mirrored 60 lets it start.
+    // The default pressure limit (40) would refuse 51; the mirrored 60 would let it start.
     await sql`INSERT INTO engine_meta (key, value) VALUES ('cpu_pressure_percent', '60')`
-    expect(await launched(sql, { ...STANDBY, signals: signalsAt(51, 0) })).toBe(true)
+    expect(await launched(sql, { ...STANDBY, signals: signalsAt(51, 0) })).toBe(false)
   })
 })
 
@@ -3543,7 +3547,7 @@ Deno.test(`a continuation of an exclusive item runs beside another run of its pr
   await withSchema(async (sql) => {
     await queuedShop(sql)
     await sql`UPDATE queue_items SET exclusive = TRUE`
-    await sql`UPDATE engine_project_limits SET max_leads = 2`
+    await sql`UPDATE project_lead_limits SET max_leads = 2`
     await run(sql, uuidV7(), RunMode.Lead)
     expect(await launched(sql, {}, DecisionKind.Continue)).toBe(true)
     expect(await launched(sql, {}, DecisionKind.Start)).toBe(false)

@@ -52,11 +52,11 @@ changing once the old engine is off (`own-settings.ts`):
 | Pause           | `engine_pause` ([engine-pause.md](engine-pause.md)): a row means paused, unless its `until` is at or before the pass's clock. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher. |
 | Group limits    | `group_daily_limits` ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). The old engine's budget is never read: no engine-wide budget stops a pass. |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
-| Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
-| Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. A project with no registration has no repository and is left out of both. |
+| Focus           | The registered projects whose limit in `v_lead_limits` is above 0, in the priorities' order. |
+| Priorities      | [Project priorities](#set-the-priorities) give the order and "Focus today". Only registered projects have a repository and can enter the focus. |
 | Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
-| Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
-| Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
+| Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
+| Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once, or the defaults. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
 | Idle holds      | A live project's from `project_idle_holds` only ([Idle holds](#idle-holds)); another project's from the mirror's `idle_hold:<project>`. |
 | Empty parks     | A live project's issue's last ended runs from `runs` only, never `engine_runs`; another project's from the mirror.                         |
@@ -2281,10 +2281,8 @@ the same-origin check are as for the lead limit
 | 409    | `LOAD_LIMITS_CHANGED` | The limits now are neither `expected` nor `value`; `details.current` holds them.            |
 | 200    |                       | `{ limits, previous }`: the limits now and the ones before.                                  |
 
-The limits now are the row set here (`engine_load_limits`) when there is one, else the mirrored
-`cpu_pressure_percent`, `ci_pending_limit`, `cpu_pressure_other_percent`,
-`ci_pending_other_limit` and `load_finish_cap`, each read as the load hold reads it. So the first
-set sends those as `expected`. A `value` equal to the limits now writes nothing, whatever
+The first set sends the current limits from `engine_load_limits`, or the defaults, as `expected`.
+A `value` equal to the limits now writes nothing, whatever
 `expected` says, so a retry of a change that landed answers 200 again. Undo is the same command
 with `value` and `expected` swapped. A change writes the `engine_load_limits` row (the limits, who
 set them and when), an `audit_events` row of kind `engine.load_limits_set` with `{ old, new }` in
@@ -2350,9 +2348,8 @@ mode and wait. The known order is the registered projects in registration order,
 project Projects lists, in that page's order (most runs first, then by name). Saving gives such a
 project its `project_priorities` row like any other. Since it has no repository, the queue leaves
 it out of the focus and "Focus today" until it is registered. Before the first set the priorities
-are the known order, the mirrored weights (else
-1), the projects whose mirrored `focus_until` is later than now, `share` and 6 hours, since the
-mirror holds no mode or wait. So the first set sends those as `expected`. Focus order does not
+follow the known order, with weight 1 unless imported, any unexpired focus, `share` and a six-hour
+wait. The first set sends those as `expected`. Focus order does not
 count when comparing. A `value` equal to the priorities now writes nothing, whatever `expected`
 says. A change writes the policy row and every project's row in one transaction: a focus turned on
 ends at the next engine-local midnight (in `ENGINE_TIME_ZONE`, as `engine_local_day`), one already on keeps its
@@ -2469,7 +2466,7 @@ plan that fails on every pass does not bury the tick log. That lookup reads the 
 starter checks the same again, then claims the start in
 `tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
 within 12 hours cannot replace. The tick reads that row as the last planning input when it is newer
-than the mirrored `planner_input:<repo>`, so the next pass plans again only after the gap. The
+than the imported planning input, so the next pass plans again only after the gap. The
 claim is kept after a failed start, as the old engine keeps its stamp, so a broken unit is not
 retried on every pass.
 

@@ -37,8 +37,12 @@ export async function project(sql: postgres.Sql, repo: string, leads: number, po
   const name = repo.split(`/`)[1]
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES (${name}, ${repo}, ${NOW}, ${position})`
+  await sql`INSERT INTO projects_added (name, repo, added_at, position)
+    VALUES (${name}, ${repo}, ${NOW}, ${position})`
   await onAccount(sql, name, `personal`)
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    VALUES (${name}, ${leads}, ${NOW})`
+  await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
     VALUES (${name}, ${leads}, ${NOW})`
 }
 
@@ -68,15 +72,15 @@ export const signedIn = (sql: postgres.Sql, account: string) =>
  * Records that the old engine just gave `repo`'s planning run its issues 1 to 100, so no test that
  * is not about planning decides a planning run.
  */
-export const planned = (sql: postgres.Sql, repo = SHOP) =>
-  meta(
-    sql,
-    `planner_input:${repo}`,
-    JSON.stringify({
-      at: NOW.toISOString(),
-      refs: Array.from({ length: 100 }, (_, i) => `${repo}#${i + 1}`),
-    }),
-  )
+export async function planned(sql: postgres.Sql, repo = SHOP) {
+  const key = `planner_input:${repo}`
+  const value = JSON.stringify({
+    at: NOW.toISOString(),
+    refs: Array.from({ length: 100 }, (_, i) => `${repo}#${i + 1}`),
+  })
+  await meta(sql, key, value)
+  await sql`INSERT INTO initial_planning (key, value) VALUES (${key}, ${value})`
+}
 
 /** Adds a run of the old engine, running unless `status` says otherwise. */
 export async function run(

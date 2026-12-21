@@ -615,16 +615,12 @@ export async function liveProjects(
   return new Set(rows.map((row) => row.project))
 }
 
-/**
- * The projects with a `queue_projects`, an `engine_projects` (the mirrored registry) or a
- * `projects_added` (added on this instance) row.
- */
+/** Projects registered for the queue or added to the project list. */
 export async function registeredProjects(
   sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<Set<string>> {
   const rows = await sql<{ project: string }[]>`
-    SELECT project FROM queue_projects UNION SELECT name FROM engine_projects
-    UNION SELECT name FROM projects_added`
+    SELECT project FROM queue_projects UNION SELECT name FROM projects_added`
   return new Set(rows.map((row) => row.project))
 }
 

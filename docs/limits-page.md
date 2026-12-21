@@ -153,9 +153,9 @@ field is open or single-key shortcuts are off. The live switches are reached by 
 
 It shares the Projects page's list (`GET /api/engine/projects`, for each lead limit,
 live switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead ceiling, and `loadLimits`, the
-load limits in force on a live pass: this instance's own, else the mirrored ones as the tick reads
-them, from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's daily limit and its spend today. It is read while the page is open and again on every hint that the mirror
-changed. For an administrator the page also reads `GET /api/engine/pushes`, on the same hints.
+limits from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's
+daily limit and its spend today. The page refreshes on each engine change notification.
+For an administrator the page also reads `GET /api/engine/pushes`, on the same hints.
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
 its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per project for the lead limits and live switches, in

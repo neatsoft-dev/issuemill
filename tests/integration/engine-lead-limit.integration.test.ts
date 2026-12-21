@@ -20,6 +20,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations } from "./migrations.ts"
 
 /**
  * Setting a project's lead limit (docs/engine-projects.md, "Set the lead limit") through
@@ -91,6 +92,7 @@ async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
   })
   const result = await mirrorEngine(db, sql)
   if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  await applyMigrations(sql, [`t_2026_12_21_152800_own_registry.sql`])
   return db
 }
 

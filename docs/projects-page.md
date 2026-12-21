@@ -18,8 +18,8 @@ The admin app has no Projects page: its counterpart waits for the owner's word (
 
 ## What it shows
 
-The projects are those with a page: every project with a run, a queue item, a lead limit (set here or mirrored) or
-a registration, whether the old engine's or [added here](engine-projects.md), so a project added a
+The projects are those with a page: every project with a run, a queue item, a lead limit or
+a [registration](engine-projects.md), so a project added a
 moment ago is listed with nothing yet. Only those of the group chosen in the rail's group picker
 show, and for an administrator also those of no group, so they can be assigned; choosing another
 group reads the page again ([Groups](engine-projects.md#groups)). They come most runs first, then
@@ -60,10 +60,9 @@ in. A `group` that is no UUID is 400 without a read; one the person is not a mem
 one or an unknown one is 404 `GROUP_NOT_FOUND` ("This group doesn't exist, or you're no longer in
 it."). Without it the read lists every group the person sees. Any other key is ignored. It reads in one repeatable-read, read-only snapshot with
 a fixed number of queries, whatever the number of projects: the project names (3), the running
-runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit), else mirrored), the "Needs you" rows (up to 5, as Now reads them) and
+runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit)), the "Needs you" rows (up to 5, as Now reads them) and
 the 7-day sessions summed by folder (1), the live projects (`queue_projects` off shadow mode), and,
-for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling, the load limits in force (`loadLimits`: the own
-row, else the mirrored ones; 1 or 2) and the newest audit row of each Limits setting (`changes`, 1). Each fact is
+for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling, the load limits in force (`loadLimits`) and the newest audit row of each Limits setting (`changes`, 1). Each fact is
 read for every project at once and counted in code, because a run's project comes from its issue
 and folder and a session's from its folder and the project names. A row with a 100-character name
 its account (`personal`) and its group (`Personal`, by id and name) is about 294 bytes of JSON, so

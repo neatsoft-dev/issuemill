@@ -2789,13 +2789,13 @@ CREATE TABLE lessons (
 
 CREATE INDEX lessons_by_kind ON lessons (kind, status, at);
 
--- "Add project" in this instance (docs/engine-projects.md): the projects it registered, beside
--- the mirrored `engine_projects`.
+-- Projects registered here and those imported from the old engine.
 CREATE TABLE projects_added (
     name TEXT PRIMARY KEY,
     repo TEXT NOT NULL,
     added_by INT4,
     added_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    position INT4, -- Imported order, NULL for projects added here.
     -- `<owner>/<name>`, for the one owner ENGINE_OWNER names (spy4x/ringmaster#647).
     CONSTRAINT projects_added_repo_check
         CHECK (repo ~ '^[A-Za-z0-9-]+/[^/]+$' AND repo = split_part(repo, '/', 1) || '/' || name)
@@ -2842,21 +2842,16 @@ CREATE UNIQUE INDEX ask_answers_live_ask ON ask_answers (ask_id)
 CREATE UNIQUE INDEX ask_answers_live_blocked ON ask_answers (issue, blocked_since)
     WHERE undone_at IS NULL AND issue IS NOT NULL;
 
--- Lead limits set in this instance (docs/engine-projects.md), beside the mirrored
--- `engine_project_limits`, which the mirror overwrites.
+-- Lead limits (docs/engine-projects.md).
 CREATE TABLE project_lead_limits (
     project TEXT PRIMARY KEY,
     max_leads INT4 NOT NULL CHECK (max_leads BETWEEN 0 AND 10),
-    updated_by INT4 NOT NULL,
+    updated_by INT4, -- NULL for imported limits.
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
--- The lead limit each page shows: this instance's row, else the mirrored one, else none (0).
 CREATE VIEW v_lead_limits AS
-SELECT project, max_leads FROM project_lead_limits
-UNION ALL
-SELECT m.project, m.max_leads FROM engine_project_limits m
-WHERE NOT EXISTS (SELECT 1 FROM project_lead_limits o WHERE o.project = m.project);
+SELECT project, max_leads FROM project_lead_limits;
 
 -- The daily budget set in this instance (docs/engine-overview.md), beside the mirrored
 -- `engine_meta.daily_budget_usd`, which the mirror overwrites. One row at most.
@@ -2888,11 +2883,11 @@ CREATE TABLE engine_usage (
 );
 
 -- The new engine's own lead ceiling (docs/engine-projects.md): 0 is no ceiling. One row at most;
--- without one the mirrored `max_leads` holds.
+-- without one there is no ceiling.
 CREATE TABLE engine_ceiling (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     max_leads INT4 NOT NULL CHECK (max_leads BETWEEN 0 AND 99),
-    updated_by INT4 NOT NULL,
+    updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
@@ -3012,7 +3007,7 @@ CREATE TABLE engine_account_holds (
 );
 
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a
--- limit off. One row at most; without one the mirrored limits hold.
+-- limit off. One row at most; without one the default limits hold.
 CREATE TABLE engine_load_limits (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     pressure INT4 NOT NULL CHECK (pressure BETWEEN 0 AND 100),
@@ -3020,19 +3015,19 @@ CREATE TABLE engine_load_limits (
     pressure_other INT4 NOT NULL CHECK (pressure_other BETWEEN 0 AND 100),
     ci_other INT4 NOT NULL CHECK (ci_other BETWEEN 0 AND 99),
     finish_cap INT4 NOT NULL CHECK (finish_cap BETWEEN 0 AND 99),
-    updated_by INT4 NOT NULL,
+    updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
 -- The new engine's own project priorities (docs/engine-queue.md, "Set the priorities"): each
 -- project's place, weight and "Focus today" end (NULL: off), and the share mode and longest wait.
--- The policy row exists once they are set here; without it the mirrored priorities hold.
+-- The policy row exists once they are set here; without it projects keep their registration order.
 CREATE TABLE project_priorities (
     project TEXT PRIMARY KEY,
     position INT4 NOT NULL CHECK (position >= 0),
     weight INT4 NOT NULL CHECK (weight BETWEEN 0 AND 10),
     focus_until TIMESTAMPTZ(3),
-    updated_by INT4 NOT NULL,
+    updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
@@ -3147,6 +3142,12 @@ CREATE TABLE tick_parked_events (
 
 CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
     WHERE kind IN (1, 3);
+
+-- Imported planning orders and inputs can exist independently.
+CREATE TABLE initial_planning (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 
 -- Per focus repository: the candidates the engine's last planning run was given, and when the
 -- starter claimed that start. Not `engine_meta`: that belongs to the mirror. `order_refs`: the

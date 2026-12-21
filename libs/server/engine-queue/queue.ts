@@ -201,7 +201,7 @@ export const anotherRunWorks = (issue: string) => `another run works on ${issue}
 export const oldQueueHolds = (status: string) => `the old queue holds it ${status}`
 
 /**
- * Why an item of a project with no `queue_projects`, `engine_projects` or `projects_added` row is
+ * Why an item of a project with no `queue_projects` or `projects_added` row is
  * skipped: no run can start for it, so it takes no lead slot (spy4x/ringmaster#931).
  */
 export const notRegistered = (project: string) => `its project ${project} is not registered`

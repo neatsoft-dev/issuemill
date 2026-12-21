@@ -54,6 +54,7 @@ import {
   PROJECT_ROWS,
 } from "@server/engine-overview/testing/fixture.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations } from "./migrations.ts"
 
 /**
  * The dashboard's read model (docs/engine-overview.md) on a Postgres the mirror just filled from
@@ -75,6 +76,7 @@ async function mirrored(sql: postgres.Sql, insert = insertOverviewFixture) {
   // The transcript tables too, which the transcript import fills on the server.
   const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
   if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  await applyMigrations(sql, [`t_2026_12_21_152800_own_registry.sql`])
   return db
 }
 
@@ -604,7 +606,7 @@ Deno.test(`Now gets each running run's newest progress note, a row's first ask p
       insertRow(db, `pushes`, push(`2026-11-11T19:20:00.000Z`, `ask`, blockedRun))
     })
     // A limit of 0 is no limit above 0.
-    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
       VALUES ('ringmaster', 0, ${FIXTURE_NOW})`
     const now = new Date(FIXTURE_NOW)
     const overview = await readEngineOverview(app, now)
@@ -863,7 +865,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
         })
       }
     })
-    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
       VALUES ('zond', 2, ${FIXTURE_NOW})`
     await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by)
       VALUES (${uuidV7()}, ${zondAnswered}, 'done', 1)`
@@ -881,19 +883,19 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       VALUES ('seed', true, ${FIXTURE_NOW})`
 
     // With no live project a pass obeys the mirrored pause, but the page reads the own one, which
-    // `engine.pause.set` compares with; without an own ceiling, the mirrored one holds.
+    // `engine.pause.set` compares with; the mirrored ceiling is ignored.
     const shadow = await readProjectList(app, new Date(FIXTURE_NOW))
     expect({ pause: shadow.pause, ceiling: shadow.ceiling }).toEqual({
       pause: `own pause`,
-      ceiling: 3,
+      ceiling: 0,
     })
-    // Without an own row, the load limits are the mirrored ones, as the tick reads them.
+    // Without an own row, the load limits are the defaults.
     expect(shadow.loadLimits).toEqual({
-      pressure: 30,
-      ci: 6,
-      pressureOther: 10,
+      pressure: 40,
+      ci: 4,
+      pressureOther: 20,
       ciOther: 2,
-      finishCap: 1,
+      finishCap: 2,
     })
     expect(shadow.projects.some((row) => row.live)).toBe(false)
     // Only `queued` counts as queued, from the old engine's queue while zond is not live.

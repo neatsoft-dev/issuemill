@@ -31,6 +31,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations } from "./migrations.ts"
 import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 
 /**
@@ -153,6 +154,7 @@ async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
   })
   const result = await mirrorEngine(db, sql)
   if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  await applyMigrations(sql, [`t_2026_12_21_152800_own_registry.sql`])
   return db
 }
 
@@ -379,7 +381,10 @@ Deno.test(`an add leaves the old engine's file and its mirrored registry as they
     // The next mirror pass keeps the added project: it writes only the engine_ tables.
     const pass = await mirrorEngine(db, sql)
     expect(pass.success).toBe(true)
-    expect(await sql`SELECT name FROM projects_added`).toEqual([{ name: `shop` }])
+    expect(await sql`SELECT name FROM projects_added ORDER BY name`).toEqual([
+      { name: `seed` },
+      { name: `shop` },
+    ])
     expect(await readProjectNames(app)).toEqual([`seed`, `shop`])
     db.close()
   })

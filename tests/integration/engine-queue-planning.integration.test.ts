@@ -37,6 +37,7 @@ import {
   NOW,
   oldItem,
   OPEN_PULL,
+  ownCeiling,
   ownUsage,
   P1,
   parked,
@@ -1040,6 +1041,7 @@ async function seedBlocks(sql: postgres.Sql, arrange: (fake: FakeGh) => Promise<
   await project(sql, SHOP, 5)
   await planned(sql)
   await meta(sql, `max_leads`, `1`)
+  await ownCeiling(sql, 1)
   const fake = github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))
   fake.blockedBy.set(`${SHOP}#1`, [
     { number: 4, state: `open`, repository_url: `https://api.github.com/repos/${SEED}` },
@@ -1091,7 +1093,7 @@ Deno.test(`an item of a project only queue_projects holds, in shadow mode, would
   })
 })
 
-Deno.test(`an item of a project only engine_projects holds would start`, async () => {
+Deno.test(`an item of an imported project would start`, async () => {
   await withSchema(async (sql) => {
     expect(
       await seedBlocks(sql, async (fake) => {

@@ -15,7 +15,6 @@
 import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
-import { DEFAULT_CI_PENDING } from "@domain/engine"
 import {
   type CiFault,
   type CiPipelines,
@@ -372,7 +371,7 @@ export function hostLiveRedDeps(
     },
     ci,
     ciPending: () => signals ? signals.ciPending() : Promise.resolve(null),
-    ciLimit: async () => (await readOwnLoadLimits(sql))?.ci ?? DEFAULT_CI_PENDING,
+    ciLimit: async () => (await readOwnLoadLimits(sql)).ci,
     now: () => Date.now(),
     log,
   }

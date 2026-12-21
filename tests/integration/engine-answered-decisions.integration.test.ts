@@ -460,6 +460,7 @@ function githubWith(ref: string, labels: string[]) {
 async function focusShop(sql: postgres.Sql) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('shop', ${SHOP}, ${NOW}, 0)`
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'acme/shop')`
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
     VALUES ('shop', 1, ${NOW})`
 }

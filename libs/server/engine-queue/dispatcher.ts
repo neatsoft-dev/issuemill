@@ -102,20 +102,15 @@ export interface SignalRows {
 }
 
 /**
- * The signals in `rows`, counted as the tick counts them: a pause is the own one when a project is
- * live, else a non-empty `paused`, the ceiling is `ceilingFull` over the own ceiling when there is
- * one, else the mirrored `max_leads`, and a run's project is `runProject`.
+ * Count slots as the tick does. Live projects use the own pause and ceiling exclusively.
+ * Shadow passes use the mirrored pause and ceiling.
  */
 export function signalsOf(rows: SignalRows): Signals {
   const meta = new Map(rows.meta.map((row) => [row.key, row.value]))
   const live = rows.ownPause !== undefined
   const paused = live ? rows.ownPause : meta.get(`paused`)
-  const own = rows.ownCeiling !== undefined
-  const ceiling = rows.ownCeiling === undefined ? ceilingOf(meta.get(`max_leads`)) : rows.ownCeiling
-  // A live pass ignores the mirrored pause, and the mirrored ceiling under its own, so a change to
-  // either is no change of settings.
-  const ignored = [...(live ? [`paused`] : []), ...(own ? [`max_leads`] : [])]
-  const obeyed = rows.meta.filter((row) => !ignored.includes(row.key))
+  const ceiling = live ? rows.ownCeiling ?? null : ceilingOf(meta.get(`max_leads`))
+  const obeyed = live ? [] : rows.meta
   const running: (RunningRun & { id: string })[] = rows.runs.map((run) => ({
     id: run.id,
     ...runningRunOf(run),
@@ -131,8 +126,7 @@ export function signalsOf(rows: SignalRows): Signals {
     [...obeyed].sort((a, b) => a.key.localeCompare(b.key)).map((row) => [row.key, row.value]),
     [...rows.groupLimits].sort((a, b) => a.group.localeCompare(b.group))
       .map((row) => [row.group, row.usd]),
-    ...(live ? [rows.ownPause] : []),
-    ...(own ? [[`ceiling`, rows.ownCeiling]] : []),
+    ...(live ? [rows.ownPause, [`ceiling`, ceiling]] : []),
   ])
   return {
     leads: leads.map((run) => run.id).sort(),
@@ -151,7 +145,7 @@ export async function readSignals(sql: postgres.Sql): Promise<Signals> {
   const rows = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
     const live = (await liveProjects(tx)).size > 0
     return {
-      meta: await tx<SignalRows[`meta`]>`
+      meta: live ? [] : await tx<SignalRows[`meta`]>`
         SELECT key, value FROM engine_meta WHERE key IN ('paused', 'max_leads')`,
       projects: live ? await readOwnProjects(tx) : await tx<SignalRows[`projects`]>`
         SELECT p.name, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
@@ -504,10 +498,7 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const item = items.find((row) => row.issue === issue)
         const queued = candidate.kind === DecisionKind.Start
         if (queued && item?.status !== QueueStatus.Queued) return false
-        const own = await readOwnCeiling(tx)
-        const ceiling = own === undefined
-          ? ceilingOf((await tx`SELECT value FROM engine_meta WHERE key = 'max_leads'`)[0]?.value)
-          : own
+        const ceiling = (await readOwnCeiling(tx)) ?? null
         const limits = new Map((await readOwnLimits(tx)).map((row) => [row.project, row.max_leads]))
         const running = (await readRunningRows(tx)).map(runningRunOf)
         if (issue && running.some((run) => run.issue?.toLowerCase() === issue.toLowerCase())) {

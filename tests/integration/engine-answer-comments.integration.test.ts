@@ -120,7 +120,7 @@ Deno.test(`a tick posts an answer to the engine's own decision once and marks it
     // Checks that just ran, so the pass does not repeat them on the fake `gh`.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
-    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    await sql`INSERT INTO projects_added (name, repo, added_at, position)
       VALUES ('shop', ${SHOP}, ${NOW}, 0)`
     const id = await addAnswer(sql, { askId: await addAsk(sql) })
     const fake = githubWith([`${SHOP}#7`])
@@ -172,7 +172,7 @@ Deno.test(`a tick files a note on an ask with no issue once, and marks it`, asyn
   await withSchema(async (sql) => {
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
-    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    await sql`INSERT INTO projects_added (name, repo, added_at, position)
       VALUES ('shop', ${SHOP}, ${NOW}, 0)`
     const id = await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
       note: `Add X`,

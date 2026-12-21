@@ -79,8 +79,7 @@ export async function repoAliases(
 ): Promise<Canon> {
   const rows = await tx<{ project: string; repoId: string | null; own: boolean }[]>`
     SELECT r.project, q.repo_id::TEXT AS "repoId", q.project IS NOT NULL AS own
-      FROM (SELECT project FROM queue_projects UNION SELECT name FROM engine_projects
-            UNION SELECT name FROM projects_added) r
+      FROM (SELECT project FROM queue_projects UNION SELECT name FROM projects_added) r
       LEFT JOIN queue_projects q USING (project)
      ORDER BY COALESCE(q.shadow, TRUE), r.project`
   const known: Known[] = []

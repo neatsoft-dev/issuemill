@@ -55,13 +55,13 @@ const { withSchema } = migratedSchema({
  * usage reading.
  */
 async function live(sql: postgres.Sql, leads = 1) {
-  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+  await sql`INSERT INTO projects_added (name, repo, added_at, position)
     VALUES ('shop', ${SHOP}, ${NOW}, 0)`
   await onAccount(sql, `shop`, `personal`)
-  await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+  await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
     VALUES ('shop', ${leads}, ${NOW})`
   const refs = Array.from({ length: 100 }, (_, i) => `${SHOP}#${i + 1}`)
-  await sql`INSERT INTO engine_meta (key, value)
+  await sql`INSERT INTO initial_planning (key, value)
     VALUES (${`planner_input:${SHOP}`}, ${JSON.stringify({ at: NOW.toISOString(), refs })})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('shop', FALSE, ${NOW})`
@@ -599,7 +599,7 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
 Deno.test(`each registered repository carries its project's account, personal when none is set`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
-    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    await sql`INSERT INTO projects_added (name, repo, added_at, position)
       VALUES ('ringmaster', 'acme/ringmaster', ${NOW}, 1)`
     await onAccount(sql, `ringmaster`, `neatsoft`)
     expect([...(await liveInputs(sql)).repoAccounts]).toEqual([

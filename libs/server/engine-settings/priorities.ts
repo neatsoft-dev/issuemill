@@ -57,12 +57,8 @@ interface Standing {
  * The priorities in force at `now` and when each focus ends. The projects are the ones Projects
  * lists ({@link readProjectNames}): the registered ones in registration order, then every other
  * one (known only from runs, the queue or a lead limit) in that list's order; call this the known
- * order. Set here (the policy row exists): the own order, projects without an own row after it in
- * the known order, own weights (else {@link DEFAULT_WEIGHT}), own focus ends after `now`, and the
- * policy. Not set here: the known order, the mirrored weights (else the default), the mirrored
- * `focus_until` later than `now`
- * compared as text, as the mirror and the old engine compare it, and the default mode and wait,
- * which the mirror does not hold.
+ * order. Until a policy is set, imported weights and focus dates keep
+ * the known order. New projects follow any explicit order.
  */
 async function readStanding(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -78,58 +74,32 @@ async function readStanding(
     SELECT mode, wait_hours AS "waitHours" FROM engine_priority_policy`
   const weights: Record<string, number> = {}
   const until = new Map<string, Date>()
-  if (policy) {
-    const own = new Map(
-      (await sql<{ project: string; position: number; weight: number; until: Date | null }[]>`
-        SELECT project, position, weight, focus_until AS until FROM project_priorities`)
-        .map((row) => [row.project, row]),
-    )
-    const place = (name: string) => own.get(name)?.position ?? Number.MAX_SAFE_INTEGER
-    // A stable sort: ties and projects without a row keep the known order.
-    const order = [...projects].sort((a, b) => place(a) - place(b))
-    for (const name of order) {
-      const row = own.get(name)
-      weights[name] = row?.weight ?? DEFAULT_WEIGHT
-      if (row?.until && row.until > now) until.set(name, row.until)
-    }
-    return {
-      priorities: {
-        order,
-        weights,
-        focus: order.filter((name) => until.has(name)),
-        mode: policy.mode,
-        waitHours: policy.waitHours,
-      },
-      until,
-    }
-  }
-  const mirrored = new Map(
-    (await sql<{ project: string; weight: number; until: string | null }[]>`
-      SELECT project, weight, focus_until AS until FROM engine_project_priorities`)
+  const own = new Map(
+    (await sql<{ project: string; position: number; weight: number; until: Date | null }[]>`
+      SELECT project, position, weight, focus_until AS until FROM project_priorities`)
       .map((row) => [row.project, row]),
   )
-  const at = now.toISOString()
-  for (const name of projects) {
-    const row = mirrored.get(name)
+  const place = (name: string) => own.get(name)?.position ?? Number.MAX_SAFE_INTEGER
+  // A stable sort: ties and projects without a row keep the known order.
+  const order = policy ? projects.sort((a, b) => place(a) - place(b)) : projects
+  for (const name of order) {
+    const row = own.get(name)
     weights[name] = row?.weight ?? DEFAULT_WEIGHT
-    if (row?.until && row.until > at) {
-      const end = new Date(row.until)
-      until.set(name, Number.isNaN(end.getTime()) ? nextEngineMidnight(now) : end)
-    }
+    if (row?.until && row.until > now) until.set(name, row.until)
   }
   return {
     priorities: {
-      order: projects,
+      order,
       weights,
-      focus: projects.filter((name) => until.has(name)),
-      mode: DEFAULT_SHARE_MODE,
-      waitHours: DEFAULT_WAIT_HOURS,
+      focus: order.filter((name) => until.has(name)),
+      mode: policy?.mode ?? DEFAULT_SHARE_MODE,
+      waitHours: policy?.waitHours ?? DEFAULT_WAIT_HOURS,
     },
     until,
   }
 }
 
-/** The priorities in force at `now`: the ones set here, else the mirrored ones ({@link readStanding}). */
+/** The priorities in force at `now` ({@link readStanding}). */
 export async function readPriorities(
   sql: postgres.Sql | postgres.TransactionSql,
   now: Date,

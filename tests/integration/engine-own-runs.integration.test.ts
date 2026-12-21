@@ -58,10 +58,10 @@ const { withSchema } = migratedSchema({ max: 4 })
 
 /** Registers shop off shadow mode on `personal` with a lead limit of `leads`. */
 async function liveShop(sql: postgres.Sql, leads: number) {
-  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+  await sql`INSERT INTO projects_added (name, repo, added_at, position)
     VALUES ('shop', 'acme/shop', ${NOW}, 0)`
   await onAccount(sql, `shop`, `personal`)
-  await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+  await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
     VALUES ('shop', ${leads}, ${NOW})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('shop', FALSE, ${NOW})`
@@ -70,7 +70,7 @@ async function liveShop(sql: postgres.Sql, leads: number) {
     VALUES ('personal', 10, 10, ${NOW})`
   // Planned already, so no planning run takes the lead slots these tests count.
   const input = { at: NOW.toISOString(), refs: [`acme/shop#1`, `acme/shop#2`] }
-  await sql`INSERT INTO engine_meta (key, value)
+  await sql`INSERT INTO initial_planning (key, value)
     VALUES ('planner_input:acme/shop', ${JSON.stringify(input)})`
 }
 
@@ -208,7 +208,7 @@ Deno.test(`a queued item a new lead already works on is skipped`, async () => {
 Deno.test(`a ceiling filled by an old and a new lead stops the pass`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql, 5)
-    await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '2')`
+    await sql`INSERT INTO engine_ceiling (max_leads) VALUES (2)`
     await oldRun(sql)
     await newRun(sql)
     const decisions = await tick(sql)
@@ -455,7 +455,7 @@ const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * HOUR_MS)
 
 /** Gives shop a page, live (`shadow` false), in shadow mode, or with no `queue_projects` row. */
 async function shopProject(sql: postgres.Sql, shadow: boolean | null) {
-  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+  await sql`INSERT INTO projects_added (name, repo, added_at, position)
     VALUES ('shop', 'acme/shop', ${NOW}, 0)`
   if (shadow === null) return
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)

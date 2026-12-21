@@ -404,8 +404,15 @@ export function runningRunOf(run: RunningRow): RunningRun {
  * continuations its chain holds, counted back through both engines' `continued` links; the tick
  * refuses one at {@link MAX_CONTINUATIONS}.
  */
-export async function readInputs(tx: postgres.TransactionSql, now: Date): Promise<Inputs> {
-  const metaRows = await tx<{ key: string; value: string }[]>`
+export async function readInputs(
+  tx: postgres.TransactionSql,
+  now: Date,
+  live = false,
+): Promise<Inputs> {
+  const metaRows = live
+    ? await tx<{ key: string; value: string }[]>`
+    SELECT key, value FROM engine_meta WHERE starts_with(key, 'idle_hold:')`
+    : await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta WHERE key IN ${tx(KEYS)} OR key LIKE 'planner_order:%'
        OR key LIKE 'planner_input:%' OR key LIKE 'idle_hold:%'`
   const meta = new Map(metaRows.map((row) => [row.key, row.value]))
@@ -413,15 +420,15 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     metaRows.filter((row) => row.key.startsWith(IDLE_HOLD))
       .map((row) => [row.key.slice(IDLE_HOLD.length), row.value]),
   )
-  const projects = await tx<{ repo: string; leads: number }[]>`
+  const projects = live ? [] : await tx<{ repo: string; leads: number }[]>`
     SELECT p.repo, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
       LEFT JOIN engine_project_limits l ON l.project = p.name
      ORDER BY p.position, p.name`
-  const focusDates = await tx<{ name: string; until: string }[]>`
+  const focusDates = live ? [] : await tx<{ name: string; until: string }[]>`
     SELECT p.name, f.focus_until AS until FROM engine_projects p
       JOIN engine_project_priorities f ON f.project = p.name
      WHERE f.focus_until IS NOT NULL ORDER BY p.position, p.name`
-  const limits = await tx<{ project: string; max_leads: number }[]>`
+  const limits = live ? [] : await tx<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM engine_project_limits`
   const runs = await readRunningRows(tx)
   // `links` holds every continuation, parent to child, of the old engine and of the new one.

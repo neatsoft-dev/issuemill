@@ -1354,14 +1354,14 @@ Deno.test(`with no live project, a pass keeps the rank order whatever the run ho
   })
 })
 
-/** The `stopped` row of a pass the mirrored ceiling of 1 ends after one start. */
+/** The `stopped` row of a pass the ceiling of 1 ends after one start. */
 const CEILING_STOP = [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`]
 
-/** Shop live under a mirrored ceiling of 1 with lead limit `leads`, signed in. */
+/** Shop live under a ceiling of 1 with lead limit `leads`, signed in. */
 async function liveUnderCeiling(sql: postgres.Sql, leads = 5) {
   await liveShop(sql, leads)
   await ownUsage(sql)
-  await meta(sql, `max_leads`, `1`)
+  await ownCeiling(sql, 1)
 }
 
 /** Adds shop's issue `n` to the new queue as `queued` at rank `n`, `exclusive` or not. */
@@ -1613,7 +1613,7 @@ Deno.test(`standby: items a project's exclusive item holds back do not use up th
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('shop', FALSE, ${NOW}), ('seed', FALSE, ${NOW})`
     await ownUsage(sql)
-    await meta(sql, `max_leads`, `10`)
+    await ownCeiling(sql, 10)
     await leadIn(sql, `seed`)
     for (let n = 1; n <= 5; n++) await ownQueued(sql, n, n === 1)
     await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,

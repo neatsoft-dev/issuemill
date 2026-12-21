@@ -406,7 +406,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the focus, at most {@link HEADROOM_START_CAP} new items. The planning runs it would start
  * (`planners.ts`), `would_plan` or `skipped`; then each
  * queued item, the focus's first and each group by rank: `skipped` (its project has no
- * `queue_projects`, `engine_projects` or `projects_added` row, checked before all else and any
+ * `queue_projects` or `projects_added` row, checked before all else and any
  * GitHub read; the old tick merges its PR or finishes its release in code, its row `queued` with
  * merges or an unfinished release, or `waiting` with either and queued again by the old
  * `requeueWaiting`, checked next; its pipeline watch has not settled, checked next; its project is
@@ -528,7 +528,7 @@ async function onePass(
     lines.push(...await applyEvidence(tx, now, answers.ready))
     lines.push(...await closeSessionAsks(tx, now))
     const live = await liveProjects(tx)
-    const mirrored = await readInputs(tx, now)
+    const mirrored = await readInputs(tx, now, live.size > 0)
     const inputs = live.size > 0
       ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
       : mirrored
@@ -934,7 +934,7 @@ async function buildQueue(
 
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */
 interface PassState {
-  /** The projects registered in any of the three tables ({@link registeredProjects}). */
+  /** The projects registered in either table ({@link registeredProjects}). */
   registered: ReadonlySet<string>
   /** Brings a ref under its registered repository's name ({@link repoAliases}). */
   canon: Canon

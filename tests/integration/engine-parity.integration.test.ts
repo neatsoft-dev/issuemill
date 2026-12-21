@@ -197,6 +197,7 @@ async function parkedLine(
 ) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('shop', 'acme/shop', ${at(`04:00`)}, 0)`
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'acme/shop')`
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
     VALUES ('shop', 2, ${at(`04:00`)})`
   await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`12:00`)})`
@@ -591,6 +592,7 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
           1000000, 10, '[]', ${startedAt}, 'running', 'shop')`
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
       VALUES ('shop', ${SHOP}, ${at(`04:00`)}, 0)`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'acme/shop')`
     await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
       VALUES ('shop', 1, ${at(`04:00`)})`
     // Planned and swept just now, so these passes decide neither a planning run nor a gate sweep.
@@ -874,6 +876,7 @@ async function closedIssueStart(
 ) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('shop', 'acme/shop', ${at(`04:00`)}, 0)`
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', 'acme/shop')`
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
     VALUES ('shop', 1, ${at(`04:00`)})`
   await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`12:00`)})`

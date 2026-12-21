@@ -10,7 +10,6 @@
 import type postgres from "postgres"
 import { CEILING_SET_EVENT, type CeilingChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { ceilingOf } from "@server/engine-queue/mirror.ts"
 import { readOwnCeiling } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
 
@@ -25,20 +24,9 @@ export const CEILING_ENTITY = `engine`
 /** Any number, so two sets run one after the other. */
 const CEILING_LOCK = 4_900_219
 
-/**
- * The ceiling in force on a live pass, 0 for none: the one set here, else the mirrored
- * `max_leads`, which reads as none when it is unset or no whole number from 1.
- */
+/** The ceiling in force on a live pass, 0 for none. */
 export async function readCeiling(sql: postgres.Sql): Promise<number> {
-  return ceilingOver(sql, await readOwnCeiling(sql))
-}
-
-/** The ceiling in force given the own one `own` ({@link readOwnCeiling}), 0 for none. */
-async function ceilingOver(sql: postgres.Sql, own: number | null | undefined): Promise<number> {
-  if (own !== undefined) return own ?? 0
-  const [row] = await sql<{ value: string }[]>`
-    SELECT value FROM engine_meta WHERE key = 'max_leads'`
-  return ceilingOf(row?.value) ?? 0
+  return (await readOwnCeiling(sql)) ?? 0
 }
 
 /**
@@ -47,8 +35,8 @@ async function ceilingOver(sql: postgres.Sql, own: number | null | undefined): P
  * dashboards. A `value` equal to the ceiling now is `unchanged`, whatever `expected` says, so a
  * retried set that landed already answers as it did; any other ceiling that is not `expected` is
  * `changed` with the ceiling now. Neither writes an audit row or a notice, so a retried set logs
- * once, and `changed` writes nothing. An `unchanged` set with no own row stores `value` as the own
- * ceiling, so a later change of the mirrored one no longer moves it. Two sets take one lock, so the
+ * once, and `changed` writes nothing. An `unchanged` set with no own row stores the explicit 0.
+ * Two sets take one lock, so the
  * second reads the first's value. `value` must be a valid ceiling already.
  */
 export async function setCeiling(
@@ -62,7 +50,7 @@ export async function setCeiling(
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${CEILING_LOCK})`
     const own = await readOwnCeiling(db)
-    const current = await ceilingOver(db, own)
+    const current = own ?? 0
     const change = { ceiling: value, previous: current }
     const store = () =>
       db`
@@ -71,7 +59,6 @@ export async function setCeiling(
           SET max_leads = EXCLUDED.max_leads, updated_by = EXCLUDED.updated_by, updated_at = now()`
     // Checked before `expected`: a retried set that already landed is unchanged, not a conflict.
     if (value === current) {
-      // The mirrored ceiling becomes the own one, so a later mirror change no longer moves it.
       if (own === undefined) await store()
       return { outcome: `unchanged`, change }
     }

@@ -66,9 +66,9 @@ it and when), its row in `project_accounts`, an `audit_events` row of kind `proj
 ([engine-mirror.md](engine-mirror.md#change-notifications)). Two adds of the same name take one
 lock, and the second answers 409.
 
-It never writes the mirrored `engine_projects` or `engine_project_limits`, which the mirror
-overwrites, nor the old engine's file. A project with no lead limit, set here or mirrored, has lead
-limit 0. Now, the project's page and the [waiting list](engine-waiting.md) read `projects_added` too.
+The registry lives in `projects_added`. The migration imports earlier registrations and lead
+limits once, keeping existing entries. Projects without a lead limit start at 0. Now, Projects and
+the [waiting list](engine-waiting.md) all read the same registry.
 
 A demo server has no checkouts, so it refuses every name there ([demo.md](demo.md)).
 
@@ -103,13 +103,8 @@ set it and when), an `audit_events` row of kind `project.lead_limit_set` with
 notification. Two sets of one project take one lock per project, so the second reads the first's
 limit and answers 409, or 200 unchanged when it asked for the same limit.
 
-Every page reads the limit through the view `v_lead_limits`: the row set here when there is one,
-else the old engine's (mirrored `engine_project_limits`), else 0. So Now, the Projects page and a
-project's page (`leadLimit` in its answer) show the limit set here. The set never writes the
-mirrored `engine_project_limits` or `engine_limit_changes`, nor the old engine's file. While any
-project is live, the dispatcher and the tick read `v_lead_limits` too. With none live they read only
-the mirrored limits, so the shadow tick keeps comparing with the old engine honestly
-([engine-queue.md](engine-queue.md#what-it-reads)).
+Every page reads the limit through `v_lead_limits`, which exposes `project_lead_limits`.
+While any project is live, the dispatcher and the tick use the same view.
 
 ## Set the account
 
@@ -380,23 +375,15 @@ as for the lead limit. The answers, in order:
 | 409    | `CEILING_CHANGED` | The ceiling now is neither `expected` nor `value`; `details.current` holds it.               |
 | 200    |                   | `{ ceiling, previous }`: the ceiling now and the one before, 0 for none.                     |
 
-The ceiling now is the row set here (`engine_ceiling`) when there is one, else the old engine's
-mirrored `max_leads`, else 0. A `value` equal to it answers 200 with the two numbers equal,
-whatever `expected` says, so a retry of a change that landed answers 200 again. It writes no audit
-row and no notification, since the ceiling in force did not change; with no row here it still
-writes the `engine_ceiling` row, so a later change of the mirrored `max_leads` no longer moves the
-ceiling, and with a row here it writes nothing. Undo is the same command with the two numbers
+The ceiling comes from `engine_ceiling` and defaults to 0. Repeating the current value succeeds
+regardless of `expected`, without another audit event or notification. Undo is the same command with the two numbers
 swapped. A change writes the `engine_ceiling` row (the ceiling, who set it and when), an
 `audit_events` row of kind `engine.ceiling_set` with `{ old, new }` in `details`, and an engine
 change notification. Two sets at once take one lock, so the second answers 409, or 200 unchanged.
 
 While any project is live, the tick and the dispatcher stop starting runs once the lead runs going
-reach this ceiling; with no row here they keep the mirrored one. A row here of 0 is no ceiling,
-even when the mirrored `max_leads` is set, so only each project's lead limit bounds how many lead
-runs go at once. With no project live they read
-only the mirrored ceiling, like every other setting. The set never writes the mirrored `engine_meta`
-nor the old engine's file. Limits shows and sets it; no CLI sets limits, so outside that page the
-command is sent over the socket or `POST /api/call/engine.ceiling.set`.
+reach this ceiling. A ceiling of 0 leaves each project's own limit in force. Limits shows and sets
+the ceiling. Outside that page the command is sent over the socket or `POST /api/call/engine.ceiling.set`.
 
 ## Next
 

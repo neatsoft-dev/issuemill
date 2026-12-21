@@ -10,16 +10,10 @@
 import type postgres from "postgres"
 import { LOAD_LIMITS_SET_EVENT, type LoadLimits, type LoadLimitsChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import {
-  CI_KEY,
-  CI_OTHER_KEY,
-  FINISH_CAP_KEY,
-  PRESSURE_KEY,
-  PRESSURE_OTHER_KEY,
-} from "@server/engine-queue/load-hold.ts"
-import { loadLimitsOf } from "@server/engine-queue/mirror.ts"
-import { readOwnLoadLimits } from "@server/engine-queue/own-settings.ts"
+import { readOwnLoadLimits as readLoadLimits } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
+
+export { readLoadLimits }
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetLoadLimitsOutcome =
@@ -32,24 +26,10 @@ export const LOAD_LIMITS_ENTITY = `engine`
 /** Any number, so two sets run one after the other. */
 const LOAD_LIMITS_LOCK = 4_900_271
 
-const KEYS = [PRESSURE_KEY, CI_KEY, PRESSURE_OTHER_KEY, CI_OTHER_KEY, FINISH_CAP_KEY]
-
 /** Whether `a` and `b` hold the same five limits. */
 const same = (a: LoadLimits, b: LoadLimits) =>
   a.pressure === b.pressure && a.ci === b.ci && a.pressureOther === b.pressureOther &&
   a.ciOther === b.ciOther && a.finishCap === b.finishCap
-
-/**
- * The load limits in force on a live pass: the ones set here, else the mirrored ones, each invalid
- * or missing mirrored key read as the tick reads it (`loadLimitsOf`).
- */
-export async function readLoadLimits(sql: postgres.Sql): Promise<LoadLimits> {
-  const own = await readOwnLoadLimits(sql)
-  if (own) return own
-  const rows = await sql<{ key: string; value: string }[]>`
-    SELECT key, value FROM engine_meta WHERE key IN ${sql(KEYS)}`
-  return loadLimitsOf(new Map(rows.map((row) => [row.key, row.value])))
-}
 
 /**
  * Sets the load limits to `value` when the limits now are `expected`, in one transaction with

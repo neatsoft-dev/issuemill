@@ -126,8 +126,7 @@ Deno.test(`the first account keeps a limit and a ceiling the owner set before it
 Deno.test(`a new project does not merge on green until its switch is on, and a rule without it keeps it`, async () => {
   await withSchema(async (sql, app) => {
     await bareGroup(sql, `Mine`)
-    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-      VALUES ('seed', 'spy4x/seed', now(), 0)`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('seed', 'spy4x/seed')`
     expect(await readProjectChecks(app, `seed`)).toEqual({
       required: [],
       withoutCi: false,
@@ -156,8 +155,7 @@ Deno.test(`a new project does not merge on green until its switch is on, and a r
 Deno.test(`two concurrent sets of different check fields both survive, and a field left out keeps its value`, async () => {
   await withSchema(async (sql, app) => {
     await bareGroup(sql, `Mine`)
-    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-      VALUES ('seed', 'spy4x/seed', now(), 0)`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('seed', 'spy4x/seed')`
     const first = await setProjectChecks(app, `seed`, { required: [`ci`], withoutCi: true }, ACTOR)
     expect(first.outcome).toBe(`set`)
     const outcomes = await Promise.all([

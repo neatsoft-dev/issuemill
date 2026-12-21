@@ -14,7 +14,14 @@ import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
-import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
+import {
+  type Inputs,
+  loadLimitsOf,
+  planningOf,
+  readPaused,
+  type Usage,
+  USAGE_MAX_AGE_MS,
+} from "./mirror.ts"
 import { projectOf } from "./refs.ts"
 import { readRanking } from "./standings.ts"
 import { type AccountHold, accountStop } from "./stops.ts"
@@ -106,7 +113,7 @@ export async function readPassPause(sql: postgres.Sql): Promise<string | null> {
 
 /**
  * The own lead ceiling (`engine_ceiling`, docs/engine-projects.md): its number, `null` for a stored
- * 0, which is no ceiling, or `undefined` without a row, where the mirrored ceiling holds.
+ * 0, which is no ceiling, or `undefined` without a row, also no ceiling.
  */
 export async function readOwnCeiling(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -117,37 +124,33 @@ export async function readOwnCeiling(
 
 /**
  * The own load-hold limits (`engine_load_limits`, docs/engine-queue.md, "Set the load limits"), or
- * `undefined` without a row, where the mirrored limits hold.
+ * the default limits without a row.
  */
 export async function readOwnLoadLimits(
   sql: postgres.Sql | postgres.TransactionSql,
-): Promise<LoadLimits | undefined> {
+): Promise<LoadLimits> {
   const [row] = await sql<LoadLimits[]>`
     SELECT pressure, ci, pressure_other AS "pressureOther", ci_other AS "ciOther",
            finish_cap AS "finishCap"
       FROM engine_load_limits`
-  return row === undefined ? undefined : { ...row }
+  return row === undefined ? loadLimitsOf(new Map()) : { ...row }
 }
 
-/** The lead limits in force: each one set here, else the mirrored one. */
+/** The lead limits in force, including those imported from the old engine. */
 export function readOwnLimits(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM v_lead_limits`
 }
 
 /**
- * Every registered project with its lead limit, 0 without one: the mirrored ones by position, then
+ * Every registered project with its lead limit, 0 without one: the imported ones by position, then
  * the ones added in this instance by name.
  */
 export function readOwnProjects(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<{ name: string; repo: string; leads: number }[]>`
-    SELECT p.name, p.repo, COALESCE(l.max_leads, 0) AS leads FROM (
-      SELECT name, repo, position, 0 AS added FROM engine_projects
-      UNION ALL
-      SELECT a.name, a.repo, 0, 1 FROM projects_added a
-       WHERE NOT EXISTS (SELECT 1 FROM engine_projects e WHERE e.name = a.name)
-    ) p LEFT JOIN v_lead_limits l ON l.project = p.name
-    ORDER BY p.added, p.position, p.name`
+    SELECT p.name, p.repo, COALESCE(l.max_leads, 0) AS leads
+    FROM projects_added p LEFT JOIN v_lead_limits l ON l.project = p.name
+    ORDER BY p.position NULLS LAST, p.name`
 }
 
 /** What the new engine's own runs give a pass with live projects ({@link withOwnRuns}). */
@@ -205,13 +208,10 @@ export async function readOwnRuns(
  * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
  * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
  * group's daily limit or its group's deletion (`readGroupHolds`) added, read
- * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
- * set here. A focus repository
- * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
- * planned again on every pass. A focus repository's planning input is the starter's own
- * (`tick_plan_inputs`) when that is newer than the mirrored one, and so is its order once a
- * planning run's answer gave one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same
- * priorities. The `live` projects' idle holds, empty-park
+ * inside the tick's transaction along with the ceiling and load limits. A newer planning
+ * input supersedes the imported one and replaces the order once a planning run's answer gave
+ * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
+ * The `live` projects' idle holds, empty-park
  * rests and the finishing count read the own runs too ({@link withOwnRuns}).
  */
 export async function ownInputs(
@@ -250,8 +250,6 @@ export async function ownInputs(
       return account === null ? [] : [[p.repo, account] as const]
     }),
   )
-  // The order and "Focus today" are the priorities in force: the own ones once set here, and then
-  // `engine_project_priorities` is not read (docs/engine-queue.md, "Set the priorities").
   const priorities = await readPriorities(tx, now)
   const byName = new Map(projects.map((p) => [p.name, p]))
   // The priorities list projects known only from runs, the queue or a lead limit too; without a
@@ -261,8 +259,7 @@ export async function ownInputs(
     .map((name) => byName.get(name)!.repo)
   const focusToday = queued(priorities.focus).map((name) => byName.get(name)!.repo)
   const planning = await tx<{ key: string; value: string }[]>`
-    SELECT key, value FROM engine_meta
-     WHERE key LIKE 'planner_order:%' OR key LIKE 'planner_input:%'`
+    SELECT key, value FROM initial_planning`
   const { orders, planInputs } = planningOf(new Map(planning.map((r) => [r.key, r.value])), focus)
   for (const [repo, own] of await readPlanInputs(tx)) {
     const last = planInputs.get(repo)
@@ -277,8 +274,8 @@ export async function ownInputs(
       orders,
       planInputs,
       paused: await readOwnPause(tx, now),
-      ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
-      loadLimits: loadLimits ?? mirrored.loadLimits,
+      ceiling: ceiling ?? null,
+      loadLimits,
       limits: new Map(limits.map((row) => [row.project, row.max_leads])),
       // A project with no account belongs to no group: nothing of it starts (docs/engine-projects.md,
       // "Groups"), so it is held like a stopped one, with that reason.

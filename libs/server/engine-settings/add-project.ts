@@ -1,7 +1,6 @@
 /**
  * "Add project" (docs/engine-projects.md): registers `<owner>/<name>` in this instance's own
- * `projects_added`, never in the mirrored `engine_projects`, and never in the old engine's file.
- * A project added here has no row in `engine_project_limits`, which is lead limit 0, so the lead
+ * `projects_added`. A new project starts at lead limit 0, so the lead
  * plans nothing there until its limit is raised. Its `project_accounts` row holds the account it
  * runs on, one the host has a sign-in for, and that account's group, which the project joins.
  *
