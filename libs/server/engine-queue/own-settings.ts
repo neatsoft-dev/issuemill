@@ -47,9 +47,16 @@ export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
 export async function readAccountHolds(
   sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<Map<string, AccountHold>> {
-  const rows = await sql<{ account: string; until: Date; failures: boolean }[]>`
-    SELECT account, until, failures_wait_ms IS NOT NULL AS failures FROM engine_account_holds`
-  return new Map(rows.map((row) => [row.account, { until: row.until, failures: row.failures }]))
+  const rows = await sql<
+    { account: string; until: Date; failures: boolean; signIn: boolean }[]
+  >`
+    SELECT account, until, failures_wait_ms IS NOT NULL AS failures, sign_in AS "signIn"
+    FROM engine_account_holds`
+  return new Map(
+    rows.map((
+      row,
+    ) => [row.account, { until: row.until, failures: row.failures, signIn: row.signIn }]),
+  )
 }
 
 /** The own pause in force: its reason and its end, `null` for none. */

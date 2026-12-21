@@ -16,7 +16,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { limitHoldUntil } from "@domain/engine"
+import { LIMIT_HOLD_MS, limitHoldUntil } from "@domain/engine"
 import type { RunFilesPort } from "./files.ts"
 
 /** What a refusal at the usage limit names. */
@@ -25,6 +25,8 @@ export interface LimitRefusal {
   resetsAt: Date | null
   /** The seven-day window's reset, when the output names it. */
   weeklyReset: Date | null
+  /** The provider refused the account's sign-in (HTTP 401 or 403), not its usage limit. */
+  signIn: boolean
 }
 
 /** How many bytes from the end of `events.jsonl` are read for a refusal. */
@@ -42,6 +44,15 @@ const RateLimitEvent = type({
     "unifiedWindows?": { "seven_day?": Window },
   },
 })
+
+/** An API error that refused the sign-in: Claude Code's result, and the synthetic message before it. */
+const AuthError = type({ type: `'result'`, is_error: `true`, api_error_status: `401 | 403` }).or({
+  type: `'assistant'`,
+  is_api_error_message: `true`,
+  api_error_status: `401 | 403`,
+})
+
+const Assistant = type({ type: `'assistant'` })
 
 const ErrorResult = type({ type: `'result'`, is_error: `true`, result: `string` })
 
@@ -67,12 +78,15 @@ function parse(line: string): unknown {
  * result in the limit's words decides that there was one. Its reset is the rejected event's, else
  * the one an older result's text ends with; the weekly reset is the newest any `rate_limit_event`
  * of the lines named. A rejected event followed by a later allowed one is no refusal: the run went
- * on.
+ * on. A line that is an API error with status 401 or 403 is a sign-in refusal (`signIn`, no reset),
+ * which a later `rate_limit_event` or error result in the limit's words replaces and a later normal
+ * assistant message ends.
  */
 export function readRefusal(lines: readonly string[]): LimitRefusal | null {
   let refused = false
   let resetsAt: Date | null = null
   let weeklyReset: Date | null = null
+  let signIn = false
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
@@ -81,16 +95,29 @@ export function readRefusal(lines: readonly string[]): LimitRefusal | null {
       const info = event.rate_limit_info
       weeklyReset = fromSeconds(info.unifiedWindows?.seven_day?.resetsAt) ?? weeklyReset
       refused = info.status === `rejected`
+      signIn = false
       resetsAt = refused ? fromSeconds(info.resetsAt) : null
+      continue
+    }
+    if (!(AuthError(value) instanceof type.errors)) {
+      refused = true
+      signIn = true
+      resetsAt = null
+      continue
+    }
+    if (signIn && !(Assistant(value) instanceof type.errors)) {
+      refused = false
+      signIn = false
       continue
     }
     const result = ErrorResult(value)
     if (result instanceof type.errors || !LIMIT_TEXT.test(result.result)) continue
     refused = true
+    signIn = false
     const legacy = LEGACY_RESET.exec(result.result)
     if (legacy) resetsAt = fromSeconds(Number(legacy[1]))
   }
-  return refused ? { resetsAt, weeklyReset } : null
+  return refused ? { resetsAt, weeklyReset, signIn } : null
 }
 
 /**
@@ -135,7 +162,9 @@ export const STDERR_TAIL_LINES = 200
  * already past holds nothing and answers `null`. One row per account, so a later refusal replaces
  * the earlier one, but never shortens a hold still running; a hold after failed leads
  * (`holdOnTwoFailures`) that ends later stays one, and else becomes this refusal's. Idempotent: the same refusal recorded
- * twice leaves the same row. Answers the hold's end.
+ * twice leaves the same row. A sign-in refusal (`signIn`) holds for one hour from `now`, whatever
+ * the resets, and marks the row `sign_in`; the next run after the hour retries and costs nothing if
+ * refused again. Answers the hold's end.
  */
 export async function holdAccount(
   sql: postgres.Sql,
@@ -149,7 +178,7 @@ export async function holdAccount(
   >`
     SELECT weekly, session_resets_at AS "sessionReset", weekly_resets_at AS "weeklyReset"
     FROM engine_usage WHERE account = ${account}`
-  const until = limitHoldUntil({
+  const until = refusal.signIn ? new Date(now.getTime() + LIMIT_HOLD_MS) : limitHoldUntil({
     named: refusal.resetsAt,
     weekly: read?.weekly ?? null,
     sessionReset: read?.sessionReset ?? null,
@@ -157,12 +186,14 @@ export async function holdAccount(
   }, now)
   if (!until) return null
   const [row] = await sql<{ until: Date }[]>`
-    INSERT INTO engine_account_holds (account, until, run_id)
-    VALUES (${account}, ${until}, ${runId})
+    INSERT INTO engine_account_holds (account, until, run_id, sign_in)
+    VALUES (${account}, ${until}, ${runId}, ${refusal.signIn})
     ON CONFLICT (account) DO UPDATE SET
       until = GREATEST(engine_account_holds.until, EXCLUDED.until),
       failures_wait_ms = CASE WHEN EXCLUDED.until >= engine_account_holds.until THEN NULL
         ELSE engine_account_holds.failures_wait_ms END,
+      sign_in = CASE WHEN EXCLUDED.until >= engine_account_holds.until THEN EXCLUDED.sign_in
+        ELSE engine_account_holds.sign_in END,
       run_id = EXCLUDED.run_id,
       created_at = now()
     RETURNING until`

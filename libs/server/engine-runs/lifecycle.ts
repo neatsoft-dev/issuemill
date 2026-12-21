@@ -11,7 +11,7 @@ import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import type { PushOutcome } from "@server/engine-pushes/push.ts"
+import { PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink } from "@server/engine-asks/+lib.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
@@ -42,6 +42,7 @@ import {
   PROVIDER_NAMES,
   RunMode,
   runPlacement,
+  signInHold,
 } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
@@ -288,11 +289,13 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     if (hold) return fail(hold)
   }
   if (input.mode === RunMode.Read || input.mode === RunMode.Plan) {
-    const [held] = await deps.sql<{ until: Date; failures: boolean }[]>`
-      SELECT until, failures_wait_ms IS NOT NULL AS failures FROM engine_account_holds
+    const [held] = await deps.sql<{ until: Date; failures: boolean; signIn: boolean }[]>`
+      SELECT until, failures_wait_ms IS NOT NULL AS failures, sign_in AS "signIn"
+        FROM engine_account_holds
        WHERE account = ${account} AND until > ${deps.now()}`
     if (held) {
-      return fail((held.failures ? failureHold : limitHold)(account, held.until.toISOString()))
+      const reason = held.signIn ? signInHold : held.failures ? failureHold : limitHold
+      return fail(reason(account, held.until.toISOString()))
     }
   }
   const agents = await hostAgents(deps, account)
@@ -704,12 +707,30 @@ export async function stopCheck(
 /**
  * Holds the account of `run`, which its provider refused at its usage limit, and answers the words
  * the End event gets for it. A failed write is logged and holds nothing: the run stays limited.
+ * A sign-in refusal whose hold was written also pushes a notice naming the account (held back
+ * after the first of an engine day) and adds its outcome to `pushes`.
  */
-async function holdLimited(deps: EngineDeps, run: Run, refusal: LimitRefusal): Promise<string> {
+async function holdLimited(
+  deps: EngineDeps,
+  run: Run,
+  refusal: LimitRefusal,
+  pushes: PushOutcome[],
+): Promise<string> {
   const account = run.account ?? DEFAULT_ACCOUNT
   try {
     const until = await holdAccount(deps.sql, account, refusal, run.id, deps.now())
     if (!until) return `${account} not held: the reset it named has passed, `
+    if (refusal.signIn) {
+      pushes.push(
+        await deps.push({
+          kind: PushKind.Notice,
+          title: `${account} needs a sign-in`,
+          body: `Its provider refused the account's access, so its projects start nothing new. ` +
+            `Sign in again, or turn on Claude Code access for its organization.`,
+        }, run.id),
+      )
+      return `${account} needs a sign-in, held until ${until.toISOString()}, `
+    }
     return `${account} held until ${until.toISOString()}, `
   } catch (error) {
     deps.log(`finish: the hold of ${account} was not recorded: ${(error as Error).message}`)
@@ -826,7 +847,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
   let pauseError: string | null = null
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
     const held = status === RunStatus.Limited && refusal
-      ? await holdLimited(deps, run, refusal)
+      ? await holdLimited(deps, run, refusal, pushes)
       : ``
     await addEvent(
       deps.sql,

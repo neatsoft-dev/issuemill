@@ -251,7 +251,9 @@ describe(`AllGroupsScreen`, () => {
         read: {
           ...READ,
           accounts: [
-            account(`work`, CLIENT, { hold: { until, reason: `usage limit`, failures: false } }),
+            account(`work`, CLIENT, {
+              hold: { until, reason: `usage limit`, failures: false, signIn: false },
+            }),
             account(`home`, PERSONAL),
           ],
         },
@@ -268,7 +270,9 @@ describe(`AllGroupsScreen`, () => {
         read: {
           ...READ,
           accounts: [
-            account(`work`, CLIENT, { hold: { until, reason: `failed`, failures: true } }),
+            account(`work`, CLIENT, {
+              hold: { until, reason: `failed`, failures: true, signIn: false },
+            }),
             account(`home`, PERSONAL),
           ],
         },
@@ -277,6 +281,26 @@ describe(`AllGroupsScreen`, () => {
         `Two lead runs failed in a row. Its projects wait until ${formats.dateTime(until)}.`,
       )
       expect(subtitle()).toBe(`1 of 2 accounts held`)
+    })
+
+    it(`says a refused sign-in holds an account, not a usage limit`, async () => {
+      const until = `2026-11-29T14:00:00.000Z`
+      await mount({
+        read: {
+          ...READ,
+          accounts: [
+            account(`work`, CLIENT, {
+              hold: { until, reason: `sign-in`, failures: false, signIn: true },
+            }),
+            account(`home`, PERSONAL),
+          ],
+        },
+      })
+      expect(text(`all-groups-hold`)).toBe(
+        `Its provider refused the sign-in. Sign in again; its projects wait until ${
+          formats.dateTime(until)
+        }.`,
+      )
     })
 
     it(`lists accounts of no group last, without a group limit, held only by their own hold`, async () => {
@@ -450,7 +474,12 @@ describe(`AllGroupsScreen`, () => {
           ...read,
           accounts: [
             account(`work`, CLIENT, {
-              hold: { until: `2026-11-29T14:00:00.000Z`, reason: `x`, failures: false },
+              hold: {
+                until: `2026-11-29T14:00:00.000Z`,
+                reason: `x`,
+                failures: false,
+                signIn: false,
+              },
             }),
             account(`loose`, null),
           ],

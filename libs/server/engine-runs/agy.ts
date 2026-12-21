@@ -246,7 +246,7 @@ export function readAgyRefusal(
   })
   const refused = failed ||
     stderr.some((line) => line.includes(`AGY_ERROR`) && QUOTA_TEXT.test(line))
-  return refused ? { resetsAt: null, weeklyReset: null } : null
+  return refused ? { resetsAt: null, weeklyReset: null, signIn: false } : null
 }
 
 /** The account identifier used to locate child transcripts. Plain agy needs no folder. */

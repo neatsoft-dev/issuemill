@@ -143,6 +143,7 @@ export async function holdOnTwoFailures(
       until = EXCLUDED.until,
       run_id = EXCLUDED.run_id,
       failures_wait_ms = EXCLUDED.failures_wait_ms,
+      sign_in = false,
       created_at = EXCLUDED.created_at
     WHERE engine_account_holds.until <= ${now}
     RETURNING account`

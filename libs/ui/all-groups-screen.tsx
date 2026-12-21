@@ -276,7 +276,13 @@ function AccountRow(
             class="text-sm text-warning"
             data-e2e="all-groups-hold"
           >
-            {`${account.hold.failures ? L.accountFailHeld : L.accountHeld} `}
+            {`${
+              account.hold.signIn
+                ? L.accountSignInHeld
+                : account.hold.failures
+                ? L.accountFailHeld
+                : L.accountHeld
+            } `}
             <time dateTime={account.hold.until}>{format.dateTime(account.hold.until)}</time>.
           </span>
         )}

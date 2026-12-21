@@ -6,6 +6,7 @@ import {
   DEFAULT_ACCOUNT,
   failureHold,
   limitHold,
+  signInHold,
 } from "@domain/engine"
 import { ownUsage, readAccountHolds } from "@server/engine-queue/own-settings.ts"
 import { readAccountProviders, readProjectAccounts } from "@server/engine-settings/account.ts"
@@ -66,7 +67,7 @@ export async function readAccountUsage(
     }, now)
     const held = holds.get(name)
     const hold = held && held.until > now
-      ? { until: held.until.toISOString(), failures: held.failures }
+      ? { until: held.until.toISOString(), failures: held.failures, signIn: held.signIn }
       : null
     return {
       name,
@@ -77,7 +78,10 @@ export async function readAccountUsage(
       usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
       hold: hold && {
         ...hold,
-        reason: (hold.failures ? failureHold : limitHold)(name, hold.until),
+        reason: (hold.signIn ? signInHold : hold.failures ? failureHold : limitHold)(
+          name,
+          hold.until,
+        ),
       },
       stats: stats.get(name)!,
       week: row ? accountWeek(row.weekly, row.weeklyResetsAt, now) : null,

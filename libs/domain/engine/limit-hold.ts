@@ -66,6 +66,10 @@ const capped = (until: Date, now: Date): Date =>
 export const limitHold = (account: string, until: string): string =>
   `A run of ${account} hit its usage limit; it waits until ${until}`
 
+/** Why an account's projects wait while a sign-in refusal holds it, ISO `until`. */
+export const signInHold = (account: string, until: string): string =>
+  `${account} needs a sign-in: its provider refused access; it waits until ${until}`
+
 /**
  * Why an account's projects wait after two of its lead runs failed in a row (spy4x/issuemill#937),
  * ISO `until`.

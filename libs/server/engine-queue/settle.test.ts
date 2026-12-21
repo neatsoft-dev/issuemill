@@ -174,7 +174,7 @@ Deno.test(`a stopped run queues the item with no attempt counted`, () => {
 Deno.test(`a run refused at the usage limit queues the item with no attempt counted, even its second`, () => {
   expect(settle(RunStatus.Limited, null)).toMatchObject({
     status: QueueStatus.Queued,
-    reason: `refused at the usage limit`,
+    reason: `refused by its provider (usage limit or sign-in), no attempt spent`,
     handoff: `stored`,
     attempts: 0,
   })
@@ -259,7 +259,10 @@ Deno.test(`a rescued failed run keeps the stored handoff, a blank line, then the
 
 Deno.test(`a rescued run refused at the usage limit keeps the section and still costs no attempt`, () => {
   const row = settlement({ status: RunStatus.Limited, result: null }, claimed(), true, RESCUED)
-  expect(row).toMatchObject({ reason: `refused at the usage limit`, attempts: 0 })
+  expect(row).toMatchObject({
+    reason: `refused by its provider (usage limit or sign-in), no attempt spent`,
+    attempts: 0,
+  })
   expect(row?.handoff).toBe(`stored\n\n${RESCUED.join(`\n`)}`)
 })
 

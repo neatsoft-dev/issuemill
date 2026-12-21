@@ -152,7 +152,7 @@ Deno.test(`a failure in the usage limit's words is a refusal until a turn comple
     type: `turn.failed`,
     error: { message: `You've hit your usage limit. Try again later.` },
   })
-  expect(readCodexRefusal([limit])).toEqual({ resetsAt: null, weeklyReset: null })
+  expect(readCodexRefusal([limit])).toEqual({ resetsAt: null, weeklyReset: null, signIn: false })
   expect(readCodexRefusal([JSON.stringify({ type: `error`, message: `usage limit reached` })]))
     .not.toBeNull()
   expect(readCodexRefusal([limit, turn(1, 0, 1)])).toBeNull()

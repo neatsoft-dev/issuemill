@@ -86,7 +86,10 @@ import {
   WEEKLY_ONLY_LINE,
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
-import { LIMIT_REFUSAL_EVENTS } from "@server/engine-runs/testing/limit-refusal.ts"
+import {
+  LIMIT_REFUSAL_EVENTS,
+  SIGN_IN_REFUSAL_EVENTS,
+} from "@server/engine-runs/testing/limit-refusal.ts"
 import {
   AGY_CHILD_ID,
   AGY_CHILD_TRANSCRIPT,
@@ -2216,6 +2219,34 @@ Deno.test(`a refusal that names no reset holds its account until the weekly rese
     })
     const id = await endedLead(w, `spy4x/seed#1`, `exit-code`, words)
     expect(await holds(sql)).toEqual([{ account: `personal`, until: weekly, runId: id }])
+  })
+})
+
+// spy4x/issuemill#1717: a refused sign-in is no usage limit and no failure.
+Deno.test(`a lead refused at its sign-in ends limited, holds its account an hour marked as a sign-in, and pushes a notice`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const weekly = new Date(T0.getTime() + 2 * 86_400_000)
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
+      VALUES ('personal', 100, 60, ${T0}, ${weekly})`
+    const refusal = SIGN_IN_REFUSAL_EVENTS.join(`\n`)
+    const first = await endedLead(w, `spy4x/seed#1`, `exit-code`, refusal)
+    expect((await getRun(sql, first))!.status).toBe(RunStatus.Limited)
+    expect(await sql`SELECT account, until, sign_in AS "signIn" FROM engine_account_holds`)
+      .toEqual([{ account: `personal`, until: new Date(w.clock.at + 3_600_000), signIn: true }])
+    const notices = () =>
+      w.pushed.filter(([push]) => push.title === `personal needs a sign-in`)
+        .map(([push, id]) => [push.kind, id])
+    expect(notices()).toEqual([[PushKind.Notice, first]])
+    // Two more refused leads leave no failure hold: a refusal costs no attempt.
+    await endedLead(w, `spy4x/seed#2`, `exit-code`, refusal)
+    await endedLead(w, `spy4x/seed#3`, `exit-code`, refusal)
+    expect(holdPushes(w)).toEqual([])
+    expect(await sql`SELECT failures_wait_ms AS "waitMs" FROM engine_account_holds`).toEqual([
+      { waitMs: null },
+    ])
+    // Each asks the pusher; `sendPush` holds the notice back after the first of an engine day.
+    expect(notices().length).toBe(3)
   })
 })
 

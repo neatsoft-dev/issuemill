@@ -40,7 +40,7 @@ never holds a project, repository or issue name.
 | `runs.parked`                        | Parked or handed their merge on                                                                  | status `parked`                                              |
 | `runs.waiting`                       | Waited on other issues before it could go on                                                     | status `waiting`                                             |
 | `runs.blocked`                       | Stopped to ask the owner for a decision                                                          | status `blocked`                                             |
-| `runs.failed`                        | Failed, out of time, budget or turns, stopped, or refused at the usage limit                     | `failed`, `timeout`, `budget`, `turns`, `stopped`, `limited` |
+| `runs.failed`                        | Failed, out of time, budget or turns, stopped, or refused at the usage limit or the sign-in      | `failed`, `timeout`, `budget`, `turns`, `stopped`, `limited` |
 | `projects`                           | Repositories a lead run worked an issue in                                                       | the repository of each lead run's `issue`                    |
 | `mergedPrs.total`                    | Merged pull requests a headless run's session names                                              | `engine_session_prs`, `v_sessions`, `engine_pr_stats`        |
 | `mergedPrs.reviewed`                 | Those a session naming them reviewed at least once                                               | `v_sessions.review_rounds`                                   |

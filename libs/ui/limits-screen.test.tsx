@@ -549,6 +549,7 @@ describe(`The accounts`, () => {
           until,
           reason: `A run of personal hit its usage limit`,
           failures: false,
+          signIn: false,
         },
       }],
     })
@@ -574,13 +575,37 @@ describe(`The accounts`, () => {
         group: null,
         projects: [`seed`],
         usage: null,
-        hold: { until, reason: `two lead runs of chatgpt failed in a row`, failures: true },
+        hold: {
+          until,
+          reason: `two lead runs of chatgpt failed in a row`,
+          failures: true,
+          signIn: false,
+        },
       }],
     })
     expect(text(`limits-account-hold`)).toBe(
       `Two lead runs failed in a row. Its projects wait until ${formats.dateTime(until)}.`,
     )
     expect(one(`limits-account-hold`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(until)
+  })
+
+  it(`says a hold after a refused sign-in is one, not a usage limit`, async () => {
+    const until = `2026-11-13T03:00:00.000Z`
+    await mount({
+      accounts: [{
+        name: `personal`,
+        signedIn: true,
+        group: null,
+        projects: [`seed`],
+        usage: null,
+        hold: { until, reason: `personal needs a sign-in`, failures: false, signIn: true },
+      }],
+    })
+    expect(text(`limits-account-hold`)).toBe(
+      `Its provider refused the sign-in. Sign in again; its projects wait until ${
+        formats.dateTime(until)
+      }.`,
+    )
   })
 
   it(`gives personal no warning when its usage is unknown`, async () => {

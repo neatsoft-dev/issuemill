@@ -221,12 +221,12 @@ Deno.test(`readAgyEvents prices at a later batch's init model over an earlier on
 
 Deno.test(`readAgyRefusal reads an AGY_ERROR naming the quota as a refusal without a reset`, () => {
   expect(readAgyRefusal(AGY_TRANSCRIPT, [`[agy] something`, AGY_QUOTA_ERROR]))
-    .toEqual({ resetsAt: null, weeklyReset: null })
+    .toEqual({ resetsAt: null, weeklyReset: null, signIn: false })
   const result = JSON.stringify({
     event: `result`,
     result: { status: `ERROR`, error: `Quota exceeded for this model` },
   })
-  expect(readAgyRefusal([result])).toEqual({ resetsAt: null, weeklyReset: null })
+  expect(readAgyRefusal([result])).toEqual({ resetsAt: null, weeklyReset: null, signIn: false })
 })
 
 Deno.test(`readAgyRefusal ignores a failure that names no quota`, () => {
@@ -247,7 +247,11 @@ Deno.test(`readAgyRefusal ignores an AGY_ERROR quota line the run's own output q
     step_update: { step_index: 2, step_type: `agent_response`, text_delta: AGY_QUOTA_ERROR },
   })
   expect(readAgyRefusal([...AGY_TRANSCRIPT, quoted, AGY_QUOTA_ERROR])).toBeNull()
-  expect(readAgyRefusal([quoted], [AGY_QUOTA_ERROR])).toEqual({ resetsAt: null, weeklyReset: null })
+  expect(readAgyRefusal([quoted], [AGY_QUOTA_ERROR])).toEqual({
+    resetsAt: null,
+    weeklyReset: null,
+    signIn: false,
+  })
 })
 
 const HOME = `/home/owner`

@@ -282,6 +282,15 @@ refusal has been recorded on the engine's host yet: the test fixture
 (`testing/limit-refusal.ts`) is a reconstruction, and its module says from what. Codex and
 Antigravity runs read their refusals differently ([engine-providers.md](engine-providers.md)).
 
+A refusal of the sign-in reads the same way and ends `limited` too (spy4x/issuemill#1717): the
+last line that decides is a `result` with `is_error` or an `assistant` message with
+`is_api_error_message`, and `api_error_status` 401 or 403 (a 403 `oauth_org_not_allowed` is
+Anthropic turning Claude Code access off for the account's organization). Its `signIn` is true,
+it names no reset, and a later normal assistant message, `rate_limit_event` or limit result
+replaces it. The hold lasts one hour ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)),
+and `finish` sends one `Notice` push, `<account> needs a sign-in`, which the push rules hold back
+after the first of an engine day. Codex and Antigravity runs never read one.
+
 ## Inside a run
 
 Every run, the unit and `claude` alike, gets:

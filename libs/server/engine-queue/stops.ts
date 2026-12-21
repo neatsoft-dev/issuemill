@@ -5,7 +5,7 @@
  *
  * @module
  */
-import { failureHold, limitHold, noSignIn } from "@domain/engine"
+import { failureHold, limitHold, noSignIn, signInHold } from "@domain/engine"
 import type { Inputs } from "./mirror.ts"
 
 /** An account's hold row (`engine_account_holds`): its end, and whether failed leads set it. */
@@ -13,6 +13,8 @@ export interface AccountHold {
   until: Date
   /** A hold after two failed lead runs; else a limit refusal's. */
   failures: boolean
+  /** The provider refused the account's sign-in; else a limit refusal's. */
+  signIn: boolean
 }
 
 /** Why nothing starts when no registered project has a lead limit above 0. */
@@ -35,6 +37,7 @@ export function accountStop(
   if (!signedIn) return noSignIn(account)
   if (!hold || hold.until <= now) return null
   const until = hold.until.toISOString()
+  if (hold.signIn) return signInHold(account, until)
   return hold.failures ? failureHold(account, until) : limitHold(account, until)
 }
 

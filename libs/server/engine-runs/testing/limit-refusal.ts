@@ -22,3 +22,13 @@ export const LIMIT_REFUSAL_EVENTS: readonly string[] = [
   `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1793960400,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1793960400},"seven_day":{"utilization":0.72,"resetsAt":1794337200}}},"session_id":"019ac0d2-7a10-7c3e-9b2f-3f6a1d2e4b5c"}`,
   `{"type":"result","subtype":"success","is_error":true,"duration_ms":412,"duration_api_ms":0,"num_turns":1,"result":"You've hit your session limit · resets 3am (Europe/Berlin)","session_id":"019ac0d2-7a10-7c3e-9b2f-3f6a1d2e4b5c","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}`,
 ]
+
+/**
+ * A run Anthropic refused at its sign-in (HTTP 403, `oauth_org_not_allowed`: the account's
+ * organization turned Claude Code access off), as the last two lines of a real run's `events.jsonl`
+ * with the request id, session and event ids, and the usage and cost fields left out.
+ */
+export const SIGN_IN_REFUSAL_EVENTS: readonly string[] = [
+  `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","type":"message","content":[{"type":"text","text":"Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"}]},"error":"oauth_org_not_allowed","is_api_error_message":true,"api_error_status":403,"api_error_code":"oauth_not_allowed_for_organization","api_error_type":"permission_error","api_error_origin":"first_party"}`,
+  `{"type":"result","subtype":"success","is_error":true,"api_error_status":403,"api_error_code":"oauth_not_allowed_for_organization","api_error_type":"permission_error","terminal_reason":"api_error","result":"Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"}`,
+]

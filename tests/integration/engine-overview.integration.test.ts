@@ -9,6 +9,7 @@ import {
   RunMode,
   RUNNING_MAX,
   RUNS_SHOWN,
+  signInHold,
   weeklyPace,
 } from "@domain/engine"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
@@ -1017,12 +1018,21 @@ Deno.test(`Limits tells an account held after two failed leads from one refused 
       until: iso,
       reason: failureHold(`personal`, iso),
       failures: true,
+      signIn: false,
     })
     await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
     expect(await personal()).toEqual({
       until: iso,
       reason: limitHold(`personal`, iso),
       failures: false,
+      signIn: false,
+    })
+    await sql`UPDATE engine_account_holds SET sign_in = true`
+    expect(await personal()).toEqual({
+      until: iso,
+      reason: signInHold(`personal`, iso),
+      failures: false,
+      signIn: true,
     })
   })
 })

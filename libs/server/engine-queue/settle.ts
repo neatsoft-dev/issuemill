@@ -227,7 +227,7 @@ export function settlement(
     case RunStatus.Limited:
       // The limit refused it, not its work: no attempt, and its account waits for the reset.
       return row({
-        reason: `refused at the usage limit`,
+        reason: `refused by its provider (usage limit or sign-in), no attempt spent`,
         handoff: rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
       })
     case RunStatus.Failed:

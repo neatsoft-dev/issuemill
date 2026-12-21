@@ -956,7 +956,13 @@ function AccountList(
                     ? null
                     : (
                       <span class="text-sm text-warning" dir="auto" data-e2e="limits-account-hold">
-                        {`${account.hold.failures ? T.accountFailHeld : T.accountHeld} `}
+                        {`${
+                          account.hold.signIn
+                            ? T.accountSignInHeld
+                            : account.hold.failures
+                            ? T.accountFailHeld
+                            : T.accountHeld
+                        } `}
                         <time dir="auto" dateTime={account.hold.until}>
                           {format.dateTime(account.hold.until)}
                         </time>.

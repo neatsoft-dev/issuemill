@@ -206,9 +206,9 @@ export interface AccountUsage {
   usage: { session: number; weekly: number; readAt: string } | null
   /**
    * The hold on it now, with its end, ISO 8601; `null` for none. `failures`: a hold after two
-   * failed lead runs, else a limit refusal's.
+   * failed lead runs, else a limit refusal's; `signIn`: its provider refused the sign-in.
    */
-  hold: { until: string; reason: string; failures: boolean } | null
+  hold: { until: string; reason: string; failures: boolean; signIn: boolean } | null
   /** Its runs, merged PRs and spend today and in 7 days; absent from an older server: no line. */
   stats?: AccountStats
   /**

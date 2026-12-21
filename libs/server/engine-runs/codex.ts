@@ -362,7 +362,7 @@ export function readCodexRefusal(lines: readonly string[]): LimitRefusal | null 
       refused = true
     }
   }
-  return refused ? { resetsAt: null, weeklyReset: null } : null
+  return refused ? { resetsAt: null, weeklyReset: null, signIn: false } : null
 }
 
 /** How many bytes of the start of `events.jsonl` are read for the thread's id. */

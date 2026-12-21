@@ -125,6 +125,7 @@ export const LIMITS_TEXT = {
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,
   accountHeld: `Refused at its usage limit. Its projects wait until`,
   accountFailHeld: `Two lead runs failed in a row. Its projects wait until`,
+  accountSignInHeld: `Its provider refused the sign-in. Sign in again; its projects wait until`,
   /** Leads the account's project names, each drawn whole after it. */
   accountProjects: `Projects:`,
   accountNoProjects: `No project runs on it.`,

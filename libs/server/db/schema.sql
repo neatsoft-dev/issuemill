@@ -2985,12 +2985,14 @@ CREATE TABLE account_commands (
 
 -- The last hold of each account: no run of it starts before `until`. `failures_wait_ms` NULL: a
 -- limit refusal's hold; set: a hold after two failed lead runs, of that many milliseconds.
+-- `sign_in`: the provider refused the account's sign-in, not its usage limit.
 CREATE TABLE engine_account_holds (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     until TIMESTAMPTZ(3) NOT NULL,
     run_id UUID NOT NULL,
     created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
-    failures_wait_ms INTEGER CHECK (failures_wait_ms > 0)
+    failures_wait_ms INTEGER CHECK (failures_wait_ms > 0),
+    sign_in BOOLEAN NOT NULL DEFAULT false
 );
 
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a

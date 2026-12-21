@@ -54,7 +54,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. A project with no registration has no repository and is left out of both. |
-| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one its provider refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
+| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -805,6 +805,16 @@ no failure hold. Two failed lead runs in a row hold their account in the same ta
 `failures_wait_ms` set ([engine-pause.md](engine-pause.md#a-failing-account-is-held)); a refusal
 that ends later turns such a hold into its own. The Limits page shows the hold, which of the two it
 is and its end under the account.
+
+A refusal of the sign-in (HTTP 401 or 403, spy4x/issuemill#1717) holds its account the same way,
+with `engine_account_holds.sign_in` set and an end of one hour from the refusal, whatever the
+resets: a run refused again after the hour fails at its first request and costs nothing, so the
+engine retries hourly until the owner signs in again. The tick and a read or plan run say
+`<account> needs a sign-in: its provider refused access; it waits until <time>`, and Limits and
+All groups say "Its provider refused the sign-in. Sign in again; its projects wait until <time>."
+`sign_in` follows the same rule as `failures_wait_ms`: a hold that ends later replaces the row's
+kind, an earlier one keeps it, and a failure hold clears it. The queue item's reason, for either
+refusal, is `refused by its provider (usage limit or sign-in), no attempt spent`.
 
 Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
 run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
@@ -1763,7 +1773,7 @@ and a run settled late never reads a run that started after it.
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
 | `waiting`                                        | waiting               | S                                              | H or stored       |
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
-| `limited`                                        | queued, no attempt    | `refused at the usage limit`                   | H or stored; with no S and no H, stored plus the rescue's lines |
+| `limited`                                        | queued, no attempt    | `refused by its provider (usage limit or sign-in), no attempt spent` | H or stored; with no S and no H, stored plus the rescue's lines |
 | `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, stored plus the rescue's lines |
 | `done` on a design the owner has not approved, stored `failed` ([Design approval](#design-approval)) | failed attempt | `design not approved: <why>` | H or stored, plus the section that tells the next run to revise the design |
 
