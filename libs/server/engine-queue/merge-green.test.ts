@@ -978,6 +978,11 @@ for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
 
 // Rows 11 and 12: the title.
 
+Deno.test(`the fresh read holds a batch even after a title change`, () => {
+  held({ title: `[Batch] two fixes` }, `batches need a manual merge commit`)
+  held({ headRefName: `batch/abc` }, `batches need a manual merge commit`)
+})
+
 Deno.test(`a [WIP] title is dropped and the PR does not merge this pass`, async () => {
   const { log, writes } = await run([candidate()], (fake) => {
     fake.mergeViews.set(PR, view({ title: `[WIP] feat: thing` }))

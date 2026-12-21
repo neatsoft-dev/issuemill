@@ -31,6 +31,10 @@ export const GATE_SOURCE = `gate-sweep`
 /** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
 const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
 
+/** A batch must land by merge commit, so the dispatcher must never squash it. */
+export const isBatch = (title: string, branch?: string) =>
+  title.includes(`[Batch]`) || branch?.startsWith(`batch/`) === true
+
 /** The longest error kept for one failed read, in characters. */
 const ERROR_MAX = 300
 
@@ -179,6 +183,7 @@ export async function findGatePassed(
       const view = batch === null ? await github.gateView(pr) : batch
       if (!view) throw new Error(`no answer for ${pr}`)
       if (view instanceof Error) throw view
+      if (isBatch(view.title)) continue
       const head = view.headRefOid
       if (view.author?.login !== install().owner || gatePassedHead(view.comments ?? []) !== head) {
         continue

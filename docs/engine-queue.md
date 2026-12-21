@@ -145,6 +145,7 @@ owner opened in an owner repository (`gh search prs`, at most 1,000, GitHub sear
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
 with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
 saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.
+The sweep lists a title containing `[Batch]` as open but leaves it for a [manual merge](#reviewed-batches).
 Its item is its one closing issue in its own repository, else the PR itself. GitHub lists a renamed
 repository's PRs under its new name, while the engine keeps the old one (`queue_projects`, queue
 items, red mains), so when a listed repository is not registered, the sweep looks up the current
@@ -1082,6 +1083,50 @@ entries name the PR; a PR no item names closes nothing. That issue is closed as 
 No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to #5` closes nothing.
 A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
 read again, so a second pass posts no second comment.
+
+#### Reviewed batches
+
+Use a batch when several reviewed PRs would each need another update to main. One protected PR
+tests their combined tree with the repository's usual parallel CI jobs. This requires a repository
+that allows merge commits and a dispatcher with the batch guard deployed.
+
+1. [Stop the project](engine-projects.md#stop-a-project) with a reason such as `reviewed batch`.
+   Let any in-flight pass and runs finish. Turning off merge on green alone still allows branch
+   updates. Keep other writers off these branches until the batch lands.
+2. From an Issuemill checkout with `ENGINE_OWNER`, `ENGINE_CODE_ROOT` and any `ENGINE_CHECKOUTS`
+   mappings exported, pass the project, **all** required check names separated by commas and the
+   selected PR numbers in merge order. Use a trusted full GitHub checkout with an SSH or HTTPS
+   origin, Git 2.38 or newer, and a signed-in `gh`. Save the JSON manifest privately.
+
+   ```sh
+   deno task engine:batch shop 'ci,browser' 12 15 18
+   ```
+
+   The command reads the live owner PRs against main. Each needs a gate on its exact head, a
+   clean or behind state and successful checks. It skips drafts, WIP, forks, uncertain reads,
+   GitHub and Woodpecker CI changes and conflicts. List stacked PRs parent first. A source
+   containing another open PR's head waits until the batch includes that PR, even for a fork.
+   A shared head is held. Check `held` before proceeding. No included PR means
+   exit 1 and no branch. Each local merge has the previous tip and the source commit as parents.
+   No source branch, index or working file changes. The command never pushes or edits a PR.
+3. In a separate worktree of the printed `branch`, independently review the entire diff from
+   `base` to `head`, including interactions and security. Verify the parents against `included`.
+   Push that exact branch through the usual hooks. Open a PR to main titled `[WIP] [Batch] …`
+   with the manifest and review evidence. Record its own gate on the exact batch head, remove
+   only `[WIP]` and wait for full PR CI. Keep `[Batch]` in the title. The dispatcher's fresh
+   merge decision also holds any branch under `batch/`, even if the title changes.
+4. Immediately before landing, compare `git ls-remote origin refs/heads/main` with `base` and
+   re-read every included PR with `gh pr view <number> -R <repo> --json
+   state,author,isCrossRepository,isDraft,title,baseRefName,headRefOid,comments,statusCheckRollup`.
+   Require each source still open, eligible, reviewed and green at its recorded SHA. Recheck all
+   open heads, including forks, against `git rev-list <base>..<head>` for any new overlap. Verify main
+   is green, the batch gate and full checks are current, and run the normal ownership check in
+   the batch worktree. If any read fails or any head or main moved, stop and rebuild for a fresh
+   review and CI. GitHub pins only the batch head at merge time.
+5. Use `gh pr merge <batch-number> --repo <repo> --merge --match-head-commit <head>`. A squash
+   or rebase would lose ancestry. Verify main contains every included SHA and GitHub marked the
+   included PRs merged. Leave held PRs open. Clear only the stop you set, after landing or
+   abandoning the batch, so individual dispatch resumes.
 
 #### Required checks
 

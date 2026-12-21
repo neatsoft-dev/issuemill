@@ -46,6 +46,14 @@ function github(views: Record<string, unknown>, refs = Object.keys(views)): Fake
 
 const find = (fake: FakeGh) => findGatePassed(ghCli(fake.exec))
 
+Deno.test(`reviewed batches stay open but never enter the squash queue`, async () => {
+  for (const title of [`[Batch] two fixes`, `[WIP] [Batch] two fixes`]) {
+    const result = await find(github({ [PR]: view({ title }) }))
+    expect(result.open).toEqual([PR])
+    expect(result.found).toEqual([])
+  }
+})
+
 Deno.test(`the gate searches mapped repositories and trusts only the operator's PRs and claims`, async () => {
   const vars: Record<string, string> = {
     ENGINE_OWNER: `acme`,

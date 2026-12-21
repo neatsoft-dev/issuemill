@@ -41,6 +41,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:retro`               | The daily retro: expires lessons, then starts one read-only retro run unless a stop holds ([guide](engine-lessons.md#engineretro)) |
 | `engine:retro-sql` | The retro run's one read: a single query as the read-only role `engine_retro`, refusing a second argument or a backslash ([guide](engine-lessons.md#the-retros-database-access)) |
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
+| `engine:batch`               | Prepares a local branch from selected reviewed PRs ([guide](engine-queue.md#reviewed-batches)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](engine-queue.md#when-a-pass-runs)) |
 | `engine:shadow-report`       | History: one UTC day of the shadow tick against the old engine's lead starts, per project, from before the old engine went off, read only ([guide](engine-shadow-report.md)) |
 | `engine:report`              | The daily report of the window from the mirror's tables; `--store` stores it; it pushes nothing ([guide](engine-report.md)) |

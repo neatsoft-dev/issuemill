@@ -31,7 +31,7 @@ import {
 } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
-import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
+import { type GatePassed, gatePassedHead, isBatch } from "./gate-sweep.ts"
 import {
   checkState,
   type ClosingPull,
@@ -482,6 +482,7 @@ export function deciding(commits: readonly MainCommit[]): number | null {
  * run in the order of the table in docs/engine-queue.md, and the first that applies decides. Pure.
  */
 export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Verdict {
+  if (isBatch(view.title, view.headRefName)) return hold(`batches need a manual merge commit`)
   if (view.author?.login !== install().owner) return hold(`its author is not ${install().owner}`)
   if (view.state !== `OPEN`) return hold(`it is ${view.state}`)
   if (view.headRefOid !== pr.head) return hold(`its head moved after the gate`)

@@ -61,6 +61,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-mirror/checkouts.test.ts`,
       `libs/server/engine-runs/docker-label.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
+      `libs/server/engine-queue/batch.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-runs/chat-starter.test.ts`,
@@ -144,6 +145,7 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [
       `libs/server/engine-queue/rescue.test.ts`,
+      `libs/server/engine-queue/batch.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
     ],
   },
