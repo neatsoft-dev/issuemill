@@ -145,6 +145,8 @@ interface Repo {
   limiterExits(code: number): void
   /** Sets `FULL_CHECK=1` in the environment of every push from now on. */
   fullCheck(): void
+  /** Sets `PRE_PUSH_PART_SECONDS` in the environment of every push from now on. */
+  partSeconds(value: string): void
   /** How many heavy.sh slots the pushes took. */
   slots(): Promise<number>
   /** The sha the bare remote holds for a branch, or `` when it has none. */
@@ -180,6 +182,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     let red = { task: ``, output: `` }
     let limiterExit = ``
     let fullCheck = ``
+    let partSeconds = ``
     let upgradeFails = ``
     const cache = `${dir}/cache`
 
@@ -212,6 +215,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           FAKE_HEAVY_LOG: heavyLog,
           FAKE_HEAVY_EXIT: limiterExit,
           FULL_CHECK: fullCheck,
+          PRE_PUSH_PART_SECONDS: partSeconds,
           XDG_CACHE_HOME: cache,
           FAKE_DENO_UPGRADE_FAILS: upgradeFails,
         },
@@ -264,6 +268,9 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
       },
       fullCheck: () => {
         fullCheck = `1`
+      },
+      partSeconds: (value) => {
+        partSeconds = value
       },
       slots: async () => (await Deno.readTextFile(heavyLog)).split(`\n`).filter(Boolean).length,
       remoteSha: async (branch) =>
@@ -331,6 +338,24 @@ Deno.test(`a timed out part refuses the push and names the deadline`, () =>
     const push = await repo.git([`push`, `origin`, `feature`], 124)
     expect(push.code).not.toBe(0)
     expect(push.output).toContain(`test timed out after 1200s.`)
+  }))
+
+Deno.test(`PRE_PUSH_PART_SECONDS raises each part's deadline for a slow, capped machine`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    repo.partSeconds(`3600`)
+    const push = await repo.git([`push`, `origin`, `feature`], 124)
+    expect(push.output).toContain(`test timed out after 3600s.`)
+  }))
+
+Deno.test(`an invalid PRE_PUSH_PART_SECONDS keeps the twenty-minute deadline`, () =>
+  withRepo(async (repo) => {
+    await change(repo)
+    for (const bad of [`0`, `-5`, `12m`, `05`]) {
+      repo.partSeconds(bad)
+      const push = await repo.git([`push`, `origin`, `feature`], 124)
+      expect(push.output).toContain(`test timed out after 1200s.`)
+    }
   }))
 
 Deno.test(`a red check refuses the push and the branch never reaches the remote`, () =>

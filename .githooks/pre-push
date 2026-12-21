@@ -121,8 +121,13 @@ if [ -n "$want" ]; then
   fi
 fi
 
-# The hook limits each check part independently of the test group deadline.
+# The hook limits each check part independently of the test group deadline. A CPU-capped or busy
+# machine needs longer: PRE_PUSH_PART_SECONDS, a whole number of seconds, replaces the default.
 export part_seconds=1200
+case ${PRE_PUSH_PART_SECONDS:-} in
+  '' | 0* | *[!0-9]*) ;;
+  *) part_seconds=$PRE_PUSH_PART_SECONDS ;;
+esac
 deadline_failure() {
   case $1 in
     124) echo "$2 timed out after ${part_seconds}s." ;;
