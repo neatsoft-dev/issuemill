@@ -1605,12 +1605,14 @@ const UNWANTED: ReadonlyMap<string, string> = new Map([
  * gone; or another open PR by the owner that closes one of them, since two PRs for one issue need a
  * person to choose. An issue closed as completed holds nothing: the work may still land. Another
  * author's PR never merges here, so it holds nothing either. A failed or incomplete read holds
- * the merge. Reads nothing when `pr` has no issue. Another PR's closing issues listed under a
- * renamed repository's new name count under `pr`'s.
+ * the merge. Reads nothing when `pr` has no issue. A PR that fixes its repository's red main
+ * skips the open PR read and its holds, so a duplicate PR never holds the fix that unblocks every
+ * other merge. Another PR's closing issues listed under a renamed repository's new name count
+ * under `pr`'s.
  */
 async function issuesHold(
   { github, pulls: openPulls }: MergeSweep,
-  { pr, listedAs }: GatePassed,
+  { pr, listedAs, fixesRedMain }: MergeCandidate,
   issues: readonly string[],
 ): Promise<string | null> {
   if (issues.length === 0) return null
@@ -1621,6 +1623,7 @@ async function issuesHold(
     const unwanted = read.state === `closed` ? UNWANTED.get(read.reason ?? ``) : undefined
     if (unwanted) return `its issue ${issue} is closed as ${unwanted}`
   }
+  if (fixesRedMain) return null
   const repo = repoOf(pr)
   const pulls = openPulls.get(repo) ?? await github.closingPulls(repo).catch(messageOf)
   if (typeof pulls === `string`) return `the open PRs of ${repo} could not be read: ${pulls}`

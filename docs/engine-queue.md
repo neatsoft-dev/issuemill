@@ -926,7 +926,8 @@ merge clears both reads for that repository before close-out. Closing a PR whose
 landed removes only that PR from the shared list. For PRs linked to issues, the pass reads
 open PRs in pages of 100, up to 1,000. Each page must agree on the total and contain distinct
 PRs. A failed or incomplete read, including any PR with more than 100 closing issues, holds
-the merge. The next candidate retries the read.
+the merge. The next candidate retries the read. A PR that fixes its repository's red main reads
+no open PRs, so none of these holds applies to it.
 
 The first row that applies decides. Every PR is read before the
 pass merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
@@ -953,8 +954,8 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
-| It has a linked issue and the open PR or closing issue list is incomplete    | Held until the list is complete              |
-| Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
+| It has a linked issue and the open PR or closing issue list is incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
+| Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the repository still has its turn |
 | Anything else                                                                  | Squash-merged, branch deleted                |

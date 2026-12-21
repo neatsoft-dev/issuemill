@@ -3813,6 +3813,24 @@ Deno.test(`another open PR by the owner for the same issue holds the merge, nami
   expect(log).toEqual([`merge-green: ${PR} held: ${REPO}#6 is open for the same issue ${REPO}#1`])
 })
 
+Deno.test(`a red-main fix merges while another owner PR is open for its issue (#1687)`, async () => {
+  const { writes } = await closingRun(openRest(1), (fake) =>
+    fake.closingPulls.set(REPO, [
+      { number: 6, author: { login: `acme` }, closingIssuesReferences: [closingRef(1)] },
+    ]), candidate({ fixesRedMain: true }))
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`a red-main fix whose issue closed as not planned is still held (#1687)`, async () => {
+  const { log, writes } = await closingRun(
+    openRest(1, `not_planned`),
+    () => {},
+    candidate({ fixesRedMain: true }),
+  )
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`])
+})
+
 Deno.test(`another open PR of a renamed repository for the same issue, listed under the new name, holds the merge`, async () => {
   const pr = candidate({ pr: `acme/tally#485`, item: `acme/tally#481`, listedAs: `acme/abacus` })
   const { log, writes } = await run([pr], (fake) => {
