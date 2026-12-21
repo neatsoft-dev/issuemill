@@ -153,3 +153,31 @@ ${command}`,
   await check({ CI_PREV_COMMIT_REF: `other` }, false)
   await check({ CI_PREV_COMMIT_REFSPEC: `other` }, false)
 })
+
+Deno.test(`every .woodpecker file runs no apt-get, pins its images and explains its frozen installs`, async () => {
+  const problems: string[] = []
+  for await (const entry of Deno.readDir(`.woodpecker`)) {
+    const lines = (await Deno.readTextFile(`.woodpecker/${entry.name}`)).split(`\n`)
+    lines.forEach((line, i) => {
+      const where = `.woodpecker/${entry.name}:${i + 1}`
+      if (line.includes(`apt-get`)) {
+        problems.push(`${where} runs apt-get: use the tools image (infra/ci/tools.dockerfile)`)
+      }
+      const image = line.match(/^\s*(?:- )?image: (?:&\w+ )?(\S+)/)?.[1]
+      if (
+        image && !image.startsWith(`*`) &&
+        !image.startsWith(`docker.io/woodpeckerci/plugin-git:`) &&
+        !/^[^@]+:[^@:/]+@sha256:[0-9a-f]{64}$/.test(image)
+      ) {
+        problems.push(`${where} image ${image} needs a version tag and an @sha256 digest`)
+      }
+      if (
+        line.includes(`deno install --frozen`) &&
+        !lines.slice(Math.max(0, i - 3), i).some((l) => l.includes(`no shared Deno cache`))
+      ) {
+        problems.push(`${where} needs a "no shared Deno cache" comment in the 3 lines before it`)
+      }
+    })
+  }
+  expect(problems).toEqual([])
+})

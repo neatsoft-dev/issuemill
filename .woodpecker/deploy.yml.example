@@ -2,7 +2,7 @@
 #
 # Woodpecker reads only `*.yml` and `*.yaml` in this folder, so this file does nothing. To turn
 # deploys on, rename it to `deploy.yml` and fix the known problems first:
-#   1. `pre-deploy-build` runs `deno task compose ... build` inside the Deno image, which has no
+#   1. `pre-deploy-build` runs `deno task compose ... build` inside the tools image, which has no
 #      Docker client. Never give a step the Docker socket, `volumes` or `privileged`: that hands
 #      every pull request root on the agent host. `deno task deploy` builds the images on the
 #      server already, so the step can go; a check that the images build belongs in kaniko with
@@ -25,7 +25,7 @@ steps:
   # Step 2: Build Docker Images (Production)
   # ============================================================================
   pre-deploy-build:
-    image: denoland/deno:2.9.7
+    image: antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
     environment:
       ENV: prod
       DENO_VERSION:
@@ -85,7 +85,7 @@ steps:
   # Step 3: Deploy to Production
   # ============================================================================
   deploy:
-    image: denoland/deno:2.9.7
+    image: antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
     environment:
       SSH_TO_SERVER:
         from_secret: ssh_to_server
@@ -95,8 +95,7 @@ steps:
         from_secret: ssh_private_key
     commands:
       - echo "Setting up SSH..."
-      # Install rsync and ssh client
-      - apt-get update && apt-get install -y rsync openssh-client
+      # rsync and the ssh client come with the tools image
       # Setup SSH key
       - mkdir -p ~/.ssh
       - echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa

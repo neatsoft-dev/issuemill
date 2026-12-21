@@ -5,7 +5,7 @@
 #
 # It needs `psql`, `pg_dump`, `pg_restore` and `restic` on PATH and a Postgres server where PGUSER
 # may create databases (PGHOST, PGUSER, PGPASSWORD). `deno task test:backup` gives it both: the
-# backup image and a throwaway server (test-local.sh). CI runs it in the Postgres image against
+# backup image and a throwaway server (test-local.sh). CI runs it in the CI tools image against
 # its `postgres` service (.woodpecker/ci.yml, `backup-restore`). The repository is a directory
 # that is removed at the end, and so are the databases it creates.
 set -euo pipefail

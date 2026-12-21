@@ -104,8 +104,8 @@ the host with it.
   `postgres`) and a `valkey/valkey:8.1` service (password `ci-throwaway`, host `valkey`). It waits
   over TCP for both servers, see docs/handoff.md trap 3. The Postgres service runs with `fsync`,
   `synchronous_commit` and `full_page_writes` off: its data is thrown away with the run.
-- `backup-restore` runs `infra/backup/restore.test.sh` in the `postgres:18.6` image against the same
-  Postgres service: it backs a database up with restic, restores it into an empty one and compares
+- `backup-restore` runs `infra/backup/restore.test.sh` in the CI tools image (`pg_dump`,
+  `pg_restore`, `restic`) against the same Postgres service: it backs a database up with restic, restores it into an empty one and compares
   them (docs/backups.md). On PRs it runs for changes to `infra/backup/`, the database schema or
   `ci.yml`. The alert tests run for changes to the rules, their tests or `ci.yml`.
 - `browser` runs two checks in sequence:
@@ -264,7 +264,9 @@ curl -s https://hub.docker.com/v2/repositories/antonshubin/template-ci/tags/1 | 
 ## Publish the CI tools image
 
 The separate public image `antonshubin/template-ci-tools` contains command-line tools for
-non-browser steps. To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),
+non-browser steps: `check`, `integration`, `backup-restore` and `runtimes` in `ci.yml`, `check` in
+`wip.yml` and `changelog` in `release.yml` run in it, pinned by tag and digest, so no step installs
+packages with `apt-get`. To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),
 including the digest of any changed base image. Keep the build context (`infra/ci`) free of
 application files. After review and merge, tag the exact recipe on main from the repository root:
 
@@ -277,16 +279,18 @@ git tag "ci-tools-$hash" origin/main && git push origin "refs/tags/ci-tools-$has
 [The workflow](../.woodpecker/ci-tools.yml) checks ancestry and the hash before building and
 testing the tools. Only crane receives the release login. The guard catches mistakes, since the
 tagged commit itself supplies the workflow. Never move a tag. After publication, get the digest
-with `crane digest "antonshubin/template-ci-tools:$hash"`. Adopt the image in a separate change
-using `antonshubin/template-ci-tools:<hash>@sha256:<digest>`.
+with `crane digest "antonshubin/template-ci-tools:$hash"`. Then replace the `image:` value in
+those steps (and the `&tools` anchor in `ci.yml`) with
+`antonshubin/template-ci-tools:<hash>@sha256:<digest>`. Every `deno install --frozen` line says why
+it has no shared Deno cache: the repository is untrusted in Woodpecker, volumes are disabled.
 
 ## Changing the Deno version
 
-Change the tag in every `image: denoland/deno:<version>` line of `ci.yml` and `wip.yml`, and the
-release URL and SHA-256 in `runtimes`, then pin a Seed CI image with the same Deno version in the
+Publish a CI tools image with the new Deno version and pin it in `ci.yml`, `wip.yml` and
+`release.yml` (above), then pin a Seed CI image with the same Deno version in the
 four browser steps of `ci-browser.yml` (above). `ready` in `ci-browser.yml` pins the Deno image by
 tag and digest: update both. Keep them equal to `DENO_VERSION` in `infra/envs/.env.example` and
-`Dockerfile.base`. Bump the CI tools image above with the same Deno version.
+`Dockerfile.base`. The CI tools image holds the Deno version of those steps.
 
 ## Running the steps locally
 

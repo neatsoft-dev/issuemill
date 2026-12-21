@@ -119,10 +119,9 @@ steps:
     # /changelog and its docs' dates: the MPA image is built without .git. It runs repository code
     # (deno task changelog), so it holds no secret, like the build steps. The clone holds the whole
     # history, so the task fetches nothing; it fails rather than write an empty changelog.
-    image: denoland/deno:2.9.7@sha256:fa335acdf6b72106eda2cb6a8cb5f4187e7630e357467489db4b2e7352d5e432
+    image: antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
     depends_on: [guard]
     commands:
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
       - deno task changelog
 
   build-base:

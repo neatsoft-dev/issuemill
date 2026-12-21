@@ -110,13 +110,13 @@ clone:
 steps:
   check:
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
-    # their own; the Deno image has no git. On a pull request, `deno task test` also diffs the head
-    # against the target branch the clone fetched and runs only the test files whose imports reach
+    # their own, and the tools image has git. On a pull request, `deno task test` also diffs the
+    # head against the target branch the clone fetched and runs only the test files whose imports reach
     # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot. A title
     # edit uses CI_PIPELINE_FILES instead. Other events run them all.
-    image: denoland/deno:2.9.7
+    image: &tools antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
     commands:
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
       - |
           if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
@@ -145,7 +145,7 @@ steps:
       - gitleaks git --redact --verbose --no-banner .
 
   integration:
-    image: denoland/deno:2.9.7
+    image: *tools
     when: *stack_when
     environment:
       DB_HOST: postgres
@@ -159,7 +159,7 @@ steps:
     commands:
       # On a pull request, the task runs only the test files whose imports reach a change, which it
       # finds with git, as `check` does.
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
       - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
       # Wait over TCP. Postgres first runs a temporary server that listens on a unix socket only,
       # so a successful TCP connection means the real server is up (docs/handoff.md, trap 3).
@@ -184,16 +184,17 @@ steps:
       # The test files run four at a time. Each works in a schema, database or key prefix of its
       # own, so they never meet; one after another they took 15 to 18 minutes. `--no-check`: the
       # `check` step this one depends on already type-checked `tests` (about 45 seconds here).
-      # Woodpecker's log stamps each command's line with its start time, so apt, install, the wait
+      # Woodpecker's log stamps each command's line with its start time, so install, the wait
       # for services and the tests each show their own time.
       - DENO_JOBS=4 deno task test:integration --parallel --no-check
     depends_on: [check]
 
   backup-restore:
     # Backs a database up and restores it (infra/backup/restore.test.sh) with the database image's
-    # own pg_dump, in databases it creates and drops. The image has no restic; Debian's package is
-    # of the same 0.18 line as the one in the backup image (infra/backup/Dockerfile).
-    image: postgres:18.6
+    # own pg_dump, in databases it creates and drops. The tools image has pg_dump 18.6 and restic
+    # from Debian's package, of the same 0.18 line as the one in the backup image
+    # (infra/backup/Dockerfile).
+    image: *tools
     when:
       - event: pull_request
         path: &backup_paths
@@ -209,7 +210,6 @@ steps:
       PGUSER: tester
       PGPASSWORD: ci-throwaway
     commands:
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends restic
       - infra/backup/restore.test.sh
     depends_on: [check]
 
@@ -233,11 +233,11 @@ steps:
 
   runtimes:
     # Starts the API, the worker and the website on Deno, Node and Bun, and checks each answers
-    # (tests/runtimes/smoke.sh, #623). The Node image gets Deno and Bun from their release zips,
-    # checked against their SHA-256. The script works in its own copy of the checkout, so it runs
+    # (tests/runtimes/smoke.sh, #623). The tools image has Deno and Node; Bun comes from its release
+    # zip, checked against its SHA-256. The script works in its own copy of the checkout, so it runs
     # beside the other steps of its stage without sharing a build or vapid.json. It runs when
     # the stack's steps do (`stack_when`): not on a push to `main`.
-    image: docker.io/library/node:26.13.0-bookworm@sha256:fa52d1669505e29b58c042875b1d65c229e0787a3610fd52869b22b68e480853
+    image: *tools
     when: *stack_when
     environment:
       DB_HOST: postgres
@@ -250,14 +250,10 @@ steps:
       KV_PASSWORD: ci-throwaway
     commands:
       - |
-          apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/deno.zip https://github.com/denoland/deno/releases/download/v2.9.7/deno-x86_64-unknown-linux-gnu.zip
-          echo "c6527f24f4b16031d3ae4fa9f658d5f11534c8d84ce7dc8502420280919c3490  /tmp/deno.zip" | sha256sum -c -
-          unzip -q -o /tmp/deno.zip -d /usr/local/bin
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip
           echo "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c  /tmp/bun.zip" | sha256sum -c -
           unzip -q -o -j /tmp/bun.zip bun-linux-x64/bun -d /usr/local/bin
-          chmod +x /usr/local/bin/deno /usr/local/bin/bun
+          chmod +x /usr/local/bin/bun
       - deno --version && node --version && bun --version
       # smoke.sh copies the checkout with git, which refuses a repository another user owns.
       - git config --global --add safe.directory "$$PWD"
@@ -411,7 +407,7 @@ steps:
 
 services:
   postgres:
-    image: postgres:18.6-alpine
+    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
     environment:
       POSTGRES_USER: tester
       POSTGRES_PASSWORD: ci-throwaway
@@ -424,6 +420,6 @@ services:
     commands:
       - docker-entrypoint.sh postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
   valkey:
-    image: valkey/valkey:8.1
+    image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
     commands:
       - valkey-server --requirepass ci-throwaway
