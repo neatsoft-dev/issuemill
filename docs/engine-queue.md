@@ -173,9 +173,15 @@ blockers, and a planning run that ends re-ranks the queue. The pass then drops o
 of that row, leaves the row as the other process wrote it, keeps everything else it decided, and
 the next pass reads the row again. The final save of each changed queue row also checks the row's
 version, its `updated_at`: it writes the row only when that is still what the pass read, or the
-pass's own start time, which every earlier write of the same pass stamps. It never inserts again a
-row another process deleted, and an item new to the pass loses to a row another process made for
-the same issue. What the pass logs:
+pass's own start time, which every earlier write of the same pass stamps. Every writer of a queue
+row moves its `updated_at`, the alias rename and the rescue's lease extension included, so the
+check sees each change, with one exception: the reason a reopened design gets (`reopenRefused`,
+`design-approval.ts`). It runs at the start of a tick, before the tick's lock, so it can overlap
+another tick's pass, and it keeps `updated_at` because a blocked row's `updated_at` is the key the
+owner's answer joins on (`answered.ts`). Only the transaction's `REPEATABLE READ` catches that
+change, so #1740 must handle it before dropping that level. It never inserts again a row another
+process deleted, and an item new to the pass loses to a row another process made for the same
+issue. What the pass logs:
 
 - a queue row it saves, lands after a merge or a release, or clears of a settled watch: the line
   `kept <item> as it changed during the pass`. A merge it did not land records no release. The

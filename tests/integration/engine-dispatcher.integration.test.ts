@@ -1011,16 +1011,20 @@ Deno.test(`a run with no answer extends its lease, is rescued and its brief name
   await withSchema(async (sql) => {
     const id = uuidV7()
     await queueRow(sql, QueueStatus.Claimed, id, PAST)
-    await sql`UPDATE queue_items SET handoff = 'Older handoff'`
+    await sql`UPDATE queue_items SET handoff = 'Older handoff',
+      updated_at = ${new Date(NOW.getTime() - 60_000)}`
     const asked: unknown[] = []
     let lease: Date | null = null
+    let version: Date | null = null
     await settleOf(sql, id, RunStatus.Failed, null, undefined, async (run, issue) => {
       asked.push(run.id, run.cwd, run.startedAt, issue)
       lease = (await claimOf(sql)).lease_until
+      ;[{ version }] = await sql`SELECT updated_at AS version FROM queue_items`
       return RESCUED
     })
     expect(asked).toEqual([id, CWD, NOW, ISSUE])
     expect(lease).toEqual(new Date(NOW.getTime() + STOP_TIMEOUT_SEC * 1000))
+    expect(version).toEqual(NOW)
     expect(await settledOf(sql)).toMatchObject({
       status: QueueStatus.Queued,
       reason: `failed: no answer`,

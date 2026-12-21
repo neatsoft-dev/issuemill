@@ -561,7 +561,7 @@ async function onePass(deps: TickDeps, dry: boolean): Promise<TickResult | null>
     } else {
       // Renamed repositories first: every later step sees refs under their registered names.
       const canon = await repoAliases(tx, deps.github, lines)
-      lines.push(...await mergeAliases(tx, rows, canon))
+      lines.push(...await mergeAliases(tx, rows, canon, now))
       lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
       lines.push(...await landReleases(tx, rows, deps.github, live, now))
       inputs.mergeAfter.push(...afterMerge(rows))

@@ -108,14 +108,15 @@ export async function repoAliases(
 /**
  * Moves the rows left under an alias to the registered name, and rewrites aliased refs in what
  * each row waits on. A row under an alias is deleted when the registered name has a row, which
- * keeps its state; otherwise it is renamed. A claimed row waits until its run ends. With every ref
- * under its registered name this changes nothing, so a second run is a no-op. Returns one line per
- * change.
+ * keeps its state; otherwise it is renamed, which stamps the pass's time. A claimed row waits
+ * until its run ends. With every ref under its registered name this changes nothing, so a second
+ * run is a no-op. Returns one line per change.
  */
 export async function mergeAliases(
   tx: postgres.TransactionSql,
   rows: Rows,
   canon: Canon,
+  now: Date,
 ): Promise<string[]> {
   if (canon === asIs) return []
   const lines: string[] = []
@@ -137,8 +138,8 @@ export async function mergeAliases(
       const done = await unlessChanged(
         tx,
         (inner) =>
-          inner`UPDATE queue_items SET issue = ${issue}, project = ${projectOf(issue)}
-               WHERE id = ${item.id}`,
+          inner`UPDATE queue_items SET issue = ${issue}, project = ${projectOf(issue)},
+                 updated_at = ${now} WHERE id = ${item.id}`,
       )
       if (!done) {
         lines.push(keptLine(alias))

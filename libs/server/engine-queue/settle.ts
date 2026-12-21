@@ -335,7 +335,8 @@ export async function settleRun(
   let rescued: string[] = []
   if (deps.rescue && needsRescue(run)) {
     const lease = new Date(deps.now().getTime() + STOP_TIMEOUT_SEC * 1000)
-    await sql`UPDATE queue_items SET lease_until = GREATEST(lease_until, ${lease})
+    await sql`UPDATE queue_items SET lease_until = GREATEST(lease_until, ${lease}),
+        updated_at = ${deps.now()}
       WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
     try {
       rescued = await deps.rescue(run, item.issue)

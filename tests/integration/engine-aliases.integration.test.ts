@@ -60,7 +60,7 @@ async function aliasPass(sql: postgres.Sql, github: GitHub) {
       changed: new Set(),
       handoffGone: new Set(),
     }
-    lines.push(...await mergeAliases(tx, rows, canon))
+    lines.push(...await mergeAliases(tx, rows, canon, NOW))
     for (const issue of rows.changed) await saveUnlessChanged(tx, rows.items.get(issue)!, NOW)
     return { canon, lines, rows }
   }) as { canon: Canon; lines: string[]; rows: Rows }
@@ -78,6 +78,18 @@ Deno.test(`a stale row under a repository's new name is renamed to its registere
     expect(await stored(sql)).toEqual([
       { issue: `acme/old#5`, project: `old`, status: QueueStatus.Waiting },
     ])
+  })
+})
+
+Deno.test(`a renamed row's version moves to the pass's time, so a late save sees the change`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await row(sql, `acme/new#5`, QueueStatus.Waiting)
+    await sql`UPDATE queue_items SET updated_at = ${new Date(NOW.getTime() - 60_000)}`
+    const { rows } = await aliasPass(sql, ghCli(renamed().exec))
+    expect([...rows.changed]).toEqual([])
+    const [{ updatedAt }] = await sql`SELECT updated_at AS "updatedAt" FROM queue_items`
+    expect(updatedAt).toEqual(NOW)
   })
 })
 
