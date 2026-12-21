@@ -3348,6 +3348,22 @@ Deno.test(`group pool keeps Read and Plan on group Claude and switches writes on
   })
 })
 
+Deno.test(`#1797 a held Claude account blocks both direct and fallback reads before launch`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    await heldBefore(w, null, 60_000)
+    for (const cwd of [INPUT.cwd, CODEX_INPUT.cwd]) {
+      expect(await start(w.deps, { ...INPUT, cwd })).toMatchObject({
+        accountUnavailable: true,
+        body: { success: false },
+      })
+    }
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+  })
+})
+
 Deno.test(`a group pool is optional but an unconfigured group never borrows personal`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

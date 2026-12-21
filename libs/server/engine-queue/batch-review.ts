@@ -50,27 +50,39 @@ export async function batchReview(
   exec: Exec,
   scan: SecretScan,
 ): Promise<string | null> {
+  // Only validated project names, fixed roles and local labels reach the log. Even a git
+  // exception can carry patch contents and a launcher refusal can name private accounts.
+  let context = `batch review`
+  let stage = `invalid input`
+  const fail = (reason: string) => {
+    starter.log(`${context}: ${reason}`)
+    return `failed` as const
+  }
   try {
-    if (!RepositoryName.allows(project) || !OID.test(base) || !OID.test(head)) return `failed`
+    if (!RepositoryName.allows(project) || !OID.test(base) || !OID.test(head)) return fail(stage)
+    context += `: ${project}`
+    stage = `checkout unavailable`
     const cwd = checkoutOf(project)
     const ids = previous === null ? [] : previous.split(`,`)
     if (ids.length > REVIEWS.length || ids.some((id) => !/^[0-9a-f-]{36}$/.test(id))) {
-      return `failed`
+      return fail(`invalid review progress`)
     }
     let pending = false
     let patch: string | undefined
     for (const [index, review] of REVIEWS.entries()) {
+      context = `batch review: ${project} ${review.role}`
       const name = `batch ${review.role} ${base} ${head}`
       const verdict = `${review.pass} ${base} ${head}`
       if (ids[index]) {
+        stage = `run lookup failed`
         const run = await getRun(sql, ids[index])
         if (
           !run || run.name !== name || run.cwd !== cwd || run.mode !== RunMode.Read ||
           run.resumeId || run.allow.length
-        ) return `failed`
+        ) return fail(`run mismatch`)
         const deadline = run.startedAt.getTime() + PLAN_DEADLINE_SEC * 1000
         if (run.status === RunStatus.Running) {
-          if (starter.now().getTime() >= deadline) return `failed`
+          if (starter.now().getTime() >= deadline) return fail(`review expired`)
           pending = true
           continue
         }
@@ -80,10 +92,11 @@ export async function batchReview(
           result?.subtype !== `success` || result.status !== `done` || result.summary !== verdict ||
           result.injection !== null || result.alert !== null || result.needs_owner !== null ||
           result.denied || !Array.isArray(result.noticed) || result.noticed.length
-        ) return `failed`
+        ) return fail(`verdict did not pass`)
         continue
       }
       if (patch === undefined) {
+        stage = `diff read failed`
         patch = await stepsOf(exec).step(`reading batch diff`, [
           `git`,
           `--no-replace-objects`,
@@ -101,16 +114,19 @@ export async function batchReview(
         ])
         if (
           !patch.startsWith(`diff --git `) || patch.length > 100_000 || patch.includes(`�`) ||
-          /^Binary files |^GIT binary patch|^.*mode 160000$|^index .* 160000$/m.test(patch) ||
-          !await scan(patch)
-        ) return `failed`
+          /^Binary files |^GIT binary patch|^.*mode 160000$|^index .* 160000$/m.test(patch)
+        ) return fail(`unsupported diff`)
+        stage = `secret scan did not pass`
+        if (!await scan(patch)) return fail(stage)
       }
+      stage = `launch checks failed`
       const started = await startRoom(sql, starter)({ project, issue: null }, async () => {
         if (await guard(starter) || (await readGroupHolds(sql, starter.now())).has(project)) {
           return
         }
+        stage = `launch error`
         const id = uuidV7()
-        const { body } = await starter.start({
+        const { body, accountUnavailable } = await starter.start({
           id,
           name,
           cwd,
@@ -131,7 +147,8 @@ ${verdict}
 
 ${patch}`,
         })
-        return body.success ? id : `failed`
+        if (body.success) return id
+        return fail(accountUnavailable ? `no eligible reviewer account` : `launch refused`)
       })
       if (started === `failed`) return `failed`
       if (!started) return ids.join(`,`) || null
@@ -140,6 +157,6 @@ ${patch}`,
     }
     return pending ? ids.join(`,`) : `passed`
   } catch {
-    return `failed`
+    return fail(stage)
   }
 }

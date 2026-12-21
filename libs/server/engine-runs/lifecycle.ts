@@ -144,11 +144,14 @@ export interface EngineDeps {
 /** A command's outcome: its exit code and the one JSON value it prints. */
 export interface Outcome {
   code: number
+  /** Internal launch signal. Keep private account details in the CLI body only. */
+  accountUnavailable?: boolean
   body: { success: true; output: unknown } | { success: false; error: string }
 }
 
 const ok = (output: unknown, code = 0): Outcome => ({ code, body: { success: true, output } })
 const fail = (error: string, code = 1): Outcome => ({ code, body: { success: false, error } })
+const unavailable = (error: string): Outcome => ({ ...fail(error), accountUnavailable: true })
 
 /** A run that is younger than this may still be starting its unit, so it is never closed. */
 const YOUNG_MS = 60_000
@@ -292,14 +295,16 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     await readAccountProvider(deps.sql, signIn.account),
     pool,
   )
-  if (!placement) return fail(`no eligible account in the group pool for ${MODE_NAMES[input.mode]}`)
+  if (!placement) {
+    return unavailable(`no eligible account in the group pool for ${MODE_NAMES[input.mode]}`)
+  }
   const { account, provider } = placement
   if (input.account && input.account !== account) {
     return fail(`--account does not match the selected project account`)
   }
   if (pool || input.account) {
     const hold = await readAccountGroupHold(deps.sql, account, deps.now())
-    if (hold) return fail(hold)
+    if (hold) return unavailable(hold)
   }
   if (input.mode === RunMode.Read || input.mode === RunMode.Plan) {
     const [held] = await deps.sql<{ until: Date; failures: boolean; signIn: boolean }[]>`
@@ -308,7 +313,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
        WHERE account = ${account} AND until > ${deps.now()}`
     if (held) {
       const reason = held.signIn ? signInHold : held.failures ? failureHold : limitHold
-      return fail(reason(account, held.until.toISOString()))
+      return unavailable(reason(account, held.until.toISOString()))
     }
   }
   const agents = await hostAgents(deps, account)

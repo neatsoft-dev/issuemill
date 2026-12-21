@@ -4,7 +4,7 @@ import type postgres from "postgres"
 import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { ANSWER } from "@server/engine-runs/testing/sample.ts"
-import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import type { StarterDeps } from "./starter.ts"
 import { batchReview } from "./batch-review.ts"
 
@@ -17,17 +17,37 @@ const NOW = new Date(`2026-11-01T01:00:00Z`)
 function setup() {
   const starts: StartInput[] = []
   const rows = new Map<string, postgres.Row>()
-  const state = { slots: 2, safe: true, diff: DIFF, now: NOW, refused: false }
+  const log: string[] = []
+  const state = {
+    slots: 2,
+    safe: true,
+    diff: DIFF,
+    now: NOW,
+    unavailable: false,
+    refused: false,
+    throws: false,
+  }
   const sql = Object.assign(
     (query: TemplateStringsArray, id: string) =>
       Promise.resolve(query.join(``).includes(`SELECT * FROM runs WHERE id`) ? [rows.get(id)] : []),
     { begin: () => Promise.resolve(starts.length < state.slots) },
   ) as unknown as postgres.Sql
   const starter = {
+    log(line: string) {
+      log.push(line)
+    },
     oldEngineState: () => Promise.resolve(`inactive`),
     deployRefusal: () => Promise.resolve(null),
     now: () => state.now,
-    start(input: StartInput) {
+    async start(input: StartInput): Promise<Outcome> {
+      if (state.throws) throw new Error(input.brief)
+      if (state.unavailable || state.refused) {
+        return {
+          code: 1,
+          body: { success: false, error: `private account detail` },
+          accountUnavailable: state.unavailable,
+        }
+      }
       starts.push(input)
       rows.set(input.id!, {
         ...input,
@@ -35,11 +55,7 @@ function setup() {
         started_at: NOW,
         deadline_sec: input.deadlineSec,
       })
-      return Promise.resolve(
-        state.refused
-          ? { code: 1, body: { success: false, error: `account unavailable` } }
-          : { code: 0, body: { success: true, output: { id: input.id } } },
-      )
+      return { code: 0, body: { success: true, output: { id: input.id } } }
     },
   } as StarterDeps
   const review = (previous: string | null = null, base = BASE, head = HEAD) =>
@@ -56,8 +72,42 @@ function setup() {
     row.result = { ...ANSWER, subtype: `success`, summary }
     return row
   }
-  return { review, starts, state, finish }
+  return { review, starts, state, finish, log }
 }
+
+Deno.test(`#1797 a missing read account is distinct from a reviewer rejection`, async () => {
+  const { review, starts, state, finish, log } = setup()
+  state.unavailable = true
+  expect(await review()).toBe(`failed`)
+  expect(starts).toEqual([])
+  expect(log).toEqual([`batch review: shop code: no eligible reviewer account`])
+  state.unavailable = false
+  const both = await review()
+  expect(starts.length).toBe(2)
+  finish(`VISIBLE`, 1)
+  expect(await review(both)).toBe(`failed`)
+  expect(log.at(-1)).toBe(`batch review: shop design: verdict did not pass`)
+})
+
+Deno.test(`batch failures report only the stage, never the patch or launcher error`, async () => {
+  const { review, state, log } = setup()
+  state.diff = `unsupported patch`
+  expect(await review()).toBe(`failed`)
+  state.diff = DIFF
+  state.safe = false
+  expect(await review()).toBe(`failed`)
+  state.safe = true
+  state.refused = true
+  expect(await review()).toBe(`failed`)
+  state.throws = true
+  expect(await review()).toBe(`failed`)
+  expect(log).toEqual([
+    `batch review: shop code: unsupported diff`,
+    `batch review: shop code: secret scan did not pass`,
+    `batch review: shop code: launch refused`,
+    `batch review: shop code: launch error`,
+  ])
+})
 
 Deno.test(`both independent reviews must pass for the same project, base and combined head`, async () => {
   const { review, starts, finish } = setup()
@@ -139,7 +189,4 @@ Deno.test(`no room defers review and unsafe or incomplete patches never reach a 
     expect(await review()).toBe(`failed`)
   }
   expect(starts).toEqual([])
-  state.diff = DIFF
-  state.refused = true
-  expect(await review()).toBe(`failed`)
 })
