@@ -10,6 +10,7 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -821,5 +822,80 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
       stale: 0,
       errors: [],
     })
+  })
+})
+
+/** The `engine_change` hints `act` sends in the test's schema (see `hintsDuring`). */
+const hints = (sql: postgres.Sql, schema: string, fake: FakeGh, at: Date) =>
+  hintsDuring(sql, schema, () => checkWaiting(deps(sql, fake), at))
+
+Deno.test(`a read that wrote rows and opened asks sends one engine_change hint`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    // 8 waiting rows inserted and 8 asks opened; no check carries an error.
+    expect(await hints(sql, schema, github(), NOW)).toEqual([16])
+  })
+})
+
+Deno.test(`a second identical read sends no engine_change hint`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS))).toEqual([])
+  })
+})
+
+Deno.test(`a read skipped inside 10 minutes sends no engine_change hint`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS - 1))).toEqual([])
+  })
+})
+
+Deno.test(`a read where an item left sends one engine_change hint`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    fake.waitingIssues.set(SHOP, fake.waitingIssues.get(SHOP)!.slice(1))
+    // One row gone and its ask closed.
+    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS))).toEqual([2])
+  })
+})
+
+Deno.test(`a repository read failing the first time sends one engine_change hint, again none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    fake.failing.add(DOTFILES)
+    // Its check's error goes from none to text; its rows and asks stay.
+    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS))).toEqual([1])
+    expect(await hints(sql, schema, fake, later(2 * WAITING_EVERY_MS))).toEqual([])
+  })
+})
+
+Deno.test(`a project no longer read sends one engine_change hint`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    await sql`DELETE FROM queue_projects WHERE project = 'shop'`
+    // 7 rows deleted, its check deleted and its 7 asks closed.
+    expect(await hints(sql, schema, fake, later(WAITING_EVERY_MS))).toEqual([15])
+  })
+})
+
+Deno.test(`a stale run decision closing sends one engine_change hint`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    await queued(sql, `${SHOP}#2`, QueueStatus.Done)
+    await ask(sql, `run:${uuidV7()}`, `${SHOP}#2`)
+    expect(await hints(sql, schema, fake, later(1))).toEqual([1])
   })
 })

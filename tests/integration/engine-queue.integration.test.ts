@@ -363,6 +363,8 @@ Deno.test(`a pass announces one change at its commit, and a dry pass none`, asyn
   })
 })
 
+// The fixture records a waiting read at NOW, so the waiting read before the lock is skipped and
+// sends nothing either.
 Deno.test(`a pass that cannot take the lock announces nothing`, async () => {
   await withSchema(async (sql, _app, schema) => {
     await liveShop(sql)

@@ -103,7 +103,8 @@ at least 1 is dropped.
 The [transcript import](engine-import.md) announces on the same channel, after a pass that changed
 rows, and so do a run's writes ([engine-runs.md](engine-runs.md#units-and-state)), a tick pass that
 took the lock, a red main's claim, fix-issue link and removal, and every release save that changed
-a row ([engine-queue.md](engine-queue.md#what-a-pass-writes)).
+a row ([engine-queue.md](engine-queue.md#what-a-pass-writes)), and the tick's
+[waiting read](engine-waiting.md#the-tick-step) after a call that changed rows.
 
 The channel is shared by everything connected to the same database, so a second instance on that
 database hears the same notifications.

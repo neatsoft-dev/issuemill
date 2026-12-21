@@ -207,7 +207,8 @@ keys are ignored.
 1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, an
    answer or Undo on "Needs you", and a run's start, note, read of its events, usage reading and
    end ([engine-runs.md](engine-runs.md#units-and-state)), and the queue's tick pass, red-main and
-   release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
+   release writes ([engine-queue.md](engine-queue.md#what-a-pass-writes)) and a waiting read that
+   changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The first notice or Postgres subscription starts a one-second window. Later notices join it
    without extending it. The API refreshes the overview and sends one hint with the group id
    `engine` to every operator's sockets. Changes during that work start another window once it

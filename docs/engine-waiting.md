@@ -67,6 +67,11 @@ outside the pass's transaction (so the `gh` calls hold no lock on the queue):
 3. **Repositories no longer read** lose their rows and checks, and their open GitHub asks close.
 4. **Stale decisions** close (below), on every pass, gated or not.
 
+A call that changed rows sends one `engine_change` hint at its end, after its writes committed
+([engine-mirror.md](engine-mirror.md#change-notifications)). A re-read that finds the same rows and
+a new check time alone change nothing and send none; a check's error appearing, going or changing
+counts.
+
 Nothing in the step fails the pass: each failure is a line in the tick's output. `engine:tick`
 prints the step under `waiting`:
 

@@ -19,6 +19,7 @@ import {
   WAITING_PULLS_LIMIT,
 } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
@@ -63,7 +64,9 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  * `waiting_checks.checked_at` is under {@link WAITING_EVERY_MS} old, or while another call holds
  * its session lock. Each repository's read replaces its rows, mirrors them into `asks` and records
  * its check time, in one transaction; a failed read records its error and keeps its old rows. Rows,
- * checks and open GitHub asks of repositories no longer read go. Never throws.
+ * checks and open GitHub asks of repositories no longer read go. A call that changed rows sends one
+ * `engine_change` hint at the end, after every write committed; an unchanged re-read or a new check
+ * time alone sends none. Never throws.
  */
 export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<WaitingOutcome> {
   const out: WaitingOutcome = {
@@ -75,6 +78,7 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
     stale: 0,
     errors: [],
   }
+  const total = { changed: 0 }
   let lock: postgres.ReservedSql | undefined
   try {
     // A session lock on a connection of its own: it is held across the GitHub calls, outside any
@@ -84,7 +88,7 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
       SELECT pg_try_advisory_lock(hashtext('engine-waiting:' || current_schema())) AS locked`
     if (locked) {
       try {
-        await readAll(deps, now, out)
+        await readAll(deps, now, out, total)
       } finally {
         await lock`SELECT pg_advisory_unlock(hashtext('engine-waiting:' || current_schema()))`
       }
@@ -95,9 +99,16 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
     lock?.release()
   }
   try {
-    out.stale += await closeStaleDecisions(deps.sql, now)
+    const stale = await closeStaleDecisions(deps.sql, now)
+    out.stale += stale
+    total.changed += stale
   } catch (error) {
     out.errors.push(`waiting: could not close stale decisions: ${message(error)}`)
+  }
+  try {
+    await announceEngineChange(deps.sql, total.changed)
+  } catch (error) {
+    out.errors.push(`waiting: could not announce the change: ${message(error)}`)
   }
   return out
 }
@@ -118,7 +129,12 @@ async function waitingRepos(sql: postgres.Sql): Promise<string[]> {
 const projectOf = (repo: string) => repo.split(`/`)[1]
 
 /** The gated read of every repository, counted into `out`; throws on a database failure. */
-async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promise<void> {
+async function readAll(
+  deps: WaitingDeps,
+  now: Date,
+  out: WaitingOutcome,
+  total: { changed: number },
+): Promise<void> {
   const { sql, github } = deps
   const [{ last }] = await sql<{ last: Date | null }[]>`
     SELECT MAX(checked_at) AS last FROM waiting_checks`
@@ -144,18 +160,25 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
         now.getTime(),
       )
       const synced = await sql.begin(async (tx) => {
-        await tx`DELETE FROM waiting WHERE project = ${project}`
+        const before = await tx<WaitingRow[]>`DELETE FROM waiting WHERE project = ${project}
+          RETURNING kind, title, url, reason, author, since`
+        const after: WaitingRow[] = []
         for (const row of rows) {
-          await tx`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+          after.push(
+            ...await tx<WaitingRow[]>`INSERT INTO waiting
+              (project, kind, title, url, reason, author, since)
             VALUES (${row.project}, ${row.kind}, ${row.title}, ${row.url}, ${row.reason},
               ${row.author}, ${new Date(row.since)})
-            ON CONFLICT (project, url) DO NOTHING`
+            ON CONFLICT (project, url) DO NOTHING
+            RETURNING kind, title, url, reason, author, since`,
+          )
         }
         const synced = await syncGithubAsks(tx, project, rows, now, cut.length === 0)
         const gone = await closeGoneRedActions(tx, repo, pulls, now)
-        await saveCheck(tx, repo, now, null)
-        return { ...synced, gone }
+        const check = await saveCheck(tx, repo, now, null)
+        return { ...synced, gone, changed: rowsChanged(before, after) + check }
       })
+      total.changed += synced.opened + synced.closed + synced.gone + synced.changed
       if (cut.length) out.errors.push(`waiting: ${repo}: cut ${cut.join(` and `)}`)
       out.opened += synced.opened
       out.closed += synced.closed
@@ -164,24 +187,57 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
       out.rows += rows.length
     } catch (error) {
       const text = message(error).slice(0, ERROR_MAX)
-      await saveCheck(sql, repo, now, text)
+      total.changed += await saveCheck(sql, repo, now, text)
       out.errors.push(`waiting: could not read ${repo}: ${text}`)
     }
   }
   const projects = repos.map(projectOf)
-  await sql`DELETE FROM waiting WHERE project <> ALL(${projects}::text[])`
-  await sql`DELETE FROM waiting_checks WHERE repo <> ALL(${repos}::text[])`
-  out.closed += await closeGithubAsksOutside(sql, projects, now)
+  total.changed += (await sql`DELETE FROM waiting WHERE project <> ALL(${projects}::text[])`).count
+  total.changed += (await sql`DELETE FROM waiting_checks WHERE repo <> ALL(${repos}::text[])`).count
+  const closed = await closeGithubAsksOutside(sql, projects, now)
+  out.closed += closed
+  total.changed += closed
 }
 
-function saveCheck(
+/** A `waiting` row without its project, as a read writes it. */
+interface WaitingRow {
+  kind: string
+  title: string
+  url: string
+  reason: string
+  author: string
+  since: Date
+}
+
+const rowKey = (row: WaitingRow) =>
+  JSON.stringify([row.kind, row.title, row.url, row.reason, row.author, row.since.getTime()])
+
+/** How many rows `before` and `after` do not share, compared on every column. */
+function rowsChanged(before: readonly WaitingRow[], after: readonly WaitingRow[]): number {
+  const a = new Set(before.map(rowKey))
+  const b = new Set(after.map(rowKey))
+  return [...a].filter((key) => !b.has(key)).length + [...b].filter((key) => !a.has(key)).length
+}
+
+/**
+ * Stores `repo`'s check. Answers 1 when its `error` changed (a missing row has none) and 0 when
+ * only its time did: the page reads the error, a new time alone is no news.
+ */
+async function saveCheck(
   sql: postgres.Sql | postgres.TransactionSql,
   repo: string,
   now: Date,
   error: string | null,
-) {
-  return sql`INSERT INTO waiting_checks (repo, checked_at, error) VALUES (${repo}, ${now}, ${error})
-    ON CONFLICT (repo) DO UPDATE SET checked_at = excluded.checked_at, error = excluded.error`
+): Promise<number> {
+  const [{ changed }] = await sql<{ changed: boolean }[]>`
+    WITH old AS (SELECT error FROM waiting_checks WHERE repo = ${repo}),
+    saved AS (
+      INSERT INTO waiting_checks (repo, checked_at, error)
+      VALUES (${repo}, ${now}, ${error}::text)
+      ON CONFLICT (repo) DO UPDATE SET checked_at = excluded.checked_at, error = excluded.error
+      RETURNING 1)
+    SELECT (SELECT error FROM old) IS DISTINCT FROM ${error}::text AS changed FROM saved`
+  return changed ? 1 : 0
 }
 
 /** A row's options, each label and detail cut to what an ask's option holds. */

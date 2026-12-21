@@ -555,7 +555,9 @@ Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHu
 of `tick_decisions` and `tick_passes` older than 30 days. A held pass also prunes
 `tick_load_holds` on that schedule. A dry run rolls back all writes. A pass that took the lock
 announces `engine_change` once at its commit ([engine-mirror.md](engine-mirror.md#change-notifications)),
-so an open page shows its decisions; a dry run and a pass that did not get the lock announce nothing.
+so an open page shows its decisions; a dry run and a pass that did not get the lock announce nothing
+themselves. The [waiting read](engine-waiting.md#the-tick-step) runs before the lock and sends its
+own hint when it changed rows, whether or not the pass then gets the lock.
 
 The same 30 days, measured from the pass start, apply to inactive queue history.
 
