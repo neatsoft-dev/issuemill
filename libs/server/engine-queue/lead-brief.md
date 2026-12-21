@@ -43,7 +43,7 @@ Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
   step is a child, file it in the library's repository with this issue's labels except
   `in-progress` (and milestone, if the library has it), its body naming its dependency floors
   ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
-- Before you file any issue, search the repo's open issues for one that changes the same
+- Before you file any issue, search the repo's open issues for one changing the same
   source module, leaving out `manual`, `needs-decision`, `p4-low` and `p5-someday`, and link the new
   one to the newest match with `agent-run link <new> --blocked-by <open>`. Translation catalogs,
   routes, the nav and shared docs count as no module.
@@ -129,8 +129,8 @@ The issue is one of these kinds → read its rules in `{{install}}/docs/engine-l
 "By kind of change", before you write the brief, and put them in it: a `design` issue, a flaky
 test, a screen, a change a person sees, focus, keyboard, form validation, overflow or layout, a
 parity rule, code moved into another process, a demo video, a library bump, a generated file, a
-size budget or a renamed test, a library child, a new member of an exported `ts-libs` or
-`preact-components` type.
+size budget or a renamed test, a library child, a library proposal, a new member of an exported
+`ts-libs` or `preact-components` type.
 
 ### Review and merge
 
@@ -140,8 +140,7 @@ size budget or a renamed test, a library child, a new member of an exported `ts-
   call with the full brief.
 - Until 2026-12-22 (the implementer trial), the `implementer` runs on `sonnet` (`flash` in
   Antigravity); `preact-components`, auth, crypto, secrets, billing and `implementer-xhigh` keep
-  `opus` (`pro`). Prefer a reviewer of another vendor whose CLI is signed in for the repository's
-  account.
+  `opus` (`pro`). Prefer a reviewer of another vendor signed in for the repo's account.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit). Resolve
   each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
   a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the

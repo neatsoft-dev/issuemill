@@ -87,6 +87,7 @@ const LEAD_BRIEF_KINDS = [
   `A library bump`,
   `A generated file, a size budget or a renamed test`,
   `A library child`,
+  `A library proposal`,
   `A new member of an exported \`ts-libs\` or \`preact-components\` type`,
 ]
 

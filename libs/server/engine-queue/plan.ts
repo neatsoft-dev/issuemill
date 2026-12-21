@@ -61,12 +61,14 @@ export function byDue(milestones: readonly Milestone[]): Milestone[] {
 /**
  * Whether an issue may be queued: by the owner (`ENGINE_OWNER`), without `manual`,
  * `needs-decision` or `in-progress`, at any priority. `ours` passes over `in-progress`: the old
- * engine's own claim, or a stale one.
+ * engine's own claim, or a stale one. `needs-consumer` (a library proposal no issue waits on)
+ * keeps an issue out unless `wanted`: an issue waits on it.
  */
-export function isCandidate(issue: Issue, ours = false): boolean {
+export function isCandidate(issue: Issue, ours = false, wanted = false): boolean {
   if (issue.author.login !== install().owner) return false
   const labels = issue.labels.map((label) => label.name)
-  const never = ours ? NEVER.filter((name) => name !== `in-progress`) : NEVER
+  const never = (ours ? NEVER.filter((name) => name !== `in-progress`) : NEVER)
+    .concat(wanted ? [] : [`needs-consumer`])
   return !labels.some((name) => never.includes(name))
 }
 

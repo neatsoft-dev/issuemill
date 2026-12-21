@@ -73,6 +73,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   and whether the app can take it. A floor it cannot take yet (a new major version of a package it
   pins lower) names the issue that lifts it, and this issue gets
   `agent-run link <issue> --blocked-by <that issue>` too.
+- **A library proposal** (an addition to Seed, `ts-libs` or `preact-components`) that no open issue
+  waits on and the owner did not ask for: build nothing. Add the label `needs-consumer`
+  (`gh label create needs-consumer --repo <owner/repo> --force` first), comment why on the issue
+  and end `failed`. The plan skips it until an issue waits on it or the owner removes the label. A
+  library bug is no proposal.
 - **A new member of an exported `ts-libs` or `preact-components` type** that apps or the other
   library fill in (props, labels, formatters): it ships optional, with an English default for a
   label; a required one needs a major release. For a `ts-libs` type that `preact-components` passes
@@ -91,6 +96,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   library raised since that pin, and an app that cannot take one wakes on the release with nothing
   to do: two such runs cost 40 minutes in one week
   ([#1337](https://github.com/spy4x/issuemill/issues/1337)).
+- **`needs-consumer` on a library proposal.** Each repeat run on a proposal no issue waits on
+  costs a run and ends `failed`.
 - **A merged PR that references the issue.** A fix PR without a `Closes #n` line leaves its issue
   open.
 - **Neighbours and the second neighbour check.** The PR that collides is often opened after the

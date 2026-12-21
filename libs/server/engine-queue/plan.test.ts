@@ -467,3 +467,18 @@ Deno.test(`each focus repository's plan is kept apart, the tooling fixes with th
     [`spy4x/seed`, [`spy4x/seed#2`, `spy4x/seed#3`]],
   ])
 })
+
+Deno.test(`needs-consumer keeps an issue out unless wanted, and never past another never-label`, () => {
+  expect(isCandidate(issue(1, [`needs-consumer`]))).toBe(false)
+  expect(isCandidate(issue(1, [`needs-consumer`]), false, true)).toBe(true)
+  expect(isCandidate(issue(1, [`needs-consumer`, `manual`]), false, true)).toBe(false)
+})
+
+Deno.test(`the plan skips a p4-low proposal labelled needs-consumer and keeps a p4-low bug`, () => {
+  const focus = {
+    repo: `acme/shop`,
+    issues: [issue(1, [`p4-low`, `needs-consumer`]), issue(2, [`p4-low`, `bug`])],
+    milestones: [],
+  }
+  expect(buildPlan(focus, [], none).map((c) => c.issue)).toEqual([`acme/shop#2`])
+})

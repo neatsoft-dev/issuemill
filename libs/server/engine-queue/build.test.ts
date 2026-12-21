@@ -378,6 +378,19 @@ Deno.test(`what a focus item waits on in another repository is queued first, thr
   expect(fake.calls.some((argv) => argv.includes(`stranger/x`))).toBe(false)
 })
 
+Deno.test(`a waiting item's blocker labelled needs-consumer is still queued as an unblock item`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#7`, fake.view(issue(7, [`needs-consumer`]), `acme/seed`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`] }),
+  )
+  await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)
+  expect(rows.items.get(`acme/seed#7`)).toMatchObject({
+    source: `unblock:acme/shop#1`,
+    status: QueueStatus.Queued,
+  })
+})
+
 Deno.test(`a blocker of a project that is not registered is not queued`, async () => {
   const fake = fakeGh()
   fake.views.set(`acme/gone#4`, fake.view(issue(4), `acme/gone`))

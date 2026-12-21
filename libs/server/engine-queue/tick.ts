@@ -284,7 +284,7 @@ async function check(
   if (view.state !== `OPEN`) return { kind: DecisionKind.Dropped, reason: `closed` }
   const stale = !ours && isUnblock(item.source) && hasLabel(view, `in-progress`) &&
     (await staleClaims(github, repoOf(item.issue), [view], now)).length > 0
-  if (!isCandidate(view, ours || stale)) {
+  if (!isCandidate(view, ours || stale, isUnblock(item.source))) {
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
   }
   if (direct) return { stale }

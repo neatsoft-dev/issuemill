@@ -2040,10 +2040,11 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
 - **A run's action** (an ask of kind `action` sourced `run:<run id>`, still open), and the item
   blocked on that run, if there is one. An item blocked on another run stays blocked.
 
-The plan and the start check refuse an issue labelled `needs-decision`, and one labelled
-`in-progress` unless they count the label as the engine's own claim, as they do for an item that
-names a run. So before its transaction, with the answered decisions, the tick removes from the
-issue of each item a live Mark done would queue:
+The plan and the start check refuse an issue labelled `needs-decision`, one labelled
+`needs-consumer` (a library proposal no issue waits on) unless the item is an unblock item, and
+one labelled `in-progress` unless they count the label as the engine's own claim, as they do for
+an item that names a run. So before its transaction, with the answered decisions, the tick
+removes from the issue of each item a live Mark done would queue:
 
 - `needs-decision`, always;
 - `in-progress`, when the item is a marked-done blocked item that names no run. A lead's label
