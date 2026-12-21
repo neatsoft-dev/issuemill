@@ -690,6 +690,10 @@ export const NO_ROOM: LeadRoom = {
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   batches?: BatchPorts
+  /** Deferred PRs keyed by ref and saved batches keyed by repository, oldest first. */
+  deferred?: Map<string, string>
+  /** Batch publications still holding their repository lock, joined at dispatcher shutdown. */
+  publications?: Map<string, Promise<void>>
   github: GitHub
   /** Woodpecker, for the red pipelines. */
   ci: CiPipelines
@@ -1465,7 +1469,7 @@ async function pushHold(pr: MergeCandidate, view: MergeView, main: MainRead, dep
 }
 
 /** A batch can hold or defer a head. Recheck it before acting or diagnosing a stale pipeline. */
-async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
+async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep, deferConflict: boolean) {
   const repo = repoOf(pr.pr)
   const pull = deps.snapshots.get(pr.pr)
   if (
@@ -1481,6 +1485,7 @@ async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
   if (pull.mergeable === `CONFLICTING` && !pr.failurePause && !deps.mainTurn(pr.pr)) {
     return { line: MAIN_WAIT, checks, pending: false }
   }
+  if (pull.mergeable === `CONFLICTING` && deferConflict) return Defer.Conflict
   if (pull.mergeable !== `MERGEABLE`) return null
   // A failed wip can keep GitHub's rollup red after the full checks pass. Leave a
   // running wip to the fresh read so pipeline cleanup still sees it.
@@ -1569,7 +1574,7 @@ async function settlePull(
   }
   let pending: Tally | undefined
   if (defer.includes(Defer.Merge)) {
-    const snapshot = await snapshotDecision(pr, deps)
+    const snapshot = await snapshotDecision(pr, deps, defer.includes(Defer.Conflict))
     if (typeof snapshot === `number`) return snapshot
     if (snapshot) {
       if (snapshot.pending) {
@@ -1614,6 +1619,7 @@ async function settlePull(
     return [`${pr.pr} ${await settleRed(pr, view, main, decided.urls, deps)}`]
   }
   if (decided.act === MergeAct.MergeMain) {
+    if (defer.includes(Defer.Conflict)) return Defer.Conflict
     return [`${pr.pr} ${await settleMergeMain(pr, view, deps)}`]
   }
   if (decided.act === MergeAct.DropWip) {
@@ -1743,6 +1749,7 @@ export async function mergeGreen(
 ): Promise<void> {
   const queue = ports.mainQueue ?? new Map<string, string>()
   const began = ports.now()
+  const deferred = ports.deferred ?? new Map<string, string>()
   const open = candidates.filter((pr) => pr.stopped === null)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
   for (const [ref, head] of queue) if (active.get(ref) !== head) queue.delete(ref)
@@ -1788,6 +1795,10 @@ export async function mergeGreen(
     deps.log(oneLine(`${SOURCE}: held ${count} PR(s) of ${project}: ${projectStopped(why)}`))
   }
   const pending = await deps.batches?.pending() ?? []
+  const saved = new Set(pending)
+  for (const [ref, head] of deferred) {
+    if (active.get(ref) !== head && !saved.has(ref)) deferred.delete(ref)
+  }
   if (open.length === 0 && !pending.length) return
   const refused = await guard(deps)
   if (refused) {
@@ -1805,37 +1816,67 @@ export async function mergeGreen(
   if (refs.length && !deps.signal?.aborted) {
     deps.snapshots = await deps.github.mergeSnapshots(refs).catch(() => new Map())
   }
+  // Even a slow prefetch leaves at least five seconds for inspection and fifteen for actions.
+  // Measure the full pass from began, including the last in-flight merge and its close-out.
+  const start = Math.max(began.getTime(), ports.now().getTime() - 10_000)
+  const elapsed = () => ports.now().getTime() - start
   // Inspect deferred requests in order so a pending head frees its turn for the next waiter.
   if (rank.size) open.sort((a, b) => (rank.get(a.pr) ?? rank.size) - (rank.get(b.pr) ?? rank.size))
-  let left = 0
-  const stopped = (count: number) => {
-    if (!deps.signal?.aborted) return false
-    left += count
-    return true
+  const priority = new Map([...deferred.keys()].map((ref, i) => [ref, i]))
+  if (priority.size) {
+    open.sort((a, b) =>
+      (priority.get(a.pr) ?? priority.size) - (priority.get(b.pr) ?? priority.size)
+    )
   }
+  let left = 0
   /** One repository's PRs, in rank order, one after another; a branch update off the pass is not. */
   const lane = async (
     repo: string,
     open: MergeCandidate[],
     state: BatchState | null,
     save: (state: BatchState | null) => Promise<void>,
+    publishing: () => void,
   ) => {
+    const pinned = new Set(state && `plan` in state ? state.sources.map((source) => source.pr) : [])
+    if (pinned.size) open.sort((a, b) => Number(pinned.has(b.pr)) - Number(pinned.has(a.pr)))
+    const remaining = new Set(open)
+    const yieldLane = () => {
+      for (const pr of remaining) deferred.set(pr.pr, pr.head)
+      left += remaining.size
+    }
+    const stopped = () => {
+      if (!deps.signal?.aborted && elapsed() < 30_000) return false
+      // A landed batch may have no source refs left to promote on the next pass.
+      if (state && `plan` in state) deferred.set(repo, state.plan.head)
+      yieldLane()
+      return true
+    }
+    const conflicts: MergeCandidate[] = []
     const merging: MergeCandidate[] = []
     const unknown: MergeCandidate[] = []
     const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
     const record = (pr: MergeCandidate, deferred: Defer | null) => {
       if (!deferred) {
+        remaining.delete(pr)
         reserved.get(repoOf(pr.pr))?.delete(pr.pr)
         return
       }
-      if (deferred === Defer.Merge) merging.push(pr)
+      if (deferred === Defer.Conflict) conflicts.push(pr)
+      else if (deferred === Defer.Merge) merging.push(pr)
       else if (deferred === Defer.Unknown) unknown.push(pr)
       else behind.push({ pr, outOfDate: deferred === Defer.OutOfDate })
     }
-    for (const [index, pr] of open.entries()) {
-      if (stopped(open.length - index + merging.length + unknown.length + behind.length)) return
-      record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
+    const first = [Defer.Unknown, Defer.Merge, Defer.Behind]
+    if (deps.batches && (pinned.size || open.length >= 3)) first.push(Defer.Conflict)
+    for (const pr of open) {
+      if (stopped()) return
+      // Reserve the second half for work already identified, including an existing plan.
+      if (elapsed() >= 15_000 && !pinned.has(pr.pr)) break
+      deferred.delete(pr.pr)
+      record(pr, await settleOrLog(pr, deps, first))
     }
+    if (stopped()) return
+    deferred.delete(repo)
     const busy = deps.updates?.has(repo) || deps.mainAttempted.has(repo)
     if (busy && state && `plan` in state) return
     if (deps.batches && !deps.signal?.aborted && !busy) {
@@ -1844,6 +1885,7 @@ export async function mergeGreen(
       if (
         await autoBatch(deps.batches, state, save, {
           repo,
+          publishing,
           ready,
           now: deps.now,
           log: deps.log,
@@ -1889,27 +1931,41 @@ export async function mergeGreen(
         })
       ) return
     }
-    for (const [index, pr] of merging.entries()) {
-      if (stopped(merging.length - index + unknown.length + behind.length)) return
-      const held = deps.pushes.get(repoOf(pr.pr))
+    for (const pr of conflicts) {
+      if (stopped()) return
+      record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Merge, Defer.Behind]))
+    }
+    for (const pr of merging) {
+      if (stopped()) return
+      const held = deps.pushes.get(repo)
       if (held) {
         deps.log(oneLine(`${SOURCE}: ${pr.pr} held: ${held}`))
         record(pr, null)
         continue
       }
+      // A previous merge invalidated main. One read can now hold all remaining green heads.
+      if (deps.snapshots.has(pr.pr)) {
+        const why = mainHold(await readMain(repo, deps), pr)
+        if (why) {
+          deps.log(oneLine(`${SOURCE}: ${pr.pr} held: ${why}`))
+          record(pr, null)
+          continue
+        }
+      }
       record(pr, await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind]))
     }
     if (unknown.length > 0) {
-      if (stopped(unknown.length + behind.length)) return
+      if (stopped()) return
       await deps.wait(UNKNOWN_WAIT_MS)
-      for (const [index, pr] of unknown.entries()) {
-        if (stopped(unknown.length - index + behind.length)) return
+      for (const pr of unknown) {
+        if (stopped()) return
         record(pr, await settleOrLog(pr, deps, [Defer.Behind]))
       }
     }
     const behindUpdated = new Set<string>()
-    for (const [index, { pr, outOfDate }] of behind.entries()) {
-      if (stopped(behind.length - index)) return
+    for (const { pr, outOfDate } of behind) {
+      if (stopped()) return
+      remaining.delete(pr)
       const repo = repoOf(pr.pr)
       if (deps.mainAttempted.has(repo)) {
         deferMain(pr.pr)
@@ -1920,13 +1976,33 @@ export async function mergeGreen(
       await settleOrLog(pr, deps, [], behindUpdated, outOfDate)
       reserved.get(repo)?.delete(pr.pr)
     }
+    yieldLane()
   }
-  const lanes = Map.groupBy(open, (pr) => repoOf(pr.pr))
+  const lanes = new Map<string, MergeCandidate[]>()
+  for (const ref of deferred.keys()) lanes.set(ref.split(`#`)[0], [])
+  for (const [repo, prs] of Map.groupBy(open, (pr) => repoOf(pr.pr))) lanes.set(repo, prs)
   for (const repo of pending) if (!lanes.has(repo)) lanes.set(repo, [])
   await Array.fromAsync(pooledMap(MERGE_LANES, lanes, async ([repo, prs]) => {
-    if (!deps.batches) return await lane(repo, prs, null, async () => {})
-    await deps.batches.locked(repo, (state, save) => lane(repo, prs, state, save))
+    if (deps.publications?.has(repo)) {
+      deps.log(`${SOURCE}: ${repo} waiting for batch publication`)
+      return
+    }
+    if (!deps.batches) return await lane(repo, prs, null, async () => {}, () => {})
+    const publishing = Promise.withResolvers<void>()
+    const done = deps.batches.locked(
+      repo,
+      (state, save) => lane(repo, prs, state, save, publishing.resolve),
+    )
       .catch((error) => deps.log(oneLine(`${SOURCE}: ${repo} held: ${messageOf(error)}`)))
+    const publications = deps.publications
+    if (!publications) return await done
+    await Promise.race([
+      done,
+      publishing.promise.then(() => {
+        publications.set(repo, done.finally(() => publications.delete(repo)))
+        deps.log(`${SOURCE}: ${repo} batch publication started off the pass`)
+      }),
+    ])
   }))
   if (deps.updates) {
     const seconds = ((deps.now().getTime() - began.getTime()) / 1000).toFixed(1)
@@ -1937,7 +2013,8 @@ export async function mergeGreen(
     )
   }
   if (left > 0) {
-    deps.log(`${SOURCE}: stopping, ${left} PR(s) left for the next pass`)
+    const why = deps.signal?.aborted ? `stopping` : `time budget reached`
+    deps.log(`${SOURCE}: ${why}, ${left} PR(s) left for the next pass`)
     return
   }
   for (const ref of queue.keys()) if (!waiting.has(ref)) queue.delete(ref)
@@ -1953,6 +2030,8 @@ enum Defer {
   Behind = 3,
   /** Its merge failed as out of date: re-read and merge main after its repository's merges. */
   OutOfDate = 4,
+  /** A batch must get a chance before an unrelated branch update takes the repository. */
+  Conflict = 5,
 }
 
 /** {@link settlePull} with its lines, or its failure, logged; why it deferred `pr`, or `null`. */

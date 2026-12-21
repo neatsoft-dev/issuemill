@@ -87,6 +87,7 @@ export function batchStore(db: postgres.ReservedSql, now: () => Date) {
 
 interface Sweep {
   repo: string
+  publishing(): void
   ready: MergeCandidate[]
   inspect(pr: MergeCandidate, base?: string): Promise<Source | null>
   refresh(): void
@@ -119,6 +120,7 @@ export async function autoBatch(
   }
   const { git } = ports
   let batch = state
+  let publishing = false
   const hold = async (active: Active) => {
     log(`#${active.pr} held by owner label`)
     if (!active.ownerHeld) {
@@ -133,6 +135,8 @@ export async function autoBatch(
     !await sweep.stopped() && await ports.enabled(project, required, items)
   const fallback = async () => {
     sweep.refresh()
+    // An unsupported or failed plan can use the entire pass. Leave time for singles next time.
+    if (!batch) await save({ retryAt: now().getTime() + RETRY_AFTER })
     return !await enabled()
   }
   const release = async (why: string, merged = false) => {
@@ -234,6 +238,8 @@ export async function autoBatch(
     }
     if (!pr) {
       if (!await enabled()) return true
+      publishing = true
+      sweep.publishing()
       batch.pr = await git.publish(plan)
       await save(batch)
       log(`published #${batch.pr}`)
@@ -269,6 +275,7 @@ export async function autoBatch(
     if (!await enabled()) return true
     await save({ retryAt: now().getTime() + RETRY_AFTER })
     await git.cleanup(batch.plan, batch.pr)
-    return await fallback()
+    // A detached publication still owns the lock. Singles must run on a fresh pass.
+    return publishing || await fallback()
   }
 }

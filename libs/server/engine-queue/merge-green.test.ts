@@ -134,6 +134,8 @@ const listed = (over: Partial<MergeCandidate> = {}) =>
 
 /** The fakes of one {@link mergeGreen}, which {@link run} hands to `setup` before the pass. */
 interface Fakes {
+  now?: () => Date
+  deferred?: Map<string, string>
   gh: FakeGh
   ci: ReturnType<typeof fakeCi>
   heads: ReturnType<typeof fakeRedHeads>
@@ -178,8 +180,9 @@ async function run(
     mainQueue: fakes.mainQueue,
     previousBases: fakes.previousBases,
     updates: fakes.updates,
+    deferred: fakes.deferred,
     checkouts: fakes.checkouts ?? null,
-    now: () => ROOM_NOW,
+    now: fakes.now ?? (() => ROOM_NOW),
     wait: fakes.wait ?? (() => Promise.resolve()),
     signal: fakes.signal,
     log: (line) => log.push(line),
@@ -1950,6 +1953,52 @@ Deno.test(`#1566 pending heads across repositories share one batch without PR or
   expect(writes).toEqual([])
   expect(log).toHaveLength(3)
   expect(log.every((line) => line.endsWith(`held: 1 check(s) are not green`))).toBe(true)
+})
+
+Deno.test(`#1566 one fresh main hold after a merge covers the remaining green snapshots`, async () => {
+  const pulls = Array.from({ length: 130 }, (_, i) => candidate({ pr: `${REPO}#${i + 5}` }))
+  const { fake, log, writes } = await run(pulls, (gh) => {
+    batch(gh, pulls.map((_, i) => snapshot({ number: i + 5 }, `SUCCESS`)))
+    for (const { pr } of pulls) gh.mergeViews.set(pr, view())
+    onMerge(gh, () => gh.mainCommits.set(REPO, [commit(`PENDING`)]))
+  })
+  expect(log.filter((line) => line.includes(`no commit of main`))).toHaveLength(129)
+  expect(writes).toEqual([mergeOf()])
+  expect(repoReads(fake).main).toHaveLength(2)
+  expect(fake.calls.filter((args) => args[2] === `view`)).toHaveLength(1)
+})
+
+Deno.test(`#1566 slow snapshot prefetch leaves time to act on a freshly verified head`, async () => {
+  let now = ROOM_NOW
+  const { writes } = await run([candidate()], (gh, fakes) => {
+    fakes.now = () => now
+    batch(gh, [snapshot({}, `SUCCESS`)])
+    const exec = gh.exec
+    gh.exec = (args, options) => {
+      if (args[4]?.includes(`mergeStateStatus`)) now = new Date(ROOM_NOW.getTime() + 32_000)
+      return exec(args, options)
+    }
+  })
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#1566 a long merge finishes and yields to waiting heads before new arrivals`, async () => {
+  const deferred = new Map<string, string>()
+  let now = ROOM_NOW
+  const pulls = [5, 6, 7].map((n) => candidate({ pr: `${REPO}#${n}` }))
+  const pass = (open: MergeCandidate[]) =>
+    run(open, (gh, fakes) => {
+      fakes.now = () => now
+      fakes.deferred = deferred
+      for (const { pr } of open) gh.mergeViews.set(pr, view())
+      onMerge(gh, () => now = new Date(now.getTime() + 35_000))
+    })
+  const first = await pass(pulls)
+  expect(first.writes).toEqual([mergeOf()])
+  expect(first.log.at(-1)).toContain(`2 PR(s) left for the next pass`)
+  const second = await pass([candidate({ pr: `${REPO}#8` }), ...pulls.slice(1)])
+  expect(second.writes).toEqual([mergeOf(`6`)])
+  expect([...deferred.keys()]).toEqual([`${REPO}#7`, `${REPO}#8`])
 })
 
 Deno.test(`#1566 130 green heads on red main or BEHIND need only the winner's fresh PR read`, async () => {

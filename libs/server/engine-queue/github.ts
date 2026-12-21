@@ -1144,11 +1144,10 @@ export interface GitHub {
    */
   linkBlockedBy(ref: string, blocker: string): Promise<{ open: boolean; title: string | null }>
   /**
-   * The URLs of the pull requests named in `text` whose checks still run, one `gh` call per
-   * distinct pull request, one after another. A `gh` error or unreadable output counts as not
-   * pending, so a hiccup never holds an item forever.
+   * The URLs of the pull requests named in `text` whose checks still run, in mention order.
+   * One pass shares successful reads across handoffs. Unreadable checks fail open for this item.
    */
-  pendingChecks(text: string): Promise<string[]>
+  pendingChecks(text: string, known?: Map<string, boolean>, stop?: AbortSignal): Promise<string[]>
   /**
    * {@link GitHub.issueState} with the reason a closed issue closed, `null` when GitHub gives none.
    * Throws on any failure but a 404 or 410, and on an answer it cannot read.
@@ -2084,23 +2083,32 @@ export function ghCli(exec: Exec): GitHub {
       }
       return { open: found.state === `open`, title: found.title ?? null }
     },
-    async pendingChecks(text) {
+    async pendingChecks(text, known = new Map<string, boolean>(), stop) {
       const pulls = new Map(
         [...text.matchAll(PULL_REF)].map(([, repo, n]) =>
           [`https://github.com/${repo}/pull/${n}`, { repo, n }] as const
         ),
       )
-      const pending: string[] = []
-      for (const [url, { repo, n }] of [...pulls].slice(0, PENDING_PULLS_MAX)) {
+      const refs = [...pulls].slice(0, PENDING_PULLS_MAX)
+      const missing = refs.filter(([url]) => !known.has(url))
+      const reads = readRepos(missing, async ([, { repo, n }]) => {
+        if (stop?.aborted) return
+        const deadline = AbortSignal.timeout(GH_TIMEOUT_MS)
         // `gh pr checks` exits non-zero while checks are pending, so its exit code says nothing.
         const out = await exec([`gh`, `pr`, `checks`, n, `--repo`, repo, `--json`, `bucket`], {
-          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
-        }).catch(() => null)
-        const checks = Checks(out?.stdout ?? ``)
-        if (checks instanceof type.errors) continue
-        if (checks.some((check) => check.bucket === `pending`)) pending.push(url)
+          signal: stop ? AbortSignal.any([stop, deadline]) : deadline,
+        })
+        const checks = Checks(out.stdout)
+        if (checks instanceof type.errors) return
+        return checks.some((check) => check.bucket === `pending`)
+      })
+      for await (const [[url], result] of reads) {
+        if (stop?.aborted) throw new Error(`the dispatcher is stopping: pendingChecks interrupted`)
+        if (result.status === `fulfilled` && result.value !== undefined) {
+          known.set(url, result.value)
+        }
       }
-      return pending
+      return refs.flatMap(([url]) => known.get(url) ? [url] : [])
     },
     async issueClosure(ref) {
       const [repo, n] = parts(ref)

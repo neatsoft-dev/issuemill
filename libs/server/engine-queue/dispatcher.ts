@@ -559,6 +559,34 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
 }
 
 /**
+ * The merge chain starts one sweep at a time. Keep its session only while it or a publication
+ * still holds locks. After a database restart a new reservation can use a fresh connection.
+ */
+export function batchSessions<T extends { release(): void }>(
+  pool: { reserve(): Promise<T> },
+  publications: ReadonlyMap<string, Promise<void>>,
+) {
+  let current: T | undefined
+  let users = 0
+  return async () => {
+    const sql = current ??= await pool.reserve()
+    users++
+    const release = () => {
+      if (--users) return
+      current = undefined
+      sql.release()
+    }
+    return {
+      sql,
+      [Symbol.dispose]() {
+        if (publications.size) void Promise.allSettled(publications.values()).then(release)
+        else release()
+      },
+    }
+  }
+}
+
+/**
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
  * logged and the pass goes on), then main of each live project (`live-red-main.ts`), so the tick and
  * the merges see a fresh red main, then a tick with
@@ -577,7 +605,12 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
  */
 export async function startingPass(
   deps: TickDeps & {
-    batch?: { sql: postgres.Sql; scratch: ScratchPorts }
+    batch?: {
+      reserve: ReturnType<typeof batchSessions<postgres.ReservedSql>>
+      scratch: ScratchPorts
+      publications: Map<string, Promise<void>>
+      deferred: Map<string, string>
+    }
     replaceStandby?: ReplaceStandby
     mainQueue?: Map<string, string>
     previousBases?: Map<string, string[]>
@@ -698,9 +731,13 @@ async function afterPass(
     log,
   }
   if (deps.batch && checkouts && tick.sweptAt) {
-    const lock = await deps.batch.sql.reserve()
-    try {
-      ports.batches = {
+    using session = await deps.batch.reserve()
+    const lock = session.sql
+    await mergeGreen(toMerge, {
+      ...ports,
+      publications: deps.batch.publications,
+      deferred: deps.batch.deferred,
+      batches: {
         ...batchStore(lock, deps.now),
         git: batchGit(checkouts.exec, deps.batch.scratch),
         review: (project, plan, previous) =>
@@ -714,11 +751,8 @@ async function afterPass(
             checkouts.exec,
             deps.scan,
           ),
-      }
-      await mergeGreen(toMerge, ports)
-    } finally {
-      lock.release()
-    }
+      },
+    })
   } else await mergeGreen(toMerge, ports)
   if (deploying && tick.sweptAt) {
     await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`

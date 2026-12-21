@@ -39,6 +39,7 @@ import {
 } from "../../libs/server/engine-queue/close-out.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import {
+  batchSessions,
   dispatch,
   type DispatcherDeps,
   readSignals,
@@ -220,6 +221,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   await warnOwnerCasing(runCommand, (line) => console.error(`dispatcher: ${line}`))
   // The concurrent tick already needs the waiting lock and a free connection for queries.
   const batchSql = createHostSql(processEnv)!
+  const publications = new Map<string, Promise<void>>()
   const updates = new Map<string, Promise<void>>()
   try {
     const scratch = {
@@ -229,7 +231,12 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     const tick = {
       sql,
-      batch: { sql: batchSql, scratch },
+      batch: {
+        reserve: batchSessions(batchSql, publications),
+        scratch,
+        publications,
+        deferred: new Map<string, string>(),
+      },
       github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
       now: () => new Date(),
       signals: hostSignals(),
@@ -319,7 +326,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     return 0
   } finally {
     // A branch update off the pass ends first: a push without its gate marker loses the gate.
-    await Promise.allSettled(updates.values())
+    await Promise.allSettled([...updates.values(), ...publications.values()])
     await Promise.all([sql.end({ timeout: 5 }), batchSql.end({ timeout: 5 })])
   }
 }

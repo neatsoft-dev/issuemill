@@ -993,10 +993,20 @@ PRs. A failed or incomplete read, including any PR with more than 100 closing is
 the merge. The next candidate retries the read. A PR that fixes its repository's red main reads
 no open PRs, so none of these holds applies to it.
 
+After a merge, a fresh read of main can hold all remaining green snapshots in that repository
+without reading each PR again. A red-main repair still gets its own decision.
+
+The dispatcher normally stops inspecting new candidates after 15 seconds and starting individual
+actions after 30 seconds. It finishes each action and its close-out. The limits count up to ten
+seconds of snapshot preparation so a slow GitHub response still leaves time to act. The log
+includes the full elapsed time and counts PRs left for another pass. The dispatcher puts those
+unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
+queue and checks any saved batch sources first.
+
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
 to 4 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
 lane the steps below run one after another, so a repository never has two writes at once. A stop
-logs one line with the PRs left across all lanes. In a lane every PR is read before the
+logs one line with the PRs left across all lanes. In a lane each admitted PR is read before the
 lane merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
 minutes. The first read can come from the batch. Only a fresh individual read can authorize a
 merge, including a merge of main into the branch.
@@ -1109,21 +1119,24 @@ On each gate sweep, up to four repositories progress independently. In a live pr
 merge on green, named required checks and merge commits enabled, the dispatcher considers up
 to eight green PRs together before merging them individually or updating their branches.
 Each still needs its own current gate. The usual issue, duplicate, lead, main and stop checks
-apply. A conflicting source or one changing CI definitions stays out of the batch.
+apply. A conflicting source or one changing CI definitions stays out of the batch. Unrelated
+conflicts wait for the batch decision before starting a branch update.
 
 The dispatcher saves the pinned base, sources and combined head in `queue_batches`.
 One PostgreSQL advisory lock per repository keeps overlapping dispatchers from acting twice.
 Each sweep advances the independent code and design reviews or checks the combined PR's CI.
 The reviews must confirm the combined diff is safe and changes nothing visible. Visible work
 returns to the individual gates. Publication takes a turn under the same CI queue limit as
-other PRs. The dispatcher rechecks the sources and base before publication and again before a
+other PRs. A slow push keeps its repository lock while the pass continues. Later passes skip
+that repository until publication finishes, and shutdown waits for the result to be saved.
+The dispatcher rechecks the sources and base before publication and again before a
 merge commit on the reviewed head. It closes out each original PR, even after a restart.
 
 The owner can put `manual` or `needs-decision` on the combined PR. That holds both the batch
 and individual merges, even past expiry or when no source PR appears in a sweep. Once the
 label is gone, the dispatcher checks whether the batch landed, expired or can still proceed.
 
-A failed gate, a stale plan or two hours without landing releases the repository for individual
+A failed gate, an unsupported or stale plan, or two hours without landing releases the repository for individual
 merges. Three operational failures do the same. The dispatcher waits 30 minutes before trying
 another batch in that repository. If the merge request may have landed, the dispatcher keeps
 the saved sources through status outages until it can confirm the outcome and finish close-out.

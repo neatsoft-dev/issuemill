@@ -6,6 +6,7 @@ import {
   MAX_CONTEXT_PAGES,
   PENDING_PULLS_MAX,
   PULL_BODY_JQ,
+  READ_POOL,
   REPO_IDENTITY_JQ,
 } from "./github.ts"
 import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
@@ -531,7 +532,7 @@ Deno.test(`a gh that cannot run counts as not pending`, async () => {
   expect(await github.pendingChecks(`acme/seed#7`)).toEqual([])
 })
 
-Deno.test(`handoff text with many pull requests costs one gh call each up to the limit, one after another`, async () => {
+Deno.test(`handoff checks use the bounded read pool up to the pull request limit`, async () => {
   let running = 0
   let most = 0
   const calls: string[] = []
@@ -545,7 +546,7 @@ Deno.test(`handoff text with many pull requests costs one gh call each up to the
   const text = Array.from({ length: 200 }, (_, i) => `acme/seed#${i + 1}`).join(` `)
   expect(await github.pendingChecks(text)).toEqual([])
   expect(calls.length).toBe(PENDING_PULLS_MAX)
-  expect(most).toBe(1)
+  expect(most).toBe(READ_POOL)
 })
 
 Deno.test(`hostile handoff text that names no pull request asks gh nothing`, async () => {

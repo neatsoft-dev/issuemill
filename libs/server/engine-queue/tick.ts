@@ -443,13 +443,13 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const now = deps.now()
   const waiting = await checkWaiting(deps, now)
   const swept = await sweepGates(deps, now)
-  let result: TickResult | null = null
+  let result: TickResult | null | undefined
   try {
     result = await onePass(deps, now, { waiting, swept })
     return result
   } finally {
     // The reservation predates the transaction. A later sweep may already have replaced it.
-    if (!result && deps.signal?.aborted && swept.reserved) {
+    if (swept.reserved && (result === null || (!result && deps.signal?.aborted))) {
       await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`
     }
   }
@@ -583,7 +583,15 @@ async function onePass(
       // Only the ceiling stops a pass that is not paused; its queue rows may still hold standby.
       // With no focus, a walking pass would start nothing (`NO_FOCUS`), so none is looked for.
       if (!inputs.paused && inputs.focus.length > 0) {
-        const at = { tx, rows, github: deps.github, conditions: deps.conditions, signals, redFixes }
+        const at = {
+          tx,
+          rows,
+          github: deps.github,
+          conditions: deps.conditions,
+          signals,
+          signal: deps.signal,
+          redFixes,
+        }
         await stoppedStandby(at, inputs, live, now, focus, overlap, standby)
       }
     } else if (await continueRuns(inputs.parked.filter(ofFocus))) {
@@ -637,6 +645,7 @@ async function onePass(
         for (const decision of await unrecordedRefusals(tx, planned)) decide(decision)
       }
       const counts = await pass(rows, deps.github, inputs, live, {
+        signal: deps.signal,
         registered,
         redFixes,
         canon,
@@ -761,6 +770,7 @@ async function stoppedStandby(
     github: GitHub
     conditions: ConditionReads
     signals: LoadSignals
+    signal?: AbortSignal
     redFixes: ReadonlySet<string>
   },
   inputs: Inputs,
@@ -791,6 +801,7 @@ async function stoppedStandby(
     live,
     {
       registered: await registeredProjects(tx),
+      signal: at.signal,
       redFixes: at.redFixes,
       canon: (ref) => ref,
       started: [],
@@ -945,6 +956,7 @@ async function buildQueue(
 
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */
 interface PassState {
+  signal?: AbortSignal
   /** The projects registered in either table ({@link registeredProjects}). */
   registered: ReadonlySet<string>
   /** Queued fixes share one extra slot during a CI hold. Standby starts recheck all holds. */
@@ -1059,6 +1071,7 @@ async function pass(
     !inputs.running.some((run) => run.redFix || fixesRedMain(run)) &&
     !state.started.some(fixesRedMain)
   const standby: QueueItem[] = []
+  const checks = new Map<string, boolean>()
   let tries = 0
   for (const item of queued) {
     if (only && (standby.length >= STANDBY_MAX || tries >= STANDBY_TRIES)) break
@@ -1174,7 +1187,7 @@ async function pass(
       decide({ kind: DecisionKind.Skipped, reason: room.why, ...of(item) })
       skipped++
     }
-    const at: Ahead = { handoff, direct, finishing, passesLimit, wake, mergeRun, ended }
+    const at: Ahead = { handoff, direct, finishing, passesLimit, wake, mergeRun, ended, checks }
     if (room || only) {
       // Exclusive items, shadow projects, a lead limit of 0 and any other reason than a missing
       // slot stay out.
@@ -1225,6 +1238,7 @@ async function pass(
 
 /** What {@link pass} knows of an item when it asks for its lead slot. */
 interface Ahead {
+  checks: Map<string, boolean>
   handoff: string | undefined
   /** The item finishes a merge ({@link mergeRunOf}). */
   direct: boolean
@@ -1267,7 +1281,7 @@ async function startCheck(
     return { decision: { kind: found.kind, reason: found.reason, ...of(item), waitsOn }, lines }
   }
   // A parked item whose pipeline still runs can only wait, so it takes no slot and no cap place.
-  const pending = at.handoff ? await github.pendingChecks(at.handoff) : []
+  const pending = at.handoff ? await github.pendingChecks(at.handoff, at.checks, state.signal) : []
   if (pending.length > 0) return skip(`${CHECKS_RUNNING} ${pending.join(`, `)}`)
   // A continuation decided earlier in the pass works on its issue as a running run does.
   const mine = item.issue.toLowerCase()

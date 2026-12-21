@@ -49,6 +49,7 @@ import {
   parked,
   planned,
   project,
+  ready,
   rowsOf,
   run,
   SEED,
@@ -170,6 +171,48 @@ Deno.test(`a tick stopped listing issues leaves its gate sweep due on restart`, 
     expect(sweepCalls(fake)).toBe(2)
     expect(await decisions(sql)).toEqual([])
     expect(await adoptions(sql)).toEqual([])
+    await tick({ ...deps(sql, fake), now: () => minutesLater(1) })
+    expect(await gateRows(sql)).toEqual([adopted()])
+  })
+})
+
+Deno.test(`a deploy cancels handoff checks and the next tick adopts the missed gate`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await sweepDue(sql)
+    const handoff = Array.from({ length: 20 }, (_, i) => `${SHOP}#${i + 7}`).join(` `)
+    await oldItem(sql, `${SHOP}#1`, { handoff })
+    const fake = gatePassed(github(P1(1)))
+    const stop = new AbortController()
+    const exec = fake.exec
+    const reads: AbortSignal[] = []
+    fake.exec = (argv, options) => {
+      if (argv[2] === `checks`) {
+        reads.push(options.signal)
+        stop.abort()
+      }
+      return exec(argv, options)
+    }
+    await expect(tick({ ...deps(sql, fake), signal: stop.signal })).rejects.toThrow(
+      `dispatcher is stopping`,
+    )
+    expect(reads.map((signal) => signal.aborted)).toEqual([true])
+    expect(await decisions(sql)).toEqual([])
+    expect(await adoptions(sql)).toEqual([])
+    await tick({ ...deps(sql, gatePassed(github(P1(1)))), now: () => minutesLater(1) })
+    expect(await gateRows(sql)).toEqual([adopted()])
+  })
+})
+
+Deno.test(`a tick that loses the lock leaves the gate sweep due on restart`, async () => {
+  await withSchema(async (sql) => {
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    await sql.begin(async (holder) => {
+      expect(await lockTick(holder)).toBe(true)
+      expect(await tick(deps(sql, fake))).toBeNull()
+    })
+    expect(sweepCalls(fake)).toBe(2)
     await tick({ ...deps(sql, fake), now: () => minutesLater(1) })
     expect(await gateRows(sql)).toEqual([adopted()])
   })

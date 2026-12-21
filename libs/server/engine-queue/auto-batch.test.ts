@@ -130,6 +130,71 @@ function fixture() {
   }
 }
 
+Deno.test(`#1566 a slow unsupported plan gives fresh singles a turn on the next pass`, async () => {
+  const f = fixture()
+  let now = ROOM_NOW
+  f.ports.now = () => now
+  f.batches.git.plan = async () => {
+    now = new Date(now.getTime() + 35_000)
+    return null
+  }
+  await f.pass()
+  expect(f.singles()).toEqual([])
+  await f.pass()
+  expect(f.singles()).toHaveLength(2)
+})
+
+Deno.test(`#1566 unrelated conflicts cannot keep green sources from combined review`, async () => {
+  const f = fixture()
+  const third = { ...f.candidates[0], pr: `${repo}#4` }
+  f.candidates.unshift(third)
+  f.gh.mergeViews.set(third.pr, {
+    ...f.gh.mergeViews.get(f.candidates[1].pr) as object,
+    mergeable: `CONFLICTING`,
+  })
+  let attempts = 0
+  f.ports.mergeMain = () => {
+    attempts++
+    throw Error(`unexpected branch update`)
+  }
+  await f.pass()
+  await f.pass()
+  expect(attempts).toBe(0)
+  expect(f.events).toEqual([`plan`, `review:null`, `review:run`, `valid`, `publish`])
+})
+
+Deno.test(`#1566 a slow batch push holds its lock off the pass and resumes from the saved PR`, async () => {
+  const f = fixture()
+  const publications = new Map<string, Promise<void>>()
+  f.ports.publications = publications
+  await f.pass()
+  let locked = false
+  const lock = f.batches.locked
+  f.batches.locked = async (...args) => {
+    expect(locked).toBe(false)
+    locked = true
+    await lock(...args)
+    locked = false
+  }
+  const push = Promise.withResolvers<number>()
+  f.batches.git.publish = () => push.promise
+  try {
+    await f.pass()
+    expect(locked).toBe(true)
+    expect(publications.has(repo)).toBe(true)
+    await f.pass()
+    expect(f.singles()).toEqual([])
+    expect(f.log.some((line) => line.includes(`publication`))).toBe(true)
+  } finally {
+    push.resolve(3)
+    await Promise.all(publications.values())
+  }
+  expect(locked).toBe(false)
+  expect(publications.size).toBe(0)
+  await f.pass()
+  expect(f.events.at(-1)).toBe(`status:3`)
+})
+
 Deno.test(`a sweep resumes the same review and waits for combined CI before merging once`, async () => {
   const f = fixture()
   await f.pass()
@@ -244,6 +309,31 @@ Deno.test(`lead ownership, disabled merging, red main and failure pauses preclud
     await f.pass()
     expect(f.events).toEqual([])
   }
+})
+
+Deno.test(`#1566 slow lanes cannot starve a merged batch whose sources disappeared`, async () => {
+  const f = fixture()
+  f.ports.deferred = new Map()
+  await f.pass()
+  await f.pass()
+  let now = ROOM_NOW
+  f.ports.now = () => now
+  f.batches.git.status = async () => `merged`
+  const saved = f.batches.locked
+  f.batches.locked = async (name, run) => {
+    if (name === repo) return await saved(name, run)
+    await run(null, async () => {})
+    now = new Date(now.getTime() + 35_000)
+  }
+  const [first] = f.candidates
+  f.candidates.length = 0
+  for (let i = 0; i < 4; i++) {
+    const pr = `acme/busy${i}#1`
+    f.candidates.push({ ...first, pr, item: pr })
+  }
+  await f.pass()
+  await f.pass()
+  expect(f.events.filter((event) => event === `cleanup`)).toHaveLength(1)
 })
 
 Deno.test(`a concurrent writer holds the entire repository lane`, async () => {

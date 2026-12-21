@@ -763,6 +763,28 @@ Deno.test(`in a held pass an item whose checks still run takes no place under th
   })
 })
 
+Deno.test(`handoffs share a pending check within a tick and read it again next tick`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${SHOP}#1`, { handoff: `PR ${SHOP}#7` })
+    await oldItem(sql, `${SHOP}#2`, { handoff: `Wait for ${PR_7}` })
+    const fake = github(P1(1), P1(2), P1(3))
+    fake.checks.set(`${SHOP}#7`, [`pending`])
+    const pass = deps(sql, fake)
+    await tick(pass)
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `checks still running on ${PR_7}`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `checks still running on ${PR_7}`],
+      [DecisionKind.WouldStart, `${SHOP}#3`, START],
+    ])
+    expect(prChecks(fake)).toHaveLength(1)
+    fake.checks.set(`${SHOP}#7`, [`pass`])
+    const next = await tick(pass)
+    expect(next?.decisions[0].kind).toBe(DecisionKind.WouldStart)
+    expect(prChecks(fake)).toHaveLength(2)
+  })
+})
+
 Deno.test(`a handoff item starts when gh cannot read its pull request's checks`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
