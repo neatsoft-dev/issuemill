@@ -11,6 +11,7 @@ import {
   type ProjectAccount,
   projectOf,
 } from "@domain/engine"
+import type { UserRole } from "@domain/identity"
 import { readProjectReview } from "@server/engine-review/settings.ts"
 import { readOfferedAccounts } from "@server/engine-settings/account.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
@@ -19,6 +20,7 @@ import {
   inScope,
   type ProjectGroup,
   readGroupChoices,
+  readGroupScope,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
@@ -203,6 +205,22 @@ export function scopedOverview(
       slowSteps: across.slowSteps.filter((step) => sees(step.project)),
     },
   }
+}
+
+/**
+ * The overview of all projects, as the SPA and the admin app share it from the fresh cache, cut to
+ * the groups `viewer` sees now. The scope is read per request and never cached.
+ */
+export async function viewerOverview(
+  sql: postgres.Sql,
+  overview: EngineOverview,
+  viewer: { id: number; role: UserRole | null },
+): Promise<EngineOverview> {
+  return scopedOverview(
+    overview,
+    await readGroupScope(sql, viewer.id, viewer.role),
+    await readProjectGroups(sql),
+  )
 }
 
 /** The cards only the overview of all projects shows, as the old dashboard had them. */

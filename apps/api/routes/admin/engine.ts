@@ -1,9 +1,8 @@
 import { Hono } from "hono"
 import type { MiddlewareHandler } from "hono"
 import type { EngineOverview, EngineRunPage } from "@domain/engine"
-import { readEngineOverview, scopedOverview } from "@server/engine-overview/read-overview.ts"
+import { viewerOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { readGroupScope, readProjectGroups } from "@server/engine-settings/groups.ts"
 import { errorResponse } from "../../services/error-response.ts"
 import { type EngineViewer, RUN_NOT_FOUND, runId } from "../engine.ts"
 import type { APIContext } from "../../_types.ts"
@@ -41,15 +40,10 @@ export function createAdminEngineRoutes(
 /** The engine module: the overview, cut to the viewer's groups, read-only. */
 export const engineAdminModule: AdminApiModule = {
   id: `engine`,
-  routes: ({ sql, limit, now }) =>
+  routes: ({ sql, limit, now, engineOverview }) =>
     createAdminEngineRoutes({
       limit,
-      overview: async (viewer) =>
-        scopedOverview(
-          await readEngineOverview(sql, now()),
-          await readGroupScope(sql, viewer.id, viewer.role),
-          await readProjectGroups(sql),
-        ),
+      overview: async (viewer) => viewerOverview(sql, await engineOverview(), viewer),
       // Every group's run, as the host sees it: the admin run page has no groups yet.
       run: (id) => readEngineRun(sql, id, now(), null),
     }),

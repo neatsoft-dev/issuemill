@@ -2,6 +2,7 @@ import type { FileStore, ServerFiles } from "@server/files/files.ts"
 import type { NotesSetup } from "@server/notes/setup.ts"
 import type { CatalogSetup } from "@server/catalog/setup.ts"
 import type { WebsiteStatsContext } from "./stats.ts"
+import type { EngineOverview } from "@domain/engine"
 import type { Hono, MiddlewareHandler } from "hono"
 import type { RateLimitDecision } from "@spy4x/platform/rate-limit"
 import type postgres from "postgres"
@@ -38,6 +39,11 @@ export interface AdminModuleContext {
    */
   emit(event: UserSignedOutEvent | PushDevicesUpdatedEvent | UserProfileUpdatedEvent): void
   now(): Date
+  /**
+   * The overview of all projects from the panel's shared fresh cache, before any viewer's cut. A
+   * failed read rejects.
+   */
+  engineOverview(): Promise<EngineOverview>
   /** The secret that signs the audit log's page cursors, the one note cursors use. */
   cursorSecret: string
   /** Whether the cache (Valkey) answers, for the System page. */

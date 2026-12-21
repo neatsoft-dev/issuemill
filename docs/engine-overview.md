@@ -172,7 +172,8 @@ Now shows only the projects of your groups, every one of them at once
 they are a member of, and an administrator also those of no group. A project of another group does
 not appear. The API reads the overview of all projects once and cuts it for each request
 (`scopedOverview` in `libs/server/engine-overview/read-overview.ts`), with the groups read fresh,
-so a project that moves shows on the next read. The admin app's overview is cut the same way.
+so a project that moves shows on the next read. The admin app's overview is cut the same way, from
+the same read: simultaneous requests of the panel and the admin app share one.
 
 - **Cut to your groups:** everything that names a project, an issue or a group: the project list,
   the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the
