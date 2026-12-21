@@ -122,6 +122,12 @@ Deno.test(`a gate-passed PR is a would-start row and an adoption, and takes no l
     const fake = gatePassed(github(issue(1, [`p1-critical`])))
     fake.issues.set(`acme/rostok`, [])
     const result = await tick(deps(sql, fake))
+    const lists = fake.calls.filter((args) =>
+      args[1] === `issue` && args[2] === `list` ||
+      args[2]?.includes(`/milestones?`)
+    )
+    // Both focus issue reads start before either repository's milestones are read.
+    expect(lists.slice(0, 2).map((args) => args[4])).toEqual([SHOP, `acme/rostok`])
     expect(await gateRows(sql)).toEqual([adopted()])
     // The one lead slot under the ceiling still goes to the queued item.
     expect(rowsOf(result?.decisions).slice(1)).toEqual([

@@ -157,7 +157,7 @@ Deno.test(`one PR that cannot be read is a line, and the other PRs are still dec
   const result = await find(fake)
   expect(result.found.map((found) => found.pr)).toEqual([`acme/seed#9`])
   expect(result.lines).toEqual([
-    `gate-sweep could not read acme/rostok#4: gh pr view failed: Could not resolve to a PR`,
+    `gate-sweep could not read acme/rostok#4: gh api graphql could not read acme/rostok#4`,
   ])
 })
 
@@ -283,11 +283,37 @@ Deno.test(`a failed lookup of a later project keeps the name the first one claim
   ])
 })
 
+Deno.test(`a batched gate rejects a bot sharing the owner's login and a partial field error`, async () => {
+  const bot = { login: `acme`, __typename: `Bot` }
+  const fake = github({
+    [PR]: view({ author: bot }),
+    [`acme/rostok#6`]: view({ comments: [{ ...passed(), author: bot }] }),
+    [`acme/rostok#7`]: view(),
+    [`acme/rostok#8`]: view(),
+  })
+  fake.failing.add(`acme/rostok#7`)
+  const result = await find(fake)
+  expect(result.found.map(({ pr }) => pr)).toEqual([`acme/rostok#8`])
+  expect(result.lines).toHaveLength(1)
+  expect(result.lines[0]).toContain(`acme/rostok#7`)
+})
+
+Deno.test(`a truncated gate batch reads the full thread before choosing a marker`, async () => {
+  const more = Array.from({ length: 100 }, () => owner(`unrelated`))
+  const fake = github({ [PR]: view({ comments: [passed(), ...more] }), [`acme/rostok#6`]: view() })
+  expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([PR, `acme/rostok#6`])
+  expect(fake.calls.map((argv) => argv[2])).toEqual([`prs`, `graphql`, `view`])
+})
+
 Deno.test(`a gate-passed PR past the first 100 open PRs is found`, async () => {
   const others = Array.from({ length: 150 }, (_, i) => `acme/rostok#${1000 + i}`)
   const fake = github({ [PR]: view() }, [...others, PR])
   for (const ref of others) fake.gateViews.set(ref, view({ comments: [] }))
   expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([PR])
+  // #1566: the search and eight queries of at most 20 PRs, including the last 11.
+  expect(fake.calls).toHaveLength(9)
+  expect(fake.calls.slice(1).map((args) => args.join(` `).match(/pullRequest\(/g)?.length))
+    .toEqual([20, 20, 20, 20, 20, 20, 20, 11])
 })
 
 Deno.test(`a search at GitHub's limit gives no open list for pruning`, async () => {

@@ -300,7 +300,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       })
       for (const line of lines) console.log(`sweep: ${line}`)
     })
-    const mainQueue = new Set<string>()
+    const mainQueue = new Map<string, string>()
     await dispatch({
       refreshUsage: usagePoll({ record: recordAccounts, refresh, log: console.error }),
       pushes,

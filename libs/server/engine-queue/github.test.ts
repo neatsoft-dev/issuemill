@@ -788,6 +788,7 @@ const openPull = (number: number, state = `PENDING`) => ({
   isDraft: false,
   headRefOid: `head`,
   mergeable: `MERGEABLE`,
+  mergeStateStatus: `BEHIND`,
   comments: { nodes: [], pageInfo: { hasNextPage: false } },
   commits: {
     nodes: [{
@@ -805,7 +806,7 @@ const openPull = (number: number, state = `PENDING`) => ({
   },
 })
 
-Deno.test(`#1566 merge snapshots keep only pending pulls by full reference`, async () => {
+Deno.test(`#1566 merge snapshots keep all open pulls by full reference`, async () => {
   const calls: string[][] = []
   const github = ghCli((args) => {
     calls.push(args)
@@ -815,9 +816,13 @@ Deno.test(`#1566 merge snapshots keep only pending pulls by full reference`, asy
     const stdout = JSON.stringify({ data: { repository: { pullRequests } } })
     return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
   })
-  expect([...(await github.mergeSnapshots(`acme/shop`))]).toEqual([[REF, openPull(3)]])
+  expect([...(await github.mergeSnapshots(`acme/shop`))]).toEqual([
+    [`acme/shop#1`, openPull(1, `SUCCESS`)],
+    [REF, openPull(3)],
+  ])
   expect(calls).toHaveLength(2)
   expect(calls[0][4]).toContain(`pullRequests(first: 100, states: OPEN, after: $after)`)
+  expect(calls[0][4]).toContain(`mergeStateStatus`)
   expect(calls[0][4]).toContain(`commits(last: 1)`)
   expect(calls[1]).toContain(`after=next`)
 })

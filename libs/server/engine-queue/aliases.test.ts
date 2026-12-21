@@ -1,6 +1,26 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { aliasMap, asIs, canonOf, canonPlan, type Known } from "./aliases.ts"
+import type postgres from "postgres"
+import { aliasMap, asIs, canonOf, canonPlan, type Known, repoAliases } from "./aliases.ts"
+import { ghCli } from "./github.ts"
+import { fakeGh } from "./testing/fake-gh.ts"
+
+Deno.test(`repository identity reads overlap within the pool and keep project precedence`, async () => {
+  const rows = Array.from({ length: 19 }, (_, i) => ({ project: `p${i}`, repoId: `7`, own: true }))
+  const tx = (() => rows) as unknown as postgres.TransactionSql
+  const github = ghCli(fakeGh().exec)
+  let active = 0
+  let peak = 0
+  github.repoIdentity = async () => {
+    peak = Math.max(peak, ++active)
+    await Promise.resolve()
+    active--
+    return { id: 7, name: `acme/new` }
+  }
+  const resolve = await repoAliases(tx, github, [])
+  expect(resolve(`acme/new#1`)).toBe(`acme/p0#1`)
+  expect(peak).toBe(8)
+})
 
 const OLD: Known = { repo: `acme/old`, id: 7, name: `acme/new` }
 const canon = (...known: Known[]) => canonOf(aliasMap(known))

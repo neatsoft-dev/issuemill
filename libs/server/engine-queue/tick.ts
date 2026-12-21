@@ -39,7 +39,7 @@ import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
-import type { GitHub } from "./github.ts"
+import { type GitHub, readRepos } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
 import {
   emptyParkHeld,
@@ -818,14 +818,18 @@ async function buildQueue(
 ) {
   const { published } = wakes
   const focus: FocusState[] = []
-  for (const repo of inputs.focus) {
+  const reads = readRepos(inputs.focus, async (repo) => {
     const issues = await github.listIssues(repo)
-    focus.push({
+    return {
       repo,
       issues,
       milestones: await github.listMilestones(repo),
       stale: await staleClaims(github, repo, issues, now),
-    })
+    }
+  })
+  for await (const [, result] of reads) {
+    if (result.status === `rejected`) throw result.reason
+    focus.push(result.value)
   }
   const tooling: RepoIssues[] = []
   for (const repo of install().toolingRepos.filter((repo) => repo !== inputs.focus[0])) {

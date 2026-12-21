@@ -14,6 +14,7 @@ import {
   DELIVERY_PULL_JQ,
   type Exec,
   GATE_PR_FIELDS,
+  type GateView,
   type Issue,
   type MainCommit,
   MERGE_PR_FIELDS,
@@ -707,6 +708,40 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     [...(args[3] ?? ``).matchAll(PULL_ALIAS)]
   if (pulls && pulls.length > 0) return pullAnswer(fake, pulls)
   if (args[0] === `api` && args[1] === `graphql`) {
+    const page = [
+      ...args[3].matchAll(
+        /(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)/g,
+      ),
+    ]
+    if (page.length) {
+      const data: Record<string, unknown> = {}
+      const errors = []
+      const actor = (author: GateView[`author`]) => author && { __typename: `User`, ...author }
+      for (const [, alias, owner, repo, n] of page) {
+        const ref = `${owner}/${repo}#${n}`
+        const gate = fake.gateViews.get(ref) as GateView | undefined
+        const pull = args[3].includes(`headRefOid`)
+          ? gate && {
+            ...gate,
+            author: actor(gate.author),
+            comments: {
+              nodes: (gate.comments ?? []).slice(-100).map((c) => ({
+                ...c,
+                author: actor(c.author),
+              })),
+              pageInfo: { hasPreviousPage: (gate.comments?.length ?? 0) > 100 },
+            },
+            closingIssuesReferences: {
+              nodes: (gate.closingIssuesReferences ?? []).slice(0, 100),
+              pageInfo: { hasNextPage: (gate.closingIssuesReferences?.length ?? 0) > 100 },
+            },
+          }
+          : fake.prStates.get(ref)
+        if (!pull || fake.failing.has(ref)) errors.push({ path: [alias, `pullRequest`] })
+        data[alias] = { pullRequest: pull ?? null }
+      }
+      return { ...json({ data, errors }), success: errors.length === 0 }
+    }
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
     const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)
     if (args[3]?.includes(`timelineItems`)) {

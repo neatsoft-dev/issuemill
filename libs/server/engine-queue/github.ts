@@ -38,6 +38,18 @@ export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise
 /** How long one `gh` call may take before it is killed. */
 export const GH_TIMEOUT_MS = 60_000
 
+/** The maximum concurrent GitHub reads in the queue. */
+export const READ_POOL = 8
+
+/** Read one bounded group at a time and apply results, including errors, in repository order. */
+export async function* readRepos<T, R>(repos: readonly T[], read: (repo: T) => Promise<R>) {
+  for (let i = 0; i < repos.length; i += READ_POOL) {
+    const page = repos.slice(i, i + READ_POOL)
+    const results = await Promise.allSettled(page.map(read))
+    for (const [j, result] of results.entries()) yield [page[j], result] as const
+  }
+}
+
 /** The fields `gh issue list` and `gh issue view` read for an issue. */
 const ISSUE_FIELDS = `number,title,labels,author,milestone,createdAt,updatedAt`
 
@@ -172,6 +184,26 @@ export const GateView = type({
 })
 export type GateView = typeof GateView.infer
 
+/** The sweep needs complete comments and closing issues, never just the first page. */
+const GATE_FIELDS = `title url author { __typename login } headRefOid
+  comments(last: 100) { nodes { author { __typename login } body } pageInfo { hasPreviousPage } }
+  closingIssuesReferences(first: 100) {
+    nodes { number repository { name owner { login } } } pageInfo { hasNextPage }
+  }`
+const Actor = type({ __typename: `string`, login: `string` }).or(`null`)
+const GateNode = type({
+  author: Actor,
+  comments: {
+    nodes: type({ author: Actor, body: `string` }).array(),
+    pageInfo: { hasPreviousPage: `boolean` },
+  },
+  closingIssuesReferences: { nodes: `unknown[]`, pageInfo: { hasNextPage: `boolean` } },
+})
+const PullBatch = type({
+  data: { "[string]": type({ pullRequest: `unknown` }).or(`null`) },
+  "errors?": type({ path: [`string`, `...`, `unknown[]`] }).array(),
+})
+
 /** What `gh issue view --json url` tells of a number: a pull request's URL has `/pull/`. */
 const IssueUrl = type({ url: `string` })
 /** What a pull request closes, as `gh pr view --json closingIssuesReferences` gives it. */
@@ -259,6 +291,8 @@ export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
 
 /** An open pull request as {@link GitHub.closingPulls} reads it: who opened it, what it closes. */
 const ClosingPull = type({ number: `number.integer > 0`, author: Login }).and(Closing)
+
+export const CLOSING_PULL_LIMIT = 100
 
 export interface ClosingPulls {
   rows: (typeof ClosingPull.infer)[]
@@ -560,7 +594,7 @@ const MERGE_SNAPSHOTS_QUERY = `query($owner: String!, $name: String!, $after: St
     pullRequests(first: 100, states: OPEN, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title author { login } isDraft headRefOid mergeable
+        number title author { login } isDraft headRefOid mergeable mergeStateStatus
         comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
         commits(last: 1) { nodes { commit { oid statusCheckRollup {
           state contexts(first: 100) { ${CONTEXT_FIELDS} }
@@ -585,6 +619,7 @@ const MergeSnapshot = type({
   isDraft: `boolean`,
   headRefOid: `string`,
   mergeable: `string`,
+  mergeStateStatus: `string`,
   comments: {
     nodes: type({ author: Login, body: `string` }).array(),
     pageInfo: { hasNextPage: `boolean` },
@@ -916,6 +951,8 @@ export interface GitHub {
   repoIdentity(repo: string): Promise<RepoIdentity>
   /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
   gateView(ref: string): Promise<GateView>
+  /** Gate views keyed by PR. A truncated connection needs the ordinary single-PR read. */
+  gateViews(refs: readonly string[]): Promise<Map<string, GateView | Error | null>>
   /**
    * The issues `ref` closes, as `owner/repo#n`, when it is a pull request; none when it is an
    * issue. Throws when either read fails, so a caller never takes a failure for "closes nothing".
@@ -928,6 +965,8 @@ export interface GitHub {
   issueState(ref: string): Promise<IssueState>
   /** The state of the pull request `ref`; throws when `gh` fails or answers another shape. */
   prState(ref: string): Promise<PrState>
+  /** States for one page of stored merges, with failures isolated to their own PR. */
+  prStates(refs: readonly string[]): Promise<Map<string, PrState | Error>>
   /**
    * The state and title of each issue or pull request in `refs`, an issue's labels and a pull
    * request's `updatedAt`, in one GraphQL call, keyed by the
@@ -967,7 +1006,7 @@ export interface GitHub {
    * or still does not know leaves it `UNKNOWN`.
    */
   mergeView(ref: string): Promise<MergeView>
-  /** Open PRs for cheap holds only. Actions still require a fresh mergeView. */
+  /** Open PRs for holds and deferrals only. Actions still require a fresh mergeView. */
   mergeSnapshots(repo: string): Promise<Map<string, typeof MergeSnapshot.infer>>
   /**
    * One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). An open one
@@ -1220,6 +1259,62 @@ export function ghCli(exec: Exec): GitHub {
   const defaultBranch = oncePerRepo(readDefaultBranch)
   const currentName = oncePerRepo(repoName)
   const repoIdentity = oncePerRepo(readIdentity)
+  /** Query one bounded page. GitHub can return usable siblings beside a field error. */
+  const pullBatch = async <T>(
+    refs: readonly string[],
+    fields: string,
+    decode: (raw: unknown) => T | type.errors,
+  ): Promise<Map<string, T | Error>> => {
+    const results = new Map<string, T | Error>()
+    const aliases = new Map<string, string>()
+    const selections: string[] = []
+    for (const ref of refs) {
+      try {
+        const [repo, number] = parts(ref)
+        const [owner, name] = repo.split(`/`)
+        const n = Number(number)
+        if (n < 1 || n > GRAPHQL_INT_MAX) throw new Error(`invalid PR number`)
+        const alias = `r${aliases.size}`
+        aliases.set(alias, ref)
+        selections.push(
+          `${alias}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${n}) { ${fields} } }`,
+        )
+      } catch (error) {
+        results.set(ref, error as Error)
+      }
+    }
+    if (!selections.length) return results
+    const argv = [`gh`, `api`, `graphql`, `-f`, `query=query { ${selections.join(` `)} }`]
+    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    let answer
+    try {
+      answer = PullBatch(JSON.parse(out.stdout))
+    } catch {
+      throw new Error(`gh api graphql printed no JSON`)
+    }
+    if (answer instanceof type.errors) {
+      throw new Error(`gh api graphql answered an unexpected shape`)
+    }
+    const failed = new Set(answer.errors?.map(({ path }) => path[0]))
+    if ((!out.success && !failed.size) || [...failed].some((key) => !aliases.has(key))) {
+      throw new Error(`gh api graphql failed`)
+    }
+    for (const [alias, ref] of aliases) {
+      const raw = answer.data[alias]?.pullRequest
+      if (failed.has(alias) || !raw) {
+        results.set(ref, new Error(`gh api graphql could not read ${ref}`))
+        continue
+      }
+      const value = decode(raw)
+      results.set(
+        ref,
+        value instanceof type.errors
+          ? new Error(`gh api graphql answered an unexpected shape`)
+          : value,
+      )
+    }
+    return results
+  }
   return {
     listIssues: (repo) =>
       gh(
@@ -1381,6 +1476,29 @@ export function ghCli(exec: Exec): GitHub {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)
     },
+    gateViews: (refs) =>
+      pullBatch<GateView | null>(refs, GATE_FIELDS, (raw) => {
+        const node = GateNode(raw)
+        if (node instanceof type.errors) return node
+        const { comments, closingIssuesReferences } = node
+        if (
+          comments.pageInfo.hasPreviousPage || closingIssuesReferences.pageInfo.hasNextPage
+        ) return null
+        // GraphQL's Bot.login lacks the [bot] suffix gh adds. Never treat it as a user.
+        const user = (actor: typeof Actor.infer) =>
+          actor?.__typename === `User` ? { login: actor.login } : null
+        return GateView({
+          ...node,
+          author: user(node.author),
+          comments: comments.nodes.map(({ author, body }) => ({ author: user(author), body })),
+          closingIssuesReferences: closingIssuesReferences.nodes,
+        })
+      }),
+    prStates: (refs) =>
+      pullBatch<PrState>(refs, `state`, (raw) => {
+        const node = PrStateView(raw)
+        return node instanceof type.errors ? node : node.state.toLowerCase() as PrState
+      }),
     async closes(ref) {
       const [repo, n] = parts(ref)
       // `gh pr view` fails on an issue's number, so the URL tells the kind first: `gh issue view`
@@ -1591,7 +1709,6 @@ export function ghCli(exec: Exec): GitHub {
     async mergeSnapshots(repo) {
       const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
       const snapshots = new Map<string, typeof MergeSnapshot.infer>()
-      const seen = new Set<string>()
       let after: string | null = null
       for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
         const args = [
@@ -1609,11 +1726,8 @@ export function ghCli(exec: Exec): GitHub {
         const { nodes, pageInfo } = data.repository.pullRequests
         for (const node of nodes) {
           const ref = `${repo}#${node.number}`
-          if (seen.has(ref)) throw new Error(`duplicate open PR ${ref}`)
-          seen.add(ref)
-          if (node.commits.nodes[0]?.commit.statusCheckRollup?.state === `PENDING`) {
-            snapshots.set(ref, node)
-          }
+          if (snapshots.has(ref)) throw new Error(`duplicate open PR ${ref}`)
+          snapshots.set(ref, node)
         }
         if (!pageInfo.hasNextPage) return snapshots
         after = pageInfo.endCursor
@@ -1904,7 +2018,7 @@ export function ghCli(exec: Exec): GitHub {
     },
     async closingPulls(repo) {
       const [checked] = parts(`${repo}#1`)
-      const limit = 100
+      const limit = CLOSING_PULL_LIMIT
       const rows = await gh(
         [
           `pr`,

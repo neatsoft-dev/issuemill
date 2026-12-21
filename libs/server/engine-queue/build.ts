@@ -9,7 +9,7 @@ import { pooledMap } from "@std/async"
 import { asIs, type Canon } from "./aliases.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { isOwnRef } from "@server/engine-settings/install.ts"
-import { type BlockerState, type GitHub, type Issue, ISSUES_MAX } from "./github.ts"
+import { type BlockerState, type GitHub, type Issue, ISSUES_MAX, READ_POOL } from "./github.ts"
 import { MANUAL_CHILDREN, manualWake } from "./manual-children.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import {
@@ -35,8 +35,7 @@ import {
 } from "./refs.ts"
 import { staleClaims } from "./stale.ts"
 
-/** How many planned issues {@link waitOnBlockers} reads from GitHub at once: the old `READ_POOL`. */
-export const READ_POOL = 8
+export { READ_POOL }
 
 /** The queue rows by issue, and the issues whose rows changed. */
 export interface Rows {

@@ -575,7 +575,7 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
  * merge in hand finishes and the merge wait ends early.
  */
 export async function startingPass(
-  deps: TickDeps & { replaceStandby?: ReplaceStandby; mainQueue?: Set<string> },
+  deps: TickDeps & { replaceStandby?: ReplaceStandby; mainQueue?: Map<string, string> },
   starter: StarterDeps,
   log: (text: string) => void,
   ci: CiPipelines = NO_CI,
@@ -620,7 +620,7 @@ function stopping(signal: AbortSignal, log: (text: string) => void) {
 
 /** What {@link afterPass} takes from {@link startingPass}'s arguments. */
 interface AfterDeps {
-  deps: TickDeps & { mainQueue?: Set<string> }
+  deps: TickDeps & { mainQueue?: Map<string, string> }
   starter: StarterDeps
   /** The starter with the tick's load signals, for the leads the merges start. */
   starts: StarterDeps

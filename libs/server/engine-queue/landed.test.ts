@@ -94,6 +94,28 @@ const untouched = (row: QueueItem, merges: RunMerge[] = [{ pr: PR_1, head: HEAD 
   expect(row.reason).toBeNull()
 }
 
+Deno.test(`#1566 landing reads each distinct PR once in batches and leaves incomplete rows alone`, async () => {
+  const fake = fakeGh()
+  const rows: Rows = { items: new Map(), changed: new Set(), handoffGone: new Set() }
+  for (let n = 1; n <= 105; n++) {
+    const issue = `acme/ringmaster-next#${n}`
+    const pr = `acme/ringmaster-next#${n + 300}`
+    const merges = [{ pr, head: HEAD }, { pr: PR_1, head: HEAD }]
+    rows.items.set(issue, item(issue, { merges }))
+    if (n !== 51) fake.prStates.set(pr, { state: n === 105 ? `CLOSED` : `OPEN` })
+  }
+  fake.prStates.set(PR_1, { state: `OPEN` })
+  const { tx, updates } = fakeTx()
+  const lines = await landMerges(tx, rows, ghCli(fake.exec), { running: [] }, LIVE, NOW)
+  expect(lines).toHaveLength(2)
+  expect(lines[0]).toContain(`#51 stays merging`)
+  expect(lines[1]).toContain(`#405 was closed unmerged`)
+  expect(updates).toHaveLength(1)
+  expect(fake.calls).toHaveLength(3)
+  expect(fake.calls.map((args) => args.join(` `).match(/pullRequest\(/g)?.length))
+    .toEqual([50, 50, 6])
+})
+
 Deno.test(`a project in shadow mode keeps its merging item untouched and reads no PR`, async () => {
   const { row, lines, updates, fake } = await land({
     states: { [PR_1]: `MERGED` },
@@ -137,7 +159,7 @@ Deno.test(`a PR that cannot be read keeps the item merging with one line`, async
     untouched(row, merges)
     expect(updates).toEqual([])
     expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(new RegExp(`^landed: ${ISSUE} stays merging: gh pr view`))
+    expect(lines[0]).toMatch(new RegExp(`^landed: ${ISSUE} stays merging: gh api graphql`))
   }
 })
 
@@ -176,7 +198,7 @@ Deno.test(`a PR closed unmerged queues the item first with that reason and every
   expect(lines).toEqual([`landed: ${ISSUE}: ${reason}`])
   expect(landedReason(row)).toBe(reason)
   // The issue is not read: the lead starts on the closed PR whatever its state.
-  expect(fake.calls.some((argv) => argv[1] === `api`)).toBe(false)
+  expect(fake.calls.some((argv) => argv[2]?.includes(`/issues/`))).toBe(false)
 })
 
 Deno.test(`every closed PR is named in the reason`, async () => {

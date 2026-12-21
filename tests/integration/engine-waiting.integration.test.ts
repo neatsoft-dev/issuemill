@@ -240,13 +240,13 @@ Deno.test(`a read lists what waits on the owner and opens one ask each, as the o
     expect(await checks(sql)).toEqual(
       [DOTFILES, RINGMASTER, SHOP].map((repo) => ({ repo, checked_at: NOW, error: null })),
     )
-    // Each repository once: its issues, then its pull requests, and only reads.
+    // Independent repositories start together. Within each, read issues before pulls.
     expect(fake.calls.map((argv) => `${argv.slice(1, 3).join(` `)} ${argv[4]}`)).toEqual([
       `issue list ${SHOP}`,
-      `pr list ${SHOP}`,
       `issue list ${DOTFILES}`,
-      `pr list ${DOTFILES}`,
       `issue list ${RINGMASTER}`,
+      `pr list ${SHOP}`,
+      `pr list ${DOTFILES}`,
       `pr list ${RINGMASTER}`,
     ])
   })
@@ -421,8 +421,12 @@ for (
       expect(outcome.errors).toEqual(cut ? [`waiting: ${SHOP}: cut ${cut}`] : [])
       expect((await checks(sql)).find((row) => row.repo === SHOP)?.error)
         .toBeNull()
-      expect(fake.calls.slice(0, 2).map((args) => args[args.indexOf(`--limit`) + 1]))
-        .toEqual([`201`, `101`])
+      expect(
+        fake.calls.filter((args) => args[4] === SHOP).map((args) =>
+          args[args.indexOf(`--limit`) + 1]
+        ),
+      )
+        .toEqual([`201`, `101`, `201`, `101`])
     })
   })
 }

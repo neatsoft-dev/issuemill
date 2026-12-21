@@ -14,6 +14,7 @@ import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import {
   type GitHub,
+  readRepos,
   WAITING_ISSUES_LIMIT,
   WAITING_PULLS_LIMIT,
 } from "@server/engine-queue/github.ts"
@@ -124,11 +125,15 @@ async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promi
   if (last && now.getTime() - last.getTime() < WAITING_EVERY_MS) return
   out.read = true
   const repos = await waitingRepos(sql)
-  for (const repo of repos) {
+  const reads = readRepos(repos, async (repo) => ({
+    issues: await github.waitingIssues(repo),
+    pulls: await github.waitingPulls(repo),
+  }))
+  for await (const [repo, result] of reads) {
     const project = projectOf(repo)
     try {
-      const issues = await github.waitingIssues(repo)
-      const pulls = await github.waitingPulls(repo)
+      if (result.status === `rejected`) throw result.reason
+      const { issues, pulls } = result.value
       const cut = []
       if (issues.length > WAITING_ISSUES_LIMIT) cut.push(`issues`)
       if (pulls.length > WAITING_PULLS_LIMIT) cut.push(`pull requests`)

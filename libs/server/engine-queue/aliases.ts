@@ -9,7 +9,7 @@
 import type postgres from "postgres"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import type { Rows } from "./build.ts"
-import type { GitHub } from "./github.ts"
+import { type GitHub, readRepos } from "./github.ts"
 import type { Candidate } from "./plan.ts"
 import { QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf, underRepo } from "./refs.ts"
@@ -84,12 +84,13 @@ export async function repoAliases(
       LEFT JOIN queue_projects q USING (project)
      ORDER BY COALESCE(q.shadow, TRUE), r.project`
   const known: Known[] = []
-  for (const { project, repoId, own } of rows) {
+  const reads = readRepos(rows, ({ project }) => github.repoIdentity(ownerRepo(project)))
+  for await (const [{ project, repoId, own }, result] of reads) {
     const repo = ownerRepo(project)
-    const read = await github.repoIdentity(repo).catch((error: Error) => {
-      lines.push(`could not read the repository of ${repo}: ${error.message}`)
-      return null
-    })
+    if (result.status === `rejected`) {
+      lines.push(`could not read the repository of ${repo}: ${result.reason.message}`)
+    }
+    const read = result.status === `fulfilled` ? result.value : null
     if (own && repoId === null && read) {
       await unlessChanged(tx, (inner) =>
         inner`UPDATE queue_projects SET repo_id = ${read.id}

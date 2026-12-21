@@ -909,6 +909,17 @@ fresh pipeline read must agree on the commit and identify this PR by its `refs/p
 or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs and cancels
 duplicate full runs only if the kept run can still replace every full check.
 
+The batch can also hold green heads blocked by main and red heads whose failed steps all
+failed on main. The pass reads main’s failed steps once per deciding commit. When more than
+100 PRs are open, a green PR linked to an issue by the gate sweep or its queue row can wait
+without an individual read because the duplicate check would hold it.
+
+The dispatcher remembers the head of each PR waiting for a merge of main. A conflict or a
+previously diagnosed red head can wait without another individual read when another PR has
+the repository’s turn. A new head loses the reservation. Green heads marked `BEHIND` wait
+until after the ordinary merges. Once the repository uses its turn, the remaining behind
+PRs wait for the next pass without individual reads.
+
 An incomplete read, a changed head or
 a clock old enough for recovery sends the PR through the usual fresh read. Every merge still
 checks the PR and each issue's closure state afresh. Within a pass, PRs in the
@@ -920,7 +931,8 @@ these merges even if it later closes a PR in that list.
 
 The first row that applies decides. Every PR is read before the
 pass merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
-minutes; a PR this read would merge is read again right before its merge, and that read decides.
+minutes. The first read can come from the batch. Only a fresh individual read can authorize a
+merge, including a merge of main into the branch.
 When GitHub's GraphQL API calls a PR `UNKNOWN`, the read asks the REST API too, which often
 knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anything else keeps
 `UNKNOWN`:

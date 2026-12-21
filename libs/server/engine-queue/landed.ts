@@ -43,6 +43,9 @@ const closedUnmerged = (refs: readonly string[]) => `its PR ${refs.join(`, `)} w
 /** The reasons whose run finishes steps after a merge. */
 const AFTER_REASONS = [AFTER_MERGE, RELEASE_STOPPED]
 
+/** The number of distinct stored PRs to check in one GraphQL request. */
+const STATES_PER_QUERY = 50
+
 /**
  * The reason this step left on `item`, while the item is still queued on it, or `null`. The row
  * keeps it until a run settles the item, so a pass that cannot start it now starts it later with
@@ -126,12 +129,11 @@ function afterSection(
 }
 
 /** The stored merges of `item`, checked: a list of entries, each naming a PR. */
-function entriesOf(item: QueueItem): RunMerge[] {
+function entriesOf(item: QueueItem): RunMerge[] | null {
   const merges: unknown = item.merges
   const valid = Array.isArray(merges) && merges.length > 0 &&
     merges.every((entry) => typeof entry?.pr === `string` && ISSUE_REF.test(entry.pr))
-  if (!valid) throw new Error(`its stored merges are no list of PRs`)
-  return merges as RunMerge[]
+  return valid ? merges as RunMerge[] : null
 }
 
 /**
@@ -140,10 +142,18 @@ function entriesOf(item: QueueItem): RunMerge[] {
  * PR is still open and none was closed unmerged. Throws when a read fails, before anything is
  * decided.
  */
-async function landing(item: QueueItem, github: GitHub): Promise<Landing | null> {
-  const entries = entriesOf(item)
-  const states: PrState[] = []
-  for (const entry of entries) states.push(await github.prState(entry.pr))
+async function landing(
+  item: QueueItem,
+  github: GitHub,
+  entries: RunMerge[],
+  reads: ReadonlyMap<string, PrState | Error>,
+): Promise<Landing | null> {
+  const states = entries.map(({ pr }) => {
+    const state = reads.get(pr)
+    if (!state) throw new Error(`no answer for ${pr}`)
+    if (state instanceof Error) throw state
+    return state
+  })
   const refs = (state: PrState) => entries.filter((_, i) => states[i] === state).map((e) => e.pr)
   const merged = refs(`merged`)
   const closed = refs(`closed`)
@@ -233,14 +243,33 @@ export async function landMerges(
   now: Date,
 ): Promise<string[]> {
   const lines: string[] = []
+  const eligible = new Map<QueueItem, RunMerge[] | null>()
+  const running = new Set(inputs.running.map((run) => run.issue))
   for (const item of rows.items.values()) {
     if (
       !live.has(item.project) || item.status !== QueueStatus.Queued || item.merges === null ||
-      inputs.running.some((run) => run.issue === item.issue)
+      running.has(item.issue)
     ) continue
+    eligible.set(item, entriesOf(item))
+  }
+  const refs = [
+    ...new Set([...eligible.values()].flatMap((entries) => entries?.map((e) => e.pr) ?? [])),
+  ]
+  const reads = new Map<string, PrState | Error>()
+  for (let i = 0; i < refs.length; i += STATES_PER_QUERY) {
+    const page = refs.slice(i, i + STATES_PER_QUERY)
+    try {
+      for (const [ref, state] of await github.prStates(page)) reads.set(ref, state)
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error))
+      for (const ref of page) reads.set(ref, failure)
+    }
+  }
+  for (const [item, entries] of eligible) {
     let landed: Landing | null
     try {
-      landed = await landing(item, github)
+      if (!entries) throw new Error(`its stored merges are no list of PRs`)
+      landed = await landing(item, github, entries, reads)
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       lines.push(`landed: ${item.issue} stays merging: ${why.slice(0, 300)}`)

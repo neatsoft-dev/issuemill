@@ -34,6 +34,9 @@ const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
 /** The longest error kept for one failed read, in characters. */
 const ERROR_MAX = 300
 
+/** Bound the response size. Each PR can return 100 comments and 100 closing issues. */
+const GATES_PER_QUERY = 20
+
 /** A PR comment as the gate view gives it. */
 type GateComment = NonNullable<GateView[`comments`]>[number]
 
@@ -154,14 +157,28 @@ export async function findGatePassed(
   const listed = new Set(own.map((hit) => hit.repository.nameWithOwner))
   const names = await registeredNames(github, listed, registered, out.lines)
   if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
-  for (const hit of own) {
+  let views = new Map<string, GateView | Error | null>()
+  for (const [i, hit] of own.entries()) {
+    if (i % GATES_PER_QUERY === 0 && own.length > 1) {
+      const page = own.slice(i, i + GATES_PER_QUERY)
+        .map(({ repository, number }) => `${repository.nameWithOwner}#${number}`)
+      try {
+        views = await github.gateViews(page)
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error(String(error))
+        views = new Map(page.map((pr) => [pr, failure]))
+      }
+    }
     const pr = `${hit.repository.nameWithOwner}#${hit.number}`
     const listedAs = hit.repository.nameWithOwner
     const old = names.get(listedAs)
     const registeredRef = (ref: string) => old ? underRepo(ref, old, listedAs) : ref
     out.open?.push(registeredRef(pr))
     try {
-      const view = await github.gateView(pr)
+      const batch = own.length === 1 ? null : views.get(pr)
+      const view = batch === null ? await github.gateView(pr) : batch
+      if (!view) throw new Error(`no answer for ${pr}`)
+      if (view instanceof Error) throw view
       const head = view.headRefOid
       if (view.author?.login !== install().owner || gatePassedHead(view.comments ?? []) !== head) {
         continue

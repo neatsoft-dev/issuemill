@@ -144,7 +144,7 @@ interface Fakes {
   asks?: ReturnType<typeof fakeAsks>
   room?: LeadRoom
   merges?: FakeMergeMain
-  mainQueue?: Set<string>
+  mainQueue?: Map<string, string>
   checkouts?: CheckoutPorts
   /** The deploy marker's refusal; none by default. */
   deploy?: () => Promise<string | null>
@@ -1755,7 +1755,7 @@ const sweepWith = (heads: ReturnType<typeof fakeRedHeads>, leads = fakeLeads()):
 
 const refuseMerge = (fake: FakeGh) => void fake.refused.add(`merge ${PR}`)
 const pageInfo = { hasNextPage: false, endCursor: null }
-const snapshot = (over = {}) => ({
+const snapshot = (over = {}, state = `PENDING`) => ({
   number: 5,
   ...view(),
   comments: { nodes: [passed()], pageInfo },
@@ -1764,8 +1764,8 @@ const snapshot = (over = {}) => ({
       commit: {
         oid: HEAD,
         statusCheckRollup: {
-          state: `PENDING`,
-          contexts: { nodes: [status(CI, `PENDING`)], pageInfo },
+          state,
+          contexts: { nodes: [status(CI, state)], pageInfo },
         },
       },
     }],
@@ -1804,6 +1804,123 @@ Deno.test(`#1566 pending heads share one batch per repository without PR or main
   expect(writes).toEqual([])
   expect(log).toHaveLength(3)
   expect(log.every((line) => line.endsWith(`held: 1 check(s) are not green`))).toBe(true)
+})
+
+Deno.test(`#1566 130 green heads on red main or BEHIND need only the winner's fresh PR read`, async () => {
+  const mainQueue = new Map<string, string>()
+  const behind = { mergeStateStatus: `BEHIND` }
+  const nodes = Array.from(
+    { length: 65 },
+    (_, i) => snapshot({ number: i + 5, ...behind }, `SUCCESS`),
+  )
+  const pulls = [REPO, `acme/seed`].flatMap((repo) =>
+    nodes.map(({ number }) => candidate({ pr: `${repo}#${number}`, item: `${repo}#1` }))
+  )
+  const reads: string[] = []
+  const { fake, merges, log, writes } = await run(
+    pulls,
+    (gh) => {
+      batch(gh, nodes, reads)
+      gh.mainCommits.set(`acme/seed`, redMain())
+      for (const { pr } of pulls) gh.mergeViews.set(pr, view(behind))
+    },
+    undefined,
+    mergingTo({ kind: MainMerged.Nothing }, { mainQueue }),
+  )
+  expect(reads).toEqual([`name=rostok`, `name=seed`])
+  expect(log.filter((line) => line.includes(`main is red`))).toHaveLength(65)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+  expect([...mainQueue.keys()]).toEqual(pulls.slice(1, 65).map(({ pr }) => pr))
+  expect(repoReads(fake).main).toEqual(reads)
+  expect(fake.calls.filter((args) => args[2] === `view`)).toHaveLength(1)
+  expect(writes).toEqual([])
+})
+
+Deno.test(`#1566 the red main fix goes through a fresh check and a moved BEHIND head yields`, async () => {
+  const next = `${REPO}#6`
+  const behind = { mergeStateStatus: `BEHIND` }
+  const { fake, merges, log } = await run(
+    [candidate({ fixesRedMain: true }), candidate({ pr: next, fixesRedMain: true })],
+    (gh) => {
+      batch(gh, [snapshot(behind, `SUCCESS`), snapshot({ number: 6, ...behind }, `SUCCESS`)])
+      gh.mainCommits.set(REPO, redMain())
+      gh.mergeViews.set(PR, view({ headRefOid: OTHER }))
+      gh.mergeViews.set(next, view(behind))
+    },
+  )
+  expect(log[0]).toContain(`head moved`)
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([next])
+  expect(mergeReads(fake, next)).toBe(1)
+})
+
+Deno.test(`#1566 a new conflict waits unread after another base merge uses the turn`, async () => {
+  const conflict = { mergeable: `CONFLICTING` }
+  const next = `${REPO}#6`
+  const { fake, log } = await run([candidate(), candidate({ pr: next })], (gh) => {
+    batch(gh, [snapshot(conflict), snapshot({ number: 6, ...conflict })])
+    gh.mergeViews.set(PR, view(conflict))
+    gh.mergeViews.set(next, view(conflict))
+  })
+  expect(log[1]).toContain(`waiting for the next merge`)
+  expect(mergeReads(fake, next)).toBe(0)
+})
+
+for (const state of [`CONFLICTING`, `FAILURE`, `SUCCESS`, `new head`]) {
+  Deno.test(`#1566 read the first queued PR fresh and skip only a still-blocked follower: ${state}`, async () => {
+    const six = `${REPO}#6`
+    const mainQueue = state === `new head`
+      ? new Map([[six, OTHER], [PR, HEAD]])
+      : new Map([[PR, HEAD], [six, HEAD]])
+    const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue })
+    const { fake, merges, log, writes } = await run(
+      [candidate({ pr: six }), candidate()],
+      (gh) => {
+        const blocked = { mergeable: `CONFLICTING` }
+        batch(gh, [
+          snapshot(blocked),
+          state === `CONFLICTING`
+            ? snapshot({ number: 6, ...blocked })
+            : snapshot({ number: 6 }, state === `new head` ? `FAILURE` : state),
+        ])
+        gh.mergeViews.set(PR, view(blocked))
+        gh.mergeViews.set(six, view({ headRefOid: OTHER }))
+      },
+      undefined,
+      fakes,
+    )
+    expect(mergeReads(fake, PR)).toBe(1)
+    expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+    const fresh = state === `SUCCESS` || state === `new head`
+    expect(mergeReads(fake, six)).toBe(fresh ? 1 : 0)
+    expect([...mainQueue]).toEqual(fresh ? [] : [[six, HEAD]])
+    expect(log[1]).toContain(fresh ? `head moved` : `waiting for the next merge`)
+    expect(writes).toEqual([])
+  })
+}
+
+Deno.test(`#1566 only a known same-repo issue and over 100 open PRs hold a green batch`, async () => {
+  for (
+    const [count, item, builtFor, held, checks = MERGING] of [
+      [101, PR, `${REPO}#1`, true],
+      [101, `${REPO}#1`, null, true],
+      [100, PR, `${REPO}#1`, false],
+      [101, PR, null, false],
+      [101, PR, NEXT, false],
+      [101, PR, PR, false],
+      [101, PR, `${REPO}#1`, false, WOODPECKER_RULE],
+    ] as const
+  ) {
+    const { fake, log, writes } = await run([candidate({ item, builtFor, checks })], (gh) => {
+      const nodes = Array.from({ length: count }, (_, i) => snapshot({ number: i + 5 }))
+      nodes[0] = snapshot({}, `SUCCESS`)
+      batch(gh, nodes)
+      gh.mergeViews.set(PR, view({ headRefOid: OTHER }))
+    })
+    expect(mergeReads(fake, PR)).toBe(held ? 0 : 1)
+    if (held) expect(fake.calls).toEqual([])
+    expect(log[0]).toContain(held ? `more than 100 open PRs` : `head moved`)
+    expect(writes).toEqual([])
+  }
 })
 
 Deno.test(`#1566 uncertain or ineligible batches leave the decision to the fresh PR`, async () => {
@@ -1905,7 +2022,7 @@ Deno.test(`#1566 a throwing conflict consumes the pass before an untouched red a
 
 Deno.test(`#1566 a pending PR gives its reserved turn back to an earlier conflict`, async () => {
   const conflict = `${REPO}#7`
-  const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue: new Set([PR]) })
+  const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue: new Map([[PR, HEAD]]) })
   const { merges, log } = await run(
     [candidate({ pr: conflict }), candidate()],
     (gh) => {
@@ -2574,6 +2691,28 @@ const redOnRedMain =
   }
 const HELD_ON_MAIN = `merge-green: ${PR} held: its failed steps "ci/test" also failed on main at ` +
   `${MAIN_OID.slice(0, 7)}; fix issue ${FIX}`
+
+Deno.test(`#1566 shared red steps hold batch heads with one main diagnosis and no PR reads`, async () => {
+  const next = `${REPO}#6`
+  const { ci, fake, log, writes } = await run(
+    [candidate({ redFix: FIX }), candidate({ pr: next, redFix: FIX })],
+    (gh, f) => {
+      redOnRedMain([`test`])(gh, f)
+      f.ci.pipelines.set(`3/42`, pipelineOf([[`test`, `failure`, 7]]))
+      const nodes = [5, 6].map((number) => {
+        const node = snapshot({ number }, `FAILURE`)
+        const checks = node.commits.nodes[0].commit.statusCheckRollup.contexts.nodes
+        Object.assign(checks[0], { targetUrl: pipelineUrl(number + 36) })
+        return node
+      })
+      batch(gh, nodes)
+    },
+  )
+  expect(log).toEqual([HELD_ON_MAIN, HELD_ON_MAIN.replace(PR, next)])
+  expect(ci.reads).toEqual([`3/50`, `3/41`, `3/42`])
+  expect(mergeReads(fake, PR) + mergeReads(fake, next)).toBe(0)
+  expect(writes).toEqual([])
+})
 
 Deno.test(`a red PR whose every failed step also failed on a red main is held, naming main and its fix issue`, async () => {
   const { ci, heads, leads, log } = await run(
@@ -3939,7 +4078,7 @@ Deno.test(`#1704 one BEHIND PR updates in each repository in the same pass`, asy
   const six = `${REPO}#6`
   const seven = `${REPO}#7`
   const other = `acme/seed#8`
-  const mainQueue = new Set<string>()
+  const mainQueue = new Map<string, string>()
   const { log, merges, writes } = await run(
     [
       candidate(),
@@ -3959,7 +4098,7 @@ Deno.test(`#1704 one BEHIND PR updates in each repository in the same pass`, asy
     mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false }, { mainQueue }),
   )
   expect(merges.calls.map((call) => call.pr)).toEqual([PR, other])
-  expect([...mainQueue]).toEqual([six, seven])
+  expect([...mainQueue.keys()]).toEqual([six, seven])
   expect(writes.filter((argv) => argv[2] === `merge`)).toEqual([])
   expect(log).toEqual([
     `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
@@ -3975,7 +4114,7 @@ Deno.test(`#1704 each repository keeps its oldest waiting turn ahead of new conf
   const six = `${REPO}#6`
   const other = `acme/seed#8`
   const conflict = `acme/seed#9`
-  const mainQueue = new Set([six, other, PR])
+  const mainQueue = new Map([[six, HEAD], [other, HEAD], [PR, HEAD]])
   const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue })
   const sweep = () =>
     run(
@@ -3998,10 +4137,10 @@ Deno.test(`#1704 each repository keeps its oldest waiting turn ahead of new conf
     )
   const { merges } = await sweep()
   expect(merges.calls.map(({ pr }) => pr)).toEqual([six, other])
-  expect([...mainQueue]).toEqual([PR, conflict])
+  expect([...mainQueue.keys()]).toEqual([PR, conflict])
   await sweep()
   expect(merges.calls.map(({ pr }) => pr)).toEqual([six, other, conflict, PR])
-  expect([...mainQueue]).toEqual([other, six])
+  expect([...mainQueue.keys()]).toEqual([other, six])
 })
 
 Deno.test(`a CLEAN PR in the same repository merges before a BEHIND PR updates`, async () => {
@@ -4152,7 +4291,7 @@ Deno.test(`a BEHIND PR held by failure pause, issue closure, or merging off beha
 
 Deno.test(`#1566 an empty base merge uses the pass and gives the next PR its turn`, async () => {
   const next = `${REPO}#6`
-  const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue: new Set() })
+  const fakes = mergingTo({ kind: MainMerged.Nothing }, { mainQueue: new Map() })
   const sweep = () =>
     run(
       [candidate(), candidate({ pr: next, item: `${REPO}#2` })],
