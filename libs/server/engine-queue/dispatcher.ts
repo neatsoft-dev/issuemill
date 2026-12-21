@@ -660,10 +660,17 @@ async function afterPass(
   const stopped = stopping(signal, log)
   if (stopped(`the merges`)) return
   const running = async () => (await readRunningRows(deps.sql)).map(runningRunOf)
+  // Only the guard before the entire merge sweep checks this marker. A read failure
+  // throws into the guard and keeps the normal cooldown, as does an active old engine.
+  let deploying = false
   await mergeGreen(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
-    deployRefusal: () => starter.deployRefusal(),
+    deployRefusal: async () => {
+      const reason = await starter.deployRefusal()
+      deploying = !!reason
+      return reason
+    },
     ci,
     redHeads: redHeads(deps.sql, deps.now),
     ask: async (pr, question, context) => {
@@ -699,6 +706,9 @@ async function afterPass(
     signal,
     log,
   })
+  if (deploying && tick.sweptAt) {
+    await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
+  }
   if (stopped(`the release steps`)) return
   const wait = await releaseWait(deps.sql, starter, deps.now())
   if (wait) log(`dispatcher: release steps wait: ${wait}`)

@@ -49,11 +49,11 @@ export async function readDeployMarker(fs: FileSystemPort, path: string): Promis
  * Why `read` refuses starts at `now`, or `null` when they may go. Pure. A missing, stale or invalid
  * marker allows them: only {@link writeDeployMarker} writes the file, so an invalid one is a hand
  * edit, which the caller logs. A marker from the future still counts as fresh. A failed read
- * refuses, as the old-engine guard refuses on a failed read.
+ * throws so the guard refuses without reporting a live deploy to the dispatcher.
  */
 export function deployRefusal(read: MarkerRead, now: number): string | null {
   if (read.kind === `missing` || read.kind === `invalid`) return null
-  if (read.kind === `error`) return `the deploy marker could not be read: ${read.reason}`
+  if (read.kind === `error`) throw new Error(read.reason)
   const { commit, since } = read.value
   if (now - since >= DEPLOY_MARKER_MAX_MS) return null
   return `a deploy of ${commit.slice(0, 7)} runs since ${new Date(since).toISOString()}`

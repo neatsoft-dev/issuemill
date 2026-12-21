@@ -45,7 +45,7 @@ import { coveredHold } from "./covered.ts"
 import { finishedBlockers, sqlNewestPrs } from "./finished-blockers.ts"
 import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
-import { adoptGates, type SweepFound, sweepGates } from "./gate-sweep.ts"
+import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
 import { manualChildren } from "./manual-children.ts"
 import {
@@ -233,6 +233,8 @@ export interface TickResult {
   lines: string[]
   waiting: WaitingOutcome
   toMerge: MergeCandidate[]
+  /** The reservation this pass won, for a retry if a deploy refuses all its merges. */
+  sweptAt: Date | null
   /** What this pass left of the room for lead runs, for merge on green's red pipelines. */
   room: RoomState
   /** The focus repositories this pass read; none when it read no focus (paused, ceiling, none). */
@@ -488,7 +490,7 @@ export async function dryTick(deps: TickDeps): Promise<TickResult | null> {
 async function onePass(
   deps: TickDeps,
   now: Date,
-  reads?: { waiting: WaitingOutcome; swept: SweepFound },
+  reads?: { waiting: WaitingOutcome; swept: Awaited<ReturnType<typeof sweepGates>> },
 ): Promise<TickResult | null> {
   const dry = !reads
   const tickId = uuidV7()
@@ -706,6 +708,7 @@ async function onePass(
       lines,
       waiting,
       toMerge,
+      sweptAt: reads?.swept.reserved ? now : null,
       room,
       focus: read,
       hold,

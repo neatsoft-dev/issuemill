@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
+import { guard } from "./starter.ts"
 import {
   DEPLOY_MARKER_MAX_MS,
   deployMarkerPath,
@@ -92,9 +93,11 @@ Deno.test(`an invalid marker allows starts and is logged`, async () => {
 Deno.test(`a marker that cannot be read refuses starts, as the old-engine guard does`, async () => {
   const lines: string[] = []
   const fs = memoryFs(new Map(), new Set([PATH]))
-  expect(await deployRefusalAt(fs, PATH, NOW, (l) => lines.push(l))).toBe(
-    `the deploy marker could not be read: Permission denied: ${PATH}`,
-  )
+  const read = () => deployRefusalAt(fs, PATH, NOW, (l) => lines.push(l))
+  await expect(read()).rejects.toThrow(`Permission denied: ${PATH}`)
+  const oldEngineState = () => Promise.resolve(`inactive`)
+  const refused = await guard({ oldEngineState, deployRefusal: read })
+  expect(refused).toBe(`the deploy marker could not be read: Permission denied: ${PATH}`)
   expect(lines).toEqual([])
 })
 

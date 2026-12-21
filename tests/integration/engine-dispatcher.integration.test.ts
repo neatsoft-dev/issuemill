@@ -2178,6 +2178,50 @@ function gatePassedGh() {
 
 const isMerge = (argv: string[]) => argv[1] === `pr` && argv[2] === `merge`
 
+Deno.test(`a deploy-refused merge sweep retries on the next pass after the tick committed`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const fake = gatePassedGh()
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const log: string[] = []
+    const after = await passUntilStarts({ ...tickDeps(sql, NOW), github }, deps, (l) => log.push(l))
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+    deps.deployRefusal = () => Promise.resolve(`deploying`)
+    await after!()
+    expect(log).toContain(`merge-green: refused 1 PR(s): deploying`)
+    expect(fake.calls.filter(isMerge)).toHaveLength(0)
+    deps.deployRefusal = () => Promise.resolve(null)
+    const later = new Date(NOW.getTime() + 60_000)
+    await startingPass({ ...tickDeps(sql, later), github }, deps, () => {})
+    expect(fake.calls.filter(isMerge)).toHaveLength(1)
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: later }])
+  })
+})
+
+for (const reason of [`a newer sweep`, `an active old engine`, `a marker read failure`]) {
+  Deno.test(`a refused merge sweep preserves the cooldown with ${reason}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      const fake = gatePassedGh()
+      const { deps } = starter(sql, () => Promise.resolve())
+      const pass = { ...tickDeps(sql, NOW), github: ghCli(fake.exec) }
+      const after = await passUntilStarts(pass, deps, () => {})
+      let reserved = NOW
+      if (reason === `a newer sweep`) {
+        reserved = new Date(NOW.getTime() + 10 * 60_000)
+        await sql`UPDATE gate_sweep SET swept_at = ${reserved}`
+        deps.deployRefusal = () => Promise.resolve(`deploying`)
+      } else if (reason === `an active old engine`) {
+        deps.oldEngineState = () => Promise.resolve(`active`)
+      } else deps.deployRefusal = () => Promise.reject(new Error(`unreadable`))
+      await after!()
+      expect(fake.calls.filter(isMerge)).toHaveLength(0)
+      expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: reserved }])
+    })
+  })
+}
+
 Deno.test(`a gate-passed PR of a live project merges after the tick commits, with no lead run`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
@@ -3104,6 +3148,7 @@ Deno.test(`a pass stopped during a merge, after its starts, finishes it and runs
       `merge-green: ${GATE_PR} merged at aaaaaaa`,
       `dispatcher: stopping, pass ends before the release steps`,
     ])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
     expect(pass.started.map((input) => input.issue)).toEqual([ISSUE])
     expect(pass.bumped).toBe(false)
   })
