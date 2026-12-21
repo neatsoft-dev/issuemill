@@ -147,7 +147,11 @@ run").
 ## Accounts
 
 A run uses its project's account or [group fallback](engine-providers.md#group-pools),
-`personal` for a run of no project, and records it in `runs.account`. `start` refuses a run of a
+`personal` for a run of no project, and records it in `runs.account`. A read or planning run of no
+project, such as the daily retro, signs in instead as the first Claude account bound to a project
+of `ENGINE_TOOLING_REPOS` (in that order) that has no hold and whose group is under its daily
+limit, while `personal` has a hold; with none free it is refused with `personal`'s hold, and no
+other account is ever borrowed. `start` refuses a run of a
 project with no account (`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
 which only a lost database tie allows ([Groups](engine-projects.md#groups)). It also refuses a run

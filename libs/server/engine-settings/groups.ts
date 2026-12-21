@@ -292,13 +292,38 @@ export type RunAccount = { account: string; problem: null; pool?: ProviderPool }
  * account is in another group ({@link accountOutsideGroup}), never run on another account instead.
  * A project whose group is deleted is refused too ({@link groupDeleted}) until it moves.
  * A run outside any project uses the installation default. Launches also resolve group eligibility.
+ * A read or planning launch of no project, while the default account has a hold in force, falls
+ * back to the first free Claude account bound to a project of the tooling repositories
+ * (`ENGINE_TOOLING_REPOS`, in that order), whose group is under its daily limit; with none free it
+ * stays on the default, which `start` refuses with the hold. No other account is ever borrowed.
  */
 export async function readRunAccount(
   sql: postgres.Sql,
   project: string,
   launch?: { mode: RunMode; now: Date },
 ): Promise<RunAccount> {
-  if (project === WORKSPACE || project === OTHER) return { account: DEFAULT_ACCOUNT, problem: null }
+  if (project === WORKSPACE || project === OTHER) {
+    if (launch && (launch.mode === RunMode.Read || launch.mode === RunMode.Plan)) {
+      const [held] = await sql`
+        SELECT 1 FROM engine_account_holds WHERE account = ${DEFAULT_ACCOUNT} AND until > ${launch.now}`
+      const names = install().toolingRepos.map((repo) => repo.split(`/`)[1])
+      const free = held
+        ? await sql<{ account: string }[]>`
+          SELECT p.account FROM project_accounts p JOIN engine_accounts e USING (account)
+           WHERE p.project = ANY(${names}::text[]) AND p.account <> ${DEFAULT_ACCOUNT}
+             AND e.provider = ${Provider.Claude}
+             AND NOT EXISTS (SELECT 1 FROM engine_account_holds h
+                              WHERE h.account = p.account AND h.until > ${launch.now})
+           ORDER BY array_position(${names}::text[], p.project)`
+        : []
+      for (const { account } of free) {
+        if (await readAccountGroupHold(sql, account, launch.now)) continue
+        const pool = { claude: account, available: [{ account, provider: Provider.Claude }] }
+        return { account: DEFAULT_ACCOUNT, problem: null, pool }
+      }
+    }
+    return { account: DEFAULT_ACCOUNT, problem: null }
+  }
   const binding = await readProjectBinding(sql, project)
   if (binding === null) return { account: null, problem: noAccount(project) }
   if (binding.deletedGroup !== null) {

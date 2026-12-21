@@ -261,7 +261,9 @@ function pathWith(dir: string, path = ``): string {
  * selected account has no sign-in on the host, or is signed in there under
  * two agents, since the run could not tell which to start: each leaves no row, no files and no
  * unit, and other projects' runs go on. The run uses its project account or eligible group fallback,
- * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
+ * `personal` for a run of no project (`readRunAccount`), except that a read or planning one falls
+ * back to a free Claude account of a tooling project while `personal` has a hold; the project page
+ * shows the same refusal.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
  * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
  * to is refused. A read or planning run is also refused while its account has a hold
