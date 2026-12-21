@@ -139,6 +139,9 @@ for runtime in $RUNTIMES; do
     { tail -n 40 "$SCRATCH/api.log"; exit 1; }
   echo "API: health, guest and WebSocket"
 
+  # Empty the log first: the `>` below runs in the background child, so the loop's first grep can
+  # otherwise read the previous runtime's "Worker started", break, and fail on the emptied file.
+  : >"$SCRATCH/worker.log"
   "${worker[@]}" >"$SCRATCH/worker.log" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 1 120); do
