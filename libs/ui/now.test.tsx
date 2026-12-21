@@ -1263,3 +1263,49 @@ describe(`Now in another language`, () => {
     expect(one(`now-held`)?.textContent).toContain(`⁨NeatSoft⁩ reached its $200 daily limit`)
   })
 })
+
+describe(`Now's group scope`, () => {
+  const title = () => one(`now-title`)?.textContent
+  const toggle = () => document.querySelector(`[data-e2e="now-all-groups"] button`)
+
+  it(`reads plain "Now" with no group and no toggle when the view passes neither`, async () => {
+    await mount()
+    expect(title()).toBe(`Now`)
+    expect(toggle()).toBeNull()
+  })
+
+  it(`names the group in the title, isolated, in the page header`, async () => {
+    await mount({ group: `Marketing operations` })
+    expect(title()).toBe(`Now · ⁨Marketing operations⁩`)
+    expect(document.querySelectorAll(`h1`)).toHaveLength(1)
+  })
+
+  it(`reads "Now · All my groups" while the toggle is pressed, whatever group is named`, async () => {
+    await mount({ group: `Marketing`, allGroups: { pressed: true, onToggle: () => {} } })
+    expect(title()).toBe(`Now · All my groups`)
+    expect(toggle()?.getAttribute(`aria-pressed`)).toBe(`true`)
+  })
+
+  it(`shows the toggle only when passed, unpressed, and presses it by click and by keyboard`, async () => {
+    let presses = 0
+    await mount({ group: `Marketing`, allGroups: { pressed: false, onToggle: () => presses++ } })
+    expect(toggle()?.getAttribute(`aria-pressed`)).toBe(`false`)
+    expect(toggle()?.textContent).toBe(`All my groups`)
+    await act(() => (toggle() as unknown as HTMLElement).click())
+    expect(presses).toBe(1)
+    // A native button turns Enter and Space into a click; the screen adds no key handler of its own.
+    expect(toggle()?.tagName).toBe(`BUTTON`)
+    expect(toggle()?.getAttribute(`type`)).toBe(`button`)
+  })
+
+  it(`flips aria-pressed when the view passes the new state`, async () => {
+    await mount({ allGroups: { pressed: false, onToggle: () => {} } })
+    await mount({ allGroups: { pressed: true, onToggle: () => {} } })
+    expect(toggle()?.getAttribute(`aria-pressed`)).toBe(`true`)
+  })
+
+  it(`writes the title in Arabic with the group name isolated`, async () => {
+    await mount({ group: `Marketing` }, ARABIC)
+    expect(title()).toBe(ARABIC.t(`Now.titleGroup`, { group: `⁨Marketing⁩` }))
+  })
+})

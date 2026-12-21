@@ -89,7 +89,8 @@ test.describe("the operator's Now", () => {
       await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
-      await expect(page.locator("[data-e2e=now-title]")).toHaveText("Now")
+      // Now names the selected group, the new account's Personal one.
+      await expect(page.locator("[data-e2e=now-title]")).toHaveText(/^Now · .*Personal/)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       const running = page.locator("[data-e2e=now-running-row]")
       const needs = page.locator("[data-e2e=now-needs-row]")
@@ -308,7 +309,7 @@ test.describe("the operator's Now", () => {
       await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
-      await expect(page.locator("[data-e2e=now-title]")).toHaveText("Now")
+      await expect(page.locator("[data-e2e=now-title]")).toHaveText(/^Now · .*Personal/)
       await expect(page.locator("[data-e2e=now-first-line]")).toBeVisible()
       await expect(page.locator("[data-e2e=now-needs-row]").filter({ hasText: tag })).toHaveCount(0)
       await expect(page.locator("[data-e2e=now-answer-next]")).toHaveCount(0)

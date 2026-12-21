@@ -18,6 +18,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
+import { ToggleChips } from "@spy4x/preact-ui/toggle-chips"
 import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
 import { Link } from "@spy4x/preact-ui/link"
 import { LINK, ReadFailure, SpentToday, unbroken } from "./engine-parts.tsx"
@@ -83,6 +84,13 @@ export interface NowScreenProps {
   onAnswerNext: () => void
   /** Enter or a click on an unanswered "Needs you" row: the decision dock opens on that row. */
   onOpenRow: (row: WaitingRow) => void
+  /** The name of the group Now shows, for the title; left out while Now shows no one group. */
+  group?: string
+  /**
+   * "All my groups": whether it is pressed, and what pressing it does. Left out, the person has
+   * only one group and there is nothing to widen to. Pressed, the title says all groups.
+   */
+  allGroups?: { pressed: boolean; onToggle: () => void }
 }
 
 /** Where the answer to one row stands: saving, or failed with what to show in the dock. */
@@ -112,14 +120,30 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
       />
     )
     : undefined
+  const { group, allGroups } = props
+  const title = allGroups?.pressed
+    ? t.t(`Now.titleAll`)
+    : group !== undefined
+    ? t.t(`Now.titleGroup`, { group: isolate(group) })
+    : t.t(`Now.title`)
   return (
     <Stack gap="lg">
       <PageHeader
-        title={t.t(`Now.title`)}
+        title={title}
         subtitle={t.t(`Now.subtitle`)}
         titleDataE2E="now-title"
         action={answerNext}
       />
+      {allGroups && (
+        <div data-e2e="now-all-groups">
+          <ToggleChips
+            ariaLabel={t.t(`Now.allGroups`)}
+            options={[{ value: `all`, label: t.t(`Now.allGroups`) }]}
+            value={allGroups.pressed ? [`all`] : []}
+            onChange={allGroups.onToggle}
+          />
+        </div>
+      )}
       <Connection {...props} />
       {overview !== null
         ? <NowBody {...props} overview={overview} />

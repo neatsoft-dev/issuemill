@@ -1,7 +1,8 @@
 # Now
 
-Now, the operator's home, shows every project of the old engine you may see
-([Who sees what](#who-sees-what)) on one page, read from the
+Now, the operator's home, shows the projects of the old engine you may see
+([Who sees what](#who-sees-what)) on one page, those of the selected group or of all your groups
+([The group Now shows](#the-group-now-shows)), read from the
 [engine mirror](engine-mirror.md) and the [transcript import](engine-import.md), and updates itself
 when a pass of either changes rows. Each project also has [a page of its own](engine-project-page.md).
 
@@ -167,8 +168,7 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 ## Who sees what
 
-Now shows only the projects of your groups, every one of them at once
-([Groups](engine-projects.md#groups)): an operator below administrator sees those of the groups
+Now shows only the projects of your groups ([Groups](engine-projects.md#groups)): an operator below administrator sees those of the groups
 they are a member of, and an administrator also those of no group. A project of another group does
 not appear. For someone who sees every group and the projects of no group, the API reads the
 overview of all projects once and cuts it for each request (`viewerOverview` in
@@ -201,6 +201,20 @@ keys are ignored.
 - **The engine's, for everyone:** the stalls' times, the last import, the pause and whether any
   lead limit is above 0; and every number above for someone who sees every group and the projects
   of no group.
+
+### The group Now shows
+
+The SPA reads Now with `?group=` for the group the rail's picker holds (`nowGroup` in
+`apps/spa/src/state/now-scope.ts`), so the title ("Now · <group>"), both lists, their counts, the
+rail's count and the decision dock all show that group (`needsYouStore` follows the same scope).
+A person with two groups or more also gets **All my groups**, a button with `aria-pressed` under
+the title: pressed, the SPA reads with no `?group=`, the title says "Now · All my groups", and
+everything above shows every group they see. Choosing another group in the picker, on this device
+or another, turns it off. It is kept in memory only, so a reload opens on the selected group. While
+no group is selected yet, Now reads every group and the title is plain "Now". Switching clears the
+rows shown before the next answer, and the device keeps its copy of Now's read per group
+(`READ_KEYS.engineOverview`), so no group's rows show under another's name, offline included. A
+project's page never sends `group`.
 
 ## Live updates
 

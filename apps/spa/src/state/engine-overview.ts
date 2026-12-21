@@ -1,10 +1,11 @@
-import { computed, signal } from "@preact/signals"
+import { computed, effect, type ReadonlySignal, signal, untracked } from "@preact/signals"
 import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
 import type { EngineOverview } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { copyTime, failureOf, type ReadFailure } from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
+import { nowGroup } from "./now-scope.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the overview of the old engine's projects. */
@@ -31,17 +32,25 @@ export interface EngineOverviewFailure {
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineOverviewDependencies {
-  /** Reads all projects' overview, or `project`'s page. */
-  read(project: string | null): Promise<EngineOverviewRead>
+  /**
+   * Reads the overview of `group` (`null`: of every group), or `project`'s page, which has no
+   * group.
+   */
+  read(project: string | null, group: string | null): Promise<EngineOverviewRead>
 }
 
-/** The reads of `/api/engine/overview` and `/api/engine/projects/:name`, the operator's own routes. */
+/**
+ * The reads of `/api/engine/overview`, with `?group=` when one is asked for, and of
+ * `/api/engine/projects/:name`, the operator's own routes.
+ */
 export const engineOverviewHttp: EngineOverviewDependencies = {
-  read: async (project) => {
-    const result = await apiFetch<EngineOverview>(
-      project === null ? ENGINE_OVERVIEW_PATH : engineProjectPath(project),
-      {},
-    )
+  read: async (project, group) => {
+    const path = project !== null
+      ? engineProjectPath(project)
+      : group === null
+      ? ENGINE_OVERVIEW_PATH
+      : `${ENGINE_OVERVIEW_PATH}?${new URLSearchParams({ group })}`
+    const result = await apiFetch<EngineOverview>(path, {})
     if (result.ok) return { ok: true, overview: result.data }
     const failure = {
       ok: false as const,
@@ -57,8 +66,8 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
 }
 
 /**
- * The dashboard's state, for the overview of all projects or one project's page: the scope open
- * now (`null` for all projects), its last overview read (`null` until the first one arrives), why
+ * The dashboard's state, for Now's overview or one project's page: the scope open now (`null`
+ * for Now, whose projects are those of `group`), its last overview read (`null` until the first one arrives), why
  * the last read failed (`error`, the server's words, and `failure`: refused or unreachable), when
  * the device's copy shown was taken (`readAt`, `null` while the overview shown is the server's
  * answer), and whether the project has no page. It reads only while a page is open
@@ -67,10 +76,16 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
  * answer older than a later read, or one that arrives after the page closed, the scope changed or
  * the person signed out, is dropped. The device's last copy of the scope shows at once, until the
  * server's answer replaces it.
+ *
+ * Now's overview is that of the `group` signal's group (`null`: every group). While Now is open,
+ * choosing another group clears what was shown (rows, copy time, error) and reads again, and an
+ * answer for a group no longer chosen is dropped; the device keeps each group's last answer. A
+ * project's page has no group and ignores the signal.
  */
 export function createEngineOverviewStore(
   dependencies: EngineOverviewDependencies = engineOverviewHttp,
   device: LocalReads = noLocalReads,
+  group: ReadonlySignal<string | null> = signal(null),
 ) {
   const scope = signal<string | null>(null)
   const overview = signal<EngineOverview | null>(null)
@@ -82,6 +97,9 @@ export function createEngineOverviewStore(
   let opened = 0
   const isOpen = () => opened > 0
   let reads = 0
+  // The group Now's last read was for; `undefined` while none was, or after a project's page's.
+  let readFor: string | null | undefined
+  let stopGroup: (() => void) | null = null
 
   /** Shows `shown`, the device's copy taken at `copiedAt`, or the server's answer when `null`. */
   function show(shown: EngineOverview | null, copiedAt: string | null = null): void {
@@ -94,11 +112,13 @@ export function createEngineOverviewStore(
     const read = ++reads
     const current = () => read === reads && opened > 0
     const asked = scope.value
+    const askedGroup = asked === null ? group.peek() : null
+    readFor = asked === null ? askedGroup : undefined
     try {
       const answer = await device.through(
-        READ_KEYS.engineOverview(asked),
+        READ_KEYS.engineOverview(asked, askedGroup),
         async () => {
-          const result = await dependencies.read(asked)
+          const result = await dependencies.read(asked, askedGroup)
           if (result.ok) return result.overview
           throw new ReadRefused(result, result.status ?? 0, result.code)
         },
@@ -138,7 +158,7 @@ export function createEngineOverviewStore(
   }
 
   /**
-   * A page of `project` (all projects when `null`) opened: read now, on every refresh and when a
+   * A page of `project` (Now, of `group`'s projects, when `null`) opened: read now, on every refresh and when a
    * timed pause ends ({@link watchPauseEnd}), until the returned close runs.
    */
   function open(project: string | null = null): () => void {
@@ -148,7 +168,17 @@ export function createEngineOverviewStore(
     }
     opened++
     stopPauseEnd ??= watchPauseEnd(pausedUntil, pauseEnded)
-    void refresh()
+    const watching = stopGroup !== null
+    // On Now it clears what another group left and reads; on a project's page it does nothing.
+    stopGroup ??= effect(() => {
+      const next = group.value
+      untracked(() => {
+        if (scope.value !== null) return
+        if (readFor !== undefined && readFor !== next) reset()
+        void refresh()
+      })
+    })
+    if (watching || scope.value !== null) void refresh()
     let closed = false
     return () => {
       if (closed) return
@@ -157,6 +187,8 @@ export function createEngineOverviewStore(
       if (opened === 0) {
         stopPauseEnd?.()
         stopPauseEnd = null
+        stopGroup?.()
+        stopGroup = null
       }
     }
   }
@@ -174,11 +206,15 @@ export function createEngineOverviewStore(
 
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>
 
-/** The store of Now and of every project's page. */
-export const engineOverviewStore = createEngineOverviewStore(engineOverviewHttp, localReads)
+/** The store of Now, which follows {@link nowGroup}, and of every project's page. */
+export const engineOverviewStore = createEngineOverviewStore(
+  engineOverviewHttp,
+  localReads,
+  nowGroup,
+)
 
 /**
- * The rail's own read of all projects, for Now's badge on every page. Kept apart from
- * {@link engineOverviewStore}, whose scope follows the open page.
+ * The rail's own read of Now's groups ({@link nowGroup}), for Now's badge and the decision dock on
+ * every page. Kept apart from {@link engineOverviewStore}, whose scope follows the open page.
  */
-export const needsYouStore = createEngineOverviewStore(engineOverviewHttp, localReads)
+export const needsYouStore = createEngineOverviewStore(engineOverviewHttp, localReads, nowGroup)

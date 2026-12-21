@@ -250,7 +250,7 @@ export function AppShell(
   // Hidden on this browser once dismissed; the profile keeps its own entry to the same page.
   const bannerHidden = useSignal(guest && isGuestBannerHidden(user.id))
   const shortcutsOpen = useSignal(false)
-  // Now's badge reads all projects on every page; only the operator may read the engine.
+  // Now's badge reads Now's groups on every page; only the operator may read the engine.
   useEffect(() => operator ? needsYouStore.open(null) : undefined, [operator])
   const rows = spaShortcutRows({
     navigate,

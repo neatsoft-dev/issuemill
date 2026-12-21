@@ -1,6 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
+import { signal } from "@preact/signals"
 import { createLocalReads, type ReadCache } from "@spy4x/realtime/read-cache"
 import { type EngineOverview, needsYouCount } from "@domain/engine"
 import { createEngineOverviewStore, type EngineOverviewRead } from "./engine-overview.ts"
@@ -302,5 +303,160 @@ describe(`engine overview store, a timed pause`, () => {
     pending[1]({ ok: true, overview: paused(END) })
     await time.tickAsync(24 * 60 * 60_000)
     expect(pending).toHaveLength(2)
+  })
+})
+
+describe(`engine overview store, following a group`, () => {
+  const A = `00000000-0000-7000-8000-00000000000a`
+  const B = `00000000-0000-7000-8000-00000000000b`
+  const rowsOf = (group: string) => ({ ...OVERVIEW, project: group }) as EngineOverview
+
+  /** A store on a group signal, over a device that keeps `saved` copies by key. */
+  function followed(saved: Record<string, EngineOverview> = {}) {
+    const copies = new Map<string, { value: unknown; savedAt: number }>(
+      Object.entries(saved).map(([key, value]) => [key, { value, savedAt: 1 }]),
+    )
+    const cache = {
+      get: (key: string) => Promise.resolve(copies.get(key)),
+      set: (key: string, value: unknown) => {
+        copies.set(key, { value, savedAt: 2 })
+        return Promise.resolve(2)
+      },
+      delete: (key: string) => Promise.resolve(void copies.delete(key)),
+      clear: () => Promise.resolve(copies.clear()),
+    } as unknown as ReadCache
+    const group = signal<string | null>(A)
+    const pending: ((read: EngineOverviewRead) => void)[] = []
+    const asked: [string | null, string | null][] = []
+    const data = createEngineOverviewStore(
+      {
+        read: (project, forGroup) => {
+          asked.push([project, forGroup])
+          return new Promise((resolve) => pending.push(resolve))
+        },
+      },
+      createLocalReads(() => cache),
+      group,
+    )
+    return { data, group, pending, asked, copies }
+  }
+
+  it(`clears group A's overview at once and reads group B when the group changes`, async () => {
+    const { data, group, pending, asked } = followed()
+    data.open()
+    pending[0]({ ok: true, overview: rowsOf(A) })
+    await settle()
+    expect(data.overview.value).toEqual(rowsOf(A))
+    group.value = B
+    expect(data.overview.value).toBeNull()
+    expect(asked).toEqual([[null, A], [null, B]])
+    pending[1]({ ok: true, overview: rowsOf(B) })
+    await settle()
+    expect(data.overview.value).toEqual(rowsOf(B))
+  })
+
+  it(`drops group A's late answer after the group changed to B`, async () => {
+    const { data, group, pending } = followed()
+    data.open()
+    group.value = B
+    pending[0]({ ok: true, overview: rowsOf(A) })
+    await settle()
+    expect(data.overview.value).toBeNull()
+    pending[1]({ ok: true, overview: rowsOf(B) })
+    await settle()
+    expect(data.overview.value).toEqual(rowsOf(B))
+  })
+
+  it(`shows group B's copy with its time, never A's, when the server is unreachable`, async () => {
+    const { data, group, pending } = followed({
+      [`engine-overview::${A}`]: rowsOf(A),
+      [`engine-overview::${B}`]: rowsOf(B),
+    })
+    data.open()
+    await settle()
+    expect(data.overview.value).toEqual(rowsOf(A))
+    group.value = B
+    expect(data.overview.value).toBeNull()
+    await settle()
+    expect(data.overview.value).toEqual(rowsOf(B))
+    pending[1]({ ok: false, error: `Bad gateway`, status: 502 })
+    await settle()
+    expect(data.overview.value).toEqual(rowsOf(B))
+    expect(data.readAt.value).toBe(new Date(1).toISOString())
+  })
+
+  it(`shows nothing and a failure, never A's rows, for B with no copy and no network`, async () => {
+    const { data, group, pending } = followed({ [`engine-overview::${A}`]: rowsOf(A) })
+    data.open()
+    await settle()
+    group.value = B
+    await settle()
+    expect(data.overview.value).toBeNull()
+    pending[1]({ ok: false, error: `Offline` })
+    await settle()
+    expect(data.overview.value).toBeNull()
+    expect(data.failure.value).toBe(`unreachable`)
+  })
+
+  it(`reads with no group, and keeps the copy under the key for all groups, when none is chosen`, async () => {
+    const { data, group, pending, asked, copies } = followed()
+    group.value = null
+    data.open()
+    pending[0]({ ok: true, overview: OVERVIEW })
+    await settle()
+    expect(asked).toEqual([[null, null]])
+    expect(copies.get(`engine-overview:`)?.value).toEqual(OVERVIEW)
+  })
+
+  it(`keeps a project's page and reads nothing when the group changes`, async () => {
+    const { data, group, pending, asked } = followed()
+    data.open(`seed`)
+    pending[0]({ ok: true, overview: OVERVIEW })
+    await settle()
+    group.value = B
+    expect(asked).toEqual([[`seed`, null]])
+    expect(data.overview.value).toBe(OVERVIEW)
+  })
+
+  it(`reads nothing when the group changes after the page closed`, () => {
+    const { data, group, asked } = followed()
+    data.open()()
+    group.value = B
+    expect(asked).toHaveLength(1)
+  })
+
+  it(`clears what a closed page showed for A when it opens again under B`, async () => {
+    const { data, group, pending } = followed()
+    const close = data.open()
+    pending[0]({ ok: true, overview: rowsOf(A) })
+    await settle()
+    close()
+    group.value = B
+    data.open()
+    expect(data.overview.value).toBeNull()
+  })
+
+  it(`clears the overview and records the error, not a missing project, when B is refused`, async () => {
+    const { data, group, pending } = followed()
+    data.open()
+    pending[0]({ ok: true, overview: rowsOf(A) })
+    await settle()
+    group.value = B
+    pending[1]({ ok: false, error: `Group not found`, status: 404, code: `not_found` })
+    await settle()
+    expect(data.overview.value).toBeNull()
+    expect(data.error.value).toBe(`Group not found`)
+    expect(data.notFound.value).toBe(false)
+  })
+
+  it(`forgets A's error and failure at once when the group changes`, async () => {
+    const { data, group, pending } = followed()
+    data.open()
+    pending[0]({ ok: false, error: `Server error` })
+    await settle()
+    expect(data.error.value).toBe(`Server error`)
+    group.value = B
+    expect(data.error.value).toBeNull()
+    expect(data.failure.value).toBeNull()
   })
 })

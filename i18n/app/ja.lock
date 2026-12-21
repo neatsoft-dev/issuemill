@@ -1156,6 +1156,7 @@ NotificationsScreen.unknown	1b49e6fb99a27270
 NotificationsScreen.unread	0c32099069d6bff6
 NotificationsScreen.unreadMark	c99b9beabfa00426
 Now.addProject	5ebd1527b617f393
+Now.allGroups	e0efe8855ca84d98
 Now.allLimitsZero	e87a704ddc5086ae
 Now.answerNext	661e766e08517237
 Now.digests	8b8ac71751220818
@@ -1205,6 +1206,8 @@ Now.showMore	861302cce8e31492
 Now.stale	04d71d4c40b51f80
 Now.subtitle	70a35da0b632d3ec
 Now.title	fe18013d93d22f4f
+Now.titleAll	5353992ac096e9dc
+Now.titleGroup	f3edcb48d15efc7c
 Now.unread	79f0222b50556e38
 OAuthNotice.busy	820c5dc377d15466
 OAuthNotice.failed	9c781d18ff0575ab
