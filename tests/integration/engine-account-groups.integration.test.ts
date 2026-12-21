@@ -641,9 +641,13 @@ Deno.test(`a project's account set writes its audit row and notice, and one whos
       const pid = await held
       const setting = setProjectAccount(app, `shop`, `neatsoft`, `loose`, actor, null)
       try {
+        // Only the set's UPDATE counts: files run in parallel against one database, and another
+        // file's `CREATE INDEX CONCURRENTLY` waits for every open transaction, the holder's too.
         await until(
           async () =>
-            (await sql`SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`)
+            (await sql`
+              SELECT 1 FROM pg_stat_activity
+               WHERE ${pid} = ANY(pg_blocking_pids(pid)) AND query LIKE '%UPDATE project_accounts%'`)
               .length > 0,
           `the set waiting on the locked row`,
         )
