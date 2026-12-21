@@ -103,7 +103,12 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
    | `PATH_ON_SERVER`                       | The app's directory on the server.                                  |
    | `PROXY_HTTPS_HOST_PORT`                | `443`                                                               |
    | `PROXY_HTTP_HOST_PORT`                 | `80`                                                                |
-   | `COMPOSE_PROFILES`                     | Add `mpa` and `admin` when you use them: [The three apps](apps.md). |
+   | `COMPOSE_PROFILES`                     | `files,monitoring` for the bundled file store, metrics and logs.     |
+
+   The example starts only `files` in development. For production, set the profiles above so
+   vmagent and Vector have destinations. If you use [external monitoring](stack.md#monitoring),
+   set `COMPOSE_PROFILES=files,telemetry` instead and configure both `VM_REMOTE_WRITE_URL` and
+   `VLOGS_URL`. Add [`mpa` and `admin`](apps.md) when you use those apps.
 
    The proxy listens on `127.0.0.1` unless you set the two ports, because in development it serves
    routes that make anyone an administrator. `443` and `80` publish on every IPv4 and IPv6 address;

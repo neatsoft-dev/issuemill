@@ -195,6 +195,16 @@ async function refusal(values: Record<string, string>): Promise<string> {
   }
 }
 
+Deno.test(`the documented production profiles select bundled files and monitoring`, async () => {
+  const guide = await Deno.readTextFile(`docs/deploy.md`)
+  const profiles = guide.match(/\|\s*`COMPOSE_PROFILES`\s*\|\s*`([^`]+)`/)?.[1]
+  expect(profiles?.split(`,`), `Set files,monitoring in the docs/deploy.md env table`)
+    .toEqual([`files`, `monitoring`])
+  const example = await readEnvFile(EXAMPLE_ENV_FILE)
+  expect(example.VM_REMOTE_WRITE_URL).toBe(``)
+  expect(example.VLOGS_URL).toBe(``)
+})
+
 Deno.test("an env file copied from the shipped example is refused for each of its secrets", async () => {
   const example = await readEnvFile(EXAMPLE_ENV_FILE)
   expect(unsafeSecretsIn({ ...example }, example)).toEqual(

@@ -48,8 +48,8 @@ Defined in `infra/compose/`:
   `deno task proxy:start` in production and by `deno task dev` locally, unless a container named
   `traefik` already runs (another project's, or a shared one).
 - **vmagent, Vector, postgres-exporter** - collect this project's metrics and logs and send them
-  on; see "Monitoring" below. They always run, and so does **socket-proxy**, through which Vector
-  reads the Docker API ("The Docker socket" below).
+  on. They run alongside **socket-proxy**, through which Vector reads the Docker API
+  ("The Docker socket" below). See "Monitoring" below for when they start.
 - **VictoriaMetrics, VictoriaLogs, Grafana, vmalert, Alertmanager** - store, show and alert on
   them. Behind the `monitoring` compose profile.
 - **node-exporter, cAdvisor** - watch the whole host (CPU, disk, network, every container's
@@ -120,7 +120,9 @@ The stack is VictoriaMetrics for metrics and VictoriaLogs for logs, the same as 
 servers run, with Grafana on top. The API and the worker know nothing about it: they write
 their log to standard output, and everything else happens around them.
 
-Two parts always run, in every mode:
+Development skips collection by default. Add `monitoring` or `telemetry` to `COMPOSE_PROFILES`
+to enable it. Production always runs the collectors, so existing external deployments keep
+working without a profile change. The two collectors that send data are:
 
 - **vmagent** scrapes the targets in `infra/configs/vmagent.yml` (itself, Vector, the Postgres
   exporter, and the bundled VictoriaMetrics, node-exporter and cAdvisor when they run) and pushes
@@ -134,9 +136,7 @@ Two parts always run, in every mode:
   has no metrics endpoint yet. `tests/monitoring-alerts.test.ts` holds the pattern to the lines
   the API's logger writes.
 
-Where they send is the only difference between the two modes, and the env file alone decides it.
-
-**Bundled** (the default of `infra/envs/.env.example`): `COMPOSE_PROFILES` contains `monitoring`,
+**Bundled**: `COMPOSE_PROFILES` contains `monitoring`,
 and `VM_REMOTE_WRITE_URL` and `VLOGS_URL` are empty. Compose then also runs VictoriaMetrics,
 VictoriaLogs, Grafana, vmalert and Alertmanager, and vmagent and Vector send to them. Grafana is on
 `127.0.0.1:3000` of the machine, with no public address (docs/operator-access.md, "Admin consoles"; user
@@ -145,7 +145,7 @@ VictoriaLogs, Grafana, vmalert and Alertmanager, and vmagent and Vector send to 
 version pinned in the Compose file, at its first start. Both databases keep 14 days, under
 `.volumes/victoriametrics` and `.volumes/victorialogs`.
 
-**External**: take `monitoring` out of `COMPOSE_PROFILES` and name the other server:
+**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other server:
 
 ```sh
 VM_REMOTE_WRITE_URL=https://metrics.example.com/api/v1/write
@@ -170,8 +170,8 @@ vmagent cannot send waits on disk (`.volumes/vmagent`, up to 1 GiB) and is sent 
 back; Vector retries too, with a small queue in memory. Grafana, the alert rules and the retention
 are then the other server's.
 
-A project started with neither the profile nor the two addresses still runs: vmagent and Vector
-keep trying an address that does not exist, and nothing is stored.
+Without `monitoring` or external addresses, any running collectors retry the missing bundled
+destinations and nothing is stored.
 
 ### Alerts
 
@@ -295,7 +295,7 @@ docker run -d --name other-vl --network app_default victoriametrics/victoria-log
   -httpAuth.username=shipper -httpAuth.password=<password>
 ```
 
-Set `COMPOSE_PROFILES=` (without `monitoring`),
+Set `COMPOSE_PROFILES=telemetry` (without `monitoring`),
 `VM_REMOTE_WRITE_URL=http://other-vm:8428/api/v1/write`, `VLOGS_URL=http://other-vl:9428` and the
 user name and password in `infra/envs/.env`, run `deno task dev`, open any API address, and after a
 minute ask the other server:

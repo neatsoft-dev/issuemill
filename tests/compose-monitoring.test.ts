@@ -2,7 +2,7 @@
  * Holds the monitoring services in `infra/compose` to what docs/stack.md's "Monitoring" section
  * promises: the stack is VictoriaMetrics and VictoriaLogs, never Prometheus, Loki or promtail
  * again; the databases and Grafana run only in the `monitoring` profile, while vmagent and Vector
- * always run and take their destination from the environment (spy4x/template#159).
+ * run by default only in production and take their destination from the environment.
  */
 
 import { expect } from "@std/expect"
@@ -76,11 +76,35 @@ Deno.test("the databases, Grafana and the alerting run only in the monitoring pr
   }
 })
 
-Deno.test("vmagent, Vector and the Postgres exporter run in both modes", async () => {
-  const all = await services()
-  for (const name of [`vmagent`, `vector`, `postgres-prometheus-exporter`]) {
-    expect(all[name], `${name} exists`).toBeDefined()
-    expect(all[name].profiles, `${name} is in no profile`).toBeUndefined()
+const SHIPPERS = [`vmagent`, `vector`, `socket-proxy`, `postgres-prometheus-exporter`]
+
+Deno.test(`development collects metrics and logs only with telemetry or monitoring`, async () => {
+  const dev = await services(`compose.dev.yml`)
+  for (const name of SHIPPERS) {
+    expect(dev[name]?.profiles, name).toEqual([`telemetry`, `monitoring`])
+  }
+})
+
+Deno.test(`production keeps all four collectors with or without bundled monitoring`, async () => {
+  const shared = await services()
+  const prod = await services(`compose.prod.yml`)
+  for (const name of SHIPPERS) {
+    expect(shared[name].profiles, name).toBeUndefined()
+    expect(prod[name]?.profiles, name).toBeUndefined()
+  }
+})
+
+Deno.test(`development can start the application without telemetry`, async () => {
+  const shared = await services()
+  const dev = await services(`compose.dev.yml`)
+  for (const name of [`api`, `worker`, `db`, `kv`, `pgbouncer`, `migrate`, `spa`]) {
+    for (const service of [shared[name], dev[name] ?? {}]) {
+      expect(service.profiles, name).toBeUndefined()
+      const deps = service.depends_on ?? []
+      for (const dep of Array.isArray(deps) ? deps : Object.keys(deps)) {
+        expect(SHIPPERS, name).not.toContain(dep)
+      }
+    }
   }
 })
 
@@ -312,7 +336,8 @@ Deno.test("the socket proxy is on a network of its own that only Vector joins, a
       if (service.networks?.includes(`docker-socket`)) members.push(`${file}: ${name}`)
       if (name !== `socket-proxy`) continue
       // Not on the project's network, not on the reverse proxy's, no route, no port.
-      expect(service.networks, file).toEqual([`docker-socket`])
+      if (file === `compose.shared.yml`) expect(service.networks, file).toEqual([`docker-socket`])
+      else expect(service.networks, file).toBeUndefined()
       expect(service.labels, file).toBeUndefined()
       expect(service.ports, file).toBeUndefined()
     }

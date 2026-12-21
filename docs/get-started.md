@@ -55,7 +55,7 @@ http://app.localhost.
 | Address                 | What                                                                  |
 | ----------------------- | --------------------------------------------------------------------- |
 | http://app.localhost    | The product. Sign up with any address.                                |
-| http://localhost:3000   | Grafana, the metrics and logs. User `admin`, password `GRAFANA_PASS`. |
+| http://localhost:3000   | Grafana with [monitoring](local-stack.md#choose-what-runs) enabled. |
 | http://admin.localhost  | The admin app, once you turn it on (below).                           |
 | The website's own host  | The public website, once you turn it on (below).                      |
 

@@ -59,16 +59,19 @@ joins a Docker network named `proxy`, which `dev` creates when it is missing.
 ## Choose what runs
 
 `COMPOSE_PROFILES` in `infra/envs/.env` lists the optional services, separated by commas. The
-example file starts `monitoring,files`.
+example file starts only `files`. To try bundled monitoring, set `COMPOSE_PROFILES=files,monitoring`
+and run `deno task dev`. Existing env files keep their profiles. To turn off local collection,
+stop the stack with `deno task compose down` before removing `monitoring` and `telemetry`.
 
 | Profile           | What it adds                                                                     |
 | ----------------- | -------------------------------------------------------------------------------- |
-| `monitoring`      | VictoriaMetrics, VictoriaLogs and Grafana, at http://localhost:3000              |
+| `monitoring`      | Collectors, VictoriaMetrics, VictoriaLogs, alerts and Grafana at http://localhost:3000 |
+| `telemetry`       | Only vmagent, Vector, its socket proxy and the Postgres exporter                  |
 | `files`           | Garage, the file store ([files](files.md))                                       |
 | `host-monitoring` | node-exporter and cAdvisor. They watch the whole machine, so they are off        |
 | `admin`, `mpa`    | The admin app and the public website ([the three apps](apps.md))                 |
 
-Without `monitoring`, set `VM_REMOTE_WRITE_URL` and `VLOGS_URL` to send metrics and logs to a
+With `telemetry`, set `VM_REMOTE_WRITE_URL` and `VLOGS_URL` to send metrics and logs to a
 monitoring server you already have. [The stack guide](stack.md#monitoring) describes both modes.
 Grafana's sign-in is in [Admin consoles](operator-access.md#admin-consoles).
 

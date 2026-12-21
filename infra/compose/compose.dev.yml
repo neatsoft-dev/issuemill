@@ -1,4 +1,14 @@
 services:
+  # Production keeps collecting by default. Locally, opt into external or bundled monitoring.
+  vmagent:
+    profiles: [telemetry, monitoring]
+  socket-proxy:
+    profiles: [telemetry, monitoring]
+  vector:
+    profiles: [telemetry, monitoring]
+  postgres-prometheus-exporter:
+    profiles: [telemetry, monitoring]
+
   db:
     healthcheck:
       interval: 5s

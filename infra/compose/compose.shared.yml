@@ -245,13 +245,11 @@ services:
   # endregion Storages
 
   # region Monitoring
-  # Two modes, chosen in the env file (docs/stack.md, "Monitoring"):
+  # Production always runs vmagent, Vector, its socket proxy and the Postgres exporter.
+  # compose.dev.yml starts them only with one of these profiles (docs/stack.md, "Monitoring"):
   # - Bundled: COMPOSE_PROFILES=monitoring starts VictoriaMetrics, VictoriaLogs, Grafana, vmalert
   #   and Alertmanager here, and vmagent and Vector send to them.
-  # - External: leave that profile off and set VM_REMOTE_WRITE_URL and VLOGS_URL (and their
-  #   credentials); vmagent and Vector send to that server instead.
-  # vmagent, Vector and the Postgres exporter run in both modes. The API and the worker are told
-  # nothing about either.
+  # - External: COMPOSE_PROFILES=telemetry sends to VM_REMOTE_WRITE_URL and VLOGS_URL instead.
 
   # Scrapes the targets in infra/configs/vmagent.yml and pushes them on.
   vmagent:

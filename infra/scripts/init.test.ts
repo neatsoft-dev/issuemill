@@ -254,11 +254,16 @@ Deno.test("the last lines name the next command and only the apps the env file t
   const lines = nextSteps(values)
   expect(lines).toContain(`  deno task dev\n`)
   expect(lines).toContain(`http://app.localhost`)
-  expect(lines).toContain(`http://localhost:3000`)
+  expect(values.COMPOSE_PROFILES).toBe(`files`)
+  expect(lines).not.toContain(`Grafana`)
   expect(lines).not.toContain(`admin.localhost`)
 
-  const all = nextSteps({ ...values, COMPOSE_PROFILES: `admin,mpa`, MPA_DOMAIN: `site.localhost` })
+  const all = nextSteps({
+    ...values,
+    COMPOSE_PROFILES: `admin,mpa,monitoring`,
+    MPA_DOMAIN: `site.localhost`,
+  })
   expect(all).toContain(`http://admin.localhost`)
   expect(all).toContain(`http://site.localhost`)
-  expect(all).not.toContain(`Grafana`)
+  expect(all).toContain(`http://localhost:3000`)
 })
