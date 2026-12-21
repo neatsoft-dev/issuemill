@@ -395,7 +395,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the overall ceiling), each one `stopped` row that ends the pass; a ceiling stop with a live
  * project then walks the queue rows it read for standby items only ({@link TickResult.standby},
  * `stoppedStandby`), writing nothing. Then the load hold (`load-hold.ts`): a held pass plans
- * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
+ * nothing, lets only finishing runs through up to its cap (and, held by the CI backlog, a red
+ * main's fix issue, {@link PassState.redFixes}), skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
  * `tick_load_holds`. The focus's parked lead runs it would continue (`parked.ts`, `focus.ts`):
  * `would_continue` or `skipped`, and a full ceiling ends the pass, as does a ceiling those
@@ -541,6 +542,8 @@ async function onePass(
       decisions.push(...await redMainDecisions(tx, inputs, live))
       decisions.push(...await releaseDecisions(tx, inputs, now))
     }
+    const streaks = await readRedStreaks(tx)
+    const redFixes = new Set(streaks.flatMap(({ issue }) => issue ? [issue] : []))
     const rows: Rows = {
       items: new Map((await readItems(tx, now)).map((item) => [item.issue, item])),
       changed: new Set(),
@@ -580,7 +583,7 @@ async function onePass(
       // Only the ceiling stops a pass that is not paused; its queue rows may still hold standby.
       // With no focus, a walking pass would start nothing (`NO_FOCUS`), so none is looked for.
       if (!inputs.paused && inputs.focus.length > 0) {
-        const at = { tx, rows, github: deps.github, conditions: deps.conditions, signals }
+        const at = { tx, rows, github: deps.github, conditions: deps.conditions, signals, redFixes }
         await stoppedStandby(at, inputs, live, now, focus, overlap, standby)
       }
     } else if (await continueRuns(inputs.parked.filter(ofFocus))) {
@@ -635,6 +638,7 @@ async function onePass(
       }
       const counts = await pass(rows, deps.github, inputs, live, {
         registered,
+        redFixes,
         canon,
         started,
         ours: built.ours,
@@ -679,7 +683,7 @@ async function onePass(
     await recordSkips(tx, recorded, kept)
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
-    const own = liveMains(await readRedStreaks(tx), live)
+    const own = liveMains(streaks, live)
     const rules = await checkRules(tx)
     const toMerge = mergeCandidates(
       swept.found,
@@ -757,6 +761,7 @@ async function stoppedStandby(
     github: GitHub
     conditions: ConditionReads
     signals: LoadSignals
+    redFixes: ReadonlySet<string>
   },
   inputs: Inputs,
   live: ReadonlySet<string>,
@@ -786,6 +791,7 @@ async function stoppedStandby(
     live,
     {
       registered: await registeredProjects(tx),
+      redFixes: at.redFixes,
       canon: (ref) => ref,
       started: [],
       ours: resumable([...inputs.claimed, ...claimed], [], inputs.running),
@@ -941,6 +947,8 @@ async function buildQueue(
 interface PassState {
   /** The projects registered in either table ({@link registeredProjects}). */
   registered: ReadonlySet<string>
+  /** Queued fixes share one extra slot during a CI hold. Standby starts recheck all holds. */
+  redFixes: ReadonlySet<string>
   /** Brings a ref under its registered repository's name ({@link repoAliases}). */
   canon: Canon
   started: Slot[]
@@ -1045,6 +1053,11 @@ async function pass(
   const releasing = new Set(inputs.releasing)
   const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
   const loadHeld = state.held
+  const fixesRedMain = ({ issue }: { issue: string | null }) =>
+    issue !== null && state.redFixes.has(issue)
+  let redSlotFree = loadHeld?.hold.signal === `ci-pending` &&
+    !inputs.running.some((run) => run.redFix || fixesRedMain(run)) &&
+    !state.started.some(fixesRedMain)
   const standby: QueueItem[] = []
   let tries = 0
   for (const item of queued) {
@@ -1067,8 +1080,10 @@ async function pass(
     // queued waiting ones again. A wake queues one by itself; otherwise a held pass asks only about
     // a row that could pass or merge.
     const held = inputs.held.get(item.issue)
+    const redFix = fixesRedMain(item)
+    const useRedSlot = redFix && redSlotFree
     const requeued = held?.status === `waiting` && (wake !== undefined ||
-      (!loadHeld || handoff !== undefined || direct || waitingMerge) &&
+      (!loadHeld || useRedSlot || handoff !== undefined || direct || waitingMerge) &&
         await requeueReason(
             anyIssueClosed(github),
             held,
@@ -1091,9 +1106,9 @@ async function pass(
       skipped++
       continue
     }
-    // A handoff or a merge to finish passes up to the cap; all else waits for the load.
-    const finishing = (handoff !== undefined || direct) && (!held || requeued)
-    const heldBack = loadHeld &&
+    // A fix must wait for its own slot even when it has a handoff or a merge to finish.
+    const finishing = !redFix && (handoff !== undefined || direct) && (!held || requeued)
+    const heldBack = loadHeld && !useRedSlot &&
       (finishing ? finishCapped(loadHeld) : `held: ${loadHeld.hold.why}`)
     if (heldBack) {
       decide({ kind: DecisionKind.Skipped, reason: heldBack, ...of(item) })
@@ -1163,7 +1178,8 @@ async function pass(
     if (room || only) {
       // Exclusive items, shadow projects, a lead limit of 0 and any other reason than a missing
       // slot stay out.
-      const kept = room !== null && live.has(item.project) && !item.exclusive &&
+      const kept = !(loadHeld && redFix) && room !== null && live.has(item.project) &&
+        !item.exclusive &&
         (inputs.limits.get(item.project) ?? 0) > 0 &&
         noSlotIn(room.why, item.project) !== null && standby.length < STANDBY_MAX &&
         tries < STANDBY_TRIES && (!loadHeld ||
@@ -1191,13 +1207,16 @@ async function pass(
       decide(decision)
       continue
     }
-    decide(decision)
     if (decision.kind !== DecisionKind.Start && decision.kind !== DecisionKind.WouldStart) {
+      decide(decision)
       skipped++
       continue
     }
+    if (useRedSlot) decision.redFix = true
+    decide(decision)
     state.started.push(item)
-    loadHeld?.letThrough.push(item.issue)
+    if (useRedSlot) redSlotFree = false
+    else if (finishing) loadHeld?.letThrough.push(item.issue)
     starts++
     if (!finishing) newStarts++
   }

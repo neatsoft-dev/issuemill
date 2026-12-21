@@ -6,7 +6,7 @@
  *
  * @module
  */
-import type postgres from "postgres"
+import postgres from "postgres"
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { EnvReader } from "@spy4x/platform/server/process"
@@ -177,6 +177,8 @@ export interface StartInput {
   cause?: FollowUpCause
   /** It finishes work, so the load hold counts it while it runs (`runs.finishing`). */
   finishing?: boolean
+  /** Occupies the emergency slot for a red main while the run is active. */
+  redFix?: boolean
   /** The run whose Claude session it continues, forked under its own id (`runs.resume_id`). */
   resume?: string
   /** The start event's text, for a brief that must stay private; the brief's start otherwise. */
@@ -344,8 +346,13 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   }
   const reading = await deps.signIn(agentOf(run).provider, account)
   if (reading.signIn === null) return fail(noSignIn(account, reading.cause))
-  if (!await insertRun(deps.sql, run, input.finishing === true)) {
-    return fail(`a lead already runs on ${run.issue}`)
+  try {
+    if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
+  } catch (error) {
+    if (error instanceof postgres.PostgresError && error.constraint_name === `runs_one_red_fix`) {
+      return fail(`a red main fix already runs`)
+    }
+    throw error
   }
   const paths = runFiles(deps.runsDir, run.id)
   const started = await (async () => {

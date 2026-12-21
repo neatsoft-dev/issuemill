@@ -2291,6 +2291,9 @@ CREATE TABLE runs (
     -- What the stream's reader carries from one batch to the next (docs/engine-runs.md); NULL
     -- before the first read and for Claude Code.
     stream_state JSONB,
+    -- A red-main fix that took the one emergency slot past the CI backlog hold; it keeps the slot
+    -- until the run ends, even if main has gone green (docs/engine-queue.md).
+    red_fix BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
@@ -2302,6 +2305,8 @@ CREATE TABLE runs (
 
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 1;
 CREATE INDEX runs_by_start ON runs (started_at DESC);
+-- Two dispatchers may both have seen a free slot before either started its run.
+CREATE UNIQUE INDEX runs_one_red_fix ON runs (red_fix) WHERE red_fix AND status = 1;
 CREATE UNIQUE INDEX runs_one_lead_per_issue ON runs (issue)
     WHERE status = 1 AND mode = 3 AND issue IS NOT NULL;
 CREATE INDEX runs_lead_by_issue ON runs (lower(issue), started_at DESC) WHERE mode = 3;

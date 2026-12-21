@@ -62,6 +62,8 @@ const PlanInputJson = type(`string.json.parse`).pipe((data) => PlanInput(data))
 
 /** A run of either engine that is still running. */
 export interface RunningRun {
+  /** The run took the CI backlog's emergency slot, even if its main is green now. */
+  redFix?: true
   /** `owner/repo#n`, or `null` for a run on no issue. */
   issue: string | null
   project: string
@@ -367,6 +369,7 @@ export async function spentToday(
 
 /** A running run's row in either engine's table; the new engine's `runs` has no `project`. */
 export interface RunningRow {
+  redFix: boolean
   id: string
   project: string | null
   issue: string | null
@@ -377,14 +380,15 @@ export interface RunningRow {
 /** The running runs of both engines: the mirror's `engine_runs` and this instance's `runs`. */
 export function readRunningRows(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<RunningRow[]>`
-    SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
+    SELECT id, project, issue, cwd, mode, false AS "redFix" FROM engine_runs WHERE status = 'running'
     UNION ALL
-    SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}`
+    SELECT id, NULL, issue, cwd, mode, red_fix FROM runs WHERE status = ${RunStatus.Running}`
 }
 
 /** A running row as the tick counts it: its project by `runProject`, a lead by `SLOT_MODES`. */
 export function runningRunOf(run: RunningRow): RunningRun {
   return {
+    ...(run.redFix ? { redFix: true } : {}),
     issue: run.issue,
     project: runProject(run.project, run.issue, run.cwd),
     lead: SLOT_MODES.includes(run.mode),

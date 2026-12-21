@@ -267,7 +267,13 @@ Any other database error still fails the whole pass, which starts nothing.
    queued again by its `requeueWaiting` in the same pass. Those pass while fewer than `load_finish_cap` (default 2, 0 for none) are active, counting the old
    engine's running runs marked `finishing`, with a live project also the own running runs marked
    finishing (`runs.finishing`, set by the starter on a continuation and on a `start` with a
-   handoff or a merge to finish), and the ones this pass would start. The pass
+   handoff or a merge to finish), and the ones this pass would start. During a CI backlog, all
+   repositories share one separate slot for queued fixes named in `tick_red_mains`. A running
+   fix or one selected earlier in the pass occupies it. The starter marks emergency starts in
+   `runs.red_fix`, so even if main turns green, the slot stays taken until that run ends.
+   Even with a handoff, the fix neither takes a finishing slot nor appears in the
+   finishing count or list (`runs.finishing` stays false). CPU pressure and all other start
+   checks still apply. The pass
    ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 

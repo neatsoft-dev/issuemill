@@ -488,13 +488,13 @@ export async function guard(
  */
 async function startOne(
   deps: StarterDeps,
-  issue: string,
-  finishing: boolean,
-  cause: FollowUpCause | undefined,
+  decision: Decision,
   start: StartWhy,
   brief: string,
   facts: PassFacts,
 ): Promise<void> {
+  const { finishing, redFix, cause } = decision
+  const issue = decision.issue!
   try {
     const id = uuidV7()
     const item = await deps.readItem(issue)
@@ -511,7 +511,8 @@ async function startOne(
     const input = {
       ...leadInput(item, brief, start, facts),
       id,
-      finishing,
+      finishing: finishing === true,
+      ...(redFix ? { redFix } : {}),
       ...(cause ? { cause } : {}),
     }
     const { body } = await deps.start(input)
@@ -579,13 +580,11 @@ export async function startDecided(
         stale: decision.stale === true,
         mergeRun: decision.mergeRun === true,
       }
-      const { cause } = decision
-      const finishing = decision.finishing === true
       return [
         (brief: string, facts: PassFacts) =>
           withRoom(
             decision,
-            () => startOne(deps, decision.issue!, finishing, cause, start, brief, facts),
+            () => startOne(deps, decision, start, brief, facts),
           ),
       ]
     }

@@ -1,7 +1,8 @@
 /**
  * The old engine's load hold (`loadStop` and `finishCapped` in `src/agent-run.ts`, its limits in
  * `src/limits.ts`): a pass is held while the user's processes wait for the CPU or CI has a backlog.
- * A held pass lets only finishing runs through, up to a cap. An unreadable signal never holds, and
+ * Finishing runs may pass up to a cap. A CI backlog also leaves one separate slot across all
+ * repositories for a red main's fix issue. An unreadable signal never holds, and
  * an installation without a Woodpecker (`ENGINE_WOODPECKER_URL`) never reads the CI backlog.
  * The CI backlog leaves out the workflows of superseded pipelines: a pull request whose head moved
  * on or that closed, or a default branch that moved on (docs/engine-queue.md, "One pass"). The same

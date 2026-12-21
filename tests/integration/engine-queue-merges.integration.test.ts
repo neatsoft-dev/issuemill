@@ -18,7 +18,7 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
-import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
+import { leadBriefText, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
 import { readBriefItem, saveRedStreaks } from "@server/engine-queue/store.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -26,6 +26,8 @@ import { NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { saveUsage } from "@server/engine-runs/usage.ts"
+import { start } from "@server/engine-runs/lifecycle.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { onAccount } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
@@ -1588,6 +1590,203 @@ Deno.test(`standby: under a load hold a pass the ceiling stops keeps no new work
     expect(result?.standby).toEqual([])
     expect(result?.hold).toBeUndefined()
     expect(await loadHolds(sql)).toEqual([])
+  })
+})
+
+const BACKLOG = `CI backlog 9 pending over 4`
+const FIXING = signals(40, 9)
+
+/** What a held pass decided on items 1 and 2 of the shop: the plain one and the fix issue. */
+const itemRows = async (sql: postgres.Sql) =>
+  (await held(sql)).filter(([kind, ref]) =>
+    (kind === DecisionKind.Skipped || kind === DecisionKind.WouldStart) &&
+    (ref === `${SHOP}#1` || ref === `${SHOP}#2`)
+  )
+
+Deno.test(`a pass held by the CI backlog starts the fix issue of a red main and holds the rest`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#2`)
+    await tick(deps(sql, github(P1(1), P1(2)), FIXING))
+    expect(await itemRows(sql)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${BACKLOG}`],
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
+    ])
+    // The fix is no finishing run: it takes no slot under the cap and the stop counts none.
+    expect((await held(sql)).at(-1)).toEqual([DecisionKind.Stopped, null, BACKLOG])
+    expect(await loadHolds(sql)).toMatchObject([{ signal: `ci-pending`, let_through: null }])
+  })
+})
+
+Deno.test(`a red main's fix with a handoff takes no finishing slot in a pass held by the CI backlog`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await meta(sql, `load_finish_cap`, `1`)
+    await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
+    await oldItem(sql, `${SHOP}#2`, { handoff: `Next: open the PR.` })
+    await redMain(sql, SHOP, 7, `${SHOP}#1`)
+    const result = await tick(deps(sql, github(P1(1), P1(2)), FIXING))
+    expect(await itemRows(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, `next in the queue: p1`],
+      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
+    ])
+    // The fix's run is not marked finishing, so the next pass's cap does not count it either.
+    expect(
+      result?.decisions.filter((d) => d.kind === DecisionKind.WouldStart)
+        .map((d) => [d.issue, d.finishing ?? false]),
+    ).toEqual([
+      [`${SHOP}#1`, false],
+      [`${SHOP}#2`, true],
+    ])
+    expect((await held(sql)).at(-1)).toEqual([
+      DecisionKind.Stopped,
+      null,
+      `${BACKLOG}; new work held, 1 finishing run(s) let through`,
+    ])
+    expect(await loadHolds(sql)).toMatchObject([{ let_through: [`${SHOP}#2`] }])
+  })
+})
+
+Deno.test(`the CI backlog allows one red fix across repositories, even with a handoff`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#1`)
+    await redMain(sql, SEED, 8, `${SEED}#2`)
+    await oldItem(sql, `${SEED}#2`, { handoff: `Next: open the PR.` })
+    const result = await tick(deps(sql, open(github(P1(1)), SEED, P1(2)), FIXING))
+    expect(rowsOf(result?.decisions.filter((d) => !RED_MAIN_KINDS.includes(d.kind)))).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#1`, START],
+      [DecisionKind.Skipped, `${SEED}#2`, `held: ${BACKLOG}`],
+      [DecisionKind.Stopped, null, BACKLOG],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`an active red fix holds the CI backlog slot until its run ends`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#1`)
+    await redMain(sql, SEED, 8, `${SEED}#2`)
+    await ownRun(sql, HOURS(1), null)
+    const fake = open(github(), SEED, P1(2))
+    fake.views.set(`${SHOP}#1`, fake.view(P1(1), SHOP))
+    const next = async () => {
+      const result = await tick(deps(sql, fake, FIXING))
+      return rowsOf(
+        result?.decisions.filter((d) =>
+          d.issue === `${SEED}#2` && !RED_MAIN_KINDS.includes(d.kind)
+        ),
+      )
+    }
+    expect(await next()).toEqual([[DecisionKind.Skipped, `${SEED}#2`, `held: ${BACKLOG}`]])
+    await sql`UPDATE runs SET status = 2, ended_at = ${NOW} WHERE issue = ${`${SHOP}#1`}`
+    expect(await next()).toEqual([[DecisionKind.WouldStart, `${SEED}#2`, START]])
+  })
+})
+
+Deno.test(`a red fix started without a hold takes neither special slot`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#1`)
+    await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
+    const result = await tick(deps(sql, github(P1(1))))
+    const starts = result?.decisions.filter((d) => d.kind === DecisionKind.WouldStart)
+    expect(starts?.map((d) => [d.issue, !!d.finishing, !!d.redFix])).toEqual([
+      [`${SHOP}#1`, false, false],
+    ])
+  })
+})
+
+Deno.test(`a red fix keeps its slot after main turns green until its run ends`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await ownUsage(sql)
+    await redMain(sql, SEED, 8, `${SEED}#2`)
+    const engine = fakeEngineDeps(sql, { now: () => NOW })
+    const item = {
+      issue: `${SHOP}#1`,
+      title: `Fix main`,
+      source: `p1`,
+      reason: null,
+      handoff: null,
+    }
+    const input = { ...leadInput(item, `Fix main`, NO_WHY, NO_FACTS), id: uuidV7(), redFix: true }
+    const first = await start(engine, input)
+    expect(first.body.success).toBe(true)
+    const fake = open(github(), SEED, P1(2))
+    fake.views.set(`${SHOP}#1`, fake.view(P1(1), SHOP))
+    const result = await tick(deps(sql, fake, FIXING))
+    expect(rowsOf(result?.decisions)).toContainEqual([
+      DecisionKind.Skipped,
+      `${SEED}#2`,
+      `held: ${BACKLOG}`,
+    ])
+    const second = { ...input, id: uuidV7(), issue: `${SEED}#2` }
+    expect((await start(engine, second)).body).toEqual({
+      success: false,
+      error: `a red main fix already runs`,
+    })
+    await sql`UPDATE runs SET status = 2, ended_at = ${NOW} WHERE id = ${input.id}`
+    expect((await start(engine, second)).body.success).toBe(true)
+  })
+})
+
+Deno.test(`a stopped red fix leaves the CI backlog slot for the next live project`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await rankedPass(sql, 1, 0)
+    await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('shop', 'paused', 1)`
+    await sql.begin((tx) =>
+      saveRedStreaks(tx, {
+        write: [
+          { repo: SHOP, pipeline: 7, issue: `${SHOP}#1` },
+          { repo: SEED, pipeline: 8, issue: `${SEED}#2` },
+        ],
+        remove: [],
+      })
+    )
+    const result = await tick(deps(sql, fake, FIXING))
+    expect(result?.decisions.find((d) => d.kind === DecisionKind.Start)?.redFix).toBe(true)
+    expect(rowsOf(result?.decisions).filter(([, ref]) => ref)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, projectStopped(`paused`)],
+      [DecisionKind.Start, `${SEED}#2`, START],
+    ])
+  })
+})
+
+Deno.test(`a red fix with a handoff cannot use a finishing slot under CPU pressure`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#1`)
+    await oldItem(sql, `${SHOP}#1`, { handoff: `Next: open the PR.` })
+    await tick(deps(sql, github(P1(1)), BUSY))
+    expect(await itemRows(sql)).toEqual([[DecisionKind.Skipped, `${SHOP}#1`, `held: ${WHY}`]])
+  })
+})
+
+Deno.test(`a pass held by CPU pressure still holds the fix issue of a red main`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, SHOP, 7, `${SHOP}#2`)
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await itemRows(sql)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${WHY}`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `held: ${WHY}`],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`a red main with no fix issue lets nothing through a pass held by the CI backlog`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, SHOP, 7)
+    await tick(deps(sql, github(P1(1), P1(2)), FIXING))
+    expect(await itemRows(sql)).toEqual([
+      [DecisionKind.Skipped, `${SHOP}#1`, `held: ${BACKLOG}`],
+      [DecisionKind.Skipped, `${SHOP}#2`, `held: ${BACKLOG}`],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
   })
 })
 

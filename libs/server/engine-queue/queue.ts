@@ -291,6 +291,8 @@ export interface Decision {
    * starter marks the run (`runs.finishing`).
    */
   finishing?: true
+  /** The starter reserves the CI backlog's one red-main fix slot for this run. */
+  redFix?: true
   /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
   plan?: PlanStart
   /**

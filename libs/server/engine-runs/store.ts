@@ -53,18 +53,22 @@ function toRun(row: postgres.Row): Run {
 /**
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
- * A `finishing` run is marked so the load hold counts it while it runs (`runs.finishing`). An added
+ * The load hold counts finishing and red-main slots separately until the run ends. An added
  * run announces the change (`announceEngineChange`) at its commit.
  */
-export async function insertRun(sql: postgres.Sql, run: Run, finishing = false): Promise<boolean> {
+export async function insertRun(
+  sql: postgres.Sql,
+  run: Run,
+  { finishing = false, redFix = false }: { finishing?: boolean; redFix?: boolean } = {},
+): Promise<boolean> {
   return await sql.begin(async (tx) => {
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
+      allow, issue, started_at, status, cause, account, finishing, red_fix, resume_id, provider)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
-      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId},
+      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${redFix}, ${run.resumeId},
       ${run.provider ?? Provider.Claude})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
     await announceEngineChange(tx, added.count)
