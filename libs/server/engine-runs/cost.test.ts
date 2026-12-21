@@ -37,6 +37,15 @@ Deno.test(`the longest price prefix wins and an unknown model costs nothing`, ()
   expect(callMicros(`gpt-x`, { output_tokens: 1_000_000 })).toBe(0)
 })
 
+Deno.test(`Opus 5.6 and Sonnet 5.6 have their own prices, not those of Opus 5 and Sonnet 5`, () => {
+  const million = { input_tokens: 1_000_000, output_tokens: 1_000_000 }
+  const cached = { cache_read_input_tokens: 1_000_000 }
+  expect(callMicros(`claude-opus-5-6`, million)).toBe(24_000_000)
+  expect(callMicros(`claude-opus-5-6`, cached)).toBe(200_000)
+  expect(callMicros(`claude-sonnet-5-6`, million)).toBe(12_000_000)
+  expect(callMicros(`claude-sonnet-5-6`, cached)).toBe(100_000)
+})
+
 Deno.test(`Fable 5.2 has its own price, and Fable 5.1 keeps its own`, () => {
   const million = { input_tokens: 1_000_000, output_tokens: 1_000_000 }
   const cached = { cache_read_input_tokens: 1_000_000 }
