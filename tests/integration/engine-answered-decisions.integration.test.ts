@@ -11,8 +11,10 @@ import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
   applyAnswers,
   applyDone,
+  applyEvidence,
   decisionSection,
   doneSection,
+  evidenceSection,
   readyAnswers,
 } from "@server/engine-queue/answered.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
@@ -23,7 +25,7 @@ import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/sto
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
-import { tick } from "@server/engine-queue/tick.ts"
+import { dryTick, tick } from "@server/engine-queue/tick.ts"
 import { recordRunAsks } from "@server/engine-runs/asks.ts"
 import { type Run, RunStatus } from "@server/engine-runs/run.ts"
 import { ANSWER, RUN } from "@server/engine-runs/testing/sample.ts"
@@ -1123,5 +1125,202 @@ Deno.test(`Mark done of a run's action with no blocked item closes it while GitH
     expect((await tickOn(sql, down))?.lines).toContain(`done applied: ${made.issue}`)
     expect((await askOf(sql, made.askId)).closed_at).toEqual(NOW)
     expect(await appliedAt(sql, made.answerId)).toEqual(NOW)
+  })
+})
+
+/** What {@link blockedEvidence} lays over a blocked item and one run's evidence for it. */
+interface EvidenceOver {
+  status?: QueueStatus
+  /** The reason the evidence was recorded against; the item's own is {@link BLOCK_REASON}. */
+  recordedReason?: string | null
+  handoff?: string | null
+  /** No evidence row at all. */
+  none?: boolean
+  /** The issue as the evidence row spells it. */
+  spelled?: (issue: string) => string
+}
+
+/** Adds a blocked item with its run and an open ask of that run, and a run's evidence for it. */
+async function blockedEvidence(sql: postgres.Sql, over: EvidenceOver = {}) {
+  const runId = await addRun(sql)
+  const recorder = await addRun(sql)
+  const issue = `acme/shop#${++issueNumber}`
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+      waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix sync', 'p1', 4,
+      ${over.status ?? QueueStatus.Blocked}, ${BLOCK_REASON},
+      ${[`acme/shop#900`]}::text[], ${runId}, null, ${over.handoff ?? null}, 1,
+      ${EARLIER}, ${EARLIER})`
+  const askId = await recordDecision(sql, runId, issue)
+  await sql`UPDATE asks SET source = ${`run:${runId}`} WHERE id = ${askId}`
+  const evidenceId = uuidV7()
+  if (!over.none) {
+    await sql`INSERT INTO queue_evidence (id, issue, run_id, reason, evidence, created_at)
+      VALUES (${evidenceId}, ${(over.spelled ?? ((i: string) => i))(issue)}, ${recorder},
+        ${over.recordedReason === undefined ? BLOCK_REASON : over.recordedReason},
+        ${`Both servers report 19.0.`}, ${EARLIER})`
+  }
+  return { runId, recorder, issue, askId, evidenceId }
+}
+
+const applyProof = (sql: postgres.Sql, at = NOW) =>
+  sql.begin(async (tx) => {
+    const rows = await tx<{ issue: string }[]>`SELECT issue FROM queue_items`
+    return await applyEvidence(tx, at, new Set(rows.map(({ issue }) => issue)))
+  })
+
+const evidenceApplied = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT applied_at FROM queue_evidence WHERE id = ${id}`)[0].applied_at
+
+/** Applies evidence and expects `made`'s item, ask and evidence row to stay as they were. */
+async function expectEvidenceUntouched(
+  sql: postgres.Sql,
+  made: { issue: string; askId: string; evidenceId: string },
+) {
+  const before = [await itemOf(sql, made.issue), await askOf(sql, made.askId)]
+  expect(await applyProof(sql)).toEqual([])
+  expect([await itemOf(sql, made.issue), await askOf(sql, made.askId)]).toEqual(before)
+  expect(await evidenceApplied(sql, made.evidenceId)).toBeNull()
+}
+
+Deno.test(`evidence queues its blocked item at rank 0 with the section, closes the run's ask`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql, { handoff: `Next: open the PR.` })
+    expect(await applyProof(sql)).toEqual([`evidence applied: ${made.issue}`])
+    expect(await itemOf(sql, made.issue)).toEqual({
+      status: QueueStatus.Queued,
+      rank: 0,
+      reason: null,
+      waits_on: [],
+      run_id: made.runId,
+      lease_until: null,
+      handoff: `Next: open the PR.\n\n${
+        evidenceSection(made.recorder, `Both servers report 19.0.`, BLOCK_REASON)
+      }`,
+      attempts: 1,
+      updated_at: NOW,
+    })
+    expect(evidenceSection(made.recorder, `Both servers report 19.0.`, BLOCK_REASON)).toBe([
+      `## Another run recorded this as done`,
+      `Run ${made.recorder} recorded:`,
+      `> Both servers report 19.0.`,
+      `What was blocked:`,
+      `> ${BLOCK_REASON}`,
+      `Check that it holds and take the next step; never repeat the action.`,
+    ].join(`\n\n`))
+    expect(await askOf(sql, made.askId)).toEqual({
+      answer: `Done by run ${made.recorder}.\n\nBoth servers report 19.0.`,
+      answered_at: NOW,
+      closed_at: NOW,
+    })
+    expect(await evidenceApplied(sql, made.evidenceId)).toEqual(NOW)
+  })
+})
+
+Deno.test(`the section leaves out what was blocked when the item had no reason`, () => {
+  expect(evidenceSection(`r1`, `ok`, null)).not.toContain(`What was blocked`)
+})
+
+Deno.test(`evidence still releases an item whose updated_at the tick moved after it was recorded`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    await sql`UPDATE queue_items SET updated_at = ${LATER} WHERE issue = ${made.issue}`
+    expect(await applyProof(sql)).toEqual([`evidence applied: ${made.issue}`])
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+  })
+})
+
+Deno.test(`evidence names the issue in any case`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql, { spelled: (issue) => issue.toUpperCase() })
+    expect(await applyProof(sql)).toEqual([`evidence applied: ${made.issue}`])
+  })
+})
+
+Deno.test(`evidence for a block with another reason changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    await expectEvidenceUntouched(sql, await blockedEvidence(sql, { recordedReason: `Old block` }))
+  })
+})
+
+Deno.test(`evidence for an item that is no longer blocked changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    for (const status of [QueueStatus.Queued, QueueStatus.Done]) {
+      await expectEvidenceUntouched(sql, await blockedEvidence(sql, { status }))
+    }
+  })
+})
+
+Deno.test(`a blocked item without evidence stays blocked`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql, { none: true })
+    const before = await itemOf(sql, made.issue)
+    expect(await applyProof(sql)).toEqual([])
+    expect(await itemOf(sql, made.issue)).toEqual(before)
+  })
+})
+
+Deno.test(`a second evidence pass changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedEvidence(sql)
+    await applyProof(sql)
+    const before = [await itemOf(sql, made.issue), await askOf(sql, made.askId)]
+    expect(await applyProof(sql, LATER)).toEqual([])
+    expect([await itemOf(sql, made.issue), await askOf(sql, made.askId)]).toEqual(before)
+    expect(await evidenceApplied(sql, made.evidenceId)).toEqual(NOW)
+  })
+})
+
+Deno.test(`a pass releases a blocked item on evidence and removes its labels`, async () => {
+  await withSchema(async (sql) => {
+    await focusShop(sql)
+    const made = await blockedEvidence(sql)
+    const fake = githubWith(made.issue, LABELLED)
+    expect((await tickWith(sql, fake))?.lines).toContain(`evidence applied: ${made.issue}`)
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+    expect(removals(fake)).toEqual([removalOf(made.issue)])
+    const again = await tickWith(sql, fake)
+    expect(again?.lines.filter((line) => line.startsWith(`evidence`))).toEqual([])
+  })
+})
+
+Deno.test(`a refused label removal keeps an item with evidence blocked and says so`, async () => {
+  await withSchema(async (sql) => {
+    await focusShop(sql)
+    const made = await blockedEvidence(sql)
+    const fake = githubWith(made.issue, LABELLED)
+    fake.refused.add(`label ${made.issue}`)
+    expect((await tickWith(sql, fake))?.lines).toContain(
+      `evidence answer waits: ${made.issue}: gh issue edit failed: GitHub refused the label removal`,
+    )
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Blocked)
+    expect(await evidenceApplied(sql, made.evidenceId)).toBeNull()
+  })
+})
+
+Deno.test(`a pass takes in-progress off an item with evidence that names no run`, async () => {
+  await withSchema(async (sql) => {
+    await focusShop(sql)
+    const made = await blockedEvidence(sql)
+    await sql`UPDATE queue_items SET run_id = NULL WHERE issue = ${made.issue}`
+    const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
+    await tickWith(sql, fake)
+    expect(removals(fake)).toEqual([removalOf(made.issue, `in-progress`)])
+  })
+})
+
+Deno.test(`a dry pass leaves evidence unapplied`, async () => {
+  await withSchema(async (sql) => {
+    await focusShop(sql)
+    const made = await blockedEvidence(sql)
+    await dryTick({
+      sql,
+      github: ghCli(githubWith(made.issue, LABELLED).exec),
+      now: () => NOW,
+      signals: signals(),
+      conditions: conditions(),
+      scan: clean,
+    })
+    expect(await evidenceApplied(sql, made.evidenceId)).toBeNull()
   })
 })

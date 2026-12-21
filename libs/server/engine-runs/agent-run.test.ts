@@ -164,3 +164,30 @@ Deno.test(`StoredPush accepts urgent, good and notice, and rejects other kinds`,
     expect(StoredPush({ kind, title: `T`, body: `B` }) instanceof type.errors).toBe(true)
   }
 })
+
+Deno.test(`done outside a run is refused before the database is read`, async () => {
+  const outcome = await main([`done`, `acme/shop#1`, `merged`], untouched(null))
+  expect(outcome).toEqual({
+    code: 1,
+    body: { success: false, error: `done works only inside a run (no ENGINE_RUN_ID)` },
+  })
+})
+
+Deno.test(`done refuses a bad ref, blank evidence and evidence over 2000 characters`, async () => {
+  const bad = [
+    [],
+    [`acme/shop#0`, `merged`],
+    [`acme/shop`, `merged`],
+    [`../x#1`, `merged`],
+    [`acme/shop#1`],
+    [`acme/shop#1`, ``, `  `],
+    [`acme/shop#1`, `x`.repeat(2001)],
+    [`acme/shop#1`, `x`.repeat(1000), `y`.repeat(1000)],
+  ]
+  for (const args of bad) {
+    const outcome = await main([`done`, ...args], untouched())
+    expect(outcome.code).toBe(1)
+    expect(outcome.body.success).toBe(false)
+    if (!outcome.body.success) expect(outcome.body.error).toContain(USAGE)
+  }
+})

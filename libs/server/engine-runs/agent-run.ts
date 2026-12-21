@@ -3,6 +3,8 @@
  *
  * - `note <text...>` records the run's progress;
  * - `link <owner/repo#n> --blocked-by <owner/repo#n>` makes one issue wait for another on GitHub;
+ * - `done <owner/repo#n> <evidence...>` records that a blocked item's prerequisite or action is
+ *   done, so the tick queues the item again;
  * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its supervisor sends;
  * - `lesson ...` is `engine:lesson` (docs/engine-lessons.md).
  *
@@ -18,7 +20,7 @@ import type { GitHub } from "@server/engine-queue/github.ts"
 import { PUSH_KINDS, pushArgs } from "@server/engine-pushes/cli.ts"
 import { NTFY_MAX_BYTES } from "@server/engine-pushes/push.ts"
 import { askPush } from "./push-request.ts"
-import { saveIssueLink, saveNote } from "./store.ts"
+import { saveEvidence, saveIssueLink, saveNote } from "./store.ts"
 
 /** What the commands need. */
 export interface AgentRunDeps {
@@ -32,6 +34,7 @@ export interface AgentRunDeps {
 export const USAGE = [
   `note <text...>`,
   `link <owner/repo#n> --blocked-by <owner/repo#n>`,
+  `done <owner/repo#n> <evidence...>`,
   `push <--urgent|--notice|--good> <title> <body>`,
   `lesson --kind <kind> [--minutes <n>] [--tokens <n>] <detail...>`,
 ].join(`\n`)
@@ -72,6 +75,32 @@ async function link(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   }
   await saveIssueLink(deps.sql, from, to, blocker, deps.now())
   return { code: 0, body: { success: true, output: `${from} is blocked by ${to}` } }
+}
+
+/** The most characters of evidence `done` keeps. */
+const EVIDENCE_MAX = 2000
+
+/**
+ * Records that the run in `ENGINE_RUN_ID` found a blocked item's prerequisite or action done; the
+ * tick queues the item again with the evidence in its handoff (docs/engine-queue.md, "Recorded
+ * evidence"). Every argument is checked before anything is written.
+ */
+async function done(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
+  const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
+  if (id instanceof type.errors) return refuse(`done works only inside a run (no ENGINE_RUN_ID)`)
+  const [issue, ...words] = args
+  const evidence = words.join(` `)
+  if (!LINK_REF.test(issue ?? ``)) return usage(`done needs an issue`)
+  if (!evidence.trim() || evidence.length > EVIDENCE_MAX) {
+    return usage(`done needs evidence of 1 to ${EVIDENCE_MAX} characters`)
+  }
+  const saved = await saveEvidence(deps.sql, id.toLowerCase(), issue, evidence, deps.now())
+  if (saved === `no run`) return refuse(`no run ${id}`)
+  if (saved === `not blocked`) return refuse(`${issue} is not blocked`)
+  return {
+    code: 0,
+    body: { success: true, output: `recorded: ${issue} is released at the next tick` },
+  }
 }
 
 /**
@@ -130,6 +159,7 @@ export async function main(
   const [command, ...rest] = args
   if (command === `note`) return await note(rest, deps)
   if (command === `link`) return await link(rest, deps)
+  if (command === `done`) return await done(rest, deps)
   if (command === `push`) return await push(rest, deps)
   if (command === `lesson`) return await lessonCli(rest, deps)
   return usage(`unknown command`)

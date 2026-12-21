@@ -321,10 +321,14 @@ deno task engine:agent-run note "Waiting on CI"
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `note <text...>`                                  | Adds a `note` to the run's timeline, cut to 500 characters, and sets its activity, cut to 300        |
 | `link <owner/repo#n> --blocked-by <owner/repo#n>` | Makes the second issue block the first on GitHub, unless it already does, and records it in `issue_links` |
+| `done <owner/repo#n> <evidence...>`               | Records that a blocked item's prerequisite or action is done; the tick queues the item again |
 | `push <--urgent\|--notice\|--good> <title> <body>` | Asks for one push about the run (`--urgent`, `--notice` or `--good`); the run's supervisor sends it |
 | `lesson ...`                                      | The same as [`engine:lesson`](engine-lessons.md#enginelesson)                                        |
 
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
+`done` is refused outside a run, for a bad reference, for blank evidence or evidence over 2000
+characters, and for an issue with no blocked queue item (`<issue> is not blocked`); it stores
+nothing then ([Recorded evidence](engine-queue.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It records a `PushRequest` run event and sends nothing itself, so
 the task never reads the account tokens file. The run's supervisor sends it within 5 seconds, or

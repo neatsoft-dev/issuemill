@@ -162,7 +162,8 @@ read, and the sweep never fails the pass.
 
 Then, still outside the transaction, the owner's answers are posted on their issues
 ([below](#answers-posted-on-github)), and `needs-decision` comes off the issues of answered
-decisions ([below](#answered-decisions)).
+decisions ([below](#answered-decisions)) and of items a run recorded as done
+([below](#recorded-evidence)).
 
 The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
@@ -2080,6 +2081,41 @@ A Mark done of any other ask, a GitHub question or a mirrored ask, is only poste
 ([Answers posted on GitHub](#answers-posted-on-github)), except one to an ask raised outside a run
 ([Answered session asks](#answered-session-asks)). Undo is refused once the answer is
 applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
+
+### Recorded evidence
+
+A run that finds a blocked item's prerequisite or action already done records it with
+`agent-run done <owner/repo#n> <evidence...>` ([engine-runs.md](engine-runs.md)),
+so the owner is not asked again for finished work. The command stores a `queue_evidence` row with
+the run, the evidence (1 to 2000 characters) and the item's current `reason`. Never infer evidence
+from age or an unrelated closed issue: only a run's own record counts.
+
+A live row (`applied_at` null) matches an item when it is blocked, for the same issue in any case,
+with the same `reason`. It does not match on `updated_at`, which the tick moves, so a row survives
+that. An item blocked again with another reason, or no longer blocked, keeps the row unapplied and
+changes nothing; an item without a row stays blocked. Two records of one block before the tick keep
+the first (a unique index).
+
+The tick treats a matching item as a Mark done does ([Marked done](#marked-done)): it removes
+`needs-decision`, and `in-progress` when the item names no run; when GitHub fails it logs
+`evidence answer waits: <issue>: <error>` and the item stays blocked. Then, after Mark done and
+also while paused, it queues the item again at rank 0, with `attempts` and `run_id` kept, closes
+the item's run's open asks with `Done by run <id>.` and the evidence, sets `applied_at`, and logs
+`evidence applied: <issue>`. A dry pass applies nothing. The handoff gets:
+
+```markdown
+## Another run recorded this as done
+
+Run 0193a5c0-0000-7000-8000-000000000001 recorded:
+
+> Both servers report 19.0.
+
+What was blocked:
+
+> Needs the owner's deploy key
+
+Check that it holds and take the next step; never repeat the action.
+```
 
 ### Answered session asks
 

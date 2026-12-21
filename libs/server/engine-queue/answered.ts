@@ -99,10 +99,22 @@ const doneIssues = (sql: postgres.Sql) =>
     ORDER BY issue`
 
 /**
- * Takes `needs-decision` off each issue with a live answer, or a live Mark done that would queue its
- * item again, because the plan refuses an issue that carries it. A Mark done of an item that names
+ * The blocked items a run's live evidence ({@link applyEvidence}) would queue again: the issue's
+ * item is blocked with the reason the run saw. `updated_at` is no key, since the tick moves it.
+ */
+const EVIDENCE_MATCH = (sql: postgres.Sql | postgres.TransactionSql) =>
+  sql`
+    FROM queue_evidence ev
+    JOIN queue_items q ON lower(q.issue) = lower(ev.issue) AND q.status = ${QueueStatus.Blocked}
+      AND q.reason IS NOT DISTINCT FROM ev.reason
+    WHERE ev.applied_at IS NULL`
+
+/**
+ * Takes `needs-decision` off each issue with a live answer, or a live Mark done or evidence that
+ * would queue its item again, because the plan refuses an issue that carries it. A Mark done of an item that names
  * no run also takes `in-progress` off: no run the engine knows of claims that issue, the owner's
- * Mark done releases it, and no later pass then drops the item for that label. Runs outside the
+ * Mark done releases it, and no later pass then drops the item for that label; so does recorded
+ * evidence. Runs outside the
  * tick's transaction, so no row lock is held during a `gh` call. An issue GitHub fails on is left
  * out, so its item stays blocked and the next pass tries again.
  */
@@ -113,6 +125,13 @@ export async function readyAnswers(sql: postgres.Sql, github: GitHub): Promise<R
   const released = new Set<string>()
   for (const { issue, noRun } of await doneIssues(sql)) {
     if (!kinds.has(issue)) kinds.set(issue, `done`)
+    if (noRun) released.add(issue)
+  }
+  for (
+    const { issue, noRun } of await sql<{ issue: string; noRun: boolean }[]>`
+    SELECT DISTINCT q.issue, q.run_id IS NULL AS "noRun" ${EVIDENCE_MATCH(sql)} ORDER BY q.issue`
+  ) {
+    if (!kinds.has(issue)) kinds.set(issue, `evidence`)
     if (noRun) released.add(issue)
   }
   const ready = new Set<string>()
@@ -280,6 +299,66 @@ export async function applyDone(
     const section = doneSection(row.question, row.note)
     for (const item of blocked) await requeue(tx, now, item.issue, item.handoff, section)
     lines.push(`done applied: ${row.issue ?? `ask ${row.askId}`}`)
+  }
+  await announceEngineChange(tx, lines.length)
+  return lines
+}
+
+/** The handoff section recorded evidence adds: what the run saw and what was blocked, if known. */
+export function evidenceSection(runId: string, evidence: string, asked: string | null): string {
+  return [
+    `## Another run recorded this as done`,
+    `Run ${runId} recorded:`,
+    quote(evidence),
+    ...(asked?.trim() ? [`What was blocked:`, quote(asked)] : []),
+    `Check that it holds and take the next step; never repeat the action.`,
+  ].join(`\n\n`)
+}
+
+/** A run's live evidence for a blocked item that still has the reason it saw. */
+interface EvidenceRow {
+  id: string
+  issue: string
+  runId: string
+  itemRun: string | null
+  reason: string | null
+  evidence: string
+  handoff: string | null
+}
+
+/**
+ * Applies the live evidence runs recorded for blocked items (docs/engine-queue.md, "Recorded
+ * evidence"): an item of a `ready` issue ({@link readyAnswers}) that is still blocked with the
+ * reason the run saw is queued again, at rank 0 with its `attempts` and `run_id` kept and the
+ * evidence section in its handoff. The open asks of the run it names close, and the evidence
+ * is marked applied. An item blocked again with another reason, or no longer blocked, keeps its
+ * evidence unapplied and changes nothing. At most one live row exists for a block (the unique
+ * index), so no second row meets an item already queued. The rows stay locked until the tick
+ * commits. A second call finds nothing live and changes nothing. Answers one line per applied row.
+ */
+export async function applyEvidence(
+  tx: postgres.TransactionSql,
+  now: Date,
+  ready: ReadonlySet<string>,
+): Promise<string[]> {
+  const rows = await tx<EvidenceRow[]>`
+    SELECT ev.id, q.issue, ev.run_id AS "runId", q.run_id AS "itemRun", q.reason, ev.evidence,
+      q.handoff
+    ${EVIDENCE_MATCH(tx)} AND q.issue = ANY(${[...ready]}::text[])
+    ORDER BY ev.created_at, ev.id
+    FOR UPDATE OF ev, q`
+  const lines: string[] = []
+  for (const row of rows) {
+    const section = evidenceSection(row.runId, row.evidence, row.reason)
+    if (!await requeue(tx, now, row.issue, row.handoff, section)) continue
+    if (row.itemRun) {
+      await tx`
+        UPDATE asks SET answer = ${`Done by run ${row.runId}.\n\n${row.evidence}`},
+          answered_at = ${now}, closed_at = ${now}
+        WHERE run_id = ${row.itemRun} AND closed_at IS NULL AND source = 'run:' || run_id::text`
+    }
+    await tx`UPDATE queue_evidence SET applied_at = ${now} WHERE id = ${row.id}`
+    lines.push(`evidence applied: ${row.issue}`)
   }
   await announceEngineChange(tx, lines.length)
   return lines

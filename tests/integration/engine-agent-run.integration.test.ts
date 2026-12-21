@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { main as agentRun, USAGE } from "@server/engine-runs/agent-run.ts"
@@ -434,5 +435,98 @@ Deno.test(`a run's supervisor sends only its own run's pushes`, async () => {
     const pusher = recordingPusher()
     await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, mine)
     expect(pusher.calls).toEqual([])
+  })
+})
+
+const proofs = (sql: postgres.Sql) =>
+  sql`SELECT issue, run_id, reason, evidence, applied_at FROM queue_evidence`
+
+let itemNumber = 0
+
+/** Adds a queue item of `status` with `reason`; answers its issue. */
+async function item(sql: postgres.Sql, status: QueueStatus, reason: string | null = `Wait`) {
+  const issue = `Acme/Shop#${++itemNumber}`
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+      waits_on, attempts, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix', 'p1', 1, ${status}, ${reason},
+      ${[] as string[]}::text[], 0, ${T0}, ${T0})`
+  return issue
+}
+
+Deno.test(`done outside a run or in an unknown run is refused and stores nothing`, async () => {
+  await withSchema(async (sql) => {
+    const issue = await item(sql, QueueStatus.Blocked)
+    const outside = await run(sql, [`done`, issue, `merged`])
+    expect(outside.body).toEqual({
+      success: false,
+      error: `done works only inside a run (no ENGINE_RUN_ID)`,
+    })
+    const missing = uuidV7()
+    const unknown = await run(sql, [`done`, issue, `merged`], missing)
+    expect(unknown.body).toEqual({ success: false, error: `no run ${missing}` })
+    expect(await proofs(sql)).toEqual([])
+  })
+})
+
+Deno.test(`done refuses a bad ref, blank evidence and evidence over 2000 characters, storing nothing`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    const issue = await item(sql, QueueStatus.Blocked)
+    for (const args of [[`nope`, `x`], [issue, ` `], [issue, `x`.repeat(2001)]]) {
+      const outcome = await run(sql, [`done`, ...args], id)
+      expect(outcome.code).toBe(1)
+      expect(outcome.body.success).toBe(false)
+    }
+    expect(await proofs(sql)).toEqual([])
+  })
+})
+
+Deno.test(`done refuses an issue that is not in the queue, queued or waiting`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    const absent = `acme/shop#999`
+    const refs = [
+      absent,
+      await item(sql, QueueStatus.Queued),
+      await item(sql, QueueStatus.Waiting),
+    ]
+    for (const ref of refs) {
+      expect((await run(sql, [`done`, ref, `merged`], id)).body).toEqual({
+        success: false,
+        error: `${ref} is not blocked`,
+      })
+    }
+    expect(await proofs(sql)).toEqual([])
+  })
+})
+
+Deno.test(`done on a blocked issue stores the evidence with the item's reason and spelling`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    const issue = await item(sql, QueueStatus.Blocked, `Needs 19`)
+    const outcome = await run(sql, [`done`, issue.toLowerCase(), `PR`, `merged`], id)
+    expect(outcome).toEqual({
+      code: 0,
+      body: {
+        success: true,
+        output: `recorded: ${issue.toLowerCase()} is released at the next tick`,
+      },
+    })
+    expect(await proofs(sql)).toEqual([
+      { issue, run_id: id, reason: `Needs 19`, evidence: `PR merged`, applied_at: null },
+    ])
+  })
+})
+
+Deno.test(`done twice for the same block keeps one live row`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    const issue = await item(sql, QueueStatus.Blocked)
+    const noReason = await item(sql, QueueStatus.Blocked, null)
+    for (const ref of [issue, noReason]) {
+      await run(sql, [`done`, ref, `first`], id)
+      expect((await run(sql, [`done`, ref, `second`], id)).code).toBe(0)
+    }
+    expect((await proofs(sql)).map((row) => row.evidence)).toEqual([`first`, `first`])
   })
 })

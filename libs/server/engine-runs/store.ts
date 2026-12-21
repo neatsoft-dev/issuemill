@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
@@ -113,6 +114,33 @@ export async function saveIssueLink(
     VALUES (${from}, ${to}, ${kind}, ${blocker.open}, ${blocker.title}, ${at})
     ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
     SET open = EXCLUDED.open, title = EXCLUDED.title, at = EXCLUDED.at`
+}
+
+/**
+ * Records that run `runId` found the blocked item `issue` done (docs/engine-queue.md, "Recorded
+ * evidence"), against the item's current `reason`, in the item's own spelling. A second record of
+ * the same block before the tick applies the first keeps the first. Answers `no run` or
+ * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item.
+ */
+export async function saveEvidence(
+  sql: postgres.Sql,
+  runId: string,
+  issue: string,
+  evidence: string,
+  at: Date,
+): Promise<`recorded` | `no run` | `not blocked`> {
+  return await sql.begin(async (tx) => {
+    const [run] = await tx`SELECT 1 FROM runs WHERE id = ${runId}`
+    if (!run) return `no run`
+    const [item] = await tx<{ issue: string; reason: string | null }[]>`
+      SELECT issue, reason FROM queue_items
+      WHERE lower(issue) = lower(${issue}) AND status = ${QueueStatus.Blocked}`
+    if (!item) return `not blocked`
+    await tx`INSERT INTO queue_evidence (id, issue, run_id, reason, evidence, created_at)
+      VALUES (${uuidV7()}, ${item.issue}, ${runId}, ${item.reason}, ${evidence}, ${at})
+      ON CONFLICT (lower(issue), COALESCE(reason, '')) WHERE applied_at IS NULL DO NOTHING`
+    return `recorded`
+  })
 }
 
 /**
