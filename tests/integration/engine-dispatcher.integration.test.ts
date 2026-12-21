@@ -775,7 +775,7 @@ Deno.test(`a parked run's handoff reaches the next run's brief from the queue`, 
   })
 })
 
-Deno.test(`a parked run's end is stored on its item and the claim is gone`, async () => {
+Deno.test(`a parked run's end is stored on its item, which keeps the run id for the lead's claim`, async () => {
   await withSchema(async (sql) => {
     const id = uuidV7()
     await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
@@ -795,9 +795,18 @@ Deno.test(`a parked run's end is stored on its item and the claim is gone`, asyn
       waits_on: [`acme/shop#2`],
       merges: merge,
       last_run_status: RunStatus.Parked,
-      run_id: null,
+      run_id: id,
       lease_until: null,
     })
+  })
+})
+
+Deno.test(`a done run whose issue is closed leaves its item done and clears the run id`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    await settleOf(sql, id, RunStatus.Done, { summary: `Done` }, () => Promise.resolve(false))
+    expect(await settledOf(sql)).toMatchObject({ status: QueueStatus.Done, run_id: null })
   })
 })
 
@@ -1017,7 +1026,7 @@ Deno.test(`a run with no answer extends its lease, is rescued and its brief name
       reason: `failed: no answer`,
       handoff: `Older handoff\n\n${RESCUED.join(`\n`)}`,
       attempts: 1,
-      run_id: null,
+      run_id: id,
       lease_until: null,
     })
     const brief = leadBriefText(`B`, (await readBriefItem(sql, ISSUE))!, NO_WHY, NO_FACTS)
@@ -1079,7 +1088,7 @@ Deno.test(`a rescue that throws still settles the item as a failed attempt`, asy
       reason: `budget: no answer`,
       handoff: null,
       attempts: 1,
-      run_id: null,
+      run_id: id,
     })
   })
 })

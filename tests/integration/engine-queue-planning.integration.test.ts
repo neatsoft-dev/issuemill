@@ -1772,6 +1772,34 @@ Deno.test(`a stale claim and the old engine's own claim are planned and would st
   })
 })
 
+Deno.test(`a queued item that keeps its run id is not dropped for its fresh in-progress label (spy4x/issuemill#1651)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 9)
+    await planned(sql)
+    const fake = github(
+      issue(3, [`p1-critical`, `in-progress`]),
+      issue(4, [`p1-critical`, `in-progress`]),
+    )
+    const fresh = new Date(NOW.getTime() - 3600_000).toISOString()
+    for (const n of [3, 4]) fake.labeled.set(`${SHOP}#${n}`, [[fresh]])
+    // 3 is a parked run's item, queued again with its run id; 4 has no run id.
+    for (const [n, runId] of [[3, uuidV7()], [4, null]] as const) {
+      await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+          planned_at, updated_at)
+        VALUES (${uuidV7()}, ${`${SHOP}#${n}`}, 'shop', 't', 'p1', ${n}, 1, ${runId}, ${NOW}, ${NOW})`
+    }
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue])).toEqual([
+      [DecisionKind.WouldStart, `${SHOP}#3`],
+    ])
+    const rows = await sql`SELECT issue, status FROM queue_items ORDER BY issue`
+    expect(rows.map((row) => [row.issue, row.status])).toEqual([
+      [`${SHOP}#3`, QueueStatus.Queued],
+      [`${SHOP}#4`, QueueStatus.Dropped],
+    ])
+  })
+})
+
 Deno.test(`an unblock item outside the focus checks its own stale claim`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)

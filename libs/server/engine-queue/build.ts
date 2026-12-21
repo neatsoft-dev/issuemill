@@ -448,8 +448,9 @@ const BLOCKERS_LEFT = [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Don
  * blockers wait on. A blocker of a project not in `registered` is not walked or queued, since no
  * run can start for it: a queued unblock row it already has is dropped (`no longer a candidate`),
  * so the pass stops skipping it every tick. Each open `<owner>/` issue found
- * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
- * at `now` counts as free) becomes an item with source
+ * outside the root item's repository, or inside it when `staleRefs` (this pass's stale claims)
+ * holds it, since only the next replan queues a dropped row there again, that may be queued (any
+ * priority; a stale `in-progress` claim at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
  * queued or dropped row is turned into one, a dropped one without its handoff; a waiting row is
  * walked through, as is a queued row
@@ -465,6 +466,7 @@ export async function queueBlockers(
   registered: ReadonlySet<string>,
   now: Date,
   canon: Canon = asIs,
+  staleRefs: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   const { items, changed } = rows
   const waits = (item: QueueItem) =>
@@ -485,7 +487,8 @@ export async function queueBlockers(
       const row = items.get(ref)
       if (row && waits(row)) work.push({ root, waitsOn: row.waitsOn })
       if (row?.status === QueueStatus.Waiting) continue
-      if (repoOf(ref) === repoOf(root) || (row && BLOCKERS_LEFT.includes(row.status))) continue
+      if (repoOf(ref) === repoOf(root) && !staleRefs.has(ref)) continue
+      if (row && BLOCKERS_LEFT.includes(row.status)) continue
       if (row && row.status !== QueueStatus.Dropped && isUnblock(row.source)) continue
       const issue = await github.viewIssue(ref).catch(() => null)
       if (!issue || issue.state !== `OPEN`) continue

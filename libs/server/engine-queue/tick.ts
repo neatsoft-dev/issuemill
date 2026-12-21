@@ -893,7 +893,7 @@ async function buildQueue(
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
   }
-  lines.push(...await queueBlockers(rows, github, inputs.focus, registered, now, canon))
+  lines.push(...await queueBlockers(rows, github, inputs.focus, registered, now, canon, stale))
   syncExclusive(rows, [...focus, ...tooling])
   return { lines, focus, tooling, ours, stale }
 }

@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { aliasMap, canonOf } from "./aliases.ts"
+import { aliasMap, asIs, canonOf } from "./aliases.ts"
 import {
   allIssuesClosed,
   anyIssueClosed,
@@ -1061,3 +1061,59 @@ Deno.test(`a planned item waits on its blockers under their registered names`, a
   await waitOnBlockers(rows, ghCli(fake.exec), plan(`acme/old#6`), NO_MERGES, RENAMED)
   expect(rows.items.get(`acme/old#6`)?.waitsOn).toEqual([`acme/old#5`])
 })
+
+/** A fix issue waiting on `acme/shop#3`, whose `in-progress` label was put on 2 days ago. */
+function sameRepoStaleClaim(...rest: QueueItem[]) {
+  const fake = fakeGh()
+  fake.views.set(`acme/shop#3`, fake.view(issue(3, [`in-progress`]), `acme/shop`))
+  fake.labeled.set(`acme/shop#3`, [[`2026-11-10T00:00:00Z`]])
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/shop#3`] }),
+    ...rest,
+  )
+  const run = (stale: string[]) =>
+    queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW, asIs, new Set(stale))
+  return { fake, rows, run }
+}
+
+Deno.test(`a dropped same-repository blocker with a stale claim is queued first, handoff cleared (spy4x/issuemill#1651)`, async () => {
+  const dropped = item(`acme/shop#3`, {
+    status: QueueStatus.Dropped,
+    reason: `no longer a candidate`,
+    handoff: `H`,
+  })
+  const { rows, run } = sameRepoStaleClaim(dropped)
+  expect(await run([`acme/shop#3`])).toEqual([`queued acme/shop#3 first: acme/shop#1 waits on it`])
+  expect(rows.items.get(`acme/shop#3`)).toMatchObject({
+    status: QueueStatus.Queued,
+    source: `unblock:acme/shop#1`,
+    rank: 0,
+    handoff: null,
+  })
+  expect(rows.handoffGone.has(`acme/shop#3`)).toBe(true)
+})
+
+Deno.test(`a same-repository blocker with a stale claim and no row becomes an unblock item`, async () => {
+  const { rows, run } = sameRepoStaleClaim()
+  expect(await run([`acme/shop#3`])).toEqual([`queued acme/shop#3 first: acme/shop#1 waits on it`])
+  expect(rows.items.get(`acme/shop#3`)).toMatchObject({
+    status: QueueStatus.Queued,
+    source: `unblock:acme/shop#1`,
+    rank: 0,
+  })
+})
+
+Deno.test(`a same-repository blocker whose claim is not stale is left alone without a read`, async () => {
+  const { fake, rows, run } = sameRepoStaleClaim()
+  expect(await run([])).toEqual([])
+  expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
+  expect(fake.calls.length).toBe(0)
+})
+
+for (const status of [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done]) {
+  Deno.test(`a ${QueueStatus[status].toLowerCase()} same-repository blocker with a stale claim is left alone`, async () => {
+    const { rows, run } = sameRepoStaleClaim(item(`acme/shop#3`, { status, source: `p2` }))
+    expect(await run([`acme/shop#3`])).toEqual([])
+    expect(rows.items.get(`acme/shop#3`)).toMatchObject({ status, source: `p2` })
+  })
+}

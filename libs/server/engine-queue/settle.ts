@@ -287,8 +287,9 @@ export interface SettleDeps {
 /**
  * Applies `run`'s end to the item it holds claimed. A run that holds none changes nothing and asks
  * GitHub nothing. The update is conditional on the claim, so a second call, or a lease that expired
- * meanwhile, changes nothing. A waiting or blocked item keeps its `run_id`, which is what lets an
- * exclusive one hold its project (`room.ts`).
+ * meanwhile, changes nothing. An item keeps its `run_id` on every end but one that leaves it done: a
+ * waiting or blocked one holds its project by it (`room.ts`), a queued one shows the lead's
+ * `in-progress` label is still its own (`tick.ts`, `held`).
  *
  * A run with no answer ({@link needsRescue}) first has its claim's lease extended past the unit's
  * stop limit, so the tick cannot hand the item to another run while `rescue` pushes; its lines then
@@ -348,7 +349,7 @@ export async function settleRun(
   const pendingSince = deps.now().toISOString()
   const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
   if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
-  const keepsRun = row.status === QueueStatus.Waiting || row.status === QueueStatus.Blocked
+  const keepsRun = row.status !== QueueStatus.Done
   const settled = await sql`
     UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
       handoff = ${row.handoff}, attempts = ${row.attempts},
