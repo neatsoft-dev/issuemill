@@ -21,7 +21,7 @@ import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { age, failedBody, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
+import { age, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -302,96 +302,44 @@ describe(`Now's alarms`, () => {
   })
 
   it(`raises one alarm per held group, in the server's order by name, first`, async () => {
-    const failed = {
-      id: RUN_ID,
-      issue: `acme/ringmaster#95`,
-      project: `ringmaster`,
-      costMicros: 3_000_000,
-    }
     await mount({
       overview: overview({
-        banner: {
-          ...overview().banner,
-          held: [NEATSOFT, PERSONAL],
-          runs: [{ ...failed, status: `failed`, startedAt: ago(60) }],
-        },
+        banner: { ...overview().banner, held: [NEATSOFT, PERSONAL] },
+        signIns: [{ id: RUN_ID, account: `Work`, name: `Weekly recording kit` }],
       }),
     })
     const held = all(`now-held`)
     expect(held.map((alarm) => alarm.textContent?.includes(`Personal`))).toEqual([false, true])
-    // Held groups come before the failed runs.
     expect(held[1].compareDocumentPosition(one(`now-alarm`)!) & 4).toBe(4)
   })
 
-  it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {
-    const failed = {
-      id: RUN_ID,
-      issue: `acme/ringmaster#95`,
-      project: `ringmaster`,
-      costMicros: 3_000_000,
-    }
+  it(`keeps technical failures in Runs, even when a job has no issue (#1779)`, async () => {
+    const run = { id: RUN_ID, project: `shop`, costMicros: 0, status: `failed`, startedAt: ago(60) }
     await mount({
       overview: overview({
         banner: {
           ...overview().banner,
-          runs: [
-            { ...failed, status: `timeout`, startedAt: ago(60) },
-            {
-              ...failed,
-              id: ASK_RUN,
-              issue: `acme/ringmaster#80`,
-              status: `failed`,
-              startedAt: ago(24 * 60 + 1),
-            },
-          ],
+          runs: [{ ...run, issue: null }, { ...run, id: ASK_RUN, issue: `acme/shop#95` }],
         },
       }),
     })
-    const alarms = all(`now-alarm`)
-    expect(alarms.length).toBe(1)
-    expect(alarms[0].textContent).toContain(`Run on #95 failed`)
-    expect(alarms[0].textContent).toContain(`Ran past its time limit and was stopped.`)
-    expect(alarms[0].querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${RUN_ID}`)
+    expect(all(`now-alarm`)).toHaveLength(0)
+    expect(document.body.textContent).not.toContain(`attempt`)
   })
 
-  it(`says what the system did after a failed run: counted, blocked, or nothing to count`, async () => {
-    const failed = (issue: string | null) => ({
-      id: RUN_ID,
-      issue,
-      project: `ringmaster`,
-      costMicros: 3_000_000,
-      status: `turns`,
-      startedAt: ago(60),
-    })
-    const blocked = {
-      issue: `acme/ringmaster#95`,
-      title: `Export`,
-      status: `blocked`,
-      source: `backlog`,
-      reason: null,
-      skipped: null,
-      attempts: 2,
-      prs: [],
-      waitsOn: [],
-      blockers: [],
+  it(`counts a sign-in once and links to the job that needs it`, async () => {
+    const base = overview()
+    const current = {
+      ...base,
+      signIns: [{ id: RUN_ID, account: `Work`, name: `Weekly recording kit` }],
     }
-    const body = async (issue: string | null, open: typeof blocked[]) => {
-      await mount({
-        overview: overview({
-          banner: { ...overview().banner, runs: [failed(issue)] },
-          queue: { counts: {}, open },
-        }),
-      })
-      return one(`now-alarm`)?.textContent ?? ``
-    }
-    const counted = await body(`acme/ringmaster#95`, [{ ...blocked, status: `queued` }])
-    expect(counted).toContain(
-      `Used all its turns and was stopped. ${ENGLISH.t(`Now.failedCounted`)}`,
-    )
-    expect(await body(`acme/ringmaster#95`, [{ ...blocked, issue: `acme/ringmaster#9` }]))
-      .toContain(ENGLISH.t(`Now.failedCounted`))
-    expect(await body(`acme/ringmaster#95`, [blocked])).toContain(ENGLISH.t(`Now.failedBlocked`))
-    expect(await body(null, [blocked])).toContain(ENGLISH.t(`Now.failedNoIssue`))
+    const calls = await mount({ overview: current })
+    expect(needsYouCount(current)).toBe(needsYouCount(base) + 1)
+    const alarm = one(`now-alarm`)!
+    expect(alarm.textContent).toContain(`Sign in to the ⁨Work⁩ account`)
+    expect(alarm.textContent).toContain(`Weekly recording kit`)
+    await act(() => alarm.querySelector(`a`)!.click())
+    expect(calls.navigated).toEqual([`/runs/${RUN_ID}`])
   })
 
   it(`shows the lead's pause as a warning, not a red alarm, since this page cannot resume it`, async () => {
@@ -436,15 +384,8 @@ describe(`Now's alarms`, () => {
         banner: {
           ...overview().banner,
           paused: `two failed runs in a row`,
-          runs: [{
-            id: RUN_ID,
-            issue: `acme/ringmaster#95`,
-            project: `ringmaster`,
-            costMicros: 3_000_000,
-            status: `failed`,
-            startedAt: ago(60),
-          }],
         },
+        signIns: [{ id: RUN_ID, account: `Work`, name: `Weekly recording kit` }],
         waiting: { ...overview().waiting, checkedAt: ago(16) },
       }),
     })
@@ -1073,14 +1014,8 @@ describe(`Now's keys`, () => {
 })
 
 describe(`Now in another language`, () => {
-  const failedRun = {
-    id: RUN_ID,
-    issue: `acme/ringmaster#95`,
-    project: `ringmaster`,
-    costMicros: 3_000_000,
-  }
   /**
-   * A loaded Now with every part it can show: a held group and a failed run, a timed pause, a stale
+   * A loaded Now with every part it can show: a held group and a sign-in, a timed pause, a stale
    * check and an unread repository, a running row with its note, and more "Needs you" rows than
    * fit, one of them pushed.
    */
@@ -1091,8 +1026,8 @@ describe(`Now in another language`, () => {
         held: [NEATSOFT],
         paused: `night`,
         pausedUntil: `2026-11-12T18:30:00.000Z`,
-        runs: [{ ...failedRun, status: `timeout`, startedAt: ago(60) }],
       },
+      signIns: [{ id: RUN_ID, account: `shop`, name: `ringmaster` }],
       waiting: {
         rows: Array.from(
           { length: 12 },
@@ -1210,38 +1145,6 @@ describe(`Now in another language`, () => {
     // One and few are different words in Arabic, and neither is English.
     expect(needs(1)).toBe(`أمر واحد يحتاج إليك`)
     expect(needs(3)).toContain(`أمور تحتاج إليك`)
-  })
-
-  it(`says what the system did after a failed run in each branch, in English and Arabic`, () => {
-    const alarm = (issue: string | null, blocked: boolean, status = `turns`) => ({
-      kind: `failed` as const,
-      id: RUN_ID,
-      issue,
-      status,
-      startedAt: ago(60),
-      blocked,
-    })
-    const cases = [
-      alarm(`acme/ringmaster#95`, false),
-      alarm(`acme/ringmaster#95`, true),
-      alarm(null, false),
-      alarm(null, false, `unknown`),
-    ]
-    const what = `Used all its turns and was stopped.`
-    expect(cases.map((c) => failedBody(c, ENGLISH))).toEqual([
-      `${what} Counted as a failed attempt. Two failed attempts block the issue.`,
-      `${what} Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,
-      `${what} It worked on no issue, so no attempt was counted.`,
-      `Couldn't finish the issue. It worked on no issue, so no attempt was counted.`,
-    ])
-    const body = (what: string, done: string) =>
-      ARABIC.t(`Now.failedBody`, { what: ARABIC.t(what), done: ARABIC.t(done) })
-    expect(cases.map((c) => failedBody(c, ARABIC))).toEqual([
-      body(`Now.failedTurns`, `Now.failedCounted`),
-      body(`Now.failedTurns`, `Now.failedBlocked`),
-      body(`Now.failedTurns`, `Now.failedNoIssue`),
-      body(`Now.failedFailed`, `Now.failedNoIssue`),
-    ])
   })
 
   it(`writes the section titles and Show more by their counts in Arabic`, async () => {

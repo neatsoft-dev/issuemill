@@ -34,6 +34,16 @@ const row = (over: Partial<RunPageRow> = {}): RunPageRow => ({
 const lists = { events: [], lessons: [], links: [] }
 
 describe(`toRunPage`, () => {
+  it(`omits raw provider details from a failed job even when its result subtype says success`, () => {
+    const job = row({ status: `failed`, resultJson: `{"subtype":"success"}` })
+    const end = { kind: `end`, at: NOW.toISOString(), detail: `failed (provider message)` }
+    const note = { ...end, kind: `note`, detail: `Preparing recording kit` }
+    const page = toRunPage(job, undefined, { ...lists, events: [note, end] }, NOW)
+    expect(page.status).toBe(`failed`)
+    expect(page.events).toEqual([note])
+    expect(page.signInAccount).toBeUndefined()
+  })
+
   it(`names the project from the issue, else from the worktree folder`, () => {
     expect(toRunPage(row(), undefined, lists, NOW).project).toBe(`seed`)
     expect(toRunPage(row({ issue: `acme/shop#3` }), undefined, lists, NOW).project)

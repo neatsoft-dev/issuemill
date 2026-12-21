@@ -7,6 +7,7 @@
  * @module
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
+import { failedJob } from "./needs-you.ts"
 import { RunMode } from "./run-mode.ts"
 
 /** `owner/repo#12` as "#12". */
@@ -45,13 +46,25 @@ export function runName(
 
 /**
  * A run's title line, as the Runs page lists it and the run's page heads it: "#132 Its title", or
- * "Run on #132" without a title, or for a run with no issue "Lead run, <when>".
+ * "Run on #132" without a title, or a failed job's name. A plain "lead" keeps its kind and start.
  */
 export function runTitle(
-  run: { issue: string | null; title: string | null; mode: RunMode },
+  run: {
+    issue: string | null
+    title: string | null
+    mode: RunMode
+    name?: string
+    status?: string
+  },
   when: string,
   t: Translator<string>,
 ): string {
+  if (
+    run.name?.trim() && run.name !== `lead` &&
+    failedJob({ issue: run.issue, status: run.status ?? `` })
+  ) {
+    return run.name
+  }
   return run.issue && run.title ? `${issueNumber(run.issue)} ${run.title}` : runName(run, when, t)
 }
 

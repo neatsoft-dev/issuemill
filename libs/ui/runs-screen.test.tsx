@@ -218,9 +218,16 @@ describe(`Runs' rows`, () => {
     await mount()
     const timeout = rows()[3]
     expect(timeout.querySelector(`[title]`)?.getAttribute(`title`)).toBe(
-      `Ran past its time limit and was stopped. Counts as a failed attempt.`,
+      `Ran past its time limit and was stopped. No retry scheduled.`,
     )
     expect(timeout.textContent).toContain(`$1.50`)
+  })
+
+  it(`shows the job name and safe failure in the list without issue attempts`, async () => {
+    await mount({ all: [run(1, { status: `failed`, name: `weekly-content-2026-W52` })] })
+    expect(titles()[0]).toContain(`weekly-content-2026-W52`)
+    expect(rows()[0].textContent).toContain(`No cause was recorded. No retry scheduled.`)
+    expect(rows()[0].outerHTML).not.toMatch(/attempt|finish the issue/i)
   })
 
   it(`wraps titles, project names and durations in bdi, so a right-to-left page keeps their order`, async () => {
@@ -353,7 +360,7 @@ describe(`Runs' search and filters`, () => {
     expect(timeout.textContent).toContain(ARABIC.t(`RunStatus.timeout`))
     expect(timeout.textContent).not.toContain(`Out of time`)
     expect(timeout.querySelector(`[title]`)?.getAttribute(`title`)).toBe(
-      ARABIC.t(`RunStatus.timeoutLine`),
+      ARABIC.t(`Job.outcome`, { cause: ARABIC.t(`Now.failedTimeout`) }),
     )
     const options = async (menu: string) => {
       await act(() => (one(menu) as unknown as HTMLElement).click())

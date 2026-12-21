@@ -68,6 +68,8 @@ export interface RunParent {
 
 /** Everything a run's page shows, as `GET /api/engine/runs/:id` answers it. Times are ISO. */
 export interface EngineRunPage {
+  /** Only when this run caused a sign-in hold on an account the viewer can see. */
+  signInAccount?: string
   /** The moment the run was read. */
   now: string
   id: string

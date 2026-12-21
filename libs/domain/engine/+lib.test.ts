@@ -99,6 +99,15 @@ describe(`needsYou`, () => {
     ])
   })
 
+  it(`keeps the cost alert for a failed job but never flags the failure as an issue`, () => {
+    const job = run({ issue: null, status: `failed` })
+    expect(needsYou({ ...quiet, runs: [job] })).toBeNull()
+    const costly = { ...job, costMicros: 100_000_001 }
+    expect(needsYou({ ...quiet, runs: [costly] })?.items).toEqual([
+      { kind: `run`, run: costly, failed: false, expensive: true },
+    ])
+  })
+
   it(`ignores a failed run that started more than a day ago`, () => {
     expect(needsYou({ ...quiet, runs: [run({ status: `failed`, startedAt: ago(24.01) })] }))
       .toBeNull()

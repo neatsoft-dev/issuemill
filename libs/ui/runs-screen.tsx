@@ -23,6 +23,7 @@ import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import {
   type EngineRunList,
+  failedJob,
   hasFilters,
   KINDS,
   projectLabel,
@@ -31,7 +32,7 @@ import {
   type RunPeriod,
 } from "@domain/engine"
 import { EngineStatus, OfflineCopy, OfflinePage, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
-import { duration, modeName, runStatus, usdMicros } from "./engine-overview-text.ts"
+import { duration, modeName, runLabel, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runTitle } from "./engine-run-text.ts"
 import { useAppText } from "./i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
@@ -306,13 +307,16 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
           >
             <bdi>{runTitle(run, when(run.startedAt), t)}</bdi>
           </Link>
+          {failedJob(run)
+            ? <span class="text-sm text-muted wrap-anywhere">{runLabel(run, t).title}</span>
+            : null}
           {/* One line on a phone: the project truncates, and the start stays on the run's page. */}
           <span
             class="flex min-w-0 items-center gap-x-2 whitespace-nowrap text-muted sm:hidden"
             data-e2e="runs-row-meta"
           >
             <span class="shrink-0">
-              <EngineStatus label={runStatus(run.status, t)} />
+              <EngineStatus label={runLabel(run, t)} />
             </span>
             <bdi class="w-0 min-w-0 flex-1 truncate">{projectLabel(run.project)}</bdi>
             <span class="shrink-0">
@@ -334,7 +338,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       // Above the row's link, so the meaning's tooltip shows on hover.
       render: (run) => (
         <span class="relative whitespace-nowrap">
-          <EngineStatus label={runStatus(run.status, t)} />
+          <EngineStatus label={runLabel(run, t)} />
         </span>
       ),
     },

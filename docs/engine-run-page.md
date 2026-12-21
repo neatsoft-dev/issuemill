@@ -29,6 +29,12 @@ are no project pages.
 
 ## What it shows
 
+A failed job without an issue shows its name and the same outcome as Runs. Time, budget and
+turn limits come from the run status. A provider refusal names a sign-in failure only when a
+matching account hold records it and the viewer can see the account. A missing cause stays
+unknown even when the provider reported a successful exit. No retry is scheduled by a hold.
+Raw end details are omitted from these jobs' timelines.
+
 The layout follows [the spec on spy4x/ringmaster-prototype#58](https://github.com/spy4x/ringmaster-prototype/issues/58#issuecomment-6826937674).
 A part with nothing to show is left out, and so is a fact with no value. The one exception: a
 running run says "The report appears when the run ends." under What happened.

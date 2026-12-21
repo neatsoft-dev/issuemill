@@ -54,7 +54,7 @@ import {
   ReadFailure,
   useWhen,
 } from "./engine-parts.tsx"
-import { duration, runNameAt, runStatus, usdMicros, waitingBadge } from "./engine-overview-text.ts"
+import { duration, runLabel, runNameAt, usdMicros, waitingBadge } from "./engine-overview-text.ts"
 import {
   endedLine,
   eventTitle,
@@ -300,7 +300,12 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
       title={title}
       // One line on a phone (the Facts list shows the issue's full title); it wraps from `sm` up.
       heading={
-        <span dir="auto" class="block truncate sm:whitespace-normal sm:wrap-anywhere">
+        <span
+          dir="auto"
+          class={run?.issue === null
+            ? `block wrap-anywhere`
+            : `block truncate sm:whitespace-normal sm:wrap-anywhere`}
+        >
           {title}
         </span>
       }
@@ -734,7 +739,7 @@ function Status(
   const when = useWhen()
   const t = useAppText()
   const running = run.status === `running`
-  const label = runStatus(run.status, t)
+  const label = runLabel(run, t)
   // On a copy, a running run's "Working now" would claim what the copy cannot know.
   const meaning = running && !live ? null : statusLine(run, t)
   const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
@@ -769,7 +774,9 @@ function Status(
     <div class="flex flex-col items-start gap-2" data-e2e="engine-run-status">
       <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
         <StatusMark status={label.status} label={label.text} />
-        {meaning ? <span data-e2e="engine-run-meaning">{meaning}</span> : null}
+        {meaning
+          ? <span class="wrap-anywhere" data-e2e="engine-run-meaning">{meaning}</span>
+          : null}
       </p>
       {running && live && run.activity
         ? (

@@ -933,6 +933,10 @@ InvitationNew.offline	4c2e39d19713d060
 InvitationNew.offlineTitle	050be7950a638d06
 InvitationNew.stay	08fd1de4b04df4a2
 InvitationNew.title	df4e0259e0a9a083
+Job.outcome	9cd4d018c66ed0c6
+Job.refused	1db2b4f296a1fb63
+Job.signIn	e20e685ee1482cc4
+Job.unknown	9a032c2f528d6f86
 MoveNote.cancel	19766ed6ccb2f4a3
 MoveNote.question	1c888a61a48cd9b0
 MoveNote.title	f1c038660cfb46e0
@@ -1165,12 +1169,7 @@ Now.errorNeedsYou	7375abb35ab8b7d6
 Now.errorPage	331c1ba552d71304
 Now.errorRunning	a122fe0d3c40a472
 Now.errorToday	06806dd2fcdd5026
-Now.failedBlocked	dfcb4681945ffe2e
-Now.failedBody	357087a8be441afb
 Now.failedBudget	848fcc8c5621fde5
-Now.failedCounted	43fe414bc72c9d9a
-Now.failedFailed	a2cb4a1f83ae5718
-Now.failedNoIssue	42bc29676c4150a0
 Now.failedTimeout	d9df57b2d1534a27
 Now.failedTurns	81ffd5546007b962
 Now.groupHeld	f98a43df594cb06e
@@ -1200,10 +1199,10 @@ Now.reconnecting	18b78e72dc5fd422
 Now.refused	7a568597c07982f7
 Now.resumesAt	0ffb8c2b48556351
 Now.retry	d8b8392e2c542950
-Now.runFailed	800208dd9113b149
 Now.runningEmptyTitle	cb9581b3d253e064
 Now.runningTitle	4b8f7be2be4b1d81
 Now.showMore	861302cce8e31492
+Now.signIn	bc66176e61299a6d
 Now.stale	04d71d4c40b51f80
 Now.subtitle	70a35da0b632d3ec
 Now.title	fe18013d93d22f4f

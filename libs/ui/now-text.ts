@@ -8,13 +8,7 @@
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { Formatters } from "@spy4x/time/format"
-import {
-  type EngineOverview,
-  FAILED_STATUSES,
-  heldGroups,
-  needsYouCount,
-  type WaitingAnswer,
-} from "@domain/engine"
+import { type EngineOverview, heldGroups, needsYouCount, type WaitingAnswer } from "@domain/engine"
 
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
@@ -22,9 +16,6 @@ const DAY = 24 * HOUR
 
 /** How old the newest GitHub check may get before Now warns that its list may be out of date. */
 export const STALE_CHECK_MS = 15 * MINUTE
-
-/** How long a failed run stays an alarm on Now. */
-export const FAILED_ALARM_MS = DAY
 
 /** How many "Needs you" rows Now shows before "Show N more". */
 export const NEEDS_YOU_SHOWN = 10
@@ -59,41 +50,21 @@ export function firstLine(overview: EngineOverview, t: Translator<string>): stri
 
 /** One alarm: something the owner can act on, and the one action for it. */
 export type NowAlarm =
-  | {
-    kind: `failed`
-    id: string
-    issue: string | null
-    status: string
-    startedAt: string
-    /** True when the run's issue is blocked in the queue now. */
-    blocked: boolean
-  }
+  | { kind: `signIn`; id: string; account: string; name: string }
   /** A group held for the rest of the day by its daily limit (`BannerFacts.held`). */
   | { kind: `held`; id: string; name: string; limitUsd: number }
 
-/**
- * Now's alarms: each group held by its daily limit, by name, then each run that started in the
- * last {@link FAILED_ALARM_MS} and ended badly, newest first. A costly run, the headless stalls and
- * a stale transcript import are information, not alarms, so Now leaves them out. The pause has no
- * action yet, so it is a banner ({@link nowBanners}). A failed run's issue counts as blocked when
- * the queue lists it as blocked.
- */
+/** Only current holds ask for action. A failed run alone belongs in Runs. */
 export function nowAlarms(overview: EngineOverview): NowAlarm[] {
-  const { banner } = overview
-  const alarms: NowAlarm[] = heldGroups(banner).map(({ id, name, limitUsd }) => ({
-    kind: `held` as const,
-    id,
-    name,
-    limitUsd,
-  }))
-  const since = Date.parse(banner.now) - FAILED_ALARM_MS
-  for (const run of banner.runs) {
-    if (!FAILED_STATUSES.includes(run.status) || Date.parse(run.startedAt) < since) continue
-    const blocked = run.issue !== null &&
-      overview.queue.open.some((item) => item.issue === run.issue && item.status === `blocked`)
-    alarms.push({ kind: `failed`, ...run, blocked })
-  }
-  return alarms
+  return [
+    ...heldGroups(overview.banner).map(({ id, name, limitUsd }) => ({
+      kind: `held` as const,
+      id,
+      name,
+      limitUsd,
+    })),
+    ...(overview.signIns ?? []).map((job) => ({ kind: `signIn` as const, ...job })),
+  ]
 }
 
 /** One warning banner: the lead's pause, or how far the "Needs you" list can be trusted. */
@@ -131,32 +102,6 @@ export function nowBanners(overview: EngineOverview): NowBanner[] {
     ...(stale ? [{ kind: `stale` as const, checkedAt: checkedAt! }] : []),
     ...failures.map((failure) => ({ kind: `unread` as const, repo: failure.repo })),
   ]
-}
-
-/** The catalog key of what happened to a failed run, by its status, as the run statuses table words it. */
-export const FAILED_WHAT: Record<string, string> = {
-  failed: `Now.failedFailed`,
-  timeout: `Now.failedTimeout`,
-  budget: `Now.failedBudget`,
-  turns: `Now.failedTurns`,
-}
-
-/**
- * A failed run's second line (spec principle 3): what happened, then what the system already did.
- * The failure counts against its issue, which is blocked after two; a run with no issue counts
- * against none.
- */
-export function failedBody(
-  alarm: Extract<NowAlarm, { kind: `failed` }>,
-  t: Translator<string>,
-): string {
-  const what = FAILED_WHAT[alarm.status] ?? FAILED_WHAT.failed
-  const done = alarm.issue === null
-    ? `Now.failedNoIssue`
-    : alarm.blocked
-    ? `Now.failedBlocked`
-    : `Now.failedCounted`
-  return t.t(`Now.failedBody`, { what: t.t(what), done: t.t(done) })
 }
 
 /** How many characters of a typed answer an answered row shows before "…". */

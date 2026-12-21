@@ -248,7 +248,7 @@ export async function readRunList(
 ): Promise<RunListRow[]> {
   const sees = scope && await readRunScope(sql, scope)
   const rows = await sql<ListRecord[]>`
-    SELECT ${LIST_COLUMNS(sql)}
+    SELECT ${LIST_COLUMNS(sql, scope)}
     FROM ${allRuns(sql)}
     ORDER BY r.started_at DESC, r.id DESC`
   return rows.filter((row) => sees === null || sees(row)).map(listRow)
@@ -268,16 +268,29 @@ type ListRecord =
     | `costMicros`
     | `title`
   >
-  & { account: string | null }
+  & { account: string | null; signInAccount: string | null }
+
+/** A linked sign-in hold names the account only when the viewer sees its group too. */
+export function signInAccount(sql: postgres.Sql, scope: GroupScope | null) {
+  const groups = [...scope?.groups ?? []]
+  return sql`(SELECT h.account FROM engine_account_holds h
+    LEFT JOIN account_groups a ON a.account = h.account
+    LEFT JOIN groups g ON g.id = a.group_id AND g.deleted_at IS NULL
+    WHERE h.run_id = r.id AND h.account = r.account AND h.sign_in AND r.issue IS NULL
+      AND (${scope === null} OR (g.id IS NULL AND ${scope?.unassigned ?? false})
+        OR g.id = ANY(${groups}::uuid[]))) AS "signInAccount"`
+}
 
 /** The columns {@link listRow} reads, of {@link allRuns}. */
-const LIST_COLUMNS = (sql: postgres.Sql) =>
+const LIST_COLUMNS = (sql: postgres.Sql, scope: GroupScope | null) =>
   sql`r.id, r.name, r.mode, r.cwd, r.issue, r.account, r.started_at AS "startedAt",
-      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", r.title`
+      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", r.title,
+      ${signInAccount(sql, scope)}`
 
 /** A run as the Runs list shows it. */
 function listRow(row: ListRecord): RunListRow {
   return {
+    ...(row.status === `limited` && row.signInAccount ? { signInAccount: row.signInAccount } : {}),
     id: row.id,
     name: row.name,
     mode: row.mode,
@@ -357,11 +370,12 @@ export async function readRunPageRows(
   sql: postgres.Sql,
   request: RunPageRequest,
   keys: readonly ProjectGroup[] | null,
+  scope: GroupScope | null,
 ): Promise<RunListRow[]> {
   const { filters, since, limit, after } = request
   const kind = KINDS.find((candidate) => candidate.value === filters.kind)
   const rows = await sql<ListRecord[]>`
-    SELECT ${LIST_COLUMNS(sql)}
+    SELECT ${LIST_COLUMNS(sql, scope)}
     FROM ${allRuns(sql)}
     WHERE ${filters.status.length > 0 ? sql`r.status = ANY(${filters.status}::text[])` : sql`TRUE`}
       AND ${filters.kind === null ? sql`TRUE` : kind ? sql`r.mode = ${kind.mode}` : sql`FALSE`}
@@ -415,7 +429,7 @@ export async function readRunPage(
   const keys = scope === null && project === null
     ? null
     : groups.filter((group) => project === null || group.project === project)
-  const rows = await readRunPageRows(sql, request, keys)
+  const rows = await readRunPageRows(sql, request, keys, scope)
   const runs = rows.slice(0, request.limit)
   return {
     runs,

@@ -161,6 +161,32 @@ export function runStatus(status: string, t: Translator<string>): StatusLabel {
   return { text: t.t(known.text), status: known.status, title: t.t(known.title) }
 }
 
+const JOB_FAILURES: Record<string, string> = {
+  failed: `Job.unknown`,
+  timeout: `Now.failedTimeout`,
+  budget: `Now.failedBudget`,
+  turns: `Now.failedTurns`,
+  limited: `Job.refused`,
+}
+
+/** Job outcomes use only recorded status and sign-in evidence, never the agent's answer. */
+export function runLabel(
+  run: { issue: string | null; status: string; signInAccount?: string },
+  t: Translator<string>,
+): StatusLabel {
+  const label = runStatus(run.status, t)
+  if (run.issue !== null) return label
+  if (run.status === `done`) return { ...label, title: t.t(`RunStatus.doneNoIssueLine`) }
+  if (!Object.hasOwn(JOB_FAILURES, run.status)) return label
+  const cause = run.signInAccount
+    ? t.t(`Job.signIn`, { account: isolate(run.signInAccount) })
+    : t.t(JOB_FAILURES[run.status])
+  return {
+    ...runStatus(run.status === `limited` ? `failed` : run.status, t),
+    title: t.t(`Job.outcome`, { cause }),
+  }
+}
+
 /** The order of the queue's counts; any other status follows. */
 export const QUEUE_COUNT_ORDER = [`blocked`, `waiting`, `queued`, `claimed`, `done`, `dropped`]
 

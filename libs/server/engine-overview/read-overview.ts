@@ -13,6 +13,7 @@ import {
   projectOf,
 } from "@domain/engine"
 import type { UserRole } from "@domain/identity"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { readProjectReview } from "@server/engine-review/settings.ts"
 import { readOfferedAccounts } from "@server/engine-settings/account.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
@@ -20,11 +21,13 @@ import {
   type GroupScope,
   inScope,
   type ProjectGroup,
+  readAccountGroups,
   readGroupChoices,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
   readSelectedScope,
+  runGroup,
 } from "@server/engine-settings/groups.ts"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
@@ -299,13 +302,35 @@ export async function viewerOverview(
   const scope = (await readSelectedScope(sql, viewer.id, viewer.role, group))?.rows
   if (scope === undefined) return null
   const groups = await readProjectGroups(sql)
-  return scopedOverview(
+  const overview = scopedOverview(
     projectScope(scope, groups).seesAll
       ? await shared()
       : await readEngineOverview(sql, now, scope),
     scope,
     groups,
   )
+  // The account is the hold's primary key. Recheck it outside the shared overview cache so an
+  // expired hold, a successful new run or a change of account group removes the request.
+  const holds = await sql<{
+    id: string
+    name: string
+    cwd: string
+    account: string
+  }[]>`
+    SELECT r.id, r.name, r.cwd, r.account
+    FROM engine_account_holds h JOIN runs r ON r.id = h.run_id AND r.account = h.account
+    WHERE h.sign_in AND h.until > ${now} AND r.issue IS NULL AND r.status = ${RunStatus.Limited}
+      AND NOT EXISTS (SELECT 1 FROM runs newer WHERE newer.account = r.account
+        AND newer.started_at > r.started_at AND newer.status = ${RunStatus.Done})
+    ORDER BY r.account`
+  if (!holds.length) return overview
+  const accounts = await readAccountGroups(sql)
+  const signIns = holds.filter((row) =>
+    inScope(scope, accounts.get(row.account)?.id ?? null) &&
+    inScope(scope, runGroup({ ...row, issue: null }, groups, accounts))
+  )
+    .map(({ id, name, account }) => ({ id, name, account }))
+  return { ...overview, signIns }
 }
 
 /** The cards only the overview of all projects shows, as the old dashboard had them. */

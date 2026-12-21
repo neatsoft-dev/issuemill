@@ -29,6 +29,8 @@ export interface EngineOverview {
   /** True when the mirror holds no run of any project and no imported session yet. */
   empty: boolean
   banner: BannerFacts
+  /** One live sign-in hold per visible account, linked to the job that raised it. */
+  signIns?: { id: string; account: string; name: string }[]
   /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
   todayMicros: number
   kpis: EngineKpis
@@ -221,6 +223,8 @@ export interface EngineRun extends BannerRun {
  * {@link EngineRunList}; the server filters, counts and pages them (docs/runs-page.md).
  */
 export interface RunListRow {
+  /** Only when this run caused a sign-in hold on an account the viewer can see. */
+  signInAccount?: string
   id: string
   name: string
   mode: RunMode

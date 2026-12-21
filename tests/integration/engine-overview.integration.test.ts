@@ -669,14 +669,16 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
   await withSchema(async (sql, app) => {
     const queued = `01a1b000-0000-7000-8000-0000000000f1`
     const folder = `01a1b000-0000-7000-8000-0000000000f2`
+    const job = `01a1b000-0000-7000-8000-0000000000f3`
     await mirrored(sql, (db) => {
       insertOverviewFixture(db)
-      // A run on the queue's blocked seed#7, and one with no issue in a shop worktree.
+      // A queued run, a plain run in a shop worktree and a named job.
       for (
         const row of [
           { id: queued, issue: `acme/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
           {
             id: folder,
+            name: `lead`,
             issue: null,
             cwd: `/home/u/sync/code/worktrees/shop/feat/x`,
             started_at: `2026-11-11T21:00:00.000Z`,
@@ -684,6 +686,14 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
             ended_at: `2026-11-11T21:10:00.000Z`,
             status: `timeout`,
             cost_micros: null,
+          },
+          {
+            id: job,
+            name: `Weekly kit`,
+            issue: null,
+            started_at: `2026-11-11T20:00:00.000Z`,
+            ended_at: `2026-11-11T20:10:00.000Z`,
+            status: `timeout`,
           },
         ] as SqliteRow[]
       ) insertRow(db, `runs`, { ...SAMPLE_ROWS.runs[0], ...row })
@@ -699,7 +709,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
     expect(runs[1]).toMatchObject({ issue: `acme/seed#7`, title: `Parked item`, project: `seed` })
     expect(runs[0]).toEqual({
       id: folder,
-      name: SAMPLE_ROWS.runs[0].name,
+      name: `lead`,
       mode: 1,
       issue: null,
       title: null,
@@ -727,26 +737,18 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       startedAt: first.runs[0].startedAt,
       id: first.runs[0].id,
     })
-    const search = (q: string, timeZone: string) =>
+    const search = (q: string, timeZone: string, language: `en` | `ar` = `en`) =>
       readRunPage(app, null, { ...request, limit: 50, filters: { ...NO_FILTERS, q } }, {
         locale: `en-GB`,
         timeZone,
         hourCycle: `h23`,
-      })
+      }, language)
+    expect((await search(`Weekly kit`, `UTC`)).runs[0]?.id).toBe(job)
+    expect((await search(`Weekly kit`, `UTC`, `ar`)).runs[0]?.id).toBe(job)
     expect((await search(`Read run, 12 Nov 04:00`, `Asia/Ho_Chi_Minh`)).runs[0]?.id).toBe(folder)
     expect((await search(`Read run, 11 Nov 21:00`, `UTC`)).runs[0]?.id).toBe(folder)
     // In Arabic, by the Arabic title line the page shows.
-    const arabic = await readRunPage(
-      app,
-      null,
-      {
-        ...request,
-        limit: 50,
-        filters: { ...NO_FILTERS, q: `تشغيل قراءة، 12 Nov 04:00` },
-      },
-      { locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh`, hourCycle: `h23` },
-      `ar`,
-    )
+    const arabic = await search(`تشغيل قراءة، 12 Nov 04:00`, `Asia/Ho_Chi_Minh`, `ar`)
     expect(arabic.runs[0]?.id).toBe(folder)
   })
 })

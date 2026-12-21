@@ -47,7 +47,7 @@ import {
   modeName,
   queueSource,
   queueStatus,
-  runStatus,
+  runLabel,
 } from "./engine-overview-text.ts"
 import {
   EngineStatus,
@@ -1000,7 +1000,7 @@ function RecentRow(
 ): JSX.Element {
   const format = useFormat()
   const t = useAppText()
-  const status = runStatus(run.status, t)
+  const status = runLabel(run, t)
   const started = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
   const title = run.issue
     ? [issueNumber(run.issue), run.title].filter(Boolean).join(` `)

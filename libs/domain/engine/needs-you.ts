@@ -3,12 +3,14 @@ import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
 
 /**
  * How many things only the owner can move: the rows of Now's "Needs you" that have no answer yet,
- * plus each group held by its daily limit (`BannerFacts.held`). The rail's count and Now's first
+ * plus each sign-in and each group held by its daily limit (`BannerFacts.held`). The rail's count and Now's first
  * line both read it, so they never disagree; Now's "Needs you" title counts only its own rows
  * ({@link unansweredCount}), since a held group is none of them. `0` before a read.
  */
 export function needsYouCount(overview: EngineOverview | null): number {
-  return overview ? unansweredCount(overview.waiting.rows) + heldGroups(overview.banner).length : 0
+  if (!overview) return 0
+  return unansweredCount(overview.waiting.rows) + heldGroups(overview.banner).length +
+    (overview.signIns?.length ?? 0)
 }
 
 /**
@@ -26,6 +28,10 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 /** Run statuses that mean the run ended badly. */
 export const FAILED_STATUSES: readonly string[] = [`failed`, `timeout`, `budget`, `turns`]
+
+/** A provider refusal also stops an issue-less job, without counting an issue attempt. */
+export const failedJob = (run: { issue: string | null; status: string }): boolean =>
+  run.issue === null && (run.status === `limited` || FAILED_STATUSES.includes(run.status))
 
 /** A single run past this many dollars is worth a look. */
 export const RUN_ALERT_USD = 100
@@ -60,7 +66,7 @@ export function needsYou(facts: BannerFacts): Banner | null {
   const items: BannerItem[] = []
   if (facts.paused !== null) items.push({ kind: `paused`, reason: facts.paused })
   for (const run of facts.runs.filter((run) => recent(run.startedAt))) {
-    const failed = FAILED_STATUSES.includes(run.status)
+    const failed = run.issue !== null && FAILED_STATUSES.includes(run.status)
     const expensive = expensiveRun(run.costMicros)
     if (failed || expensive) items.push({ kind: `run`, run, failed, expensive })
   }

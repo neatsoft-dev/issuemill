@@ -3,6 +3,8 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { NO_FILTERS } from "@domain/engine"
 import { UserRole } from "@domain/identity"
+import { viewerOverview } from "@server/engine-overview/read-overview.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { insertRun } from "@server/engine-runs/store.ts"
@@ -128,6 +130,41 @@ async function listed(app: postgres.Sql, scope: GroupScope | null): Promise<Name
   const ids = (await readRunList(app, scope)).map((run) => run.id).reverse()
   return ids.map((id) => (Object.keys(RUNS) as Name[]).find((name) => RUNS[name].id === id)!)
 }
+
+Deno.test(`only a visible account with a live sign-in hold asks for help, once (#1779)`, async () => {
+  await withWorld(async ({ sql, app, operator }) => {
+    const viewer = { id: operator, role: UserRole.OPERATOR }
+    const scope = await readGroupScope(app, operator, viewer.role)
+    const { id } = RUNS.notesOwn
+    await sql`UPDATE runs SET issue = NULL, cwd = '/home/u/sync/code/notes', name = 'Weekly kit',
+      status = ${RunStatus.Limited}, ended_at = ${NOW}
+      WHERE id IN (${id}, ${RUNS.notesClient.id})`
+    const until = new Date(NOW.getTime() + 3_600_000)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
+      VALUES ('own', ${until}, ${id}, true), ('client', ${until}, ${RUNS.notesClient.id}, true)`
+    const actions = async (at: Date) =>
+      (await viewerOverview(app, () => Promise.reject(Error(`unexpected shared read`)), viewer, at))
+        ?.signIns ?? []
+    expect(await actions(NOW)).toEqual([{ id, account: `own`, name: `Weekly kit` }])
+    expect((await readEngineRun(app, id, NOW, scope))?.signInAccount).toBe(`own`)
+    expect((await readRunList(app, scope)).find((run) => run.id === id)?.signInAccount).toBe(`own`)
+    expect(await actions(until)).toEqual([])
+    // The run's project moves into the viewer's group but its account stays outside.
+    await sql`UPDATE runs SET cwd = '/home/u/sync/code/shop' WHERE id = ${RUNS.notesClient.id}`
+    const moved = await readEngineRun(app, RUNS.notesClient.id, NOW, scope)
+    expect(moved?.id).toBe(RUNS.notesClient.id)
+    expect(moved?.signInAccount).toBeUndefined()
+    expect(await actions(NOW)).toEqual([{ id, account: `own`, name: `Weekly kit` }])
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, started_at = ${NOW},
+      ended_at = ${NOW} WHERE id = ${RUNS.siteFirst.id}`
+    expect(await actions(NOW)).toEqual([])
+    await sql`UPDATE runs SET status = ${RunStatus.Running}, ended_at = NULL
+      WHERE id = ${RUNS.siteFirst.id}`
+    await sql`UPDATE engine_account_holds SET sign_in = false WHERE account = 'own'`
+    expect(await actions(NOW)).toEqual([])
+    expect((await readEngineRun(app, id, NOW, scope))?.signInAccount).toBeUndefined()
+  })
+})
 
 Deno.test(`an operator in one group lists the runs of its projects and of its accounts' projects of no group, of both engines`, async () => {
   await withWorld(async ({ app, operator }) => {

@@ -2559,17 +2559,14 @@ export default {
     "other": "{count} issues por {cost}",
   },
   "Now.digests": "Resúmenes diarios",
-  "Now.runFailed": "{name} falló",
-  "Now.failedBody": "{what} {done}",
-  "Now.failedFailed": "No pudo terminar el issue.",
+  "Now.signIn": "Inicia sesión en la cuenta {account}",
+  "Job.unknown": "La tarea falló. No se registró la causa.",
+  "Job.refused": "El proveedor rechazó la tarea.",
+  "Job.signIn": "No se pudo iniciar sesión en {account}.",
+  "Job.outcome": "{cause} No hay ningún reintento programado.",
   "Now.failedTimeout": "Superó su tiempo límite y se detuvo.",
   "Now.failedBudget": "Alcanzó su tope de gasto y se detuvo.",
   "Now.failedTurns": "Agotó todos sus turnos y se detuvo.",
-  "Now.failedCounted":
-    "Cuenta como intento fallido. Con dos intentos fallidos, el issue se bloquea.",
-  "Now.failedBlocked":
-    "Cuenta como intento fallido, así que el issue ya está bloqueado. Espera en «Te necesita».",
-  "Now.failedNoIssue": "No trabajó en ningún issue, así que no se contó ningún intento.",
   "Now.openRun": "Abrir ejecución",
   "Now.groupHeld": "{group} alcanzó su límite diario de {limit}",
   "Now.groupHeldBody":

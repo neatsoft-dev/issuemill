@@ -31,13 +31,12 @@ import {
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { centsMicros, runName, usd } from "./engine-overview-text.ts"
+import { centsMicros, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { useAppText } from "./i18n.ts"
 import {
-  failedBody,
   firstLine,
   LIVE_AGAIN_MS,
   NEEDS_YOU_SHOWN,
@@ -598,7 +597,6 @@ function Alarm(
     navigate?: Navigate
   },
 ): JSX.Element {
-  const format = useFormat()
   const t = useAppText()
   const action = (href: string, label: string) => (
     <Button variant="secondary" href={href} navigate={navigate} class={TAP}>{label}</Button>
@@ -617,16 +615,15 @@ function Alarm(
       </Notice>
     )
   }
-  const when = `${format.dayMonth(alarm.startedAt)} ${format.time(alarm.startedAt)}`
-  const name = runName(alarm, when, t)
   return (
     <Notice
       tone="danger"
-      title={t.t(`Now.runFailed`, { name })}
+      class="wrap-anywhere"
+      title={t.t(`Now.signIn`, { account: isolate(alarm.account) })}
       action={action(runHref(alarm.id), t.t(`Now.openRun`))}
       data-e2e="now-alarm"
     >
-      {failedBody(alarm, t)}
+      <bdi class="wrap-anywhere">{alarm.name}</bdi>
     </Notice>
   )
 }

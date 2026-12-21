@@ -8,6 +8,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import {
   type EngineRunPage,
+  failedJob,
   type RunEvent,
   type RunLesson,
   type RunLink,
@@ -18,7 +19,7 @@ import {
 import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
-import { allRuns, readRunStats } from "@server/engine-overview/runs.ts"
+import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/mirror.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
@@ -106,6 +107,8 @@ export function toRunPage(
     reviewRounds: numberOrNull(stats?.reviewRounds),
     ciWaitSec: numberOrNull(stats?.ciWaitSec),
     ...lists,
+    // Failed jobs' end details can include raw provider text. Their status already says how they ended.
+    events: failedJob(row) ? lists.events.filter((event) => event.kind !== `end`) : lists.events,
     stop: null,
     stoppable: false,
     needsYou: [],
@@ -138,7 +141,7 @@ export async function readEngineRun(
         SELECT r.issue, r.cwd, r.account FROM ${allRuns(db)} WHERE r.id = ${id}`
       if (!run || !sees(run)) return null
     }
-    const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now)
+    const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now, scope)
     return page && { ...page, ...await readAround(db, page, sees) }
   })
 }
@@ -265,15 +268,18 @@ export async function readNewRun(
   sql: postgres.Sql,
   id: string,
   now: Date,
+  scope: GroupScope | null,
 ): Promise<EngineRunPage | null> {
-  const [row] = await sql<(Omit<RunPageRow, `status`> & { status: RunStatus })[]>`
+  const [row] = await sql<
+    (Omit<RunPageRow, `status`> & { status: RunStatus; signInAccount: string | null })[]
+  >`
     SELECT r.id, left(r.name, ${MAX_TEXT}) AS name, r.mode, left(r.model, ${MAX_TEXT}) AS model,
       left(r.cwd, ${MAX_TEXT}) AS cwd, NULL::uuid AS parent,
       r.issue, r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
       left(r.activity, ${MAX_TEXT}) AS activity, r.cost_micros AS "costMicros", r.turns,
       r.result::text AS "resultJson", left(q.title, ${MAX_TEXT}) AS title,
       NULL::text AS "parentIssue", NULL::timestamptz AS "parentStartedAt",
-      NULL::int2 AS "parentMode"
+      NULL::int2 AS "parentMode", ${signInAccount(sql, scope)}
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue WHERE r.id = ${id}`
   if (!row) return null
   const kinds = Object.keys(TIMELINE).map(Number)
@@ -293,6 +299,9 @@ export async function readNewRun(
   }, now)
   return {
     ...page,
+    ...(row.status === RunStatus.Limited && row.signInAccount
+      ? { signInAccount: row.signInAccount }
+      : {}),
     stop: await readRunStop(sql, id),
     stoppable: row.status === RunStatus.Running,
     messages: await readMessages(sql, id),

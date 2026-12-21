@@ -37,9 +37,8 @@ every app language; durations stay English until #539):
    "Running now" section says why nothing runs) or "3 things need you · 2 running". The count is `needsYouCount`
    (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge, so the two always
    agree. It counts the rows with no answer
-   ([engine-asks.md](engine-asks.md#answers-to-needs-you)) and each group held by its daily limit
-   (the alarm below). The "Needs you" title counts only its own unanswered rows, since a held
-   group is none of them.
+   ([engine-asks.md](engine-asks.md#answers-to-needs-you)), each group held by its daily limit
+   and each sign-in request. The "Needs you" title counts only its own unanswered rows.
 2. **Today**, muted: today's spend against the sum of the group limits, "Spent today", "$42 of
    $300", with "Group limits $300" under the bar to name that sum, as Spend draws it, and merged
    issues per $100 over 7 days. Nothing stops at the sum: each group stops at its own limit. So the
@@ -50,10 +49,11 @@ every app language; durations stay English until #539):
    until midnight on the engine's clock.", with **Open Limits**. The held groups (`banner.held`,
    `readHeldGroups`) are the live groups that own an account, with a limit above 0 that
    today's spend has reached; engine-wide, on a project's page too. A limit of 0 holds its group
-   as well, but Limits already says it is not set, so it raises no alarm. Then a run that failed in the last 24 hours (**Open run**), whose second
-   line says what happened and what the system did: the failure counts as an attempt, and the
-   issue is now blocked, or two failures block it, or a run with no issue counts nothing. A run that
-   cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
+   as well, but Limits already says it is not set, so it raises no alarm. Then each account
+   with a live sign-in hold from a job without an issue gets one **Open run** link. Only a viewer
+   who can see both the account and the run gets the request. It counts once in the first line
+   and rail. A successful later run on the account or an expired hold removes the request.
+   Failures alone stay in Runs. A run that cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
 4. **Banners** over the lists, as warnings: the pause a pass obeys with its reason, which is the
    [engine's own pause](engine-pause.md) while any project is live (none once its end has passed), else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old

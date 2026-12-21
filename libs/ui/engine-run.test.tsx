@@ -203,6 +203,27 @@ describe(`EngineRunScreen`, () => {
     expect(markup).not.toContain(`title="Couldn't finish`)
   })
 
+  it(`names a failed weekly job without inferring a cause from a missing report (#1779)`, () => {
+    const job = page({
+      issue: null,
+      title: null,
+      name: `weekly-content-2026-W52`,
+      status: `failed`,
+    })
+    const markup = html({ run: job })
+    expect(markup.match(/<h1[^]*?<\/h1>/)?.[0]).toContain(job.name)
+    expect(text(markup)).toContain(`The job failed. No cause was recorded. No retry scheduled.`)
+    expect(text(markup)).not.toMatch(/attempt|finish the issue|sign-in/i)
+  })
+
+  it(`distinguishes a recorded sign-in failure from a provider refusal`, () => {
+    const run = page({ issue: null, status: `limited` })
+    expect(text(html({ run }))).toContain(`The provider refused the job.`)
+    const auth = { ...run, signInAccount: `Work` }
+    expect(text(html({ run: auth }))).toContain(`Sign-in failed for ⁨Work⁩. No retry scheduled.`)
+    expect(text(html({ run: auth }))).not.toMatch(/usage limit|attempt/i)
+  })
+
   it(`writes one line of figures: project, model, start, duration and cost`, () => {
     const figures = (run: EngineRunPage) =>
       text(html({ run }).match(/data-e2e="engine-run-figures"[^]*?<\/p>/)?.[0] ?? ``)

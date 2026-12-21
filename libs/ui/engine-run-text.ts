@@ -7,7 +7,7 @@
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { issueUrl, prLink, type RunStop } from "@domain/engine"
-import { issueNumber, runStatus } from "./engine-overview-text.ts"
+import { issueNumber, runLabel, runStatus } from "./engine-overview-text.ts"
 
 /**
  * What the status means, the spec's one line under the badge; an unknown status has none. A done
@@ -17,8 +17,7 @@ export function statusLine(
   run: { status: string; issue: string | null },
   t: Translator<string>,
 ): string {
-  if (run.status === `done` && !run.issue) return t.t(`RunStatus.doneNoIssueLine`)
-  return runStatus(run.status, t).title ?? ``
+  return runLabel(run, t).title ?? ``
 }
 
 /**

@@ -22,8 +22,8 @@ import {
   issueNumber,
   queueSource,
   queueStatus,
+  runLabel,
   runName,
-  runStatus,
   usd,
   usdMicros,
 } from "./engine-overview-text.ts"
@@ -103,7 +103,7 @@ export function EngineRunsTable(
           align: `right`,
           render: (run) => (
             <div class="flex flex-col items-end gap-1">
-              <EngineStatus label={runStatus(run.status, t)} />
+              <EngineStatus label={runLabel(run, t)} />
               {expensiveRun(run.costMicros)
                 ? (
                   <Badge

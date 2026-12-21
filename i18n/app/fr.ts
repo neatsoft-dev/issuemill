@@ -2620,17 +2620,14 @@ export default {
     "other": "{count} issues pour {cost}",
   },
   "Now.digests": "Résumés quotidiens",
-  "Now.runFailed": "{name} a échoué",
-  "Now.failedBody": "{what} {done}",
-  "Now.failedFailed": "N’a pas pu terminer l’issue.",
+  "Now.signIn": "Connectez-vous au compte {account}",
+  "Job.unknown": "La tâche a échoué. La cause n’a pas été enregistrée.",
+  "Job.refused": "Le fournisseur a refusé la tâche.",
+  "Job.signIn": "La connexion à {account} a échoué.",
+  "Job.outcome": "{cause} Aucune nouvelle tentative prévue.",
   "Now.failedTimeout": "A dépassé sa limite de temps et a été arrêtée.",
   "Now.failedBudget": "A atteint son plafond de dépenses et a été arrêtée.",
   "Now.failedTurns": "A utilisé tous ses tours et a été arrêtée.",
-  "Now.failedCounted":
-    "Comptée comme tentative échouée. Après deux tentatives échouées, l’issue est bloquée.",
-  "Now.failedBlocked":
-    "Comptée comme tentative échouée, l’issue est donc bloquée. Elle attend dans « Vous attend ».",
-  "Now.failedNoIssue": "Elle ne portait sur aucune issue, donc aucune tentative n’a été comptée.",
   "Now.openRun": "Ouvrir l’exécution",
   "Now.groupHeld": "{group} a atteint sa limite quotidienne de {limit}",
   "Now.groupHeldBody":
