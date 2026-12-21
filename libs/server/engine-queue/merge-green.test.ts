@@ -1754,7 +1754,7 @@ const sweepWith = (heads: ReturnType<typeof fakeRedHeads>, leads = fakeLeads()):
 
 const refuseMerge = (fake: FakeGh) => void fake.refused.add(`merge ${PR}`)
 const pageInfo = { hasNextPage: false, endCursor: null }
-const snapshot = (over = {}, state = `PENDING`) => ({
+const snapshot = (over = {}, state = `PENDING`, nodes = [status(CI, state)]) => ({
   number: 5,
   ...view(),
   comments: { nodes: [passed()], pageInfo },
@@ -1764,7 +1764,7 @@ const snapshot = (over = {}, state = `PENDING`) => ({
         oid: HEAD,
         statusCheckRollup: {
           state,
-          contexts: { nodes: [status(CI, state)], pageInfo },
+          contexts: { nodes, pageInfo },
         },
       },
     }],
@@ -1800,6 +1800,32 @@ Deno.test(`#1566 a mixed batch skips live leads and owner asks`, async () => {
   expect(reads).toHaveLength(1)
   expect(reads[0].match(/pullRequest\(number: \d+\)/g)).toEqual([`pullRequest(number: 5)`])
   expect(fake.calls).toEqual([])
+})
+
+Deno.test(`#1566 a lead claiming a head during the batch takes precedence over its snapshot`, async () => {
+  const reads: string[] = []
+  const { fake, log } = await run([candidate()], (gh, { heads }) => {
+    batch(gh, [snapshot()], reads)
+    const exec = gh.exec
+    gh.exec = async (args, opts) => {
+      const result = await exec(args, opts)
+      if (reads.length) await heads.claim(PR, HEAD, RedAct.Lead, candidate().item)
+      return result
+    }
+  })
+  expect(reads).toHaveLength(1)
+  expect(log).toEqual([TOOK])
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`#1566 red main holds green full checks with a stale failed wip without a PR read`, async () => {
+  const { fake, log, writes } = await run([listed()], (gh) => {
+    batch(gh, [snapshot({}, `FAILURE`, [RED_WIP, status(CI), status(BROWSER)])])
+    gh.mainCommits.set(REPO, redMain())
+  })
+  expect(mergeReads(fake, PR)).toBe(0)
+  expect(log[0]).toContain(`main is red`)
+  expect(writes).toEqual([])
 })
 
 Deno.test(`#1566 pending heads across repositories share one batch without PR or main reads`, async () => {
@@ -1860,7 +1886,10 @@ Deno.test(`#1566 the red main fix goes through a fresh check and a moved BEHIND 
   const { fake, merges, log } = await run(
     [candidate({ fixesRedMain: true }), candidate({ pr: next, fixesRedMain: true })],
     (gh) => {
-      batch(gh, [snapshot(behind, `SUCCESS`), snapshot({ number: 6, ...behind }, `SUCCESS`)])
+      batch(gh, [
+        snapshot(behind, `FAILURE`, [RED_WIP, status(CI)]),
+        snapshot({ number: 6, ...behind }, `SUCCESS`),
+      ])
       gh.mainCommits.set(REPO, redMain())
       gh.mergeViews.set(PR, view({ headRefOid: OTHER }))
       gh.mergeViews.set(next, view(behind))
@@ -1966,6 +1995,12 @@ Deno.test(`#1566 uncertain or ineligible batches leave the decision to the fresh
       [snapshot({ comments: { nodes: [], pageInfo } })],
       [snapshot({ author: null })],
       [checks([pending], `SUCCESS`)],
+      [checks([RED_WIP], `FAILURE`)],
+      [checks([RED_WIP, status(CI)], `FAILURE`)],
+      [checks([RED_WIP, status(CI), status(BROWSER, `PENDING`)], `FAILURE`)],
+      [checks([RED_WIP, status(CI), status(BROWSER, `FAILURE`)], `FAILURE`)],
+      [checks([RED_WIP, status(CI), status(BROWSER), status(`other/wip`, `PENDING`)], `FAILURE`)],
+      [checks([status(CI), status(BROWSER)], `FAILURE`)],
       [checks([pending], `PENDING`, true)],
       [checks([pending, status(BROWSER, `FAILURE`)])],
       [checks([{}])],
@@ -1975,7 +2010,10 @@ Deno.test(`#1566 uncertain or ineligible batches leave the decision to the fresh
       [checks([status(`other`, `PENDING`)])],
     ]
   ) {
-    const { fake, log } = await run([listed()], (gh) => batch(gh, nodes))
+    const { fake, log } = await run([listed()], (gh) => {
+      batch(gh, nodes)
+      gh.mainCommits.set(REPO, redMain())
+    })
     expect(mergeReads(fake, PR)).toBe(1)
     expect(log[0]).toContain(`not green`)
   }

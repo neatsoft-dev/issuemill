@@ -1410,6 +1410,16 @@ async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
     return { line: MAIN_WAIT, checks, pending: false }
   }
   if (pull.mergeable !== `MERGEABLE`) return null
+  // A failed wip can keep GitHub's rollup red after the full checks pass. Leave a
+  // running wip to the fresh read so pipeline cleanup still sees it.
+  const staleFailure = RED.includes(rollup.state) && redChecks(checks.filter(isWip))
+  const green = rollup.state === MAIN_GREEN &&
+    checks.every((check) => GREEN.includes(checkState(check)))
+  if ((green || staleFailure) && !checksHold(checks, pr.checks)) {
+    const why = mainHold(await readMain(repo, deps), pr)
+    if (why) return { line: `held: ${why}`, checks, pending: false }
+    return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
+  }
   if (RED.includes(rollup.state) && !checks.every(isWip) && !pr.failurePause) {
     const urls = redChecks(checks)
     if (!urls) return null
@@ -1419,14 +1429,6 @@ async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
     }
     const line = await heldForMain(pr, await readMain(repo, deps), urls, deps)
     return line && { line, checks, pending: false }
-  }
-  if (
-    rollup.state === MAIN_GREEN && checks.every((check) => GREEN.includes(checkState(check))) &&
-    !checksHold(checks, pr.checks)
-  ) {
-    const why = mainHold(await readMain(repo, deps), pr)
-    if (why) return { line: `held: ${why}`, checks, pending: false }
-    return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
   }
   if (
     rollup.state !== `PENDING` ||

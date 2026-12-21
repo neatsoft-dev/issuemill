@@ -920,7 +920,8 @@ or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs
 duplicate full runs only if the kept run can still replace every full check.
 
 The batch can also hold green heads blocked by main and red heads whose failed steps all
-failed on main. The pass reads main’s failed steps once per deciding commit.
+failed on main. Once the full checks pass, a failed wip check left on the head does not
+force a separate PR read for a main hold. The pass reads main’s failed steps once per deciding commit.
 
 The dispatcher remembers the head of each PR waiting for a merge of main. A conflict or a
 previously diagnosed red head can wait without another individual read when another PR has
