@@ -367,6 +367,10 @@ export interface PassSummary {
   endedAt: Date
   decisions: readonly Pick<Decision, `kind`>[]
   stop: string | null
+  /** The CI backlog the pass read; absent or `null` when it did not read it or the read failed. */
+  ciPending?: number | null
+  /** The backlog by repository, from the same read; absent or `null` as above. */
+  ciPendingByRepo?: Record<string, number> | null
 }
 
 /**
@@ -375,7 +379,7 @@ export interface PassSummary {
  */
 export async function recordPass(
   tx: postgres.TransactionSql,
-  { tickId, startedAt, endedAt, decisions, stop, open }: PassSummary,
+  { tickId, startedAt, endedAt, decisions, stop, open, ciPending, ciPendingByRepo }: PassSummary,
 ): Promise<void> {
   const before = new Date(startedAt.getTime() - TICK_KEEP_MS)
   await tx`DELETE FROM tick_decisions WHERE at < ${before}`
@@ -401,9 +405,10 @@ export async function recordPass(
   const counts: Record<string, number> = {}
   for (const { kind } of decisions) counts[kind] = (counts[kind] ?? 0) + 1
   await tx`
-    INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, stop)
+    INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, stop, ci_pending,
+      ci_pending_by_repo)
     VALUES (${tickId}, ${startedAt}, ${endedAt.getTime() - startedAt.getTime()}, ${tx.json(counts)},
-      ${stop})`
+      ${stop}, ${ciPending ?? null}, ${ciPendingByRepo ? tx.json(ciPendingByRepo) : null})`
 }
 
 /** Records a held pass and deletes the rows older than {@link TICK_KEEP_MS}. */

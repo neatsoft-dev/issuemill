@@ -556,7 +556,14 @@ and the dispatcher reads them all ([Trouble pushes](#trouble-pushes)).
 Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHub reads), its
 `duration_ms` up to that write, its decisions counted by kind (`counts`, keyed by the
 `tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
-`stopped` row, else its stop or load hold, `NULL` when it ran to the end. Then it deletes the rows
+`stopped` row, else its stop or load hold, `NULL` when it ran to the end. `ci_pending` is the CI
+backlog the pass read for its load hold (Woodpecker's pending workflows less the superseded ones),
+and `ci_pending_by_repo` the split of that same read by repository, `{"owner/repo": n}`, with
+repositories left at none omitted. Both are `NULL` when the pass did not read the backlog (a stop,
+a limit of 0, a pressure hold, no Woodpecker) or the read failed, and the split is `NULL` too when
+the queue answer had no list of pending workflows; an empty list is `{}`. The pass makes no extra
+call for them, and the split can sum to less than the total: the list can be shorter than
+Woodpecker's count. Then it deletes the rows
 of `tick_decisions` and `tick_passes` older than 30 days. A held pass also prunes
 `tick_load_holds` on that schedule. A dry run rolls back all writes. A pass that took the lock
 announces `engine_change` once at its commit ([engine-mirror.md](engine-mirror.md#change-notifications)),
@@ -2319,7 +2326,7 @@ account with no row, or a weekly reset that has passed or is more than a week ah
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](#what-a-pass-writes)) |
-| `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason; kept for 30 days |
+| `tick_passes`     | One row per pass: start, duration, decisions counted by kind, stop or hold reason, `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at` and `repo_id`, its repository's GitHub id ([Renamed repositories](#renamed-repositories)); a project without a row is in shadow mode |

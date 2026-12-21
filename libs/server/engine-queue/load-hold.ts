@@ -4,7 +4,8 @@
  * A held pass lets only finishing runs through, up to a cap. An unreadable signal never holds, and
  * an installation without a Woodpecker (`ENGINE_WOODPECKER_URL`) never reads the CI backlog.
  * The CI backlog leaves out the workflows of superseded pipelines: a pull request whose head moved
- * on or that closed, or a default branch that moved on (docs/engine-queue.md, "One pass").
+ * on or that closed, or a default branch that moved on (docs/engine-queue.md, "One pass"). The same
+ * read gives the backlog's split by repository, which the pass stores beside the total.
  *
  * @module
  */
@@ -45,6 +46,8 @@ export interface LoadSignals {
   pressure: () => Promise<number | null>
   /** The CI workflows waiting for an agent. */
   ciPending: () => Promise<number | null>
+  /** The same read with its split by repository, when the source has one ({@link CiBacklog}). */
+  ciBacklog?: () => Promise<CiBacklog | null>
 }
 
 /** The signal that holds a pass, over its limit. */
@@ -272,23 +275,22 @@ async function readPipelines(
   return found
 }
 
+/** A pending workflow that passed {@link QueueTask} and {@link REPO_NAME}. */
+type PendingTask = typeof QueueTask.infer
+
 /**
- * How many of the pending workflows `tasks` belong to a superseded pipeline ({@link superseded}):
- * one list of pipelines per repository with a pending workflow, and one GraphQL call for all of
- * their heads, run side by side. A workflow whose pipeline, repository or heads cannot be read
- * counts, so a failed read gives the whole backlog, as before.
+ * The workflows of `tasks` that belong to a superseded pipeline ({@link superseded}): one list of
+ * pipelines per repository with a pending workflow, and one GraphQL call for all of their heads,
+ * run side by side. A workflow whose pipeline, repository or heads cannot be read is not in the
+ * set, so a failed read leaves the whole backlog counted, as before.
  */
-async function supersededCount(
+async function supersededTasks(
   host: SignalHost,
   origin: string,
   token: string,
-  tasks: unknown[],
-): Promise<number> {
-  const pending = tasks.flatMap((task) => {
-    const checked = QueueTask(task)
-    return checked instanceof type.errors || !REPO_NAME.test(checked.labels.repo) ? [] : [checked]
-  })
-  if (pending.length === 0 || !host.gh) return 0
+  pending: PendingTask[],
+): Promise<Set<PendingTask>> {
+  if (pending.length === 0 || !host.gh) return new Set()
   const ids = [...new Set(pending.map((task) => task.repo_id))]
   const repos = [...new Set(pending.map((task) => task.labels.repo))]
   const gh = host.gh
@@ -297,19 +299,34 @@ async function supersededCount(
     readHeads(gh, repos).catch(() => new Map<string, Heads>()),
   ])
   const pipelines = new Map(lists)
-  return pending.filter((task) => {
+  return new Set(pending.filter((task) => {
     const pipeline = pipelines.get(task.repo_id)?.get(task.pipeline_number)
     return pipeline !== undefined && superseded(pipeline, heads.get(task.labels.repo))
-  }).length
+  }))
+}
+
+/** The CI backlog one Woodpecker read gives. */
+export interface CiBacklog {
+  /** The pending workflows less the superseded ones: what holds a pass. */
+  pending: number
+  /**
+   * The same read split by repository (`owner/repo`), the superseded workflows left out and
+   * repositories with none left omitted; `null` when the queue answer has no pending list, `{}`
+   * when it is empty. It can sum to less than `pending`: the list can be shorter than
+   * Woodpecker's count, and a workflow that fails the queue's shape or a repository name check is
+   * in the count only.
+   */
+  byRepo: Record<string, number> | null
 }
 
 /**
  * Woodpecker's live backlog: its pending workflows less those of superseded pipelines
- * ({@link supersededCount}). `null`, which never holds a pass, without a Woodpecker
- * (`ENGINE_WOODPECKER_URL`) or a token, and on a network error, a timeout, a non-2xx or a
- * malformed queue answer. The token goes nowhere but the `Authorization` header to that server.
+ * ({@link supersededTasks}), and their split by repository. `null`, which never holds a pass,
+ * without a Woodpecker (`ENGINE_WOODPECKER_URL`) or a token, and on a network error, a timeout, a
+ * non-2xx or a malformed queue answer. The token goes nowhere but the `Authorization` header to
+ * that server.
  */
-async function ciPending(host: SignalHost): Promise<number | null> {
+async function ciBacklog(host: SignalHost): Promise<CiBacklog | null> {
   const origin = install().woodpeckerUrl
   if (!origin || !host.accountsFile) return null
   try {
@@ -317,8 +334,20 @@ async function ciPending(host: SignalHost): Promise<number | null> {
     if (!token) return null
     const info = QueueInfo(await woodpecker(host, token, `${origin}/api/queue/info`))
     if (info instanceof type.errors) return null
-    const stale = await supersededCount(host, origin, token, info.pending ?? []).catch(() => 0)
-    return Math.max(0, info.stats.pending_count - stale)
+    const pending = (info.pending ?? []).flatMap((task) => {
+      const checked = QueueTask(task)
+      return checked instanceof type.errors || !REPO_NAME.test(checked.labels.repo) ? [] : [checked]
+    })
+    const stale = await supersededTasks(host, origin, token, pending)
+      .catch(() => new Set<PendingTask>())
+    const byRepo: Record<string, number> = {}
+    for (const task of pending) {
+      if (!stale.has(task)) byRepo[task.labels.repo] = (byRepo[task.labels.repo] ?? 0) + 1
+    }
+    return {
+      pending: Math.max(0, info.stats.pending_count - stale.size),
+      byRepo: info.pending ? byRepo : null,
+    }
   } catch {
     return null
   }
@@ -327,19 +356,38 @@ async function ciPending(host: SignalHost): Promise<number | null> {
 /** This machine's signals, read through `host` each time they are asked for. */
 export const machineSignals = (host: SignalHost): LoadSignals => ({
   pressure: () => host.readPressure().then(pressureOf, () => null),
-  ciPending: () => ciPending(host),
+  ciPending: () => ciBacklog(host).then((backlog) => backlog?.pending ?? null),
+  ciBacklog: () => ciBacklog(host),
 })
+
+/** The signals of one pass, and what the pass read of the CI backlog. */
+export interface PassSignals extends LoadSignals {
+  /**
+   * The CI backlog this pass read, both `null` when nothing asked for it, the read failed or it
+   * was unreadable. It never starts a read, and waits for one in flight.
+   */
+  readBacklog: () => Promise<{ pending: number | null; byRepo: CiBacklog[`byRepo`] }>
+}
 
 /**
  * `signals` for one pass: each is read at most once, however many limits are compared with it, as
- * the old engine's tick reads them.
+ * the old engine's tick reads them. The count and the split come from one backlog read.
  */
-export function readOnce(signals: LoadSignals): LoadSignals {
+export function readOnce(signals: LoadSignals): PassSignals {
   let pressure: Promise<number | null> | undefined
-  let ciPending: Promise<number | null> | undefined
+  let backlog: Promise<CiBacklog | null> | undefined
+  const read = () =>
+    backlog ??= signals.ciBacklog
+      ? signals.ciBacklog()
+      : signals.ciPending().then((pending) => pending === null ? null : { pending, byRepo: null })
   return {
     pressure: () => pressure ??= signals.pressure(),
-    ciPending: () => ciPending ??= signals.ciPending(),
+    ciPending: () => read().then((value) => value?.pending ?? null),
+    ciBacklog: read,
+    readBacklog: async () => {
+      const value = await backlog?.catch(() => null)
+      return { pending: value?.pending ?? null, byRepo: value?.byRepo ?? null }
+    },
   }
 }
 

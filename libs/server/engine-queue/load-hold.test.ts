@@ -101,6 +101,62 @@ Deno.test(`one pass reads each signal once, however often it is asked`, async ()
   expect(reads).toEqual({ pressure: 1, ci: 1 })
 })
 
+/** A source whose backlog read is counted, answering `pending` and `byRepo`. */
+const countedBacklog = (pending: number | null, byRepo: Record<string, number> | null) => {
+  const reads = { ciPending: 0, ciBacklog: 0 }
+  const source = {
+    pressure: () => Promise.resolve(null),
+    ciPending: () => (reads.ciPending++, Promise.resolve(pending)),
+    ciBacklog:
+      () => (reads.ciBacklog++, Promise.resolve(pending === null ? null : { pending, byRepo })),
+  }
+  return { source, reads }
+}
+
+Deno.test(`one pass makes one backlog read for both the count and the split`, async () => {
+  const { source, reads } = countedBacklog(5, { "acme/seed": 5 })
+  const once = readOnce(source)
+  expect(await once.ciPending()).toBe(5)
+  expect(await once.ciBacklog?.()).toEqual({ pending: 5, byRepo: { "acme/seed": 5 } })
+  expect(await once.ciPending()).toBe(5)
+  expect(reads).toEqual({ ciPending: 0, ciBacklog: 1 })
+})
+
+Deno.test(`what the pass read makes no backlog read when nothing asked for it`, async () => {
+  const { source, reads } = countedBacklog(5, { "acme/seed": 5 })
+  expect(await readOnce(source).readBacklog()).toEqual({ pending: null, byRepo: null })
+  expect(reads).toEqual({ ciPending: 0, ciBacklog: 0 })
+})
+
+Deno.test(`what the pass read is the backlog once its count was asked`, async () => {
+  const { source, reads } = countedBacklog(5, { "acme/seed": 5 })
+  const once = readOnce(source)
+  await once.ciPending()
+  expect(await once.readBacklog()).toEqual({ pending: 5, byRepo: { "acme/seed": 5 } })
+  expect(reads).toEqual({ ciPending: 0, ciBacklog: 1 })
+})
+
+Deno.test(`a source with only a count gives no split`, async () => {
+  const once = readOnce({
+    pressure: () => Promise.resolve(null),
+    ciPending: () => Promise.resolve(3),
+  })
+  expect(await once.ciPending()).toBe(3)
+  expect(await once.readBacklog()).toEqual({ pending: 3, byRepo: null })
+})
+
+Deno.test(`a failed or unreadable backlog read is null for both`, async () => {
+  const failing = readOnce({
+    pressure: () => Promise.resolve(null),
+    ciPending: () => Promise.reject(new Error(`down`)),
+  })
+  await failing.ciPending().catch(() => {})
+  expect(await failing.readBacklog()).toEqual({ pending: null, byRepo: null })
+  const unread = readOnce(countedBacklog(null, null).source)
+  await unread.ciPending()
+  expect(await unread.readBacklog()).toEqual({ pending: null, byRepo: null })
+})
+
 Deno.test(`the finishing cap is 2 unset or invalid, 0 lets none through, and has no maximum`, () => {
   expect(finishCapOf(undefined)).toBe(2)
   expect(finishCapOf(`0`)).toBe(0)
@@ -446,6 +502,81 @@ Deno.test(`a queued workflow with an odd repository name is never put in the que
   const { fake, queries } = backlog([odd], pipelines)
   expect(await machineSignals(fake).ciPending()).toBe(1)
   expect(queries).toEqual([])
+})
+
+/** A task of repository `repo` that no pipeline list covers, so it is never superseded. */
+const taskOf = (repo: string, number: number) => ({ ...task(number), repo_id: 4, labels: { repo } })
+
+Deno.test(`the backlog splits the pending workflows by repository`, async () => {
+  const { fake } = backlog([task(11), taskOf(`acme/shop`, 1), taskOf(`acme/shop`, 2)], pipelines)
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+    pending: 3,
+    byRepo: { "acme/seed": 1, "acme/shop": 2 },
+  })
+})
+
+Deno.test(`a superseded workflow leaves the total and its repository's count`, async () => {
+  const { fake } = backlog([task(10), task(11), taskOf(`acme/shop`, 1)], pipelines)
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+    pending: 2,
+    byRepo: { "acme/seed": 1, "acme/shop": 1 },
+  })
+  const all = backlog([task(10), task(12)], pipelines)
+  expect(await machineSignals(all.fake).ciBacklog?.()).toEqual({ pending: 0, byRepo: {} })
+})
+
+Deno.test(`an answer without a pending list has a count and no split`, async () => {
+  const { fake } = host(json({ stats: { pending_count: 7, running_count: 1 } }))
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({ pending: 7, byRepo: null })
+  const nulled = host(json({ stats: { pending_count: 7, running_count: 1 }, pending: null }))
+  expect(await machineSignals(nulled.fake).ciBacklog?.()).toEqual({ pending: 7, byRepo: null })
+})
+
+Deno.test(`an empty pending list is an empty split`, async () => {
+  const { fake } = backlog([], pipelines)
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({ pending: 0, byRepo: {} })
+})
+
+Deno.test(`a list shorter than the count leaves the split below the total`, async () => {
+  const { fake } = host(json({
+    stats: { pending_count: 9, running_count: 0 },
+    pending: [taskOf(`acme/shop`, 1)],
+  }))
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+    pending: 9,
+    byRepo: { "acme/shop": 1 },
+  })
+})
+
+Deno.test(`a workflow failing the task or repository check counts in the total but no split`, async () => {
+  const odd = { ...task(10), labels: { repo: `acme/seed") { x } #` } }
+  const noId = { ...taskOf(`acme/shop`, 1), repo_id: `x` }
+  const { fake } = backlog([odd, noId, taskOf(`acme/shop`, 2)], pipelines)
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+    pending: 3,
+    byRepo: { "acme/shop": 1 },
+  })
+})
+
+Deno.test(`a failed superseded read counts every listed workflow in both`, async () => {
+  const { fake } = backlog([task(10), task(12)], pipelines, () => Promise.reject(new Error(`x`)))
+  expect(await machineSignals(fake).ciBacklog?.()).toEqual({
+    pending: 2,
+    byRepo: { "acme/seed": 2 },
+  })
+})
+
+Deno.test(`the backlog is null without a Woodpecker, a token or a valid answer`, async () => {
+  const answer = json({ stats: { pending_count: 7, running_count: 1 } })
+  expect(await machineSignals(host(answer, {}).fake).ciBacklog?.()).toBe(null)
+  expect(await machineSignals(host(json({}, 500)).fake).ciBacklog?.()).toBe(null)
+  expect(await machineSignals(host(json({ stats: 1 })).fake).ciBacklog?.()).toBe(null)
+  setInstall({ ...TEST_INSTALL, woodpeckerUrl: null })
+  try {
+    expect(await machineSignals(host(answer).fake).ciBacklog?.()).toBe(null)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })
 
 const held = (over: Partial<HeldPass> = {}): HeldPass => ({

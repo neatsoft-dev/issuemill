@@ -3055,13 +3055,18 @@ CREATE TABLE tick_load_holds (
 
 -- One row per tick pass (docs/engine-queue.md, "One pass"): its start, its duration in
 -- milliseconds, its decisions counted by kind (`{"2": 760}`, skipped ones included) and why it
--- stopped or held, NULL when it ran to the end. The tick deletes rows older than 30 days.
+-- stopped or held, NULL when it ran to the end. `ci_pending` is the CI backlog the pass read (NULL
+-- when it did not read it or the read failed) and `ci_pending_by_repo` its split by repository,
+-- `{"owner/repo": n}` (NULL beside it, or when the queue answer had no pending list; `{}` for an
+-- empty one), which can sum to less than the total. The tick deletes rows older than 30 days.
 CREATE TABLE tick_passes (
     tick_id UUID PRIMARY KEY,
     started_at TIMESTAMPTZ(3) NOT NULL,
     duration_ms INTEGER NOT NULL,
     counts JSONB NOT NULL,
-    stop TEXT
+    stop TEXT,
+    ci_pending INTEGER,
+    ci_pending_by_repo JSONB
 );
 
 -- The red streaks the shadow tick has decided (docs/engine-queue.md). `issue` is the streak's fix

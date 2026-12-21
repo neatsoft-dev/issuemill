@@ -354,6 +354,7 @@ Deno.test(`a live project whose stop is cleared starts again`, async () => {
 })
 
 const SKIPPED = DecisionKind.Skipped
+const SPLIT = { "acme/seed": 2, "acme/shop": 1 }
 const passes = (sql: postgres.Sql) =>
   sql`SELECT tick_id, started_at, duration_ms, counts, stop FROM tick_passes ORDER BY started_at`
 /** The tick's clock: `NOW` at the pass's start, `ms` later at every read after it. */
@@ -399,6 +400,44 @@ Deno.test(`a pass writes one summary row: its start, duration and every kind it 
     expect(await passes(sql)).toEqual([
       { tick_id: result?.tickId, started_at: NOW, duration_ms: 1_500, counts, stop: null },
     ])
+  })
+})
+
+const backlogs = (sql: postgres.Sql) =>
+  sql`SELECT ci_pending, ci_pending_by_repo FROM tick_passes ORDER BY started_at`
+
+Deno.test(`a pass stores the CI backlog it read and its split by repository`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const read = {
+      ...signals(0, 3),
+      ciBacklog: () => Promise.resolve({ pending: 3, byRepo: SPLIT }),
+    }
+    await tick(deps(sql, github(issue(1, [`p1-critical`])), read))
+    expect(await backlogs(sql)).toEqual([{ ci_pending: 3, ci_pending_by_repo: SPLIT }])
+  })
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 5)
+    await planned(sql)
+    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(40, 9)))
+    expect(await backlogs(sql)).toEqual([{ ci_pending: 9, ci_pending_by_repo: null }])
+  })
+})
+
+Deno.test(`a pass that read no backlog stores NULL for both columns`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await meta(sql, `paused`, `owner away`)
+    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(0, 9)))
+    expect(await backlogs(sql)).toEqual([{ ci_pending: null, ci_pending_by_repo: null }])
+  })
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    await meta(sql, `ci_pending_limit`, `0`)
+    await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(0, 9)))
+    expect(await backlogs(sql)).toEqual([{ ci_pending: null, ci_pending_by_repo: null }])
   })
 })
 

@@ -694,6 +694,7 @@ async function onePass(
     }
     // A pass that ended on a full ceiling or with work held has a stopped row with its reason.
     const ended = decisions.find((decision) => decision.kind === DecisionKind.Stopped)
+    const backlog = await signals.readBacklog()
     await recordPass(tx, {
       tickId,
       open: swept.open,
@@ -701,6 +702,8 @@ async function onePass(
       endedAt: deps.now(),
       decisions,
       stop: ended?.reason ?? room.stop,
+      ciPending: backlog.pending,
+      ciPendingByRepo: backlog.byRepo,
     })
     const result = {
       tickId,
