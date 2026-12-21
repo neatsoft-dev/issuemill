@@ -3,6 +3,7 @@ import type postgres from "postgres"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BLOCKED_REASON } from "@domain/engine"
+import { fromOldQueue } from "@server/engine-queue/carry-over.ts"
 import {
   type AnswerRecord,
   type AskRecord,
@@ -133,6 +134,7 @@ describe(`waitingRows answers`, () => {
     askId: null,
     issue: null,
     blockedSince: null,
+    blockedReason: null,
     kind: `done`,
     option: null,
     note: null,
@@ -169,6 +171,31 @@ describe(`waitingRows answers`, () => {
     expect(
       waitingRows([], [blocked({ issue: `acme/shop#8` })], [], [done])[0].answer,
     ).toBeNull()
+  })
+
+  it(`gives a blocked item re-stamped later with the reason the owner saw its answer`, () => {
+    const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
+    const later = blocked({ updatedAt: at(3), reason: `Needs a key` })
+    expect(waitingRows([], [later], [], [done])[0].answer?.kind).toBe(`done`)
+  })
+
+  it(`gives a blocked item the carry-over re-stamped its answer`, () => {
+    const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
+    const carried = blocked({
+      updatedAt: at(3),
+      reason: fromOldQueue({ status: `blocked`, reason: `Needs a key` }),
+    })
+    expect(waitingRows([], [carried], [], [done])[0].answer?.kind).toBe(`done`)
+  })
+
+  it(`leaves a blocked item blocked again for another reason unanswered`, () => {
+    const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
+    const again = blocked({ updatedAt: at(3), reason: `Needs a review` })
+    expect(waitingRows([], [again], [], [done])[0].answer).toBeNull()
+    expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
+    const unsaid = answer({ issue: `acme/shop#7`, blockedSince: at(1) })
+    expect(waitingRows([], [blocked({ updatedAt: at(3), reason: `x` })], [], [unsaid])[0].answer)
+      .toBeNull()
   })
 })
 

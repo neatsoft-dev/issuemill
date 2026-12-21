@@ -17,6 +17,7 @@ import {
   evidenceSection,
   readyAnswers,
 } from "@server/engine-queue/answered.ts"
+import { fromOldQueue } from "@server/engine-queue/carry-over.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { TEXT_MAX } from "@server/engine-queue/refs.ts"
@@ -774,6 +775,10 @@ interface BlockedDoneOver {
   undoneAt?: Date | null
   /** The item names no run, as every blocked item of the live queue does. */
   noRun?: boolean
+  /** The item's reason now; the Mark done saw {@link BLOCK_REASON}. */
+  reason?: string
+  /** The reason the Mark done stored; `null` when the item had none. */
+  answerReason?: string | null
 }
 
 /** Adds a blocked item of its own run and the owner's Mark done of it; answers their ids. */
@@ -783,13 +788,14 @@ async function blockedDone(sql: postgres.Sql, over: BlockedDoneOver = {}) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
       waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, 'shop', 'Fix sync', 'p1', 4,
-      ${over.status ?? QueueStatus.Blocked}, ${BLOCK_REASON},
+      ${over.status ?? QueueStatus.Blocked}, ${over.reason ?? BLOCK_REASON},
       ${[`acme/shop#900`]}::text[], ${runId}, null, ${over.handoff ?? null}, 1,
       ${EARLIER}, ${over.updatedAt ?? EARLIER})`
   const answerId = uuidV7()
-  await sql`INSERT INTO ask_answers (id, issue, blocked_since, kind, note, answered_by,
-      answered_at, undone_at)
-    VALUES (${answerId}, ${issue}, ${EARLIER}, 'done',
+  await sql`INSERT INTO ask_answers (id, issue, blocked_since, blocked_reason, kind, note,
+      answered_by, answered_at, undone_at)
+    VALUES (${answerId}, ${issue}, ${EARLIER},
+      ${over.answerReason === undefined ? BLOCK_REASON : over.answerReason}, 'done',
       ${over.note === undefined ? `Key added.` : over.note}, 1, ${EARLIER},
       ${over.undoneAt ?? null})`
   return { runId, issue, answerId }
@@ -860,9 +866,55 @@ Deno.test(`Mark done without a note leaves the note out of the section`, async (
   })
 })
 
-Deno.test(`Mark done of an item blocked again since the owner saw it changes nothing`, async () => {
+Deno.test(`Mark done of an item blocked again for another reason changes nothing`, async () => {
   await withSchema(async (sql) => {
-    await expectDoneUntouched(sql, await blockedDone(sql, { updatedAt: LATER }))
+    await expectDoneUntouched(
+      sql,
+      await blockedDone(sql, { updatedAt: LATER, reason: `Needs the owner's review` }),
+    )
+  })
+})
+
+Deno.test(`Mark done of an item whose block was only re-stamped queues it once`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedDone(sql, { updatedAt: LATER })
+    expect(await markDone(sql)).toEqual([`done applied: ${made.issue}`])
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+    expect(await appliedAt(sql, made.answerId)).toEqual(NOW)
+  })
+})
+
+Deno.test(`Mark done of an item the carry-over re-stamped queues it once`, async () => {
+  await withSchema(async (sql) => {
+    const reason = `failed: I didn't start "x"\nnext line`
+    const made = await blockedDone(sql, {
+      updatedAt: LATER,
+      reason: fromOldQueue({ status: `blocked`, reason }),
+      answerReason: reason,
+    })
+    expect(await markDone(sql)).toEqual([`done applied: ${made.issue}`])
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+    expect(await appliedAt(sql, made.answerId)).toEqual(NOW)
+  })
+})
+
+Deno.test(`Mark done that saw no reason leaves an item re-stamped later blocked`, async () => {
+  await withSchema(async (sql) => {
+    await expectDoneUntouched(
+      sql,
+      await blockedDone(sql, { updatedAt: LATER, answerReason: null }),
+    )
+  })
+})
+
+Deno.test(`two Mark done answers for one block queue its item once and both apply`, async () => {
+  await withSchema(async (sql) => {
+    const old = await blockedDone(sql, { updatedAt: LATER })
+    await sql`INSERT INTO ask_answers (id, issue, blocked_since, blocked_reason, kind, note,
+        answered_by, answered_at)
+      VALUES (${uuidV7()}, ${old.issue}, ${LATER}, ${BLOCK_REASON}, 'done', 'Again.', 1, ${NOW})`
+    expect(await markDone(sql)).toEqual([`done applied: ${old.issue}`])
+    expect(await sql`SELECT id FROM ask_answers WHERE applied_at IS NULL`).toEqual([])
   })
 })
 

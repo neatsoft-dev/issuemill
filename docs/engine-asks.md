@@ -131,7 +131,10 @@ idempotency key acts once:
 | `engine.answer.undo` | `{ id }`, the answer's id                     | `{ id }`                         |
 
 A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (the moment the item
-was blocked) for a blocked item, so an item blocked again later is a new row that waits again.
+was blocked) for a blocked item. The answer also stores the item's own `reason` (`blocked_reason`;
+none when the item had none), so a write that moves the item's time, or the carry-over that
+prefixes its reason, leaves the answer on its row; an item blocked again for another reason is a
+new row that waits again ([Marked done](engine-queue.md#marked-done)).
 `option` is the option's index, from 0, and `optionLabel` (up to 200 characters) the label the page
 showed for it. A re-read of the issue may rewrite an ask's options in place under the same id, so
 an answer whose `optionLabel` is no longer that option's label is refused; one without it is
@@ -164,7 +167,8 @@ address, `answer` or `done`, the option's index and label, the note, who and whe
 for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub, or its note filed as an issue
 ([engine-queue.md](engine-queue.md#notes-filed-as-issues)), or will never be,
 from `2026_12_16_0052_ask_answers_commented.sql`, and `applied_at`, set once the tick has applied a
-Mark done, from `2026_12_16_0056_ask_answers_applied.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
+Mark done, from `2026_12_16_0056_ask_answers_applied.sql`, and `blocked_reason`, the reason of the
+blocked item the owner saw, from `t_2026_12_21_090700_ask_answers_blocked_reason.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
 address, the option's label and the note's length (never its text), and an engine change
 notification, so open dashboards read their data again. A partial unique index keeps one live
 answer per row. The table has no foreign key to the mirrored tables, which the mirror deletes and

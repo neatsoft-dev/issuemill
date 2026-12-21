@@ -15,6 +15,7 @@ import {
   ASK_ANSWERED_EVENT,
   ASK_DONE_EVENT,
   ASK_UNDONE_EVENT,
+  BLOCKED_REASON,
   projectOf,
   type WaitingAnswer,
 } from "@domain/engine"
@@ -76,12 +77,16 @@ export async function answerRow(
     const choice = answerChoice(row.kind, options, option, input.note ?? null, label)
     if (choice === `empty` || choice === `option_invalid`) return { outcome: choice }
     const id = uuidV7()
+    // The item's own reason, so the Mark done still finds it after a write moves its time
+    // (`SAME_BLOCK` in `engine-queue/answered.ts`); the screen's fallback is no reason.
+    const blockedReason = askId === null && row.reason !== BLOCKED_REASON ? row.reason : null
     const [stored] = await db<{ at: Date }[]>`
       INSERT INTO ask_answers (
-        id, ask_id, issue, blocked_since, kind, option_index, option_label, note, answered_by
+        id, ask_id, issue, blocked_since, blocked_reason, kind, option_index, option_label, note,
+        answered_by
       ) VALUES (
-        ${id}, ${askId}, ${issue}, ${since}, ${choice.kind}, ${choice.optionIndex},
-        ${choice.optionLabel}, ${choice.note}, ${actor.userId}
+        ${id}, ${askId}, ${issue}, ${since}, ${blockedReason}, ${choice.kind},
+        ${choice.optionIndex}, ${choice.optionLabel}, ${choice.note}, ${actor.userId}
       )
       ON CONFLICT DO NOTHING
       RETURNING answered_at AS at`

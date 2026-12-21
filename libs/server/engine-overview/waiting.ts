@@ -8,6 +8,7 @@ import {
   type WaitingFailure,
   type WaitingRow,
 } from "@domain/engine"
+import { CARRIED_PREFIX, fromOldQueue } from "@server/engine-queue/carry-over.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { isoTime } from "./days.ts"
 import { choicesOf, decisionOf } from "./json.ts"
@@ -47,6 +48,7 @@ export interface AnswerRecord {
   askId: string | null
   issue: string | null
   blockedSince: Date | null
+  blockedReason: string | null
   kind: AnswerKind
   option: string | null
   note: string | null
@@ -58,26 +60,47 @@ export const rowKey = (askId: string | null, issue: string | null, since: Date |
   askId !== null ? `ask:${askId}` : `blocked:${issue}@${since?.toISOString()}`
 
 /**
+ * Whether `answer`, a blocked item's, was given to the block `item` is in: the same issue, and the
+ * reason the owner saw is the item's reason now or the carry-over's form of it, so a write that
+ * moved `updatedAt` leaves the answer in place. {@link readAnswers} reads by reason only answers
+ * the tick has not applied, so a block after an applied Mark done waits unanswered. The tick's
+ * Mark done (`SAME_BLOCK` in `engine-queue/answered.ts`) matches by the same rule; change them
+ * together.
+ */
+const sameReason = (answer: AnswerRecord, item: BlockedRecord): boolean =>
+  answer.askId === null && answer.issue === item.issue && answer.blockedReason !== null &&
+  (item.reason === answer.blockedReason ||
+    item.reason === fromOldQueue({ status: `blocked`, reason: answer.blockedReason }))
+
+/**
  * The live answers (not undone) of `asks`, by their ids, and of `blocked`, by each item's issue
- * and the `updatedAt` it was blocked at; no query when both are empty. Only this instance's
- * `ask_answers`, never the mirrored tables: the old engine must not see an answer.
+ * and the `updatedAt` it was blocked at, or the reason it has ({@link sameReason}); no query when
+ * both are empty. Only this instance's `ask_answers`, never the mirrored tables: the old engine
+ * must not see an answer.
  */
 export async function readAnswers(
   sql: postgres.Sql,
   asks: readonly { id: string }[],
-  blocked: readonly { issue: string; updatedAt: Date }[],
+  blocked: readonly { issue: string; updatedAt: Date; reason: string | null }[],
 ): Promise<AnswerRecord[]> {
   if (asks.length === 0 && blocked.length === 0) return []
   const askIds = asks.map((ask) => ask.id)
   const issues = blocked.map((item) => item.issue)
   const sinces = blocked.map((item) => item.updatedAt.toISOString())
+  const reasons = blocked.map((item) => item.reason)
   return await sql<AnswerRecord[]>`
-    SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince", kind,
-      option_label AS "option", note, answered_at AS "at"
-    FROM ask_answers
+    SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince",
+      blocked_reason AS "blockedReason", kind, option_label AS "option", note,
+      answered_at AS "at"
+    FROM ask_answers ans
     WHERE undone_at IS NULL AND (ask_id = ANY(${askIds}::uuid[])
-      OR (issue, blocked_since) IN (
-        SELECT * FROM unnest(${issues}::text[], ${sinces}::timestamptz[])))`
+      OR EXISTS (
+        SELECT FROM unnest(
+          ${issues}::text[], ${sinces}::timestamptz[], ${reasons}::text[]
+        ) AS b(issue, since, reason)
+        WHERE b.issue = ans.issue AND (b.since = ans.blocked_since
+          OR ans.applied_at IS NULL AND b.reason IN (
+            ans.blocked_reason, ${CARRIED_PREFIX}::text || 'blocked: ' || ans.blocked_reason))))`
 }
 
 /**
@@ -102,7 +125,8 @@ export function firstPushAt(
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
  * not valid is left out. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
- * blocked at, so an item blocked again later waits unanswered.
+ * blocked at or the reason it was blocked with ({@link sameReason}), so an item blocked again later
+ * for another reason waits unanswered.
  */
 export function waitingRows(
   asks: readonly AskRecord[],
@@ -110,15 +134,19 @@ export function waitingRows(
   pushes: readonly PushRecord[] = [],
   answers: readonly AnswerRecord[] = [],
 ): WaitingRow[] {
-  const live = new Map<string, WaitingAnswer>(answers.map((answer) => [
+  const shown = (answer: AnswerRecord | undefined): WaitingAnswer | null =>
+    answer
+      ? {
+        id: answer.id,
+        kind: answer.kind,
+        option: answer.option,
+        note: answer.note,
+        at: answer.at.toISOString(),
+      }
+      : null
+  const live = new Map(answers.map((answer) => [
     rowKey(answer.askId, answer.issue, answer.blockedSince),
-    {
-      id: answer.id,
-      kind: answer.kind,
-      option: answer.option,
-      note: answer.note,
-      at: answer.at.toISOString(),
-    },
+    answer,
   ]))
   const rows: WaitingRow[] = []
   const asked = new Set<string>()
@@ -144,7 +172,7 @@ export function waitingRows(
       ask: true,
       pushedAt: firstPushAt(pushes, ask.runId, ask.createdAt),
       askId: ask.id,
-      answer: live.get(rowKey(ask.id, null, null)) ?? null,
+      answer: shown(live.get(rowKey(ask.id, null, null))),
     })
   }
   for (const item of blocked) {
@@ -163,7 +191,10 @@ export function waitingRows(
       ask: false,
       pushedAt: firstPushAt(pushes, item.runId, item.updatedAt),
       askId: null,
-      answer: live.get(rowKey(null, item.issue, item.updatedAt)) ?? null,
+      answer: shown(
+        live.get(rowKey(null, item.issue, item.updatedAt)) ??
+          answers.find((answer) => sameReason(answer, item)),
+      ),
     })
   }
   return rows.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))

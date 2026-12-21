@@ -2060,10 +2060,17 @@ reopening it.
 Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone, not applied yet,
 `ask_answers.applied_at`) targets one of two things:
 
-- **A blocked item.** `queue_items` holds that issue blocked and last changed at the moment the
-  owner saw it blocked (the answer's `blocked_since`). An item blocked again later, no longer
-  blocked, or not in `queue_items` (a project in shadow mode, whose blocked items Now reads from
-  the old `engine_queue`) is left alone, and the answer stays live.
+- **A blocked item.** `queue_items` holds that issue blocked, and it is the same block the owner
+  saw: it was last changed at that moment (the answer's `blocked_since`), or the answer's
+  `blocked_reason` (the item's own `reason` when the owner answered; none stored for an item
+  without one) is the item's `reason` now, or its form after the carry-over
+  (`carried from the old queue, blocked: <reason>`). A later write moves the time and the carry-over
+  changes the reason, so the time alone lost the answer. An item blocked again for another reason,
+  no longer blocked, or not in `queue_items` (a project in shadow mode, whose blocked items Now
+  reads from the old `engine_queue`) is left alone, and the answer stays live. Now ties its row to
+  the answer by the same rule. When the tick queues the item, it sets `applied_at` on every live
+  answer to that block, so two answers (one carried forward, one keyed by the new time) cannot
+  leave one live to release a later block.
 - **A run's action** (an ask of kind `action` sourced `run:<run id>`, still open), and the item
   blocked on that run, if there is one. An item blocked on another run stays blocked.
 

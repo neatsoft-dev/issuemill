@@ -100,6 +100,7 @@ describe(`needsMe`, () => {
       askId: null,
       issue: null,
       blockedSince: null,
+      blockedReason: null,
       kind: `done`,
       option: null,
       note: null,

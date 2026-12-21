@@ -2810,6 +2810,9 @@ CREATE TABLE ask_answers (
     undone_at TIMESTAMPTZ(3),
     commented_at TIMESTAMPTZ(3),
     applied_at TIMESTAMPTZ(3),
+    -- The raw `reason` of the blocked item the owner saw, not the screen's fallback text; NULL for
+    -- an ask's answer and for an item that had no reason.
+    blocked_reason TEXT,
     CONSTRAINT ask_answers_row_check CHECK (
         (ask_id IS NOT NULL AND issue IS NULL AND blocked_since IS NULL)
         OR (ask_id IS NULL AND issue IS NOT NULL AND blocked_since IS NOT NULL)

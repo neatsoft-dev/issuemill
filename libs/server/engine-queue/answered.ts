@@ -11,6 +11,7 @@
  */
 import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { CARRIED_PREFIX } from "./carry-over.ts"
 import { IN_PROGRESS } from "./close-out.ts"
 import type { GitHub } from "./github.ts"
 import { hasLabel } from "./plan.ts"
@@ -80,6 +81,18 @@ export interface ReadyAnswers {
 }
 
 /**
+ * "The same block", for a Mark done of a blocked item (`ans`) and the item (`q`) it is joined to:
+ * the item's `updated_at` is still the time the owner saw, or the answer stored a reason and the
+ * item has it, as it is or as the carry-over writes it (`fromOldQueue`), because a later
+ * write moves `updated_at` while the block stays. An item blocked again for another reason is a
+ * new block. Now's `sameReason` (`engine-overview/waiting.ts`) matches by the same rule; change
+ * them together.
+ */
+const SAME_BLOCK = (sql: postgres.Sql | postgres.TransactionSql) =>
+  sql`(q.updated_at = ans.blocked_since OR (ans.blocked_reason IS NOT NULL
+    AND q.reason IN (ans.blocked_reason, ${CARRIED_PREFIX}::text || 'blocked: ' || ans.blocked_reason)))`
+
+/**
  * The issues whose blocked item a live Mark done would queue again ({@link applyDone}), and whether
  * that item names no run.
  */
@@ -87,7 +100,7 @@ const doneIssues = (sql: postgres.Sql) =>
   sql<{ issue: string; noRun: boolean }[]>`
     SELECT q.issue, q.run_id IS NULL AS "noRun" FROM ask_answers ans
     JOIN queue_items q ON q.issue = ans.issue AND q.status = ${QueueStatus.Blocked}
-      AND q.updated_at = ans.blocked_since
+      AND ${SAME_BLOCK(sql)}
     WHERE ans.kind = 'done' AND ans.ask_id IS NULL
       AND ans.undone_at IS NULL AND ans.applied_at IS NULL
     UNION
@@ -204,7 +217,7 @@ export function doneSection(asked: string | null, note: string | null): string {
 export const doneAnswer = (note: string | null) =>
   [`Marked done.`, note?.trim() ?? ``].filter(Boolean).join(`\n\n`)
 
-/** A live Mark done of a blocked item still blocked since the time the owner saw. */
+/** A live Mark done of a blocked item that is still the same block ({@link SAME_BLOCK}). */
 interface DoneItem {
   answerId: string
   issue: string
@@ -244,15 +257,16 @@ async function requeue(
 
 /**
  * Applies the owner's live Mark done answers (docs/engine-queue.md, "Marked done"). One to a
- * blocked item queues that item again when it is still blocked since the time the owner saw, at
- * rank 0 with its `attempts` and `run_id` kept and the done section in its handoff; one to a run's
+ * blocked item queues that item again when it is still the same block ({@link SAME_BLOCK}), at
+ * rank 0 with its `attempts` and `run_id` kept and the done section in its handoff, and sets
+ * `applied_at` of every live answer to that block, so an item is queued once; one to a run's
  * open action ask closes the ask and queues the item blocked on that run, if any, the same way.
  * Either sets the answer's `applied_at`. Only an item of a `ready` issue ({@link readyAnswers})
  * is queued: an answer whose item's issue is not ready waits for the next pass. A Mark done whose
- * item is no longer blocked since that time stays live and changes nothing; one to any other ask is
+ * item is no longer the same block stays live and changes nothing; one to any other ask is
  * not this function's. The answer and ask rows stay locked until the tick commits, so an Undo
  * either lands first, which fails this pass, or waits and finds the answer applied. A second call
- * finds nothing live and changes nothing. Answers one line per applied answer.
+ * finds nothing live and changes nothing. Answers one line per applied item or action.
  */
 export async function applyDone(
   tx: postgres.TransactionSql,
@@ -264,15 +278,20 @@ export async function applyDone(
     SELECT ans.id AS "answerId", q.issue, q.reason, q.handoff, ans.note
     FROM ask_answers ans
     JOIN queue_items q ON q.issue = ans.issue AND q.status = ${QueueStatus.Blocked}
-      AND q.updated_at = ans.blocked_since
+      AND ${SAME_BLOCK(tx)}
     WHERE ans.kind = 'done' AND ans.ask_id IS NULL
       AND ans.undone_at IS NULL AND ans.applied_at IS NULL
       AND q.issue = ANY(${[...ready]}::text[])
     ORDER BY ans.answered_at, ans.id
     FOR UPDATE OF ans, q`
+  const queued = new Set<string>()
   for (const row of items) {
+    if (queued.has(row.issue)) continue
     if (!await requeue(tx, now, row.issue, row.handoff, doneSection(row.reason, row.note))) continue
-    await tx`UPDATE ask_answers SET applied_at = ${now} WHERE id = ${row.answerId}`
+    queued.add(row.issue)
+    // Every answer to this block, not only the first, so none is left live to release a later one.
+    const ids = items.filter(({ issue }) => issue === row.issue).map(({ answerId }) => answerId)
+    await tx`UPDATE ask_answers SET applied_at = ${now} WHERE id = ANY(${ids}::uuid[])`
     lines.push(`done applied: ${row.issue}`)
   }
   const actions = await tx<DoneAction[]>`

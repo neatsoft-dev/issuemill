@@ -413,7 +413,9 @@ Deno.test(`readAnswers of Now's rows reads only their live answers, never one of
     const listed = await readWaiting(app)
     const asks = listed.rows.flatMap((row) => row.askId ? [{ id: row.askId }] : [])
     const items = listed.rows.flatMap((row) =>
-      row.askId === null && row.issue ? [{ issue: row.issue, updatedAt: new Date(row.since) }] : []
+      row.askId === null && row.issue
+        ? [{ issue: row.issue, updatedAt: new Date(row.since), reason: null }]
+        : []
     )
     const read = await readAnswers(app, asks, items)
     expect(read.map((answer) => answer.id).sort()).toEqual([action, blocked].sort())
@@ -764,6 +766,39 @@ Deno.test(`Mark done of a live project's blocked item, and Undo, which lets it w
 
     expect((await client.undo(done.id)).status).toBe(200)
     expect(await nowRows(app)).toEqual([[`blocked`, title, null]])
+  })
+})
+
+Deno.test(`Mark done stores the item's own reason, and none for an item without one`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await switchProject(sql, `shop`, false)
+    await queueItem(sql, LIVE_ISSUE)
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+    expect((await client.answer({ issue: LIVE_ISSUE, since: LIVE_SINCE })).status).toBe(200)
+    await switchProject(sql, `plain`, false)
+    await queueItem(sql, `acme/plain#1`)
+    await sql`UPDATE queue_items SET reason = NULL WHERE issue = 'acme/plain#1'`
+    expect((await client.answer({ issue: `acme/plain#1`, since: LIVE_SINCE })).status).toBe(200)
+    expect(await sql`SELECT issue, blocked_reason FROM ask_answers ORDER BY issue`).toEqual([
+      { issue: `acme/plain#1`, blocked_reason: null },
+      { issue: LIVE_ISSUE, blocked_reason: `Needs a key` },
+    ])
+  })
+})
+
+Deno.test(`an applied Mark done leaves a later block with the same reason unanswered`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await switchProject(sql, `shop`, false)
+    await queueItem(sql, LIVE_ISSUE)
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+    expect((await client.answer({ issue: LIVE_ISSUE, since: LIVE_SINCE })).status).toBe(200)
+    await sql`UPDATE ask_answers SET applied_at = ${NOW}`
+    const later = `2026-11-13T09:30:00.000Z`
+    await sql`UPDATE queue_items SET updated_at = ${later} WHERE issue = ${LIVE_ISSUE}`
+    expect(await nowRows(app)).toEqual([[`blocked`, `New ${LIVE_ISSUE}`, null]])
+    expect((await client.answer({ issue: LIVE_ISSUE, since: later })).status).toBe(200)
   })
 })
 
