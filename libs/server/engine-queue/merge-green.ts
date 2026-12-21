@@ -7,8 +7,8 @@
  * red only in files it does not change while main is green, which gets its base branch merged in
  * first. A PR GitHub calls `CONFLICTING` gets its base branch merged in, or a lead run
  * (`merge-main.ts`); one that is only behind main merges as it is unless GitHub calls its
- * `mergeStateStatus` `BEHIND`, which merges its base branch in after the pass's merges. One
- * base merge attempt is shared across all repositories and reasons per pass. Only active projects
+ * `mergeStateStatus` `BEHIND`, which merges its base branch in after the pass's merges. Each
+ * repository gets one base merge attempt per pass across all reasons. Only active projects
  * enter the sweep. Outcomes are log lines, and one PR's failure never stops the next.
  *
  * @module
@@ -684,7 +684,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   startLead(item: BriefItem, cause: FollowUpCause): Promise<LeadStart>
   /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
   mergeMain: MergeMain
-  /** Deferred base merges in arrival order, shared by the dispatcher across passes. */
+  /** Deferred base merges in arrival order. Each repository takes its own turn across passes. */
   mainQueue?: Set<string>
   /** git and the home of the checkouts, for the close-out after a merge; `null` cleans none. */
   checkouts: CheckoutPorts | null
@@ -701,7 +701,7 @@ const MAIN_WAIT = `held: waiting for the next merge of main`
 
 interface MergeSweep extends MergeDeps {
   snapshots: Map<string, Awaited<ReturnType<GitHub[`mergeSnapshots`]>>>
-  mainAttempted: boolean
+  mainAttempted: Set<string>
   mainTurn(pr: string): boolean
   pace: ReturnType<typeof fullCiPace>
   commits: Map<string, MainCommit[]>
@@ -1054,7 +1054,7 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
     if (landing) found.push(landing)
     return !!landing
   }
-  deps.mainAttempted = true
+  deps.mainAttempted.add(repoOf(pr.pr))
   const merged = await deps.mergeMain(
     view.mergeable === `CONFLICTING` ? { ...pull, confirmLanding } : pull,
   )
@@ -1620,7 +1620,7 @@ async function issuesHold(
  * repository's other PRs `UNKNOWN` for minutes: a PR that would merge is read again after that
  * first round, right before its merge, and a PR GitHub calls `UNKNOWN` is read again after the
  * others, all such PRs behind one {@link UNKNOWN_WAIT_MS} wait, so each adds no wait of its own.
- * PRs that are `BEHIND` run after the merges. All base merges share one attempt per pass.
+ * PRs that are `BEHIND` run after the merges. Base merges share one attempt per repository per pass.
  * Never throws.
  */
 export async function mergeGreen(
@@ -1631,7 +1631,14 @@ export async function mergeGreen(
   const open = candidates.filter((pr) => pr.stopped === null)
   const active = new Set(open.map((pr) => pr.pr))
   for (const ref of queue) if (!active.has(ref)) queue.delete(ref)
-  let first = queue.values().next().value
+  const reserved = new Map<string, Set<string>>()
+  const rank = new Map<string, number>()
+  for (const ref of queue) {
+    const repo = repoOf(ref)
+    if (!reserved.has(repo)) reserved.set(repo, new Set())
+    reserved.get(repo)!.add(ref)
+    rank.set(ref, rank.size)
+  }
   // Preserve order for those still waiting, dropping stale requests at the end of this pass.
   const waiting = new Set<string>()
   const deferMain = (ref: string) => {
@@ -1641,9 +1648,11 @@ export async function mergeGreen(
   const deps: MergeSweep = {
     ...ports,
     snapshots: new Map(),
-    mainAttempted: false,
+    mainAttempted: new Set(),
     mainTurn(ref) {
-      if (!deps.mainAttempted && (!first || first === ref)) return true
+      const repo = repoOf(ref)
+      const first = reserved.get(repo)?.values().next().value
+      if (!deps.mainAttempted.has(repo) && (!first || first === ref)) return true
       deferMain(ref)
       return false
     },
@@ -1667,14 +1676,14 @@ export async function mergeGreen(
     queue.clear()
     return
   }
-  // Inspect the oldest deferred request first, so a head now pending frees its turn immediately.
-  if (first) open.sort((a, b) => Number(b.pr === first) - Number(a.pr === first))
+  // Inspect deferred requests in order so a pending head frees its turn for the next waiter.
+  if (rank.size) open.sort((a, b) => (rank.get(a.pr) ?? rank.size) - (rank.get(b.pr) ?? rank.size))
   const merging: MergeCandidate[] = []
   const unknown: MergeCandidate[] = []
   const behind: { pr: MergeCandidate; outOfDate: boolean }[] = []
   const record = (pr: MergeCandidate, deferred: Defer | null) => {
     if (!deferred) {
-      if (pr.pr === first) first = undefined
+      reserved.get(repoOf(pr.pr))?.delete(pr.pr)
       return
     }
     if (deferred === Defer.Merge) merging.push(pr)
@@ -1704,12 +1713,12 @@ export async function mergeGreen(
     if (stopped(behind.length - index, deps)) return
     const repo = repoOf(pr.pr)
     if (behindUpdated.has(repo)) {
-      if (deps.mainAttempted) deferMain(pr.pr)
+      deferMain(pr.pr)
       deps.log(oneLine(`${SOURCE}: ${pr.pr} ${behindHeld(repo)}`))
       continue
     }
     await settleOrLog(pr, deps, [], behindUpdated, outOfDate)
-    if (pr.pr === first) first = undefined
+    reserved.get(repo)?.delete(pr.pr)
   }
   for (const ref of queue) if (!waiting.has(ref)) queue.delete(ref)
 }

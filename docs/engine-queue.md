@@ -945,7 +945,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | It has a linked issue and the repository has more than 100 open PRs           | Held until the list is complete              |
 | Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
-| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the pass still has its one attempt |
+| `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the repository still has its turn |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
@@ -958,10 +958,11 @@ the owner chose merge speed over the rare case of two green PRs that break main 
 fix-first rule on a red main then handles. When a repository requires branches to be up to date
 (`mergeStateStatus` is `BEHIND`, or `gh pr merge` fails as out of date), merge on green merges
 `origin/<base>` into the PR's branch after the pass's merges and moves its gate marker instead.
-Each pass attempts one such base merge at most, across all repositories, including conflicts
-and failures in untouched files. Even a failed attempt uses the turn. The dispatcher remembers
-waiting PRs in order until it restarts. A behind PR whose merge of main stops starts a stuck
-lead run once per head. The engine reads the fix issue from its own `tick_red_mains` row
+Each pass attempts at most one base merge per repository, including conflicts and failures in
+untouched files. Even a failed attempt uses that repository's turn. The dispatcher remembers
+waiting PRs in arrival order within each repository until it restarts. If merging main into a
+behind PR stops, the engine starts a stuck lead run once per head. It reads the fix issue from
+its own `tick_red_mains` row
 ([below](#a-red-main-of-a-live-project)). A PR counts as the fix when its own item is the fix issue
 or the fix issue's stored merge entries name it, since one PR can fix both its own issue and the
 red main, or when the fix issue waits on it (`waits_on`). A run that found an existing PR fixing
