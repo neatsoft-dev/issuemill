@@ -17,10 +17,20 @@ const FAILED_CODES = Object.entries(STATUS_NAMES)
  * dollar): the sum the old engine stops the loop on, plus the new engine's runs, each at its cost
  * or, without one, at its estimate. Interactive sessions do not count. Postgres sums `cost_micros`
  * as `numeric` and postgres.js reads `int8` as a string, so the sum is cast to `int8` and parsed
- * here, an exact integer far below `Number.MAX_SAFE_INTEGER`.
+ * here, an exact integer far below `Number.MAX_SAFE_INTEGER`. With `counts`, only the runs of the
+ * projects it keeps, from today's runs' facts.
  */
-export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<number> {
+export async function readTodayMicros(
+  sql: postgres.Sql,
+  now: Date,
+  counts?: (project: string) => boolean,
+): Promise<number> {
   const { start, end } = localDayBounds(now)
+  if (counts !== undefined) {
+    return [...await readRunFacts(sql, start), ...await readNewRunFacts(sql, start)]
+      .filter((run) => counts(run.project) && run.startedAt < end.toISOString())
+      .reduce((sum, run) => sum + run.costMicros, 0)
+  }
   const [row] = await sql<{ micros: string }[]>`
     SELECT COALESCE(SUM(micros), 0)::int8 AS micros FROM (
       SELECT cost_micros AS micros, started_at FROM engine_runs
@@ -34,19 +44,19 @@ export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<num
  * The key figures: merged issues (`v_goal_merged`, the days `v_goal` counts them on, without the
  * cost of the rest of `v_goal`) and spend in micros over 7 and 30 engine days, runs started today,
  * runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal_merged` has no
- * project, so a project's figures come from its runs instead ({@link projectKpis}). The new
- * engine's runs count in the spend, the runs started today, the runs running now and the failed
- * runs, and in every figure of a project. The overall merged figures count both engines' issues, as
- * `v_goal` does.
+ * project, so the figures of the projects `counts` keeps come from their runs instead
+ * ({@link projectKpis}). The new engine's runs count in the spend, the runs started today, the runs
+ * running now and the failed runs, and in every figure of such projects. The overall merged figures
+ * count both engines' issues, as `v_goal` does.
  */
 export async function readKpis(
   sql: postgres.Sql,
   now: Date,
-  project: string | null = null,
+  counts?: (project: string) => boolean,
 ): Promise<EngineKpis> {
-  if (project !== null) {
+  if (counts !== undefined) {
     const runs = [...await readRunFacts(sql), ...await readNewRunFacts(sql)]
-    return projectKpis(runs.filter((run) => run.project === project), now)
+    return projectKpis(runs.filter((run) => counts(run.project)), now)
   }
   const days = localDays(now, 30)
   const [goal] = await sql<{ merged7: number; merged30: number }[]>`

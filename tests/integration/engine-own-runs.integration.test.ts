@@ -405,7 +405,7 @@ Deno.test(`the key figures add the new engine's spend, runs today and running ru
       runsToday: 3,
       runningNow: 2,
     })
-    expect(await readKpis(sql, NOW, `shop`)).toMatchObject({
+    expect(await readKpis(sql, NOW, (project) => project === `shop`)).toMatchObject({
       cost7Micros: 1_230,
       cost30Micros: 1_230,
       merged7: 1,

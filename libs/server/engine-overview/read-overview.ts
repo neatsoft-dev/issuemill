@@ -21,10 +21,10 @@ import {
   inScope,
   type ProjectGroup,
   readGroupChoices,
-  readGroupScope,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
+  readSelectedScope,
 } from "@server/engine-settings/groups.ts"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
@@ -44,18 +44,21 @@ import { readWaiting } from "./waiting.ts"
  * mirror pass commits. Any failed read fails the whole overview.
  * Every column with an underscore is read under a camelCase alias, so the rows look the same
  * through the API's `postgres.camel` client and through a plain one.
- * With `sees`, the runs, the running runs and the open queue items are of the projects it lets
- * through before their caps, so other groups' rows never push a viewer's own out; the queue's
- * counts stay the engine's. The rest is read whole: cut it with {@link scopedOverview}.
+ * With `scope`, the runs, the running runs and the open queue items are of the projects it sees
+ * before their caps, so other groups' rows never push a viewer's own out, and so are the totals:
+ * today's spend, the key figures, the daily spend and the queue's counts, by a project page's
+ * rules, and the sum of the limits is of its groups. The rest is read whole: cut it with
+ * {@link scopedOverview}.
  */
 export async function readEngineOverview(
   sql: postgres.Sql,
   now: Date,
-  sees?: (project: string) => boolean,
+  scope: GroupScope | null = null,
 ): Promise<EngineOverview> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    return await readCards(db, now, null, await readProjectNames(db), null, sees)
+    const sees = scope === null ? undefined : projectScope(scope, await readProjectGroups(db)).sees
+    return await readCards(db, now, null, await readProjectNames(db), scope, sees)
   })
 }
 
@@ -93,8 +96,9 @@ async function readCards(
   scope: GroupScope | null = null,
   sees?: (project: string) => boolean,
 ): Promise<EngineOverview> {
-  const todayMicros = await readTodayMicros(db, now)
-  const banner = await readBanner(db, now, todayMicros, project)
+  const counts = project === null ? sees : (name: string) => name === project
+  const todayMicros = await readTodayMicros(db, now, sees)
+  const banner = await readBanner(db, now, todayMicros, project, sees === undefined ? null : scope)
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
     { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
   >`
@@ -115,8 +119,8 @@ async function readCards(
     empty: !anyRun && banner.lastImport === null,
     banner,
     todayMicros,
-    kpis: await readKpis(db, now, project),
-    daily: await readDaily(db, now, project, projects),
+    kpis: await readKpis(db, now, counts),
+    daily: await readDaily(db, now, counts, projects),
     runs: await readRuns(db, project, sees),
     running: await readRunning(db, project, sees),
     anyLeadLimit,
@@ -127,11 +131,7 @@ async function readCards(
       ? null
       : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
     waiting: await readWaiting(db, project),
-    // `readQueue`'s `sees` cuts its counts too, which stay the engine's here.
-    queue: sees === undefined ? await readQueue(db, project) : {
-      ...await readQueue(db, project, QUEUE_SHOWN, sees),
-      counts: (await readQueue(db, project, 0)).counts,
-    },
+    queue: await readQueue(db, project, QUEUE_SHOWN, sees),
     acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,
   }
 }
@@ -240,9 +240,10 @@ function withoutUnseenLinks(
  * sees, by `groups` (a project absent from it belongs to no group); a failed check's repository
  * counts as the project of its name, a queue item's issue as the project of its repository. The
  * rows kept link to no issue of a project `scope` does not see ({@link withoutUnseenLinks}). "Time
- * lost" carries agents' text from any project, so it is kept only for a scope that sees every
- * group and no group. The numbers (key figures, daily spend, today's spend, queue counts,
- * outcomes, the pause) stay the engine's. A `null` scope, the host's, gets `overview` itself.
+ * lost" carries agents' text from any project, and the outcomes count every project's issues, so
+ * both are kept only for a scope that sees every group and no group. The other numbers are left as
+ * `overview` has them: read with `scope`, they are already its own. A `null` scope, the host's,
+ * gets `overview` itself.
  */
 export function scopedOverview(
   overview: EngineOverview,
@@ -273,28 +274,35 @@ export function scopedOverview(
       spend: across.spend.filter((row) => sees(row.project)),
       timeLost: seesAll ? across.timeLost : [],
       slowSteps: across.slowSteps.filter((step) => sees(step.project)),
+      outcomes: seesAll ? across.outcomes : [],
     },
   }
   return withoutUnseenLinks(cut, scope, groups)
 }
 
 /**
- * Now for `viewer`, cut to the groups it sees now. A viewer who sees every group gets the overview
- * of all projects that the SPA and the admin app share from the fresh cache (`shared`); any other
- * gets its own projects read before the caps (uncached), so other groups' rows never push its own
- * out. The scope is read per request and never cached.
+ * Now for `viewer`, cut to the groups it sees now, or to `group`'s rows (plus those of no group
+ * for an administrator) when given ({@link readSelectedScope}); `null` when `viewer` is no member
+ * of `group`, read before anything else. A scope that sees every group gets the overview of all
+ * projects that the SPA and the admin app share from the fresh cache (`shared`), with the
+ * engine's totals; any other gets its own projects and their totals read before the caps
+ * (uncached), so other groups' rows never push its own out. The scope is read per request and
+ * never cached.
  */
 export async function viewerOverview(
   sql: postgres.Sql,
   shared: () => Promise<EngineOverview>,
   viewer: { id: number; role: UserRole | null },
   now: Date,
-): Promise<EngineOverview> {
-  const scope = await readGroupScope(sql, viewer.id, viewer.role)
+  group: string | null = null,
+): Promise<EngineOverview | null> {
+  const scope = (await readSelectedScope(sql, viewer.id, viewer.role, group))?.rows
+  if (scope === undefined) return null
   const groups = await readProjectGroups(sql)
-  const { sees, seesAll } = projectScope(scope, groups)
   return scopedOverview(
-    seesAll ? await shared() : await readEngineOverview(sql, now, sees),
+    projectScope(scope, groups).seesAll
+      ? await shared()
+      : await readEngineOverview(sql, now, scope),
     scope,
     groups,
   )

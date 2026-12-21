@@ -367,7 +367,7 @@ Deno.test(`an administrator in one group sees its projects and those of no group
 Deno.test(`an operator in one group sees only its projects, in rows and totals, by the project page's rules`, async () => {
   await withTwoGroups(async (sql, app, { seed }) => {
     const operator = await member(sql, seed)
-    const kpis = await readKpis(app, new Date(FIXTURE_NOW), `seed`)
+    const kpis = await readKpis(app, new Date(FIXTURE_NOW), (project) => project === `seed`)
     const [today] = await sql<{ micros: string }[]>`
       SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
       WHERE engine_local_day(started_at) = ${TODAY} AND issue LIKE 'acme/seed#%'`

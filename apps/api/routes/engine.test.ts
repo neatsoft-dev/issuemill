@@ -201,11 +201,11 @@ function buildApp(
       checks.push(name)
       return Promise.resolve(STATES[name] ?? `free`)
     },
-    overview: (now, viewer) => {
-      calls.push([now, viewer])
+    overview: (now, viewer, group) => {
+      calls.push([now, viewer, group])
       return failing
         ? Promise.reject(new Error(`relation does not exist`))
-        : Promise.resolve(overview)
+        : Promise.resolve(group === OTHER_GROUP ? null : overview)
     },
     project: (now, name) => {
       projects.push([now, name])
@@ -304,15 +304,49 @@ const getRuns = (
 ) => app.request(`${API_URL}/engine/runs${query}`, { headers })
 
 describe(`engine routes`, () => {
-  it(`answers the overview to an operator, read as of now and cut to the signed-in viewer`, async () => {
+  it(`answers the overview to an operator, read as of now and cut to the signed-in viewer, ignoring other keys`, async () => {
     const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
     const { app, calls, limited } = buildApp(operator)
     const response = await get(app)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(overview)
-    expect(calls).toEqual([[NOW, { id: 7, role: UserRole.OPERATOR }]])
+    expect(calls).toEqual([[NOW, { id: 7, role: UserRole.OPERATOR }, null]])
     expect(limited).toHaveLength(1)
+  })
+
+  const getOverview = (app: ReturnType<typeof buildApp>[`app`], query: string) =>
+    app.request(`${API_URL}/engine/overview${query}`, { headers: sameOriginHeaders })
+
+  it(`reads the overview of the group asked for, of any UUID version`, async () => {
+    const { app, calls } = buildApp(operator)
+    const v4 = `3b241101-e2bb-4255-8caf-4136c566a962`
+    const response = await getOverview(app, `?group=${RUN_ID}&x=1`)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(overview)
+    expect((await getOverview(app, `?group=${v4}`)).status).toBe(200)
+    const viewer = { id: 7, role: UserRole.OPERATOR }
+    expect(calls).toEqual([[NOW, viewer, RUN_ID], [NOW, viewer, v4]])
+  })
+
+  it(`answers 404 GROUP_NOT_FOUND to an overview of a group the person is no member of`, async () => {
+    const { app } = buildApp(operator)
+    const response = await getOverview(app, `?group=${OTHER_GROUP}`)
+
+    expect(response.status).toBe(404)
+    const error = await apiError(response)
+    expect([error.reason, error.message]).toEqual([`GROUP_NOT_FOUND`, GROUP_NOT_FOUND])
+  })
+
+  it(`answers 400 to an overview of a group that is no UUID and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (const group of [`not-a-uuid`, ``, `${RUN_ID}x`, `x`.repeat(10_000)]) {
+      const response = await getOverview(app, `?group=${group}`)
+      expect(response.status).toBe(400)
+      expect((await apiError(response)).message).toBe(PROJECTS_QUERY_INVALID)
+    }
+    expect(calls).toEqual([])
   })
 
   it(`answers 404 to a viewer and reads nothing`, async () => {

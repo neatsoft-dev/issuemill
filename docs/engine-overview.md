@@ -16,7 +16,7 @@ when a pass of either changes rows. Each project also has [a page of its own](en
 | SPA, `/dashboard…`                 | The old addresses, replaced by the matching new one.                  |
 | Rail, "Now"                        | The first entry, with the count of what needs the owner.              |
 | Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |
-| `GET /api/engine/overview`         | The SPA's read, cut to your groups. Anyone below operator gets 404.   |
+| `GET /api/engine/overview`         | The SPA's read, cut to your groups, or to one with `?group=<id>`. Anyone below operator gets 404. |
 | `GET /api/engine/projects/:name`   | The SPA's read of a project's page. 404 below operator, too.          |
 | `GET /api/admin/engine/overview`   | The admin app's read, cut to your groups too.                         |
 
@@ -175,22 +175,32 @@ overview of all projects once and cuts it for each request (`viewerOverview` in
 `libs/server/engine-overview/read-overview.ts`); the admin app's overview shares that read, so
 simultaneous requests of the panel and the admin app share one. For anyone else it reads the runs,
 the running runs and the open queue items of their projects only, before their caps (20 runs, 50
-running runs, 200 queue items), so other groups' rows never push theirs out; that read is not kept
-in memory. The groups are read fresh, so a project that moves shows on the next read. The admin
-app's overview is cut the same way.
+running runs, 200 queue items), so other groups' rows never push theirs out, and their totals
+from those projects only; that read is not kept in memory. The groups are read fresh, so a project
+that moves shows on the next read. The admin app's overview is cut the same way.
+
+`GET /api/engine/overview?group=<id>` answers Now for one group, as Projects and Limits do: that
+group's projects, plus those of no group for an administrator, read like anyone's who does not see
+every group. A `group` that is no UUID is 400 without a read; a group you are no member of, deleted
+or unknown, is 404 `GROUP_NOT_FOUND`, read with one query for your groups and nothing more. Other
+keys are ignored.
 
 - **Cut to your groups:** everything that names a project, an issue or a group: the project list,
   the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the
   open queue items (by the issue's repository), the banner's runs and held groups, "Spend by
-  project" and "Slowest steps". "Time lost" groups lessons of every project into one text, so it
-  shows only to someone who sees every group and the projects of no group.
+  project" and "Slowest steps". "Time lost" groups lessons of every project into one text, and the
+  outcomes count every project's runs, so both show only to someone who sees every group and the
+  projects of no group.
+- **Totals of your projects:** for anyone who does not see every group, the key figures, the daily
+  spend, today's spend and the queue's counts are of their projects only, by a project page's
+  rules (the key figures from those projects' runs), and the group limits' sum is of their groups.
 - **Links cut too:** a row you see names no issue of another group's project, by the issue's
   repository: a run's parent issue, a queue item's blockers and the issues it waits on, and the
   issue an `unblock` item frees are dropped, and such an issue in a queue item's or a waiting row's
   reason reads "another group's issue", on Now and on a project's page.
-- **The engine's, for everyone:** numbers that name nothing: the key figures, the daily spend,
-  today's spend, the group limits' sum, the queue's counts, the outcomes, the stalls' times, the
-  last import, the pause and whether any lead limit is above 0.
+- **The engine's, for everyone:** the stalls' times, the last import, the pause and whether any
+  lead limit is above 0; and every number above for someone who sees every group and the projects
+  of no group.
 
 ## Live updates
 

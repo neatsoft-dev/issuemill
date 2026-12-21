@@ -317,10 +317,11 @@ app.route(
     keepChatImage: (userId, image, now) => keepChatImage(sql, userId, image, now),
     chatImage: (id, userId) => readChatImage(sql, id, userId),
     deleteChatImage: (id, userId) => deleteChatImage(sql, id, userId),
-    // Now is cut to the viewer's groups (`viewerOverview`). A viewer who sees every group shares
-    // one cached read; any other reads its own rows before the caps, uncached.
-    overview: (_now, viewer) =>
-      viewerOverview(sql, () => allProjectsOverview.get(ALL_PROJECTS), viewer, new Date()),
+    // Now is cut to the viewer's groups, or the selected group's rows (`viewerOverview`). A scope
+    // that sees every group shares one cached read; any other reads its own rows and totals before
+    // the caps, uncached.
+    overview: (_now, viewer, group) =>
+      viewerOverview(sql, () => allProjectsOverview.get(ALL_PROJECTS), viewer, new Date(), group),
     pushes: () => readPushStatus(sql),
     roleOf: (userId) => liveUserRole(sql, userId),
     // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).

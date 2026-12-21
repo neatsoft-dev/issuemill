@@ -499,8 +499,8 @@ export interface BannerFacts {
   /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
   todayMicros: number
   /**
-   * The sum of the daily limits of the groups that own an account, in whole dollars: the most
-   * the engine may spend today across them all. Each group stops at its own limit; nothing stops at
+   * The sum of the daily limits of the groups that own an account (on Now, of those the reader
+   * sees), in whole dollars: the most the engine may spend today across them all. Each group stops at its own limit; nothing stops at
    * this sum.
    */
   limitsUsd: number

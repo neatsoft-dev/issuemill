@@ -44,7 +44,8 @@ export const engineAdminModule: AdminApiModule = {
     createAdminEngineRoutes({
       limit,
       // The panel's shared read for a viewer who sees every group, else its own before the caps.
-      overview: (viewer) => viewerOverview(sql, engineOverview, viewer, now()),
+      // No group is selected, so the read is never `null`.
+      overview: async (viewer) => (await viewerOverview(sql, engineOverview, viewer, now()))!,
       // Every group's run, as the host sees it: the admin run page has no groups yet.
       run: (id) => readEngineRun(sql, id, now(), null),
     }),

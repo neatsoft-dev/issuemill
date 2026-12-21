@@ -90,7 +90,7 @@ export const CHATS_QUERY_INVALID = `Ask for chats with a run's id as run, or wit
 
 const RunId = type(`string.uuid`)
 
-/** The Projects and Limits pages' query: the selected group, a UUID of any version. */
+/** The Now, Projects and Limits pages' query: the selected group, a UUID of any version. */
 const ProjectsQuery = type({ "group?": `string.uuid` })
 
 /** The answer to a `group` that is no UUID. */
@@ -145,10 +145,11 @@ export interface EngineRouteDependencies {
   /** Deletes person `userId`'s unattached chat image `id`; whether it was there. */
   deleteChatImage(id: string, userId: number): Promise<boolean>
   /**
-   * Reads the overview of all projects as of `now`, cut to the projects of the groups `viewer` sees
-   * (docs/engine-overview.md, "Who sees what").
+   * Reads the overview of all projects as of `now`, cut to the projects of the groups `viewer` sees,
+   * or of `group` when given (docs/engine-overview.md, "Who sees what"); `null` when `viewer` is
+   * no member of `group`.
    */
-  overview(now: Date, viewer: EngineViewer): Promise<EngineOverview>
+  overview(now: Date, viewer: EngineViewer, group: string | null): Promise<EngineOverview | null>
   /** Reads the recorded push state and the latest test push request. */
   pushes(): Promise<EnginePushStatus>
   /** The person's role read live, never from the session; `null` when they are gone or blocked. */
@@ -215,6 +216,9 @@ export interface EngineRouteDependencies {
  * (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects the viewer's groups see.
+ *   `?group=<uuid>` keeps that group's projects, plus those of no group for an administrator, and
+ *   cuts its totals to them. A `group` that is no UUID is 400 without a read, and one the person is
+ *   no member of (deleted or unknown too) is 404 `GROUP_NOT_FOUND`. Other keys are ignored.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
  *   runs going now, lead limit, queued items, "Needs you" rows, 7-day spend and whether it is live,
  *   the engine's own pause and lead ceiling, which the Limits page sets, and who changed each
@@ -296,7 +300,16 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .use(dependencies.mutationGuards.signedIn)
     .use(dependencies.limit)
-    .get(`/overview`, async (c) => c.json(await dependencies.overview(now(), viewerOf(c))))
+    .get(`/overview`, async (c) => {
+      const query = ProjectsQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const overview = await dependencies.overview(now(), viewerOf(c), query.group ?? null)
+      return overview
+        ? c.json(overview)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
+    })
     .get(`/projects`, async (c) => {
       const query = ProjectsQuery(c.req.query())
       if (query instanceof type.errors) {

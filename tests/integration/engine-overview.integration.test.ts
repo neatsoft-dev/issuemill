@@ -464,8 +464,8 @@ Deno.test(`the panel and the admin app share one overview read in flight for a v
       return cache.get(`all`)
     }
     // The panel's overview dependency, wired as `index.ts` wires it.
-    const panel = (id: number) =>
-      viewerOverview(sql, shared, { id, role: UserRole.ADMIN }, new Date(FIXTURE_NOW))
+    const panel = async (id: number) =>
+      (await viewerOverview(sql, shared, { id, role: UserRole.ADMIN }, new Date(FIXTURE_NOW)))!
     const admin = async (id: number): Promise<EngineOverview> => {
       const routes = engineAdminModule.routes({
         sql,
@@ -1214,8 +1214,8 @@ Deno.test(`Now caps a viewer's runs, running runs and open queue items after cut
     expect(seen.runs.map((one) => one.project)).toEqual(Array(RUNS_SHOWN).fill(`seed`))
     expect(seen.runs[0].id).toBe(ownRunning[0])
     expect(seen.queue.open.map((item) => item.issue)).toEqual([`acme/seed#1`, `acme/seed#2`])
-    // The queue's counts stay the engine's.
-    expect(seen.queue.counts).toEqual({ queued: queue.length })
+    // The queue's counts are the viewer's groups' too.
+    expect(seen.queue.counts).toEqual({ queued: 2 })
   })
 })
 

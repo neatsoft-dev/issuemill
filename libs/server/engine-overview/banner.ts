@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import type { BannerFacts } from "@domain/engine"
 import { readPassActivePause } from "@server/engine-queue/own-settings.ts"
-import { readHeldGroups, readLimitsSum } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
 
@@ -32,14 +32,15 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
 /**
  * The facts the "Needs you" banner decides from: the pause a pass obeys and its end ({@link readPassActivePause}), the
  * sum of the group limits ({@link readLimitsSum}), the groups held by theirs ({@link readHeldGroups}), the runs and headless stalls of the last 24 hours, and the newest
- * imported session. On a project's page the runs are that project's; everything else is the
- * engine's, as on the old dashboard.
+ * imported session. On a project's page the runs are that project's; with `limits`, the sum is of
+ * the groups it sees; everything else is the engine's, as on the old dashboard.
  */
 export async function readBanner(
   sql: postgres.Sql,
   now: Date,
   todayMicros: number,
   project: string | null = null,
+  limits: GroupScope | null = null,
 ): Promise<BannerFacts> {
   const stalls = await readStalls(sql, new Date(now.getTime() - DAY_MS))
   // The sessions table, not v_sessions: the view sums every API call to answer.
@@ -51,7 +52,7 @@ export async function readBanner(
     paused: pause?.reason ?? null,
     pausedUntil: pause?.until?.toISOString() ?? null,
     todayMicros,
-    limitsUsd: await readLimitsSum(sql),
+    limitsUsd: await readLimitsSum(sql, limits),
     held: await readHeldGroups(sql, now),
     runs: await readRecentRuns(sql, now, project),
     stalls: stalls.map((at) => at.toISOString()),

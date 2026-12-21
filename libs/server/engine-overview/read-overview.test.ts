@@ -160,10 +160,11 @@ function seen(overview: EngineOverview) {
     spend: across.spend.map((row) => row.project),
     slowSteps: across.slowSteps.map((step) => step.project),
     timeLost: across.timeLost.length > 0,
+    outcomes: across.outcomes.length > 0,
   }
 }
 
-/** The parts that stay engine-wide whoever reads them. */
+/** The parts `scopedOverview` leaves as the overview it cuts has them. */
 function engineWide(overview: EngineOverview) {
   const { kpis, daily, todayMicros, empty, anyLeadLimit, now } = overview
   const { paused, todayMicros: bannerToday, limitsUsd, stalls, lastImport } = overview.banner
@@ -177,7 +178,6 @@ function engineWide(overview: EngineOverview) {
     banner: { paused, bannerToday, limitsUsd, stalls, lastImport },
     counts: overview.queue.counts,
     checkedAt: overview.waiting.checkedAt,
-    outcomes: overview.acrossProjects!.outcomes,
   }
 }
 
@@ -203,6 +203,7 @@ describe(`scopedOverview`, () => {
       spend: [`alpha`, `loose`],
       slowSteps: [`alpha`, `loose`],
       timeLost: false,
+      outcomes: false,
     })
     expect(engineWide(scoped)).toEqual(engineWide(fullOverview()))
   })
@@ -226,6 +227,7 @@ describe(`scopedOverview`, () => {
       spend: [`alpha`],
       slowSteps: [`alpha`],
       timeLost: false,
+      outcomes: false,
     })
     expect(engineWide(scoped)).toEqual(engineWide(fullOverview()))
   })
@@ -236,7 +238,7 @@ describe(`scopedOverview`, () => {
     expect(cached).toEqual(fullOverview())
   })
 
-  it(`shows an operator in no group no project, with the engine-wide numbers unchanged`, () => {
+  it(`shows an operator in no group no project and no outcomes, with the other numbers as read`, () => {
     const scoped = scopedOverview(fullOverview(), { groups: new Set(), unassigned: false }, GROUPS)
     expect(seen(scoped)).toEqual({
       projects: [],
@@ -250,6 +252,7 @@ describe(`scopedOverview`, () => {
       spend: [],
       slowSteps: [],
       timeLost: false,
+      outcomes: false,
     })
     expect(engineWide(scoped)).toEqual(engineWide(fullOverview()))
   })

@@ -64,19 +64,20 @@ export function projectDailySeries(
 
 /**
  * Spend per day by kind of session, for the last {@link DAILY_DAYS} engine days: of every session
- * (`v_daily_spend`), or of `project`'s, whose slugs are read with `known` project names.
+ * (`v_daily_spend`), or of the projects `counts` keeps, whose slugs are read with `known` project
+ * names.
  */
 export async function readDaily(
   sql: postgres.Sql,
   now: Date,
-  project: string | null = null,
+  counts?: (project: string) => boolean,
   known: readonly string[] = [],
 ): Promise<EngineDaily> {
   const days = localDays(now, DAILY_DAYS)
-  if (project !== null) {
+  if (counts !== undefined) {
     const since = zonedDateTime(days[0], `00:00`, engineTimeZone())
     const spend = await readSessionSpend(sql, { since, until: null })
-    return projectDailySeries(days, spend, (name) => name === project, known)
+    return projectDailySeries(days, spend, counts, known)
   }
   return await readDailyIn(sql, days, null)
 }
