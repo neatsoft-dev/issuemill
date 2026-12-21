@@ -910,9 +910,7 @@ or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs
 duplicate full runs only if the kept run can still replace every full check.
 
 The batch can also hold green heads blocked by main and red heads whose failed steps all
-failed on main. The pass reads main’s failed steps once per deciding commit. When more than
-100 PRs are open, a green PR linked to an issue by the gate sweep or its queue row can wait
-without an individual read because the duplicate check would hold it.
+failed on main. The pass reads main’s failed steps once per deciding commit.
 
 The dispatcher remembers the head of each PR waiting for a merge of main. A conflict or a
 previously diagnosed red head can wait without another individual read when another PR has
@@ -925,9 +923,10 @@ a clock old enough for recovery sends the PR through the usual fresh read. Every
 checks the PR and each issue's closure state afresh. Within a pass, PRs in the
 same repository share successful reads of the default branch and the open PR list. A successful
 merge clears both reads for that repository before close-out. Closing a PR whose changes already
-landed removes only that PR from the shared list. For PRs linked to issues, the pass asks for 101
-open PRs. If it sees more than 100, it cannot rule out another PR for the same issue and holds
-these merges even if it later closes a PR in that list.
+landed removes only that PR from the shared list. For PRs linked to issues, the pass reads
+open PRs in pages of 100, up to 1,000. Each page must agree on the total and contain distinct
+PRs. A failed or incomplete read, including any PR with more than 100 closing issues, holds
+the merge. The next candidate retries the read.
 
 The first row that applies decides. Every PR is read before the
 pass merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
@@ -954,7 +953,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
-| It has a linked issue and the repository has more than 100 open PRs           | Held until the list is complete              |
+| It has a linked issue and the open PR or closing issue list is incomplete    | Held until the list is complete              |
 | Another open PR by `ENGINE_OWNER` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | `mergeStateStatus` is `BEHIND`                                                 | Main merged in after merges if the repository still has its turn |

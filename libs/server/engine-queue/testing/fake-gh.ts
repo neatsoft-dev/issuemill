@@ -8,7 +8,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   BRANCH_PR_FIELDS,
   BUMP_PR_FIELDS,
-  CLOSING_PR_FIELDS,
+  type ClosingPull,
   CLOSURE_JQ,
   type CommitStatus,
   DELIVERY_PULL_JQ,
@@ -211,11 +211,8 @@ export interface FakeGh {
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
   raw: Map<string, string>
-  /**
-   * Open pull requests by repository as `CLOSING_PR_FIELDS` asks for them; a repository not here
-   * makes that read fail.
-   */
-  closingPulls: Map<string, unknown[]>
+  /** Open PRs by repository. Missing repositories fail the duplicate check. */
+  closingPulls: Map<string, ClosingPull[]>
   /**
    * The pull requests on a branch by `owner/repo:branch`, as `BRANCH_PR_FIELDS` asks for them;
    * none when missing, and a repository in `failing` makes the read fail.
@@ -527,11 +524,6 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.waitingPulls.get(repo) ?? [])
   }
-  if (args[0] === `pr` && args[1] === `list` && args.includes(CLOSING_PR_FIELDS)) {
-    const repo = args[3]
-    const list = fake.closingPulls.get(repo)
-    return list && !fake.failing.has(repo) ? json(list) : failed(`HTTP 502`)
-  }
   if (args[0] === `pr` && args[1] === `list` && args.includes(BRANCH_PR_FIELDS)) {
     const [repo, branch] = [args[3], args[5]]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
@@ -744,6 +736,27 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
     const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)
+    if (args[3]?.includes(`query ClosingPulls`)) {
+      const repo = `${owner}/${name}`
+      const list = fake.closingPulls.get(repo)
+      if (!list || fake.failing.has(repo)) return failed(`HTTP 502`)
+      const start = Number(args.find((arg) => arg.startsWith(`after=`))?.slice(6) ?? 0)
+      const end = start + 100
+      const nodes = list.slice(start, end).map((
+        { number, author, closingIssuesReferences: refs },
+      ) => ({
+        number,
+        author: author && { __typename: `User`, ...author },
+        closingIssuesReferences: {
+          nodes: refs.slice(0, 100),
+          totalCount: refs.length,
+          pageInfo: { hasNextPage: refs.length > 100 },
+        },
+      }))
+      const pageInfo = { hasNextPage: end < list.length, endCursor: String(end) }
+      const pullRequests = { nodes, pageInfo, totalCount: list.length }
+      return json({ data: { repository: { pullRequests } } })
+    }
     if (args[3]?.includes(`timelineItems`)) {
       const number = args.find((arg) => arg.startsWith(`number=`))?.slice(`number=`.length)
       const ref = `${owner}/${name}#${number}`

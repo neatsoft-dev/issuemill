@@ -170,6 +170,11 @@ export const SearchedPull = type({
 })
 export type SearchedPull = typeof SearchedPull.infer
 
+const ClosingIssues = type({
+  number: `number.integer > 0`,
+  repository: { name: `string > 0`, owner: { login: `string > 0` } },
+}).array()
+
 /** A pull request as the gate sweep reads it: its author, head, comments and what it closes. */
 export const GateView = type({
   title: `string`,
@@ -177,10 +182,7 @@ export const GateView = type({
   author: Login,
   headRefOid: `string`,
   comments: type({ author: Login, body: `string` }).array().or(`null`),
-  closingIssuesReferences: type({
-    number: `number.integer > 0`,
-    repository: { name: `string`, owner: { login: `string` } },
-  }).array().or(`null`),
+  closingIssuesReferences: ClosingIssues.or(`null`),
 })
 export type GateView = typeof GateView.infer
 
@@ -190,7 +192,13 @@ const GATE_FIELDS = `title url author { __typename login } headRefOid
   closingIssuesReferences(first: 100) {
     nodes { number repository { name owner { login } } } pageInfo { hasNextPage }
   }`
-const Actor = type({ __typename: `string`, login: `string` }).or(`null`)
+const Actor = type({
+  __typename: `'Bot' | 'EnterpriseUserAccount' | 'Mannequin' | 'Organization' | 'User'`,
+  login: `string > 0`,
+}).or(`null`)
+// GraphQL's Bot.login lacks the [bot] suffix gh adds. Never treat it as a user.
+const user = (actor: typeof Actor.infer) =>
+  actor?.__typename === `User` ? { login: actor.login } : null
 const GateNode = type({
   author: Actor,
   comments: {
@@ -286,17 +294,47 @@ export type BumpView = typeof BumpView.infer
 /** A pull request's changed files as {@link GitHub.pullFiles} reads them. */
 const PullFiles = type({ files: type({ path: `string` }).array() })
 
-/** The fields {@link GitHub.closingPulls} reads of a repository's open pull requests. */
-export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
+/** The duplicate check needs all open PRs, including complete issue lists. */
+const CLOSING_QUERY = `query ClosingPulls($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, states: OPEN, after: $after) {
+      totalCount pageInfo { hasNextPage endCursor }
+      nodes {
+        number author { __typename login }
+        closingIssuesReferences(first: 100) {
+          totalCount pageInfo { hasNextPage }
+          nodes { number repository { name owner { login } } }
+        }
+      }
+    }
+  }
+}`
 
-/** An open pull request as {@link GitHub.closingPulls} reads it: who opened it, what it closes. */
-const ClosingPull = type({ number: `number.integer > 0`, author: Login }).and(Closing)
+const ClosingPage = type({
+  data: {
+    repository: {
+      pullRequests: {
+        totalCount: `number.integer >= 0`,
+        pageInfo: { hasNextPage: `boolean`, endCursor: `string | null` },
+        nodes: type({
+          number: `number.integer > 0`,
+          author: Actor,
+          closingIssuesReferences: {
+            totalCount: `number.integer >= 0`,
+            pageInfo: { hasNextPage: `boolean` },
+            nodes: ClosingIssues,
+          },
+        }).array(),
+      },
+    },
+  },
+  "errors?": `never`,
+})
 
-export const CLOSING_PULL_LIMIT = 100
-
-export interface ClosingPulls {
-  rows: (typeof ClosingPull.infer)[]
-  truncated: boolean
+export interface ClosingPull {
+  number: number
+  author: GateView[`author`]
+  closingIssuesReferences: typeof ClosingIssues.infer
 }
 
 /** The fields {@link GitHub.pullsOnBranch} reads of the pull requests on one branch. */
@@ -1097,8 +1135,8 @@ export interface GitHub {
    * Throws on any failure but a 404 or 410, and on an answer it cannot read.
    */
   issueClosure(ref: string): Promise<IssueClosure>
-  /** Read one past 100 so a partial list cannot rule out another PR for the same issue. */
-  closingPulls(repo: string): Promise<ClosingPulls>
+  /** Throws unless all open PRs and their closing issues could be read. */
+  closingPulls(repo: string): Promise<ClosingPull[]>
   /** Comments `body` on the issue `ref`; throws when `gh` fails. */
   commentIssue(ref: string, body: string): Promise<void>
   /**
@@ -1201,6 +1239,21 @@ export function ghCli(exec: Exec): GitHub {
   }
   const gh = async <T>(args: string[], shape: (data: unknown) => T | type.errors): Promise<T> =>
     (await run(args, shape))[0]
+  const openPullPage = (query: string, repo: string, after: string | null) => {
+    const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
+    const args = [
+      `api`,
+      `graphql`,
+      `-f`,
+      `query=${query}`,
+      `-f`,
+      `owner=${owner}`,
+      `-f`,
+      `name=${name}`,
+    ]
+    if (after) args.push(`-f`, `after=${after}`)
+    return args
+  }
   const view = (ref: string, fields: string) => {
     const [repo, n] = parts(ref)
     return [`issue`, `view`, n, `-R`, repo, `--json`, fields]
@@ -1484,9 +1537,6 @@ export function ghCli(exec: Exec): GitHub {
         if (
           comments.pageInfo.hasPreviousPage || closingIssuesReferences.pageInfo.hasNextPage
         ) return null
-        // GraphQL's Bot.login lacks the [bot] suffix gh adds. Never treat it as a user.
-        const user = (actor: typeof Actor.infer) =>
-          actor?.__typename === `User` ? { login: actor.login } : null
         return GateView({
           ...node,
           author: user(node.author),
@@ -1707,21 +1757,10 @@ export function ghCli(exec: Exec): GitHub {
       return activity
     },
     async mergeSnapshots(repo) {
-      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
       const snapshots = new Map<string, typeof MergeSnapshot.infer>()
       let after: string | null = null
       for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
-        const args = [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${MERGE_SNAPSHOTS_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-        ]
-        if (after) args.push(`-f`, `after=${after}`)
+        const args = openPullPage(MERGE_SNAPSHOTS_QUERY, repo, after)
         const { data } = await gh(args, MergePage)
         const { nodes, pageInfo } = data.repository.pullRequests
         for (const node of nodes) {
@@ -2017,24 +2056,42 @@ export function ghCli(exec: Exec): GitHub {
       return { state: answer[1] as IssueState, reason: answer[2] || null }
     },
     async closingPulls(repo) {
-      const [checked] = parts(`${repo}#1`)
-      const limit = CLOSING_PULL_LIMIT
-      const rows = await gh(
-        [
-          `pr`,
-          `list`,
-          `-R`,
-          checked,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(limit + 1),
-          `--json`,
-          CLOSING_PR_FIELDS,
-        ],
-        ClosingPull.array(),
-      )
-      return { rows, truncated: rows.length > limit }
+      const pulls = new Map<number, ClosingPull>()
+      const cursors = new Set<string>()
+      let after: string | null = null
+      let expected: number | undefined
+      for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
+        const args = openPullPage(CLOSING_QUERY, repo, after)
+        const { data } = await gh(args, ClosingPage)
+        const { nodes, pageInfo, totalCount } = data.repository.pullRequests
+        expected ??= totalCount
+        if (expected !== totalCount || nodes.length !== Math.min(100, expected - offset)) {
+          throw new Error(`inconsistent open PR count in ${repo}`)
+        }
+        for (const { number, author, closingIssuesReferences: issues } of nodes) {
+          if (pulls.has(number)) throw new Error(`duplicate open PR ${repo}#${number}`)
+          const refs = new Set(
+            issues.nodes.map(({ repository, number }) =>
+              `${repository.owner.login}/${repository.name}#${number}`.toLowerCase()
+            ),
+          )
+          if (
+            issues.pageInfo.hasNextPage || issues.nodes.length !== issues.totalCount ||
+            refs.size !== issues.totalCount
+          ) {
+            throw new Error(`incomplete closing issues for ${repo}#${number}`)
+          }
+          pulls.set(number, { number, author: user(author), closingIssuesReferences: issues.nodes })
+        }
+        if (pageInfo.hasNextPage !== (pulls.size < expected)) {
+          throw new Error(`inconsistent open PR count in ${repo}`)
+        }
+        if (!pageInfo.hasNextPage) return [...pulls.values()]
+        after = pageInfo.endCursor
+        if (!after || cursors.has(after)) throw new Error(`invalid open PR cursor`)
+        cursors.add(after)
+      }
+      throw new Error(`more than ${OPEN_PULLS_MAX} open PRs`)
     },
     commentIssue(ref, body) {
       const [repo, n] = parts(ref)

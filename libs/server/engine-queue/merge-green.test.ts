@@ -5,7 +5,6 @@ import { groupLimitStop } from "@domain/engine"
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import {
-  CLOSING_PR_FIELDS,
   DELIVERY_PULL_JQ,
   ghCli,
   type MainCommit,
@@ -1777,7 +1776,7 @@ const snapshot = (over = {}, state = `PENDING`) => ({
 function batch(fake: FakeGh, nodes: unknown[], reads: string[] = []) {
   const exec = fake.exec
   fake.exec = (args, opts) => {
-    if (!args[4]?.includes(`pullRequests(first:`)) return exec(args, opts)
+    if (!args[4]?.includes(`mergeStateStatus`)) return exec(args, opts)
     reads.push(args[8])
     const stdout = JSON.stringify({ data: { repository: { pullRequests: { nodes, pageInfo } } } })
     return Promise.resolve({ success: true, stdout, stderr: ``, code: 0 })
@@ -1898,27 +1897,23 @@ for (const state of [`CONFLICTING`, `FAILURE`, `SUCCESS`, `new head`]) {
   })
 }
 
-Deno.test(`#1566 only a known same-repo issue and over 100 open PRs hold a green batch`, async () => {
+Deno.test(`#1711 a large green batch still checks the individual head and owner`, async () => {
   for (
-    const [count, item, builtFor, held, checks = MERGING] of [
-      [101, PR, `${REPO}#1`, true],
-      [101, `${REPO}#1`, null, true],
-      [100, PR, `${REPO}#1`, false],
-      [101, PR, null, false],
-      [101, PR, NEXT, false],
-      [101, PR, PR, false],
-      [101, PR, `${REPO}#1`, false, WOODPECKER_RULE],
-    ] as const
+    const stale of [
+      { headRefOid: OTHER, comments: [passed(OTHER)] },
+      { author: { login: `stranger` } },
+      { statusCheckRollup: [status(CI, `PENDING`)] },
+    ]
   ) {
-    const { fake, log, writes } = await run([candidate({ item, builtFor, checks })], (gh) => {
-      const nodes = Array.from({ length: count }, (_, i) => snapshot({ number: i + 5 }))
+    const { fake, writes } = await run([candidate({ builtFor: `${REPO}#1` })], (gh) => {
+      const nodes = Array.from({ length: 101 }, (_, i) => snapshot({ number: i + 5 }))
       nodes[0] = snapshot({}, `SUCCESS`)
       batch(gh, nodes)
-      gh.mergeViews.set(PR, view({ headRefOid: OTHER }))
+      gh.mergeViews.set(PR, view(stale))
+      gh.restIssues.set(`${REPO}#1`, openRest(1))
     })
-    expect(mergeReads(fake, PR)).toBe(held ? 0 : 1)
-    if (held) expect(fake.calls).toEqual([])
-    expect(log[0]).toContain(held ? `more than 100 open PRs` : `head moved`)
+    expect(mergeReads(fake, PR)).toBe(1)
+    expect(repoReads(fake).pulls).toEqual([])
     expect(writes).toEqual([])
   }
 })
@@ -3676,7 +3671,8 @@ const closingRef = (n: number, repo = REPO) => ({
 function repoReads(fake: FakeGh) {
   return {
     main: fake.calls.filter((a) => a[4]?.includes(`history(first:`)).map((a) => a[8]),
-    pulls: fake.calls.filter((a) => a.includes(CLOSING_PR_FIELDS)).map((a) => a[4]),
+    pulls: fake.calls.filter((a) => a[4]?.includes(`query ClosingPulls`))
+      .map((a) => `${a[6].slice(6)}/${a[8].slice(5)}`),
   }
 }
 
@@ -3851,20 +3847,24 @@ Deno.test(`another open PR by someone else for the same issue does not hold the 
   expect(writes).toEqual([mergeOf()])
 })
 
-Deno.test(`#1595: 100 open PRs allow a merge but 101 hold even without a visible rival`, async () => {
-  for (const length of [100, 101]) {
-    const { log, writes } = await closingRun(openRest(1), (gh) => {
+Deno.test(`#1711 only a rival on the second page holds a linked PR in a large repository`, async () => {
+  for (const rival of [false, true]) {
+    const { fake, log, writes } = await closingRun(openRest(1), (gh) => {
+      const nodes = Array.from({ length: 101 }, (_, i) => snapshot({ number: i + 5 }))
+      nodes[0] = snapshot({}, `SUCCESS`)
+      batch(gh, nodes)
       gh.closingPulls.set(
         REPO,
-        Array.from({ length }, (_, i) => ({
+        Array.from({ length: 101 }, (_, i) => ({
           number: i + 5,
           author: { login: `acme` },
-          closingIssuesReferences: [],
+          closingIssuesReferences: rival && i === 100 ? [closingRef(1)] : [],
         })),
       )
     })
-    expect(writes).toEqual(length === 100 ? [mergeOf()] : [])
-    if (length === 101) expect(log[0]).toContain(`held: more than 100 open PRs in ${REPO}`)
+    expect(repoReads(fake).pulls).toEqual([REPO, REPO])
+    expect(writes).toEqual(rival ? [] : [mergeOf()])
+    if (rival) expect(log[0]).toContain(`${REPO}#105 is open for the same issue`)
   }
 })
 
@@ -4660,7 +4660,7 @@ Deno.test(`pipeline cleanup needs a pending wip or full check on the owner's PR`
   expect(attempts).toEqual([[REPO, 5, HEAD], [REPO, 5, HEAD], [REPO, 5, HEAD]])
 })
 
-for (const scenario of [`no rival`, `another rival`, `failed close`, `truncated list`]) {
+for (const scenario of [`no rival`, `another rival`, `failed close`, `second page`]) {
   Deno.test(`#1595: a deferred conflict updates the cached open PRs with ${scenario}`, async () => {
     const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER })
     const next = `${REPO}#6`
@@ -4681,7 +4681,7 @@ for (const scenario of [`no rival`, `another rival`, `failed close`, `truncated 
         gh.pulls.set(REPO, [{ number: 7, author, title: `stack`, mergeCommit: { oid: OTHER } }])
         gh.mergeViews.set(`${REPO}#7`, view({ state: `MERGED` }))
         if (scenario === `failed close`) gh.refused.add(`close ${PR}`)
-        const length = scenario === `truncated list` ? 100 : 0
+        const length = scenario === `second page` ? 100 : 0
         gh.closingPulls.set(REPO, [
           { number: 5, author, ...linked },
           ...scenario === `another rival` ? [{ number: 9, author, ...linked }] : [],
@@ -4695,11 +4695,12 @@ for (const scenario of [`no rival`, `another rival`, `failed close`, `truncated 
       fakes,
     )
     expect(writes[0].slice(1, 4)).toEqual([`pr`, `close`, `5`])
-    expect(mergesOf(writes)).toEqual(scenario === `no rival` ? [mergeOf(`6`)] : [])
+    expect(mergesOf(writes)).toEqual(
+      scenario === `no rival` || scenario === `second page` ? [mergeOf(`6`)] : [],
+    )
     if (scenario === `another rival`) expect(log.at(-1)).toContain(`${REPO}#9 is open`)
     if (scenario === `failed close`) expect(log.at(-1)).toContain(`${PR} is open`)
-    if (scenario === `truncated list`) expect(log.at(-1)).toContain(`more than 100 open PRs`)
-    expect(repoReads(fake).pulls).toEqual([REPO])
+    expect(repoReads(fake).pulls).toEqual(scenario === `second page` ? [REPO, REPO] : [REPO])
   })
 }
 

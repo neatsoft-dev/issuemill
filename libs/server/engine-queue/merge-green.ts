@@ -32,8 +32,7 @@ import { fullCiPace } from "./full-ci-pace.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import {
   checkState,
-  CLOSING_PULL_LIMIT,
-  type ClosingPulls,
+  type ClosingPull,
   type GitHub,
   type MainCommit,
   type MergeView,
@@ -707,7 +706,7 @@ interface MergeSweep extends MergeDeps {
   pace: ReturnType<typeof fullCiPace>
   commits: Map<string, MainCommit[]>
   mainFailures: Map<MainCommit, Set<string>>
-  pulls: Map<string, ClosingPulls>
+  pulls: Map<string, ClosingPull[]>
 }
 
 /**
@@ -1033,7 +1032,7 @@ async function closeLanded(
   await github.closePull(pr.pr, body)
   const repo = repoOf(pr.pr)
   const cached = pulls.get(repo)
-  if (cached) cached.rows = cached.rows.filter((row) => `${repo}#${row.number}` !== pr.pr)
+  if (cached) pulls.set(repo, cached.filter((row) => `${repo}#${row.number}` !== pr.pr))
   for (const issue of toClose) await github.closeIssue(issue, body)
   return `closed: already landed in ${ref}`
 }
@@ -1385,9 +1384,6 @@ async function settleBehindPull(
   return [`${pr.pr} ${await settleBehind(pr, view, deps, behindUpdated)}`]
 }
 
-const tooManyPulls = (repo: string) =>
-  `more than ${CLOSING_PULL_LIMIT} open PRs in ${repo}, cannot rule out another for the same issue`
-
 /** Share successful reads until a merge changes the repository's default branch. */
 async function readMain(repo: string, deps: MergeSweep): Promise<MainRead> {
   const commits = deps.commits.get(repo) ?? await deps.github.mainCommits(repo).catch(messageOf)
@@ -1433,10 +1429,6 @@ async function snapshotDecision(pr: MergeCandidate, deps: MergeSweep) {
     rollup.state === MAIN_GREEN && checks.every((check) => GREEN.includes(checkState(check))) &&
     !checksHold(checks, pr.checks)
   ) {
-    if (
-      snapshots.size > CLOSING_PULL_LIMIT &&
-      (pr.item !== pr.pr || prIssues(pr.pr, [], pr.builtFor).length > 0)
-    ) return { line: `held: ${tooManyPulls(repo)}`, checks, pending: false }
     const why = mainHold(await readMain(repo, deps), pr)
     if (why) return { line: `held: ${why}`, checks, pending: false }
     return pull.mergeStateStatus === `BEHIND` ? Defer.Behind : Defer.Merge
@@ -1612,10 +1604,9 @@ const UNWANTED: ReadonlyMap<string, string> = new Map([
  * issue closed as not planned or as a duplicate, since its work is not wanted; an issue that is
  * gone; or another open PR by the owner that closes one of them, since two PRs for one issue need a
  * person to choose. An issue closed as completed holds nothing: the work may still land. Another
- * author's PR never merges here, so it holds nothing either. A failed read or a list of more
- * than 100 open PRs holds the merge. Reads nothing
- * when `pr` has no issue. Another PR's closing issues listed under a renamed repository's new
- * name count under `pr`'s.
+ * author's PR never merges here, so it holds nothing either. A failed or incomplete read holds
+ * the merge. Reads nothing when `pr` has no issue. Another PR's closing issues listed under a
+ * renamed repository's new name count under `pr`'s.
  */
 async function issuesHold(
   { github, pulls: openPulls }: MergeSweep,
@@ -1634,8 +1625,7 @@ async function issuesHold(
   const pulls = openPulls.get(repo) ?? await github.closingPulls(repo).catch(messageOf)
   if (typeof pulls === `string`) return `the open PRs of ${repo} could not be read: ${pulls}`
   openPulls.set(repo, pulls)
-  if (pulls.truncated) return tooManyPulls(repo)
-  for (const other of pulls.rows) {
+  for (const other of pulls) {
     const ref = `${repo}#${other.number}`
     if (ref === pr || other.author?.login !== install().owner) continue
     const same = prIssues(ref, other.closingIssuesReferences, null, listedAs)
