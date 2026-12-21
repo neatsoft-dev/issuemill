@@ -958,7 +958,7 @@ export default {
     "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise toujours le compte de son propre projet et n’emprunte jamais celui d’un autre.",
   "HiwLimits.decidesTitle": "Comment il décide",
   "HiwLimits.decides1":
-    "La journée commence quand votre propre journée commence. Un plafond peut aller de 0 $ à 1 000 $, et un plafond de 0 $ ne lance rien pour ce compte.",
+    "La journée commence quand votre propre journée commence. Un plafond peut être n’importe quel nombre entier de dollars, à partir de 0 $, et un plafond de 0 $ ne lance rien pour ce compte.",
   "HiwLimits.decides2":
     "Quand un compte atteint son plafond, seuls ses projets cessent de lancer des exécutions ; les autres comptes continuent. Toute exécution qui dépasse 100 $ vous envoie une notification urgente.",
   "HiwLimits.decides3":

@@ -223,7 +223,7 @@ export default {
   "Reason.GROUP_CHANGED":
     "Die Gruppe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.GROUP_LIMIT_INVALID":
-    "Wähle eine Gruppe und einen ganzen Dollarbetrag von 0 bis 1000. Es wurde nichts gespeichert.",
+    "Wähle eine Gruppe und einen ganzen Dollarbetrag, 0 oder mehr. Es wurde nichts gespeichert.",
   "Reason.GROUP_LIMIT_CHANGED":
     "Das Tageslimit der Gruppe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.ACCOUNT_OTHER_GROUP":

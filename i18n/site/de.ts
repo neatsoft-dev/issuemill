@@ -952,7 +952,7 @@ export default {
     "Jedes Konto deckt die Projekte ab, die sich damit anmelden. Ein Lauf nutzt immer das Konto seines eigenen Projekts und leiht sich nie ein anderes.",
   "HiwLimits.decidesTitle": "Wie es entscheidet",
   "HiwLimits.decides1":
-    "Der Tag beginnt, wenn dein eigener Tag beginnt. Ein Limit kann zwischen 0 $ und 1.000 $ liegen, und mit einem Limit von 0 $ startet für dieses Konto nichts.",
+    "Der Tag beginnt, wenn dein eigener Tag beginnt. Ein Limit kann jeder ganze Dollarbetrag ab 0 $ sein, und mit einem Limit von 0 $ startet für dieses Konto nichts.",
   "HiwLimits.decides2":
     "Erreicht ein Konto sein Limit, starten nur seine Projekte keine Läufe mehr; die anderen Konten machen weiter. Jeder einzelne Lauf, der 100 $ überschreitet, schickt dir eine dringende Benachrichtigung.",
   "HiwLimits.decides3":

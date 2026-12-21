@@ -14,8 +14,7 @@ import { usd } from "./engine-overview-text.ts"
 /** Every fixed string of a daily limit's field and its toasts, in the spec's words. */
 export const BUDGET_TEXT = {
   /** The API's own words for a limit it refuses (`GROUP_LIMIT_INVALID`). */
-  budgetInvalid:
-    `Choose a whole number of dollars from 0 to ${MAX_DAILY_LIMIT_USD}. Nothing was saved.`,
+  budgetInvalid: `Choose a whole number of dollars, 0 or more. Nothing was saved.`,
   budgetFailed: `Couldn't change the daily limit. Check your connection, then try again.`,
   budgetAlready: `It was set elsewhere already, so there is nothing to undo.`,
   budgetToday: (today: string) => `${today} spent today.`,
@@ -23,8 +22,8 @@ export const BUDGET_TEXT = {
 } as const
 
 /**
- * The whole dollars a typed limit means, from 0 to {@link MAX_DAILY_LIMIT_USD}: digits, with an
- * optional leading `$`, thousands commas and a zero fraction, as the page writes the limit
+ * The whole dollars a typed limit means, 0 or more up to {@link MAX_DAILY_LIMIT_USD}: digits, with
+ * an optional leading `$`, thousands commas and a zero fraction, as the page writes the limit
  * (`$1,000`). `null` for anything else.
  */
 export function parseBudget(text: string): number | null {

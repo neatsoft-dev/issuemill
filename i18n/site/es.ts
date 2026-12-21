@@ -945,7 +945,7 @@ export default {
     "Cada cuenta cubre los proyectos que inician sesión con ella. Una ejecución siempre usa la cuenta de su propio proyecto y nunca toma prestada la de otro.",
   "HiwLimits.decidesTitle": "Cómo decide",
   "HiwLimits.decides1":
-    "El día empieza cuando empieza tu propio día. Un límite puede ir de 0 $ a 1000 $, y con un límite de 0 $ no se lanza nada en esa cuenta.",
+    "El día empieza cuando empieza tu propio día. Un límite puede ser cualquier cantidad entera de dólares, desde 0 $, y con un límite de 0 $ no se lanza nada en esa cuenta.",
   "HiwLimits.decides2":
     "Cuando una cuenta alcanza su límite, solo sus proyectos dejan de lanzar ejecuciones; las demás cuentas siguen. Cualquier ejecución que supere los 100 $ te envía una notificación urgente.",
   "HiwLimits.decides3":

@@ -1,6 +1,6 @@
 import type { AccountErrorCode } from "./account.ts"
 import type { AskAnswerErrorCode } from "./answer.ts"
-import { type GroupLimitErrorCode, MAX_DAILY_LIMIT_USD } from "./budget.ts"
+import type { GroupLimitErrorCode } from "./budget.ts"
 import type { ChatErrorCode } from "./chat.ts"
 import { type CeilingErrorCode, MAX_LEAD_CEILING } from "./ceiling.ts"
 import {
@@ -107,7 +107,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   PROJECT_NOT_FOUND: `Project not found`,
   LEAD_LIMIT_INVALID: `Choose a whole number from 0 to ${MAX_PROJECT_LEADS}. Nothing was saved.`,
   GROUP_LIMIT_INVALID:
-    `Choose a group and a whole number of dollars from 0 to ${MAX_DAILY_LIMIT_USD}. Nothing was saved.`,
+    `Choose a group and a whole number of dollars, 0 or more. Nothing was saved.`,
   PAUSE_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,

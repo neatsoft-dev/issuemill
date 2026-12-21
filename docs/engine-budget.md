@@ -20,7 +20,7 @@ member of (`group_members`), else 404 `GROUP_NOT_FOUND`, as for any group outsid
 
 | Answer | Code                  | When                                                                                       |
 | ------ | --------------------- | ------------------------------------------------------------------------------------------ |
-| 400    | `GROUP_LIMIT_INVALID` | The payload is not exactly `{ group, value, expected }` with `value` a whole number 0–1000. |
+| 400    | `GROUP_LIMIT_INVALID` | The payload is not exactly `{ group, value, expected }` with `value` a whole number, 0 or more. |
 | 404    | `GROUP_NOT_FOUND`     | The group does not exist or is not one of yours.                                           |
 | 409    | `GROUP_LIMIT_CHANGED` | The limit now is not `expected`; `details.current` holds it.                               |
 | 200    |                       | `{ group, limitUsd, previous, todayMicros }`: the limit now, the one before, today's spend. |

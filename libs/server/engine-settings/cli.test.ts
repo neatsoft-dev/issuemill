@@ -163,7 +163,7 @@ Deno.test(`a limit that changed since the read is refused with the limit now and
 })
 
 Deno.test(`a value the API's body refuses exits 1 without calling a setter`, async () => {
-  for (const value of [`abc`, `1.5`, `-1`, `99999999`]) {
+  for (const value of [`abc`, `1.5`, `-1`, `2147483648`]) {
     const { store, calls } = fakeStore()
     const outcome = await run(`set group-limit ${value} --group Personal`, store)
     expect(outcome.code).toBe(1)
@@ -299,6 +299,13 @@ Deno.test(`group-limit sets the named group's limit with its limit now as expect
     .toEqual([[PERSONAL, 200, 150, 7], [WORK, 0, 0, 7]])
 })
 
+Deno.test(`group-limit has no business maximum: 3000 and the INT4 column's largest value are set`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  expect((await run(`set group-limit 3000 --group Personal`, store)).code).toBe(0)
+  expect((await run(`set group-limit 2147483647 --group Personal`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args[1])).toEqual([3000, 2147483647])
+})
+
 Deno.test(`group-limit without a group, of an unknown or ambiguous one, or a bad value exits 1 unwritten`, async () => {
   const cases: [string, string][] = [
     [`set group-limit 200`, `group-limit needs --group`],
@@ -309,7 +316,7 @@ Deno.test(`group-limit without a group, of an unknown or ambiguous one, or a bad
     ],
     [`set group-limit 200 --group Twin`, `2 groups are called "Twin"`],
     [`set group-limit off --group Personal`, `Choose a group and a whole number`],
-    [`set group-limit 99999999 --group Personal`, `Choose a group and a whole number`],
+    [`set group-limit 2147483648 --group Personal`, `Choose a group and a whole number`],
   ]
   for (const [line, error] of cases) {
     const { store, calls } = fakeStore()

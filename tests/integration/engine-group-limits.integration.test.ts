@@ -337,6 +337,23 @@ async function written(sql: postgres.Sql) {
 
 const body = (group: string, value: unknown, expected: unknown) => ({ group, value, expected })
 
+Deno.test(`a group's limit has no business maximum: 3000 and the INT4 largest are stored, and the limits sum past INT4`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    const call = engineCalls(app, admin, () => NOW)
+    const big = await call(`engine.group.limit`, body(mine, 3000, 1000))
+    expect((await big.json()).limitUsd).toBe(3000)
+    const top = await call(`engine.group.limit`, body(mine, 2147483647, 3000))
+    expect((await top.json()).limitUsd).toBe(2147483647)
+    await sql`UPDATE group_daily_limits SET usd = 2147483647 WHERE group_id = ${other}`
+    expect(await readLimitsSum(app)).toBe(4294967294)
+    const over = await call(`engine.group.limit`, body(mine, 2147483648, 2147483647))
+    expect(over.status).toBe(400)
+    await expect(sql`UPDATE group_daily_limits SET usd = -1 WHERE group_id = ${mine}`).rejects
+      .toThrow()
+  })
+})
+
 Deno.test(`an administrator sets their group's limit with its audit row, Limits shows today's spend against it, and Undo restores it`, async () => {
   await withSchema(async (sql, app) => {
     const { admin, mine } = await twoGroups(sql)

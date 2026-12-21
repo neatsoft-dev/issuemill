@@ -182,8 +182,7 @@ export default {
   "Reason.ACCOUNT_CHANGED": "你打开此页面后账号已更改。未保存任何内容。",
   "Reason.GROUP_INVALID": "请选择一个分组及其中的一个账户。未保存任何内容。",
   "Reason.GROUP_CHANGED": "自你打开此页面后，分组已更改。未保存任何内容。",
-  "Reason.GROUP_LIMIT_INVALID":
-    "请选择一个分组，以及 0 到 1000 之间的整数美元金额。未保存任何内容。",
+  "Reason.GROUP_LIMIT_INVALID": "请选择一个分组，以及 0 或更大的整数美元金额。未保存任何内容。",
   "Reason.GROUP_LIMIT_CHANGED": "你打开此页面后，分组的每日上限已被更改。未保存任何内容。",
   "Reason.ACCOUNT_OTHER_GROUP":
     "此账户属于与项目不同的分组。请选择该项目分组中的账户。未保存任何内容。",

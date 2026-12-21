@@ -2962,7 +2962,7 @@ CREATE INDEX idx_project_accounts_group ON project_accounts (group_id);
 -- projects start no new run once today's runs of them cost it. A group with no row has 0.
 CREATE TABLE group_daily_limits (
     group_id UUID PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
-    usd INT4 NOT NULL CHECK (usd BETWEEN 0 AND 1000),
+    usd INT4 NOT NULL CHECK (usd >= 0),
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );

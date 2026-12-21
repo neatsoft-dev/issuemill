@@ -207,7 +207,7 @@ export default {
   "Reason.GROUP_CHANGED":
     "このページを開いた後にグループが変更されました。何も保存されていません。",
   "Reason.GROUP_LIMIT_INVALID":
-    "グループと、0から1000までの整数のドル額を選んでください。何も保存されていません。",
+    "グループと、0以上の整数のドル額を選んでください。何も保存されていません。",
   "Reason.GROUP_LIMIT_CHANGED":
     "このページを開いた後にグループの1日の上限が変更されました。何も保存されていません。",
   "Reason.ACCOUNT_OTHER_GROUP":

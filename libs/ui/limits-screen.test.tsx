@@ -847,7 +847,7 @@ describe(`A group's daily limit field`, () => {
     expect(calls.saved).toEqual([])
   })
 
-  for (const typed of [`abc`, `1001`, `150.5`, `-1`, `1e3`, `99999`]) {
+  for (const typed of [`abc`, `150.5`, `-1`, `1e3`, `2147483648`]) {
     it(`refuses "${typed}" without sending it and keeps the field open with how to fix it`, async () => {
       const calls = await mount()
       await type(typed)
@@ -858,20 +858,23 @@ describe(`A group's daily limit field`, () => {
       const said = document.getElementById(field()!.getAttribute(`aria-describedby`)!)
       expect(said?.textContent).toBe(BUDGET_TEXT.budgetInvalid)
       expect(said?.textContent).toBe(
-        `Choose a whole number of dollars from 0 to 1000. Nothing was saved.`,
+        `Choose a whole number of dollars, 0 or more. Nothing was saved.`,
       )
     })
   }
 
-  it(`accepts 0 and 1000, the ends of the range`, async () => {
+  it(`accepts 0, 3000 and the largest whole number the database holds, with no business maximum`, async () => {
     const calls = await mount()
     await type(`0`)
     await press(`Enter`, field())
     await settle()
-    await type(`1000`)
+    await type(`3,000`)
     await press(`Enter`, field())
     await settle()
-    expect(calls.saved).toEqual([0, 1000])
+    await type(`2147483647`)
+    await press(`Enter`, field())
+    await settle()
+    expect(calls.saved).toEqual([0, 3000, 2147483647])
   })
 
   it(`after a conflict shows the limit now in the open field once the read has it, and Enter keeps it`, async () => {

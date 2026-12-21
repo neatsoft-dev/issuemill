@@ -1690,6 +1690,17 @@ describe(`engine.group.limit over POST /api/call`, () => {
       .toEqual([[OWN_GROUP, 120, 300, NOW]])
   })
 
+  it(`sets a group limit of 3000 and of the largest whole number the database holds`, async () => {
+    const { call, groupLimitSets } = harness()
+    let expected = 300
+    for (const value of [3000, 2147483647]) {
+      expect((await call(`engine.group.limit`, groupLimit(OWN_GROUP, value, expected))).status)
+        .toBe(200)
+      expected = value
+    }
+    expect(groupLimitSets.map(([, value]) => value)).toEqual([3000, 2147483647])
+  })
+
   it(`undoes a group limit with the same call, the two numbers swapped`, async () => {
     const { call } = harness()
     await call(`engine.group.limit`, groupLimit(SPARE_GROUP, 40, 0))
@@ -1729,11 +1740,11 @@ describe(`engine.group.limit over POST /api/call`, () => {
     })
   })
 
-  it(`answers 400 GROUP_LIMIT_INVALID to a body with no group id or no whole number of dollars from 0 to 1000, setting nothing`, async () => {
+  it(`answers 400 GROUP_LIMIT_INVALID to a body with no group id or no whole number of dollars of 0 or more, setting nothing`, async () => {
     const { call, groupLimitSets } = harness()
     const bodies = [
       groupLimit(OWN_GROUP, -1, 300),
-      groupLimit(OWN_GROUP, 1001, 300),
+      groupLimit(OWN_GROUP, 2147483648, 300),
       groupLimit(OWN_GROUP, 1.5, 300),
       groupLimit(OWN_GROUP, `150`, 300),
       groupLimit(OWN_GROUP, 150, -1),

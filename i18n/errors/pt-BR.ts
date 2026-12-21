@@ -208,7 +208,7 @@ export default {
   "Reason.GROUP_INVALID": "Escolha um grupo e uma das contas dele. Nada foi salvo.",
   "Reason.GROUP_CHANGED": "O grupo mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.GROUP_LIMIT_INVALID":
-    "Escolha um grupo e um valor inteiro em dólares de 0 a 1000. Nada foi salvo.",
+    "Escolha um grupo e um valor inteiro em dólares, 0 ou mais. Nada foi salvo.",
   "Reason.GROUP_LIMIT_CHANGED":
     "O limite diário do grupo mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.ACCOUNT_OTHER_GROUP":

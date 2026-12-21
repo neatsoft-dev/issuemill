@@ -1,7 +1,7 @@
 import { type } from "arktype"
 
-/** The highest daily limit of a group, in whole dollars. */
-export const MAX_DAILY_LIMIT_USD = 1000
+/** The largest INT4, the limit column's type: a bound of the database, not a business cap. */
+export const MAX_DAILY_LIMIT_USD = 2_147_483_647
 
 /** Micros, millionths of a dollar, in one dollar. */
 export const MICROS_PER_USD = 1_000_000
@@ -21,8 +21,8 @@ export const GROUP_LIMIT_SET_EVENT = `group.limit_set`
 
 /**
  * The payload of `engine.group.limit` (docs/engine-budget.md, "A group's daily limit"): the group
- * by id, its new limit `value` in whole dollars from 0 to {@link MAX_DAILY_LIMIT_USD}, and the
- * limit the page showed as `expected`, any whole number from 0. Any other key is refused.
+ * by id, its new limit `value` in whole dollars, 0 or more up to {@link MAX_DAILY_LIMIT_USD}, and
+ * the limit the page showed as `expected`, any whole number from 0. Any other key is refused.
  */
 export const GroupLimitBody = type({
   "+": `reject`,

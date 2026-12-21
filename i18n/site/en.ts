@@ -913,7 +913,7 @@ export default {
     "Each account covers the projects that sign in with it. A run always uses its own project's account and never borrows another's.",
   "HiwLimits.decidesTitle": "How it decides",
   "HiwLimits.decides1":
-    "The day starts when your own day starts. A limit can be anything from $0 to $1,000, and a limit of $0 starts nothing for that account.",
+    "The day starts when your own day starts. A limit can be any whole number of dollars, from $0 up, and a limit of $0 starts nothing for that account.",
   "HiwLimits.decides2":
     "When one account reaches its limit, only its projects stop starting runs; the other accounts go on. Any single run that passes $100 sends you one urgent notification.",
   "HiwLimits.decides3":

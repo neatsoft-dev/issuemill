@@ -549,12 +549,12 @@ export async function readLimitsSum(
   sql: postgres.Sql,
   scope: GroupScope | null = null,
 ): Promise<number> {
-  const [{ usd }] = await sql<{ usd: number }[]>`
-    SELECT COALESCE(SUM(l.usd), 0)::int AS usd FROM group_daily_limits l
+  const [{ usd }] = await sql<{ usd: string }[]>`
+    SELECT COALESCE(SUM(l.usd), 0)::int8 AS usd FROM group_daily_limits l
       JOIN groups g ON g.id = l.group_id
      WHERE g.deleted_at IS NULL AND l.group_id IN (SELECT group_id FROM account_groups)
        AND ${scope === null ? sql`TRUE` : sql`l.group_id = ANY(${[...scope.groups]}::uuid[])`}`
-  return usd
+  return Number(usd)
 }
 
 /**
