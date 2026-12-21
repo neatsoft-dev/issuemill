@@ -342,10 +342,12 @@ Any other database error still fails the whole pass, which starts nothing.
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
    old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
    items the plan no longer holds are dropped, waiting items stay waiting. Then each planned item
-   GitHub shows "blocked by" an open issue waits on it, whatever its project's room: one `gh`
-   call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. GitHub
-   lists a renamed repository's blockers under its new name: when a blocker's repository is not
-   the item's, the read looks up the item's repository's current name (`gh api repos/<repo> --jq
+   GitHub shows "blocked by" an open issue waits on it, whatever its project's room. The replan
+   reads up to 50 issues per GraphQL query, including each repository's current name. A lone
+   issue or a missing, failed or incomplete answer gets an individual REST read, 8 at once.
+   An unreadable list leaves its item queued. The check before starting still reads the list
+   afresh. GitHub lists a renamed repository's blockers under its new name. When a blocker's
+   repository is not the item's, the REST read looks up the current name (`gh api repos/<repo> --jq
    .full_name`, at most once per repository and process) and names each blocker listed under it
    with the item's repository, so a blocker in the same repository waits its turn and is never
    queued again under the new name. A failed lookup counts as a list `gh` cannot read. A blocker

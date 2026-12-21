@@ -19,6 +19,7 @@ import {
 import { ghCli, ISSUES_MAX } from "./github.ts"
 import { MANUAL_CHILDREN } from "./manual-children.ts"
 import { blockedReason, type QueueItem, QueueStatus } from "./queue.ts"
+import { readOnlyGitHub } from "./read-only.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { item } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
@@ -750,6 +751,76 @@ const blocker = (repo: string, n: number, state = `open`) => ({
   number: n,
   state,
   repository_url: `https://api.github.com/repos/${repo}`,
+})
+
+const emptyList = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }
+const repository = { nameWithOwner: `acme/store` }
+
+Deno.test(`#1721 a dry replan batches hundreds of blocker lists, retaining registered names and plan order`, async () => {
+  const refs = Array.from({ length: 369 }, (_, i) => `acme/shop#${i + 1}`)
+  const rows = rowsOf(...refs.map((ref) => item(ref)))
+  const queries: string[] = []
+  const github = ghCli((args) => {
+    const query = args[4] ?? ``
+    queries.push(query)
+    const data: Record<string, unknown> = {}
+    for (
+      const [, alias, n] of query.matchAll(
+        /(r\d+): repository\(owner: "acme", name: "shop"\) \{ issue\(number: (\d+)\)/g,
+      )
+    ) {
+      const nodes = [
+        { repository, state: `OPEN`, number: Number(n) + 400 },
+        { repository, state: `CLOSED`, number: 2 },
+        { repository: { nameWithOwner: `acme/new` }, state: `OPEN`, number: 7 },
+      ]
+      data[alias] = { issue: { repository, blockedBy: { ...emptyList, totalCount: 3, nodes } } }
+    }
+    return Promise.resolve({ success: true, code: 0, stdout: JSON.stringify({ data }), stderr: `` })
+  })
+  const lines = await waitOnBlockers(
+    rows,
+    readOnlyGitHub(github),
+    plan(...refs),
+    NO_MERGES,
+    RENAMED,
+  )
+  expect(queries.length).toBe(8)
+  for (const query of queries) {
+    expect(query.startsWith(`query=query {`)).toBe(true)
+    expect(query.match(/blockedBy\(first: 100\)/g)!.length).toBeLessThanOrEqual(50)
+  }
+  expect(lines).toEqual(
+    refs.map((ref, i) => `${ref} waits: blocked by acme/old#7, acme/shop#${i + 401}`),
+  )
+})
+
+Deno.test(`#1721 only missing, private, failed or incomplete blocker lists need individual reads`, async () => {
+  const refs = Array.from({ length: 8 }, (_, i) => `acme/shop#${i + 1}`)
+  const rows = rowsOf(...refs.map((ref) => item(ref)))
+  const fake = fakeGh()
+  for (const ref of refs) fake.blockedBy.set(ref, [blocker(`acme/shop`, 10)])
+  fake.failing.add(refs[7])
+  const complete = { issue: { repository, blockedBy: emptyList } }
+  const data = {
+    r0: complete,
+    r1: null,
+    r2: { issue: null },
+    r3: complete,
+    r4: { issue: { repository, blockedBy: { ...emptyList, pageInfo: { hasNextPage: true } } } },
+    r5: { issue: { repository, blockedBy: { ...emptyList, totalCount: 1 } } },
+    r6: { issue: { repository, blockedBy: { ...emptyList, totalCount: 1, nodes: [null] } } },
+  }
+  const stdout = JSON.stringify({ data, errors: [{ path: [`r3`, `issue`, `blockedBy`] }] })
+  const github = ghCli((args, options) =>
+    args[2] === `graphql`
+      ? Promise.resolve({ success: false, code: 1, stdout, stderr: `private` })
+      : fake.exec(args, options)
+  )
+  const lines = await waitOnBlockers(rows, github, plan(...refs), NO_MERGES)
+  expect(fake.calls.length).toBe(7)
+  expect(lines).toEqual(refs.slice(1, 7).map((ref) => `${ref} waits: blocked by acme/shop#10`))
+  expect(rows.items.get(refs[7])?.status).toBe(QueueStatus.Queued)
 })
 
 Deno.test(`a planned item with an open blocker waits on it at replan; an unreadable list keeps it queued`, async () => {

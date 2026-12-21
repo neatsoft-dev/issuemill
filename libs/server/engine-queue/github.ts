@@ -215,9 +215,22 @@ const GateNode = type({
   },
   closingIssuesReferences: { nodes: `unknown[]`, pageInfo: { hasNextPage: `boolean` } },
 })
-const PullBatch = type({
-  data: { "[string]": type({ pullRequest: `unknown` }).or(`null`) },
+const RepositoryBatch = type({
+  data: { "[string]": type({ "pullRequest?": `unknown`, "issue?": `unknown` }).or(`null`) },
   "errors?": type({ path: [`string`, `...`, `unknown[]`] }).array(),
+})
+const BlockerRepo = type({ nameWithOwner: /^[\w.-]+\/[\w.-]+$/ })
+const BlockerList = type({
+  repository: BlockerRepo,
+  blockedBy: {
+    totalCount: `number`,
+    pageInfo: { hasNextPage: `boolean` },
+    nodes: type({
+      number: `number.integer > 0`,
+      state: `"OPEN" | "CLOSED"`,
+      repository: BlockerRepo,
+    }).array(),
+  },
 })
 
 /** What `gh issue view --json url` tells of a number: a pull request's URL has `/pull/`. */
@@ -939,6 +952,8 @@ export interface GitHub {
    * once per instance, cannot be read.
    */
   openBlockedBy(ref: string): Promise<string[]>
+  /** One replan batch. An incomplete list needs an individual {@link openBlockedBy} read. */
+  blockerLists(refs: readonly string[]): Promise<Map<string, string[] | Error | null>>
   /** `ref`'s parent issue, or `null` when it has none or GitHub could not say. */
   parent(ref: string): Promise<string | null>
   /**
@@ -1305,10 +1320,11 @@ export function ghCli(exec: Exec): GitHub {
   const currentName = oncePerRepo(repoName)
   const repoIdentity = oncePerRepo(readIdentity)
   /** Query one bounded page. GitHub can return usable siblings beside a field error. */
-  const pullBatch = async <T>(
+  const repositoryBatch = async <T>(
     refs: readonly string[],
+    field: `pullRequest` | `issue`,
     fields: string,
-    decode: (raw: unknown) => T | type.errors,
+    decode: (raw: unknown, ref: string) => T | type.errors,
   ): Promise<Map<string, T | Error>> => {
     const results = new Map<string, T | Error>()
     const aliases = new Map<string, string>()
@@ -1318,11 +1334,13 @@ export function ghCli(exec: Exec): GitHub {
         const [repo, number] = parts(ref)
         const [owner, name] = repo.split(`/`)
         const n = Number(number)
-        if (n < 1 || n > GRAPHQL_INT_MAX) throw new Error(`invalid PR number`)
+        if (n < 1 || n > GRAPHQL_INT_MAX) {
+          throw new Error(field === `issue` ? `invalid issue number` : `invalid PR number`)
+        }
         const alias = `r${aliases.size}`
         aliases.set(alias, ref)
         selections.push(
-          `${alias}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${n}) { ${fields} } }`,
+          `${alias}: repository(owner: "${owner}", name: "${name}") { ${field}(number: ${n}) { ${fields} } }`,
         )
       } catch (error) {
         results.set(ref, error as Error)
@@ -1333,7 +1351,7 @@ export function ghCli(exec: Exec): GitHub {
     const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
     let answer
     try {
-      answer = PullBatch(JSON.parse(out.stdout))
+      answer = RepositoryBatch(JSON.parse(out.stdout))
     } catch {
       throw new Error(`gh api graphql printed no JSON`)
     }
@@ -1345,12 +1363,12 @@ export function ghCli(exec: Exec): GitHub {
       throw new Error(`gh api graphql failed`)
     }
     for (const [alias, ref] of aliases) {
-      const raw = answer.data[alias]?.pullRequest
+      const raw = answer.data[alias]?.[field]
       if (failed.has(alias) || !raw) {
         results.set(ref, new Error(`gh api graphql could not read ${ref}`))
         continue
       }
-      const value = decode(raw)
+      const value = decode(raw, ref)
       results.set(
         ref,
         value instanceof type.errors
@@ -1360,6 +1378,11 @@ export function ghCli(exec: Exec): GitHub {
     }
     return results
   }
+  const pullBatch = <T>(
+    refs: readonly string[],
+    fields: string,
+    decode: (raw: unknown) => T | type.errors,
+  ) => repositoryBatch(refs, `pullRequest`, fields, decode)
   return {
     listIssues: (repo) =>
       gh(
@@ -1393,6 +1416,27 @@ export function ghCli(exec: Exec): GitHub {
       const listedAs = await currentName(repo)
       return refs.map((blocker) => underRepo(blocker, repo, listedAs))
     },
+    blockerLists: (refs) =>
+      repositoryBatch<string[] | null>(
+        refs,
+        `issue`,
+        `repository { nameWithOwner } blockedBy(first: 100) {
+          totalCount pageInfo { hasNextPage } nodes { number state repository { nameWithOwner } }
+        }`,
+        (raw, ref) => {
+          const issue = BlockerList(raw)
+          if (issue instanceof type.errors) return issue
+          const { nodes, pageInfo, totalCount } = issue.blockedBy
+          if (pageInfo.hasNextPage || nodes.length !== totalCount) return null
+          return nodes.filter((node) => node.state === `OPEN`).map((node) =>
+            underRepo(
+              `${node.repository.nameWithOwner}#${node.number}`,
+              repoOf(ref),
+              issue.repository.nameWithOwner,
+            )
+          )
+        },
+      ),
     async parent(ref) {
       const [repo, n] = parts(ref)
       return await gh([`api`, `repos/${repo}/issues/${n}/parent`], RestIssue).then(

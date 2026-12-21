@@ -393,8 +393,8 @@ export function replan(
  * Puts each item of `plan` that {@link replan} left queued in `waiting` while GitHub's "blocked by"
  * list shows an open issue, whatever its project's room, as the old engine's replan does: its
  * `waitsOn` holds those issues under their registered names (`canon`), sorted, and its reason says
- * so. The lists are read
- * {@link READ_POOL} at a time, one `gh` call per queued item. An item whose list `gh` cannot read
+ * so. Incomplete batch answers are retried individually, {@link READ_POOL} at a time.
+ * An item whose list `gh` cannot read
  * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns}),
  * whose gate already passed with its blockers open. "Needs first" text stays with the tick's own
  * check.
@@ -411,12 +411,23 @@ export async function waitOnBlockers(
     .filter((item): item is QueueItem =>
       item?.status === QueueStatus.Queued && !finishesMerge(merges, item.issue)
     )
-  const reads = await Array.fromAsync(
-    pooledMap(READ_POOL, queued, (item) => github.openBlockedBy(item.issue).catch(() => null)),
-  )
+  const lists = new Map<string, string[]>()
+  const batchSize = 50
+  for (let at = 0; at < queued.length; at += batchSize) {
+    const refs = queued.slice(at, at + batchSize).map((item) => item.issue)
+    if (refs.length === 1) break
+    const batch = await github.blockerLists(refs).catch(() => null)
+    if (!batch) continue
+    for (const [ref, list] of batch) if (Array.isArray(list)) lists.set(ref, list)
+  }
+  const missing = queued.filter((item) => !lists.has(item.issue))
+  await Array.fromAsync(pooledMap(READ_POOL, missing, async ({ issue }) => {
+    const list = await github.openBlockedBy(issue).catch(() => null)
+    if (list) lists.set(issue, list)
+  }))
   const lines: string[] = []
-  for (const [index, item] of queued.entries()) {
-    const blockers = reads[index]
+  for (const item of queued) {
+    const blockers = lists.get(item.issue)
     if (!blockers?.length) continue
     item.status = QueueStatus.Waiting
     item.waitsOn = [...new Set(blockers.map(canon))].sort()

@@ -1282,7 +1282,7 @@ Deno.test(`the command refuses any argument but --dry-run and prints its decisio
 /**
  * A {@link GitHub} port over `fake` that fails the test on a call to any method but the reads the
  * tick makes, and checks every `gh` command it runs is a read: `issue list` or `view`, `pr list`
- * or `view`, `search prs`, or `api` without a method or a field.
+ * or `view`, `search prs`, the blocker query, or `api` without a method or a field.
  */
 function readsOnly(fake: FakeGh): GitHub {
   const github = ghCli(fake.exec)
@@ -1291,6 +1291,7 @@ function readsOnly(fake: FakeGh): GitHub {
     `listMilestones`,
     `viewIssue`,
     `openBlockedBy`,
+    `blockerLists`,
     `parent`,
     `isOpenIssue`,
     `isOpen`,
@@ -1310,12 +1311,23 @@ function readsOnly(fake: FakeGh): GitHub {
   })
 }
 
+/** The only GraphQL operation the two-candidate plan needs. */
+const blockerFields = `repository { nameWithOwner } blockedBy(first: 100) {
+          totalCount pageInfo { hasNextPage } nodes { number state repository { nameWithOwner } }
+        }`
+const blockerAliases = [1, 2].map((n, i) =>
+  `r${i}: repository(owner: "acme", name: "shop") { issue(number: ${n}) { ${blockerFields} } }`
+)
+const blockerQuery = `query=query { ${blockerAliases.join(` `)} }`
+
 /** Whether `argv` is a `gh` command that only reads. */
 const isRead = (argv: string[]) =>
   argv[0] === `gh` &&
   ([`issue list`, `issue view`, `pr list`, `pr view`, `search prs`].includes(
     argv.slice(1, 3).join(` `),
   ) ||
+    argv.length === 5 && argv.slice(1, 4).join(` `) === `api graphql -f` &&
+      argv[4] === blockerQuery ||
     argv[1] === `api` &&
       !argv.some((arg) => [`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`].includes(arg)))
 
@@ -1330,6 +1342,16 @@ Deno.test(`a parked run and a repository worth planning are decisions, and nothi
     )
     const id = await parked(sql, { issue: `${SHOP}#7` })
     const fake = github(issue(1), issue(2))
+    const unblocked = {
+      issue: {
+        repository: { nameWithOwner: SHOP },
+        blockedBy: { nodes: [], totalCount: 0, pageInfo: { hasNextPage: false } },
+      },
+    }
+    fake.raw.set(
+      `api graphql -f ${blockerQuery}`,
+      JSON.stringify({ data: { r0: unblocked, r1: unblocked } }),
+    )
     fake.views.set(`${SHOP}#7`, fake.view(issue(7), SHOP))
     const before = await sql`SELECT
       (SELECT COUNT(*)::INT FROM engine_runs) AS runs,
@@ -1345,6 +1367,9 @@ Deno.test(`a parked run and a repository worth planning are decisions, and nothi
       [DecisionKind.Stopped, null, null, `2 queued item(s) skipped, none started`],
     ])
     expect(result?.decisions.length).toBe(5)
+    expect(fake.calls.filter((argv) => argv[2] === `graphql`)).toEqual([
+      [`gh`, `api`, `graphql`, `-f`, blockerQuery],
+    ])
     expect(fake.calls.filter((argv) => !isRead(argv))).toEqual([])
     expect(
       await sql`SELECT
