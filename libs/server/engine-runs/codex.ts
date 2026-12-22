@@ -282,7 +282,7 @@ const AgentMessage = type({ type: `'agent_message'`, text: `string` })
 const ReviewMessage = type({
   "+": `reject`,
   type: `'item.completed'`,
-  item: AgentMessage.merge({ id: `string` }).onUndeclaredKey(`reject`),
+  item: AgentMessage.merge({ id: `string`, "phase?": `'final_answer'` }).onUndeclaredKey(`reject`),
 })
 const ReviewEnd = TurnCompleted.onUndeclaredKey(`reject`)
 const FileChange = type({ type: `'file_change'`, changes: type({ path: `string` }).array() })

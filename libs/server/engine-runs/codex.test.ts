@@ -160,6 +160,46 @@ Deno.test(`Codex refuses unsafe read runs and never ignores a no-tools request`,
   }
 })
 
+Deno.test(`a Codex final_answer review preserves both done and failed verdicts and usage`, () => {
+  for (const status of [`done`, `failed`]) {
+    const text = JSON.stringify({ ...ANSWER, status, merge: null })
+    const verdict = completed({ type: `agent_message`, text, phase: `final_answer` })
+    const end = JSON.stringify({
+      type: `turn.completed`,
+      usage: {
+        input_tokens: 120,
+        cached_input_tokens: 10,
+        cache_write_input_tokens: 0,
+        output_tokens: 20,
+        reasoning_output_tokens: 5,
+      },
+    })
+    const facts = readCodexEvents([...START, verdict, end], REVIEW)
+    expect(facts.outcome?.result).toEqual({ ...ANSWER, status, subtype: `success` })
+    expect(facts.calls[0]?.usage).toEqual({
+      input_tokens: 110,
+      cache_read_input_tokens: 10,
+      output_tokens: 20,
+    })
+  }
+})
+
+Deno.test(`a Codex review rejects commentary, tools and extra messages with a final_answer`, () => {
+  const item = { type: `agent_message`, text: JSON.stringify(ANSWER) }
+  const final = completed({ ...item, phase: `final_answer` })
+  for (
+    const items of [
+      [completed({ ...item, phase: `commentary` })],
+      [completed({ ...item, phase: `final_answer`, tool: `Shell` })],
+      [completed({ type: `command_execution` }), final],
+      [final, final],
+    ]
+  ) {
+    const facts = readCodexEvents([...START, ...items, END], REVIEW)
+    expect(facts.outcome?.result.subtype).toBe(`error_during_execution`)
+  }
+})
+
 Deno.test(`a Codex review needs a complete turn and keeps usage across saved batches`, () => {
   let state = null
   for (const line of [...START, VERDICT]) {
