@@ -11,13 +11,19 @@ const workflow = async (name: string) =>
 const ci = await workflow(`ci`)
 const commands = ci.steps.runtimes.commands
 
+/**
+ * What Woodpecker's variable substitution does to a command before the shell sees it: `$$` becomes
+ * `$`, and the backslash of `\/` and `\\` is dropped.
+ */
+const substituted = (command: string) => command.replace(/\$\$|\\[\\/]/g, (pair) => pair.slice(1))
+
 /** Stop at the first download, before any installed tools or services are needed. */
 async function downloads(event: string, files: string) {
   const result = await new Deno.Command(`sh`, {
     args: [
       `-ec`,
       `curl() { echo download; exit 0; }
-${commands[0].replaceAll("$$", "$")}`,
+${substituted(commands[0])}`,
     ],
     env: { CI_PIPELINE_EVENT: event, CI_PIPELINE_FILES: files },
   }).output()

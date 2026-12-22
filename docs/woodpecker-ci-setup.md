@@ -66,6 +66,10 @@ their own files changed (below). `browser` runs
 only when a guide in `docs/*.md` changed (`internal_markdown`), because the website renders the
 guides and `e2e/mpa/docs.mpa.ts` tests them. `ci-browser.yml` still runs `ready`.
 
+The `runtimes` step also starts and then skips its smoke when a pull request changes only `.ts`,
+`.tsx` or `.css` files under `apps/spa/src` or `apps/admin/src` (`onlyClientSources` in
+`infra/scripts/ci-files.ts`).
+
 Woodpecker runs the steps of a workflow in stages: a step starts only when the whole stage before
 it has ended, so a workflow's wall time is the slowest step of each stage, added up, and the
 pipeline's is that of the slower workflow. Checks that must run one after another in the shared

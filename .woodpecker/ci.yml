@@ -240,7 +240,8 @@ steps:
     # zip, checked against its SHA-256. The script works in its own copy of the checkout, so it runs
     # beside the other steps of its stage without sharing a build or vapid.json. It runs when
     # the stack's steps do (`stack_when`), except for client-only source edits. Skip only
-    # known inputs still present in the checkout. Missing or invalid lists keep the full run.
+    # known inputs still present in the checkout. Missing or invalid lists keep the full run. The
+    # path pattern lives in ci-files.ts, because Woodpecker drops the backslash of `\/` here.
     image: *tools
     when: *stack_when
     environment:
@@ -255,18 +256,13 @@ steps:
     commands:
       - |
           if deno eval --no-config '
-            import { changedFiles } from "./infra/scripts/ci-files.ts"
-            const event = Deno.env.get("CI_PIPELINE_EVENT")
-            const files = changedFiles(Deno.env.get("CI_PIPELINE_FILES"))
-            if (event !== "pull_request" && event !== "pull_request_metadata") Deno.exit(1)
-            if (!files?.every(path =>
-              /^apps\/(spa|admin)\/src\/([\w-]+\/)*[\w.-]+\.(tsx?|css)$/.test(path)
-            )) Deno.exit(1)
-            try {
-              if (!files.every(path => Deno.lstatSync(path).isFile)) Deno.exit(1)
-            } catch {
-              Deno.exit(1)
-            }
+            import { onlyClientSources } from "./infra/scripts/ci-files.ts"
+            const skip = onlyClientSources(
+              Deno.env.get("CI_PIPELINE_EVENT"),
+              Deno.env.get("CI_PIPELINE_FILES"),
+              path => Deno.lstatSync(path).isFile,
+            )
+            Deno.exit(skip ? 0 : 1)
           '; then
             echo "Skipping runtime smoke for client-only sources"
             exit 0
