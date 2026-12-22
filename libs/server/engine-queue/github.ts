@@ -995,19 +995,23 @@ export interface RepoIdentity {
 }
 
 /**
- * Wraps a per-repository read so each repository is read once: callers asking while the read runs
- * share it, and a failed read is dropped so the next call reads again.
+ * Wraps a per-repository read so callers asking while it runs share it. A failed read is dropped so
+ * the next call reads again; so is a successful one unless `keep`.
  */
-function oncePerRepo<T>(read: (repo: string) => Promise<T>): (repo: string) => Promise<T> {
+function oncePerRepo<T>(
+  read: (repo: string) => Promise<T>,
+  keep = true,
+): (repo: string) => Promise<T> {
   const reads = new Map<string, Promise<T>>()
   return (repo) => {
     const known = reads.get(repo)
     if (known) return known
     const value = read(repo)
     reads.set(repo, value)
-    value.catch(() => {
+    const drop = () => {
       if (reads.get(repo) === value) reads.delete(repo)
-    })
+    }
+    value.then(keep ? undefined : drop, drop)
     return value
   }
 }
@@ -1067,8 +1071,8 @@ export interface GitHub {
    */
   repoName(repo: string): Promise<string>
   /**
-   * The repository's default branch, read once per instance. Throws when the read fails or the
-   * answer is empty; the next call reads again.
+   * The repository's default branch: callers asking while a read runs share it, and a call after it
+   * settles reads again. Throws when the read fails or the answer is empty.
    */
   defaultBranch(repo: string): Promise<string>
   /**
@@ -1403,10 +1407,10 @@ export function ghCli(exec: Exec): GitHub {
     return branch
   }
   /**
-   * Each repository's current name, identity and default branch, read once per instance: callers
-   * asking while the read runs share it, and a failed read is dropped so the next call reads again.
+   * Each repository's current name and identity are read once per instance; its default branch can
+   * change, so only callers asking while its read runs share the answer.
    */
-  const defaultBranch = oncePerRepo(readDefaultBranch)
+  const defaultBranch = oncePerRepo(readDefaultBranch, false)
   const currentName = oncePerRepo(repoName)
   const repoIdentity = oncePerRepo(readIdentity)
   /** Query one bounded page. GitHub can return usable siblings beside a field error. */

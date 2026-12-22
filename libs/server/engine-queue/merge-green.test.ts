@@ -3594,6 +3594,26 @@ Deno.test(`a PR red in untouched files whose default branch cannot be read is re
   expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on untouched at aaaaaaa`])
 })
 
+for (const [base, merged] of [[`main`, 0], [`trunk`, 1]] as const) {
+  Deno.test(`#1857 after main becomes trunk, a red PR into ${base} gets ${merged} merge(s) of its base`, async () => {
+    const fakes: Fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+    const github = fakes.github = ghCli(fakes.gh.exec)
+    expect(await github.defaultBranch(REPO)).toBe(`main`)
+    fakes.gh.defaultBranches.set(REPO, `trunk`)
+    const { ci, merges } = await run(
+      [candidate()],
+      (gh, f) => {
+        untouchedBy(gh, f)
+        gh.mergeViews.set(PR, redView({ baseRefName: base }))
+      },
+      undefined,
+      fakes,
+    )
+    expect(merges.calls).toHaveLength(merged)
+    expect(ci.restarts).toEqual(merged ? [] : [`3/41`])
+  })
+}
+
 Deno.test(`a PR gets main merged in once: a later head red in untouched files is restarted, then goes to a lead run`, async () => {
   const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false })
   await fakes.heads.claim(PR, ``, RedAct.MainMerged, `acme/rostok#1`)
@@ -5985,6 +6005,91 @@ Deno.test(`#1496: a head that moves after the landing check keeps the PR and its
   expect(leads.started).toEqual([])
   expect(log).toEqual([`merge-green: ${PR} held: the PR changed while checking its landing commit`])
 })
+
+/** A pass's fakes whose one GitHub client has already read `main` as {@link REPO}'s default. */
+async function readMain(over: Partial<Fakes> = {}): Promise<Fakes> {
+  const fakes = mergingTo({ kind: MainMerged.Landed, commit: OTHER }, over)
+  // Looks `exec` up per call, so a test that wraps it later reaches this client too.
+  const github = fakes.github = ghCli((argv, options) => fakes.gh.exec(argv, options))
+  expect(await github.defaultBranch(REPO)).toBe(`main`)
+  return fakes
+}
+
+/** {@link PR} conflicting into `base`, its work landed there in {@link REPO}#7, sharing issue 1. */
+const landedOn = (base: string) => (gh: FakeGh) => {
+  const linked = { baseRefName: base, closingIssuesReferences: [closingRef(1)] }
+  conflicting(linked)(gh)
+  const author = { login: `acme` }
+  gh.pulls.set(REPO, [{ number: 7, author, title: `stack`, mergeCommit: { oid: OTHER } }])
+  gh.mergeViews.set(`${REPO}#7`, view({ state: `MERGED`, ...linked }))
+  gh.views.set(`${REPO}#1`, gh.view(issue(1), REPO))
+}
+
+/** Every `gh` write of `fake` to a pull request or an issue. */
+const ghWrites = (fake: FakeGh) =>
+  fake.calls.filter((argv) =>
+    [`pr`, `issue`].includes(argv[1]) && ![`view`, `list`].includes(argv[2])
+  ).map((argv) => argv.slice(1, 4).join(` `))
+
+// `unread` is a legal branch name, and must not read as a failed lookup.
+for (const base of [`main`, `trunk`, `unread`]) {
+  Deno.test(`#1857 a landing on the default branch, now ${base}, closes the PR and its issue`, async () => {
+    const fakes = await readMain()
+    fakes.gh.defaultBranches.set(REPO, base)
+    const { fake } = await run([candidate()], landedOn(base), undefined, fakes)
+    expect(ghWrites(fake)).toEqual([`pr close 5`, `issue close 1`])
+  })
+}
+
+Deno.test(`#1857 a landing on the old default branch closes nothing and merges the base as before`, async () => {
+  const fakes = await readMain()
+  fakes.gh.defaultBranches.set(REPO, `trunk`)
+  const { fake, merges } = await run([candidate()], landedOn(`main`), undefined, fakes)
+  expect(ghWrites(fake)).toEqual([`pr comment 5`])
+  expect(merges.calls.map((pull) => pull.base)).toEqual([`main`])
+})
+
+Deno.test(`#1857 an unreadable default branch at the landing check writes nothing and holds`, async () => {
+  const fakes = await readMain()
+  fakes.gh.failing.add(`default-branch ${REPO}`)
+  const { fake, log, leads } = await run([candidate()], landedOn(`main`), undefined, fakes)
+  expect(ghWrites(fake)).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} held: the default branch could not be read while checking its landing commit`,
+  ])
+})
+
+for (
+  const [what, change] of [
+    [`switches`, (gh: FakeGh) => void gh.defaultBranches.set(REPO, `trunk`)],
+    [`cannot be read`, (gh: FakeGh) => void gh.failing.add(`default-branch ${REPO}`)],
+  ] as const
+) {
+  Deno.test(`#1857 a default branch that ${what} before the close writes nothing and holds`, async () => {
+    const fakes = await readMain()
+    const { fake, log, leads } = await run(
+      [candidate()],
+      (gh) => {
+        landedOn(`main`)(gh)
+        const inner = gh.exec.bind(gh)
+        gh.exec = async (argv, options) => {
+          const out = await inner(argv, options)
+          // The issue is read after the landing check and before the close.
+          if (argv[1] === `issue` && argv[2] === `view`) change(gh)
+          return out
+        }
+      },
+      undefined,
+      fakes,
+    )
+    expect(ghWrites(fake)).toEqual([])
+    expect(leads.started).toEqual([])
+    expect(log).toEqual([
+      `merge-green: ${PR} held: the PR changed while checking its landing commit`,
+    ])
+  })
+}
 
 /** Makes every merge of `fake` wait for its `release`; `started` lists the merges begun, in order. */
 function gatedMerges(fake: FakeGh) {

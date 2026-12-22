@@ -483,6 +483,22 @@ Deno.test(`a renamed repository must match its canonical GitHub origin and owner
   await expect(batchCheckout(old, run)).rejects.toThrow()
 })
 
+Deno.test(`#1857 a batch checkout refuses a default branch that changed or cannot be read`, async () => {
+  const gh = fakeGh()
+  const repo = `acme/shop`
+  const run: Exec = (argv, opts) => {
+    if (argv[0] === `gh`) return gh.exec(argv, opts)
+    const stdout = argv.includes(`config`) ? `git@github.com:${repo}.git` : `a`.repeat(40)
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  }
+  expect((await batchCheckout(repo, run)).base).toBe(`a`.repeat(40))
+  gh.defaultBranches.set(repo, `trunk`)
+  await expect(batchCheckout(repo, run)).rejects.toThrow(`with default branch main`)
+  gh.defaultBranches.delete(repo)
+  gh.failing.add(`default-branch ${repo}`)
+  await expect(batchCheckout(repo, run)).rejects.toThrow(`HTTP 502`)
+})
+
 Deno.test(`automatic batches recheck sources, main and all open heads before landing`, () =>
   fixture(async ({ git, commit, dir, base, open }) => {
     const first = await commit(`one`, `first`)

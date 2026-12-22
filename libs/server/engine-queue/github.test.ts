@@ -1585,6 +1585,28 @@ Deno.test(`defaultBranch reads a repository's default branch and throws on a fai
   await expect(github.defaultBranch(`acme/blank`)).rejects.toThrow(`answered no default branch`)
 })
 
+Deno.test(`#1857 defaultBranch sees a changed default branch on the next call`, async () => {
+  const { fake, github } = setup()
+  expect(await github.defaultBranch(`acme/shop`)).toBe(`main`)
+  fake.defaultBranches.set(`acme/shop`, `trunk`)
+  expect(await github.defaultBranch(`acme/shop`)).toBe(`trunk`)
+})
+
+Deno.test(`#1857 concurrent defaultBranch calls share one read`, async () => {
+  const { fake, github } = setup()
+  const both = [github.defaultBranch(`acme/shop`), github.defaultBranch(`acme/shop`)]
+  expect(await Promise.all(both)).toEqual([`main`, `main`])
+  expect(fake.calls).toHaveLength(1)
+})
+
+Deno.test(`#1857 defaultBranch reads again after a failed read`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(`default-branch acme/shop`)
+  await expect(github.defaultBranch(`acme/shop`)).rejects.toThrow(`HTTP 502`)
+  fake.failing.delete(`default-branch acme/shop`)
+  expect(await github.defaultBranch(`acme/shop`)).toBe(`main`)
+})
+
 Deno.test(`named pulls come in one query; an issue or a ref GitHub cannot find is left out`, async () => {
   const { fake, github } = setup()
   expect(await github.namedPulls([])).toEqual(new Map())

@@ -1121,19 +1121,25 @@ async function settleRed(
 /** The merged PR a landing commit came from: its reference and its view. */
 type Landing = { ref: string; landed: MergeView }
 
+/** {@link findLanding} could not read the default branch, so nothing may be written. */
+const UNREAD = `unread`
+
 /**
  * The merged PR that introduced `commit` on the default branch, when it is the owner's and on the
- * same base as `view`; else `null`, a lookup error included. Read-only.
+ * same base as `view`; {@link UNREAD} when the default branch cannot be read; else `null`, any
+ * other lookup error included. Read-only.
  */
 async function findLanding(
   pr: MergeCandidate,
   view: MergeView,
   commit: string,
   github: GitHub,
-): Promise<Landing | null> {
+): Promise<Landing | typeof UNREAD | null> {
   const repo = repoOf(pr.pr)
+  const main = await github.defaultBranch(repo).catch(() => null)
+  if (main === null) return UNREAD
+  if (view.baseRefName !== main) return null
   return await (async () => {
-    if (view.baseRefName !== await github.defaultBranch(repo)) return null
     const match = (await github.mergedPullTexts(repo)).find((pull) => pull.mergeCommit === commit)
     if (!match || match.author !== install().owner) return null
     const ref = `${repo}#${match.number}`
@@ -1145,7 +1151,8 @@ async function findLanding(
 
 /**
  * Close `pr`, whose work landed in `landing` (see {@link findLanding}) as `commit`. Recheck the
- * gate, then read the head again right before the first write: a moved head keeps the PR open and
+ * gate, then read the head and the default branch again right before the first write: a moved head,
+ * or a default branch that is no longer the PR's base or cannot be read, keeps the PR open and
  * writes nothing. The PR closes before its issues, so a PR kept open never loses them. GitHub
  * normally closes shared issues at merge time.
  */
@@ -1171,10 +1178,13 @@ async function closeLanded(
     const read = await github.viewIssue(issue)
     if (read.state === `OPEN` && read.author.login === install().owner) toClose.push(issue)
   }
-  const last = await github.mergeView(pr.pr)
-  if (last.state !== `OPEN` || last.headRefOid !== pr.head) return held
-  await github.closePull(pr.pr, body)
   const repo = repoOf(pr.pr)
+  const [last, main] = await Promise.all([
+    github.mergeView(pr.pr),
+    github.defaultBranch(repo).catch(() => null),
+  ])
+  if (last.state !== `OPEN` || last.headRefOid !== pr.head || main !== view.baseRefName) return held
+  await github.closePull(pr.pr, body)
   const cached = pulls.get(repo)
   if (cached) pulls.set(repo, cached.filter((row) => `${repo}#${row.number}` !== pr.pr))
   for (const issue of toClose) await github.closeIssue(issue, body)
@@ -1196,16 +1206,23 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
     fork: view.isCrossRepository,
   }
   const found: Landing[] = []
+  let unread = false
   const confirmLanding = async (commit: string) => {
     const landing = await findLanding(pr, view, commit, deps.github)
-    if (landing) found.push(landing)
-    return !!landing
+    // True also stops the scratch merge before it pushes.
+    if (landing === UNREAD) unread = true
+    else if (landing) found.push(landing)
+    return landing !== null
   }
   deps.mainAttempted.add(repoOf(pr.pr))
   const merged = await deps.mergeMain(
     view.mergeable === `CONFLICTING` ? { ...pull, confirmLanding } : pull,
   )
   if (merged.kind === MainMerged.Landed) {
+    if (unread) {
+      const line = `held: the default branch could not be read while checking its landing commit`
+      return { merged, line }
+    }
     if (!found[0]) throw new Error(`landing answered without a confirmed landing`)
     return { merged, line: await closeLanded(pr, view, merged.commit, found[0], deps) }
   }

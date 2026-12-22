@@ -2278,13 +2278,14 @@ line counts and modes, it compares Git's zero-context hunks from the common ance
 must replace as many lines as it removes. Every replacement in the PR must match the replacement
 of the same ancestor line on main. A squash can also replace adjacent lines.
 
-On the default branch, if one of the 50 most recently merged PRs belongs to the owner and matches
-the landing commit and base, the engine rechecks the head and gate, reads the head again right
-before the close, and closes the redundant PR with a comment naming the landing PR; a head that
-moved keeps the PR open and writes nothing. It closes the PR first, then only open issues by the
-owner that both PRs close. If it cannot verify the landing, the same scratch merge goes on to the
-usual push or conflict handling, with no second merge. Taking the base lock alone never proves a
-landing.
+The default branch is read fresh for this check. On it, if one of the 50 most recently merged PRs
+belongs to the owner and matches the landing commit and base, the engine rechecks the head and gate,
+reads the head and the default branch again right before the close, and closes the redundant PR with
+a comment naming the landing PR. A head that moved, or a default branch that changed, keeps the PR
+open and writes nothing, and so does a default branch that cannot be read at either read. It closes
+the PR first, then only open issues by the owner that both PRs close. If it cannot verify the
+landing for another reason, the same scratch merge goes on to the usual push or conflict handling,
+with no second merge. Taking the base lock alone never proves a landing.
 
 The push is bounded, keeps the pre-push hook and is never forced; it goes onto the gate's head, so a
 branch that moved since refuses it. A clean merge of main keeps the gate (the owner's decision on
