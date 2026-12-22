@@ -77,11 +77,7 @@ Settle these in the brief:
 - **Tests to run.** Search all test files for each changed module, route, component, table and
   deleted file. List each file by its exact, existing path (never a folder), a file that runs for
   minutes with `--filter "<test name>"`, and one mutation check per decision the done-when names.
-- **Design of the change.** The home of any general helper, by the `shared-libs` skill. For a
-  port, every check of the old code path, read top to bottom. For decision logic (a port, a parity
-  rule, code that acts unattended), a table of every state of each input and its expected result,
-  one test per row; a parser's table lists every output shape it meets, including failures no
-  test covers (a file that fails to load).
+- **Design of the change.** The home of any general helper, by the `shared-libs` skill.
 - **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
   live tick: claimed or not, answered or not, a label present or absent; what stays true),
   **Callers and side-effects** (each caller of a changed export; what else the change writes,
@@ -100,23 +96,24 @@ Settle these in the brief:
   type check, leave the full check, whole integration files and browser tests to CI, and say so
   in the PR body. Brief reviewers the same. Before review, run the guards task the repo's
   `AGENTS.md` names, if any, loaded or not.
-- Before the first review, list in the PR body each branch of every decision the diff adds or
-  changes, each path that returns or throws a failure, and, for untrusted input, the worst input
-  accepted and its cost in time and memory. Each item gets a test.
+- Before review, the PR body holds two lists. `New tests`: each new test, run on the old
+  code (loaded or not), with its failing assertion, never a missing import or timeout; one that
+  cannot fail there (a new module, behaviour kept) gives a red `Mutation:` line instead. `Siblings`:
+  every operation, input form and caller of the thing changed, each with its test or why none; and,
+  each with a test, every branch of a new or changed decision, every failure path and, for
+  untrusted input, the worst input accepted and its cost in time and memory.
 - Never add, loosen or waive a check or a rule (a lint allowance, a private-names
   entry, a rule's wording) in the issue's PR: name the need in the report, and you land that change
   first (global "Rules about rules").
 - An uncorrected fact in the brief or issue proves wrong → push, stop and report it with proof;
   never build around it.
 - Before reporting, re-read every claim in the PR body and new comments against
-  the code or a measurement, give each fact they state its own line in the facts file, and grep
+  code or a measurement, give each fact they state its own line in the facts file, and grep
   every path and test name they name. Each "What changed" or "Checks" bullet ends with
   `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the docs
-  for the issue number and for lists the change makes untrue, and `git grep` docs and comments
+  for the issue number and for lists the change makes untrue, and docs and comments
   for the replaced behaviour's names and phrases; fix each hit in the same PR. After a conflict,
-  check each comment still sits above its line. Claim an end-to-end mutation red on its target
-  assertion, never a timeout, after two runs, or one when loaded. Create sign-up's test data
-  through the real sign-up path.
+  check each comment still sits above its line.
 - You and it keep `rm`, heredocs, zsh-only syntax and `cd ~/...` out of shell commands, writing
   files (`.woodpecker` too) with Write and Edit, running a multi-line script from a file,
   never `deno eval`, and searching another checkout with `git -C <path> grep`. A test container
@@ -127,10 +124,10 @@ Settle these in the brief:
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
 "By kind of change", and put them in the brief: a `design` issue, a flaky
-test, a screen, a change a person sees, focus, keyboard, form validation, overflow or layout, a
-parity rule, code moved into another process, a demo video, a library bump, a generated file, a
-size budget or a renamed test, a library child, a library proposal, a new member of an exported
-`ts-libs` or `preact-components` type.
+test, an end-to-end test, a port, a parser or decision logic, a screen, a change a person sees,
+focus, keyboard, form validation, overflow or layout, a parity rule, code moved into another
+process, a demo video, a library bump, a generated file, a size budget or a renamed test, a library
+child, a library proposal, a new member of an exported `ts-libs` or `preact-components` type.
 
 ### Review and merge
 
@@ -145,9 +142,11 @@ size budget or a renamed test, a library child, a library proposal, a new member
   each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
   a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the
   repo's generators, type-check each file either side changed, run the guards task and the check,
-  then push. Then run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
+  then push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
   rewrites the Facts block with each command's literal output at the head and refuses an unbacked
-  or stale claim: fix and rerun until it exits 0, before any reviewer.
+  or stale claim: fix, rerun until it exits 0, before any reviewer.
+- Before any reviewer, check both lists: `New tests` holds every test the diff adds, each red on an
+  assertion, and your `git grep` finds no sibling missing. A gap → an implementer first.
 - Right before the first review and before ending `parked` on CI, rerun the neighbour check and
   name each PR opened or merged since the brief that changes a file this PR changes. One that fixes
   the same issue or failing spec → keep the PR opened first and close the later one with a comment

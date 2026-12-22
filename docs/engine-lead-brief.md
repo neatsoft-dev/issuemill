@@ -18,6 +18,14 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   `--cpu-throttle` alone where it has one (never `stress-ng` beside it), each run under a deadline
   of about 10 minutes, and stop after one deadline hit. A check `--grep` cannot target is named and
   run once.
+- **An end-to-end test** (any change that adds or edits one): claim a mutation red on its
+  target assertion, never a timeout, after two runs, or one when the host is loaded. Create
+  sign-up's test data through the real sign-up path.
+- **A port, a parser or decision logic** (a parity rule, code that acts unattended): for a port,
+  the lead's brief lists every check of the old code path, read top to bottom. For decision logic, a
+  port included, it holds a table of every state of each input and its expected result, one test per
+  row. A parser's table lists every output shape it meets, including failures no test covers (a file
+  that fails to load).
 - **A screen:** the rules of the repository's `docs/design/ui-layout.md` it must meet, quoted by
   number, always 7 (the title comes from `PageHeader`, never a hard-coded `h1`), 8 (a touch target
   of at least 44 px, so a link alone on its line gets `min-h-11 sm:min-h-9`) and 12 (the rail holds
@@ -58,7 +66,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **A library bump** (a lockfile merge that raises a version counts): before review, run every
   test file that imports the library, integration tests included, found with `git grep`, then the
   full check. A `preact-components` bump also runs the e2e specs of every screen that uses a
-  component the releases changed.
+  component the releases changed. A major version also runs the browser tests of the screens that
+  use the library, and the implementer looks at each of those screens at 390 px, before any reviewer
+  starts: a major can pass every unit test and still break a screen. This holds on
+  a loaded host too, because CI may skip the browser tests while the title starts with `[WIP]`.
 - **A generated file, a size budget or a renamed test:** before the first push, run the task that
   regenerates or measures it, committing what it writes: `deno task llms:check` after a comment
   edit in an exported `ts-libs` module; `deno task --cwd theme generate` and
@@ -145,8 +156,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   the gate passed, and a brief cannot list each repo's guards from memory. One task per repo runs
   them all, and the brief says to run it before review
   ([#1440](https://github.com/spy4x/issuemill/issues/1440)).
-- **The decision list in the PR body.** A review rejected for an untested case costs a fix round
-  and a second review as long as the first.
+- **The two lists in the PR body, and the lead's check of them.** A review rejected for a test that
+  stays green on broken behaviour, or for a neighbour of the reported case left unfixed, costs a fix
+  round and a second review as long as the first
+  ([#1904](https://github.com/spy4x/issuemill/issues/1904)). Checking two lists is cheaper than a
+  review. A test red on a missing import proves only that the module is new.
 - **Edge cases, callers and reuse in the brief.** In a 10-task blind benchmark of implementers,
   Hydrogen cost about half of Neon per task and lost mainly on an edge case nobody had briefed it
   on; a cheaper model builds it right the first time when the lead names the edge cases, the

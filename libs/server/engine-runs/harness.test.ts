@@ -80,6 +80,8 @@ const LEAD_BRIEF_PAGE = new URL(`../../../docs/engine-lead-brief.md`, import.met
 const LEAD_BRIEF_KINDS = [
   `A \`design\` issue`,
   `A flaky test`,
+  `An end-to-end test`,
+  `A port, a parser or decision logic`,
   `A screen`,
   `A change a person sees`,
   `Focus, keyboard, form validation, overflow or layout`,
