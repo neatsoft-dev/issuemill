@@ -40,7 +40,8 @@ export const UNUSABLE_TOOLS = [`Workflow`, `ScheduleWakeup`] as const
 /**
  * What every run that may start agents (any mode but read) is told, harness or not: a headless
  * run's background tasks are stopped 10 minutes after its last reply, so a subagent started in
- * the background dies unseen. Passed with `--append-system-prompt`, beside the harness's rules file.
+ * the background dies unseen. Passed with `--append-system-prompt`, beside the harness's rules
+ * file.
  */
 export const HEADLESS_RULE = [
   `This run is headless (\`claude -p\`) and no one is watching it.`,
@@ -52,7 +53,6 @@ export const HEADLESS_RULE = [
 ].join(`\n`)
 
 /** `path` quoted for `sh`, so no character in it is read as shell syntax. */
-/** `path` quoted for `sh`. */
 export const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
 
 /**
