@@ -38,7 +38,12 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   width is checked at both.
 - **Focus, keyboard, form validation, overflow or layout:** before review, one `e2e:local` run of
   its spec for focus, keyboard or validation, and a 390 px screenshot for overflow or layout
-  (happy-dom has no native validation and no layout).
+  (happy-dom has no native validation and no layout). For sticky, anchored or translated UI, the
+  screen's e2e spec also calls two checks from `@spy4x/preact-playwright` (17.0.0 or later), and
+  runs once with them before review. `expectNotCovered` runs at 390 px on each control that a sticky
+  or anchored element must not cover, because `toBeInViewport` passes on a covered one.
+  `expectFitsInLanguages` runs on each translated element with limited space, in every language the
+  app ships. "Layout checks" in `docs/app-checks.md` of `preact-components` describes both.
 - **A parity rule:** run the parity report once before the first review, end to end, on a day that
   holds a real parked item ("Write the report" in `docs/engine-parity.md` of `ringmaster-next`), and
   put that item's lines, or that it lists none, in the PR body.
