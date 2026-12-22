@@ -27,6 +27,9 @@ The check opens every address in `lighthouserc.json` in Lighthouse's mobile mode
 a throttled network. Each page runs three times and the median counts, so one slow run on a busy
 machine does not fail a pull request.
 
+A busy machine can also slow all three runs, which lowers the performance score and no other. So
+when up to four pages miss only that score, the check measures those pages again, at most twice.
+
 | Category       | Minimum score | What it looks at                                      |
 | -------------- | ------------- | ----------------------------------------------------- |
 | Performance    | 95            | How soon the page paints, settles and answers a tap   |

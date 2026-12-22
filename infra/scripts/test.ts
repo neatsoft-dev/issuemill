@@ -409,6 +409,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
     paths: [`tests/e2e-local-install.test.ts`],
   },
+  // The Lighthouse step's rounds run run.sh itself, with fake servers and a fake Lighthouse CI.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
+    paths: [`tests/lighthouse-rounds.test.ts`],
+  },
   // The catalogs, and the apps' and libraries' sources for the keys they name.
   { flags: [`--allow-read=i18n,apps,libs`], paths: [`i18n`] },
 ]

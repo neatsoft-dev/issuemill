@@ -125,9 +125,12 @@ the host with it.
   Woodpecker lists in `CI_PIPELINE_FILES` can change what a page loads (`feedsPages` in `quick.ts`:
   `apps/mpa`, `libs/ui`, the manifests, the lockfile and `ci-browser.yml`), a low performance score
   only warns, since a loaded host scores 0.76 on pages nothing changed; accessibility, best
-  practices and SEO always fail the step. An unknown file list keeps performance failing. Lighthouse
-  waits for the first stage (`ready`, `browser` and `e2e-smoke`, skipping any that do not run).
-  It measures alone before the nightly `e2e-full` starts. The nightly run and a tag always run it,
+  practices and SEO always fail the step. An unknown file list keeps performance failing. A busy
+  host also lowers only performance, so when nothing else failed and at most four pages missed it,
+  `run.sh` measures just those pages again, the same way, up to three rounds in all; a page that
+  misses in every round fails the step. Each round logs the host's load and every run's metrics.
+  Lighthouse waits for the first stage (`ready`, `browser` and `e2e-smoke`, skipping any that
+  do not run). It measures alone before the nightly `e2e-full` starts. The nightly run and a tag always run it,
   and a push to `main` never. A pull request runs it only when it changes a website input: the `path`
   list of the step in `ci-browser.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, the `libs/server`
   members the website imports, the two API files its stand-in blog API serves, `i18n`, the guides in

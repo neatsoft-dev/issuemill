@@ -5,7 +5,10 @@
 # agent rules). `LIGHTHOUSE_PAGES=quick`, which pull requests set (.woodpecker/ci-browser.yml), measures
 # only the pages in quick.ts, with the same three runs and scores, except that performance only
 # warns when none of the pull request's changed files feeds a page (quick.ts, `feedsPages`); `all`, the default, measures
-# every page. Starts the blog API stand-in (blog-api.ts), the built MPA (`deno task mpa:build`
+# every page. A busy machine lowers only the performance score, so when that is all that failed, on
+# at most four pages, those pages are measured again, up to three rounds in all (remeasure.ts). Each
+# round prints the host's load and every Lighthouse run's metrics.
+# Starts the blog API stand-in (blog-api.ts), the built MPA (`deno task mpa:build`
 # first), nginx with gzip in front of it (nginx.conf), and Lighthouse CI. Reports land in
 # .lighthouseci/. The three servers listen on free ports the kernel hands out at the start, and
 # one run at a time holds a lock on the machine, so a second run waits for the first instead of
@@ -126,5 +129,24 @@ deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/li
 mkdir -p .lighthouseci "$SCRATCH/lhci"
 ln -s "$PWD/.lighthouseci" "$SCRATCH/lhci/.lighthouseci"
 LOCK="$PWD/$HERE/lhci.lock"
-(cd "$SCRATCH/lhci" && deno run -A --no-config --node-modules-dir=auto --lock="$LOCK" --frozen \
-  npm:@lhci/cli@0.15.1 autorun --config="$CONFIG")
+
+# Other work on a busy host raises Total Blocking Time and so lowers the performance score; it can
+# never raise a score. So when a round fails only on the performance of a few pages, just those
+# pages are measured again, at most three rounds in all (remeasure.ts decides and rewrites
+# $CONFIG). The script exits with the last round's status.
+for round in 1 2 3; do
+  load=-
+  [ ! -r /proc/loadavg ] || read -r load _ </proc/loadavg
+  echo "round $round: host load $load, $(nproc 2>/dev/null || echo -) threads"
+  # A Lighthouse CI that stops before its assert step must not leave the last round's results.
+  rm -f .lighthouseci/assertion-results.json
+  status=0
+  (cd "$SCRATCH/lhci" && deno run -A --no-config --node-modules-dir=auto --lock="$LOCK" --frozen \
+    npm:@lhci/cli@0.15.1 autorun --config="$CONFIG") || status=$?
+  # Lighthouse CI exits 1 on a missed score; any other failure is a crash and stands.
+  again=()
+  [ "$status" -ne 1 ] || [ "$round" -eq 3 ] || again=("$CONFIG")
+  deno run --allow-read=".lighthouseci,$CONFIG" --allow-write="$CONFIG" "$HERE/remeasure.ts" \
+    .lighthouseci "${again[@]}" || break
+done
+exit "$status"
