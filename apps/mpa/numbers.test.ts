@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { type } from "arktype"
-import { websiteNumber, WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
+import { money, websiteNumber, WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
 import { createFormatters } from "@spy4x/time/format"
 
 /** Every string in `value`, however deep. */
@@ -43,6 +43,30 @@ Deno.test(`a number the file lacks, or one without dates, is not shown`, () => {
   expect(websiteNumber((n) => n.projects, { projects: 12 })).toBeUndefined()
 })
 
+Deno.test(`money writes a whole amount without decimals and others with two, in every language`, () => {
+  const amounts: Record<string, readonly [string, string]> = {
+    "en-GB": [`$5.01`, `$1,500`],
+    en: [`$5.01`, `$1,500`],
+    de: [`5,01\u00a0$`, `1.500\u00a0$`],
+    fr: [`5,01\u00a0$`, `1\u202f500\u00a0$`],
+    es: [`5,01\u00a0$`, `1500\u00a0$`],
+    ru: [`5,01\u00a0$`, `1\u00a0500\u00a0$`],
+    ja: [`$5.01`, `$1,500`],
+    "zh-CN": [`$5.01`, `$1,500`],
+    // Brazilian Portuguese writes the dollar as "US$", as its hand-written prices do.
+    "pt-BR": [`US$\u00a05,01`, `US$\u00a01.500`],
+    ar: [`\u20665.01\u00a0US$\u2069`, `\u20661,500\u00a0US$\u2069`],
+  }
+  for (const [locale, [cents, whole]] of Object.entries(amounts)) {
+    const format = createFormatters({ locale, timeZone: `UTC` })
+    expect([locale, money(format, 501), money(format, 150_000)]).toEqual([locale, cents, whole])
+  }
+  const english = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+  expect(money(english, 510)).toBe(`$5.10`)
+  expect(money(english, 0)).toBe(`$0`)
+  expect(money(english, 9_900, `EUR`)).toBe(`\u20ac99`)
+})
+
 const german = createFormatters({ locale: `de`, timeZone: `America/Los_Angeles` })
 
 Deno.test(`a page's values write every number in its language, with the days in UTC`, () => {
@@ -60,15 +84,16 @@ Deno.test(`the median and p90 costs keep their reading order in Arabic only`, ()
     expect(amount).toMatch(/^\u2066\d[\d.,]*\u00a0US\$\u2069$/)
     expect(amount).not.toContain(`\u200f`)
   }
-  expect(websiteValues(german).median).toBe(
-    new Intl.NumberFormat(`de`, { style: `currency`, currency: `USD` })
-      .format((websiteNumbers.costPerMergedPr?.medianCents ?? NaN) / 100),
-  )
-  const english = createFormatters({ locale: `en`, timeZone: `UTC` })
-  expect(websiteValues(english).p90).toBe(
-    new Intl.NumberFormat(`en`, { style: `currency`, currency: `USD` })
-      .format((websiteNumbers.costPerMergedPr?.p90Cents ?? NaN) / 100),
-  )
+})
+
+Deno.test(`the median and p90 costs are written as every other price is`, () => {
+  const numbers = { ...websiteNumbers, costPerMergedPr: { medianCents: 501, p90Cents: 1500 } }
+  const english = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+  expect(websiteValues(english, numbers)).toMatchObject({ median: `$5.01`, p90: `$15` })
+  expect(websiteValues(german, numbers)).toMatchObject({
+    median: `5,01\u00a0$`,
+    p90: `15\u00a0$`,
+  })
 })
 
 Deno.test(`a page's values are empty when any number is missing`, () => {

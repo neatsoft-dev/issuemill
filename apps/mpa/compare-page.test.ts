@@ -131,6 +131,10 @@ describe(`the comparison pages`, () => {
     expect(body).not.toContain(quote)
   })
 
+  it(`writes no US$ on the English hiring page, which quotes what a change costs`, async () => {
+    expect(unescape((await get(comparePath(`hire-a-developer`))).html)).not.toContain(`US$`)
+  })
+
   it(`fills every number on every comparison in every language`, async () => {
     for (const language of SITE_LANGUAGES) {
       for (const { slug } of COMPARE_PAGES) {

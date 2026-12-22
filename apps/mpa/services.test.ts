@@ -3,7 +3,6 @@ import { describe, it } from "@std/testing/bdd"
 import { MEMORY_MAX } from "@server/engine-runs/systemd-runner.ts"
 import { serviceHandlers } from "./routes/[[lang]]/services/[slug].tsx"
 import {
-  money,
   PRICES,
   RUN_MEMORY_GB,
   SERVICE_PAGES,
@@ -15,9 +14,9 @@ import {
 } from "./services.ts"
 import { contactPath, type ContactService } from "./contact-path.ts"
 import { SITE_PAGES } from "./pages.ts"
-import { websiteNumbers } from "./numbers.ts"
+import { money, websiteNumbers } from "./numbers.ts"
 import { SITE_NAME } from "./brand.ts"
-import { PERSON_JSON_LD, siteFormat } from "./site.tsx"
+import { PERSON_JSON_LD, siteFormat, withoutIsolates } from "./site.tsx"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import { headingOne, hrefs, jsonLdGraph, main, pageApp, unescape } from "./page-test-kit.ts"
 
@@ -140,6 +139,37 @@ describe(`the service pages`, () => {
     const body = main((await lacking(servicePath(`setup`))).html)
     expect(body).not.toMatch(/\{\w+\}/)
     expect(body).not.toContain(quote)
+  })
+
+  it(`says above the costs, on every service page, how many runs the owner has made`, async () => {
+    const numbers = { ...websiteNumbers, projects: undefined }
+    const lacking = pageApp([{ path: `/services/:slug`, get: serviceHandlers(true).GET }], {
+      numbers,
+    })
+    const hero = (html: string) =>
+      withoutIsolates(
+        unescape(main(html).split(`id="costs"`)[0].replace(/<!--.*?-->|<[^>]+>/g, ``)),
+      )
+    for (const language of SITE_LANGUAGES) {
+      const values: Record<string, string> = {
+        ...serviceValues(siteFormat(language)),
+        site: SITE_NAME,
+      }
+      const sentence = withoutIsolates(siteTranslator(language).t(`Service.setupProof`, values))
+      for (const slug of SERVICE_SLUGS) {
+        const path = localePath(language, servicePath(slug))
+        expect(hero((await open(path)).html), path).toContain(sentence)
+        const without = hero((await lacking(path)).html)
+        expect(without, path).not.toContain(sentence.slice(0, sentence.indexOf(values.from)))
+      }
+    }
+  })
+
+  it(`writes no US$ on any English service page`, async () => {
+    for (const slug of SERVICE_SLUGS) {
+      const { html } = await open(servicePath(slug))
+      expect(unescape(html), slug).not.toContain(`US$`)
+    }
   })
 
   it(`fills every number on every service page in every language`, async () => {

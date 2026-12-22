@@ -45,10 +45,10 @@ import {
   REVIEWER_VIDEO,
   SECURITY_VIDEO,
 } from "./demo-video.ts"
-import type { WebsiteNumbers } from "./numbers.ts"
+import { money, type WebsiteNumbers, websiteNumbers } from "./numbers.ts"
 import { PRICES } from "./services.ts"
 import { pageMiddleware } from "./middleware.ts"
-import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
+import { REPOSITORY_URL, SITE_NAME, siteFormat } from "./site.tsx"
 import { ogImageAlt, type OgImageKey } from "./og-images.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { DOC_SLUGS } from "./docs-site.ts"
@@ -568,6 +568,20 @@ describe("the public website", () => {
     expect(tiles).toHaveLength(4)
     // In a reversed column `justify-end` is the top; without it a longer label pushes the value up.
     for (const tile of tiles) expect(tile).toMatch(/class="[^"]*\bflex-col-reverse justify-end\b/)
+  })
+
+  it("writes its prices as the other pages do, with no US$ in English", async () => {
+    expect((await page("/")).html).not.toContain("US$")
+    for (const language of ["es", "fr", "zh-CN"] as const) {
+      const { html } = await page(`/${language}`, pilotOpen)
+      const format = siteFormat(language)
+      expect(html, language).not.toContain("US$")
+      for (const cents of [PRICES.setup, PRICES.pilot, PRICES.managedFrom]) {
+        expect(html, language).toContain(money(format, cents))
+      }
+      const median = websiteNumbers.costPerMergedPr?.medianCents ?? NaN
+      expect(html, language).toContain(money(format, median))
+    }
   })
 
   it("puts each Upwork quote, in English, inside the page language's own quotation marks", async () => {

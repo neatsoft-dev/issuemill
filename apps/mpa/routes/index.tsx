@@ -7,7 +7,6 @@ import { PlanCard } from "@spy4x/preact-ui/billing"
 import { Steps } from "@spy4x/preact-ui/steps"
 import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { formatMoney } from "@spy4x/platform/universal/money"
 import { useFormat } from "@spy4x/preact-ui/format"
 import type { Formatters } from "@spy4x/time/format"
 import { faqPageJsonLd } from "@spy4x/platform/universal/seo"
@@ -21,11 +20,12 @@ import { CONTACT_PATH, contactPath, type ContactService } from "../contact-path.
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { DEMO_VIDEO } from "../demo-video.ts"
 import { SITE_LANGUAGES } from "../languages.ts"
-import { ltrAmount, websiteNumber, type WebsiteNumbers, websiteNumbers } from "../numbers.ts"
+import { money, websiteNumber, type WebsiteNumbers, websiteNumbers } from "../numbers.ts"
 import { PILOT_OPEN, PRICES } from "../services.ts"
 import {
   PERSON_JSON_LD,
   SITE_NAME,
+  siteFormat,
   SiteFrame,
   type SitePageHead,
   softwareId,
@@ -98,13 +98,6 @@ export const HOME_OFFERS: readonly Offer[] = [
   },
 ]
 
-/** `cents` as whole dollars in the page's language, such as `$1,500`. */
-function price(cents: number, language: string): string {
-  return ltrAmount(
-    formatMoney(cents, CURRENCY, language, { trailingZeroDisplay: `stripIfInteger` }),
-  )
-}
-
 /** An engine day, `YYYY-MM-DD`, as a `Date` at midnight UTC. */
 function day(text: string): Date {
   return new Date(`${text}T00:00:00Z`)
@@ -149,11 +142,12 @@ function homeNumbers(numbers: WebsiteNumbers) {
 /** The home page's title and description in the language of `t`. */
 export function homeHead(t: Translator<string>): { title: string; description: string } {
   const [setup, managed] = HOME_OFFERS
+  const format = siteFormat(t.language as Language)
   return {
     title: t.t(`Home.title`, { site: SITE_NAME }),
     description: t.t(`Home.description`, {
-      setup: price(setup.amount, t.language),
-      managed: price(managed.amount, t.language),
+      setup: money(format, setup.amount),
+      managed: money(format, managed.amount),
     }),
   }
 }
@@ -553,7 +547,7 @@ function Numbers(
           )}
           {costCents !== undefined && (
             <Tile
-              value={ltrAmount(formatMoney(costCents, CURRENCY, language))}
+              value={money(format, costCents)}
               label={t.t(`Home.numbersCost`)}
               note={t.t(`Home.numbersCostNote`)}
             />
@@ -640,9 +634,9 @@ function Offers({ pilotOpen }: { pilotOpen: boolean }): JSX.Element {
               subgrid
               headingLevel={3}
               planName={t.t(offer.name)}
-              price={t.t(offer.priceLine, { price: price(offer.amount, language) })}
+              price={t.t(offer.priceLine, { price: money(siteFormat(language), offer.amount) })}
               priceNote={pilotOpen && offer.service === `setup`
-                ? t.t(`Home.setupPilot`, { price: price(PRICES.pilot, language) })
+                ? t.t(`Home.setupPilot`, { price: money(siteFormat(language), PRICES.pilot) })
                 : undefined}
               description={t.t(offer.text)}
               action={{

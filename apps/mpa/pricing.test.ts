@@ -1,7 +1,8 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { PRICING_OFFERS, pricingPage } from "./routes/[[lang]]/pricing.tsx"
-import { money, PRICES, SERVICES_UPDATED, THIRD_PARTY } from "./services.ts"
+import { money } from "./numbers.ts"
+import { PRICES, SERVICES_UPDATED, THIRD_PARTY } from "./services.ts"
 import { siteFormat } from "./site.tsx"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import { headingOne, hrefs, jsonLdGraph, main, pageApp, unescape } from "./page-test-kit.ts"
@@ -143,6 +144,10 @@ describe(`the pricing page`, () => {
       if (language === `en`) expect(opening).toBe(`once the source opens`)
       expect(unescape(row.replace(/<[^>]+>/g, ``))).toContain(opening)
     }
+  })
+
+  it(`writes no US$ on the English page`, async () => {
+    expect(unescape((await open(`/pricing`)).html)).not.toContain(`US$`)
   })
 
   it(`offers no sign-up, trial, live demo or cloud to join`, async () => {

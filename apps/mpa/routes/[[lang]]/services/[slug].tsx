@@ -156,7 +156,7 @@ function ServiceBody(
         </>
       }
       updated={SERVICES_UPDATED}
-      note={page.note && shown(page.note) ? say(page.note) : undefined}
+      note={shown(`Service.setupProof`) ? say(`Service.setupProof`) : undefined}
       bylineLink
       hero={
         <FactList

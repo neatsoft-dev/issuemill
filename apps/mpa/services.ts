@@ -3,7 +3,7 @@
 // it was read), and every string of the pages as a literal key of the `site` catalog.
 import type { Formatters } from "@spy4x/time/format"
 import type { ContactService } from "./contact-path.ts"
-import { ltrAmount, type WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
+import { money, type WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
 
 /**
  * Where the services live, in the default language. `/services` itself has no page: the site's
@@ -15,7 +15,7 @@ export const SERVICES_PATH = `/services`
 export const SERVICES_PARENT = `/pricing`
 
 /** The day the service pages' content last changed. */
-export const SERVICES_UPDATED = `2026-12-02`
+export const SERVICES_UPDATED = `2026-12-22`
 
 /**
  * The pilot price is open: the setup page, the pricing page and the home page show the $900 line,
@@ -53,7 +53,7 @@ export const RUN_MEMORY_GB = 8
  * VAT. Recheck them, and the date, whenever a service page changes.
  */
 export const THIRD_PARTY = {
-  checkedOn: `2026-12-02`,
+  checkedOn: `2026-12-22`,
   claude: {
     source: `https://claude.com/pricing`,
     /** Anthropic's page that puts Free, Pro and Max under individual use, Team under commercial. */
@@ -70,16 +70,6 @@ export const THIRD_PARTY = {
     setupFee: 4_900,
   },
 } as const
-
-/** One amount in whole units of `currency`, as the page's language writes it: `$1,500`. */
-export function money(format: Formatters, cents: number, currency: `USD` | `EUR` = `USD`): string {
-  return ltrAmount(format.number(cents / 100, {
-    style: `currency`,
-    currency,
-    currencyDisplay: `narrowSymbol`,
-    maximumFractionDigits: 0,
-  }))
-}
 
 /**
  * Every price and fact a service page's strings fill in, written for the page's language, with
@@ -152,8 +142,6 @@ export interface ServicePage {
   crumb: string
   heading: string
   lead: string
-  /** A line under the byline, such as the proof that the owner runs it himself. */
-  note?: string
   /** The hero's cost facts: what the client pays me, Anthropic and the host. */
   fees: { me: string; claude: string; host: string }
   action: string
@@ -204,7 +192,6 @@ export const SERVICE_PAGES: Readonly<Record<ContactService, ServicePage>> = {
     crumb: `Service.setupCrumb`,
     heading: `Service.setupHeading`,
     lead: `Service.setupLead`,
-    note: `Service.setupProof`,
     fees: { me: `Service.setupFeeMe`, claude: `Service.feeClaude`, host: `Service.feeHost` },
     action: `Service.setupAction`,
     bandTitle: `Service.setupBandTitle`,

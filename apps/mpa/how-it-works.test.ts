@@ -275,6 +275,10 @@ describe(`a topic page of How it works`, () => {
     expect(main(html)).toContain(`${asked} of ${runs} runs stopped to ask me`)
   })
 
+  it(`writes no US$ on the English limits page, which quotes what a change costs`, async () => {
+    expect(unescape((await get(topicPath(`limits`))).html)).not.toContain(`US$`)
+  })
+
   it(`fills every example's numbers in every language`, async () => {
     for (const language of SITE_LANGUAGES) {
       for (const { slug } of TOPICS) {

@@ -17,7 +17,6 @@ import { CostTable, Ticks, useServiceText } from "../../components/service-text.
 import { contactPath, type ContactService } from "../../contact-path.ts"
 import { localePath } from "../../languages.ts"
 import {
-  money,
   OTHERS_COSTS,
   PILOT_OPEN,
   SERVICE_PAGES,
@@ -26,6 +25,7 @@ import {
   SERVICES_UPDATED,
   serviceValues,
 } from "../../services.ts"
+import { money } from "../../numbers.ts"
 import {
   PERSON_JSON_LD,
   SITE_NAME,

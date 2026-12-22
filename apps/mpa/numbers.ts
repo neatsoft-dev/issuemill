@@ -75,8 +75,22 @@ export function websiteNumber(
  * A formatted amount of money, kept in reading order. Arabic money starts with a right-to-left
  * mark (U+200F), which draws "$US 1,500"; a left-to-right isolate in its place draws "1,500 US$".
  */
-export function ltrAmount(text: string): string {
+function ltrAmount(text: string): string {
   return text.startsWith(`\u200f`) ? `\u2066${text.slice(1)}\u2069` : text
+}
+
+/**
+ * One amount of `currency`, given in cents, as the page's language writes it: a whole amount
+ * without decimals (`$1,500`), any other with two (`$5.01`).
+ */
+export function money(format: Formatters, cents: number, currency: `USD` | `EUR` = `USD`): string {
+  return ltrAmount(format.number(cents / 100, {
+    style: `currency`,
+    currency,
+    // Brazilian Portuguese writes "US$ 1.500", as its hand-written prices do, never "$ 1.500".
+    currencyDisplay: format.locale === `pt-BR` ? `symbol` : `narrowSymbol`,
+    trailingZeroDisplay: `stripIfInteger`,
+  }))
 }
 
 /**
@@ -103,14 +117,12 @@ export function websiteValues(
   const period = numbers.period
   const all = [...Object.values(counts), ...Object.values(cents)]
   if (!period || all.some((value) => value === undefined)) return {}
-  const usd = (value = 0) =>
-    ltrAmount(format.number(value / 100, { style: `currency`, currency: `USD` }))
   return {
     ...Object.fromEntries(
       Object.entries(counts).map(([key, value]) => [key, format.number(value ?? 0)]),
     ),
-    median: usd(cents.median),
-    p90: usd(cents.p90),
+    median: money(format, cents.median ?? 0),
+    p90: money(format, cents.p90 ?? 0),
     from: format.utc().date(period.from),
     to: format.utc().date(period.to),
   }

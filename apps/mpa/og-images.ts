@@ -1,6 +1,7 @@
 import { SITE_NAME } from "./brand.ts"
 import { createFormatters } from "@spy4x/time/format"
-import { money, PRICES } from "./services.ts"
+import { money } from "./numbers.ts"
+import { PRICES } from "./services.ts"
 
 /** The cards are drawn in English only, written as the site writes English (`siteFormat`). */
 const ENGLISH = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
