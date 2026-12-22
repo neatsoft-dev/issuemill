@@ -659,8 +659,9 @@ none for an unavailable one); it answers a retried turn with a run of its `retry
 ## Units and state
 
 Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process in
-the unit dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` set to `--cwd`, and
-`--collect`, so it disappears once it ends.
+the unit dies with it), `TasksMax=4000`, `MemoryMax=8G`, and `--collect`, so it disappears once it
+ends. Only the main process starts in `--cwd` (`env --chdir`): `finish` starts in the home folder,
+so it still records the run's end when `--cwd` was renamed or deleted during the run.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
 `stderr.log` (all 600), `stop` once a graceful stop is pending or the handoff advice or the

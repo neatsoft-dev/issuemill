@@ -69,15 +69,16 @@ export function unitCommand(spec: UnitSpec): string[] {
     `TasksMax=${TASKS_MAX}`,
     `-p`,
     `MemoryMax=${MEMORY_MAX}`,
-    `-p`,
-    `WorkingDirectory=${safe(spec.cwd, `the working folder`)}`,
     // The unit's environment, for `ExecStopPost`, which also gets `SERVICE_RESULT` from systemd.
     ...env.map((pair) => `--setenv=${pair}`),
     `-p`,
     `ExecStopPost=${execLine(spec.stopPost)}`,
-    // The main process starts from an empty environment plus `spec.env`.
+    // The main process starts from an empty environment plus `spec.env`, in the working folder. The
+    // folder is no `WorkingDirectory`: that binds `ExecStopPost` too, which then cannot start once
+    // the folder was renamed or deleted during the run.
     `/usr/bin/env`,
     `-i`,
+    `--chdir=${safe(spec.cwd, `the working folder`)}`,
     ...env,
     ...spec.main,
   ]

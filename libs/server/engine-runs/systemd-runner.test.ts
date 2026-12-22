@@ -45,7 +45,6 @@ Deno.test(`the unit has the deadline and the stop timeout, kills its whole tree 
     `KillMode=control-group`,
     `TasksMax=4000`,
     `MemoryMax=8G`,
-    `WorkingDirectory=/work/a b`,
     `ExecStopPost="/bin/deno" "run" "/repo/engine-run.ts" "finish" "${RUN.id}"`,
   ])
 })
@@ -62,6 +61,7 @@ Deno.test(`the main process starts from an empty environment plus the given vari
   expect(argv.slice(env)).toEqual([
     `/usr/bin/env`,
     `-i`,
+    `--chdir=/work/a b`,
     `PATH=/bin`,
     `HOME=/home/me`,
     `ENGINE_RUN_ID=${RUN.id}`,
@@ -72,6 +72,13 @@ Deno.test(`the main process starts from an empty environment plus the given vari
     `--setenv=HOME=/home/me`,
     `--setenv=ENGINE_RUN_ID=${RUN.id}`,
   ])
+})
+
+Deno.test(`only the main process needs the working folder, so finish runs once it is gone`, () => {
+  const argv = unitCommand(SPEC)
+  const main = argv.indexOf(`/usr/bin/env`)
+  expect(argv.slice(0, main).filter((word) => word.includes(SPEC.cwd))).toEqual([])
+  expect(argv.slice(main)).toContain(`--chdir=${SPEC.cwd}`)
 })
 
 Deno.test(`a value systemd would rewrite is refused, not escaped`, () => {
