@@ -81,7 +81,7 @@ Deno.test(`the headroom hold reads the lower limits and a value at its limit doe
       pressure: () => Promise.resolve(pressure),
       ciPending: () => Promise.resolve(ci),
     })
-  expect(await read(21, 0)).toBe(`user CPU pressure 21% over 20%`)
+  expect(await read(21, 0)).toBe(`host CPU pressure 21% over 20%`)
   expect(await read(20, 3)).toBe(`CI backlog 3 pending over 2`)
   expect(await read(20, 2)).toBeNull()
   expect(await read(null, null)).toBeNull()
@@ -96,7 +96,7 @@ Deno.test(`the headroom hold asks Woodpecker nothing once the pressure holds or 
       return Promise.resolve(9)
     },
   }
-  expect(await headroomHold(LIMITS, signals)).toBe(`user CPU pressure 21% over 20%`)
+  expect(await headroomHold(LIMITS, signals)).toBe(`host CPU pressure 21% over 20%`)
   expect(await headroomHold({ ...LIMITS, pressureOther: 30, ciOther: 0 }, signals)).toBeNull()
   expect(asked).toBe(0)
 })
@@ -220,8 +220,19 @@ Deno.test(`pressure above its limit holds, and one equal to it does not`, async 
     signal: `cpu-pressure`,
     value: 40.01,
     limit: 40,
-    why: `user CPU pressure 40.01% over 40%`,
+    why: `host CPU pressure 40.01% over 40%`,
   })
+})
+
+Deno.test(`a pressure file at 62.65% holds at a limit of 60, not at 95`, async () => {
+  const { fake } = host(json({ stats: { pending_count: 0, running_count: 0 } }), {
+    [PRESSURE_FILE]: `some avg10=62.10 avg60=62.65 avg300=44.00 total=2\n` +
+      `full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`,
+  })
+  const at = (pressure: number) =>
+    heldBy({ ...LIMITS, pressure, pressureOther: pressure }, machineSignals(fake))
+  expect((await at(60))?.why).toBe(`host CPU pressure 62.65% over 60%`)
+  expect(await at(95)).toBe(null)
 })
 
 Deno.test(`a CI backlog above its limit holds, and one equal to it does not`, async () => {
@@ -591,7 +602,7 @@ Deno.test(`the backlog is null without a Woodpecker, a token or a valid answer`,
 })
 
 const held = (over: Partial<HeldPass> = {}): HeldPass => ({
-  hold: { signal: `cpu-pressure`, value: 50, limit: 40, why: `user CPU pressure 50% over 40%` },
+  hold: { signal: `cpu-pressure`, value: 50, limit: 40, why: `host CPU pressure 50% over 40%` },
   cap: 2,
   finishing: 0,
   letThrough: [],
@@ -601,20 +612,20 @@ const held = (over: Partial<HeldPass> = {}): HeldPass => ({
 Deno.test(`finishing runs pass under the cap, counting those this pass would start`, () => {
   expect(finishCapped(held({ finishing: 1 }))).toBe(null)
   const why =
-    `held: user CPU pressure 50% over 40%; 2 finishing run(s) active, the cap while held is 2`
+    `held: host CPU pressure 50% over 40%; 2 finishing run(s) active, the cap while held is 2`
   expect(finishCapped(held({ finishing: 2 }))).toBe(why)
   expect(finishCapped(held({ finishing: 1, letThrough: [`acme/shop#1`] }))).toBe(why)
 })
 
 Deno.test(`a cap of 0 lets no finishing run through`, () => {
   expect(finishCapped(held({ cap: 0 }))).toBe(
-    `held: user CPU pressure 50% over 40%; 0 finishing run(s) active, the cap while held is 0`,
+    `held: host CPU pressure 50% over 40%; 0 finishing run(s) active, the cap while held is 0`,
   )
 })
 
 Deno.test(`a held pass's last row counts what it let through only when it let some through`, () => {
-  expect(heldStop(held())).toBe(`user CPU pressure 50% over 40%`)
+  expect(heldStop(held())).toBe(`host CPU pressure 50% over 40%`)
   expect(heldStop(held({ letThrough: [`continue a`, `acme/shop#1`] }))).toBe(
-    `user CPU pressure 50% over 40%; new work held, 2 finishing run(s) let through`,
+    `host CPU pressure 50% over 40%; new work held, 2 finishing run(s) let through`,
   )
 })

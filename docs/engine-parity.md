@@ -70,8 +70,8 @@ only one engine chose is marked **explained**, with its cause, or **unexplained*
 | new     | The choice is a gate-sweep `would_start` row, and the old queue row has pending merges or is `done`: the old engine merges the PR in code, without a run. |
 | new     | The choice is no gate-sweep row, the new engine's pass was not held, and the old engine held a tick within 5 minutes of the choice without letting this issue through. |
 
-Each engine samples CPU pressure and CI backlog at its own moment, so one can start an issue while
-the other holds. Every signal the old engine recorded counts as a hold (`load`, `cpu-pressure`,
+Each engine samples CPU pressure and CI backlog at its own moment, and the old engine reads the
+pressure of the user's processes only, so one can start an issue while the other holds. Every signal the old engine recorded counts as a hold (`load`, `cpu-pressure`,
 `ci-pending`). A `continue <run id>` label on an old hold names a run, not an issue, so it may be
 this very start: an old start within 5 minutes after such a hold is not explained by the new
 engine's hold. A held pass that walks the whole queue writes a row for every queued item and every

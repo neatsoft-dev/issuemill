@@ -248,7 +248,7 @@ export const livePassInputs = (sql: postgres.Sql) =>
 
 /** CPU pressure above the default limit of 40. */
 export const BUSY = signals(50, 0)
-export const WHY = `user CPU pressure 50% over 40%`
+export const WHY = `host CPU pressure 50% over 40%`
 export const capped = (active: number, cap: number) =>
   `held: ${WHY}; ${active} finishing run(s) active, the cap while held is ${cap}`
 export const P1 = (n: number) => issue(n, [`p1-critical`])
@@ -316,7 +316,7 @@ export const release = (
 export const OKO = `acme/oko`
 /** CPU pressure between the default lower limit of 20 and the upper limit of 40. */
 export const BETWEEN = signals(30, 0)
-export const LOWER = `user CPU pressure 30% over 20%`
+export const LOWER = `host CPU pressure 30% over 20%`
 export const FOR_FOCUS = `held for the focus: ${LOWER}`
 export const START = `next in the queue: p1`
 

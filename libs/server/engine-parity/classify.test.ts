@@ -375,10 +375,10 @@ const SILENT_ROWS: [string, Partial<DecisionRow>][] = [
   [`a merge in code`, { reason: MERGING }],
   [`a release in code`, { reason: RELEASING }],
   [`a pipeline watch`, { reason: WATCHING }],
-  [`a load hold`, { reason: `held: user CPU pressure 50% over 40%` }],
+  [`a load hold`, { reason: `held: host CPU pressure 50% over 40%` }],
   [`the finish cap`, { reason: `held: 2 finishing runs at the cap of 2` }],
   [`the old queue's hold`, { reason: oldQueueHolds(`waiting`) }],
-  [`the lower limits`, { reason: `held for the focus: user CPU pressure 30% over 20%` }],
+  [`the lower limits`, { reason: `held for the focus: host CPU pressure 30% over 20%` }],
   [`an idle project`, { reason: `its project is held until 2026-11-13T00:00:00.000Z` }],
   [`a rest after empty parks`, { reason: `parked with nothing done, held until 06:00` }],
   [`tooling behind its milestone`, { reason: toolingWaits(`spy4x/seed#3`) }],
@@ -608,7 +608,7 @@ Deno.test(`a gate-sweep start the old engine was already running is explained as
 
 const ISSUE = `${SEED}#1`
 const HELD_TICK = `tick-05:00`
-const WHY = `user CPU pressure 50% over 40%`
+const WHY = `host CPU pressure 50% over 40%`
 
 /** The `stopped` row that ends the held pass at `time`. */
 const heldStopRow = (time: string) =>

@@ -357,7 +357,7 @@ Deno.test(`a load hold says nothing about blockers: the waiting row after it dec
       { time: `05:30`, blocked: true },
     ])
     expect(await reasonsAfterStart(sql)).toEqual([
-      `held: user CPU pressure 50% over 40%`,
+      `held: host CPU pressure 50% over 40%`,
       `blocked by spy4x/seed#4`,
     ])
     expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
@@ -584,7 +584,7 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
   await withEngineSchema(async (sql) => {
     const SHOP = `acme/shop`
     const [waiting, slotOnly] = [`${SHOP}#1`, `${SHOP}#2`]
-    const WHY = `user CPU pressure 50% over 40%`
+    const WHY = `host CPU pressure 50% over 40%`
     const oldLead = (ref: string, startedAt: Date) =>
       sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
           budget_micros, max_turns, allow, started_at, status, project)

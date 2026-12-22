@@ -1,12 +1,12 @@
 /**
  * `deno task engine:tick`: one shadow tick of the new engine (docs/engine-queue.md). Wires the tick
- * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure, the backlog and
+ * to this host: Postgres from the `DB_*` variables, `gh`, the host's CPU pressure, the backlog and
  * pipelines of the installation's Woodpecker (`ENGINE_WOODPECKER_URL`, whose host, with that of
  * the ntfy server, `engine-net-hosts.ts` adds to the network permission), and JSR's package
  * versions. Prints one JSON line and exits with the
- * tick's code. It runs `gh`, `/usr/bin/cat`, which reads the pressure file because Deno opens a
- * file under `/sys` only with `--allow-all`, and `gitleaks`, which scans each owner's answer before
- * it is posted (`answer-comments.ts`) from a file in the runs folder, the one folder it may write.
+ * tick's code. It runs `gh`, `/usr/bin/cat`, which reads the pressure file without an extra read
+ * permission, and `gitleaks`, which scans each owner's answer before it is posted
+ * (`answer-comments.ts`) from a file in the runs folder, the one folder it may write.
  *
  * @module
  */

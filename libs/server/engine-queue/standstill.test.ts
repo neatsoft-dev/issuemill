@@ -20,7 +20,7 @@ const ago = (ms: number) => new Date(NOW.getTime() - ms)
 const NEAT = { id: `g-neat`, name: `NeatSoft` }
 const PERSONAL = { id: `g-personal`, name: `Personal` }
 const X = `3 of 3 lead runs are active overall`
-const Y = `held: user CPU pressure 23% over 20%`
+const Y = `held: host CPU pressure 23% over 20%`
 
 const item = (
   ref: string,

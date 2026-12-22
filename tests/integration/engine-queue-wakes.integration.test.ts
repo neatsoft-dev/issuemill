@@ -1171,9 +1171,9 @@ Deno.test(`the lower limits read as stored, off at 0, and as half the upper when
   const cases: [Record<string, string>, LoadSignals, string | null][] = [
     [{ cpu_pressure_other_percent: `0` }, signals(30, 0), null],
     [{ cpu_pressure_other_percent: `35` }, signals(30, 0), null],
-    [{ cpu_pressure_other_percent: `25` }, signals(30, 0), `user CPU pressure 30% over 25%`],
+    [{ cpu_pressure_other_percent: `25` }, signals(30, 0), `host CPU pressure 30% over 25%`],
     [{ cpu_pressure_other_percent: `abc` }, signals(30, 0), LOWER],
-    [{ cpu_pressure_percent: `36` }, signals(30, 0), `user CPU pressure 30% over 18%`],
+    [{ cpu_pressure_percent: `36` }, signals(30, 0), `host CPU pressure 30% over 18%`],
     [{ ci_pending_other_limit: `0` }, signals(0, 3), null],
     [{ ci_pending_other_limit: `3` }, signals(0, 3), null],
     [{ ci_pending_other_limit: `1` }, signals(0, 3), `CI backlog 3 pending over 1`],

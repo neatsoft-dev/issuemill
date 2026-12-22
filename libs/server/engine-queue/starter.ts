@@ -161,12 +161,13 @@ export const STALE_CLAIM_LINE =
 export const LESSONS_UNREAD = `Could not be read this pass.`
 
 /**
- * The `- Load:` line, as the old engine's: `- Load: user CPU pressure 12% (60 s average), CI backlog
- * 2 pending (at the tick)`, without each part that is `null`, or `null` when both are.
+ * The `- Load:` line: `- Load: host CPU pressure 12% (60 s average), CI backlog 2 pending (at the
+ * tick)`, without each part that is `null`, or `null` when both are. The old engine's line reads
+ * the user's processes only and says `user CPU pressure`.
  */
 export function loadLine(pressure: number | null, ciPending: number | null): string | null {
   const parts = [
-    ...(pressure === null ? [] : [`user CPU pressure ${pressure}% (60 s average)`]),
+    ...(pressure === null ? [] : [`host CPU pressure ${pressure}% (60 s average)`]),
     ...(ciPending === null ? [] : [`CI backlog ${ciPending} pending`]),
   ]
   return parts.length ? `- Load: ${parts.join(`, `)} (at the tick)` : null

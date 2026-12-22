@@ -263,8 +263,8 @@ Any other database error still fails the whole pass, which starts nothing.
    limit today holds only its projects, which record `its group is held: …`
    ([A group's daily limit](engine-budget.md#a-groups-daily-limit)).
 
-   **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
-   (`some avg60` in `/sys/fs/cgroup/user.slice/cpu.pressure`) is above `cpu_pressure_percent`
+   **The load hold** comes next and does not end the pass. It holds when the host's CPU pressure
+   (`some avg60` in `/proc/pressure/cpu`, Docker's CI jobs included) is above `cpu_pressure_percent`
    (default 40), or when Woodpecker's live pending workflows are above `ci_pending_limit`
    (default 4). Live leaves out the workflows of superseded pipelines: a pull request whose head
    moved on or that is no longer open, or a default branch that moved on. The tick reads
@@ -300,9 +300,8 @@ Any other database error still fails the whole pass, which starts nothing.
    issue is in a focus repository, it is an unblock item whose root is, or a queued or waiting focus
    row reaches it through `waits_on`, however many rows lie between.
 
-   Deno opens a file under `/sys` only with `--allow-all`, so `engine:tick` and `engine:dispatch`
-   read the CPU pressure through `/usr/bin/cat`, with a 2-second deadline. A read that fails counts
-   as unreadable.
+   `engine:tick` and `engine:dispatch` read the CPU pressure through `/usr/bin/cat`, with a 2-second
+   deadline, so they need no extra read permission. A read that fails counts as unreadable.
 3. **The focus's parked runs**, oldest first: top-level lead runs that ended `parked` with a
    handoff, that the old engine's queue did not claim, not yet continued and refused fewer than
    twice, plus the new engine's own continuations that parked again. A run whose chain holds two
@@ -2529,6 +2528,12 @@ with `value` and `expected` swapped. A change writes the `engine_load_limits` ro
 set them and when), an `audit_events` row of kind `engine.load_limits_set` with `{ old, new }` in
 `details`, and an engine change notification. Two sets at once take one lock, so the second
 answers 409, or 200 unchanged.
+
+On the owner's 16-thread host both pressure limits are 60
+([#1903](https://github.com/spy4x/issuemill/issues/1903)). On 2026-12-23 one small unit test file
+took 0.9 seconds there at a pressure of 13%, 2.2 seconds at 50% and 3.7 seconds at 81% (one run
+each). The earlier limit of 95 held nothing on 2026-12-22, when the pressure passed 60 for 258
+minutes and 95 for only 4.
 
 Only a pass with a live project reads the row; with no project live, the tick keeps the mirrored
 limits, like every other setting. The set never writes the mirrored `engine_meta` nor the old

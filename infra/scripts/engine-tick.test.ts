@@ -41,7 +41,7 @@ Deno.test(`the pressure is read by cat with fixed arguments and a deadline`, asy
   }
   expect(await readPressure(run)).toBe(PRESSURE)
   expect(calls.map((call) => call.argv)).toEqual([
-    [`/usr/bin/cat`, `/sys/fs/cgroup/user.slice/cpu.pressure`],
+    [`/usr/bin/cat`, `/proc/pressure/cpu`],
   ])
   expect(calls[0].signal).toBeInstanceOf(AbortSignal)
 })

@@ -584,13 +584,13 @@ Deno.test(`the Load line names the CPU pressure and the CI backlog`, async () =>
   const { deps, inputs } = fake({ signals: signals(55, 3) })
   await startDecided([decision(ISSUE)], deps)
   expect(inputs[0].brief).toContain(
-    `\n- Load: user CPU pressure 55% (60 s average), CI backlog 3 pending (at the tick)\n`,
+    `\n- Load: host CPU pressure 55% (60 s average), CI backlog 3 pending (at the tick)\n`,
   )
 })
 
 Deno.test(`the Load line leaves out a signal that cannot be read`, () => {
   expect(loadLine(null, 3)).toBe(`- Load: CI backlog 3 pending (at the tick)`)
-  expect(loadLine(12, null)).toBe(`- Load: user CPU pressure 12% (60 s average) (at the tick)`)
+  expect(loadLine(12, null)).toBe(`- Load: host CPU pressure 12% (60 s average) (at the tick)`)
 })
 
 Deno.test(`no readable signal leaves out the Load line and the run still starts`, async () => {
@@ -662,7 +662,7 @@ Deno.test(`a continued run's brief gets the load and the open lessons`, async ()
     openLessons: () => Promise.resolve([kind(`stall`, 5)]),
   })
   await startDecided([continuing], deps)
-  expect(inputs[0].brief).toContain(`\n- Load: user CPU pressure 40% (60 s average) (at the tick)`)
+  expect(inputs[0].brief).toContain(`\n- Load: host CPU pressure 40% (60 s average) (at the tick)`)
   expect(inputs[0].brief).toContain(`## Open lessons\n\n- stall: 1 open, 5 min`)
 })
 
@@ -685,7 +685,7 @@ Deno.test(`a full lead brief carries every part in order`, () => {
       `- Where an earlier run left it: parked after review`,
       `- Why now: acme/seed#9 waits on it`,
       MERGE_RUN_LINE,
-      `- Load: user CPU pressure 55% (60 s average), CI backlog 3 pending (at the tick)`,
+      `- Load: host CPU pressure 55% (60 s average), CI backlog 3 pending (at the tick)`,
       STALE_CLAIM_LINE,
     ].join(`\n`),
     `## The last run's handoff`,
@@ -980,7 +980,7 @@ Deno.test(`a lead run outside the queue gets the load and the open lessons, and 
     return Promise.resolve(started)
   })
   expect(inputs[0].brief).toContain(
-    `\n- Load: user CPU pressure 20% (60 s average), CI backlog 1 pending (at the tick)\n`,
+    `\n- Load: host CPU pressure 20% (60 s average), CI backlog 1 pending (at the tick)\n`,
   )
   expect(inputs[0].brief).toContain(`## Open lessons\n\n- ci-red: 1 open, 9 min`)
   expect(inputs[0].brief).not.toContain(`- Why now:`)

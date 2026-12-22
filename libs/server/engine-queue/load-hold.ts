@@ -1,6 +1,7 @@
 /**
  * The old engine's load hold (`loadStop` and `finishCapped` in `src/agent-run.ts`, its limits in
- * `src/limits.ts`): a pass is held while the user's processes wait for the CPU or CI has a backlog.
+ * `src/limits.ts`): a pass is held while the host's processes wait for the CPU or CI has a backlog.
+ * The old engine read only the user's processes.
  * Finishing runs may pass up to a cap. A CI backlog also leaves one separate slot across all
  * repositories for a red main's fix issue. An unreadable signal never holds, and
  * an installation without a Woodpecker (`ENGINE_WOODPECKER_URL`) never reads the CI backlog.
@@ -33,8 +34,8 @@ export const FINISH_CAP_KEY = `load_finish_cap`
 
 export { DEFAULT_CI_PENDING, DEFAULT_FINISH_CAP, DEFAULT_PRESSURE_PERCENT }
 
-/** The CPU pressure of the user's own processes, where the lead's runs live (cgroup v2). */
-export const PRESSURE_FILE = `/sys/fs/cgroup/user.slice/cpu.pressure`
+/** The whole host's CPU pressure: Docker's CI jobs run outside the user's slice and slow it too. */
+export const PRESSURE_FILE = `/proc/pressure/cpu`
 /** How long Woodpecker may take: the call runs inside the tick's transaction. */
 export const CI_TIMEOUT_MS = 5_000
 
@@ -43,7 +44,7 @@ export type { LoadLimits }
 
 /** The load signals now, each `null` when it cannot be read. */
 export interface LoadSignals {
-  /** The user slice's `some avg60` CPU pressure in percent. */
+  /** The host's `some avg60` CPU pressure in percent. */
   pressure: () => Promise<number | null>
   /** The CI workflows waiting for an agent. */
   ciPending: () => Promise<number | null>
@@ -408,7 +409,7 @@ async function overLimits(
       signal: `cpu-pressure`,
       value: pressure,
       limit: pressureMax,
-      why: `user CPU pressure ${pressure}% over ${pressureMax}%`,
+      why: `host CPU pressure ${pressure}% over ${pressureMax}%`,
     }
   }
   const pending = ciMax === 0 ? null : await signals.ciPending()
