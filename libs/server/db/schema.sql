@@ -2864,15 +2864,6 @@ CREATE TABLE project_lead_limits (
 CREATE VIEW v_lead_limits AS
 SELECT project, max_leads FROM project_lead_limits;
 
--- The daily budget set in this instance (docs/engine-overview.md), beside the mirrored
--- `engine_meta.daily_budget_usd`, which the mirror overwrites. One row at most.
-CREATE TABLE daily_budget (
-    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-    usd INT4 NOT NULL CHECK (usd BETWEEN 0 AND 1000),
-    updated_by INT4 NOT NULL,
-    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
-);
-
 -- The new engine's own pause (docs/engine-pause.md): a row means paused until `until`, or with no
 -- end when it is NULL. One row at most.
 CREATE TABLE engine_pause (

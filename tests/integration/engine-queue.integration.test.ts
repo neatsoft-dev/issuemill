@@ -813,7 +813,6 @@ Deno.test(`with a live project, a group under its daily limit starts while today
   await withSchema(async (sql) => {
     await liveShop(sql)
     await ownUsage(sql)
-    await sql`INSERT INTO daily_budget (usd, updated_by) VALUES (5, 1)`
     await meta(sql, `daily_budget_usd`, `5`)
     // Shop's group: $150 of its $300 limit, plus at most $100 of the old engine's run.
     await sql`UPDATE group_daily_limits SET usd = 300 WHERE group_id = ${await engineGroup(sql)}`

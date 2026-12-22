@@ -81,8 +81,6 @@ bar and the chart's line only: nothing stops at it. The bar on Now, Spend and th
 turns red only while a group is held by its own limit, and Now raises one alarm per held group,
 counted in the rail's badge ([engine-overview.md](engine-overview.md)).
 
-The old `daily_budget` table stays in the database, unread, so a revert needs no migration.
-
 ## Next
 
 - [Limits](limits-page.md): the page that sets each group's limit beside each project's lead limit.
