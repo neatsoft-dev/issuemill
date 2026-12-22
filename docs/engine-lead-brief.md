@@ -35,7 +35,10 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   every label, hint, empty and offline state, and each earlier state kept unless the spec removes
   it; every dialog closes with focus back on the control that opened it. The report lists each spec
   line with the `file:line` that meets it, or the departure and why; a line that changes with the
-  width is checked at both.
+  width is checked at both. The lead's brief states, for a removed control, where its error now
+  shows. For a control style (a button variant, a size), the lead greps the library for it first;
+  missing → the spec says so and the library change is the first step. For a list, the brief's
+  table of states includes the list's end state, with an e2e step that reaches it.
 - **Focus, keyboard, form validation, overflow or layout:** before review, one `e2e:local` run of
   its spec for focus, keyboard or validation, and a 390 px screenshot for overflow or layout
   (happy-dom has no native validation and no layout). For sticky, anchored or translated UI, the
@@ -117,6 +120,14 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   source's own words and URL let the reviewer check a claim about it. A parser's table that
   leaves out a failure no test covers (a file that fails to load) misreads that failure.
   Unchecked claims of these kinds cost four review rounds in one week (spy4x/issuemill#1252).
+- **Claims in agent-filed issues, and stopping on a wrong fact.** Agent-filed issues state guesses as
+  facts: two asked for changes that the recorded evidence contradicted
+  ([#1905](https://github.com/spy4x/issuemill/issues/1905)). An implementer that builds around a
+  wrong fact costs a full review round, and a stop costs one corrected brief. After a stop, the lead
+  checks the fact and sends a new implementer the corrected brief. A claim the lead has already
+  corrected in a comment is no reason to stop again.
+- **An earlier milestone's open issues are no reason to refuse.** The queue already applied that
+  order.
 - **Commit and push after each step.** A session that dies on a network error loses whatever is
   not pushed. A push waits for a `heavy.sh` slot and then runs the hook, which can outlast the
   10-minute limit of a foreground Bash call; the kill was noticed only after another wait

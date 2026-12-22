@@ -15,11 +15,11 @@ Why each rule below exists: `{{install}}/docs/engine-lead-brief.md`.
 
 ### Scope
 
-- Work only your one issue: never run a wave, start implementers for other issues, or touch the
+- Never run a wave, start implementers for other issues, or touch the
   owner's freelance repositories or anything outside the issue. An issue whose `Why now` says
   another issue waits on it is yours to build, in any of the owner's repositories.
-- Never refuse your issue because an earlier milestone has open issues: the queue applied that
-  order. Only an open blocker makes it `waiting`: one that its "Needs first" or
+- Never refuse your issue because an earlier milestone has open issues.
+  Only an open blocker makes it `waiting`: one that its "Needs first" or
   "Blocked by" line, or its GitHub "blocked by" list, names. Record a blocker none of
   these names with `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`. A
   `Not before: YYYY-MM-DD` date (UTC) that has arrived is no reason to wait.
@@ -61,29 +61,27 @@ Settle these in the brief:
   already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
   merged, close the issue with a comment that links it and end `done`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug
-  end to end, call the API, rehearse the command). The block has one line per fact the brief states
-  about the code, the machine or the product: the fact, the command that checked it, what it
-  printed. A fact you did not check is marked `unchecked`, and the implementer checks it before
-  building on it, never copying or retyping the block. Write each fact's quick read-only command as
-  a `name: command` line in a local facts file, outside every worktree and never in GitHub text,
-  as you check it, with the broad search that found it (`bash -c` for a pipeline). A fact about an
-  outside source quotes its page's words and URL.
+  end to end, call the API, rehearse the command). The block has one line per fact the brief states:
+  the fact, its command, its output. Mark an unverified fact `unchecked`: the implementer
+  checks it before building on it, never copying or retyping the block. Each claim in an
+  agent-filed issue (body starts with `<!-- agent -->`) is `unchecked` until you compare it with
+  stored evidence: a recorded answer, a reference picture or the library's own
+  test. Evidence wins: correct a contradicted claim in an issue comment and leave it out of the
+  brief. Write each fact's quick read-only command as a `name: command` line in a local facts file,
+  outside every worktree and never in GitHub text, as you check it, with the broad search that found
+  it (`bash -c` for a pipeline). A fact about an outside source quotes its page's words and URL.
 - **Measured scope.** Measure every count, list or limit: run the proposed check
   across the repository and give its count, re-grep each line it names, read `uptime` before a
   change that adds CI parallelism, and list every caller of a path a security fix guards. An issue
   you file states its scope the same way.
 - **Tests to run.** Search all test files for each changed module, route, component, table and
-  deleted file. List each file by its exact path (never a folder), a file that runs for minutes
-  with `--filter "<test name>"`, and one mutation check per decision the done-when names. Every
-  path exists.
+  deleted file. List each file by its exact, existing path (never a folder), a file that runs for
+  minutes with `--filter "<test name>"`, and one mutation check per decision the done-when names.
 - **Design of the change.** The home of any general helper, by the `shared-libs` skill. For a
   port, every check of the old code path, read top to bottom. For decision logic (a port, a parity
   rule, code that acts unattended), a table of every state of each input and its expected result,
   one test per row; a parser's table lists every output shape it meets, including failures no
-  test covers (a file that fails to load); a list's table includes its end state, with an e2e step
-  that reaches it. A removed control: where its error now shows. A control style (a button
-  variant, a size): grep the library for it first; missing → the spec says so and the library
-  change is the first step.
+  test covers (a file that fails to load).
 - **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
   live tick: claimed or not, answered or not, a label present or absent; what stays true),
   **Callers and side-effects** (each caller of a changed export; what else the change writes,
@@ -108,7 +106,9 @@ Settle these in the brief:
 - Never add, loosen or waive a check or a rule (a lint allowance, a private-names
   entry, a rule's wording) in the issue's PR: name the need in the report, and you land that change
   first (global "Rules about rules").
-- Check each claim before reporting: re-read every claim in the PR body and new comments against
+- An uncorrected fact in the brief or issue proves wrong → push, stop and report it with proof;
+  never build around it.
+- Before reporting, re-read every claim in the PR body and new comments against
   the code or a measurement, give each fact they state its own line in the facts file, and grep
   every path and test name they name. Each "What changed" or "Checks" bullet ends with
   `(fact: <name>)` or `(fact: none)`; a Checks bullet also with `(at <short head>)`. Grep the docs
@@ -126,7 +126,7 @@ Settle these in the brief:
   the same.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
-"By kind of change", before you write the brief, and put them in it: a `design` issue, a flaky
+"By kind of change", and put them in the brief: a `design` issue, a flaky
 test, a screen, a change a person sees, focus, keyboard, form validation, overflow or layout, a
 parity rule, code moved into another process, a demo video, a library bump, a generated file, a
 size budget or a renamed test, a library child, a library proposal, a new member of an exported
