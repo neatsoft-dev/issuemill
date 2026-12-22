@@ -1991,8 +1991,69 @@ Deno.test(`#1566 a mixed batch skips live leads and refreshes a legacy ask separ
     batch(gh, [snapshot()], reads)
   })
   expect(reads).toHaveLength(1)
-  expect(reads[0].match(/pullRequest\(number: \d+\)/g)).toEqual([`pullRequest(number: 5)`])
+  expect(reads[0].match(/pullRequest\(number: \d+\)/g)).toEqual([
+    `pullRequest(number: 5)`,
+    `pullRequest(number: 7)`,
+  ])
   expect(fake.calls.some((args) => args[2] === `view` && args[3] === `7`)).toBe(true)
+})
+
+Deno.test(`#1806 pending holds clean up four at once and the pass waits for them all`, async () => {
+  const numbers = [5, 6, 7, 8, 9, 10]
+  const waiting: (() => void)[] = []
+  let started = 0
+  let done = false
+  const pass = run(numbers.map((n) => candidate({ pr: `${REPO}#${n}` })), (gh, { ci }) => {
+    batch(gh, numbers.map((number) => snapshot({ number })))
+    ci.cancelRedundantPipelines = () => {
+      started++
+      const release = Promise.withResolvers<number[]>()
+      waiting.push(() => release.resolve([]))
+      return release.promise
+    }
+  }).then((result) => {
+    done = true
+    return result
+  })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+  await settle()
+  expect([started, done]).toEqual([4, false])
+  waiting.shift()!()
+  await settle()
+  expect([started, done]).toEqual([5, false])
+  waiting.shift()!()
+  await settle()
+  expect([started, done]).toEqual([6, false])
+  while (waiting.length > 1) waiting.shift()!()
+  await settle()
+  expect(done).toBe(false)
+  waiting.shift()!()
+  const { log } = await pass
+  expect(log).toHaveLength(6)
+})
+
+Deno.test(`#1806 an owner-asked head its snapshot holds needs no PR read, cleanup or clock`, async () => {
+  const cleanup: string[] = []
+  const { fake, heads, log } = await run([candidate()], (gh, { heads, ci }) => {
+    void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
+    batch(gh, [snapshot()])
+    ci.cancelRedundantPipelines = (repo) => {
+      cleanup.push(repo)
+      return Promise.resolve([])
+    }
+  })
+  expect(fake.calls).toEqual([])
+  expect(cleanup).toEqual([])
+  expect(heads.rows.size).toBe(1)
+  expect(log).toEqual([expect.stringContaining(`the owner was asked about its red head`)])
+})
+
+Deno.test(`#1806 an owner-asked head that turned green is read fresh and merged`, async () => {
+  const { writes } = await run([candidate()], (gh, { heads }) => {
+    void heads.claim(PR, HEAD, RedAct.Asked, candidate().item)
+    batch(gh, [snapshot({}, `SUCCESS`)])
+  })
+  expect(writes).toEqual([mergeOf()])
 })
 
 Deno.test(`#1566 a lead claiming a head during the batch takes precedence over its snapshot`, async () => {

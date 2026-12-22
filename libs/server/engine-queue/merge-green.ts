@@ -419,6 +419,12 @@ export const UNKNOWN_WAIT_MS = 5_000
 export const MERGE_LANES = 4
 
 /**
+ * Pipeline cleanups for batch-held heads in flight at once, over all lanes. Each takes several
+ * Woodpecker calls, which one at a time used up most of a pass's inspection time.
+ */
+export const CLEANUP_LANES = 4
+
+/**
  * Why a head with no checks is held when its project lists no required check and does not allow
  * merging without CI. A plain hold: no webhook redelivery, no pending clock, no lead run.
  */
@@ -740,6 +746,8 @@ interface MergeSweep extends MergeDeps {
   pushes: Map<string, string | null>
   mainFailures: Map<MainCommit, Set<string>>
   pulls: Map<string, ClosingPull[]>
+  /** The {@link startCleanup} runs still in flight. */
+  cleanups: Set<Promise<void>>
 }
 
 /**
@@ -1541,6 +1549,17 @@ async function cleanupPipelines(pr: MergeCandidate, checks: Rollup, deps: MergeS
 }
 
 /**
+ * Starts {@link cleanupPipelines} for a head held from the batch, which this pass does nothing
+ * more with, without waiting for it to finish. Waits only while {@link CLEANUP_LANES} are running.
+ * {@link mergeGreen} waits for them all before it returns.
+ */
+async function startCleanup(pr: MergeCandidate, checks: Rollup, deps: MergeSweep) {
+  while (deps.cleanups.size >= CLEANUP_LANES) await Promise.race(deps.cleanups)
+  const run = cleanupPipelines(pr, checks, deps).finally(() => deps.cleanups.delete(run))
+  deps.cleanups.add(run)
+}
+
+/**
  * Holds a head from the batch or reads `pr` fresh and acts on it. Returns the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
@@ -1577,11 +1596,13 @@ async function settlePull(
     const snapshot = await snapshotDecision(pr, deps, defer.includes(Defer.Conflict))
     if (typeof snapshot === `number`) return snapshot
     if (snapshot) {
+      // A head the owner was asked about only ever merges, so any other hold needs no fresh read.
+      if (lead === LeadState.Asked) return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
       if (snapshot.pending) {
         pending = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
       }
       if (!pending || deps.now().getTime() - pending.since.getTime() < STALE_STATUS_AFTER_MS) {
-        await cleanupPipelines(pr, snapshot.checks, deps)
+        await startCleanup(pr, snapshot.checks, deps)
         return [`${pr.pr} ${snapshot.line}`]
       }
     }
@@ -1737,7 +1758,8 @@ async function issuesHold(
  * engines must never merge at once. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs one line with how many it left over all lanes; the PRs in flight finish, since a merge cut
- * half-way would skip its close-out. Every PR is read before its lane merges any, since a merge
+ * half-way would skip its close-out; so do the pipeline cleanups in flight ({@link startCleanup}).
+ * Every PR is read before its lane merges any, since a merge
  * makes GitHub call the repository's other PRs `UNKNOWN` for minutes: a PR that would merge is
  * read again after that first round, right before its merge, and a PR GitHub calls `UNKNOWN` is
  * read again after the others, all such PRs of a lane behind one {@link UNKNOWN_WAIT_MS} wait, so
@@ -1788,6 +1810,7 @@ export async function mergeGreen(
     pushes: new Map(),
     mainFailures: new Map(),
     pulls: new Map(),
+    cleanups: new Set(),
   }
   const held = new Map<string, { count: number; why: string }>()
   for (const { item, stopped } of candidates) {
@@ -1810,12 +1833,12 @@ export async function mergeGreen(
     queue.clear()
     return
   }
-  // Prefetch only unclaimed heads. settlePull checks ownership again before using the result.
+  // Prefetch only heads no lead run holds. settlePull checks ownership again before using the result.
   const refs: string[] = []
   for (const pr of open) {
     if (deps.signal?.aborted) break
     const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item).catch(() => null)
-    if (lead === LeadState.None) refs.push(pr.pr)
+    if (lead === LeadState.None || lead === LeadState.Asked) refs.push(pr.pr)
   }
   if (refs.length && !deps.signal?.aborted) {
     deps.snapshots = await deps.github.mergeSnapshots(refs).catch(() => new Map())
@@ -2022,6 +2045,7 @@ export async function mergeGreen(
       }),
     ])
   }))
+  await Promise.all(deps.cleanups)
   if (deps.updates) {
     const seconds = ((deps.now().getTime() - began.getTime()) / 1000).toFixed(1)
     const running = deps.updates.size

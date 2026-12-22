@@ -968,9 +968,11 @@ the first pass after the stop is cleared reads its PRs again.
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
 every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
-for a start. The pass requests snapshots of unclaimed candidate PRs across repositories in
-GraphQL batches of 20, up to eight at once. A failed batch or an error on one PR leaves the
-other results usable. The pass rechecks lead ownership before using a snapshot.
+for a start. The pass requests snapshots of the candidate PRs no lead run holds, across
+repositories, in GraphQL batches of 20, up to eight at once. A failed batch or an error on one PR
+leaves the other results usable. The pass rechecks lead ownership before using a snapshot. A head
+the owner was asked about, which its snapshot would hold, is held with no separate read, cleanup
+or pending clock.
 A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
@@ -979,6 +981,11 @@ This frees slots when a push leaves the previous title edit's full run queued. T
 fresh pipeline read must agree on the commit and identify this PR by its `refs/pull/<n>/head`
 or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs and cancels
 duplicate full runs only if the kept run can still replace every full check.
+
+For a head held from the batch the pass does not wait for its cleanup before it inspects the next
+PR. Up to 4 such cleanups run at once over all lanes, each on its own PR's pipelines, and the pass
+waits for all of them before it ends. A cleanup after an individual read finishes before anything
+else happens to that PR.
 
 The batch can also hold green heads blocked by main and red heads whose failed steps all
 failed on main. The pass reads main’s failed steps once per deciding commit.
@@ -1018,7 +1025,8 @@ queue and checks any saved batch sources first.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
 to 4 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
-lane the steps below run one after another, so a repository never has two writes at once. A stop
+lane the steps below run one after another, so a repository never has two GitHub writes at once;
+only the pipeline cleanups of batch-held heads overlap them. A stop
 logs one line with the PRs left across all lanes. In a lane each admitted PR is read before the
 lane merges any, because a merge makes GitHub call the repository's other PRs `UNKNOWN` for
 minutes. The first read can come from the batch. Only a fresh individual read can authorize a
