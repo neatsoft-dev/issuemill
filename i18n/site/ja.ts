@@ -623,7 +623,7 @@ export default {
     "Code Review はコメントしますが、マージは止めません。ほかの選択肢では、お客様か別の人が必要です。",
   "CmpHub.rowLimit": "自分で決めた上限で止まる",
   "CmpHub.rowLimitNote":
-    "ほかの選択肢が止まるのはプランの利用上限で、自分で決めた金額ではありません。",
+    "Claude Code とホスト型エージェントには、プランごとの利用上限があります。追加料金に上限を設定できるものもあります。",
   "CmpHub.rowInstall": "インストールも運用も不要",
   "CmpHub.rowDecide": "何を作るかを決める",
   "CmpHub.pagesTitle": "それぞれの比較の詳細",
@@ -746,7 +746,9 @@ export default {
   "CmpHire.short2":
     "{from} から {to} まで、{site} は私の {projects} 個のプロジェクトで {runs} 回の実行を行い、そのうち {done} 回がタスクを完了しました。",
   "CmpHire.short3":
-    "米国のソフトウェア開発者の年収の中央値は $135,980 です。Claude Max のサブスクリプションは月額 $100 です。",
+    "米国のソフトウェア開発者の年収の中央値は $135,980、月額にして約 $11,300 です。",
+  "CmpHire.shortPrice":
+    "{site} は無料です。導入を私に依頼する場合は1回 {setup}、運用を任せる場合は月額 {managed} からです。ほかに Claude のサブスクリプション（月額 {claudeMax} から）とサーバー（たとえば月額 {server}）の料金がかかります。",
   "CmpHire.short4":
     "小さな会社の多くには両方が必要です。バックログにはエージェント、判断とレビューには人。",
   "CmpHire.numbersTitle": "私のプロジェクトでエージェントがしたこと",
@@ -771,9 +773,11 @@ export default {
   "CmpHire.costsText":
     "ここに載せたのは、公開された出典のある数字だけです。それぞれ、私が読んだ日付とリンクを付けています。開発会社の価格については、出典を示せる公開の数字が見つからなかったので、載せていません。",
   "CmpHire.costsMine":
-    "{site} 本体は無料です。導入を私に依頼する場合は1回 $1,500、運用を任せる場合は月額 $2,000 からです。",
+    "{site} 本体は無料です。導入を私に依頼する場合は1回 {setup}、運用を任せる場合は月額 {managed} からです。",
   "CmpHire.costDeveloper":
     "2025年5月時点で、米国のソフトウェア開発者の年収の中央値は $135,980 でした。",
+  "CmpHire.costFreelance":
+    "フリーランスのプラットフォーム YunoJuno を通じて依頼されたソフトウェアエンジニアの平均単価は、2025年に1時間あたり $88 でした。",
   "CmpHire.costMax": "Claude Max は月額 $100 です。",
   "CmpHire.costTeam": "Team の Premium シートは月額 $125、年払いなら月額 $100 です。",
   "CmpHire.pickTitle": "代わりに開発者を採用すべきとき",

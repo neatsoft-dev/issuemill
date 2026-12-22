@@ -234,7 +234,13 @@ export const COMPARE_PAGES: readonly ComparePage[] = [
     heading: `CmpHire.heading`,
     lead: `CmpHire.lead`,
     card: `CmpHire.card`,
-    inShort: [`CmpHire.short1`, `CmpHire.short2`, `CmpHire.short3`, `CmpHire.short4`],
+    inShort: [
+      `CmpHire.short1`,
+      `CmpHire.short2`,
+      `CmpHire.short3`,
+      `CmpHire.shortPrice`,
+      `CmpHire.short4`,
+    ],
     heroContact: true,
     contact: {
       title: `CmpHire.contactTitle`,
@@ -270,9 +276,16 @@ export const COMPARE_PAGES: readonly ComparePage[] = [
             source:
               `https://www.bls.gov/ooh/computer-and-information-technology/software-developers.htm`,
           },
+          {
+            product: `YunoJuno`,
+            text: `CmpHire.costFreelance`,
+            source:
+              `https://www.yunojuno.com/freelancer-rates-report/software-engineering-contractor-rates`,
+            checkedOn: `2026-12-22`,
+          },
           { product: `Anthropic`, text: `CmpHire.costMax`, source: CLAUDE_PRICING },
           { product: `Anthropic`, text: `CmpHire.costTeam`, source: CLAUDE_PRICING },
-        ].map((fact) => ({ ...fact, checkedOn: CHECKED_ON })),
+        ].map((fact) => ({ checkedOn: CHECKED_ON, ...fact })),
       },
       {
         id: `better-pick`,

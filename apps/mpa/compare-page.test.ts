@@ -11,9 +11,12 @@ import {
 } from "./compare-data.ts"
 import { contactPath } from "./contact-path.ts"
 import { SITE_PAGES } from "./pages.ts"
-import { websiteNumbers } from "./numbers.ts"
+import { money, websiteNumbers } from "./numbers.ts"
+import { PRICES, THIRD_PARTY } from "./services.ts"
+import { siteFormat } from "./site.tsx"
 import { SITE_NAME } from "./brand.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
+import type { Language } from "@domain/identity"
 import {
   headingOne,
   hrefs,
@@ -32,6 +35,22 @@ const get = pageApp([
 /** The `@type` of every node of the page's structured data. */
 const types = (html: string) => jsonLdGraph(html).map((node) => node[`@type`])
 
+/** The page's "In short" box alone. */
+const inShort = (html: string) => main(html).split(`data-e2e="tldr-box"`)[1].split(`</section>`)[0]
+
+/** The stem of "hosted" in each language's `CmpHub.colHosted`. */
+const HOSTED: Record<Language, string> = {
+  en: `hosted`,
+  ar: `مستضاف`,
+  de: `gehostet`,
+  es: `alojado`,
+  fr: `hébergé`,
+  ja: `ホスト型`,
+  "pt-BR": `hospedado`,
+  ru: `облачн`,
+  "zh-CN": `托管`,
+}
+
 describe(`the comparison pages`, () => {
   for (const language of SITE_LANGUAGES) {
     it(`asks each page's question as its heading in ${language}`, async () => {
@@ -46,6 +65,38 @@ describe(`the comparison pages`, () => {
       }
     })
   }
+
+  for (const language of SITE_LANGUAGES) {
+    it(`puts every price the service costs in the hiring page's "In short" in ${language}`, async () => {
+      const { html } = await get(localePath(language, comparePath(`hire-a-developer`)))
+      const format = siteFormat(language)
+      expect(inShort(html)).toContain(money(format, PRICES.setup))
+      expect(inShort(html)).toContain(money(format, PRICES.managedFrom))
+      expect(inShort(html)).toContain(money(format, THIRD_PARTY.claude.maxFrom))
+      expect(inShort(html)).toContain(money(format, THIRD_PARTY.server.monthly, `EUR`))
+    })
+
+    it(`names Claude Code and hosted agents in the limit row's note in ${language}`, async () => {
+      const note = siteTranslator(language).t(`CmpHub.rowLimitNote`)
+      expect(note).toContain(`Claude Code`)
+      expect(note.toLowerCase()).toContain(HOSTED[language])
+      const { html } = await get(localePath(language, COMPARE_PATH))
+      expect(unescape(main(html))).toContain(note)
+    })
+  }
+
+  it(`gives a freelance rate on the hiring page, read on the day it was checked`, async () => {
+    const { html } = await get(comparePath(`hire-a-developer`))
+    const card =
+      main(html).split(`data-e2e="compare-fact"`).find((part) =>
+        part.includes(`platform YunoJuno`)
+      ) ?? ``
+    expect(hrefs(card)).toContain(
+      `https://www.yunojuno.com/freelancer-rates-report/software-engineering-contractor-rates`,
+    )
+    expect(card).toContain(`$88 an hour in 2025`)
+    expect(card).toContain(`<time datetime="2026-12-22"`)
+  })
 
   it(`links every fact about another product to the page it was read on, with the day`, async () => {
     for (const page of COMPARE_PAGES) {
@@ -129,6 +180,9 @@ describe(`the comparison pages`, () => {
     const body = main((await lacking(comparePath(`hire-a-developer`))).html)
     expect(body).not.toMatch(/\{\w+\}/)
     expect(body).not.toContain(quote)
+    // The price line quotes no run number, so it stays.
+    const short = inShort((await lacking(comparePath(`hire-a-developer`))).html)
+    expect(short).toContain(money(siteFormat(`en`), PRICES.setup))
   })
 
   it(`writes no US$ on the English hiring page, which quotes what a change costs`, async () => {

@@ -640,7 +640,7 @@ export default {
     "Code Review commente mais ne bloque pas ; les autres ont besoin de vous ou d’une seconde personne.",
   "CmpHub.rowLimit": "S’arrête à un plafond que vous fixez",
   "CmpHub.rowLimitNote":
-    "Les autres s’arrêtent à la limite d’usage de votre formule, pas à une somme que vous choisissez.",
+    "Claude Code et les agents hébergés ont des limites d’usage selon le forfait. Certains permettent aussi de plafonner les dépenses supplémentaires.",
   "CmpHub.rowInstall": "Rien à installer ni à faire tourner",
   "CmpHub.rowDecide": "Décide quoi construire",
   "CmpHub.pagesTitle": "Chaque comparaison en détail",
@@ -765,7 +765,9 @@ export default {
   "CmpHire.short2":
     "Du {from} au {to}, {site} a fait {runs} exécutions sur {projects} de mes projets, et {done} d’entre elles ont terminé leur tâche.",
   "CmpHire.short3":
-    "Un développeur logiciel aux États-Unis gagne en médiane 135 980 $ par an ; un abonnement Claude Max coûte 100 $ par mois.",
+    "Un développeur logiciel aux États-Unis gagne en médiane 135 980 $ par an, soit environ 11 300 $ par mois.",
+  "CmpHire.shortPrice":
+    "{site} est gratuit. Je l’installe pour {setup} une seule fois, ou je le fais tourner pour vous à partir de {managed} par mois. Vous payez aussi un abonnement Claude, à partir de {claudeMax} par mois, et un serveur, par exemple {server} par mois.",
   "CmpHire.short4":
     "La plupart des petites entreprises ont besoin des deux : des agents pour le backlog, et une personne pour les décisions et la relecture.",
   "CmpHire.numbersTitle": "Ce que les agents ont fait sur mes projets",
@@ -790,9 +792,11 @@ export default {
   "CmpHire.costsText":
     "Seuls les chiffres qui ont une source publique figurent ici, chacun avec son lien et le jour où je l’ai lu. Je n’ai trouvé aucun chiffre public sur le prix d’une agence que je puisse sourcer, donc il est laissé de côté.",
   "CmpHire.costsMine":
-    "{site} lui-même est gratuit. Si vous voulez que je l’installe, c’est 1 500 $ une fois ; si vous voulez que je le fasse tourner pour vous, c’est à partir de 2 000 $ par mois.",
+    "{site} lui-même est gratuit. Si vous voulez que je l’installe, c’est {setup} une fois ; si vous voulez que je le fasse tourner pour vous, c’est à partir de {managed} par mois.",
   "CmpHire.costDeveloper":
     "Le salaire médian d’un développeur logiciel aux États-Unis était de 135 980 $ par an en mai 2025.",
+  "CmpHire.costFreelance":
+    "Le tarif moyen des ingénieurs logiciels engagés via la plateforme de freelances YunoJuno était de 88 $ de l’heure en 2025.",
   "CmpHire.costMax": "Claude Max coûte 100 $ par mois.",
   "CmpHire.costTeam":
     "Un siège Team Premium coûte 125 $ par mois, ou 100 $ par mois en paiement annuel.",

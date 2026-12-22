@@ -630,7 +630,7 @@ export default {
     "O Code Review comenta, mas não bloqueia; os outros dependem de você ou de uma segunda pessoa.",
   "CmpHub.rowLimit": "Para em um limite que você define",
   "CmpHub.rowLimitNote":
-    "Os outros param no limite de uso do seu plano, não em um valor que você escolhe.",
+    "O Claude Code e os agentes hospedados têm limites de uso conforme o plano. Alguns também permitem limitar o gasto extra.",
   "CmpHub.rowInstall": "Nada para instalar ou manter rodando",
   "CmpHub.rowDecide": "Decide o que construir",
   "CmpHub.pagesTitle": "Cada comparação em detalhe",
@@ -754,7 +754,9 @@ export default {
   "CmpHire.short2":
     "De {from} a {to}, o {site} fez {runs} execuções em {projects} dos meus projetos, e {done} delas terminaram a tarefa.",
   "CmpHire.short3":
-    "Um desenvolvedor de software nos EUA ganha uma mediana de US$ 135.980 por ano; uma assinatura do Claude Max custa US$ 100 por mês.",
+    "Um desenvolvedor de software nos EUA ganha uma mediana de US$ 135.980 por ano, cerca de US$ 11.300 por mês.",
+  "CmpHire.shortPrice":
+    "O {site} é grátis. Eu faço a instalação por {setup}, uma única vez, ou cuido dele para você a partir de {managed} por mês. Você também paga uma assinatura do Claude, a partir de {claudeMax} por mês, e um servidor, por exemplo {server} por mês.",
   "CmpHire.short4":
     "A maioria das empresas pequenas precisa dos dois: agentes para o backlog e uma pessoa para as decisões e a revisão.",
   "CmpHire.numbersTitle": "O que os agentes fizeram nos meus projetos",
@@ -780,9 +782,11 @@ export default {
   "CmpHire.costsText":
     "Só aparecem aqui números com fonte pública, cada um com link e o dia em que o li. Não encontrei nenhum número público do preço de uma agência que eu pudesse citar, então ele ficou de fora.",
   "CmpHire.costsMine":
-    "O próprio {site} é grátis. Se você quiser que eu o instale, são US$ 1.500 uma vez; se quiser que eu cuide dele para você, a partir de US$ 2.000 por mês.",
+    "O próprio {site} é grátis. Se você quiser que eu o instale, são {setup} uma vez; se quiser que eu cuide dele para você, a partir de {managed} por mês.",
   "CmpHire.costDeveloper":
     "O salário mediano de um desenvolvedor de software nos EUA era de US$ 135.980 por ano em maio de 2025.",
+  "CmpHire.costFreelance":
+    "O valor médio por hora dos engenheiros de software contratados pela plataforma de freelancers YunoJuno foi de US$ 88 em 2025.",
   "CmpHire.costMax": "O Claude Max custa US$ 100 por mês.",
   "CmpHire.costTeam":
     "Um assento Team Premium custa US$ 125 por mês, ou US$ 100 por mês no pagamento anual.",

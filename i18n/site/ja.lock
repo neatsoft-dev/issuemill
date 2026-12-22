@@ -84,9 +84,10 @@ CmpHire.contactAction	47967909a296385d
 CmpHire.contactText	1001c137f4973302
 CmpHire.contactTitle	3cb398c416133cb0
 CmpHire.costDeveloper	e8ab1aa9ce801234
+CmpHire.costFreelance	5f674136ff90f333
 CmpHire.costMax	af53e2b82b21ee21
 CmpHire.costTeam	0bea89508635fd96
-CmpHire.costsMine	a5dee1e43ffe1eb0
+CmpHire.costsMine	6486c254d6b2d58a
 CmpHire.costsText	288f25f8de493f72
 CmpHire.costsTitle	b6f492c8202c6e64
 CmpHire.crumb	6728659b0f57ac35
@@ -110,8 +111,9 @@ CmpHire.pick2	b9fa8492283ea61d
 CmpHire.pickTitle	1f579e0a193102b7
 CmpHire.short1	948b904543347c49
 CmpHire.short2	7a89702c656e7975
-CmpHire.short3	c058c3f3fd6f815b
+CmpHire.short3	af4cda74899ac741
 CmpHire.short4	d69caeb54087fd71
+CmpHire.shortPrice	67decaff0d538969
 CmpHire.title	ca18cca2523de613
 CmpHosted.card	de2b9d1608ee20f3
 CmpHosted.codexPrice	2f531f073d29dc55
@@ -170,7 +172,7 @@ CmpHub.readPricing	dfe95783edfef791
 CmpHub.rowDecide	e2f6372197f00a7a
 CmpHub.rowInstall	8c1f47489b64830c
 CmpHub.rowLimit	863228d39e12d521
-CmpHub.rowLimitNote	e577ca22f146fddc
+CmpHub.rowLimitNote	a0281daedf5b3c3f
 CmpHub.rowQueue	65cf88530e6c9f9b
 CmpHub.rowQueueNote	515cb78bb5ca65dc
 CmpHub.rowReview	9cb14a05f1cb2582

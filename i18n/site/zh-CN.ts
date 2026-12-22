@@ -572,7 +572,8 @@ export default {
   "CmpHub.rowReview": "合并前的第二道检查",
   "CmpHub.rowReviewNote": "Code Review 会发评论，但不会阻止合并；其他方式需要你或另一个人来把关。",
   "CmpHub.rowLimit": "在你设定的上限处停下",
-  "CmpHub.rowLimitNote": "其他方式在你套餐的用量上限处停下，而不是在你选定的金额处。",
+  "CmpHub.rowLimitNote":
+    "Claude Code 和托管编程智能体都有套餐用量上限。有些还允许你为额外支出设上限。",
   "CmpHub.rowInstall": "无需安装或运维",
   "CmpHub.rowDecide": "决定做什么",
   "CmpHub.pagesTitle": "每项对比的详情",
@@ -679,7 +680,9 @@ export default {
   "CmpHire.short1": "智能体处理写清楚、范围明确的任务。任务是什么，由人来决定。",
   "CmpHire.short2":
     "从 {from} 到 {to}，{site} 在我的 {projects} 个项目上完成了 {runs} 次运行，其中 {done} 次完成了任务。",
-  "CmpHire.short3": "美国软件开发者的年薪中位数是 $135,980；Claude Max 订阅每月 $100。",
+  "CmpHire.short3": "美国软件开发者的年薪中位数是 $135,980，约合每月 $11,300。",
+  "CmpHire.shortPrice":
+    "{site} 免费。我帮你部署一次性收费 {setup}，替你运行则每月 {managed} 起。你还需支付 Claude 订阅（每月 {claudeMax} 起）和服务器费用（例如每月 {server}）。",
   "CmpHire.short4": "大多数小公司两者都需要：智能体处理积压的任务，人负责决策和评审。",
   "CmpHire.numbersTitle": "智能体在我的项目上做了什么",
   "CmpHire.numbersText":
@@ -702,8 +705,9 @@ export default {
   "CmpHire.costsText":
     "这里只列有公开来源的数字，每个都附链接和我阅读的日期。我没找到能注明来源的外包公司公开报价，所以没有列出。",
   "CmpHire.costsMine":
-    "{site} 本身免费。如果你想让我来部署，一次性 $1,500；如果你想让我替你运行，每月 $2,000 起。",
+    "{site} 本身免费。如果你想让我来部署，一次性 {setup}；如果你想让我替你运行，每月 {managed} 起。",
   "CmpHire.costDeveloper": "2025 年 5 月，美国软件开发者的年薪中位数为 $135,980。",
+  "CmpHire.costFreelance": "2025 年，通过自由职业平台 YunoJuno 聘用的软件工程师平均时薪为 $88。",
   "CmpHire.costMax": "Claude Max 每月 $100。",
   "CmpHire.costTeam": "Team Premium 席位每月 $125，按年付费则每月 $100。",
   "CmpHire.pickTitle": "什么时候应该先招开发者",

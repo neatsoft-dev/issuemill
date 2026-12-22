@@ -608,7 +608,8 @@ export default {
   "CmpHub.rowReviewNote":
     "Code Review comments but does not block; the others need you or a second person.",
   "CmpHub.rowLimit": "Stops at a limit you set",
-  "CmpHub.rowLimitNote": "The others stop at your plan's usage limit, not at a sum you choose.",
+  "CmpHub.rowLimitNote":
+    "Claude Code and hosted agents have plan usage limits. Some also let you cap extra spending.",
   "CmpHub.rowInstall": "Nothing to install or run",
   "CmpHub.rowDecide": "Decides what to build",
   "CmpHub.pagesTitle": "Each comparison in detail",
@@ -729,7 +730,9 @@ export default {
   "CmpHire.short2":
     "From {from} to {to}, {site} made {runs} runs on {projects} of my projects, and {done} of them finished their task.",
   "CmpHire.short3":
-    "A software developer in the US earns a median $135,980 a year; a Claude Max subscription costs $100 a month.",
+    "A software developer in the US earns a median $135,980 a year, about $11,300 a month.",
+  "CmpHire.shortPrice":
+    "{site} is free. I set it up for {setup} once, or run it for you from {managed} a month. You also pay for a Claude subscription, from {claudeMax} a month, and a server, for example {server} a month.",
   "CmpHire.short4":
     "Most small companies need both: agents for the backlog, and a person for decisions and review.",
   "CmpHire.numbersTitle": "What the agents did on my projects",
@@ -754,9 +757,11 @@ export default {
   "CmpHire.costsText":
     "Only figures with a public source are here, each linked with the day I read it. I found no public figure for an agency's price that I could source, so it is left out.",
   "CmpHire.costsMine":
-    "{site} itself is free. If you want me to set it up, it is $1,500 once; if you want me to run it for you, it starts at $2,000 a month.",
+    "{site} itself is free. If you want me to set it up, it is {setup} once; if you want me to run it for you, it starts at {managed} a month.",
   "CmpHire.costDeveloper":
     "The median pay of a software developer in the US was $135,980 a year in May 2025.",
+  "CmpHire.costFreelance":
+    "The average rate of software engineers booked through the freelance platform YunoJuno was $88 an hour in 2025.",
   "CmpHire.costMax": "Claude Max costs $100 a month.",
   "CmpHire.costTeam": "A Team Premium seat costs $125 a month, or $100 a month billed yearly.",
   "CmpHire.pickTitle": "When to hire a developer instead",
