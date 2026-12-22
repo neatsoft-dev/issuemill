@@ -74,6 +74,12 @@ async function submit(selector: string): Promise<void> {
   })
 }
 
+/** The text of each element `field` points at with `aria-describedby`: its error and its hint. */
+function descriptions(field: Element): (string | undefined)[] {
+  return field.getAttribute("aria-describedby")!.split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? undefined)
+}
+
 /** What has focus: its `data-e2e`, or its tag name when it has none. */
 function focused(): string {
   const element = document.activeElement
@@ -138,8 +144,7 @@ describe("SignUpCodeScreen", () => {
 
     expect(focused()).toBe("mailed-code-step-code")
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, "wrong-00".length])
-    const described = field.getAttribute("aria-describedby")!
-    expect(document.getElementById(described)?.textContent).toBe(refused)
+    expect(descriptions(field)).toContain(refused)
   })
 
   it("takes no second code while one is being checked", async () => {
@@ -170,8 +175,7 @@ describe("SignUpCodeScreen", () => {
     await mount(<SignUpCodeScreen {...props([], { resendError: "Too many codes. Wait a bit." })} />)
 
     const field = find<HTMLInputElement>("[data-e2e=mailed-code-step-code]")
-    const described = field.getAttribute("aria-describedby")!
-    expect(document.getElementById(described)?.textContent).toBe("Too many codes. Wait a bit.")
+    expect(descriptions(field)).toContain("Too many codes. Wait a bit.")
   })
 
   it("goes back to another address on the app's call", async () => {

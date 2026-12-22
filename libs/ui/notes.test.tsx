@@ -207,8 +207,8 @@ describe("NotesScreen", () => {
     expect(html).toMatch(/<h1\b[^>]*><span\b[^>]*>Notes<\/span><\/h1>/)
     expect(html).toMatch(/data-e2e="notes-group"[^>]*>Team</)
     expect(tagOf(html, "note-new")).toContain(`href="${NOTE_PATHS.new}"`)
-    // The button is an icon on a phone; its name stays "New note" for a screen reader.
-    expect(html).toContain(`<span class="sr-only sm:not-sr-only">New note</span>`)
+    // The library shows the button's label on a phone too, so its name is plain text.
+    expect(html).toContain(`<span class="wrap-anywhere">New note</span>`)
     expect(html).toContain(`aria-label="More actions"`)
   })
 
@@ -309,7 +309,7 @@ describe("NotesScreen", () => {
     const html = renderToString(<NotesScreen {...listDefaults} notes={[]} />)
 
     // The library's filled (primary) fill, in light and dark.
-    const filled = /\bbg-accent-900\b/
+    const filled = /(?<![\w:-])bg-primary-fill(?![\w-])/
     expect(tagOf(html, "note-new")).toMatch(filled)
     expect(tagOf(html, "note-new-empty")).not.toMatch(filled)
     expect(html.match(new RegExp(filled.source, "g"))).toHaveLength(1)
@@ -1199,6 +1199,11 @@ describe("NoteEditorScreen in the browser", () => {
       bubbles: true,
       cancelable: true,
     })
+    // happy-dom hands `requestSubmit()` the form itself as the submitter, which the form's
+    // `new FormData(form, submitter)` refuses; a browser passes none. Name the real button.
+    const form = find<HTMLInputElement>("[data-e2e=note-title]").form!
+    const request = form.requestSubmit.bind(form)
+    form.requestSubmit = () => request(form.querySelector("[type=submit]") as HTMLButtonElement)
     await act(async () => {
       find("[data-e2e=note-title]").dispatchEvent(enter as unknown as Event)
       await new Promise((resolve) => setTimeout(resolve, 0))

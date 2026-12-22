@@ -144,8 +144,8 @@ function html(
 const seedPage = (over: Partial<EngineOverview> = {}) =>
   overview({ project: `seed`, projects: [`seed`, `shop`], ...over })
 
-/** The text of the HTML, tags dropped and spaces collapsed. */
-const text = (markup: string) => markup.replace(/<[^>]+>/g, ` `).replace(/\s+/g, ` `)
+/** The text of the HTML, tags dropped and spaces collapsed. A quoted attribute may hold a `>`. */
+const text = (markup: string) => markup.replace(/<(?:"[^"]*"|[^">])+>/g, ` `).replace(/\s+/g, ` `)
 
 describe(`EngineOverviewScreen`, () => {
   it(`starts with the page header and shows a loading state before the overview arrives`, () => {

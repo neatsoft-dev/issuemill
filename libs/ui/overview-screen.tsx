@@ -293,8 +293,8 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                     title={t.t(`OverviewScreen.emptyGroup`, { group: isolate(group.name) })}
                     description={t.t(`OverviewScreen.emptyGroupText`)}
                     action={props.emptyGroup.canCreate && (
-                      // A labelled button, not the header's PageAction, which shrinks to an icon
-                      // on a phone.
+                      // An outline button, not the header's PageAction, which is the page's
+                      // primary action.
                       <Button
                         href={NOTE_PATHS.new}
                         navigate={navigate}

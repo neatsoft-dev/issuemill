@@ -53,10 +53,15 @@ afterAll(async () => {
 
 let root: HTMLElement | null = null
 
+/** Puts back what a test changed on the page's images. */
+let restoreImages: (() => void) | null = null
+
 afterEach(async () => {
   if (root) await act(() => render(null, root!))
   document.body.innerHTML = ``
   root = null
+  restoreImages?.()
+  restoreImages = null
 })
 
 /** Renders `node`, into the same root when one is mounted already, as a prop change would. */
@@ -506,6 +511,12 @@ describe(`one group in the admin app`, () => {
   })
 
   it(`names each file with its kind, size, uploader, date and note, and a thumbnail for an image`, async () => {
+    // happy-dom loads no image and calls each one complete and empty, which the library takes for
+    // a thumbnail that failed and swaps for the file's icon; a browser's has not finished yet.
+    const images = window.HTMLImageElement.prototype
+    const complete = Object.getOwnPropertyDescriptor(images, `complete`)!
+    Object.defineProperty(images, `complete`, { value: false, configurable: true })
+    restoreImages = () => Object.defineProperty(images, `complete`, complete)
     await mount(<AdminGroupScreen {...groupProps([], { tab: `files` })} />)
     const list = find(`[role=tabpanel] [data-e2e=admin-group-files] ul[aria-label=Files]`)
     const [pdf, image] = [...list.querySelectorAll(`li`)]

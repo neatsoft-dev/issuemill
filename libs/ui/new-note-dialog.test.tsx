@@ -103,7 +103,12 @@ function focused(): string | null | undefined {
 
 /** Presses `key` in the title field, with Control held when `ctrl`. */
 async function pressInTitle(key: string, ctrl = false): Promise<void> {
-  const field = find("[data-e2e=new-note-title]")
+  const field = find<HTMLInputElement>("[data-e2e=new-note-title]")
+  // happy-dom hands `requestSubmit()` the form itself as the submitter, which the form's
+  // `new FormData(form, submitter)` refuses; a browser passes none. Name the real button.
+  const form = field.form!
+  const request = form.requestSubmit.bind(form)
+  form.requestSubmit = () => request(form.querySelector("[type=submit]") as HTMLButtonElement)
   await act(async () => {
     field.dispatchEvent(
       new window.KeyboardEvent("keydown", {

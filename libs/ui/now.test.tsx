@@ -935,6 +935,20 @@ describe(`Now's keys`, () => {
     expect(highlighted()).toBe(1)
   })
 
+  it(`moves the cursor to the row a click lands in, and sends no key press to do it`, async () => {
+    await mount({ overview: data() })
+    const keydowns: Event[] = []
+    const listen = (event: Event) => keydowns.push(event)
+    document.addEventListener(`keydown`, listen, true)
+    // A click focuses the control it lands on (happy-dom's `click()` does not), then clicks it.
+    const control = all(`now-needs-row`)[1].querySelector(`a, button`) as unknown as HTMLElement
+    await act(() => control.focus())
+    await act(() => control.click())
+    document.removeEventListener(`keydown`, listen, true)
+    expect(highlighted()).toBe(2)
+    expect(keydowns).toEqual([])
+  })
+
   it(`leaves the cursor alone on focus while the row keys are off`, async () => {
     await mount({ overview: data(), singleKeys: false })
     await act(() =>

@@ -1194,7 +1194,8 @@ describe(`EngineRunScreen in a browser`, () => {
 
   it(`says the message was sent, then delivered, in the form's live region`, async () => {
     const { props } = messageCalls({ messageOpen: true })
-    const live = () => document.querySelector(`[data-e2e="engine-run-message-form"] [aria-live]`)
+    const live = () =>
+      document.querySelector(`[data-e2e="engine-run-message-form"] p.sr-only[aria-live]`)
     const root = await mount({ run: STOPPABLE, ...props, messaging: true })
     await rerender(root, { run: STOPPABLE, ...props, messaging: false })
     expect(live()?.textContent).toBe(`Instructions sent.`)
@@ -1207,7 +1208,8 @@ describe(`EngineRunScreen in a browser`, () => {
 
   it(`never says "Message sent." in the form's live region after a failed send`, async () => {
     const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
-    const live = () => document.querySelector(`[data-e2e="engine-run-message-form"] [aria-live]`)
+    const live = () =>
+      document.querySelector(`[data-e2e="engine-run-message-form"] p.sr-only[aria-live]`)
     const root = await mount({ run: STOPPABLE, ...props, messaging: true })
     await rerender(root, {
       run: STOPPABLE,

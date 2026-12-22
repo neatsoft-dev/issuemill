@@ -100,8 +100,9 @@ describe("notifications screen", () => {
       expect(link.className).toContain("min-h-14")
       expect(link.contains(item.querySelector("time"))).toBe(true)
     }
-    // `AppFrame` owns the page's width; the screen sets none.
-    expect(root.innerHTML).not.toMatch(/\bmax-w-|\bmx-auto\b/)
+    // `AppFrame` owns the page's width; the screen sets none. The library's header caps its title.
+    root.querySelector("[data-e2e=page-header]")!.remove()
+    expect(root.innerHTML).not.toMatch(/\bmax-w-(?!full\b)|\bmx-auto\b/)
   })
 
   it("draws a row's keyboard focus as the library's ring inside the row, which the card cannot clip", () => {

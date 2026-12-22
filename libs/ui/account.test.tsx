@@ -522,7 +522,7 @@ describe("AppFrame", () => {
 
   it("names the account entry after the person, heads its menu with their name and address, and offers Sign out with no Tags, Profile or Theme item", async () => {
     await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
-    expect(find(ACCOUNT).getAttribute("aria-label")).toBe("Account: Ada Lovelace")
+    expect(find(ACCOUNT).getAttribute("aria-label")).toBe("Account: Ada Lovelace (ada@example.com)")
     expect(find("[data-e2e=account-menu-header]").textContent).toContain(
       "Ada Lovelaceada@example.com",
     )

@@ -139,9 +139,10 @@ function listed(): string[] {
   })
 }
 
+/** A row's words, one part per leaf; the library's `<mark>` on typed letters stays inside its part. */
 function text(row: Element): string {
   return [...row.querySelectorAll("span, div")]
-    .filter((part) => part.children.length === 0)
+    .filter((part) => [...part.children].every((child) => child.localName === "mark"))
     .map((part) => part.textContent?.trim())
     .filter(Boolean)
     .join(" | ")

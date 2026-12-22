@@ -690,7 +690,7 @@ describe("GroupEditorScreen header", () => {
       // The name keeps its own direction in a right-to-left sentence, and the button's name stays
       // plain: a `<bdi>`, not invisible marks.
       const deleteButton = find("[data-e2e=group-move-all-delete]")
-      expect(deleteButton.innerHTML).toContain(`<bdi>Team</bdi>`)
+      expect(deleteButton.innerHTML).toContain(`<bdi translate="no">Team</bdi>`)
       expect(deleteButton.textContent).toBe(`Delete "Team"…`)
 
       await click("[data-e2e=group-move-all-delete]")
@@ -1745,14 +1745,14 @@ describe("GroupEditorScreen form", () => {
     await mount(<GroupEditorScreen {...settings} onChange={changes.fn} />)
     expect(find<HTMLInputElement>("[data-e2e=group-name]").value).toBe("Team")
     expect(find<HTMLTextAreaElement>("[data-e2e=group-description]").value).toBe("Our flat")
-    expect(find<HTMLInputElement>("input[name=color][value='#15803d']").checked).toBe(true)
+    expect(find<HTMLInputElement>("input[type=radio][value='#15803d']").checked).toBe(true)
     expect(find<HTMLInputElement>("[data-e2e=group-emoji]").value).toBe("🏠")
 
     await type("[data-e2e=group-name]", "Crew")
     await type("[data-e2e=group-description]", "Our new flat")
     await type("[data-e2e=group-emoji]", "🏕️")
-    await click("input[name=color][value='#1d4ed8']")
-    await click("input[name=color][value=none]")
+    await click("input[type=radio][value='#1d4ed8']")
+    await click("input[type=radio][value=none]")
     expect(changes.calls).toEqual([
       [{ ...saved, name: "Crew" }],
       [{ ...saved, description: "Our new flat" }],
@@ -1767,17 +1767,17 @@ describe("GroupEditorScreen form", () => {
     const fieldset = find("[data-e2e=group-color] fieldset")
     expect(fieldset.querySelector("legend")!.textContent).toContain("Colour")
     expect(fieldset.querySelector("legend")!.textContent).toContain("Optional")
-    expect(fieldset.querySelectorAll("input[type=radio][name=color]")).toHaveLength(18)
+    expect(fieldset.querySelectorAll("input[type=radio]")).toHaveLength(18)
     const names = texts("[data-e2e=group-color] label")
     expect(names[0]).toBe("No colour")
-    expect(names.slice(1, 3)).toEqual(["Gray", "Red"])
+    expect(names.slice(1, 3)).toEqual(["Grey", "Red"])
     expect(names.at(-1)).toBe("Pick a custom colour")
   })
 
   it("takes a custom hex colour typed into the colour field", async () => {
     const changes = spy<[GroupDraft]>()
     await mount(<GroupEditorScreen {...settings} onChange={changes.fn} />)
-    await click("input[name=color][value=custom]")
+    await click("input[type=radio][value=custom]")
     await type("[data-e2e=group-color] input.font-mono", "#59168B")
     expect(changes.calls).toEqual([[{ ...saved, color: "#59168b" }]])
   })
@@ -2085,8 +2085,11 @@ describe("group editor, as the server draws it", () => {
     const radios = form.match(/<input [^>]*type="radio"[^>]*>/g) ?? []
     // No colour, the 16 presets and Custom.
     expect(radios.length).toBe(18)
-    for (const radio of radios) expect(radio).toContain(`name="color"`)
-    for (const name of ["No colour", "Gray", "Yellow", "Pink", "Pick a custom colour"]) {
+    // The radios send nothing; one hidden input carries the colour in a plain form post.
+    expect(new Set(radios.map((radio) => radio.match(/name="([^"]*)"/)?.[1])).size).toBe(1)
+    expect(radios.some((radio) => radio.includes(`name="color"`))).toBe(false)
+    expect(form).toMatch(/<input [^>]*type="hidden"[^>]*name="color"[^>]*value="#1d4ed8"/)
+    for (const name of ["No colour", "Grey", "Yellow", "Pink", "Pick a custom colour"]) {
       expect(form).toMatch(new RegExp(`>${name}</`))
     }
   })

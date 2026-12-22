@@ -420,7 +420,7 @@ export function BenchmarkScreen(props: BenchmarkScreenProps): JSX.Element {
                 time: format.dateTime(stoppedRun.startedAt),
               })}
             </p>
-            {/* Under the text, not in Notice's action slot: that never wraps on a phone. */}
+            {/* Under the text at every width; on a phone the two buttons stack at full width. */}
             <div class="mt-3 flex flex-col gap-2 sm:flex-row">
               <CopyButton
                 textToCopy={stoppedRun.json}

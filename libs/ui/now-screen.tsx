@@ -334,20 +334,11 @@ function NowBody(
   })
   /**
    * Focus landing in row `row` (Tab, a click) moves the cursor there too, so one row stays
-   * highlighted. `useRowCursor` has no setter, so this presses the keys it listens to, `j` or `k`,
-   * once per row between, on the row itself.
+   * highlighted. It sets the cursor with `moveTo`, only while the row keys are on: with them off
+   * the highlight stays where it is.
    */
-  const follow = (row: number) => (event: FocusEvent) => {
-    const view = (event.currentTarget as Element | null)?.ownerDocument.defaultView
-    if (row === cursor.index || !view) return
-    // From no row (-1) the first `j` lands on row 0, so the count holds there too. With the row
-    // keys off the cursor ignores these presses.
-    const [key, code] = row > cursor.index ? [`j`, `KeyJ`] : [`k`, `KeyK`]
-    for (let i = 0; i < Math.abs(row - cursor.index); i++) {
-      event.currentTarget!.dispatchEvent(
-        new view.KeyboardEvent(`keydown`, { key, code, bubbles: true, cancelable: true }),
-      )
-    }
+  const follow = (row: number) => () => {
+    if (singleKeys && row !== cursor.index) cursor.moveTo(row)
   }
   useHotkeys([{
     keys: `o`,

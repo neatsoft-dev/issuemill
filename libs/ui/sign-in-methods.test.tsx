@@ -901,7 +901,9 @@ describe("ProfileScreen for an account without a password", () => {
     expect(document.querySelectorAll("[data-e2e=email-change-open]").length).toBe(0)
     expect(document.body.textContent).not.toContain("You sign in with your username")
     // The account row leads to /keep, but not as a primary.
-    expect(find("[data-e2e=profile-keep]").className).not.toMatch(/\bbg-accent-900\b/)
+    expect(find("[data-e2e=profile-keep]").className).not.toMatch(
+      /(?<![\w:-])bg-primary-fill(?![\w-])/,
+    )
 
     await act(() => render(null, root!))
     await mount(
@@ -915,7 +917,9 @@ describe("ProfileScreen for an account without a password", () => {
     )
 
     // In place of the password, two-factor and methods rows: one way to keep the account.
-    expect(find("[data-e2e=methods-keep]").className).not.toMatch(/\bbg-accent-900\b/)
+    expect(find("[data-e2e=methods-keep]").className).not.toMatch(
+      /(?<![\w:-])bg-primary-fill(?![\w-])/,
+    )
     expect(document.querySelectorAll("[data-e2e=password-open]").length).toBe(0)
     expect(document.body.textContent).not.toContain("Two-factor off")
 

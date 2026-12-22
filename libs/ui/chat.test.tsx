@@ -222,14 +222,21 @@ describe(`new chat`, () => {
     const count = document.getElementById(`chat-question-count`)
     expect(count?.textContent).toBe(`3,600 / 4,000`)
     expect(input().getAttribute(`aria-describedby`)?.split(` `)).toContain(count?.id)
-    expect(document.querySelector(`[aria-live="polite"]`)?.textContent).toBe(``)
+    expect(document.querySelector(`p.sr-only[aria-live="polite"]`)?.textContent).toBe(``)
     await type(`a`.repeat(4_000))
-    expect(document.querySelector(`[aria-live="polite"]`)?.textContent).toBe(`Limit reached.`)
+    expect(document.querySelector(`p.sr-only[aria-live="polite"]`)?.textContent).toBe(
+      `Limit reached.`,
+    )
   })
 
   it(`asks with Ctrl+Enter from inside the field`, async () => {
     const asked = await mount(newChat())
     await type(`What ran today?`)
+    // happy-dom hands `requestSubmit()` the form itself as the submitter, which the form's
+    // `new FormData(form, submitter)` refuses; a browser passes none. Name the real button.
+    const form = input().form!
+    const request = form.requestSubmit.bind(form)
+    form.requestSubmit = () => request(form.querySelector(`[type=submit]`) as HTMLButtonElement)
     await act(() => {
       input().dispatchEvent(
         new window.KeyboardEvent(`keydown`, {
