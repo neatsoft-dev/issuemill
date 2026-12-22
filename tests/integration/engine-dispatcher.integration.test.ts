@@ -2831,7 +2831,13 @@ Deno.test(`recovery respects live owner holds, pending checks and both PR and is
 })
 
 /** One sweep at `at` over {@link GATE_PR} with `changes`. Without `files`, reading them fails. */
-async function sweepClaimPr(sql: postgres.Sql, at: Date, changes: object, files?: string[]) {
+async function sweepClaimPr(
+  sql: postgres.Sql,
+  at: Date,
+  changes: object,
+  files?: string[],
+  override: Partial<StarterDeps> = {},
+) {
   const fake = gatePassedGh()
   fake.mergeViews.set(GATE_PR, {
     ...fake.mergeViews.get(GATE_PR) as object,
@@ -2847,9 +2853,9 @@ async function sweepClaimPr(sql: postgres.Sql, at: Date, changes: object, files?
   })
   await recover(
     { ...tickDeps(sql, at), github: ghCli(fake.exec) },
-    deps,
+    { ...deps, ...override },
     { why: () => Promise.resolve(null), take: () => {} },
-    startRoom(sql, deps),
+    startRoom(sql, { ...deps, ...override }),
     new AbortController().signal,
   )
   return started
@@ -2906,6 +2912,133 @@ Deno.test(`recovery repairs a skipped empty PR once a new head changes a file`, 
     expect(started.map((input) => input.issue)).toEqual([GATE_PR])
     expect(await sql`SELECT head, act FROM ci_red_heads`).toEqual([{ head, act: RedAct.Lead }])
   })
+})
+
+const LATER_SWEEP = new Date(NOW.getTime() + 3 * 60 * 60_000 + 60_000)
+
+/** {@link GATE_PR} as GitHub shows a conflicting hand-off: gate passed, green, closing `ISSUE`. */
+const CONFLICTING = {
+  comments: [{
+    author: { login: `acme` },
+    body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${GATE_HEAD} -->`,
+  }],
+  statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
+  mergeable: `CONFLICTING`,
+  closingIssuesReferences: [{ number: 1, repository: { name: `shop`, owner: { login: `acme` } } }],
+}
+
+/** A hand-off of {@link GATE_PR} whose conflict lead run stands at `run`; answers the run's id. */
+async function conflictedHandoff(
+  sql: postgres.Sql,
+  {
+    run = RunStatus.Done,
+    head = GATE_HEAD,
+    handoff = QueueStatus.Waiting,
+    merges = GATE_PR,
+    startedAt = NOW,
+  }: {
+    run?: RunStatus | null
+    head?: string
+    handoff?: QueueStatus | null
+    merges?: string
+    startedAt?: Date
+  } = {},
+) {
+  await liveShop(sql)
+  // Room for a second lead, so the launch's own room check hides no skip.
+  await sql`UPDATE project_lead_limits SET max_leads = 5, updated_by = 1`
+  await sql`INSERT INTO ci_red_heads (pr, head, act, at, item)
+    VALUES (${GATE_PR}, ${head}, ${RedAct.Conflict}, ${NOW}, ${ISSUE})`
+  if (handoff !== null) {
+    await queueRow(sql, handoff)
+    await sql`UPDATE queue_items SET exclusive = FALSE, merges = ${sql.json([{ pr: merges }])}`
+  }
+  const id = uuidV7()
+  if (run !== null) {
+    await runRow(sql, id, run)
+    await sql`UPDATE runs SET issue = ${ISSUE}, cause = 'conflict', started_at = ${startedAt}
+      WHERE id = ${id}`
+  }
+  return id
+}
+
+Deno.test(`recovery starts one more run for a conflict its lead run left in place`, async () => {
+  await withSchema(async (sql) => {
+    const earlier = await conflictedHandoff(sql)
+    const started = await sweepClaimPr(sql, NOW, CONFLICTING)
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+    expect(started[0].brief).toContain(`merge origin/main into it`)
+    expect(started[0].brief).toContain(earlier)
+    expect(await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).toEqual([])
+  })
+})
+
+Deno.test(`recovery takes the conflict path for a conflicting head that is red or empty`, async () => {
+  const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
+  for (const statusCheckRollup of [[red], []]) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql)
+      const started = await sweepClaimPr(sql, NOW, { ...CONFLICTING, statusCheckRollup }, [])
+      expect(started.map((input) => input.cause)).toEqual([`conflict`])
+      expect(await sql`SELECT act FROM ci_red_heads`).toEqual([{ act: RedAct.Conflict }])
+    })
+  }
+})
+
+Deno.test(`recovery reads the conflict run on the claimed item of a PR naming no issue`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql)
+    const changes = { ...CONFLICTING, closingIssuesReferences: [] }
+    const started = await sweepClaimPr(sql, NOW, changes)
+    expect(started.map((input) => input.issue)).toEqual([GATE_PR])
+  })
+})
+
+Deno.test(`recovery gives a conflict claim back when its run did not start`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql)
+    const broken = { leadBrief: () => Promise.resolve(``) }
+    expect(await sweepClaimPr(sql, NOW, CONFLICTING, undefined, broken)).toEqual([])
+    expect((await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).length).toBe(1)
+  })
+})
+
+Deno.test(`recovery leaves a conflicting PR alone without an ended run on a live hand-off`, async () => {
+  const rows: {
+    name: string
+    setup?: Parameters<typeof conflictedHandoff>[1]
+    changes?: object
+    ask?: boolean
+  }[] = [
+    { name: `run still running`, setup: { run: RunStatus.Running } },
+    // The launch refuses a live run of the item it starts, so here the PR names no issue.
+    {
+      name: `run still running on the claimed item`,
+      setup: { run: RunStatus.Running },
+      changes: { closingIssuesReferences: [] },
+    },
+    { name: `no run row yet`, setup: { run: null } },
+    { name: `only a run older than the claim`, setup: { startedAt: PAST } },
+    { name: `mergeable`, changes: { mergeable: `MERGEABLE` } },
+    { name: `mergeability unknown`, changes: { mergeable: `UNKNOWN` } },
+    { name: `conflict claimed for an older head`, setup: { head: `d`.repeat(40) } },
+    { name: `no queue item hands it off`, setup: { handoff: null } },
+    { name: `queue item hands off another PR`, setup: { merges: `acme/shop#8` } },
+    { name: `item done`, setup: { handoff: QueueStatus.Done } },
+    { name: `open owner ask`, ask: true },
+    { name: `owner label`, changes: { labels: [{ name: `manual` }] } },
+  ]
+  for (const { name, setup, changes, ask } of rows) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, setup)
+      if (ask) {
+        await sql`INSERT INTO asks (id, project, issue, source, kind, question, created_at)
+          VALUES (${uuidV7()}, 'shop', ${ISSUE}, 'ask:session', 'decision', 'Which?', ${NOW})`
+      }
+      const started = await sweepClaimPr(sql, NOW, { ...CONFLICTING, ...changes })
+      expect({ name, starts: started.length }).toEqual({ name, starts: 0 })
+    })
+  }
 })
 
 Deno.test(`recovery continues to an older job when the first launch throws`, async () => {

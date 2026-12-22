@@ -39,6 +39,8 @@ const SAFETY =
  * Reserve one sweep across dispatcher restarts. A PR without a passed gate shares the same two
  * repair claims as merge on green. After those, one diagnosis per head. A job without an issue
  * uses its registered checkout, never the original process's command or working directory.
+ * A hand-off whose conflict run ended with the PR still conflicting gets one more run per head,
+ * passed gate or not.
  */
 export async function recover(
   { sql, github, now }: TickDeps,
@@ -58,6 +60,10 @@ export async function recover(
     SELECT url FROM waiting WHERE kind IN ('gate-failed', 'no-green-check')
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads
       WHERE act IN (${RedAct.Retaken}, ${RedAct.Asked})
+    UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads h
+      WHERE act = ${RedAct.Conflict} AND EXISTS (SELECT 1 FROM queue_items
+        WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
+          AND merges @> jsonb_build_array(jsonb_build_object('pr', h.pr)))
     ORDER BY url`
   const seen = new Set<string>()
   for (const { url } of candidates) {
@@ -98,28 +104,48 @@ export async function recover(
         failure?.startsWith(REVIEW_QUESTION) ||
         checks.some((c) => [`ACTION_REQUIRED`, `PENDING`].includes(checkState(c)))
       ) continue
-      if (!failure && !red && checks.some((c) => checkState(c) === `SUCCESS`)) continue
+      // The run that took this head's conflict: no row while the head has no claim on one.
+      const [conflict] = view.mergeable === `CONFLICTING`
+        ? await sql<{ ended: boolean | null }[]>`
+          SELECT (SELECT status <> ${RunStatus.Running} FROM runs
+              WHERE issue = COALESCE(h.item, ${item}) AND mode = ${RunMode.Lead}
+                AND started_at >= h.at ORDER BY started_at DESC, id DESC LIMIT 1) AS ended
+          FROM ci_red_heads h
+          WHERE h.pr = ${pr} AND h.head = ${head} AND h.act = ${RedAct.Conflict}`
+        : []
+      if (conflict && !conflict.ended) continue
+      const stuck = conflict !== undefined
+      if (!stuck && !failure && !red && checks.some((c) => checkState(c) === `SUCCESS`)) continue
       // CI may skip an empty change, leaving nothing to repair. A failed read (null) does not skip.
-      if (!failure && !checks.length && (await github.pullFiles(pr))?.length === 0) continue
-      const state = await heads.lead(pr, head, item)
+      if (
+        !stuck && !failure && !checks.length && (await github.pullFiles(pr))?.length === 0
+      ) continue
+      const state = stuck ? LeadState.None : await heads.lead(pr, head, item)
       if (state === LeadState.Live) continue
       const diagnose = state === LeadState.Asked ||
         (state === LeadState.Ended && await heads.has(pr, head, RedAct.Retaken))
       // Merge on green manages restarts and live gate-passed PRs until both repairs ended.
-      if (!diagnose && gatePassedHead(comments) === head) continue
+      if (!stuck && !diagnose && gatePassedHead(comments) === head) continue
+      // A diagnosis and a stuck conflict get one run per head, whatever claims merge on green has.
+      const once = stuck || diagnose
+      const cause = stuck ? `conflict` : `red-ci`
       const key = `${pr}@${head}`
       const outcomes = await sql<{ id: string; status: RunStatus }[]>`
-        SELECT id, status FROM runs WHERE issue = ${item} AND cause = 'red-ci'
+        SELECT id, status FROM runs WHERE issue = ${item} AND cause = ${cause}
         AND ended_at IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 2`
       const evidence = outcomes.map((r) => `${r.id} (${STATUS_NAMES[r.status]})`).join(`, `)
-      const task = diagnose
+      const task = stuck
+        ? `The earlier run ended with the conflict still there. The PR's base branch is ` +
+          `${view.baseRefName}: merge origin/${view.baseRefName} into it, resolve the conflict ` +
+          `and run the reviewer gate again on the new head.`
+        : diagnose
         ? `Diagnose the root cause after two attempts. Do not repeat an unchanged attempt.`
         : failure
         ? `Repair the failed review and request a fresh review.`
         : `Repair the stalled checks.`
       const started = await launch({ issue: item, project: projectOf(item) }, async () => {
         if (signal.aborted || await guard(starter)) return
-        const won = diagnose
+        const won = once
           ? (await sql`INSERT INTO recovery_claims (key, at) VALUES (${key}, ${at})
             ON CONFLICT DO NOTHING RETURNING key`).length
           : await heads.claim(pr, head, RedAct.Lead, item)
@@ -132,9 +158,9 @@ export async function recover(
           handoff: `${SAFETY}\nPrevious runs (newest first): ${
             evidence || `none`
           }. Inspect their run events.`,
-        }, `red-ci`)
+        }, cause)
         if (result.notStarted) {
-          if (diagnose) await sql`DELETE FROM recovery_claims WHERE key = ${key}`
+          if (once) await sql`DELETE FROM recovery_claims WHERE key = ${key}`
           else await heads.release(pr, head, RedAct.Lead)
         }
         starter.log(`recovery: ${pr} ${result.line}`)
