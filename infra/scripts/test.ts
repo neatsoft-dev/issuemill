@@ -316,6 +316,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`],
     paths: [`infra/scripts/heavy.test.ts`],
   },
+  // Runs copies of e2e-local.sh and without-slot.sh in a temp dir, with fake tools first on PATH.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
+    paths: [`tests/e2e-local-slot.test.ts`],
+  },
   // The process-group spawner starts real detached children and signals their groups, which Deno
   // allows only with the whole `--allow-run`.
   {

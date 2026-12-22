@@ -175,7 +175,8 @@ if [ "$SPA_SERVER" = container ]; then
   "$CONTAINER" build --quiet "${LAYERS[@]}" --build-arg "BASE_IMAGE=$BASE_IMAGE" \
     --tag "$SPA_IMAGE" --file apps/spa/dockerfile.prod . >"$SCRATCH/spa-image.log" 2>&1 ||
     { echo "the SPA image did not build"; tail -n 40 "$SCRATCH/spa-image.log"; exit 1; }
-  "$CONTAINER" run --detach --name "$SPA_CONTAINER" --publish "127.0.0.1:$SITE_PORT:8080" \
+  bash infra/scripts/without-slot.sh "$CONTAINER" run --detach --name "$SPA_CONTAINER" \
+    --publish "127.0.0.1:$SITE_PORT:8080" \
     --env SPA_ENV=dev --env "SPA_ERROR_REPORT_DSN=$TRACKER_DSN" "$SPA_IMAGE" >/dev/null
   spa_log() { "$CONTAINER" logs "$SPA_CONTAINER" 2>&1 | tail -n 40; }
 else

@@ -17,7 +17,8 @@ export S3_REGION=garage S3_BUCKET=files-test
 S3_ACCESS_KEY_ID="GK$(openssl rand -hex 12)"
 S3_SECRET_ACCESS_KEY=$(openssl rand -hex 32)
 export S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
-timeout 300 "$ENGINE" run --detach --name "$NAME" --pids-limit=500 --memory=1g \
+timeout 300 bash infra/scripts/without-slot.sh "$ENGINE" run --detach --name "$NAME" \
+  --pids-limit=500 --memory=1g \
   -v "$PWD/infra/configs/garage.toml:/etc/garage.toml:ro,z" \
   -e GARAGE_RPC_SECRET="$(openssl rand -hex 32)" \
   -e GARAGE_DEFAULT_ACCESS_KEY="$S3_ACCESS_KEY_ID" \

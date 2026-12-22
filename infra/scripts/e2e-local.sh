@@ -24,6 +24,8 @@
 #     address headers itself, as Traefik does (`e2e-local-proxy.ts`);
 #   - the admin app's Vite dev server, and a second proxy that serves it with the API at
 #     `http://admin.localhost:<port>`, the admin host (`ADMIN_DOMAIN`) the operator area answers on.
+# A run killed with SIGKILL removes nothing: the next run removes its containers, and nothing it
+# started in the background holds the lock slot it ran in (`without-slot.sh`).
 #
 # The specs name `http://app.localhost` and `http://admin.localhost` without a port, so they run
 # from a copy that names the ports, under `e2e/results/` (ignored by git). Line numbers in a report match the tracked specs.
@@ -143,6 +145,25 @@ done
 
 log() { echo "[e2e:local] $*"; }
 
+# A lock slot this run holds is this script's alone: everything it starts in the background or
+# detached goes through this, which says why.
+WITHOUT_SLOT="$ROOT/infra/scripts/without-slot.sh"
+
+# A run killed with SIGKILL cleans nothing up, so its containers stay: removes those of a run whose
+# process is gone. Any process with that id keeps them, whatever its command line: a live run may
+# have started this script under another name. A leftover whose id is in use again stays for now.
+reap_containers() {
+  local name
+  while read -r name; do
+    [[ "$name" =~ ^template-e2e-(pg|kv|spa)-([0-9]+)-[0-9]+$ ]] || continue
+    [ ! -d "/proc/${BASH_REMATCH[2]}" ] || continue
+    log "removing $name, left by a run that is gone"
+    # Another run may be removing the same one.
+    timeout 60 "$CONTAINER" rm --force --volumes "$name" >/dev/null 2>&1 || true
+  done < <(timeout 60 "$CONTAINER" ps --all --format '{{.Names}}' 2>/dev/null)
+}
+[[ " ${TOOLS[*]} " != *" $CONTAINER "* ]] || reap_containers
+
 SCRATCH=$(mktemp -d)
 PIDS=()
 CONTAINERS=()
@@ -190,7 +211,7 @@ trap 'trap "" INT TERM; exit 143' TERM
 start() { # <name> <command…>
   local name=$1
   shift
-  setsid "$@" >"$SCRATCH/$name.log" 2>&1 &
+  setsid bash "$WITHOUT_SLOT" "$@" >"$SCRATCH/$name.log" 2>&1 &
   PIDS+=($!)
 }
 
@@ -237,12 +258,14 @@ if [ "$SERVICES" = containers ]; then
   KV_PASSWORD=$(openssl rand -hex 24)
   log "starting $PG_NAME and $KV_NAME with $CONTAINER"
   CONTAINERS+=("$PG_NAME")
-  timeout 300 "$CONTAINER" run --detach --name "$PG_NAME" --pids-limit=500 --memory=2g \
+  timeout 300 bash "$WITHOUT_SLOT" "$CONTAINER" run --detach --name "$PG_NAME" \
+    --pids-limit=500 --memory=2g \
     -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$DB_PASS" -e POSTGRES_DB=template_e2e \
     -p 127.0.0.1::5432 docker.io/library/postgres:18.6-alpine >/dev/null
   CONTAINERS+=("$KV_NAME")
   # REDISCLI_AUTH lets the `valkey-cli ping` below authenticate.
-  timeout 300 "$CONTAINER" run --detach --name "$KV_NAME" --pids-limit=500 --memory=1g \
+  timeout 300 bash "$WITHOUT_SLOT" "$CONTAINER" run --detach --name "$KV_NAME" \
+    --pids-limit=500 --memory=1g \
     -e REDISCLI_AUTH="$KV_PASSWORD" -p 127.0.0.1::6379 docker.io/valkey/valkey:8.1 \
     valkey-server --requirepass "$KV_PASSWORD" >/dev/null
   DB_PORT=$("$CONTAINER" port "$PG_NAME" 5432/tcp | head -n 1 | cut -d: -f2)
@@ -292,8 +315,8 @@ if [ "${PASS_SERVER[0]}" = site ]; then
   log "running the website's specs with e2e/mpa/run.sh"
   # In the background, so a signal reaches the traps above while it runs.
   FRONT_PORT="$FRONT_PORT" API_PORT="$API_PORT" MPA_PORT="$MPA_PORT" \
-    SPA_PORT="$SPA_PORT" setsid timeout --kill-after=10 "${E2E_LOCAL_TIMEOUT:-1500}" \
-    bash e2e/mpa/run.sh "${ARGS[@]}" &
+    SPA_PORT="$SPA_PORT" setsid bash "$WITHOUT_SLOT" \
+    timeout --kill-after=10 "${E2E_LOCAL_TIMEOUT:-1500}" bash e2e/mpa/run.sh "${ARGS[@]}" &
   PIDS+=($!)
   STATUS=0
   wait "${PIDS[-1]}" || STATUS=$?
@@ -453,7 +476,8 @@ start_spa() { # <dev|built>
     fi
     log "starting the built SPA on 127.0.0.1:$SPA_PORT"
     CONTAINERS+=("$SPA_NAME")
-    timeout 300 "$CONTAINER" run --detach --name "$SPA_NAME" --pids-limit=500 --memory=1g \
+    timeout 300 bash "$WITHOUT_SLOT" "$CONTAINER" run --detach --name "$SPA_NAME" \
+      --pids-limit=500 --memory=1g \
       --env SPA_ENV=dev -p "127.0.0.1:$SPA_PORT:8080" "$SPA_IMAGE" >/dev/null
     for _ in $(seq 1 120); do
       answers "http://127.0.0.1:$SPA_PORT/" 2>/dev/null && break
@@ -497,7 +521,7 @@ getent hosts app.localhost >/dev/null 2>&1 ||
 if [ -n "${E2E_COMMAND:-}" ]; then
   # In the background, so a signal reaches the traps above while it runs.
   log "running E2E_COMMAND at http://app.localhost:$FRONT_PORT"
-  E2E_APP_URL="http://app.localhost:$FRONT_PORT" setsid \
+  E2E_APP_URL="http://app.localhost:$FRONT_PORT" setsid bash "$WITHOUT_SLOT" \
     timeout --kill-after=10 "${E2E_LOCAL_TIMEOUT:-1500}" bash -c "$E2E_COMMAND" &
   PIDS+=($!)
   STATUS=0
@@ -575,10 +599,11 @@ for i in "${!PASS_SERVER[@]}"; do
   [ "$i" = 0 ] || REPORT="$ROOT/e2e/report/offline"
   # In the background, so a signal reaches the traps above while Playwright runs.
   log "pass $((i + 1)) of $PASSES: running Playwright at http://app.localhost:$FRONT_PORT ($server)"
-  PLAYWRIGHT_HTML_OUTPUT_DIR="$REPORT" setsid \
+  PLAYWRIGHT_HTML_OUTPUT_DIR="$REPORT" setsid bash "$WITHOUT_SLOT" \
     timeout --kill-after=10 "${E2E_LOCAL_TIMEOUT:-1500}" \
     deno run -A --node-modules-dir npm:playwright@1.57.0 test \
-    --config="$COPY_DIR/playwright.config.ts" "${ARGS[@]}" > >(tee "$SCRATCH/pass-$i.log") 2>&1 &
+    --config="$COPY_DIR/playwright.config.ts" "${ARGS[@]}" \
+    > >(bash "$WITHOUT_SLOT" tee "$SCRATCH/pass-$i.log") 2>&1 &
   PIDS+=($!)
   PASS_STATUS=0
   wait "${PIDS[-1]}" || PASS_STATUS=$?

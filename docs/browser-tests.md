@@ -12,7 +12,8 @@ You need:
 ## Run them
 
 `e2e:local` starts a stack of its own on spare ports: Postgres, Valkey, the API, the worker, the
-SPA and a proxy. It removes all of it when it ends or is stopped.
+SPA and a proxy. It removes all of it when it ends or is stopped. A run killed with SIGKILL cannot:
+the next run removes its containers.
 
 ```sh
 deno task e2e:local

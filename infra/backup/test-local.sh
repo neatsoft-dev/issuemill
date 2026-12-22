@@ -22,7 +22,8 @@ trap cleanup EXIT
 "$ENGINE" build --quiet --tag "$NAME" --build-arg "POSTGRES_IMAGE=$POSTGRES_IMAGE" infra/backup >/dev/null
 "$ENGINE" network create "$NAME" >/dev/null
 # Not a secret: the server lives for this run and is reachable from its own network only.
-"$ENGINE" run --detach --name "$NAME-db" --network "$NAME" --pids-limit=500 --memory=8g \
+bash infra/scripts/without-slot.sh "$ENGINE" run --detach --name "$NAME-db" \
+  --network "$NAME" --pids-limit=500 --memory=8g \
   -e POSTGRES_PASSWORD=backup-test "$POSTGRES_IMAGE" >/dev/null
 "$ENGINE" create --name "$NAME-run" --network "$NAME" --pids-limit=500 --memory=8g \
   -e PGHOST="$NAME-db" -e PGUSER=postgres -e PGPASSWORD=backup-test \
