@@ -398,6 +398,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`, `--allow-env=PATH`],
     paths: [`tests/pre-push-hook.test.ts`],
   },
+  // Runs a copy of e2e-local.sh in a temp folder, with fake commands first on PATH.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
+    paths: [`tests/e2e-local-install.test.ts`],
+  },
   // The catalogs, and the apps' and libraries' sources for the keys they name.
   { flags: [`--allow-read=i18n,apps,libs`], paths: [`i18n`] },
 ]
