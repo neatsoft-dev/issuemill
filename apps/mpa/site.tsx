@@ -146,8 +146,11 @@ export function pageTitle(title: string): string {
   return title.includes(SITE_NAME) ? title : `${title} · ${SITE_NAME}`
 }
 
-/** U+2068 and U+2069: in a right-to-left language the translator wraps every inserted value in them. */
-const ISOLATE_MARKS = /[⁨⁩]/g
+/**
+ * The direction isolates: in a right-to-left language the translator wraps every inserted value in
+ * U+2068 and U+2069, and an Arabic price sits between U+2066 and U+2069 (`ltrAmount`).
+ */
+const ISOLATE_MARKS = /[\u2066\u2068\u2069]/g
 
 /**
  * `value` without the translator's isolate marks, for the head tags and the JSON-LD: a search

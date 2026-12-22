@@ -100,6 +100,51 @@ describe(`the pricing page`, () => {
     expect(unescape(costs)).toContain(say.t(`Service.costsNothingOnTop`))
   })
 
+  for (const language of [`en`, `ar`] as const) {
+    it(`draws the trail home above the heading and leaves the contact link to the closing band, in ${language}`, async () => {
+      const t = siteTranslator(language)
+      const body = main((await open(localePath(language, `/pricing`))).html)
+      const hero = body.slice(0, body.indexOf(`id="offers"`))
+      const trail = hero.match(/<nav\b[\s\S]*?<\/nav>/)?.[0] ?? ``
+
+      expect(hrefs(trail)).toEqual([localePath(language, `/`)])
+      expect(unescape(trail.replace(/<[^>]+>/g, ``))).toContain(t.t(`Pricing.crumb`))
+      expect(hrefs(hero)).not.toContain(localePath(language, `/contact`))
+      expect(hrefs(body).filter((href) => href === localePath(language, `/contact`))).toHaveLength(
+        1,
+      )
+    })
+  }
+
+  it(`keeps every direction isolate out of the Arabic page's title, meta and structured data`, async () => {
+    const { html } = await open(localePath(`ar`, `/pricing`))
+    const head = [
+      ...html.matchAll(/<title\b[^>]*>[\s\S]*?<\/title>/g),
+      ...html.matchAll(/<meta\b[^>]*>/g),
+      ...html.matchAll(/<script type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/g),
+    ].map(([tag]) => tag).join(`\n`)
+
+    expect(head).toContain(`US$`)
+    expect(head).not.toMatch(/[\u2066-\u2069]|\\u206[6-9]/)
+  })
+
+  it(`says in every language that running it yourself is free once the source opens`, async () => {
+    for (const language of SITE_LANGUAGES) {
+      const t = siteTranslator(language)
+      const { html } = await open(localePath(language, `/pricing`))
+      const costs = html.slice(html.indexOf(`id="costs"`), html.indexOf(`id="yours"`))
+      const row = [...costs.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map(([tr]) => tr)
+        .find((tr) => tr.includes(`AGPL-3.0`)) ?? ``
+      // The words `Pricing.freeFits` uses for the source opening: Japanese and Chinese put them
+      // before the features, the other languages end with them.
+      const clauses = t.t(`Pricing.freeFits`).split(/[.,。、，،]/).filter(Boolean)
+      const opening = clauses.at(language === `ja` || language === `zh-CN` ? -2 : -1)!.trim()
+
+      if (language === `en`) expect(opening).toBe(`once the source opens`)
+      expect(unescape(row.replace(/<[^>]+>/g, ``))).toContain(opening)
+    }
+  })
+
   it(`offers no sign-up, trial, live demo or cloud to join`, async () => {
     const body = unescape(main((await open(`/pricing`)).html))
     expect(body).not.toMatch(/sign[ -]?up|free trial|\btry it\b|live demo|<form\b/i)

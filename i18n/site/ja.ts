@@ -1040,7 +1040,7 @@ export default {
     "たとえばメモリ {serverMemory} の {serverName}：月額 {server} と、1回だけの初期費用 {serverSetup}（いずれも税抜き）。",
   "Service.costSite": "{site} 本体",
   "Service.costSiteAmount":
-    "無料です。<agpl>AGPL-3.0</agpl> ライセンスのオープンソースソフトウェアです。",
+    "ソースコードの公開後は無料です。ライセンスは <agpl>AGPL-3.0</agpl> です。",
   "Service.costsWhyTeam":
     "企業に Team プランを選ぶ理由：Anthropic は Free、Pro、Max プランを個人利用、Team プランを商用利用と位置づけています（<claude-terms>Anthropic の規約ページ</claude-terms>）。",
   "Service.costsWhyServer":

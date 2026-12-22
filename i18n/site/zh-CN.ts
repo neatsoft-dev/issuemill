@@ -954,7 +954,7 @@ export default {
   "Service.costServerAmount":
     "例如一台内存 {serverMemory} 的 {serverName}：每月 {server}，外加一次性 {serverSetup} 开通费，均为税前价格。",
   "Service.costSite": "{site} 本身",
-  "Service.costSiteAmount": "免费。它是以 <agpl>AGPL-3.0</agpl> 许可证发布的开源软件。",
+  "Service.costSiteAmount": "源代码开放后免费，采用 <agpl>AGPL-3.0</agpl> 许可证。",
   "Service.costsWhyTeam":
     "为什么公司要用 Team 套餐：Anthropic 把 Free、Pro 和 Max 套餐归为个人使用，把 Team 套餐归为商业使用（<claude-terms>Anthropic 的法律页面</claude-terms>）。",
   "Service.costsWhyServer":

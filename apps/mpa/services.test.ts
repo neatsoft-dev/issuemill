@@ -175,6 +175,14 @@ describe(`the service pages`, () => {
     expect(table).toContain(`scope="row"`)
   })
 
+  it(`keeps an Arabic price in reading order, and leaves other languages' prices alone`, () => {
+    const arabic = siteFormat(`ar`)
+    expect(money(arabic, PRICES.setup)).toBe(`\u20661,500\u00a0US$\u2069`)
+    expect(money(arabic, PRICES.setup, `EUR`)).toBe(`\u20661,500\u00a0\u20ac\u2069`)
+    expect(money(siteFormat(`en`), PRICES.setup)).toBe(`$1,500`)
+    expect(money(siteFormat(`de`), PRICES.setup)).toBe(`1.500\u00a0$`)
+  })
+
   it(`sizes the example server from the memory cap each run really has`, () => {
     expect(`${RUN_MEMORY_GB}G`).toBe(MEMORY_MAX)
     expect(THIRD_PARTY.server.memoryGb).toBeGreaterThanOrEqual(RUN_MEMORY_GB * 4)

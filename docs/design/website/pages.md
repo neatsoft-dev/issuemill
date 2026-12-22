@@ -216,13 +216,12 @@ The page tells a business reader what each of the four offers costs, what they a
 ```
 ◼ Issuemill                ≡  [Write to me]
 ──────────────────────────────────────
-PRICING                                  eyebrow
+Issuemill / Pricing                      breadcrumb
 What it costs to have AI agents          h1
 build your software
 The software is free. You pay me only    lead
 for the work you want done, and you
 pay Anthropic and your host directly.
-[          Write to me          ]        full width
 ──────────────────────────────────────
 The offers, step by step                 #offers; plan cards, none highlighted
 ┌ Run it yourself ───────────────────┐
@@ -272,10 +271,9 @@ Tell me what you need built.
 ```
 ◼ Issuemill   How it works   Security   Pricing   Developers   Blog      🌐 ▾   [Write to me]
 ──────────────────────────────────────────────────────────────────────────────────────────────
- PRICING
+ Issuemill / Pricing                                                   breadcrumb
  What it costs to have AI agents build your software                   h1; lead max-w-2xl
  The software is free. You pay me only for the work you want done, …
- [Write to me]
 ──────────────────────────────────────────────────────────────────────────────────────────────
  The offers, step by step                        four columns from xl, two from md; the rows
  ┌ Run it yourself ┐ ┌ Setup on your ──┐ ┌ I run it for ───┐ ┌ AI workflow ────┐  of every card

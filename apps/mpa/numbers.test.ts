@@ -53,6 +53,24 @@ Deno.test(`a page's values write every number in its language, with the days in 
   expect(values.median).toMatch(/\$/)
 })
 
+Deno.test(`the median and p90 costs keep their reading order in Arabic only`, () => {
+  const arabic = createFormatters({ locale: `ar`, timeZone: `UTC` })
+  const { median, p90 } = websiteValues(arabic)
+  for (const amount of [median, p90]) {
+    expect(amount).toMatch(/^\u2066\d[\d.,]*\u00a0US\$\u2069$/)
+    expect(amount).not.toContain(`\u200f`)
+  }
+  expect(websiteValues(german).median).toBe(
+    new Intl.NumberFormat(`de`, { style: `currency`, currency: `USD` })
+      .format((websiteNumbers.costPerMergedPr?.medianCents ?? NaN) / 100),
+  )
+  const english = createFormatters({ locale: `en`, timeZone: `UTC` })
+  expect(websiteValues(english).p90).toBe(
+    new Intl.NumberFormat(`en`, { style: `currency`, currency: `USD` })
+      .format((websiteNumbers.costPerMergedPr?.p90Cents ?? NaN) / 100),
+  )
+})
+
 Deno.test(`a page's values are empty when any number is missing`, () => {
   const { projects: _, ...rest } = websiteNumbers
   expect(websiteValues(german, rest)).toEqual({})

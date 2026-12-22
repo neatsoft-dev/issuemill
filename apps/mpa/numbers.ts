@@ -72,6 +72,14 @@ export function websiteNumber(
 }
 
 /**
+ * A formatted amount of money, kept in reading order. Arabic money starts with a right-to-left
+ * mark (U+200F), which draws "$US 1,500"; a left-to-right isolate in its place draws "1,500 US$".
+ */
+export function ltrAmount(text: string): string {
+  return text.startsWith(`\u200f`) ? `\u2066${text.slice(1)}\u2069` : text
+}
+
+/**
  * Every number a page quotes in its text, written by `format` in the page's language, with `from`
  * and `to` for the days they cover. Empty when any number is missing, so a page leaves out the
  * lines that quote them instead of showing a number without its period.
@@ -95,7 +103,8 @@ export function websiteValues(
   const period = numbers.period
   const all = [...Object.values(counts), ...Object.values(cents)]
   if (!period || all.some((value) => value === undefined)) return {}
-  const usd = (value = 0) => format.number(value / 100, { style: `currency`, currency: `USD` })
+  const usd = (value = 0) =>
+    ltrAmount(format.number(value / 100, { style: `currency`, currency: `USD` }))
   return {
     ...Object.fromEntries(
       Object.entries(counts).map(([key, value]) => [key, format.number(value ?? 0)]),

@@ -1009,7 +1009,7 @@ export default {
   "Service.costServerAmount":
     "مثلًا {serverName} بذاكرة {serverMemory}: {server} شهريًا، ورسوم إعداد لمرة واحدة قدرها {serverSetup}، قبل ضريبة القيمة المضافة.",
   "Service.costSite": "{site} نفسه",
-  "Service.costSiteAmount": "مجاني. إنه برنامج مفتوح المصدر بترخيص <agpl>AGPL-3.0</agpl>.",
+  "Service.costSiteAmount": "مجاني حين تُفتح الشيفرة المصدرية، بترخيص <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "لماذا خطة Team للشركة: تصنّف Anthropic خططها Free وPro وMax للاستخدام الفردي، وخطة Team للاستخدام التجاري (<claude-terms>الصفحة القانونية لدى Anthropic</claude-terms>).",
   "Service.costsWhyServer":

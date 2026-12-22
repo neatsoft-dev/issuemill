@@ -21,7 +21,7 @@ import { CONTACT_PATH, contactPath, type ContactService } from "../contact-path.
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { DEMO_VIDEO } from "../demo-video.ts"
 import { SITE_LANGUAGES } from "../languages.ts"
-import { websiteNumber, type WebsiteNumbers, websiteNumbers } from "../numbers.ts"
+import { ltrAmount, websiteNumber, type WebsiteNumbers, websiteNumbers } from "../numbers.ts"
 import { PILOT_OPEN, PRICES } from "../services.ts"
 import {
   PERSON_JSON_LD,
@@ -100,7 +100,9 @@ export const HOME_OFFERS: readonly Offer[] = [
 
 /** `cents` as whole dollars in the page's language, such as `$1,500`. */
 function price(cents: number, language: string): string {
-  return formatMoney(cents, CURRENCY, language, { trailingZeroDisplay: `stripIfInteger` })
+  return ltrAmount(
+    formatMoney(cents, CURRENCY, language, { trailingZeroDisplay: `stripIfInteger` }),
+  )
 }
 
 /** An engine day, `YYYY-MM-DD`, as a `Date` at midnight UTC. */
@@ -551,7 +553,7 @@ function Numbers(
           )}
           {costCents !== undefined && (
             <Tile
-              value={formatMoney(costCents, CURRENCY, language)}
+              value={ltrAmount(formatMoney(costCents, CURRENCY, language))}
               label={t.t(`Home.numbersCost`)}
               note={t.t(`Home.numbersCostNote`)}
             />

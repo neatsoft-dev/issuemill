@@ -4,10 +4,9 @@
 import type { JSX } from "preact"
 import { Badge } from "@spy4x/preact-ui/badge"
 import { PlanCard } from "@spy4x/preact-ui/billing"
-import { Button } from "@spy4x/preact-ui/button"
+import { Breadcrumbs } from "@spy4x/preact-ui/breadcrumbs"
 import { FaqList } from "@spy4x/preact-ui/faq-list"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { PageHero } from "@spy4x/preact-ui/page-hero"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { faqPageJsonLd } from "@spy4x/platform/universal/seo"
 import type { Formatters } from "@spy4x/time/format"
@@ -15,7 +14,7 @@ import type { Language } from "@domain/identity"
 import { Band } from "../../components/band.tsx"
 import { ContactBand } from "../../components/inner-page.tsx"
 import { CostTable, Ticks, useServiceText } from "../../components/service-text.tsx"
-import { CONTACT_PATH, contactPath, type ContactService } from "../../contact-path.ts"
+import { contactPath, type ContactService } from "../../contact-path.ts"
 import { localePath } from "../../languages.ts"
 import {
   money,
@@ -330,7 +329,7 @@ function Questions(): JSX.Element {
 
 /**
  * The pricing page, with the pilot price only while `pilotOpen`: a parameter so a test can render
- * it closed. Its one primary action is "Write to me"; each offer asks about itself.
+ * it closed. Each offer asks about itself; "Write to me" is in the header and the closing band.
  */
 export function pricingPage(pilotOpen: boolean) {
   return define.page(function Pricing({ state }) {
@@ -345,25 +344,17 @@ export function pricingPage(pilotOpen: boolean) {
           jsonLd: pricingJsonLd(t, state.webAppOrigin, language, pilotOpen),
         }}
       >
-        <PageHero
-          class="site-glow"
-          eyebrow={t.t(`Pricing.crumb`)}
-          title={t.t(`Pricing.h1`)}
-          lead={t.t(`Pricing.lead`)}
-        >
-          <div class="pt-2">
-            <Button
-              href={href(CONTACT_PATH)}
-              size="lg"
-              class="w-full sm:w-auto"
-              data-e2e="pricing-contact"
-              data-umami-event="contact"
-              data-umami-event-from="pricing-hero"
-            >
-              {t.t(`SiteNav.contact`)}
-            </Button>
-          </div>
-        </PageHero>
+        <div class="site-glow border-b border-subtle">
+          <header class="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-12 sm:px-6 lg:px-8 lg:pt-16 lg:pb-8">
+            <Breadcrumbs
+              items={[{ label: SITE_NAME, href: href(`/`) }, { label: t.t(`Pricing.crumb`) }]}
+            />
+            <h1 class="max-w-3xl text-3xl font-semibold tracking-tight text-balance lg:text-5xl">
+              {t.t(`Pricing.h1`)}
+            </h1>
+            <p class="max-w-2xl text-lg text-pretty lg:text-xl">{t.t(`Pricing.lead`)}</p>
+          </header>
+        </div>
         <Offers pilotOpen={pilotOpen} />
         <Costs />
         <Yours />

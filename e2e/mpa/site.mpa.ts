@@ -300,6 +300,57 @@ test("on a 1440 × 900 screen the hero's words and the video beside them stay in
   await expect(page.locator("[data-e2e=home-video]")).toBeInViewport()
 })
 
+// English only: German and Arabic titles, descriptions and prices wrap onto more lines.
+test("on a 1440 × 900 screen the three Ask buttons on /pricing are fully in view", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto("/pricing")
+
+  for (const service of ["setup", "managed", "team-workflow"]) {
+    await expect(page.locator(`[data-e2e=pricing-offer-${service}]`)).toBeInViewport({ ratio: 1 })
+  }
+})
+
+for (const path of ["/ar", "/ar/pricing"]) {
+  test(`on ${path} a dollar price draws as the digits, then US, then $`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(path)
+
+    // Where each part of every price is painted, read from the characters' own boxes.
+    const prices = await page.evaluate(() => {
+      const found: { text: string; digits: number; us: number; usLeft: number; dollar: number }[] =
+        []
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (const match of node.textContent!.matchAll(/(\d[\d.,]*)\u00a0US\$/g)) {
+          const box = (from: number, to: number) => {
+            const range = document.createRange()
+            range.setStart(node!, match.index + from)
+            range.setEnd(node!, match.index + to)
+            return range.getBoundingClientRect()
+          }
+          const digits = match[1].length
+          const us = box(digits + 1, digits + 3)
+          if (us.width === 0) continue
+          found.push({
+            text: match[0],
+            digits: box(0, digits).right,
+            us: us.right,
+            usLeft: us.left,
+            dollar: box(digits + 3, digits + 4).left,
+          })
+        }
+      }
+      return found
+    })
+
+    expect(prices.length, "no dollar price found on the page").toBeGreaterThan(0)
+    for (const { text, digits, us, usLeft, dollar } of prices) {
+      expect(usLeft, `"US" is left of the digits in "${text}"`).toBeGreaterThanOrEqual(digits - 0.5)
+      expect(dollar, `"$" is left of "US" in "${text}"`).toBeGreaterThanOrEqual(us - 0.5)
+    }
+  })
+}
+
 for (const [path, row] of [["/", "home-offers"], ["/pricing", "pricing-offers"]]) {
   test(`on a 1440 × 900 screen the offer titles on ${path} start at the same height`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })

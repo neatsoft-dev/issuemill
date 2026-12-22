@@ -1061,7 +1061,7 @@ export default {
     "Zum Beispiel ein {serverName} mit {serverMemory} Arbeitsspeicher: {server} im Monat und einmalig {serverSetup} Einrichtungsgebühr, zzgl. MwSt.",
   "Service.costSite": "{site} selbst",
   "Service.costSiteAmount":
-    "Kostenlos. Es ist Open-Source-Software unter der Lizenz <agpl>AGPL-3.0</agpl>.",
+    "Kostenlos, sobald der Quellcode offen ist, unter der Lizenz <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "Warum der Team-Tarif für ein Unternehmen: Anthropic ordnet seine Tarife Free, Pro und Max der privaten Nutzung zu und den Team-Tarif der geschäftlichen Nutzung (<claude-terms>Anthropics Rechtsseite</claude-terms>).",
   "Service.costsWhyServer":

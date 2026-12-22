@@ -3,7 +3,7 @@
 // it was read), and every string of the pages as a literal key of the `site` catalog.
 import type { Formatters } from "@spy4x/time/format"
 import type { ContactService } from "./contact-path.ts"
-import { type WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
+import { ltrAmount, type WebsiteNumbers, websiteNumbers, websiteValues } from "./numbers.ts"
 
 /**
  * Where the services live, in the default language. `/services` itself has no page: the site's
@@ -73,12 +73,12 @@ export const THIRD_PARTY = {
 
 /** One amount in whole units of `currency`, as the page's language writes it: `$1,500`. */
 export function money(format: Formatters, cents: number, currency: `USD` | `EUR` = `USD`): string {
-  return format.number(cents / 100, {
+  return ltrAmount(format.number(cents / 100, {
     style: `currency`,
     currency,
     currencyDisplay: `narrowSymbol`,
     maximumFractionDigits: 0,
-  })
+  }))
 }
 
 /**

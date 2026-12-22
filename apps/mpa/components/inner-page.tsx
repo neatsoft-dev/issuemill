@@ -303,8 +303,9 @@ export interface InnerVideoGraph {
 
 /**
  * An inner page's structured data: the page (or article) by its author about the software, the
- * author, its breadcrumb trail, and the nodes only this page has. Never a `FAQPage`: its rich
- * result is gone, so the markup would only be one more thing to keep in step with the page.
+ * author, its breadcrumb trail, and the nodes only this page has. A page built with `InnerPage` has
+ * no `FAQPage`: its rich result is gone, so the markup would only be one more thing to keep in step
+ * with the page. The pricing page, which builds its own graph, does have one.
  */
 export function innerPageJsonLd(page: InnerPageGraph): unknown[] {
   const { origin, language, kind = `WebPage` } = page

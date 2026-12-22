@@ -1053,7 +1053,7 @@ export default {
     "Por exemplo, um {serverName} com {serverMemory} de memória: {server} por mês e uma taxa única de instalação de {serverSetup}, sem impostos.",
   "Service.costSite": "O próprio {site}",
   "Service.costSiteAmount":
-    "Grátis. É software de código aberto sob a licença <agpl>AGPL-3.0</agpl>.",
+    "Grátis quando o código-fonte abrir, sob a licença <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "Por que o plano Team para uma empresa: a Anthropic coloca os planos Free, Pro e Max como uso individual, e o plano Team como uso comercial (<claude-terms>página jurídica da Anthropic</claude-terms>).",
   "Service.costsWhyServer":
