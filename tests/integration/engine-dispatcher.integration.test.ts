@@ -2837,6 +2837,10 @@ async function sweepClaimPr(
   changes: object,
   files?: string[],
   override: Partial<StarterDeps> = {},
+  {
+    signal = new AbortController().signal,
+    why = (_pr: string): Promise<string | null> => Promise.resolve(null),
+  } = {},
 ) {
   const fake = gatePassedGh()
   fake.mergeViews.set(GATE_PR, {
@@ -2854,9 +2858,9 @@ async function sweepClaimPr(
   await recover(
     { ...tickDeps(sql, at), github: ghCli(fake.exec) },
     { ...deps, ...override },
-    { why: () => Promise.resolve(null), take: () => {} },
+    { why, take: () => {} },
     startRoom(sql, { ...deps, ...override }),
-    new AbortController().signal,
+    signal,
   )
   return started
 }
@@ -2865,6 +2869,63 @@ const waitingClaimPr = (sql: postgres.Sql) =>
   sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
     VALUES ('shop', 'no-green-check', 'PR', 'https://github.com/acme/shop/pull/9',
       'No green check', 'acme', ${NOW})`
+
+const after = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
+
+Deno.test(`recovery retries an aborted sweep after 15 minutes`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await waitingClaimPr(sql)
+    const stop = new AbortController()
+    // The dispatcher stops while the sweep is on its last PR.
+    const why = () => {
+      stop.abort()
+      return Promise.resolve(null)
+    }
+    expect(await sweepClaimPr(sql, NOW, {}, undefined, {}, { signal: stop.signal, why })).toEqual(
+      [],
+    )
+    expect(await sweepClaimPr(sql, after(1), {})).toEqual([])
+    expect((await sweepClaimPr(sql, after(15), {})).length).toBe(1)
+  })
+})
+
+Deno.test(`recovery stops at a deploy refusal and retries after 15 minutes`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await waitingClaimPr(sql)
+    await sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+      VALUES ('shop', 'no-green-check', 'PR', 'https://github.com/acme/shop/pull/99',
+        'No green check', 'acme', ${NOW})`
+    const read: string[] = []
+    const why = (pr: string) => {
+      read.push(pr)
+      return Promise.resolve(null)
+    }
+    const deploying = { deployRefusal: () => Promise.resolve(`deploying`) }
+    expect(await sweepClaimPr(sql, NOW, {}, undefined, deploying, { why })).toEqual([])
+    expect(read).toEqual([GATE_PR])
+    expect(await sweepClaimPr(sql, after(1), {})).toEqual([])
+    expect((await sweepClaimPr(sql, after(15), {})).length).toBe(1)
+  })
+})
+
+Deno.test(`recovery runs a finished sweep again only three hours after its start`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await waitingClaimPr(sql)
+    let reads = 0
+    // No room for the PR: a skipped PR still leaves the sweep finished.
+    const why = () => {
+      reads++
+      return Promise.resolve(`no room`)
+    }
+    for (const [minutes, total] of [[0, 1], [15, 1], [179, 1], [180, 2]]) {
+      await sweepClaimPr(sql, after(minutes), {}, undefined, {}, { why })
+      expect({ minutes, reads }).toEqual({ minutes, reads: total })
+    }
+  })
+})
 
 Deno.test(`recovery skips a PR only with no files, no checks and no failed review`, async () => {
   const review = { author: { login: `acme` }, createdAt: NOW.toISOString() }
