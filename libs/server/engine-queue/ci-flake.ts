@@ -545,6 +545,8 @@ export const Pipeline = type({
       "type?": `string`,
       /** The step's exit code; 137 when it was killed. */
       "exit_code?": `number`,
+      /** When the step finished, in Unix seconds; 0 or absent when it did not. */
+      "finished?": `number`,
       /** Woodpecker's error for the step, untrusted text; `null` when it has none. */
       "error?": `string | null`,
     }).array().or(`null`),

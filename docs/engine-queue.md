@@ -1329,11 +1329,21 @@ first because a pipeline can be `running` while one of its workflows still waits
 queued wait has no time limit: a lead run cannot move a Woodpecker backlog. A running, blocked or
 unreadable pipeline keeps the clock.
 
+The same read also tells a long CI run from a stuck one, once the clock is over 2 hours. The PR
+keeps waiting, with the note `its pipeline <id>/<n> still runs in Woodpecker, so it waits without a
+lead run`, only when every check on the head that is not green is a pending Woodpecker status that
+still moves: its pipeline ran the PR's head, the pipeline and the status's workflow are `running`,
+and the pipeline started at most 2 hours ago or one of its steps ended in `success` or `failure`
+within the last 30 minutes (`STEP_PROGRESS_MS`). The clock is not given back, so the first sweep
+that finds it no longer moving treats the PR as stuck. Any doubt does too: an unread pipeline, a
+required check that has not reported, or a head with only its wip check.
+
 #### A stuck PR
 
 A live gate-passed head that its checks hold for over 2 hours, counted from the first sweep that saw
 them hold it (act 7, given back by a restart, by a triggered pipeline and by a sweep that found
-its pipeline queued in Woodpecker), unless a sweep reposted a stale Woodpecker status (above), or whose merge GitHub refused 12 times (act 8 counts
+its pipeline queued in Woodpecker), unless a sweep reposted a stale Woodpecker status or every
+non-green check still moves (both above), or whose merge GitHub refused 12 times (act 8 counts
 them), or that still has no checks or only its wip check 15 minutes after its triggered pipeline
 (`TRIGGER_GRACE_MS`, above), gets one lead run on its item with the reason in its brief, as a red
 head's lead run starts: with the same room, once per head (act 9), and a lead run that did not

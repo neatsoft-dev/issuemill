@@ -166,6 +166,9 @@ export const mergeRefused = (error: string): boolean => REFUSED.test(error)
 /** How long the checks of one head may hold it before a lead run takes it: 2 hours. */
 export const MAX_PENDING_MS = 2 * 60 * 60 * 1000
 
+/** A pipeline step that finished this recently keeps a long pipeline moving: 30 minutes. */
+export const STEP_PROGRESS_MS = 30 * 60 * 1000
+
 /**
  * How long checks may hold a head before a Woodpecker status still pending on it is checked
  * against its pipeline ({@link repostStale}): 10 minutes, past any delay of Woodpecker's own post.
@@ -1280,9 +1283,12 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
  * is reposted first ({@link repostStale}); a sweep that reposted one answers `line` with what it
  * posted, and starts no lead run. Otherwise a status whose pipeline Woodpecker still queues gives
  * the pending clock back and answers `line` with a note, whatever the wait: a lead run cannot move
- * a Woodpecker backlog, so the wait counts from when the pipeline runs. A head held for {@link ONLY_WIP}
- * for {@link WIP_TRIGGER_AFTER_MS} gets its pipeline triggered first ({@link triggerLost}), and a
- * sweep that triggered one answers `line` with that alone. A head held for {@link ONLY_WIP} or
+ * a Woodpecker backlog, so the wait counts from when the pipeline runs. Past {@link MAX_PENDING_MS},
+ * a head whose every non-green check still moves ({@link repostStale}) keeps waiting, its clock
+ * kept, unless it is held for {@link ONLY_WIP} or a required check has not reported. A head held
+ * for {@link ONLY_WIP} for {@link WIP_TRIGGER_AFTER_MS} gets its pipeline triggered first
+ * ({@link triggerLost}), and a sweep that triggered one answers `line` with that alone. A head held
+ * for {@link ONLY_WIP} or
  * {@link NO_CHECKS} whose trigger is {@link TRIGGER_GRACE_MS} old started no pipeline: it goes to
  * {@link settleStuck} at once, not after {@link MAX_PENDING_MS}.
  */
@@ -1320,7 +1326,7 @@ async function holdChecks(
   }
   const stale = waited >= STALE_STATUS_AFTER_MS
     ? await repostStale(pr, rollup, deps)
-    : { reposted: false, queued: null, notes: [] }
+    : { reposted: false, queued: null, moving: null, notes: [] }
   // A repost settles the head on the next sweep, green or red, so it needs no lead run now.
   if (!stale.reposted && stale.queued) {
     // A lead run cannot move a Woodpecker backlog: the wait counts from when the pipeline runs.
@@ -1330,6 +1336,14 @@ async function holdChecks(
     return [line, queued, ...stale.notes].join(`; `)
   }
   if (stale.reposted || waited <= MAX_PENDING_MS) return [line, ...stale.notes].join(`; `)
+  const reported = pr.checks.required.every((required) =>
+    rollup.some(({ name, context }) => (name ?? context) === required)
+  )
+  if (stale.moving && reported && why !== ONLY_WIP) {
+    const moving = `its pipeline ${stale.moving.join(` and `)} still runs in Woodpecker, so it ` +
+      `waits without a lead run`
+    return [line, moving, ...stale.notes].join(`; `)
+  }
   const hours = MAX_PENDING_MS / 3_600_000
   const held = `its checks held it for over ${hours} hours at ${pr.head.slice(0, 7)}: ${why}`
   return [await settleStuck(pr, held, deps), ...stale.notes].join(`; `)
@@ -1354,6 +1368,12 @@ const FINISHED = new Map<string, StatusState>([
 /** Woodpecker's state of a workflow or pipeline that waits for an agent and has not started. */
 const QUEUED = `pending`
 
+/** Woodpecker's state of a pipeline or workflow that has started and not finished. */
+const RUNNING = `running`
+
+/** Step states that are progress: a canceled, killed or skipped step is none. */
+const STEP_DONE = [`success`, `failure`]
+
 /** The description of a status {@link repostStale} posts. */
 const REPOSTED = `Reposted by merge on green from the finished pipeline`
 
@@ -1363,14 +1383,18 @@ const REPOSTED = `Reposted by merge on green from the finished pipeline`
  * distinct pipeline its link names is read once; the workflow named by the context's last segment
  * decides the state ({@link FINISHED}). A pipeline that cannot be read, or has no such workflow,
  * posts nothing. Answers whether a post went through, the first pipeline (`id/number`) whose such
- * workflow, or when it has none the pipeline itself, Woodpecker still queues ({@link QUEUED}), and
- * one note per post or failed post.
+ * workflow, or when it has none the pipeline itself, Woodpecker still queues ({@link QUEUED}),
+ * the pipelines that still move ({@link pipelineMoves}) when every non-green check is a pending
+ * status on a running workflow of one, else `null`, and one note per post or failed post.
  */
 async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) {
   const reads = new Map<string, Promise<Pipeline | null>>()
   const notes: string[] = []
   let reposted = false
   let queued: string | null = null
+  const open = rollup.filter((check) => !GREEN.includes(checkState(check))).length
+  let moved = 0
+  const moving = new Set<string>()
   for (const check of rollup) {
     const context = check.context ?? ``
     if (!context.startsWith(WOODPECKER_CONTEXT) || checkState(check) !== `PENDING`) continue
@@ -1384,6 +1408,10 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
     const workflow = pipeline?.workflows?.find((flow) => flow.name === name)
     // A running pipeline can still queue one workflow, so the workflow decides when there is one.
     if ((workflow?.state ?? pipeline?.status) === QUEUED) queued ??= at
+    if (pipeline && workflow?.state === RUNNING && pipelineMoves(pipeline, pr.head, deps.now())) {
+      moved++
+      moving.add(at)
+    }
     const state = workflow ? FINISHED.get(workflow.state) : undefined
     if (!state) continue
     const status = { state, context, targetUrl, description: REPOSTED }
@@ -1396,7 +1424,23 @@ async function repostStale(pr: MergeCandidate, rollup: Rollup, deps: MergeDeps) 
         : `could not repost ${context}: ${error}`,
     )
   }
-  return { reposted, queued, notes }
+  return { reposted, queued, moving: open > 0 && moved === open ? [...moving] : null, notes }
+}
+
+/**
+ * Whether `pipeline` still moves at `now`: it runs on `head`, and it started at most
+ * {@link MAX_PENDING_MS} ago or a step of it finished within {@link STEP_PROGRESS_MS}.
+ */
+function pipelineMoves(pipeline: Pipeline, head: string, now: Date) {
+  const age = (seconds = 0) => now.getTime() - seconds * 1000
+  const { commit, status, started = 0, workflows } = pipeline
+  if (commit !== head || status !== RUNNING || started <= 0) return false
+  return age(started) <= MAX_PENDING_MS ||
+    !!workflows?.some(({ children }) =>
+      children?.some(({ state, finished }) =>
+        STEP_DONE.includes(state) && age(finished) >= 0 && age(finished) <= STEP_PROGRESS_MS
+      )
+    )
 }
 
 const behindHeld = (repo: string) =>
@@ -1630,11 +1674,8 @@ async function settlePull(
   if (view.mergeable === `UNKNOWN` && defer.includes(Defer.Unknown)) return Defer.Unknown
   const repo = repoOf(pr.pr)
   const main = await readMain(repo, deps)
-  const decided = verdict(
-    pr,
-    { ...view, statusCheckRollup: await mergeChecks(view, deps.ci) },
-    main,
-  )
+  const rollup = await mergeChecks(view, deps.ci)
+  const decided = verdict(pr, { ...view, statusCheckRollup: rollup }, main)
   if (lead === LeadState.Asked && decided.act !== MergeAct.Merge) {
     return [`${pr.pr} ${askedHead(pr.head.slice(0, 7))}`]
   }
@@ -1650,7 +1691,6 @@ async function settlePull(
     if (lost && typeof lost !== `string`) return [`${pr.pr} ${lost.held}`]
     const line = `held: ${decided.why}${lost ? `; ${lost}` : ``}`
     if (!decided.checks) return [`${pr.pr} ${line}`]
-    const rollup = view.statusCheckRollup ?? []
     return [`${pr.pr} ${await holdChecks(pr, decided.why, line, deps, rollup, pending)}`]
   }
   // A restart or a merge of main is new work, which the failure pause holds; a merge is not.

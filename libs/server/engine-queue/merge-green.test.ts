@@ -31,12 +31,14 @@ import {
   RedAct,
   redChecks,
   STALE_STATUS_AFTER_MS,
+  STEP_PROGRESS_MS,
   TRIGGER_AFTER_MS,
   TRIGGER_GRACE_MS,
   UNKNOWN_WAIT_MS,
   verdict,
   WIP_TRIGGER_AFTER_MS,
 } from "./merge-green.ts"
+import type { Pipeline } from "./ci-flake.ts"
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
 import { TEXT_MAX } from "./refs.ts"
@@ -4572,6 +4574,170 @@ Deno.test(`a sweep that reposts one stale status while another workflow is queue
     `merge-green: ${PR} held: 2 check(s) are not green; ` +
     `reposted ci/woodpecker/pr/ci as success from pipeline 19/3153`,
   ])
+})
+
+// A pipeline that still moves (docs/engine-queue.md, "A stuck PR").
+
+/** `seconds` before {@link ROOM_NOW}, in Woodpecker's Unix seconds. */
+const secondsAgo = (seconds: number) => ROOM_NOW.getTime() / 1000 - seconds
+const [TWO_HOURS, HALF_HOUR] = [MAX_PENDING_MS / 1000, STEP_PROGRESS_MS / 1000]
+
+/** A pipeline of {@link HEAD} started 3 hours ago, its `ci` workflow running, with `over`. */
+const moving = (over: Partial<Pipeline> = {}): Pipeline => ({
+  commit: HEAD,
+  status: `running`,
+  started: secondsAgo(3 * 60 * 60),
+  workflows: [{ name: `ci`, state: `running`, children: [] }],
+  ...over,
+})
+
+/** {@link moving} with one step in `state` that finished `seconds` ago. */
+const stepped = (seconds: number, state = `success`) =>
+  moving({
+    workflows: [{
+      name: `ci`,
+      state: `running`,
+      children: [{ name: `check`, state, finished: secondsAgo(seconds) }],
+    }],
+  })
+
+interface MovingRow {
+  want: `held` | `flag`
+  pipeline?: Pipeline
+  /** The pipeline of the second status, `ci-browser`, when the head has one. */
+  second?: Pipeline
+  /** Checks beside `ci`'s pending status. */
+  beside?: unknown[]
+  rule?: CheckRule
+}
+
+Deno.test(`a head pending over 2 hours waits without a lead run only while every pending pipeline moves`, async () => {
+  const fresh = moving({ started: secondsAgo(600) })
+  const rows: Record<string, MovingRow> = {
+    "queued 3 hours, started 10 minutes ago": { want: `held`, pipeline: fresh },
+    "a step finished 5 minutes ago": { want: `held`, pipeline: stepped(300) },
+    "a step failed 5 minutes ago": { want: `held`, pipeline: stepped(300, `failure`) },
+    "started exactly 2 hours ago": {
+      want: `held`,
+      pipeline: moving({ started: secondsAgo(TWO_HOURS) }),
+    },
+    "started a second over 2 hours ago": {
+      want: `flag`,
+      pipeline: moving({ started: secondsAgo(TWO_HOURS + 1) }),
+    },
+    "a step finished exactly 30 minutes ago": { want: `held`, pipeline: stepped(HALF_HOUR) },
+    "a step finished a second over 30 minutes ago": {
+      want: `flag`,
+      pipeline: stepped(HALF_HOUR + 1),
+    },
+    "a step finished in the future": { want: `flag`, pipeline: stepped(-60) },
+    "a step skipped 5 minutes ago": { want: `flag`, pipeline: stepped(300, `skipped`) },
+    "a step killed 5 minutes ago": { want: `flag`, pipeline: stepped(300, `killed`) },
+    "two pipelines that move": { want: `held`, pipeline: fresh, second: fresh },
+    "one pipeline moves and one stalls": { want: `flag`, pipeline: fresh, second: moving() },
+    "a green check beside": { want: `held`, pipeline: fresh, beside: [check(`build`)] },
+    "a pending check of another CI beside": {
+      want: `flag`,
+      pipeline: fresh,
+      beside: [{ context: `ci/circleci: build`, state: `PENDING` }],
+    },
+    "a failed Woodpecker status beside": {
+      want: `flag`,
+      pipeline: fresh,
+      beside: [woodpecker(`ci-browser`, 3, `FAILURE`)],
+    },
+    "a required check that has not reported": {
+      want: `flag`,
+      pipeline: fresh,
+      rule: WOODPECKER_RULE,
+    },
+    "an unreadable pipeline": { want: `flag` },
+    "a pipeline of another commit": {
+      want: `flag`,
+      pipeline: { ...fresh, commit: `b`.repeat(40) },
+    },
+    "a pipeline with no commit": { want: `flag`, pipeline: { ...fresh, commit: undefined } },
+    "a blocked pipeline": { want: `flag`, pipeline: { ...fresh, status: `blocked` } },
+    "a blocked workflow": {
+      want: `flag`,
+      pipeline: { ...fresh, workflows: [{ name: `ci`, state: `blocked` }] },
+    },
+    "no workflow of the status's name": { want: `flag`, pipeline: { ...fresh, workflows: [] } },
+    "a start time of 0": { want: `flag`, pipeline: { ...stepped(300), started: 0 } },
+    "no start time": { want: `flag`, pipeline: { ...stepped(300), started: undefined } },
+  }
+  const got: Record<string, string> = {}
+  for (const [name, { pipeline, second, beside = [], rule }] of Object.entries(rows)) {
+    const rollup = [PENDING_CI, ...beside]
+    if (second) {
+      rollup.push({ ...woodpecker(`ci-browser`, 3), targetUrl: `${pipelineUrl(3154, 19)}/3` })
+    }
+    const { heads, leads, log } = await staleSweep(180, (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+      if (pipeline) ci.pipelines.set(`19/3153`, pipeline)
+      if (second) {
+        const workflows = [{ name: `ci-browser`, state: `running` }]
+        ci.pipelines.set(`19/3154`, { ...second, workflows })
+      }
+    }, candidate(rule && { checks: rule }))
+    const noted = log[0].includes(`still runs in Woodpecker`)
+    const clock = heads.rows.has(row(RedAct.Pending))
+    got[name] = leads.started.length === 0 && noted && clock
+      ? `held`
+      : leads.started.length === 1 && !noted
+      ? `flag`
+      : `${leads.started.length} lead run(s), clock ${clock}: ${log[0]}`
+  }
+  expect(got).toEqual(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, v.want])))
+})
+
+Deno.test(`the line of a head that waits on moving pipelines names each of them`, async () => {
+  const { log } = await staleSweep(PAST_STUCK, (gh, { ci }) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: [PENDING_CI] }))
+    ci.pipelines.set(`19/3153`, moving({ started: secondsAgo(600) }))
+  })
+  expect(log).toEqual([
+    `${PLAIN_HOLD}; its pipeline 19/3153 still runs in Woodpecker, so it waits without a lead run`,
+  ])
+})
+
+Deno.test(`a canceled wip check beside a moving pipeline starts a lead run only while unconfirmed`, async () => {
+  const wip = { ...woodpecker(`wip`, 1, `ERROR`), targetUrl: pipelineUrl(40, 19) }
+  const canceled = {
+    commit: HEAD,
+    status: `canceled`,
+    started: 0,
+    workflows: [{
+      name: `wip`,
+      state: `skipped`,
+      children: [{ name: `check`, state: `canceled` }],
+    }],
+  }
+  for (const confirmed of [true, false]) {
+    const { ci, leads } = await staleSweep(180, (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: [wip, PENDING_CI] }))
+      ci.pipelines.set(`19/3153`, moving({ started: secondsAgo(600) }))
+      if (confirmed) ci.pipelines.set(`19/40`, canceled)
+    })
+    expect(ci.restarts).toEqual([])
+    expect([confirmed, leads.started.length]).toEqual([confirmed, confirmed ? 0 : 1])
+  }
+})
+
+Deno.test(`a head whose only wip check is over 2 hours old starts a lead run while its pipeline runs`, async () => {
+  const fakes = pendingFor(180)
+  fakes.heads.rows.set(`${PR}@${HEAD}:${RedAct.Triggered}`, { count: 1, since: ROOM_NOW })
+  const { leads } = await run(
+    [candidate()],
+    (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: [PENDING_WIP] }))
+      const workflows = [{ name: `wip`, state: `running` }]
+      ci.pipelines.set(`19/3153`, moving({ started: secondsAgo(600), workflows }))
+    },
+    undefined,
+    fakes,
+  )
+  expect(leads.causes).toEqual([`merge-stopped`])
 })
 
 // PRs behind main on repositories requiring up-to-date branches (`mergeStateStatus: "BEHIND"`).
