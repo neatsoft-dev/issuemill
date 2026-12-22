@@ -190,8 +190,8 @@ export async function openHeads(repo: string, run: Exec) {
 /**
  * Read the selected PRs concurrently, then merge their pinned commits in the requested order.
  * A conflict leaves the last good tree as the next PR's starting point. No checkout or push.
- * A finite `maxPatch` replaces that order with smallest change first, and holds each one that
- * would make the combined patch too large or otherwise unsupported for review.
+ * A finite `maxPatch` tries test-only sources first, smallest first within each group. Hold
+ * changes that would make the combined patch too large or otherwise unsupported for review.
  */
 export async function prepareBatch(
   [project, names, ...numbers]: string[] | [string, string[], ...string[]],
@@ -245,6 +245,7 @@ export async function prepareBatch(
     )
   }
   const dir = checkoutOf(repo)
+  const tests = new Set<number>()
   if (maxPatch !== Infinity) {
     // Smallest first, so one large change cannot keep every small one out.
     const size = new Map<number, number>()
@@ -252,11 +253,37 @@ export async function prepareBatch(
       const from = (await step(`finding the merge base of #${pr}`, git(`merge-base`, base, head)))
         .trim()
       size.set(pr, (await reviewPatch({ attempt }, dir, from, head)).length)
+      // Count both sides of a rename, including a production file moved into tests.
+      const paths = await attempt(
+        `reading changed paths`,
+        git(
+          `diff`,
+          `--name-only`,
+          `-z`,
+          `--no-renames`,
+          `--ignore-submodules=none`,
+          from,
+          head,
+          `--`,
+        ),
+      )
+      if (!paths.success) throw new Error(`reading changed paths failed`)
+      const names = paths.stdout
+      if (
+        names.endsWith(`\0`) && !names.includes(`�`) &&
+        names.slice(0, -1).split(`\0`).every((path) =>
+          path.startsWith(`tests/`) || /\.test\.[jt]sx?$/.test(path)
+        )
+      ) tests.add(pr)
     }
-    ready.sort((a, b) => size.get(a.pr)! - size.get(b.pr)!)
+    ready.sort((a, b) =>
+      Number(tests.has(b.pr)) - Number(tests.has(a.pr)) || size.get(a.pr)! - size.get(b.pr)!
+    )
   }
   let tip = base
-  for (const { pr, head } of ready) {
+  for (const [index, { pr, head }] of ready.entries()) {
+    // Only a complete test batch leaves the other sources for their individual turn.
+    if (index === tests.size && included.length >= 2) break
     const commits = await step(`checking ancestry`, git(`rev-list`, `${tip}..${head}`))
     if (
       open.get(head) !== pr || !commits.trim() ||

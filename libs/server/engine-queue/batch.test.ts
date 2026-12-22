@@ -186,6 +186,52 @@ async function changes(
 
 const tooLarge = (...prs: number[]) => prs.map((pr) => ({ pr, reason: `combined diff too large` }))
 
+Deno.test(`#1871 automatic batches keep tests together ahead of smaller UI and mixed changes`, () =>
+  fixture(async ({ git, commit, sized, batch, dir }) => {
+    const ui = { ...view(await commit(`ui`, `page.tsx`)), title: `test: add coverage` }
+    const large = view(await commit(`large`, `page.test.tsx`, `t`.repeat(500)))
+    await Deno.mkdir(`${dir}/tests`)
+    const small = view(await commit(`small`, `tests/fixture.json`))
+    await git(`checkout`, `-b`, `mixed`)
+    await Deno.writeTextFile(`${dir}/api.test.ts`, `test`)
+    await Deno.writeTextFile(`${dir}/api.ts`, `change`)
+    await git(`add`, `.`)
+    await git(`commit`, `-m`, `mixed`)
+    const mixed = view(await git(`rev-parse`, `HEAD`))
+    await git(`checkout`, `main`)
+    const sources = [ui, large, mixed, small]
+    const plan = await sized(MAX_REVIEW_PATCH, ...sources)
+    expect(plan.included.map(({ pr }) => pr)).toEqual([4, 2])
+    expect((await batch(...sources)).included.map(({ pr }) => pr)).toEqual([1, 2, 3, 4])
+  }))
+
+Deno.test(`a rename from production into tests stays out even when main advanced`, () =>
+  fixture(async ({ git, commit, sized, dir }) => {
+    const old = view(await commit(`old`, `old.test.ts`))
+    const fresh = view(await commit(`fresh`, `fresh.test.ts`, `x`.repeat(100)))
+    await Deno.writeTextFile(`${dir}/app.ts`, `app`)
+    await git(`add`, `app.ts`)
+    await git(`commit`, `-m`, `advance main`)
+    await git(`checkout`, `-b`, `rename`)
+    await git(`mv`, `app.ts`, `app.test.ts`)
+    await git(`commit`, `-m`, `rename`)
+    const rename = view(await git(`rev-parse`, `HEAD`))
+    await git(`checkout`, `main`)
+    const plan = await sized(MAX_REVIEW_PATCH, rename, fresh, old)
+    expect(plan.included.map(({ pr }) => pr)).toEqual([3, 2])
+  }))
+
+Deno.test(`when only one test change fits, ordinary changes follow it smallest first`, () =>
+  fixture(async ({ commit, sized }) => {
+    const large = view(await commit(`large`, `large.ts`, `a`.repeat(100)))
+    const small = view(await commit(`small`, `b.ts`))
+    const test = view(await commit(`test`, `a.test.ts`, `t`.repeat(300)))
+    const over = view(await commit(`over`, `b.test.ts`, `t`.repeat(2000)))
+    const plan = await sized(1500, large, over, small, test)
+    expect(plan.included.map(({ pr }) => pr)).toEqual([4, 3, 1])
+    expect(plan.held).toEqual(tooLarge(2))
+  }))
+
 Deno.test(`#1859 a binary change leaves both text changes in the automatic batch`, () =>
   fixture(async ({ git, commit, sized, batch, base }) => {
     const binary = view(await commit(`image`, `image.png`, `a\0b`))
