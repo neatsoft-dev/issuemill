@@ -975,7 +975,8 @@ Deno.test(`main's commits carry their commit statuses, and a check run is left o
       nodes: [{ context: `ci/woodpecker/push/ci`, state: `FAILURE`, targetUrl: url }, {}],
     },
   }
-  const target = { history: { nodes: [{ oid: `a`, statusCheckRollup: rollup }] } }
+  const commit = { oid: `a`, parents: { nodes: [] }, statusCheckRollup: rollup }
+  const target = { history: { nodes: [commit] } }
   // The first read only learns the query argument, which the raw answer is keyed by.
   fake.mainCommits.set(`acme/shop`, [])
   await github.mainCommits(`acme/shop`)
@@ -1924,7 +1925,8 @@ Deno.test(`a main commit that claims more checks but gives no cursor throws`, as
   fake.mainCommits.set(`acme/shop`, [])
   await github.mainCommits(`acme/shop`)
   const contexts = { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } }
-  const nodes = [{ oid: `a`, statusCheckRollup: { state: `FAILURE`, contexts } }]
+  const statusCheckRollup = { state: `FAILURE`, contexts }
+  const nodes = [{ oid: `a`, parents: { nodes: [] }, statusCheckRollup }]
   fake.raw.set(
     `api graphql -f ${fake.calls[0][4]}`,
     JSON.stringify({
@@ -1934,4 +1936,145 @@ Deno.test(`a main commit that claims more checks but gives no cursor throws`, as
   await expect(github.mainCommits(`acme/shop`)).rejects.toThrow(
     `main commit a claims more checks but gives no cursor`,
   )
+})
+
+/** A check of the main commit reads below. */
+const mainCheck = (context: string, state: string) => ({ context, state, targetUrl: null })
+
+/** `acme/shop`'s main as listed, each commit's parents as given and every check green. */
+function history(...commits: [oid: string, ...parents: string[]][]) {
+  const read = setup()
+  read.fake.mainCommits.set(
+    `acme/shop`,
+    commits.map(([oid]) => ({ oid, state: `SUCCESS`, contexts: [] })),
+  )
+  for (const [oid, ...parents] of commits) read.fake.mainParents.set(oid, parents)
+  return read
+}
+
+for (
+  const [name, commits, kept] of [
+    [`a linear history whole`, [[`a`, `b`], [`b`, `c`], [`c`]], [`a`, `b`, `c`]],
+    [
+      `past the side commits between a merge and its first parent`,
+      [[`merge`, `base`, `side2`], [`side2`, `side1`], [`side1`, `base`], [`base`]],
+      [`merge`, `base`],
+    ],
+    [
+      `past a side branch that merges another`,
+      [
+        [`merge`, `base`, `side`],
+        [`side`, `inner-base`, `inner`],
+        [`inner`, `inner-base`],
+        [`inner-base`, `base`],
+        [`base`],
+      ],
+      [`merge`, `base`],
+    ],
+    [`up to a first parent outside the page`, [[`a`, `gone`, `b`], [`b`]], [`a`]],
+    [`as empty`, [], []],
+  ] as [string, [string, ...string[]][], string[]][]
+) {
+  Deno.test(`main's first-parent chain is read ${name}`, async () => {
+    const { fake, github } = history(...commits)
+    expect((await github.mainCommits(`acme/shop`)).map(({ oid }) => oid)).toEqual(kept)
+    expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(`parents(first: 2)`)
+  })
+}
+
+Deno.test(`a side commit with more than 100 checks costs no further request`, async () => {
+  const { fake, github } = history([`merge`, `base`, `side`], [`side`, `base`], [`base`])
+  fake.mainCommits.get(`acme/shop`)![1].contexts = greenChecks(150)
+  await github.mainCommits(`acme/shop`)
+  expect(fake.calls).toHaveLength(1)
+})
+
+/** The one main commit, as read, whose rollup is `FAILURE` and whose checks ran on `events`. */
+async function mainChecked(
+  checks: MainCommit[`contexts`],
+  events: Record<string, string | null>,
+) {
+  const { fake, github } = setup()
+  fake.mainCommits.set(`acme/shop`, mainWith(checks))
+  for (const [name, event] of Object.entries(events)) fake.mainEvents.set(name, event)
+  const [commit] = await github.mainCommits(`acme/shop`)
+  expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(
+    `checkSuite { workflowRun { event } }`,
+  )
+  return commit
+}
+
+for (const event of [`pull_request`, `pull_request_target`, `pull_request_review`]) {
+  Deno.test(`a main commit with only ${event} checks has no checks`, async () => {
+    expect(await mainChecked([mainCheck(`approval`, `FAILURE`)], { approval: event }))
+      .toEqual({ oid: `a`, state: null, contexts: [] })
+  })
+}
+
+for (
+  const [name, kept, state] of [
+    [`a green push check`, [[`push`, `SUCCESS`]], `SUCCESS`],
+    [`neutral and skipped push checks`, [[`push`, `NEUTRAL`], [`lint`, `SKIPPED`]], `SUCCESS`],
+    [`an unfinished push check`, [[`push`, `PENDING`]], `PENDING`],
+    [`failed and unfinished push checks`, [[`push`, `PENDING`], [`lint`, `FAILURE`]], `FAILURE`],
+    [`a cancelled push check`, [[`push`, `CANCELLED`]], `FAILURE`],
+    [`a stale push check`, [[`push`, `STALE`]], `PENDING`],
+  ] as [string, [string, string][], string][]
+) {
+  Deno.test(`a main commit with a failed PR check and ${name} reads ${state}`, async () => {
+    const checks = kept.map(([context, s]) => mainCheck(context, s))
+    const events = Object.fromEntries(kept.map(([context]) => [context, `push`]))
+    const commit = await mainChecked(
+      [mainCheck(`approval`, `FAILURE`), ...checks],
+      { ...events, approval: `pull_request` },
+    )
+    expect(commit).toEqual({ oid: `a`, state, contexts: checks })
+  })
+}
+
+Deno.test(`a check left with no state at all keeps main PENDING, unlisted`, async () => {
+  const commit = await mainChecked(
+    [mainCheck(`approval`, `FAILURE`), mainCheck(`push`, ``)],
+    { approval: `pull_request` },
+  )
+  expect(commit).toEqual({ oid: `a`, state: `PENDING`, contexts: [] })
+})
+
+Deno.test(`a main commit with a green PR check and a failed push check reads FAILURE`, async () => {
+  const push = mainCheck(`push`, `FAILURE`)
+  const commit = await mainChecked([mainCheck(`review`, `SUCCESS`), push], {
+    review: `pull_request`,
+    push: `push`,
+  })
+  expect(commit).toEqual({ oid: `a`, state: `FAILURE`, contexts: [push] })
+})
+
+for (
+  const [name, events] of [
+    [`a commit status`, {}],
+    [`a check run of another app`, { kept: null }],
+  ] as [string, Record<string, null>][]
+) {
+  Deno.test(`${name} is kept beside a dropped PR check and decides main`, async () => {
+    const kept = mainCheck(`kept`, `SUCCESS`)
+    const commit = await mainChecked(
+      [mainCheck(`approval`, `FAILURE`), kept],
+      { ...events, approval: `pull_request` },
+    )
+    expect(commit).toEqual({ oid: `a`, state: `SUCCESS`, contexts: [kept] })
+  })
+}
+
+Deno.test(`a PR check on the second page of a main commit's checks is dropped`, async () => {
+  const checks = greenChecks(100)
+  const commit = await mainChecked([...checks, mainCheck(`approval`, `FAILURE`)], {
+    approval: `pull_request`,
+  })
+  expect(commit).toEqual({ oid: `a`, state: `SUCCESS`, contexts: checks })
+})
+
+Deno.test(`a main commit without PR checks keeps GitHub's rollup state`, async () => {
+  const push = mainCheck(`push`, `SUCCESS`)
+  expect(await mainChecked([push], { push: `push` }))
+    .toEqual({ oid: `a`, state: `FAILURE`, contexts: [push] })
 })

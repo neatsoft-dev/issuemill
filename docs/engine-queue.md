@@ -1073,7 +1073,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below |
 | A required check of the project is missing or not green                        | Held, naming it                              |
 | The newest commit of main with finished checks is red; a red commit whose failed checks all passed on a newer commit is passed over, [below](#a-red-main-of-a-live-project) | Held, naming the fix issue, unless the item is that main's fix issue |
-| Main cannot be read (also when one of its newest 20 commits has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
+| Main cannot be read (also when one of the commits read of it has over 1,000 checks, which are read 100 at a time), or none of those commits has finished checks | Held |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | It has a linked issue and the open PR or closing issue list is incomplete; never a PR that fixes its repository's red main | Held until the list is complete |
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
@@ -1096,7 +1096,7 @@ failed or waits for approval was not cancelled, so only a job of its own name st
 that was itself replaced replaces nothing. The newer runs' checks then decide, also for merging a
 release's bump PR.
 
-When `ci/woodpecker/push/ci` appears on any of the 20 newest commits of main, the dispatcher
+When `ci/woodpecker/push/ci` appears on any commit read of main, the dispatcher
 merges at most one PR per pass for that repository. It refreshes main before merging and waits
 for that push check to pass on main's newest commit. It reads the branch tip on its own before
 each merge and holds while the history and the tip differ. The PR's recorded base commit is not
@@ -1804,8 +1804,11 @@ Each pass of the dispatcher, before the tick and outside its transaction, reads 
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
 the own pause is set, not even a GitHub read. Main is read by the rule merge on green holds by:
-the newest of the 20 newest commits with finished checks decides, its statuses and check runs
-alike. Woodpecker posts the status `error`
+the newest commit of main with finished checks decides, its statuses and check runs alike. The
+commits of main are the first-parent chain among GitHub's 20 newest commits: the commits a merge
+commit brought in are left out, but they count towards the 20, so merging a long PR leaves fewer
+to read. Check runs of `pull_request`, `pull_request_target` and `pull_request_review` workflows
+are left out too; a commit that had any reads by the checks left. Woodpecker posts the status `error`
 for a pipeline a newer push canceled or skipped and `failure` for one that failed, while GitHub
 rolls both up as `FAILURE`; GitHub Actions concludes such a run `CANCELLED`. So a commit with a
 newer one whose checks are only `error` or `CANCELLED`, green or unfinished (a cron pipeline

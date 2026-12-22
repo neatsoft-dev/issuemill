@@ -1,5 +1,5 @@
 {
-  "source": "gh api graphql (MAIN_QUERY) owner=denoland name=std, first 6 commits kept",
+  "source": "gh api graphql (MAIN_QUERY) owner=denoland name=std, first 6 commits kept; parents and workflow events of those commits added from the same repository on 2026-12-22",
   "recordedAt": "2026-12-01T17:03:12Z",
   "data": {
     "repository": {
@@ -9,6 +9,13 @@
             "nodes": [
               {
                 "oid": "f834d0223364361169314833e3c7a8f62ce11d58",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "2958335e7ebdb031cec7e04b364b5ee5dd5f35e7"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -18,84 +25,144 @@
                         "name": "test (v1.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578192"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578192",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578133"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578133",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578570"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578570",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578256"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578256",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578022"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578022",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578241"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578241",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (lts/*, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578135"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578135",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578043"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578043",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-bun (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176577736"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176577736",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578119"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578119",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578021"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578021",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "wasm (crypto/_wasm)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578144"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/36166848976/job/108176578144",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -115,6 +182,13 @@
               },
               {
                 "oid": "2958335e7ebdb031cec7e04b364b5ee5dd5f35e7",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "a9a20de0884456ea7ddcf75f082ac4231238dfb9"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -124,84 +198,144 @@
                         "name": "test (v1.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066415"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066415",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066361"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066361",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066344"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066344",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066566"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066566",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066463"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066463",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066573"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066573",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (lts/*, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066286"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066286",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066483"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066483",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-bun (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066661"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066661",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066386"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066386",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066369"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066369",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "wasm (crypto/_wasm)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066328"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35976791458/job/107559066328",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -221,6 +355,13 @@
               },
               {
                 "oid": "a9a20de0884456ea7ddcf75f082ac4231238dfb9",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "4f1be49a0c24875531e0a67e27bb76827de787ce"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -230,84 +371,144 @@
                         "name": "test (v1.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310269"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310269",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310392"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310392",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310442"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310442",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310118"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310118",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310373"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310373",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310308"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310308",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (lts/*, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310252"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310252",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310313"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310313",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-bun (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555309766"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555309766",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310248"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310248",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310138"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310138",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "wasm (crypto/_wasm)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310104"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975629817/job/107555310104",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -327,6 +528,13 @@
               },
               {
                 "oid": "4f1be49a0c24875531e0a67e27bb76827de787ce",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "3f923fb512cbf9713f0b392a04ac0a91d5fa2009"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -336,84 +544,144 @@
                         "name": "test (v1.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143154"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143154",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143061"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143061",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143135"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143135",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143415"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143415",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143381"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143381",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143245"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143245",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (lts/*, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143233"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143233",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143119"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143119",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-bun (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555142768"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555142768",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143336"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143336",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143330"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143330",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "wasm (crypto/_wasm)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143097"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975576135/job/107555143097",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -433,6 +701,13 @@
               },
               {
                 "oid": "3f923fb512cbf9713f0b392a04ac0a91d5fa2009",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "6a6ed3e55406f298b4be9cf3ff8dd027d1ef96eb"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "FAILURE",
                   "contexts": {
@@ -442,84 +717,144 @@
                         "name": "test (v1.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620250"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620250",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620776"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620776",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620601"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620601",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620623"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620623",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620556"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620556",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620725"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620725",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (lts/*, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620336"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620336",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620339"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620339",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-bun (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620448"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620448",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "FAILURE",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620415"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620415",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620474"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553620474",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "wasm (crypto/_wasm)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553619988"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975104689/job/107553619988",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -539,6 +874,13 @@
               },
               {
                 "oid": "6a6ed3e55406f298b4be9cf3ff8dd027d1ef96eb",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "d3e7e12bfe0ab9c7e513037617c58bbae1e70fb6"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -548,84 +890,144 @@
                         "name": "test (v1.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553304017"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553304017",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303827"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303827",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v1.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303867"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303867",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303718"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303718",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303795"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303795",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test (v2.x, macOS-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303858"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303858",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (lts/*, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303504"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303504",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-node (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303685"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303685",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "test-bun (latest, ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303728"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303728",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (ubuntu-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303762"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303762",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint (windows-latest)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303714"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303714",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "wasm (crypto/_wasm)",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303824"
+                        "detailsUrl": "https://github.com/denoland/std/actions/runs/35975007010/job/107553303824",
+                        "checkSuite": {
+                          "workflowRun": {
+                            "event": "push"
+                          }
+                        }
                       },
                       {
                         "__typename": "StatusContext",

@@ -40,8 +40,11 @@ import {
   checkState,
   type ClosingPull,
   type GitHub,
+  GREEN,
   type MainCommit,
   type MergeView,
+  RED,
+  RED_CHECK,
   Redelivered,
   type StatusState,
 } from "./github.ts"
@@ -71,9 +74,6 @@ const WIP = `[WIP]`
 
 /** The end of the name of the one check a `[WIP]` title runs. */
 const WIP_CHECK = `/wip`
-
-/** The conclusions of a check that passed. */
-const GREEN = [`SUCCESS`, `NEUTRAL`, `SKIPPED`]
 
 /** The combined state of a commit whose checks all passed. */
 export const MAIN_GREEN = `SUCCESS`
@@ -116,18 +116,6 @@ function superseded(commits: readonly MainCommit[], i: number): boolean {
       )
     )
 }
-
-/** The combined states of a commit whose checks failed. */
-export const RED: readonly string[] = [`FAILURE`, `ERROR`]
-
-/** The conclusions of a check run, and the states of a status, that failed. */
-export const RED_CHECK: readonly string[] = [
-  ...RED,
-  `TIMED_OUT`,
-  `CANCELLED`,
-  `STARTUP_FAILURE`,
-  `ACTION_REQUIRED`,
-]
 
 /** The source a lead run started on a red pipeline names. */
 const RED_SOURCE = `merge-green: red pipeline`

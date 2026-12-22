@@ -12,8 +12,8 @@ import {
 } from "./batch.ts"
 import type { CiPipelines } from "./ci-flake.ts"
 import { gatePassedHead } from "./gate-sweep.ts"
-import { checkState, type Exec, ghCli, type MergeView, readRepos } from "./github.ts"
-import { mergeChecks, RED_CHECK } from "./merge-green.ts"
+import { checkState, type Exec, ghCli, type MergeView, readRepos, RED_CHECK } from "./github.ts"
+import { mergeChecks } from "./merge-green.ts"
 import { inScratchTree, pushRef, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
 
 export interface BatchPlan {

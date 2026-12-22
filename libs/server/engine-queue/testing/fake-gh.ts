@@ -166,6 +166,13 @@ export interface FakeGh {
    * checks come 100 at a time, the rest by its oid; an oid in `failing` fails that read.
    */
   mainCommits: Map<string, MainCommit[]>
+  /** A main commit's parents by its oid; a missing one has the next commit of the list. */
+  mainParents: Map<string, string[]>
+  /**
+   * The workflow event of a main check by its name, which makes it a check run of GitHub Actions;
+   * `null` is a check run of another app, and a missing name a check without one.
+   */
+  mainEvents: Map<string, string | null>
   /**
    * The live tip of the default branch by repository; a missing one is the newest of
    * {@link mainCommits}, and `default-tip owner/repo` in `failing` fails the read.
@@ -327,6 +334,8 @@ export function fakeGh(): FakeGh {
     closedBy: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
+    mainParents: new Map(),
+    mainEvents: new Map(),
     branchHeads: new Map(),
     mainFiles: new Map(),
     compares: new Map(),
@@ -806,17 +815,30 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)
+    const checkPage = (contexts: MainCommit[`contexts`], offset: number) =>
+      contextPage(
+        contexts.map((check) => {
+          const event = fake.mainEvents.get(check.context)
+          if (event === undefined) return check
+          return { ...check, checkSuite: { workflowRun: event === null ? null : { event } } }
+        }),
+        offset,
+      )
     if (args[3]?.includes(`object(oid:`)) {
       const oid = args.find((arg) => arg.startsWith(`oid=`))?.slice(`oid=`.length) ?? ``
       const after = Number(args.find((arg) => arg.startsWith(`after=`))?.slice(`after=`.length))
       const found = commits.find((commit) => commit.oid === oid)
       if (!found || fake.failing.has(oid)) return failed(`HTTP 502`)
-      const statusCheckRollup = { contexts: contextPage(found.contexts, after) }
+      const statusCheckRollup = { contexts: checkPage(found.contexts, after) }
       return json({ data: { repository: { object: { statusCheckRollup } } } })
     }
-    const nodes = commits.map(({ oid, state, contexts }) => ({
+    const nodes = commits.map(({ oid, state, contexts }, i) => ({
       oid,
-      statusCheckRollup: state === null ? null : { state, contexts: contextPage(contexts, 0) },
+      parents: {
+        nodes: (fake.mainParents.get(oid) ?? commits.slice(i + 1, i + 2).map((c) => c.oid))
+          .map((parent) => ({ oid: parent })),
+      },
+      statusCheckRollup: state === null ? null : { state, contexts: checkPage(contexts, 0) },
     }))
     const target = { history: { nodes } }
     return json({ data: { repository: { defaultBranchRef: { target } } } })

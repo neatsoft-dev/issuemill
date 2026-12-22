@@ -1,5 +1,5 @@
 {
-  "source": "gh api graphql (MAIN_QUERY) owner=woodpecker-ci name=woodpecker, first 6 commits kept",
+  "source": "gh api graphql (MAIN_QUERY) owner=woodpecker-ci name=woodpecker, first 6 commits kept; parents (and check run workflow events) of those commits added from the same repository on 2026-12-22",
   "recordedAt": "2026-12-01T17:03:12Z",
   "data": {
     "repository": {
@@ -9,6 +9,13 @@
             "nodes": [
               {
                 "oid": "27687a07a234c3e2aecd29677c21c69c5d46abf8",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "51a373c525638611b1f5ffa3f07244d930bd3de3"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -43,6 +50,13 @@
               },
               {
                 "oid": "51a373c525638611b1f5ffa3f07244d930bd3de3",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "1062504b55cf90ad0b0414258cac366985ef4d77"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -77,6 +91,13 @@
               },
               {
                 "oid": "1062504b55cf90ad0b0414258cac366985ef4d77",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "58d52939a4da4a1216ec5259b56bed23000788ab"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -141,6 +162,13 @@
               },
               {
                 "oid": "58d52939a4da4a1216ec5259b56bed23000788ab",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "9424775b4266ef37b19d7141a75892b495d7b311"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "FAILURE",
                   "contexts": {
@@ -199,6 +227,13 @@
               },
               {
                 "oid": "9424775b4266ef37b19d7141a75892b495d7b311",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "d6c870a3dd336431a3567b868c458abe099503a5"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -233,6 +268,13 @@
               },
               {
                 "oid": "d6c870a3dd336431a3567b868c458abe099503a5",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "f268900b824309eafc5af0a7911987697080d0f1"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {

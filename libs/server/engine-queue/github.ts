@@ -308,6 +308,53 @@ export function checkState(check: CheckReport): string {
   return check.conclusion || check.state || ``
 }
 
+/** The conclusions of a check that passed. */
+export const GREEN: readonly string[] = [`SUCCESS`, `NEUTRAL`, `SKIPPED`]
+
+/** The combined states of a commit whose checks failed. */
+export const RED: readonly string[] = [`FAILURE`, `ERROR`]
+
+/** The conclusions of a check run, and the states of a status, that failed. */
+export const RED_CHECK: readonly string[] = [
+  ...RED,
+  `TIMED_OUT`,
+  `CANCELLED`,
+  `STARTUP_FAILURE`,
+  `ACTION_REQUIRED`,
+]
+
+/** The workflow events of a pull request's checks, which say nothing of the default branch. */
+const PR_EVENTS = [`pull_request`, `pull_request_target`, `pull_request_review`]
+
+/**
+ * The combined state of the checks left on a main commit after its pull request checks, in the
+ * words of GitHub's rollup: `null` for none, and `PENDING` for one that is neither green nor red.
+ * Pure.
+ */
+function combinedState(states: readonly string[]): string | null {
+  if (!states.length) return null
+  if (states.some((state) => RED_CHECK.includes(state))) return `FAILURE`
+  return states.every((state) => GREEN.includes(state)) ? `SUCCESS` : `PENDING`
+}
+
+/**
+ * The first-parent chain of `commits`, from the newest: the commits the branch itself pointed at,
+ * without those a merge commit brought in. It ends where a first parent is not in the list. Pure.
+ */
+function firstParentChain<T extends { oid: string; parents: { nodes: { oid: string }[] } }>(
+  commits: readonly T[],
+): T[] {
+  const unread = new Map(commits.map((commit) => [commit.oid, commit]))
+  const chain: T[] = []
+  let commit: T | undefined = commits[0]
+  while (commit) {
+    unread.delete(commit.oid)
+    chain.push(commit)
+    commit = unread.get(commit.parents.nodes[0]?.oid ?? ``)
+  }
+  return chain
+}
+
 /** The fields the merge of a release's bump PR reads of it (`BumpView`). */
 export const BUMP_PR_FIELDS =
   `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
@@ -447,18 +494,21 @@ const texted = (item: typeof Texted.infer): Texted => ({
 const CONTEXT_FIELDS = `nodes {
           __typename
           ... on StatusContext { context state targetUrl }
-          ... on CheckRun { name status conclusion detailsUrl }
+          ... on CheckRun {
+            name status conclusion detailsUrl checkSuite { workflowRun { event } }
+          }
         }
         pageInfo { hasNextPage endCursor }`
 
 /**
- * The newest commits of a repository's default branch, their combined check states and their first
- * 100 checks; {@link CONTEXTS_QUERY} reads the rest of a commit with more.
+ * The newest commits of a repository's default branch, side commits of merges included, their
+ * parents, combined check states and first 100 checks; {@link CONTEXTS_QUERY} reads the rest of a
+ * commit with more.
  */
 export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { target { ... on Commit {
-      history(first: 20) { nodes { oid statusCheckRollup {
+      history(first: 20) { nodes { oid parents(first: 2) { nodes { oid } } statusCheckRollup {
         state
         contexts(first: 100) { ${CONTEXT_FIELDS} }
       } } }
@@ -661,6 +711,8 @@ const Contexts = type({
     "status?": `string`,
     "conclusion?": `string | null`,
     "detailsUrl?": `string | null`,
+    /** A check run of GitHub Actions names the event its workflow ran on. */
+    "checkSuite?": type({ "workflowRun?": type({ event: `string` }).or(`null`) }).or(`null`),
   }).array(),
   "pageInfo?": { hasNextPage: `boolean`, endCursor: `string | null` },
 })
@@ -714,6 +766,7 @@ const MainHistory = type({
           history: {
             nodes: type({
               oid: `string`,
+              parents: { nodes: type({ oid: `string` }).array() },
               statusCheckRollup: type({ state: `string`, "contexts?": Contexts }).or(`null`),
             }).array(),
           },
@@ -749,8 +802,10 @@ export interface StatusContext {
 }
 
 /**
- * One commit of a default branch; `state` is `null` when it has no checks. `contexts` are all its
- * checks, up to {@link MAX_CONTEXT_PAGES} pages of 100, commit statuses and check runs alike.
+ * One commit of a default branch. `contexts` are its checks, up to {@link MAX_CONTEXT_PAGES} pages
+ * of 100, commit statuses and check runs alike, without the check runs of pull request events.
+ * `state` is GitHub's rollup state, or that of the checks left when any was dropped; `null` when
+ * there are none.
  */
 export interface MainCommit {
   oid: string
@@ -1096,8 +1151,10 @@ export interface GitHub {
    */
   pullFiles(ref: string): Promise<string[] | null>
   /**
-   * The newest 20 commits of `repo`'s default branch, newest first, each with all its checks;
-   * throws past {@link MAX_CONTEXT_PAGES} pages of one commit's checks.
+   * The first-parent commits among the newest 20 commits of `repo`'s default branch, newest first,
+   * each with its checks but those of pull request events ({@link MainCommit}). Side commits of a
+   * merge count towards the 20, so a long branch leaves fewer. Throws past
+   * {@link MAX_CONTEXT_PAGES} pages of one commit's checks.
    */
   mainCommits(repo: string): Promise<MainCommit[]>
   /**
@@ -1901,7 +1958,9 @@ export function ghCli(exec: Exec): GitHub {
         MainHistory,
       )
       const commits: MainCommit[] = []
-      for (const commit of data.repository.defaultBranchRef.target.history.nodes) {
+      for (
+        const commit of firstParentChain(data.repository.defaultBranchRef.target.history.nodes)
+      ) {
         const first = commit.statusCheckRollup?.contexts
         const nodes = first ? [...first.nodes] : []
         let page = first?.pageInfo
@@ -1932,10 +1991,15 @@ export function ghCli(exec: Exec): GitHub {
           nodes.push(...contexts.nodes)
           page = contexts.pageInfo
         }
+        const kept = nodes.filter((node) =>
+          !PR_EVENTS.includes(node.checkSuite?.workflowRun?.event ?? ``)
+        )
         commits.push({
           oid: commit.oid,
-          state: commit.statusCheckRollup?.state ?? null,
-          contexts: nodes.flatMap((node) => {
+          state: kept.length === nodes.length
+            ? commit.statusCheckRollup?.state ?? null
+            : combinedState(kept.map(checkState)),
+          contexts: kept.flatMap((node) => {
             const context = node.context ?? node.name
             const state = checkState(node)
             const targetUrl = node.targetUrl ?? node.detailsUrl ?? null

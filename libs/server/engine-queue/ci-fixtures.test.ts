@@ -152,21 +152,23 @@ function mainOf(recorded: { data: unknown }) {
 }
 
 for (
-  const [name, recorded, red, url] of [
+  const [name, recorded, length, red, url] of [
     [
       `GitHub Actions`,
       actionsMain,
+      6,
       4,
       /^https:\/\/github\.com\/denoland\/std\/actions\/runs\/\d+\/job\/\d+$/,
     ],
-    [`CircleCI`, circleciMain, 1, /^https:\/\/app\.circleci\.com\/workflow\//],
+    // CircleCI's CLI merges with merge commits: 3 of the 6 recorded are its side commits.
+    [`CircleCI`, circleciMain, 3, 1, /^https:\/\/app\.circleci\.com\/workflow\//],
     // Woodpecker's own main went red on a Codecov status, beside its green pipelines.
-    [`Woodpecker`, woodpeckerMain, 3, /^https:\/\/app\.codecov\.io\//],
+    [`Woodpecker`, woodpeckerMain, 6, 3, /^https:\/\/app\.codecov\.io\//],
   ] as const
 ) {
   Deno.test(`a ${name} main reads green at its newest commit and red at its failed one`, async () => {
     const commits = await mainOf(recorded)
-    expect(commits).toHaveLength(6)
+    expect(commits).toHaveLength(length)
     expect(commits.every(({ contexts }) => contexts.length > 0)).toBe(true)
     expect(readMain({ commits })).toMatchObject({ kind: `green`, commit: commits[0].oid })
     const call = readMain({ commits: commits.slice(red) })

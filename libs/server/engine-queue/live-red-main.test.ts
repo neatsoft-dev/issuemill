@@ -323,6 +323,24 @@ Deno.test(`a canceled push pipeline with a pending cron files no red main`, asyn
   expect(s.pushes).toEqual([])
 })
 
+Deno.test(`a merge commit whose PR failed a PR-only check leaves main green, no issue filed`, async () => {
+  const merge: MainCommit = { oid: RED_SHA, state: null, contexts: [] }
+  const side: MainCommit = {
+    oid: OLDER_RED,
+    state: `FAILURE`,
+    contexts: [{ context: `approval`, state: `FAILURE`, targetUrl: null }],
+  }
+  const s = setup([merge, side, greenCommit()])
+  s.fake.mainParents.set(RED_SHA, [GREEN_SHA, OLDER_RED])
+  s.fake.mainParents.set(OLDER_RED, [GREEN_SHA])
+  s.fake.mainEvents.set(`approval`, `pull_request`)
+  expect(readMain({ commits: await ghCli(s.fake.exec).mainCommits(REPO) }))
+    .toMatchObject({ kind: `green`, commit: GREEN_SHA })
+  await s.pass()
+  expect(s.store.rows.size).toBe(0)
+  expect(writes(s.fake)).toEqual([])
+})
+
 Deno.test(`a canceled push pipeline with an expected cron under a newer commit is passed over`, () => {
   expect(deciding([RUNNING, withCron(`EXPECTED`), greenCommit()])).toBe(2)
 })

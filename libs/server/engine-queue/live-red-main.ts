@@ -24,7 +24,14 @@ import {
   pipelineRef,
   redSteps,
 } from "./ci-flake.ts"
-import type { GitHub, IssueState, MainCommit, Texted } from "./github.ts"
+import {
+  type GitHub,
+  type IssueState,
+  type MainCommit,
+  RED,
+  RED_CHECK,
+  type Texted,
+} from "./github.ts"
 import type { LoadSignals } from "./load-hold.ts"
 import {
   canceled,
@@ -32,8 +39,6 @@ import {
   MAIN_GREEN,
   type MainRead,
   plainLink,
-  RED,
-  RED_CHECK,
   UNFINISHED,
 } from "./merge-green.ts"
 import { readOwnLoadLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"

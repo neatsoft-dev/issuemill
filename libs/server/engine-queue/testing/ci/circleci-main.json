@@ -1,5 +1,5 @@
 {
-  "source": "gh api graphql (MAIN_QUERY) owner=CircleCI-Public name=circleci-cli, first 6 commits kept",
+  "source": "gh api graphql (MAIN_QUERY) owner=CircleCI-Public name=circleci-cli, first 6 commits kept; parents (and check run workflow events) of those commits added from the same repository on 2026-12-22",
   "recordedAt": "2026-12-01T17:03:12Z",
   "data": {
     "repository": {
@@ -9,6 +9,16 @@
             "nodes": [
               {
                 "oid": "78d96f7ff8885ce29ff5f0fb56c3f05ac32ad4ab",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "d7462249959f982b9250a2e7a1fb1f02ab2f750b"
+                    },
+                    {
+                      "oid": "b13092ba52b07ec0f4601bd18a0f5c582ff09a76"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -18,7 +28,10 @@
                         "name": "ci",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                        "detailsUrl": "https://app.circleci.com/workflow/34d5e950-be2e-48bb-bd3f-5a58bd980e9f?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link",
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -146,6 +159,16 @@
               },
               {
                 "oid": "d7462249959f982b9250a2e7a1fb1f02ab2f750b",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e858e5773a33ed8a9c77388aac614aba8bd5c48f"
+                    },
+                    {
+                      "oid": "46ddc8ff1a174ba62dafaf203e006b6482bab972"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "FAILURE",
                   "contexts": {
@@ -155,7 +178,10 @@
                         "name": "ci",
                         "status": "COMPLETED",
                         "conclusion": "FAILURE",
-                        "detailsUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                        "detailsUrl": "https://app.circleci.com/workflow/30c4d13e-5eba-4002-bacd-6259b200fee9?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link",
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -193,6 +219,13 @@
               },
               {
                 "oid": "46ddc8ff1a174ba62dafaf203e006b6482bab972",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e858e5773a33ed8a9c77388aac614aba8bd5c48f"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -202,7 +235,10 @@
                         "name": "ci",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                        "detailsUrl": "https://app.circleci.com/workflow/2fd84141-c161-4bb3-b059-1891ff8619d7?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link",
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -246,6 +282,13 @@
               },
               {
                 "oid": "b13092ba52b07ec0f4601bd18a0f5c582ff09a76",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e858e5773a33ed8a9c77388aac614aba8bd5c48f"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -255,7 +298,10 @@
                         "name": "ci",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                        "detailsUrl": "https://app.circleci.com/workflow/63cd1547-d2c7-4923-a9f7-e27c863f8656?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link",
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -299,6 +345,16 @@
               },
               {
                 "oid": "e858e5773a33ed8a9c77388aac614aba8bd5c48f",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e596bf276e034ee7b1ea7ee8c5ec07763381e45e"
+                    },
+                    {
+                      "oid": "5858286cda39ce6e4d7825106a6741bce309b67b"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -308,7 +364,10 @@
                         "name": "ci",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                        "detailsUrl": "https://app.circleci.com/workflow/973c8421-90a0-4fe7-881b-2e89456afd43?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link",
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
                       },
                       {
                         "__typename": "StatusContext",
@@ -436,6 +495,13 @@
               },
               {
                 "oid": "5858286cda39ce6e4d7825106a6741bce309b67b",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e596bf276e034ee7b1ea7ee8c5ec07763381e45e"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
@@ -445,7 +511,10 @@
                         "name": "ci",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "detailsUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link"
+                        "detailsUrl": "https://app.circleci.com/workflow/e69cd6c6-9790-45c3-996d-1675c4765e8b?utm_campaign=vcs-integration-link&utm_medium=referral&utm_content=details-button&utm_source=github-checks-link",
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
                       },
                       {
                         "__typename": "StatusContext",
