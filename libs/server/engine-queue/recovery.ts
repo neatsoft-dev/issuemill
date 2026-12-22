@@ -99,6 +99,8 @@ export async function recover(
         checks.some((c) => [`ACTION_REQUIRED`, `PENDING`].includes(checkState(c)))
       ) continue
       if (!failure && !red && checks.some((c) => checkState(c) === `SUCCESS`)) continue
+      // CI may skip an empty change, leaving nothing to repair. A failed read (null) does not skip.
+      if (!failure && !checks.length && (await github.pullFiles(pr))?.length === 0) continue
       const state = await heads.lead(pr, head, item)
       if (state === LeadState.Live) continue
       const diagnose = state === LeadState.Asked ||

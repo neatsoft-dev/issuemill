@@ -1436,6 +1436,8 @@ It reads the current PR before claiming work, skips forks, drafts, batches, othe
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
 A changed head has its own limit. All the usual review and merge checks still apply.
+It skips a PR with no changed files, no checks and no failed review, because CI may skip
+an empty change, leaving nothing to repair. When the files cannot be read, it does not skip.
 
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout

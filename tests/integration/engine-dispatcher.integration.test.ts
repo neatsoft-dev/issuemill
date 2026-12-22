@@ -2830,6 +2830,84 @@ Deno.test(`recovery respects live owner holds, pending checks and both PR and is
   })
 })
 
+/** One sweep at `at` over {@link GATE_PR} with `changes`. Without `files`, reading them fails. */
+async function sweepClaimPr(sql: postgres.Sql, at: Date, changes: object, files?: string[]) {
+  const fake = gatePassedGh()
+  fake.mergeViews.set(GATE_PR, {
+    ...fake.mergeViews.get(GATE_PR) as object,
+    comments: [],
+    statusCheckRollup: [],
+    ...changes,
+  })
+  if (files) fake.pullFiles.set(GATE_PR, { files: files.map((path) => ({ path })) })
+  const started: StartInput[] = []
+  const { deps } = starter(sql, (input) => {
+    started.push(input)
+    return Promise.resolve()
+  })
+  await recover(
+    { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+    deps,
+    { why: () => Promise.resolve(null), take: () => {} },
+    startRoom(sql, deps),
+    new AbortController().signal,
+  )
+  return started
+}
+
+const waitingClaimPr = (sql: postgres.Sql) =>
+  sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+    VALUES ('shop', 'no-green-check', 'PR', 'https://github.com/acme/shop/pull/9',
+      'No green check', 'acme', ${NOW})`
+
+Deno.test(`recovery skips a PR only with no files, no checks and no failed review`, async () => {
+  const review = { author: { login: `acme` }, createdAt: NOW.toISOString() }
+  const failed = { ...review, body: `<!-- agent -->\nReviewer gate failed: Lost edits` }
+  const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
+  const rows = [
+    { name: `empty`, files: [], starts: 0 },
+    { name: `empty, due a diagnosis`, files: [], repaired: true, starts: 0 },
+    { name: `one file`, files: [`a.ts`], starts: 1 },
+    { name: `unread files`, starts: 1 },
+    { name: `failed review`, files: [], changes: { comments: [failed] }, starts: 1 },
+    { name: `red check`, files: [], changes: { statusCheckRollup: [red] }, starts: 1 },
+  ]
+  for (const { name, files, changes, repaired, starts } of rows) {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await waitingClaimPr(sql)
+      const seeded = repaired ? [RedAct.Lead, RedAct.Retaken] : []
+      for (const act of seeded) {
+        await sql`INSERT INTO ci_red_heads (pr, head, act, at, item) VALUES (${GATE_PR}, ${GATE_HEAD}, ${act}, ${NOW}, ${GATE_PR})`
+        const id = uuidV7()
+        await runRow(sql, id, RunStatus.Failed)
+        await sql`UPDATE runs SET issue = ${GATE_PR}, cause = 'red-ci' WHERE id = ${id}`
+      }
+      const started = await sweepClaimPr(sql, NOW, changes ?? {}, files)
+      const acts = await sql`SELECT act FROM ci_red_heads ORDER BY act`
+      const claims = await sql`SELECT key FROM recovery_claims WHERE key <> 'sweep'`
+      expect({ name, starts: started.length, acts: acts.map((r) => r.act), claims: [...claims] })
+        .toEqual({ name, starts, acts: starts ? [RedAct.Lead] : seeded, claims: [] })
+      if (name === `failed review`) {
+        expect(started[0].brief).toContain(`Repair the failed review`)
+      }
+    })
+  }
+})
+
+Deno.test(`recovery repairs a skipped empty PR once a new head changes a file`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await waitingClaimPr(sql)
+    expect(await sweepClaimPr(sql, NOW, {}, [])).toEqual([])
+    const head = `d`.repeat(40)
+    const later = new Date(NOW.getTime() + 3 * 60 * 60_000 + 60_000)
+    const started = await sweepClaimPr(sql, later, { headRefOid: head }, [`a.ts`])
+    expect(started.map((input) => input.issue)).toEqual([GATE_PR])
+    expect(await sql`SELECT head, act FROM ci_red_heads`).toEqual([{ head, act: RedAct.Lead }])
+  })
+})
+
 Deno.test(`recovery continues to an older job when the first launch throws`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
